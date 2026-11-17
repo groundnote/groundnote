@@ -5582,7 +5582,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - `units` (S2, security review condition, decided by the orchestrator, 2026-11-15): per unit of Groundnote, its backup,
   Docker (`docker.service`, `docker.socket`, `containerd.service`), `ssh.service` and `ssh.socket` (socket
   activation; added by the security follow-up round, security review condition, decided by the orchestrator,
-  2026-11-15) and the reporter's own two, the `FragmentPath`, `DropInPaths` and `EnvironmentFiles` that `systemctl show`
+  2026-11-15), RHEL's `sshd.service` and `sshd.socket` ("As built, gaps") and the reporter's own two, the `FragmentPath`, `DropInPaths` and `EnvironmentFiles` that `systemctl show`
   names, so a drop-in under `/run`, one of `system.control` and `/etc/default/docker` count as well (proposed: the rest
   of this list of units).
 - `accounts` (S1, security review condition, decided by the orchestrator, 2026-11-15): the accounts with uid 0, the
@@ -6361,7 +6361,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      but the reader stops first with exit 9, since `check_sshd_match` runs before any `sshd -T` (R8 of the review,
      2026-11-17);
   7. an `Include` names anything but entries directly in `/etc/ssh/sshd_config.d/` (relative ones below `/etc/ssh`,
-     as sshd takes them; no `..`, no subdirectory);
+     as sshd takes them; no `..`, no subdirectory), with one named exception since "As built, gaps" (e): exactly
+     `/etc/crypto-policies/back-ends/opensshserver.config`;
   8. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check; or an entry
      directly in it is neither a regular file, a symlink nor a directory, such as a FIFO or a device, which sshd's glob
      would load and the report could neither hash nor read without blocking (S5 of the security review of the Match
@@ -6450,6 +6451,112 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `/etc/ssh/ssh_known_hosts`, `~/.rhosts`, `~/.shosts`, `/etc/krb5.keytab`, `~/.k5login`); rule 6 only keeps them
   out of blocks on a connection's criterion. A residual of the same class as PAM and passwords, which the report does
   not cover either.
+- **As built, gaps** (2026-11-17; the gaps left after "As built, Match blocks", decided by the coordinator, readings
+  decided by the orchestrator, 2026-11-17): (a) **RHEL's units**: `sshd.service` and `sshd.socket` stand in `units`
+  beside Debian's `ssh.service` and `ssh.socket`. The templates `ssh@.service` and `sshd@.service` do not: `systemctl
+  show` loads no template by its name, and they run only behind a socket with `Accept=yes`, which (c) refuses. (b)
+  **The command line of the sshd unit**: `sshd -T` read only the files, while `-o` on the command line of the running
+  daemon outranks them and `-f` names another file. For `ssh.service` and `sshd.service` the reporter reads `Id`,
+  `LoadState`, `ActiveState`, `MainPID`, `ExecStart`, `Environment`, `UnsetEnvironment` and `EnvironmentFiles` from
+  `systemctl show`, that is after every drop-in, as systemd loaded the unit; an alias (Debian's `sshd.service`, whose
+  `Id` is `ssh.service`) counts once, in the command line and in `units`, where every unit stands under its `Id` (R7
+  of the review of the gaps); a unit not found, masked or broken stops the run while its sshd still runs, a
+  `MainPID` other than 0 or an `ActiveState` of active, activating, reloading or deactivating (S10, decided by the
+  orchestrator, 2026-11-17), and is skipped otherwise. `Environment=` of an sshd unit must be empty, since it could
+  set `LD_PRELOAD` or any other variable for sshd (S9, decided by the orchestrator, 2026-11-17), and every
+  `EnvironmentFile=` of the unit is read exactly once, whether `ExecStart` names a variable or not (R8/S8, decided by
+  the orchestrator, 2026-11-17). A loaded unit with a `MainPID` of 0 passes only when it is `inactive` or `failed`; an active,
+  activating or reloading one stops the run (S4 of the review of the gaps). Every `sshd -T` runs the program of the
+  unit by its path, never one `PATH` finds, or, without an sshd unit, the first of `/usr/sbin/sshd`,
+  `/usr/bin/sshd` and `/sbin/sshd` there is (S6); two units with different programs stop the run. It stops with exit 9 and no report when the unit has not exactly one `ExecStart=`; its program is
+  not `/usr/sbin/sshd`, `/usr/bin/sshd` or `/sbin/sshd`, or `argv[0]` differs from it; a word of `argv[]` holds
+  anything but letters, digits and `_.,:/@+^%=$-`, or an empty word, since `systemctl show` joins the words by blanks
+  and a quote, a blank inside a word or a brace would read otherwise than systemd ran it; a variable other than
+  `$SSHD_OPTS` (Debian, `/etc/default/ssh`), `$OPTIONS` (RHEL, `/etc/sysconfig/sshd`) or `$CRYPTO_POLICY` (RHEL 8,
+  see (e)) stands in it, or one of them in braces; such a variable is unset by `UnsetEnvironment=` or set in the
+  environment of the service manager (`systemctl show-environment`); an
+  `EnvironmentFiles=` path holds a glob (`*`, `?`, `[`), a blank or a dot level, or anything else the parse of the
+  show output would cut (R3 and S3 of the review of the gaps); an environment file of the unit, read through the walk
+  of `SSHD_PL` (every level and a symlink's target root's alone, not writable by group or others, a regular file; S5),
+  then by `ENV_PL`, holds a NUL, CR or backslash anywhere (systemd carries a comment over a line ending in a
+  backslash), a quote that does not enclose the whole value, `$` or a backtick, a line that is neither empty, a `#`
+  or `;` comment nor `NAME=value`, or any other name than the one its file may set: `SSHD_OPTS` in
+  `/etc/default/ssh`, `OPTIONS` in `/etc/sysconfig/sshd`, `CRYPTO_POLICY` in the crypto policy, none in any other
+  file, since `LD_PRELOAD` or `OPENSSL_CONF` would change sshd (S5, decided by the orchestrator, 2026-11-17); beside
+  `OPTIONS`, `/etc/sysconfig/sshd` may set RHEL's own `SSH_USE_STRONG_RNG` with a value of digits alone, since it
+  opens no way in and a RHEL installation as shipped should not stop (decided by the orchestrator, 2026-11-17); the value, split at blanks as systemd splits `$NAME`, and the words of
+  `ExecStart` hold another argument than `-D`, `-e`, `-q`, `-4`, `-6`, `-f /etc/ssh/sshd_config` and `-o
+  Keyword=value` (also `-oKeyword=value`, the value of the same characters as above); an `-o` sets `Match`,
+  `Include`, one of the seven values of the report or `AuthorizedKeysFile2`; or `ssh.service` and `sshd.service`
+  are two units with different `-o` options. A later environment file replaces the value only where it sets the
+  variable, and one that does not leaves the earlier value, as in systemd (R2 of the review of the gaps); one that is
+  not there sets nothing. **Reading: pass on, not refuse** (decided by the orchestrator, 2026-11-17): every other
+  `-o` goes to each `sshd -T`, global and per account, before `-C`, so the report shows what the running daemon
+  applies and `sshd -T` checks the same command line it does; refusing every `-o` would stop hosts that set a port
+  or a log level that way, and passing on is safe, since the values are plain words in their own arguments, no shell
+  sees them and none can set what the report carries. **The running daemon**: with a `MainPID` other than 0,
+  `/proc/<MainPID>/cmdline` must equal the expected command line word for word, or, since sshd sets its title, read
+  `sshd: <the words joined by blanks> [listener] <n> of <n>-<n> startups`; otherwise the run stops with exit 9 (root
+  changed the unit or its environment file since the start, or started sshd otherwise). A `MainPID` of 0 (a stopped
+  unit, or one a socket with `Accept=no` has not started yet) compares nothing: the next start takes the command line
+  read. (c) **Sockets** (decided by the orchestrator, 2026-11-17): `ssh.socket` or `sshd.socket` with `Accept=yes`
+  starts one `sshd -i` per connection through the template, with no daemon to compare, so it stops the run (exit 9)
+  unless it is inactive and disabled or masked, as Debian 12 ships `ssh.socket`. (d) **Another name for the login** (decided by the coordinator; the rule as decided by the orchestrator, 2026-11-17,
+  on the review of the gaps, replacing the reading of `sssd.conf`): sshd compares `Match User` with the name of the
+  login as the client sent it, while `sshd -T -C user=<account>` gives the values for the account's own name. A
+  source of `passwd` beyond files may resolve the login under a second name: sss resolves `name@<domain>` and
+  `<DOMAIN>\name` to the account whatever `case_sensitive` says, and it ignores `case_sensitive = true` for AD and
+  trusted subdomains, so the second name is not a matter of case alone. The reporter reads the `passwd` lines of
+  `/etc/nsswitch.conf`, each one where it stands twice, through the walk of `SSHD_PL` (on RHEL authselect makes the
+  file a symlink; R1 of the review of the gaps): `files` and `systemd` count as safe, `compat` only when the
+  `passwd_compat` line names only these (`compat` itself counting as unsafe there; without that line glibc reads the
+  `+` and `-` entries from nis, so `compat` alone counts as unsafe, R10, decided by the orchestrator, 2026-11-17), and every other
+  source, `sss` included whatever `sssd.conf` sets, counts as one that may resolve another name; so does a file
+  without a `passwd` line, or no `/etc/nsswitch.conf` at all (fail closed). Then `SSHD_PL` stops at any `Match` line
+  with a `User` criterion (exit 9, the message names the source), whatever the block sets. `Match Group` stays
+  allowed: sshd compares the names of the account's groups, which come by its own name (`pw_name`), not by the name
+  the client sent (S7); `group` and `initgroups` are therefore not read. **Residuals** (decided by the orchestrator, 2026-11-17): root
+  can make sshd load a configuration (SIGHUP, `systemctl reload`) and change the files back before the next run;
+  the report then shows files and values other than the running daemon's until it is restarted or reloaded again,
+  a residual of root like every other in 16.16, and the comparison of the command line does not cover it, since a
+  reload keeps the command line. Accounts that NSS does not enumerate (sssd without `enumerate = true`, the default)
+  stand in no `getent passwd`, so the report lists neither them nor their key files; a global keys or principals
+  command or a CA without a principals file, which open such accounts, stays visible in `accounts.sshd`. The title
+  joins the words by blanks, so it cannot tell `-o A=b` from one word `-o A=b`; the check of `argv[]` above refuses
+  every such word in the unit. The environment of the service manager (`systemctl show-environment`, `systemctl
+  set-environment`, `DefaultEnvironment=`) reaches sshd beyond the three names the reporter checks there; a fixed list
+  of names would be too brittle, so it stays a residual (S9, decided by the orchestrator, 2026-11-17). The source `systemd` also asks further userdb services below `/run/systemd/userdb/`,
+  whose resolution of names the reporter does not check. A second sshd started by `ExecStartPost=`, `ExecReload=`,
+  another unit or the `Service=` of a socket with `Accept=no` is not read by the reporter (each decided by the
+  orchestrator, 2026-11-17). (e) **RHEL's crypto policy and the `ExecStart` block** (the formats checked by the
+  coordinator's reading of the sources on 2026-11-17, decided by the coordinator): `systemctl show` prints each entry
+  as `{ path=… ; argv[]=… ; ignore_errors=… ; start_time=[…] ; stop_time=[…] ; pid=… ; code=… ; status=… }` with the
+  words of `argv[]` joined by blanks and not expanded; the reporter takes exactly this block, `path=` equal to
+  `argv[0]`, and stops on any other form or on more than one entry. RHEL 8 starts `sshd -D $OPTIONS
+  $CRYPTO_POLICY` with `EnvironmentFile=-/etc/crypto-policies/back-ends/opensshserver.config`: `$CRYPTO_POLICY` is
+  taken only from that file, which goes through the walk of `SSHD_PL` (levels and target root's alone, usually a
+  symlink into `/usr/share/crypto-policies/`), is read by `ENV_PL` from the bytes the walk read and stands with
+  `content_sha256` in `files.sshd`; its value may hold only `-o<Keyword>=<value>` or `-o <Keyword>=<value>` with
+  `Ciphers`, `MACs`, `KexAlgorithms`, `GSSAPIKexAlgorithms`, `HostKeyAlgorithms`, `PubkeyAcceptedKeyTypes`,
+  `PubkeyAcceptedAlgorithms`, `CASignatureAlgorithms`, `HostbasedAcceptedAlgorithms` or `RequiredRSASize`, and these
+  `-o` go to `sshd -T` like every other; another environment file setting it stops the run. RHEL 9 names the same
+  file by an `Include` in `sshd_config.d/50-redhat.conf`: that exact path is the one exception of rule 7, the file
+  goes through the same walk and grammar, may set only these keywords (no `Match`, no `Include`) and stands with
+  `content_sha256` in `files.sshd`. Each departure stops the run with exit 9. Proof on Debian 12 and on RHEL 8 and 9
+  is open: the fixtures follow the unit files of the distributions, while the content of `/etc/sysconfig/sshd`,
+  `50-redhat.conf`, `opensshserver.config`, `ssh.socket` and `ssh@.service` and `systemctl show` of a template are
+  built from what is known, not from a real host. Tests: `test/deploy/integrity-reporter.test.ts` (the groups "the command line of
+  sshd": the options of `/etc/default/ssh` and `/etc/sysconfig/sshd` passed to `sshd -T` and per account, the
+  listener's title and a raw command line, an alias with different answers read once, every refusal of (b) and (c)
+  with exit 9 and the old report kept; "Match User while passwd has a source beyond files": sss with `case_sensitive
+  = true`, ldap, `passwd_compat` beyond files or naming compat and a file without a `passwd` line stopping, `Match
+  Group` under sss, files and systemd, compat without or with a `passwd_compat` of files and authselect's symlink
+  written, a symlink to a file group may write stopping; "the environment files and command line of the sshd unit":
+  an earlier value kept, every refusal of S5, R3 and R4; "the state and program of the sshd unit": S4 and S6;
+  "every environment file, Environment= and a unit that is gone": R8, S9, S10, R9 with exit 9 and exit 5, R10;
+  "RHEL's crypto policy and the ExecStart block":
+  RHEL 8's `$CRYPTO_POLICY` passed on and pinned, RHEL 9's Include read and pinned, every refusal of (e) with exit 9),
+  `test/deploy/sshd-match-scan.test.ts` (RHEL 9's Include of the crypto policy passes the reader).
 - **Release hardening of 4f-1d-3** (decided by the coordinator, 2026-11-16): (a) immutable releases are a required
   repository setting before the first release (`docs/releasing.md` step 2), so `image-digest.txt` cannot be replaced
   after publication and the tag stays on its commit; the release notes stay editable, so the attached file, not the
