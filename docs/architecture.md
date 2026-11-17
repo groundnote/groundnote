@@ -5823,7 +5823,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `/etc/pam.d/`; `sudoers` `/etc/sudoers` and `/etc/sudoers.d/`; `polkit` `/etc/polkit-1/rules.d/` and
   `/usr/share/polkit-1/rules.d/`; `docker` `/etc/docker/daemon.json`; `preload` `/etc/ld.so.preload`; `fuse`
   `/etc/fuse.conf`, whose `user_allow_other` decides whether other processes see an account's FUSE mount at all
-  (residual R29, decided by the orchestrator, 2026-11-15); `cron` `/etc/crontab`, `/etc/cron.d/`, `/etc/cron.hourly/`,
+  (R29, decided by the orchestrator, 2026-11-15; while it is set the run stops with exit 10, "FUSE of an account"
+  below, decided by the orchestrator, 2026-11-17); `cron` `/etc/crontab`, `/etc/cron.d/`, `/etc/cron.hourly/`,
   `/etc/cron.daily/`, `/etc/cron.weekly/`, `/etc/cron.monthly/` and
   `/var/spool/cron/crontabs/` (S2, security review condition, decided by the orchestrator, 2026-11-15); `reporter` the
   reporter's script and config; `groundnote_json` the host file mounted into the container. A file that does not exist
@@ -6081,7 +6082,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     rather than a report the service would refuse as `unreadable`. Past any other bound the run stops with exit 7 and
     names the list. Exit codes: 2 usage, 3 config, key or report directory, 4 R17, 5 a host value, 6 the walk or its
     timeout, 7 a bound, 8 `fs.protected_hardlinks` not 1 (B2 below), 9 an sshd configuration the report cannot vouch
-    for ("As built, Match blocks" below, rule (e)); every failed run writes nothing.
+    for ("As built, Match blocks" below, rule (e)), 10 a FUSE setting or mount by which an account could show sshd
+    other files than the report ("FUSE of an account" below); every failed run writes nothing.
   - **Refused files of an account** (security review condition, decided by the orchestrator, 2026-11-15): a key file
     is read by a bounded helper, a symlink followed only when every level of the path belongs to root or the account,
     only a regular file outside `/proc`, `/sys` and `/dev`, at most 1 MiB, each line fed to `ssh-keygen` on its own
@@ -6129,10 +6131,15 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     service answer `stale`, and the holders wait and stop after 2 h. Accepted because the stop is loud, not silent.
     The same class holds a key file, principals file or crontab that turns unreadable (`EACCES`) or into a symlink
     loop (`ELOOP`) in a race between its check and its `stat`: the run stops with exit 5 (S34, decided by the
-    orchestrator, 2026-11-15). A FUSE mount an account makes in its home only while the run is under way stops the run
-    with exit 6: root gets `EACCES` on its root, and only mounts of the mount table read at the start are pruned, by their name
-    before the `lstat` (R18, decided by the orchestrator, 2026-11-15); a FUSE mount that exists at the start stops
-    nothing.
+    orchestrator, 2026-11-15). A FUSE mount an account makes only while the run is under way stops the run with exit 6:
+    root gets `EACCES` on its root, and only mounts of the mount table read at the start are pruned, by their name
+    before the `lstat` (R18, decided by the orchestrator, 2026-11-15). That `EACCES` is sure, since the run stops with
+    exit 10 while an account could give its mount `allow_other` or root could look into it otherwise ("FUSE of an
+    account" below, decided by the orchestrator, 2026-11-17); a FUSE mount of an account without `allow_other` that
+    exists at the start stops nothing, one with it stops the run with exit 10. A FUSE mount without `allow_other`
+    that appears during the run in a mount namespace of sshd's own stays unseen by the reporter (no exit 6, since the
+    walk reads the namespace of PID 1); sshd gets `EACCES` from it as the reporter would, so it takes no key from it,
+    the safe direction.
   - **S32, only reported files leave the walker** (security review blocker, decided by the orchestrator, 2026-11-15):
     the walker built and wrote the full path of every setuid or setgid file, an account's own ones included, and bash
     held all records before S17 filtered them; 1300 levels of 255-character names with an own `u+s` file on each made
@@ -6259,15 +6266,93 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   - **Residual: a snapshot** (decided by the orchestrator, 2026-11-15): a run can be seen from outside (timer, process
     list, inotify), and an account can show a harmless `authorized_keys` while it runs; the report holds what was
     there at that moment.
-  - **Residual R29** (decided by the orchestrator, 2026-11-15): a FUSE daemon of an account may answer every process
-    differently, so the reporter, now reading as the account, may still see another file than sshd does, and an entry
-    may be missing without a word. Root and processes of other accounts see an account's FUSE mount directly only when
-    `/etc/fuse.conf` holds `user_allow_other`; the guide advises against setting it, and the report binds the file in
-    `files.fuse` (decided by the orchestrator, 2026-11-15). That is not the only way: a mount namespace of the
-    account, reached through a magic link below `/proc`, could show its FUSE mount without the option, and
-    `RESOLVE_NO_MAGICLINKS` closes that way (S41, decided by the orchestrator, 2026-11-15).
+  - **FUSE of an account** (replaces residual R29 of 2026-11-15, decided by the orchestrator, 2026-11-17): a FUSE
+    daemon may answer every process differently, so a mount of an account that sshd can look into may show sshd
+    another file than the reporter, or hide an entry without a word. The kernel lets a process into a FUSE mount
+    without `allow_other` only when its real, effective and saved uid and gid are all the owner's
+    (`fuse_allow_current_process`); sshd reads key and principals files under `temporarily_use_uid` with real uid
+    root, and `KEY_PL` keeps real and saved uid root, so both get `EACCES` from such a mount alike: sshd takes no key
+    from it, the report shows `refused` `unreadable`, and signing refuses that. `fusermount` grants a plain account
+    `allow_other` only while `/etc/fuse.conf` holds `user_allow_other`. So the reporter checks at the start, before it
+    reads the sshd configuration or any path of an account, and stops with exit 10 and no report when
+    (a) `/etc/fuse.conf` holds `user_allow_other`: a line that is this word once a `#` with all after it and the
+    blanks around it (space, tab, CR, VT, FF) are gone, as `fusermount` reads it, a last line without a line feed
+    counting too (stricter than `fusermount`, which skips it). Message: `/etc/fuse.conf sets user_allow_other, so an
+    account's FUSE mount could show sshd other files than the report; remove the line (docs/guide/host-integrity.md);
+    no report written`. A `/etc/fuse.conf` that is there but no regular file (opened with `O_NOFOLLOW` like every
+    file root manages) or cannot be read stops with exit 10 as well, named so; none at all is fine. The file must
+    belong to root and be writable by root alone, else exit 10: `/etc/fuse.conf belongs to <user> with mode <mode>,
+    not to root alone, so an account could put user_allow_other into it after this check; sudo chown root:root
+    /etc/fuse.conf and sudo chmod go-w /etc/fuse.conf (docs/guide/host-integrity.md); no report written`. `/etc` and `/`
+    are root's alone already, since the configuration's directory is checked along every level before (exit 3), so
+    no account can put the file there or swap it. An account that may write the file could add `user_allow_other` right after the check and mount with `allow_other`, and R18's `EACCES` would no
+    longer be sure (S1 of the security review of FUSE, decided by the orchestrator, 2026-11-17);
+    (b) `/sys/module/fuse/parameters/allow_sys_admin_access` (since Linux 6.0) is `Y`, which lets a process with
+    `CAP_SYS_ADMIN` into every FUSE mount, so the walk and `SSHD_PL` would look into an account's mount: `the fuse
+    module's allow_sys_admin_access is Y, so root looks into an account's FUSE mount; set it to N
+    (docs/guide/host-integrity.md); no report written`. A file that is there but cannot be read stops alike. With no
+    such file (an older kernel, or no `fuse` module loaded) the reporter does not rebuild kmod's reading (quotes,
+    escapes, aliases such as `fs-fuse`, `char-major-10-229` or `devname:fuse`), but stops fail closed: every file in
+    `/etc/modprobe.d`, `/run/modprobe.d`, `/usr/local/lib/modprobe.d`, `/usr/lib/modprobe.d` and `/lib/modprobe.d`,
+    not only `.conf`, a place that is a regular file read as one as kmod does, and `/proc/cmdline` are searched for the
+    string `allow_sys_admin_access`, any case, `-` for `_`, after every backslash is dropped together with a line feed
+    right after it, as kmod reads `\X` as `X` and a `\` at a line's end as its continuation (`freadline_wrapped`;
+    third round of that review, decided by the orchestrator, 2026-11-17); found in whatever
+    form or with whatever value, comments included, it stops with exit 10: `<file> names allow_sys_admin_access while
+    the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once
+    it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows, but not on a kernel
+    before 6.0, which has no such value and where only removing the mention helps (docs/guide/host-integrity.md); no
+    report written`, the file shown by `printf '%q'`. Before Linux 6.0 the sysfs file is missing with the module
+    loaded too (RHEL 8 and 9, Ubuntu 22.04, Debian 11), so there the mention alone decides. A file whose read fails
+    stops alike, never counts as empty. Every place, file and
+    symlink's target there must be root's alone along every level as SSHD_PL checks it (no level, symlink or file of
+    another owner or writable by group or others, nothing below `/proc`, `/sys` or `/dev`), and SSHD_PL reads a file
+    only after that check: else exit 10, `<path><reason>, so the report cannot trust what the fuse module would load
+    with; …`; a file that cannot be read stops alike. Two entries pass over as kmod does (third round of that review,
+    decided by the orchestrator, 2026-11-17): a symlink to exactly `/dev/null`, the way kmod and systemd mask a file
+    of the same name, counts as empty and is not read, while every other target below `/dev` stops; and a
+    subdirectory, which kmod does not read, once SSHD_PL found it and its levels root's alone, else exit 10. It does
+    not run `modprobe -c`, which the unit's
+    `ProtectKernelModules=yes` would leave unsure. A host without the sysfs file and without the string passes: an
+    unknown state counted as a stop would stop every host without `fuse` (S2 of the security review of FUSE and its
+    second round, decided by the orchestrator, 2026-11-17). The bound of this check, a residual of root's own acts: a
+    value set at load time without the name standing in modprobe.d, such as an `install` or `softdep` line that builds
+    the name at run time, a udev rule with `ATTR{parameters/allow_sys_admin_access}`, a tmpfiles line `w /sys/…`, or
+    another helper named in `/proc/sys/kernel/modprobe`;
+    (c) the mount table of PID 1, read once at the start (the table whose mounts the walk prunes, R18), holds a FUSE
+    mount, `fstype` `fuse` or `fuseblk`, alone or followed by `.` and a subtype, whose `fs-options` carry
+    `allow_other` but not the option `user_id=0`, as one an account made while `user_allow_other` was still set:
+    `<target> is a FUSE mount of uid <n> with allow_other, which could show sshd other files than the report; unmount
+    it (sudo umount <target>) and keep user_allow_other out of /etc/fuse.conf; no report written`, the target shown
+    by `printf '%q'`, `<n>` the value of `user_id=` or `none`. The same rule holds for the mount table of the running
+    sshd (MainPID of the sshd unit) when its `/proc/<pid>/ns/mnt` differs from that of PID 1, as under `PrivateTmp=`,
+    `ProtectSystem=` or `ReadOnlyPaths=` on the unit: a mount left there is missing from the table of PID 1. That check
+    runs where the MainPID is known, in the check of the sshd unit, after the sshd configuration (root's alone, which
+    no FUSE mount of an account covers) and before any path of an account: `<target> is a FUSE mount of uid <n> with
+    allow_other in the mount namespace of the sshd of <unit> (MainPID <pid>), which could show sshd other files than
+    the report; restart sshd, whose new namespace leaves the mount behind (sudo systemctl restart <unit>), and keep
+    user_allow_other out of /etc/fuse.conf; no report written` (S3 of the security review of FUSE, decided by the
+    orchestrator, 2026-11-17). After `findmnt --task <pid>` the reporter reads `/proc/<pid>/ns/mnt` again; another
+    namespace, or a process gone, stops the run with exit 5, since the table may be that of another process (second
+    round of that review, 2026-11-17).
+    Not refused, since root on the host is beyond the contract and the rest is no way for an account: a FUSE mount
+    with `user_id=0`, which only root makes (`lxcfs` under `/var/lib/lxcfs` and its files below `/proc` in a
+    container, `snapfuse` for snaps in a container, an `sshfs` or `rclone` mount of root), whatever its options;
+    `fusectl` under `/sys/fs/fuse/connections`, no file system of a FUSE daemon; an account's mount without
+    `allow_other` (`gvfsd-fuse` under `/run/user/<uid>/gvfs`, the document portal, an AppImage), skipped as R18 says;
+    a FUSE mount in a mount namespace of the account, which is not in the table of PID 1, which sshd does not see and
+    `RESOLVE_NO_MAGICLINKS` keeps the reporter out of (S41, decided by the orchestrator, 2026-11-15). While (a) and
+    (b) hold, no mount an account makes during the run has `allow_other` or lets root in, so R18 (exit 6) covers
+    every mount that appears after the start. Residual: root setting `user_allow_other` or `allow_sys_admin_access`
+    while a run is under way and an account mounting in that window, which the next run stops at, and a setuid FUSE
+    helper other than `fusermount` that grants `allow_other` without `/etc/fuse.conf` (none on Debian, Ubuntu or
+    RHEL as shipped), such as a `fusermount` of a libfuse built with another `sysconfdir`, which reads
+    `/usr/local/etc/fuse.conf`, all root's own acts. Before Linux 5.8 the kernel lists `mountinfo` without a cursor, so
+    an account that unmounts its own mounts while the table is read may make it skip a later entry, also a FUSE mount
+    with `allow_other` left from a time `user_allow_other` was set; accepted, since the next run reads the table again.
+    `files.fuse` keeps binding the file.
   - `KEY_PL` reads a principals file itself, at most 1 MiB, and hands the bytes it read to `sha256sum`, never the
-    file: a read error, as EIO from a FUSE mount of the account, makes it `refused` `unreadable` instead of stopping
+    file: a read error, as EIO from a FUSE mount of root, makes it `refused` `unreadable` instead of stopping
     the run (R24), and so does an opened file whose path cannot be resolved, which no longer fails open (R25) (each
     decided by the orchestrator, 2026-11-15). `Digest::SHA` stays unused because Debian ships it outside `perl-base`.
   - Files root manages are opened with `O_NOFOLLOW` as regular files; a symlink in a hashed directory stands with the
@@ -6639,9 +6724,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      read and checked, and a symlink by its target text (`sha256`) and by `content_sha256`, that SHA-256 of what it
      leads to (S8); `emit_file` takes both over without opening the file again (`SshdFile`, only in `files.sshd`; `v`
      stays 1 as in (d)), since a target text alone lets the file behind it change unseen. **Residual, follow-up point**
-     (decided by the orchestrator, 2026-11-17), beside R29: with `user_allow_other` a FUSE daemon can report uid 0 and
-     0755 to the walk and give the reporter other bytes than sshd; the follow-up is `statfs` on every level, refusing
-     FUSE and network file systems;
+     (decided by the orchestrator, 2026-11-17): with `user_allow_other` a FUSE daemon of an account could report uid 0
+     and 0755 to the walk and give the reporter other bytes than sshd, which now stops the run with exit 10 ("FUSE of
+     an account", decided by the orchestrator, 2026-11-17); the follow-up, `statfs` on every level refusing FUSE and
+     network file systems, stays for mounts of root and of other hosts;
   9. the output of `sshd -T`, global or for an account, lacks one of the seven keywords of the report; the message
      names it and whose output it is (decided by the orchestrator, 2026-11-16). `sshd_value` compares keywords
      without regard to case, since OpenSSH 10 prints them in CamelCase (`AuthorizedKeysCommand`) and older versions
