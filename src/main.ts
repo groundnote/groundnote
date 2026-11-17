@@ -36,6 +36,7 @@ import { readSealedReport, type SealedOps } from "./ops/sealed-app.js";
 import { chainKeys, listEpochs, type EpochOut } from "./sealed/chain-store.js";
 import { nodeReportFs } from "./sealed/integrity-report.js";
 import { newestManifest } from "./sealed/manifest-store.js";
+import { callerStoreFor } from "./sealed/caller-store.js";
 import { ChannelPresence, NonceWindow, SpawnBudget, type KeyholderChannelView } from "./sealed/channel.js";
 import { removedSealedScopes } from "./sealed/scope-guard.js";
 import { IMAGE_SSH_KEYGEN, resolveSshKeygen, verifySshSignature } from "./sealed/ssh-signature.js";
@@ -214,7 +215,9 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const configured = config.scopes.map((s) => s.name);
   const lock = new BackupLock();
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null });
+  // One store for both listeners: the channel takes a `caller` value in, the release routes hand it out (16.17 4g-4).
+  const callerStore = callerStoreFor(config.sealed);
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore });
 
   const presence = new ChannelPresence();
   const epochsOf = (scope: string): EpochOut[] => (scopes.exists(scope) ? listEpochs(scopes.open(scope)) : []);
@@ -244,6 +247,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
             scopeDb: (scope) => (scopes.exists(scope) ? scopes.open(scope) : undefined),
             integrity: { report: () => readSealedReport(sealed, now()), manifest: () => newestManifest(ops.db) },
             log,
+            callers: callerStore,
           },
         });
   } catch (error) {
@@ -338,6 +342,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       await stopMemory();
       await opsListener.close();
       await channel.listener?.close();
+      callerStore.clear();
       await indexer?.stop();
       await lock.idle();
       reranker.flush();

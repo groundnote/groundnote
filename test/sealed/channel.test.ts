@@ -24,6 +24,7 @@ import { sshKeyBlob, type IntegrityReport } from "../../src/sealed/statements.js
 import { holderId, KEYGEN, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { REPORT_VALUES } from "../support/integrity.js";
 import { chainKeys as testChainKeys, strictSet } from "../support/sealed-chain.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
 
 // Invented holders and keys only (AGENTS.md); X25519 and ed25519 test keys, never a Secure Enclave key (16.9).
 const NOW = new Date("2026-11-12T10:00:00.000Z");
@@ -104,7 +105,7 @@ function harness(verifyGate?: Promise<void>, startedAt: Date = new Date(NOW.getT
   };
   const integrity = { reads: 0, read: { ok: false, code: "sealed-manifest-report-missing", reason: "absent" } as ReportRead, manifest: null as StoredManifest | null };
   const channelIntegrity = { report: () => { integrity.reads += 1; return integrity.read; }, manifest: () => { integrity.reads += 1; return integrity.manifest; } };
-  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, scopeDb: () => undefined, peer: () => "10.0.0.7", integrity: channelIntegrity, log: jsonLogger((line) => logs.push(line)) });
+  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, scopeDb: () => undefined, peer: () => "10.0.0.7", callers: new CallerStore(30_000), integrity: channelIntegrity, log: jsonLogger((line) => logs.push(line)) });
   return { app, asked, spawns, presence, clock, logs, chainReads, integrity };
 }
 
