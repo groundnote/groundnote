@@ -12,7 +12,16 @@ import { sshKeyBlob } from "./statements.js";
  */
 
 export type SshSignatureCode = "sealed-signature-malformed" | "sealed-not-a-signer" | "sealed-signature-invalid";
-export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: SshPublicKey } | { ok: false; code: SshSignatureCode };
+/**
+ * `timeout`: `ssh-keygen` was killed after `VERIFY_TIMEOUT_MS` and gave no verdict. Every caller refuses it as the invalid
+ * signature it was before; the holder's integrity check alone answers it as a transport error (16.16, 4f-1e-2b-1 point 8).
+ */
+export interface SignatureTimeout {
+  ok: false;
+  code: "sealed-signature-invalid";
+  timeout: true;
+}
+export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: SshPublicKey } | { ok: false; code: SshSignatureCode } | SignatureTimeout;
 
 /**
  * The holder's proof of possession of its `auth_key` at enrollment (D425). Not a statement of `SEALED_STATEMENTS`: it is
@@ -71,12 +80,22 @@ export function resolveSshKeygen(configured: string): string {
   throw new Error("sealed-ssh-keygen-missing: no executable ssh-keygen at the configured path");
 }
 
-function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<number> {
+function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<{ code: number; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(keygen, args, { shell: false, stdio: ["pipe", "ignore", "ignore"], timeout: VERIFY_TIMEOUT_MS });
-    child.on("error", reject);
+    const child = spawn(keygen, args, { shell: false, stdio: ["pipe", "ignore", "ignore"] });
+    // An own timer rather than spawn's `timeout`, so the kill is known to be ours and not a signal from elsewhere.
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, VERIFY_TIMEOUT_MS);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     child.on("close", (code) => {
-      resolve(code ?? -1);
+      clearTimeout(timer);
+      resolve({ code: code ?? -1, timedOut });
     });
     // ssh-keygen may exit before it read the whole message (a malformed signature file), which closes the pipe: that is
     // EPIPE and the exit code says why. Any other write error is a broken spawn and must not pass as an answer.
@@ -108,8 +127,8 @@ export async function verifySshSignature(input: {
     const sig = join(dir, "message.sig");
     writeFileSync(allowed, `signer namespaces="${input.namespace}" ${key}\n`, { mode: 0o600, flag: "wx" });
     writeFileSync(sig, input.signature, { mode: 0o600, flag: "wx" });
-    const code = await runVerify(input.keygen, ["-Y", "verify", "-f", allowed, "-I", "signer", "-n", input.namespace, "-s", sig], input.message);
-    if (code !== 0) return { ok: false, code: "sealed-signature-invalid" };
+    const { code, timedOut } = await runVerify(input.keygen, ["-Y", "verify", "-f", allowed, "-I", "signer", "-n", input.namespace, "-s", sig], input.message);
+    if (code !== 0) return timedOut ? { ok: false, code: "sealed-signature-invalid", timeout: true } : { ok: false, code: "sealed-signature-invalid" };
     return { ok: true, fingerprint: sshFingerprint(key), key };
   } finally {
     rmSync(dir, { recursive: true, force: true });

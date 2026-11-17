@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { beforeAll, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { resolveSshKeygen, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN, sshKey, sshSign } from "../helpers/sealed-keys.js";
 import type { SshTestKey } from "../helpers/sealed-keys.js";
+import { tempDir } from "../support/db.js";
 
 const NS = "groundnote-sealed-confirm";
 const message = Buffer.from('{"v":1}', "utf8");
@@ -56,5 +58,22 @@ describe("sealed SSH signatures", () => {
     expect(() => resolveSshKeygen("ssh-keygen")).toThrow(/sealed-ssh-keygen-missing/);
     expect(() => resolveSshKeygen("/usr/bin")).toThrow(/sealed-ssh-keygen-missing/);
     expect(() => resolveSshKeygen("/nonexistent/ssh-keygen")).toThrow(/sealed-ssh-keygen-missing/);
+  });
+});
+
+describe("a verification that times out (4f-1e-2b-1 point 8)", () => {
+  it("marks the refusal with timeout: true beside sealed-signature-invalid, an invalid signature without it", async () => {
+    const hanging = join(tempDir("sshsig-hang-"), "ssh-keygen");
+    writeFileSync(hanging, "#!/bin/sh\nexec sleep 30\n", { mode: 0o700 });
+    const signature = sshSign(ed, NS, message);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const pending = verifySshSignature({ keygen: hanging, namespace: NS, message, signature, signers: [ed.publicKey] });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await pending).toEqual({ ok: false, code: "sealed-signature-invalid", timeout: true });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await verify(signature, [ed.publicKey], Buffer.from('{"v":2}', "utf8"))).toEqual({ ok: false, code: "sealed-signature-invalid" });
   });
 });

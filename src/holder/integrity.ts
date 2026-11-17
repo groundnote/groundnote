@@ -61,7 +61,8 @@ export type IntegrityOutcome =
    * was checked before the deviation; a `seq` or `values` deviation of an unverified manifest stops all the same.
    */
   | { result: "deviation"; code: IntegrityCode; reason: IntegrityReason; fields: IntegrityField[]; verified: boolean }
-  | { result: "failed" };
+  /** No verdict: a transport error, or `timeout` where `ssh-keygen` was killed before it answered (4f-1e-2b-1 point 8). */
+  | { result: "failed"; cause?: "timeout" };
 
 /** The strict tier decides stop or wait at the signature; a standard tier `behind` or `ahead` only adds a wait (R1). */
 interface ScopeState {
@@ -132,7 +133,7 @@ async function scopeSignature(input: IntegrityInput, manifest: SealedManifest, b
   if (signature === undefined) return state === "equal" ? deviation("sealed-manifest-scope-signature", "missing") : "wait";
   const holderKeys = [...input.holderKeys, ...pinnedHolderKeys(input.served)];
   const verified = await verifyManifestScope(input.ctx, named, named.set.signers, holderKeys, bytes, signature.signature);
-  if (!verified.ok) return deviation("sealed-manifest-scope-signature", verified.code);
+  if (!verified.ok) return "timeout" in verified ? { result: "failed", cause: "timeout" } : deviation("sealed-manifest-scope-signature", verified.code);
   const counts = top.set.signers.some((signer) => sshFingerprint(signer.key) === verified.signer.fingerprint);
   return counts ? "counted" : "wait";
 }

@@ -57,6 +57,13 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     expect(await run(w, answer(w.manifest, signedBoth(w)), { last: { seq: 3, sha256: outcome.manifest.sha256 } })).toMatchObject({ result: "ok", repeat: true });
   });
 
+  it("answers a verification that timed out as failed, no deviation, so the holder asks again (4f-1e-2b-1 point 8)", async () => {
+    const w = await world();
+    const ctx = context();
+    ctx.verify.mockResolvedValue({ ok: false, code: "sealed-signature-invalid", timeout: true });
+    expect(await checkIntegrity({ ctx, fetched: answer(w.manifest, signedBoth(w)), last: null, served: w.served, holderKeys: [] })).toEqual({ result: "failed", cause: "timeout" });
+  });
+
   it.each<[string, (values: IntegrityValues) => IntegrityValues, string]>([
     ["an image digest", (v) => ({ ...v, image: { ...v.image, id: `sha256:${H("e")}` } }), "image"],
     ["a key file of authorized_keys", (v) => ({ ...v, accounts: { ...v.accounts, login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", principals: [], key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [`SHA256:${"B".repeat(43)}`] }] }] } }), "accounts"],
