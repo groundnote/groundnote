@@ -8304,7 +8304,8 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 
 ### 16.18 Cut of 4i (D443)
 
-**Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 to 4i-6
+**Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 built
+(2026-11-18, "As built, 4i-2" below); 4i-3 to 4i-6
 proposed, not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
@@ -8401,6 +8402,40 @@ list of the scope for the current `state_id` (V1) → `integrityGate()` (`pre-ch
 the floor without a call of the decrypt port; U2, V1, T1; caps at the boundary; the tests of 16.14 4i assigned to 4i-2
 below.
 
+**As built, 4i-2** (2026-11-18). The block `release` in `src/holder/config.ts`, `src/holder/release.ts`, and
+`statementsOf` in `src/holder/revocations.ts`; no caller outside tests, so no holder decides anything yet. Choices
+beyond the cut, proposed for the review:
+
+- Config: `release: {caps: {entry, scope}, endpoints: [{id, url, spki_sha256}]}`, strict; `caps` defaults to 3 and 20
+  (`RELEASE_CAPS`), each a whole number from 1 up to the ceiling 10 and 100 (`RELEASE_CAP_CEILING`, b5); at most 10
+  endpoints, ids of the sink's form and unique, URLs https without credentials. A `release` block without
+  `integrity_gate: true` is `sealed-holder-config-invalid` (b3); `pre_release_check` is no key (b4). `endpoints` is
+  read by 4i-4.
+- `decideRelease(deps, task, after)` runs the steps and then `after` (the steps of 4i-3) in one turn of the decision
+  queue, the `SerialWriter` of `state.ts` used as the queue, so the journal line of one release is written before the
+  next decision reads the journal (B1).
+- Order as cut, with three placements: the ref step comes after the lifetime and `created_at` checks; `strict` is
+  refused first (a4), the tier step then refuses only `restore`; the sid that revocations, caps and a denial's journal
+  line name is the request's (`SealedVersionRef`), which the ref step then binds to a signed entry.
+- Reasons and codes (codes proposed): `strict` → `blob-mismatch` `sealed-release-tier`; replay → `replay`
+  `sealed-release-replay`; past `expires_at` → `operation` `sealed-release-expired`; a revoked operation, a locked or
+  deleted sid → `operation` `sealed-release-revoked`, `-locked`, `-deleted`; a revocation of the request whose check
+  ran out of time → `operation` `sealed-release-revocation-unverified` (fail-closed); no pinned strict epoch → `operation`
+  `sealed-release-scope-unpinned`; a signature or binding failure → `operation` with the code of `verifyOperation`;
+  another `op` → `sealed-release-op`; `sealed-operation-lifetime`, `sealed-operation-expired`,
+  `sealed-operation-before-state`; ref, requester, sink outside → `operation` `sealed-release-ref`, `-requester`,
+  `-sink`; `max_releases` → `cap` `sealed-release-max`; caps → `cap` `sealed-release-cap-entry`, `-cap-scope`; a stop
+  or an unreadable `stop.d/` → `stopped` `sealed-holder-stop`; `fresh` → `stopped` `sealed-holder-fresh`; no list →
+  `stopped` `sealed-holder-fresh-unlisted`; the gate → `pre-check` `sealed-integrity-gate` or, should it ever answer
+  `off`, `sealed-integrity-gate-off`; `restore` → `operation` `sealed-release-restore`; the floor → `blob-mismatch`
+  `sealed-blob-floor` with the alarm of the same name.
+- Revocations of the request: one this holder holds already is not checked again; any other passes the pre-checks of
+  4h and `ssh-keygen` against the pinned strict epoch, one refused is the host's and left out (an `unlock` the host
+  forges opens nothing), one whose check ran out of time denies. 4i-2 does not store them; the relay and the direct
+  path do (4h).
+- Tests: `test/holder/release-order.test.ts`, `test/holder/release-config.test.ts`; the date pins kept over a restart
+  are the existing test of `test/holder/state.test.ts`.
+
 **4i-3 Content checks, journal line, decryption.** For every sink but `display` a signer's `SealedConfirm`
 (`unconfirmed`), its label (`label-mismatch`), the greatest `at` and `at` no later than the clock plus 5 minutes → hash
 pin and rollback (`blob-mismatch`) → date pin in the order of S11 (before the journal line, spending neither count nor
@@ -8430,6 +8465,12 @@ state releases nothing before `keyholder resume` and its lists (U2, V1). Further
   migration of 4i-4 (proposed `0045-sealed-holder-journal`, the next free number after 0044; the table above names
   it, while the row of 4i in 16.14 still says "–");
 - residual: a line whose outcome still lay in the spool and was cut with it stays unseen.
+
+From the last round of the 4i-1 review (decided by the orchestrator, 2026-11-17):
+- R10: 4i-4 brings the docs along with the migration: the 4i row of the 16.14 table ("–" → ops 0045), D443 and the
+  list of reserved migration numbers in `docs/abweichungen.md`.
+- R11: the signed outcome carries, beside the journal's length and last hash, the `prev` of the journal's last line
+  (or the line itself), so the host can check `prev` at a length one above the stored one.
 
 `src/holder/sinks.ts`: `endpoint:<id>` from the allowlist over TLS with the pinned key, body
 `groundnote-sealed-endpoint/1` (`contract`, `release_id`, `op`, `ref`, `kind`, `form`, value), then the signed report
