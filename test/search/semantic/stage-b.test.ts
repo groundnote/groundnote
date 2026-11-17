@@ -55,8 +55,8 @@ describe("stage b states (stages-b-c.md §9)", () => {
   it("names each load failure and the loading state", async () => {
     const cases = [
       ["package-missing", "package @huggingface/transformers not installed"],
-      ["model-missing", "model bge-m3 not downloaded (groundnote model fetch)"],
-      ["checksum-mismatch", "model bge-m3 files do not match their checksums"],
+      ["model-missing", "model granite-embedding-311m-multilingual-r2 not downloaded (groundnote model fetch)"],
+      ["checksum-mismatch", "model granite-embedding-311m-multilingual-r2 files do not match their checksums"],
       ["model-dir-symlink", "model directory contains a symlink"],
       ["model-dir-owner", "model directory is not owned by this user"],
       ["model-dir-writable", "model directory is group- or world-writable"],
@@ -69,7 +69,7 @@ describe("stage b states (stages-b-c.md §9)", () => {
       await handle.ready;
       expect(stage(handle).availability("acme")).toEqual({ state: "failed", duration_ms: null, reason: text });
     }
-    expect(stage(loadingHandle()).availability("acme")).toEqual({ state: "failed", duration_ms: null, reason: "model bge-m3 is loading" });
+    expect(stage(loadingHandle()).availability("acme")).toEqual({ state: "failed", duration_ms: null, reason: "model granite-embedding-311m-multilingual-r2 is loading" });
   });
 
   it("fails on an empty index, reports an incomplete one and runs on a complete one", async () => {

@@ -50,23 +50,28 @@ file. Groundnote does not ship a shared key.
 Stage b embeds the query with a local model and compares it with the stored rule vectors of each
 scope; its hits are fused with stage a (RRF). Every stage-a hit stays in the result.
 
-- **Model:** `bge-m3` (BAAI, MIT) is the default (measured on a synthetic set of 300 rules and
-  180 queries: Recall@5 0.97, about 12 ms per query, about 1.3 GB more memory, 587 MB on disk). The
-  alternative `qwen3-embedding-0.6b` (Alibaba) measured lower (Recall@5 0.92).
-- **Models from IBM (Apache-2.0):** `granite-embedding-311m-multilingual-r2` matched or beat bge-m3
-  in the measurement of 2026-11-11 (one harness for all: stage a+b, synthetic set Recall@5 0.84
-  against 0.83; 52 real queries Hit@5 0.88 against 0.85; process memory after loading the model
-  about 1.6 GB against 2.5 GB) and needs 348 MB on disk. `granite-embedding-97m-multilingual-r2` is
-  the small one: about 0.85 GB process memory, 124 MB on disk, slightly lower on the synthetic set
-  (Recall@5 0.82). The bge-m3 and qwen figures above come from the earlier harness (stage b alone,
-  memory as growth). Details: `eval/semantic/results/model-comparison.md`.
-  Switching the model re-embeds every scope in the background.
+- **Model:** `granite-embedding-311m-multilingual-r2` (IBM, Apache-2.0) is the default. In the
+  measurement of 2026-11-11 (stage a+b, synthetic set of 300 rules and 180 queries Recall@5 0.84;
+  52 real queries Hit@5 0.88) it matched or beat the former default bge-m3 with about 1.6 GB
+  process memory after loading the model, and it needs 348 MB on disk.
+  `granite-embedding-97m-multilingual-r2` is the small option: about 0.85 GB process memory, 124 MB
+  on disk, slightly lower on the synthetic set (Recall@5 0.82). Details:
+  `eval/semantic/results/model-comparison.md`.
+- **Removed models:** `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) are no longer supported
+  (models of Chinese origin, [abweichungen.md](abweichungen.md) D443). A configuration that names
+  one of them fails at start: `search.semantic.model: "bge-m3" is no longer supported (model of
+  Chinese origin); use "granite-embedding-311m-multilingual-r2"`. Set the new model, fetch it with
+  `groundnote model fetch` and restart; the old files under `model_dir` can be deleted.
+  Switching the model re-embeds every scope in the background (the stored vectors of another
+  model or dimension count as missing; until then stage b finds only the rules already re-embedded).
 - **Install:** the optional package `@huggingface/transformers` and the model files. The service
   never downloads; fetch the files once with `groundnote model fetch` (checked by SHA-256,
-  `groundnote model verify` checks again). The Docker image stays lexical-only.
+  `groundnote model verify` checks again). The Docker image carries the package (glibc base, for
+  the native binaries of onnxruntime-node) but no model: `groundnote model fetch` in the container
+  puts the files into the data volume (`<data dir>/models`).
 - **Without the package or the model only stage a runs**; the start logs `semantic-unavailable`
   and every response reports `stages.b` as `failed` with the reason (for example
-  `model bge-m3 not downloaded (groundnote model fetch)`).
+  `model granite-embedding-311m-multilingual-r2 not downloaded (groundnote model fetch)`).
 - Rule vectors are built in the background after each write and at start;
   `groundnote vector-index status` shows progress, `groundnote vector-index rebuild --scope <s>`
   re-embeds a scope.
@@ -148,7 +153,7 @@ Both stages are off unless you switch them on in `groundnote.json`. Shown with e
   "search": {
     "semantic": {
       "enabled": true,
-      "model": "bge-m3",            // or "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2", "qwen3-embedding-0.6b"
+      "model": "granite-embedding-311m-multilingual-r2", // or "granite-embedding-97m-multilingual-r2"
       "model_dir": "models"         // optional; absolute or relative to GROUNDNOTE_DATA_DIR
     },
     "reranker": {

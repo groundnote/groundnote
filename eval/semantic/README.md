@@ -1,6 +1,6 @@
 # Measurement of stages b and c
 
-`run.ts` measures the semantic stage (b, bge-m3, local) and the reranker (c, JEV) through the real
+`run.ts` measures the semantic stage (b, granite-embedding-311m-multilingual-r2, local) and the reranker (c, JEV) through the real
 `search()` of `src/search/search.ts`, on the synthetic corpus of `eval/lexical/data` (300 rules,
 180 queries, 11 categories). Design: `docs/search/stages-b-c.md`.
 
@@ -9,7 +9,7 @@ pnpm eval:semantic                          # variants a, ab, abc
 pnpm eval:semantic -- --variants a,ab       # without stage c (no network)
 pnpm eval:semantic -- --scale 20000,50000   # plus nearest() latency over random vectors
 pnpm eval:semantic -- --model-dir <dir>     # default ~/.groundnote-eval/models
-pnpm eval:semantic -- --model <id>          # any id of src/search/semantic/models.ts, default bge-m3
+pnpm eval:semantic -- --model <id>          # any id of src/search/semantic/models.ts, default granite-embedding-311m-multilingual-r2
 pnpm eval:semantic -- --out <name>          # results/<name>.md and .json, default latest
 pnpm eval:semantic -- --no-answer-extra     # plus the 26 no-answer queries of no-answer-extra.json
 pnpm eval:semantic -- --sweep 0.3,0.4,0.5,0.6,0.7 --no-answer-extra   # stage c threshold sweep (JEV)

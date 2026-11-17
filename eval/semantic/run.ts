@@ -1,11 +1,11 @@
 /**
- * Measures stages b (bge-m3, local) and c (JEV reranker) through the real `search()` on the
+ * Measures stages b (granite-embedding-311m-multilingual-r2, local) and c (JEV reranker) through the real `search()` on the
  * synthetic corpus of eval/lexical: variants a, ab, abc with limit 10. Usage:
  *   pnpm eval:semantic                              # a, ab, abc (abc calls JEV with a 0.5 USD cap)
  *   pnpm eval:semantic -- --variants a,ab            # without stage c
  *   pnpm eval:semantic -- --scale 20000,50000        # plus nearest() latency over random vectors
  *   pnpm eval:semantic -- --model-dir <dir>          # default ~/.groundnote-eval/models
- *   pnpm eval:semantic -- --model <id>               # an id of src/search/semantic/models.ts, default bge-m3
+ *   pnpm eval:semantic -- --model <id>               # an id of src/search/semantic/models.ts, default granite-embedding-311m-multilingual-r2
  *   pnpm eval:semantic -- --out <name>               # results/<name>.md and .json, default latest
  *   pnpm eval:semantic -- --no-answer-extra          # plus the no-answer queries of no-answer-extra.json
  *   pnpm eval:semantic -- --sweep 0.3,0.4,0.5        # abc once at threshold 0 and limit 50, then each threshold

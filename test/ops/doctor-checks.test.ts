@@ -355,7 +355,7 @@ describe("doctor checks: service and API", () => {
 });
 
 describe("doctor checks: stages b and c", () => {
-  const semantic = { enabled: true, model: "bge-m3", model_dir: "/m" } as const;
+  const semantic = { enabled: true, model: "granite-embedding-311m-multilingual-r2", model_dir: "/m" } as const;
   const expected = { "model.onnx": "aa", "tokenizer.json": "bb" };
 
   it("stage-b-model", () => {

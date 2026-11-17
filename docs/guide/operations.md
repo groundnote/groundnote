@@ -64,7 +64,7 @@ The status columns follow `docs/cli.md` §6 (full conditions there). "Fix" is wh
 | `restore-probe` | The newest restore probe passed and is younger than 26 hours | `groundnote backup probe`; read its failed checks |
 | `api-credentials` | The CLI can reach `/health` and `/v1/status` with its credential | Fix `GROUNDNOTE_URL`/`GROUNDNOTE_API_TOKEN` or `groundnote config init`; renew an expired `access_jwt` |
 | `version` | CLI and service have the same version | Update the older one |
-| `stage-b-model` | The embedding model files match their checksums | `groundnote model fetch --model <id>` where `<id>` is `bge-m3`, `qwen3-embedding-0.6b`, `granite-embedding-311m-multilingual-r2` or `granite-embedding-97m-multilingual-r2` |
+| `stage-b-model` | The embedding model files match their checksums | `groundnote model fetch --model <id>` where `<id>` is `granite-embedding-311m-multilingual-r2` or `granite-embedding-97m-multilingual-r2` |
 | `stage-c-budget` | Reranker spending is below 80 % of the monthly cap, and the agent grants together are below their cap | Raise `search.reranker.monthly_cap_usd` (or `monthly_cap_usd_agents`, or reduce the searches of agent grants) or accept that stage c answers `budget` |
 | `secure-delete` | SQLite secure-delete is on for every handle and search index | Unexpected: update; report a bug |
 | `redaction-journal`, `redaction-purge`, `redaction-complete`, `redaction-backup` | Erasures are complete in files, backups and indexes | Follow the remedy; Litestream users must reseed ([Backup, restore, upgrade](backup-restore-upgrade.md)) |

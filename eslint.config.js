@@ -23,8 +23,9 @@ export default defineConfig(
     },
   },
   {
-    // A plain Node script without a build, outside the TypeScript project like the site.
-    files: ["scripts/**"],
+    // A plain Node script without a build, outside the TypeScript project like the site; the scripts of
+    // test/image run inside the image, which has node but no TypeScript.
+    files: ["scripts/**", "test/image/**/*.mjs"],
     extends: [tseslint.configs.disableTypeChecked],
   },
   {

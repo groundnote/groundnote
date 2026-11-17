@@ -27,6 +27,7 @@
     "dev": "tsx watch src/ops/cli.ts serve",
     "test:security": "vitest run test/security",
     "test:timed": "GROUNDNOTE_TEST_TIMED_ABSOLUTE=1 vitest run --project timed",
+    "test:image": "vitest run --project image",
     "docs:config": "tsx scripts/config-reference.ts",
     "docs:config:check": "tsx scripts/config-reference.ts --check",
     "mutation": "stryker run",

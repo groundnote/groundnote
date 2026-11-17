@@ -105,7 +105,7 @@ async function main(): Promise<void> {
   }
   let stages: SearchStages = NO_STAGES;
   if (!process.argv.includes("--lexical-only")) {
-    const spec = MODELS["bge-m3"];
+    const spec = MODELS["granite-embedding-311m-multilingual-r2"];
     const handle = await loadEmbedder(arg("--model-dir") ?? join(homedir(), ".groundnote-eval", "models"), spec);
     const ready = await handle.ready;
     if (ready.state !== "ready") throw new Error("embedder not ready");

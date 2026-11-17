@@ -137,7 +137,7 @@ const ScopeName = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 const Provider  = z.enum(["local", "voyage", "openai", "jina", "typesafe"]);
 const Off       = z.object({ enabled: z.literal(false) }).strict();
 const Semantic  = z.discriminatedUnion("enabled", [Off, z.object({    // stage b (search/stages-b-c.md §8)
-  enabled: z.literal(true), model: z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]).default("bge-m3"),
+  enabled: z.literal(true), model: z.enum(["granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]).default("granite-embedding-311m-multilingual-r2"), // bge-m3, qwen3-embedding-0.6b refused (D443)
   model_dir: z.string().min(1).optional() }).strict()]);                // default <data dir>/models
 const Reranker  = z.discriminatedUnion("enabled", [Off, z.object({    // stage c; key TYPESAFE_API_KEY from the environment
   enabled: z.literal(true), provider: z.literal("typesafe").default("typesafe"),
@@ -2344,7 +2344,7 @@ before the signature is checked. The host checks a signature by spawning `ssh-ke
 path (holders and CLI: only the configured one, never looked up on `PATH`; the host: the image path
 `/usr/bin/ssh-keygen`), without a shell, with an `allowed_signers` file of
 the one key the signature names, `0600` in a directory of its own that goes afterwards; the image carries
-Alpine's `openssh-keygen` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
+Debian's `openssh-client` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
 `src/sealed/statements.ts` and `src/sealed/chain.ts`:
 
 ```ts
@@ -8349,7 +8349,7 @@ caller-store-full` or a lost answer, before the grace; a body without a part end
 review), since the first newline starts the part. For 5e: `sealed_release_status` takes the value through the same
 `takeCallerValue`, so the tool and the route hand it out once between them.
 
-### 16.18 Cut of 4i (D443)
+### 16.18 Cut of 4i (D444)
 
 **Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 to 4i-6
 proposed, not built.** 4i of 16.14 (release on the
@@ -8490,7 +8490,7 @@ with 4g-4; a full store; no repeat after the grace; the invented value in no log
 
 **4i-6 Wiring, events, docs, proof script.** `poll` asks `GET /keyholder/v1/requests` only with the `release` block;
 every request runs through the queue; the release events of proposal §5.7 through `events.ts` (content-free); `keyholder
-status` and doctor tell whether release is on; the guide (test instance only), "As built, 4i", the row of D443; the
+status` and doctor tell whether release is on; the guide (test instance only), "As built, 4i", the row of D444; the
 description of the operator script of 4i-7 (below), not the script, and its row in the proof table of
 `docs/release-checklist.md`, which also replaces the 4i part of the row "4i, 4j, 5e … the scripts these PRs bring"
 (R6 of the 4i-1 review). Tests: without the block a counting fake channel sees no request poll; with it an
