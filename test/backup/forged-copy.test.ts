@@ -862,7 +862,21 @@ describe("the schema of a copy (also where no .mac exists: a key holder or a Lit
     const versions = scopeMigrations.map((migration) => migration.version);
     expect(versions.slice(0, 11)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(versions).toEqual([...new Set(versions)].sort((a, b) => a - b));
-    for (const { version } of scopeMigrations) expect(copySchemaProblemOf(copyAtVersion(version, `v${String(version)}.sqlite`)), `version ${String(version)}`).toBeNull();
+    // One file migrated step by step, copied after each step: building every version from scratch grew with the square of
+    // the migrations and passed the hang guard of 60 s on a slower runner.
+    const dir = tempDir();
+    const growing = new Database(join(dir, "growing.sqlite"));
+    for (const migration of scopeMigrations) {
+      if (migration.build !== undefined) growing.exec(migration.build(growing));
+      growing.exec(migration.sql);
+      const path = join(dir, `v${String(migration.version)}.sqlite`);
+      growing.prepare("VACUUM INTO ?").run(path);
+      const copy = new Database(path);
+      copy.prepare("INSERT INTO meta (singleton, scope, schema_version, created_at) VALUES (1, 'acme', ?, ?)").run(migration.version, NOW.toISOString());
+      copy.close();
+      expect(copySchemaProblemOf(path), `version ${String(migration.version)}`).toBeNull();
+    }
+    growing.close();
   });
 
   it("a file below version 3 holding the lexical tables is refused: no release wrote one, and its replay could not run", () => {
