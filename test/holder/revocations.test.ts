@@ -1,11 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ChannelAnswer } from "../../src/holder/client.js";
-import { HeldRevocations, RELAY_VERIFY_PER_ROUND, relayRound, servedStrict, signedSha256, type RelayDeps, type VerifyPort } from "../../src/holder/revocations.js";
+import { applyChains } from "../../src/holder/pins.js";
+import { HeldRevocations, RELAY_VERIFY_PER_ROUND, relayRound, rewindAfterPins, servedStrict, signedSha256, type RelayDeps, type VerifyPort } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { resetState, resume } from "../../src/holder/stop.js";
 import { RELAY_PATH } from "../../src/sealed/direct.js";
-import { KEYGEN } from "../helpers/sealed-keys.js";
-import { bench, counted, NOW, revocation, revocationList, running, stateInput, type Bench } from "./direct-fixtures.js";
+import { KEYGEN, sshKey } from "../helpers/sealed-keys.js";
+import { strictSet } from "../support/sealed-chain.js";
+import { bench, counted, epochOf, NOW, revocation, revocationList, running, stateInput, type Bench } from "./direct-fixtures.js";
 
 // What the holder holds across restarts, the host's relay (R14) and `resume` out of a fresh state (U1), architecture.md
 // §16.14 4h. Every value is invented.
@@ -111,6 +113,47 @@ describe("the host's relay (R14)", () => {
       await relayRound(deps);
       expect(ports.count.verify).toBe(1);
       expect(held.has(signedSha256(bad.statement))).toBe(false);
+    } finally {
+      await state.writer.run(() => undefined);
+      state.release();
+    }
+  });
+});
+
+describe("the relay reads everything again after a newly pinned epoch (R14)", () => {
+  it("a revocation by a signer that only a later strict epoch brings is refused, then held once that epoch is pinned", async () => {
+    const b = await bench();
+    const state = openState(stateInput(b));
+    try {
+      const held = new HeldRevocations(state);
+      const newcomer = sshKey();
+      const early = relayEntry(revocation(newcomer), "acme", "2026-11-17T09:00:00.000Z");
+      const later = relayEntry(revocation(b.keys.online), "acme", "2026-11-17T09:10:00.000Z");
+      const ports = counted(b.signing);
+      const deps = relayDeps(state, held, [], ports.verify);
+      // A host that serves by `since`, inclusive, as R14 says.
+      deps.request = (path) => {
+        deps.paths.push(path);
+        const since = new URLSearchParams(path.split("?")[1] ?? "").get("since");
+        return Promise.resolve({ status: 200, body: { revocations: [early, later].filter((entry) => since === null || entry.received_at >= since) } });
+      };
+
+      await relayRound(deps);
+      expect(held.has(signedSha256(early.statement))).toBe(false);
+      expect(deps.cursor.since).toBe(later.received_at);
+      rewindAfterPins(deps.cursor, []);
+      expect(deps.cursor.since).toBe(later.received_at);
+
+      const epoch2 = { ...strictSet(b.keys, 2), signers: [{ key: newcomer.publicKey, role: "online" as const }, { key: b.keys.recovery.publicKey, role: "recovery" as const }] };
+      const report = await applyChains({ ctx: { keygen: KEYGEN, instance: "inst-a" }, holder: b.holder, state, answer: { scopes: [{ scope: "acme", epochs: [epochOf(strictSet(b.keys, 1), b.keys.online), epochOf(epoch2, b.keys.recovery)] }] } });
+      expect(report.pinned).toHaveLength(1);
+      rewindAfterPins(deps.cursor, report.pinned);
+
+      const before = ports.count.verify;
+      await relayRound(deps);
+      expect(deps.paths.at(-1)).toBe(RELAY_PATH);
+      expect(held.has(signedSha256(early.statement))).toBe(true);
+      expect(ports.count.verify - before).toBe(1);
     } finally {
       await state.writer.run(() => undefined);
       state.release();

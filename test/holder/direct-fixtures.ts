@@ -29,7 +29,7 @@ export interface Bench {
   dir: string;
 }
 
-function epochOf(set: RecipientSet, signer: SshTestKey): ChannelEpoch {
+export function epochOf(set: RecipientSet, signer: SshTestKey): ChannelEpoch {
   const signed = signStatement(signer, "groundnote-sealed-set", set);
   return { tier: set.tier, epoch: set.epoch, statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature, received_at: "2026-11-10T10:01:00Z", voided_by: null, confirmations: [] };
 }

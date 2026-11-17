@@ -17,7 +17,7 @@ import { holderHost, readMachineId } from "./lock.js";
 import { ownAuthKey } from "./own-key.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
-import { HeldRevocations, relayRound, servedStrict, verifyBySshKeygen } from "./revocations.js";
+import { HeldRevocations, relayRound, rewindAfterPins, servedStrict, verifyBySshKeygen } from "./revocations.js";
 import { openState, type OpenedState } from "./state.js";
 import { StopWatch } from "./stop.js";
 import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./verify.js";
@@ -148,6 +148,7 @@ async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
     await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
+    rewindAfterPins(loop.relay, report.pinned);
     await relay(loop, signal);
     if (loop.verify !== null) {
       await verifyRound({

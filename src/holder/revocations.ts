@@ -198,9 +198,20 @@ async function fetchRelay(deps: RelayDeps): Promise<RelayAnswer | null> {
 }
 
 /**
+ * After a round that pinned an epoch the relay reads everything again: a revocation refused before, because its signer
+ * or its scope came only with that epoch, is then verified (held ones cost no spawn, at most
+ * `RELAY_VERIFY_PER_ROUND` new ones a round). A revocation refused for an `at` beyond the clock plus 5 minutes is not
+ * read again until a restart: only a clock error refuses it, and the direct path still delivers it.
+ */
+export function rewindAfterPins(cursor: RelayDeps["cursor"], pinned: readonly unknown[]): void {
+  if (pinned.length > 0) cursor.since = null;
+}
+
+/**
  * One relay round (R14): the host's revocations of the served scopes; one held already or failing a pre-check costs no
  * spawn, at most `RELAY_VERIFY_PER_ROUND` new ones are verified, and the cursor stops before the first left over, so
- * the next round (`since` inclusive) serves it again. A relay failure is logged and never ends the poll.
+ * the next round (`since` inclusive) serves it again; one refused moves the cursor on until `rewindAfterPins`. A relay
+ * failure is logged and never ends the poll.
  */
 export async function relayRound(deps: RelayDeps): Promise<void> {
   const answer = await fetchRelay(deps);
