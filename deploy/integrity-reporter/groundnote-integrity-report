@@ -1286,10 +1286,12 @@ check_sshd_unit() {
       UnsetEnvironment=*) unset_list=${line#UnsetEnvironment=} ;;
       EnvironmentFiles=?*)
         # R3 and S3 of the review of the gaps: a glob or a blank in the path would read otherwise than systemd.
-        if ! [[ ${line#EnvironmentFiles=} =~ $env_re ]] || ! plain_path "${BASH_REMATCH[1]}"; then
+        path=""
+        if [[ ${line#EnvironmentFiles=} =~ $env_re ]]; then path=${BASH_REMATCH[1]}; fi
+        if [[ -z $path ]] || ! plain_path "$path"; then
           die 9 "$unit: an EnvironmentFiles= entry the report cannot read unambiguously (a glob, a blank or a dot level in its path); no report written"
         fi
-        files+=("${BASH_REMATCH[1]}")
+        files+=("$path")
         ;;
     esac
   done <<<"$show"
