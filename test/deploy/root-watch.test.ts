@@ -89,12 +89,12 @@ else
   printf '%s\\n' "$*" >> "$dir/logged"
 fi
 `;
-/** jq as the reader runs it, its output line that holds SPLIT-HERE written in two parts 1.5 s apart (S15). */
+/** jq as the reader runs it, its output line that holds SPLIT-HERE written in two parts 3 s apart (S15). */
 const splitJq = (real: string): string => `#!/bin/bash
 [ "$1" = --unbuffered ] || exec ${real} "$@"
 ${real} "$@" | while IFS= read -r line; do
   case $line in
-    *SPLIT-HERE*) printf '%s' "\${line%%SPLIT-HERE*}"; sleep 1.5; printf 'SPLIT-HERE%s\\n' "\${line#*SPLIT-HERE}" ;;
+    *SPLIT-HERE*) printf '%s' "\${line%%SPLIT-HERE*}"; sleep 3; printf 'SPLIT-HERE%s\\n' "\${line#*SPLIT-HERE}" ;;
     *) printf '%s\\n' "$line" ;;
   esac
 done
@@ -319,7 +319,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     rmSync(join(fx.dir, "bin", "jq"));
     writeFileSync(join(fx.dir, "bin", "jq"), splitJq(toolPath("jq") ?? ""), { mode: 0o755 });
     fx.append({ i: 2, ident: "SPLIT-HERE", message: opened("sudo") });
-    fx.append({ i: 3, cursor: "not-a-cursor", message: opened("sudo") });
+    fx.append({ i: 3, cursor: "not-a-cursor", exe: "/usr/bin/login", message: opened("login") });
     fx.append({ i: 4, exe: "/usr/bin/su", message: opened("su") });
     await run(fx);
     expect(fx.gaps()).toEqual([]);
