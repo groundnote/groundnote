@@ -328,3 +328,35 @@ logs `duration_ms` so that can be watched.
    copies were taken from files whose `meta.scope` already carries that name.
 6. **Server eval directory and the E9 extension** stay with the coordinator's root bundle (stage 2 is
    prepared, not run).
+
+## Implementation notes (stage 1 and the core, 2026-11-17)
+
+Where the code differs from the cut above, the code is right:
+
+1. **`freeze` copies bytes, not through `immutable=1` and the backup API.** better-sqlite3 is built with
+   `SQLITE_USE_URI=0`, so a `file:…?immutable=1` name does not open, and a read-only open of a WAL file writes
+   its `-shm` next to the source. With no WAL content and no rollback journal the main file holds every committed
+   row, so `freeze` copies its bytes (size and change time equal before and after, else `wal-pending`), opens the
+   copy, runs `quick_check` (`copy-invalid`) and checks `meta.scope` (`scope-mismatch`). SQLite never opens the
+   source.
+2. **Scope wiring is a set of helpers, not one function** (`src/runtime/scope-wiring.ts`): `scopeStoreOptions`
+   (scopes, `afterMigrate: rehashOnOpen`), `vectorPrepare` (`passageIndex`, which belongs to the indexer, not to
+   the `ScopeStore` options), `embedderHandle`, `semanticStageOf` and `semanticStage`, which `main.ts` uses as
+   before. Stage 1 starts no background indexer: it runs `catchUpVectors` once.
+3. **`catchUpVectors(db, spec, embedder, { scope, force, now, log, stopped })`** answers the number of failed
+   batches; `prepare` stays with the caller.
+4. **The hit rule reads both quotes with `readings()`** (`normalizeQuote`, mail markers dropped, a hyphen at a line
+   end both ways), so §5's normalisation cases hold. The schema also checks the §1 comment: an expected quote is at
+   least `MIN_QUOTE_CHARS` after `normalizeQuote`.
+5. **jamie `timestamp_s`** comes from the `rule_version` row of the head's ref: `KindsEntryReadPort` does not
+   expose it.
+6. **`measureUse(scope, cases, ports, fallbackAt)`**: `ports` holds `search`, `quotes` and `vectorsMissing`; the
+   answer is `{ ok: false, error: "stage-b-missing" }` or the numbers, with the ranked refs per case for the
+   stability check (never written anywhere). Stage c is `null` by construction of the search port.
+7. **History line and baseline carry `top5_hits`** (case ids with a top-5 hit): `changed` against the baseline
+   needs them. `reported` holds `by_art` and `duration_ms` as well.
+8. **`quote_fidelity` is loud** when the count of unfaithful heads (denominator − numerator) rose: the
+   denominator moves with the code.
+9. **Exit 70** for an unexpected error (class name only). Several scopes: the worst code wins, in the order
+   70, 69, 65, 3, 1, 2, 0. `baseline set --from-line` is a line number of `verlauf.jsonl` and refuses an
+   `unstable` line.
