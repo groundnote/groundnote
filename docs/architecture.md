@@ -6193,18 +6193,43 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     counting too (stricter than `fusermount`, which skips it). Message: `/etc/fuse.conf sets user_allow_other, so an
     account's FUSE mount could show sshd other files than the report; remove the line (docs/guide/host-integrity.md);
     no report written`. A `/etc/fuse.conf` that is there but no regular file (opened with `O_NOFOLLOW` like every
-    file root manages) or cannot be read stops with exit 10 as well, named so; none at all is fine;
+    file root manages) or cannot be read stops with exit 10 as well, named so; none at all is fine. The file must
+    belong to root and be writable by root alone, else exit 10: `/etc/fuse.conf belongs to <user> with mode <mode>,
+    not to root alone, so an account could put user_allow_other into it after this check; sudo chown root:root
+    /etc/fuse.conf and sudo chmod go-w /etc/fuse.conf (docs/guide/host-integrity.md); no report written`. `/etc` and `/`
+    are root's alone already, since the configuration's directory is checked along every level before (exit 3), so
+    no account can put the file there or swap it. An account that may write the file could add `user_allow_other` right after the check and mount with `allow_other`, and R18's `EACCES` would no
+    longer be sure (S1 of the security review of FUSE, decided by the orchestrator, 2026-11-17);
     (b) `/sys/module/fuse/parameters/allow_sys_admin_access` (since Linux 6.0) is `Y`, which lets a process with
     `CAP_SYS_ADMIN` into every FUSE mount, so the walk and `SSHD_PL` would look into an account's mount: `the fuse
     module's allow_sys_admin_access is Y, so root looks into an account's FUSE mount; set it to N
-    (docs/guide/host-integrity.md); no report written`. A file that is there but cannot be read stops alike; none is
-    fine (an older kernel, or no `fuse` module loaded);
+    (docs/guide/host-integrity.md); no report written`. A file that is there but cannot be read stops alike. With no
+    such file (an older kernel, or no `fuse` module loaded) the reporter reads the configuration the module would load
+    with: every `options fuse …` line of a `.conf` file in `/etc/modprobe.d`, `/run/modprobe.d`,
+    `/usr/local/lib/modprobe.d`, `/usr/lib/modprobe.d` and `/lib/modprobe.d` (a `\` at the end of a line continues it,
+    a symlink is followed, a file that is then no regular file holds nothing, every file counts, also one a file of
+    the same name in an earlier directory hides) and `fuse.allow_sys_admin_access` on `/proc/cmdline`; a name reads
+    `-` as `_`, a value is true as the kernel's `kstrtobool` takes it (`y`, `t`, `1` or `on` in any case, a bare name
+    true). One that sets it stops with exit 10: `<file> sets allow_sys_admin_access for the fuse module, which takes it
+    once it loads, so root would look into an account's FUSE mount; remove it (docs/guide/host-integrity.md); no report
+    written`, the file shown by `printf '%q'`; one that cannot be read stops alike. It does not run `modprobe -c`, which
+    the unit's `ProtectKernelModules=yes` would leave unsure. A host without the file and without such a setting passes:
+    an unknown state counted as a stop would stop every host without `fuse` (S2 of the security review of FUSE, decided
+    by the orchestrator, 2026-11-17);
     (c) the mount table of PID 1, read once at the start (the table whose mounts the walk prunes, R18), holds a FUSE
     mount, `fstype` `fuse` or `fuseblk`, alone or followed by `.` and a subtype, whose `fs-options` carry
     `allow_other` but not the option `user_id=0`, as one an account made while `user_allow_other` was still set:
     `<target> is a FUSE mount of uid <n> with allow_other, which could show sshd other files than the report; unmount
     it (sudo umount <target>) and keep user_allow_other out of /etc/fuse.conf; no report written`, the target shown
-    by `printf '%q'`, `<n>` the value of `user_id=` or `none`.
+    by `printf '%q'`, `<n>` the value of `user_id=` or `none`. The same rule holds for the mount table of the running
+    sshd (MainPID of the sshd unit) when its `/proc/<pid>/ns/mnt` differs from that of PID 1, as under `PrivateTmp=`,
+    `ProtectSystem=` or `ReadOnlyPaths=` on the unit: a mount left there is missing from the table of PID 1. That check
+    runs where the MainPID is known, in the check of the sshd unit, after the sshd configuration (root's alone, which
+    no FUSE mount of an account covers) and before any path of an account: `<target> is a FUSE mount of uid <n> with
+    allow_other in the mount namespace of the sshd of <unit> (MainPID <pid>), which could show sshd other files than
+    the report; restart sshd, whose new namespace leaves the mount behind (sudo systemctl restart <unit>), and keep
+    user_allow_other out of /etc/fuse.conf; no report written` (S3 of the security review of FUSE, decided by the
+    orchestrator, 2026-11-17).
     Not refused, since root on the host is beyond the contract and the rest is no way for an account: a FUSE mount
     with `user_id=0`, which only root makes (`lxcfs` under `/var/lib/lxcfs` and its files below `/proc` in a
     container, `snapfuse` for snaps in a container, an `sshfs` or `rclone` mount of root), whatever its options;
@@ -6216,7 +6241,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     every mount that appears after the start. Residual: root setting `user_allow_other` or `allow_sys_admin_access`
     while a run is under way and an account mounting in that window, which the next run stops at, and a setuid FUSE
     helper other than `fusermount` that grants `allow_other` without `/etc/fuse.conf` (none on Debian, Ubuntu or
-    RHEL as shipped), both root's own acts. `files.fuse` keeps binding the file.
+    RHEL as shipped), such as a `fusermount` of a libfuse built with another `sysconfdir`, which reads
+    `/usr/local/etc/fuse.conf`, all root's own acts. Before Linux 5.8 the kernel lists `mountinfo` without a cursor, so
+    an account that unmounts its own mounts while the table is read may make it skip a later entry, also a FUSE mount
+    with `allow_other` left from a time `user_allow_other` was set; accepted, since the next run reads the table again.
+    `files.fuse` keeps binding the file.
   - `KEY_PL` reads a principals file itself, at most 1 MiB, and hands the bytes it read to `sha256sum`, never the
     file: a read error, as EIO from a FUSE mount of root, makes it `refused` `unreadable` instead of stopping
     the run (R24), and so does an opened file whose path cannot be resolved, which no longer fails open (R25) (each

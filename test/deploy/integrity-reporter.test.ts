@@ -156,6 +156,8 @@ interface FixtureOptions {
   hostLinks?: Record<string, string>;
   /** Further entries of the mount table of PID 1 (findmnt), `vfs` by default `rw,nosuid,nodev,relatime` as FUSE has it. */
   mounts?: readonly { target: string; fstype: string; options: string; vfs?: string }[];
+  /** The sshd of this MainPID in a mount namespace of its own (`same`: in PID 1's), whose table holds these further mounts. */
+  sshdNamespace?: { pid: number; mounts: readonly { target: string; fstype: string; options: string }[]; same?: boolean };
 }
 
 /** The global commands and their users, none set. */
@@ -333,7 +335,8 @@ function fakes(fixture: string, bin: string, log: string): void {
     `exec ${real("cat")} '${answers}/busctl'/"$5"`,
   ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
-  shim(bin, log, "findmnt", `exec ${real("cat")} '${answers}/findmnt.json'`);
+  // `findmnt --task <pid>` answers findmnt-<pid>.json where a test gave one (sshd's own namespace), else PID 1's table.
+  shim(bin, log, "findmnt", `if [[ -f '${answers}'/findmnt-"$2".json ]]; then exec ${real("cat")} '${answers}'/findmnt-"$2".json; fi\nexec ${real("cat")} '${answers}/findmnt.json'`);
   shim(bin, log, "id", `exec ${real("cat")} '${answers}'/id-G-"$3"`);
   shim(bin, log, "getfacl", `f=\${!#}\nwhile IFS=$'\\t' read -r p a; do [[ "${fixture}/root$p" == "$f" ]] && printf '%s\\n' "$a"; done <'${answers}/acl'; exit 0`);
 }
@@ -449,17 +452,31 @@ function answers(fixture: string, options: FixtureOptions): void {
   writeFileSync(join(a, "acl"), ["/opt/acl\tuser:alice:r-x", ...(options.acl ?? []), ""].join("\n"));
   const fs = (target: string, fstype: string, vfs: string, source = "/dev/invented", fsOptions = "rw") => ({ target, source, fstype, "vfs-options": vfs, "fs-options": fsOptions });
   const overlays = (options.overlays ?? DEFAULT_OVERLAYS).map((o) => fs(o.target, "overlay", "rw,relatime", "overlay", ["rw", ...(o.lower === undefined ? [] : [`lowerdir=${o.lower}`]), ...(o.upper === undefined ? [] : [`upperdir=${o.upper}`])].join(",")));
-  writeFileSync(join(a, "findmnt.json"), JSON.stringify({
-    filesystems: [
-      fs("/", "ext4", "rw,relatime"),
-      fs("/mnt/nosuidfs", "ext4", "rw,nosuid,nodev"),
-      fs("/snap/core/12", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/core_12.snap"),
-      fs("/snap/tool/x5", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/tool_x5.snap"),
-      fs("/snap/other", "ext4", "rw,relatime"),
-      ...overlays,
-      ...(options.mounts ?? []).map((m) => fs(m.target, m.fstype, m.vfs ?? "rw,nosuid,nodev,relatime", "invented-fuse", m.options)),
-    ],
-  }));
+  const table = [
+    fs("/", "ext4", "rw,relatime"),
+    fs("/mnt/nosuidfs", "ext4", "rw,nosuid,nodev"),
+    fs("/snap/core/12", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/core_12.snap"),
+    fs("/snap/tool/x5", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/tool_x5.snap"),
+    fs("/snap/other", "ext4", "rw,relatime"),
+    ...overlays,
+    ...(options.mounts ?? []).map((m) => fs(m.target, m.fstype, m.vfs ?? "rw,nosuid,nodev,relatime", "invented-fuse", m.options)),
+  ];
+  writeFileSync(join(a, "findmnt.json"), JSON.stringify({ filesystems: table }));
+  const ns = options.sshdNamespace;
+  if (ns !== undefined) {
+    const own = ns.mounts.map((m) => fs(m.target, m.fstype, "rw,nosuid,nodev,relatime", "invented-fuse", m.options));
+    writeFileSync(join(a, `findmnt-${String(ns.pid)}.json`), JSON.stringify({ filesystems: [...table, ...own] }));
+  }
+}
+
+/** /proc/<pid>/ns/mnt of PID 1 and of every process with a command line, the same namespace unless `sshdNamespace`. */
+function namespaces(root: string, options: FixtureOptions): void {
+  const pids = ["1", ...Object.keys(options.hostFiles ?? {}).flatMap((path) => /^\/proc\/([0-9]+)\/cmdline$/.exec(path)?.[1] ?? [])];
+  for (const pid of pids) {
+    mkdirSync(join(root, "proc", pid, "ns"), { recursive: true, mode: 0o755 });
+    const own = options.sshdNamespace !== undefined && options.sshdNamespace.same !== true && String(options.sshdNamespace.pid) === pid;
+    symlinkSync(own ? "mnt:[4026532999]" : "mnt:[4026531841]", join(root, "proc", pid, "ns", "mnt"));
+  }
 }
 
 function makeFixture(options: FixtureOptions = {}): string {
@@ -475,6 +492,7 @@ function makeFixture(options: FixtureOptions = {}): string {
     rmSync(join(root, path), { force: true });
     symlinkSync(target, join(root, path));
   }
+  namespaces(root, options);
   answers(fixture, options);
   fakes(fixture, join(fixture, "bin"), join(fixture, "argv.log"));
   writeFileSync(join(fixture, "argv.log"), "");
@@ -2029,8 +2047,8 @@ function refusedFuse(fixture: string, message: string): void {
   expect(leftovers(result)).toEqual([]);
   expect(result.argv).not.toMatch(/sshd\0-T/);
   expect(result.argv).not.toContain("ssh-keygen\0");
-  expect(result.argv).not.toContain("/etc/ssh/sshd_config");
-  expect(result.argv).not.toContain("/etc/nsswitch.conf");
+  expect(result.argv).not.toContain("root/etc/ssh/sshd_config");
+  expect(result.argv).not.toContain("root/etc/nsswitch.conf");
 }
 
 describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of an account (exit 10)", () => {
@@ -2108,5 +2126,76 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of a
 
   it("does not take user_id=10 for user_id=0", () => {
     refusedFuse(makeFixture({ ...fuseMount("/mnt/ten", "fuse.sshfs", "rw,user_id=10,group_id=10,allow_other"), oldReport: "old\n" }), fuseOpen("/mnt/ten", "10"));
+  });
+});
+
+const MODPROBE_SET = (path: string): string =>
+  `${path} sets allow_sys_admin_access for the fuse module, which takes it once it loads, so root would look into an account's FUSE mount; remove it (docs/guide/host-integrity.md); no report written`;
+const SSHD_4242 = { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0" } };
+const SSHFS_BOB = { target: "/tmp/invented-sshfs", fstype: "fuse.sshfs", options: "rw,user_id=1001,group_id=1001,allow_other" };
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of an account, security review (exit 10)", () => {
+  it("stops before the FUSE check when /etc is group-writable, so fuse.conf's levels are root's alone (S1)", () => {
+    const result = run(makeFixture({ groupWritable: "/etc", hostFiles: { "/etc/fuse.conf": "# invented\n" }, oldReport: "old\n" }));
+    expect(result.stderr).toBe("groundnote-integrity-report: config directory: /etc is writable by group or others\n");
+    expect(result.status).toBe(3);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["group-writable", { hostFiles: { "/etc/fuse.conf": "# invented\n" } }, 0o664, "belongs to root with mode 0664"],
+    ["an account's", { hostFiles: { "/etc/fuse.conf": "# invented\n" }, owners: ["/etc/fuse.conf\t1000\t1000\talice\talice"] }, 0o644, "belongs to alice with mode 0644"],
+  ] as const)("stops when /etc/fuse.conf is %s (S1)", (_name, options: FixtureOptions, mode, message) => {
+    const fixture = makeFixture({ ...options, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/fuse.conf"), mode);
+    refusedFuse(fixture, `/etc/fuse.conf ${message}, not to root alone, so an account could put user_allow_other into it after this check`);
+  });
+
+  it.each([
+    ["/etc/modprobe.d", "/etc/modprobe.d/fuse.conf", "options fuse allow_sys_admin_access=Y\n"],
+    ["/usr/lib/modprobe.d with dashes and 1", "/usr/lib/modprobe.d/invented.conf", "# invented\noptions fuse allow-sys-admin-access=1\n"],
+    ["/run/modprobe.d, a bare name on a continued line", "/run/modprobe.d/invented.conf", "options fuse max_user_bgreq=10 \\\n  allow_sys_admin_access\n"],
+    ["/lib/modprobe.d with a quoted on", "/lib/modprobe.d/invented.conf", 'options fuse allow_sys_admin_access="on"\n'],
+    ["/usr/local/lib/modprobe.d with t", "/usr/local/lib/modprobe.d/invented.conf", "options fuse allow_sys_admin_access=t\n"],
+    ["the kernel command line", "/proc/cmdline", "BOOT_IMAGE=/vmlinuz root=/dev/invented fuse.allow_sys_admin_access=y quiet\n"],
+  ] as const)("stops when the fuse module is not loaded and %s sets allow_sys_admin_access (S2)", (_name, path, text) => {
+    refusedFuse(makeFixture({ hostFiles: { [path]: text }, oldReport: "old\n" }), MODPROBE_SET(path));
+  });
+
+  it("writes its report when nothing would load the fuse module with allow_sys_admin_access (S2)", () => {
+    const hostFiles = {
+      "/etc/modprobe.d/fuse.conf": "options fuse allow_sys_admin_access=N\n#options fuse allow_sys_admin_access=Y\noptions fuse_x allow_sys_admin_access=Y\noptions fuse max_user_bgreq=10\n",
+      "/etc/modprobe.d/fuse.conf.disabled": "options fuse allow_sys_admin_access=Y\n",
+      "/proc/cmdline": "BOOT_IMAGE=/vmlinuz fuse.allow_sys_admin_access=0 quiet\n",
+    };
+    parsed(run(makeFixture({ hostFiles })));
+  });
+
+  it("follows the loaded module, not modprobe.d, once allow_sys_admin_access is in /sys (S2)", () => {
+    parsed(run(makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n", "/etc/modprobe.d/fuse.conf": "options fuse allow_sys_admin_access=Y\n" } })));
+  });
+
+  it("stops when a file of modprobe.d cannot be read (S2)", () => {
+    const fixture = makeFixture({ hostFiles: { "/etc/modprobe.d/fuse.conf": "# invented\n" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/modprobe.d/fuse.conf"), 0o000);
+    refusedFuse(fixture, "/etc/modprobe.d/fuse.conf: cannot open: Permission denied, so the report cannot tell whether the fuse module would load with allow_sys_admin_access");
+  });
+
+  it("stops at an account's FUSE mount in the mount namespace of a running sshd (S3)", () => {
+    const result = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB] }, oldReport: "old\n" }));
+    expect(result.stderr).toContain("groundnote-integrity-report: /tmp/invented-sshfs is a FUSE mount of uid 1001 with allow_other in the mount namespace of the sshd of ssh.service (MainPID 4242), which could show sshd other files than the report; restart sshd, whose new namespace leaves the mount behind (sudo systemctl restart ssh.service), and keep user_allow_other out of /etc/fuse.conf; no report written");
+    expect(result.status).toBe(10);
+    expect(result.report).toBe("old\n");
+    expect(result.argv).toContain("findmnt\0--task\u00004242\0");
+    expect(result.argv).not.toContain("-C\0user=");
+    expect(result.argv).not.toContain("ssh-keygen\0");
+  });
+
+  it("writes its report over sshd's own namespace with root's mounts alone, and reads no table while sshd shares PID 1's (S3)", () => {
+    const lxcfs = { target: "/var/lib/lxcfs", fstype: "fuse.lxcfs", options: "rw,user_id=0,group_id=0,allow_other" };
+    parsed(run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [lxcfs] } })));
+    const same = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB], same: true } }));
+    parsed(same);
+    expect(same.argv).not.toContain("findmnt\0--task\u00004242\0");
   });
 });
