@@ -277,7 +277,9 @@ readonly ENV_PL='
 use strict; use warnings; use Fcntl;
 $SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
 my ($path, $name, $allowed) = @ARGV;
-my %allowed = map { $_ => 1 } split /,/, $allowed // "";
+# Each allowed name, `NAME` or `NAME:digits` for a value of digits alone.
+my %allowed = map { my ($k, $f) = split /:/; ($k => $f // "any") } split /,/, $allowed // "";
+(my $names = join(", ", sort keys %allowed)) ||= "nothing";
 sub stop { print "$_[0]\n"; exit 9; }
 my $fh;
 unless (sysopen($fh, $path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW)) {
@@ -295,11 +297,12 @@ for my $line (split /\n/, $text) {
   next if $line =~ /^[ \t]*([#;]|\z)/;
   $line =~ /^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(.*?)[ \t]*\z/ or stop(" line $n: not NAME=value");
   my ($key, $raw) = ($1, $2);
-  $allowed{$key} or stop(" line $n: $key, while this file may set only " . ($allowed eq "" ? "nothing" : $allowed) . " for sshd; another variable such as LD_PRELOAD would change sshd");
+  $allowed{$key} or stop(" line $n: $key, while this file may set only $names for sshd; another variable such as LD_PRELOAD would change sshd");
   my $v;
   if ($raw =~ /^"([^"\x27\$`]*)"\z/ || $raw =~ /^\x27([^"\x27\$`]*)\x27\z/) { $v = $1; }
   elsif ($raw =~ /^[^"\x27\$`]*\z/) { $v = $raw; }
   else { stop(" line $n: a quote that does not enclose the whole value, a \$ or a backtick"); }
+  $allowed{$key} ne "digits" || $v =~ /^[0-9]+\z/ or stop(" line $n: $key takes digits only");
   $value = $v if $key eq $name;
 }
 print "set $value\n" if defined $value;
@@ -1201,7 +1204,8 @@ env_file_value() {
   VAR_SET=0 VAR_VALUE=""
   case $file in
     /etc/default/ssh) allowed=SSHD_OPTS ;;
-    /etc/sysconfig/sshd) allowed=OPTIONS ;;
+    # RHEL's own SSH_USE_STRONG_RNG, digits only, opens no way in (decided by the orchestrator, 2026-11-17).
+    /etc/sysconfig/sshd) allowed=OPTIONS,SSH_USE_STRONG_RNG:digits ;;
     "$CRYPTO_CONFIG") allowed=CRYPTO_POLICY ;;
   esac
   walk_read "$file" || return 0

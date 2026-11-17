@@ -1825,9 +1825,19 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the envir
     expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0-o\0Ciphers=aes256-gcm@openssh.com,aes128-ctr\0");
   });
 
+  it("takes RHEL's SSH_USE_STRONG_RNG of digits beside OPTIONS in /etc/sysconfig/sshd", () => {
+    const result = run(makeFixture({
+      units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) },
+      hostFiles: { "/etc/sysconfig/sshd": "# invented\nSSH_USE_STRONG_RNG=0\nOPTIONS=-oLogLevel=VERBOSE\n" },
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0\n");
+  });
+
   it.each([
     ["/etc/default/ssh sets LD_PRELOAD (S5)", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "# invented\nSSHD_OPTS=\nLD_PRELOAD=/srv/invented.so\n" } }, "line 3: LD_PRELOAD, while this file may set only SSHD_OPTS"],
-    ["/etc/sysconfig/sshd sets another variable (S5)", { units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) }, hostFiles: { "/etc/sysconfig/sshd": "SSH_USE_STRONG_RNG=0\n" } }, "SSH_USE_STRONG_RNG, while this file may set only OPTIONS"],
+    ["/etc/sysconfig/sshd sets another variable (S5)", { units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) }, hostFiles: { "/etc/sysconfig/sshd": "OPENSSL_CONF=/srv/invented.cnf\n" } }, "OPENSSL_CONF, while this file may set only OPTIONS, SSH_USE_STRONG_RNG"],
+    ["/etc/sysconfig/sshd gives SSH_USE_STRONG_RNG more than digits (S5)", { units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) }, hostFiles: { "/etc/sysconfig/sshd": "SSH_USE_STRONG_RNG=-oPort=1\n" } }, "line 1: SSH_USE_STRONG_RNG takes digits only"],
     ["the crypto policy sets another variable (R4)", rhel8(`${RHEL8_POLICY}OPENSSL_CONF=/srv/invented.cnf\n`), "OPENSSL_CONF, while this file may set only CRYPTO_POLICY"],
     ["another environment file sets anything (S5)", { units: { "ssh.service": sshdUnit({ files: ["/etc/default/ssh", "/etc/default/ssh-invented"] }) }, hostFiles: { ...DEBIAN_OPTS(""), "/etc/default/ssh-invented": "SSHD_OPTS=-oPort=1\n" } }, "SSHD_OPTS, while this file may set only nothing"],
     ["/etc/default/ssh leads to a directory (R4)", { units: DEBIAN, hostFiles: { "/etc/default/ssh.d/invented": "" }, hostLinks: { "/etc/default/ssh": "ssh.d" } }, "/etc/default/ssh: neither a regular file nor a symlink to one"],

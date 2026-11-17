@@ -6478,7 +6478,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   backslash), a quote that does not enclose the whole value, `$` or a backtick, a line that is neither empty, a `#`
   or `;` comment nor `NAME=value`, or any other name than the one its file may set: `SSHD_OPTS` in
   `/etc/default/ssh`, `OPTIONS` in `/etc/sysconfig/sshd`, `CRYPTO_POLICY` in the crypto policy, none in any other
-  file, since `LD_PRELOAD` or `OPENSSL_CONF` would change sshd (S5, decided by the orchestrator, 2026-11-17); the value, split at blanks as systemd splits `$NAME`, and the words of
+  file, since `LD_PRELOAD` or `OPENSSL_CONF` would change sshd (S5, decided by the orchestrator, 2026-11-17); beside
+  `OPTIONS`, `/etc/sysconfig/sshd` may set RHEL's own `SSH_USE_STRONG_RNG` with a value of digits alone, since it
+  opens no way in and a RHEL installation as shipped should not stop (decided by the orchestrator, 2026-11-17); the value, split at blanks as systemd splits `$NAME`, and the words of
   `ExecStart` hold another argument than `-D`, `-e`, `-q`, `-4`, `-6`, `-f /etc/ssh/sshd_config` and `-o
   Keyword=value` (also `-oKeyword=value`, the value of the same characters as above); an `-o` sets `Match`,
   `Include`, one of the seven values of the report or `AuthorizedKeysFile2`; or `ssh.service` and `sshd.service`
