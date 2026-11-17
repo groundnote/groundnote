@@ -15,6 +15,7 @@ Branch `feat/memory-quality`, ops migration 0023, departures D341–D347.
 | Gate | `src/quality/gate.ts`, ops migration `0023-quality-run.ts` | `QualityGate implements QualityGatePort`, passes `qualityGatePortContract` |
 | Night | `src/quality/night.ts` | `VACUUM INTO` copy in a fresh 700 directory, deleted afterwards |
 | Surfaces | `src/ops/cli-eval.ts` (`eval run`, `eval status`, `eval check`), `src/quality/status.ts`, `src/http/routes/status.ts` | `quality` in `/v1/status` once the gate is wired |
+| Use watch | `src/quality/nutzen/`, `POST /ops/eval/nutzen`, `groundnote eval nutzen [--scope s] [--json]` (`src/ops/cli-eval.ts`) | whether an agent's search finds a statement; numbers only, no gate, no baseline on the server (eval/nutzen/SCHNITT.md) |
 | Timers | `examples/systemd/quality-nightly.{service,timer}`, `examples/launchd/quality-nightly.plist` | 04:30 Europe/Berlin, after the backup chain |
 | Leak check | `src/quality/leak-check.ts`, `test/memory/quality/no-cases-in-repo.test.ts` | searches every tracked file for the operator's case ids, and for statements, quotes, query texts and rule ids of the phase 1 search set |
 

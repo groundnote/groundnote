@@ -111,6 +111,20 @@ jobs:
           docker run --rm --entrypoint litestream groundnote:ci version
           test "$(docker inspect --format '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' groundnote:ci)" = "$(jq -r .name server.json)"
           docker run --rm --entrypoint node groundnote:ci -e "require('/app/node_modules/better-sqlite3')(':memory:').prepare('select 1').get()"
+      # The same build from the cache, with the SBOM release.yml attaches, so a license the image
+      # would bring shows in the pull request that brings it (docs/release-checklist.md, section 4).
+      - name: Build the image's SBOM
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          sbom: true
+          outputs: type=local,dest=${{ runner.temp }}/image
+          cache-from: type=gha
+      - name: Check the image's licenses
+        env:
+          SBOM: ${{ runner.temp }}/image/sbom.spdx.json
+        run: .github/scripts/check-image-licenses.sh "$SBOM" licenses
 
   site:
     name: site

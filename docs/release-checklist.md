@@ -131,20 +131,29 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
   bundled libraries, their source and the offer of it, and the image carries
   `licenses/LGPL-3.0-or-later.txt`. Check: `rg -n libvips NOTICE` finds that section. Each licence
   of the list is then one the maintainers accept, recorded in the pull request.
-- [ ] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
-  the image: Alpine's base (busybox and apk-tools, GPL-2.0), Node, Litestream, `sqlite3` and the
-  native libraries of the image's own platforms. Check them from the image's SBOM, per platform:
+- [x] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
+  the image: Alpine's base, Node, Litestream, `age`, `sqlite3` and the native libraries of the
+  image's own platforms. Checked from the image's SBOM for amd64 and arm64 and fixed in the pull
+  request #257:
+  - Copyleft in the Alpine layer (busybox, apk-tools, alpine-baselayout, scanelf: GPL-2.0-only;
+    readline: GPL-3.0-or-later; libgcc, libstdc++: GPL-2.0-or-later and LGPL-2.1-or-later;
+    ca-certificates: MPL-2.0) and in `@napi-rs/canvas` (four Rust crates under MPL-2.0): `NOTICE`
+    names them with their source and the offer of it; the texts are in `licenses/`.
+  - Node's and ONNX Runtime's license files were missing from the image (`onnxruntime-node` ships
+    none): now in `licenses/`. Litestream (Apache-2.0) and the Go modules in it and in `age` are
+    all permissive.
+  - `onnxruntime-node` brought its Windows and macOS builds, with Microsoft's `DirectML.dll` under
+    its own terms: the Dockerfile keeps only `linux/<arch>`.
+
+  `.github/scripts/check-image-licenses.sh` keeps it so: the `docker` job of CI runs it on the SBOM
+  of every pull request's build, and `release.yml` on the SBOM of each platform of the pushed image
+  before attesting it. A licence outside its list, or a copyleft one without its text in
+  `licenses/`, fails the run. Locally:
 
   ```sh
-  docker buildx imagetools inspect ghcr.io/groundnote/groundnote:<candidate> --format '{{json .SBOM}}' \
-    | jq -r '.. | .licenseDeclared? // empty' | sort | uniq -c
+  docker buildx build --platform linux/arm64 --sbom=true --output type=local,dest=<dir> .
+  .github/scripts/check-image-licenses.sh <dir>/sbom.spdx.json licenses
   ```
-
-  For a release candidate built locally,
-  `docker buildx build --sbom=true --output type=local,dest=<dir> .` writes the same SBOM as
-  `<dir>/sbom.spdx.json` (run it per platform with `--platform`). Every
-  copyleft licence in it (GPL, LGPL) gets its notice and the offer of its source in `NOTICE` or a
-  `THIRD-PARTY` file shipped in the image.
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.

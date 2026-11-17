@@ -3,7 +3,8 @@ import { request } from "node:http";
 import { isIP } from "node:net";
 import { connect, type TLSSocket } from "node:tls";
 import { canonicalJson } from "../sealed/chain.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, sha256Hex, type ChannelMessage } from "../sealed/channel.js";
+import { MAX_DOCUMENT_BYTES } from "../config/sealed.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, sha256Hex, VERIFY_REF_HEADER, verifyAnswerLimit, type ChannelMessage } from "../sealed/channel.js";
 import { SEALED_CHANNEL_NAMESPACE, sshSign } from "../sealed/ssh-signature.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 
@@ -23,8 +24,14 @@ const SIGN_TIMEOUT_MS = 15_000;
  * sends one byte at a time would hold the poll as long as it likes.
  */
 export const REQUEST_DEADLINE_MS = 45_000;
-/** The answer of `chains` for every scope of a holder stays far below this. */
-const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
+/** The longest answer of `hello`, `chains`, `integrity`, `attestations` and the relay of revocations; the answer of `chains` for every scope of a holder stays far below this. */
+export const CHANNEL_ANSWER_BYTES = 8 * 1024 * 1024;
+/**
+ * The longest `verify` answer the holder reads: one for a document of the ceiling of `max_document_bytes`, which every
+ * host's `max_document_bytes` stays at or below, so the holder needs no value of the host's config (5g, decided by the
+ * coordinator, 2026-11-17). Only `verify` asks with it (S4 of its security review).
+ */
+export const VERIFY_ANSWER_BYTES = verifyAnswerLimit(MAX_DOCUMENT_BYTES);
 
 function deadlineError(ms: number): HolderError {
   return new HolderError("sealed-holder-channel-failed", `no complete answer from the host within ${String(ms)} ms`);
@@ -34,9 +41,10 @@ function deadlineError(ms: number): HolderError {
 export function pinnedConnect(input: { host: string; port: number; pin: string; timeoutMs?: number; signal?: AbortSignal }): Promise<TLSSocket> {
   return new Promise((done, fail) => {
     const socket = connect({ host: input.host, port: input.port, ...(isIP(input.host) === 0 ? { servername: input.host } : {}), rejectUnauthorized: false, minVersion: "TLSv1.3" });
-    socket.setTimeout(input.timeoutMs ?? CONNECT_TIMEOUT_MS, () => {
+    const onHandshakeTimeout = (): void => {
       socket.destroy(new HolderError("sealed-holder-channel-failed", "the host did not complete the TLS handshake in time"));
-    });
+    };
+    socket.setTimeout(input.timeoutMs ?? CONNECT_TIMEOUT_MS, onHandshakeTimeout);
     const onAbort = (): void => {
       socket.destroy(input.signal?.reason instanceof HolderError ? input.signal.reason : new HolderError("sealed-holder-channel-failed", "the request was cut"));
     };
@@ -53,7 +61,9 @@ export function pinnedConnect(input: { host: string; port: number; pin: string; 
         fail(new HolderError("sealed-channel-key-mismatch", "the host's channel key is not the one pinned in the holder's file; nothing was sent"));
         return;
       }
+      // The listener goes with the timer: a later idle timer on this socket must not end it as a handshake.
       socket.setTimeout(0);
+      socket.removeListener("timeout", onHandshakeTimeout);
       input.signal?.removeEventListener("abort", onAbort);
       done(socket);
     });
@@ -63,7 +73,15 @@ export function pinnedConnect(input: { host: string; port: number; pin: string; 
 export interface ChannelAnswer {
   status: number;
   body: unknown;
+  /**
+   * Set when an answer that named its task in `VERIFY_REF_HEADER` was not read to its end (5g): `bound` when it passed
+   * the request's bound, `slow` when the deadline or the idle timeout cut it. `body` is null and `verifyRef` is the
+   * header as sent. Without the header, or for a request other than `verify`, such an answer fails the request.
+   */
+  unread?: { verifyRef: string; reason: UnreadReason };
 }
+
+export type UnreadReason = "bound" | "slow";
 
 export interface HolderClientDeps {
   config: HolderConfig;
@@ -74,7 +92,23 @@ export interface HolderClientDeps {
   now: () => Date;
   /** `REQUEST_DEADLINE_MS`; a test shortens it. */
   deadlineMs?: number;
+  /** The idle timeout of a request, `CONNECT_TIMEOUT_MS`; a test shortens it. */
+  idleMs?: number;
 }
+
+/**
+ * How one request reads its answer: at most `maxBytes`, and whether an answer named in `VERIFY_REF_HEADER` and not read
+ * to its end comes back as `unread` (only `verify`, 5g) or fails the request.
+ */
+export interface AnswerRead {
+  maxBytes: number;
+  unread: boolean;
+}
+
+/** `hello`, `chains`, `integrity`, `attestations` and the relay of revocations: 8 MiB, an answer cut short fails. */
+export const CHANNEL_ANSWER: AnswerRead = { maxBytes: CHANNEL_ANSWER_BYTES, unread: false };
+/** `verify` alone (S4 and point 2 of the security reviews of 5g, decided by the coordinator, 2026-11-17). */
+export const VERIFY_ANSWER: AnswerRead = { maxBytes: VERIFY_ANSWER_BYTES, unread: true };
 
 function bodyOf(raw: Buffer): unknown {
   if (raw.length === 0) return null;
@@ -109,22 +143,26 @@ export class HolderClient {
 
   /**
    * One request within `REQUEST_DEADLINE_MS` in all; past it, or when `signal` (the run's end, R2) aborts, the socket
-   * goes and the request fails.
+   * goes and the request fails. `answer` bounds the answer: `CHANNEL_ANSWER` unless the caller is `verify` (S4 of the 5g
+   * security review). With `answer.unread`, an answer that named its task in `VERIFY_REF_HEADER` and then passed the
+   * bound, the deadline or the idle timeout is not read further but returned as `unread` (5g).
    */
-  async request(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<ChannelAnswer> {
+  async request(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, answer: AnswerRead = CHANNEL_ANSWER): Promise<ChannelAnswer> {
     const ms = this.deps.deadlineMs ?? REQUEST_DEADLINE_MS;
     const cut = new AbortController();
     const timer = setTimeout(() => {
       cut.abort(deadlineError(ms));
     }, ms);
     try {
-      return await this.exchange(method, path, body, signal === undefined ? cut.signal : AbortSignal.any([cut.signal, signal]));
+      return await this.exchange({ method, path, body, signal: signal === undefined ? cut.signal : AbortSignal.any([cut.signal, signal]), deadline: cut.signal, answer });
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async exchange(method: "GET" | "POST", path: string, body: unknown, signal: AbortSignal): Promise<ChannelAnswer> {
+  private async exchange(input: { method: "GET" | "POST"; path: string; body: unknown; signal: AbortSignal; deadline: AbortSignal; answer: AnswerRead }): Promise<ChannelAnswer> {
+    const { method, path, body, signal, deadline, answer } = input;
+    const limit = answer.maxBytes;
     const bytes = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8");
     const { message, signature } = await this.signed(method, path, bytes);
     if (signal.aborted) throw signal.reason;
@@ -137,21 +175,55 @@ export class HolderClient {
         "content-length": String(bytes.length),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       };
-      const req = request({ host: address.host, port: address.port, method, path, headers, createConnection: () => socket, timeout: CONNECT_TIMEOUT_MS }, (res) => {
+      // The task a `verify` answer named before its body, with the answer's status; set once the head of the answer is in.
+      let named: { verifyRef: string; status: number } | null = null;
+      const req = request({ host: address.host, port: address.port, method, path, headers, createConnection: () => socket, timeout: this.deps.idleMs ?? CONNECT_TIMEOUT_MS }, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
+        const verifyRef = res.headers[VERIFY_REF_HEADER];
+        if (answer.unread && typeof verifyRef === "string") named = { verifyRef, status: res.statusCode ?? 0 };
         res.on("data", (chunk: Buffer) => {
+          if (size > limit) return;
           size += chunk.length;
-          if (size > MAX_ANSWER_BYTES) req.destroy(new HolderError("sealed-holder-channel-failed", "the host's answer is too long"));
-          else chunks.push(chunk);
+          if (size <= limit) {
+            chunks.push(chunk);
+            return;
+          }
+          chunks.length = 0;
+          if (unread("bound")) return;
+          fail(new HolderError("sealed-holder-channel-failed", "the host's answer is too long"));
+          req.destroy();
+        });
+        // A named answer whose body stalls for the idle time is `slow` (5g). Set on the socket here: the request's
+        // `timeout` option does not reach a socket handed in through `createConnection` already connected.
+        if (named !== null) {
+          socket.setTimeout(this.deps.idleMs ?? CONNECT_TIMEOUT_MS, () => {
+            unread("slow");
+          });
+        }
+        // A response cut by `req.destroy` ends in `aborted`; once settled above this changes nothing.
+        res.on("error", (error) => {
+          fail(error instanceof HolderError ? error : new HolderError("sealed-holder-channel-failed", "the host's answer was cut"));
         });
         res.on("end", () => {
+          // An answer over the bound was settled when it passed it; what arrived is not read.
+          if (size > limit) return;
           socket.end();
           done({ status: res.statusCode ?? 0, body: bodyOf(Buffer.concat(chunks)) });
         });
       });
+      // The task is named before its body: the round can pass it over in `skip` instead of asking for it again (5g).
+      const unread = (reason: UnreadReason): boolean => {
+        if (named === null) return false;
+        done({ status: named.status, body: null, unread: { verifyRef: named.verifyRef, reason } });
+        req.destroy();
+        socket.destroy();
+        return true;
+      };
       // An idle timeout alone lets a host that drips one byte at a time hold the request; the deadline cuts it whole.
       const onAbort = (): void => {
+        // Only the request's own deadline makes a named answer `slow`; the run's end and the round's budget fail it.
+        if (deadline.aborted && unread("slow")) return;
         const reason = signal.reason instanceof HolderError ? signal.reason : new HolderError("sealed-holder-channel-failed", "the request was cut");
         req.destroy(reason);
         socket.destroy(reason);
@@ -161,7 +233,9 @@ export class HolderClient {
       socket.once("close", () => {
         signal.removeEventListener("abort", onAbort);
       });
-      req.on("timeout", () => req.destroy(new HolderError("sealed-holder-channel-failed", "the host did not answer in time")));
+      req.on("timeout", () => {
+        if (!unread("slow")) req.destroy(new HolderError("sealed-holder-channel-failed", "the host did not answer in time"));
+      });
       req.on("error", (error) => {
         socket.destroy();
         fail(error instanceof HolderError ? error : new HolderError("sealed-holder-channel-failed", `the request to the host failed (${error.name})`));
