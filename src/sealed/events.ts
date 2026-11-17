@@ -64,6 +64,18 @@ export function versionStatus(db: Db, entryId: string, n: number): VersionStatus
 }
 
 /**
+ * When and by what the version's current blob was confirmed, as `SealedMeta.confirmed` shows it (16.6, 16.10): a signer's
+ * confirmation wins over a policy one, as in `versionStatus`, and of those the one with the greatest `at`; null while
+ * `pending`. Neither the signer nor the statement leaves this function.
+ */
+export function confirmationOf(db: Db, entryId: string, n: number): { at: string; by: "signer" | "policy" } | null {
+  const row = db
+    .prepare(`SELECT e.at, e.by <> 'policy' AS signer FROM sealed_event e WHERE e.entry_id = ? AND e.n = ? AND ${CONFIRM_OF_CURRENT} ORDER BY signer DESC, julianday(e.at) DESC, e.seq DESC LIMIT 1`)
+    .get(entryId, n) as { at: string; signer: number } | undefined;
+  return row === undefined ? null : { at: row.at, by: row.signer === 1 ? "signer" : "policy" };
+}
+
+/**
  * The signer `SealedConfirm` of the version with the greatest `at`, whatever blob it names; undefined without one. A
  * stored row that no longer parses is damage, never an answer.
  */

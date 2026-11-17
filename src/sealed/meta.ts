@@ -1,8 +1,10 @@
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
-import { Day } from "../domain/schemas.js";
+import { Day, Instant } from "../domain/schemas.js";
+import { MediaType } from "./envelope.js";
+import { confirmationOf, entryLocked, lastConfirmedVersion } from "./events.js";
 import { sealedRef } from "./ref.js";
-import { SealedVersionRef, Sha256, SignedText, type Subject } from "./statements.js";
+import { SealedKind, SealedVersionRef, Sha256, SignedText, Subject } from "./statements.js";
 import { currentSubject } from "./subjects.js";
 
 
@@ -20,29 +22,33 @@ export const SealedOrigin = z.enum(["person", "agent", "service", "client", "int
 export type SealedOrigin = z.infer<typeof SealedOrigin>;
 
 /**
- * `SealedMeta` of one version (architecture.md §16.10): never a value, content, file name, exact size or release
- * history. Until PR 4 writes events every version is `pending` and nothing is `confirmed` or `current` (16.13 3b).
+ * `SealedMeta` of one version (architecture.md §16.10, §16.15 5b): never a value, content, file name, exact size, label,
+ * release history, blob hash or signer. Status, confirmation and `current` come from the signer events (16.6); the two
+ * days are stated by the host and checked only by `groundnote sealed dates` on a machine with a pin.
  */
-export interface SealedMeta {
-  contract: "groundnote-sealed/1";
-  ref: string;
-  kind: string;
-  form: "value" | "document";
-  subject: Subject;
-  status: "pending" | "active" | "locked" | "deleted";
-  origin: SealedOrigin;
-  confirmed: { at: string; by: "signer" | "policy" } | null;
-  version: number;
-  current: boolean;
-  versions: number;
-  tier: "standard" | "strict";
-  verified: "none" | "structural" | "full";
-  valid_until: string | null;
-  document_date: string | null;
-  document: { media_type: string; size_bucket: number } | null;
-  created_at: string;
-  changed_at: string;
-}
+export const SealedMeta = z
+  .object({
+    contract: z.literal("groundnote-sealed/1"),
+    ref: SealedVersionRef,
+    kind: SealedKind,
+    form: z.enum(["value", "document"]),
+    subject: Subject,
+    status: z.enum(["pending", "active", "locked", "deleted"]),
+    origin: SealedOrigin,
+    confirmed: z.object({ at: Instant, by: z.enum(["signer", "policy"]) }).strict().nullable(),
+    version: z.number().int(),
+    current: z.boolean(),
+    versions: z.number().int(),
+    tier: z.enum(["standard", "strict"]),
+    verified: z.enum(["none", "structural", "full"]),
+    valid_until: Day.nullable(),
+    document_date: Day.nullable(),
+    document: z.object({ media_type: MediaType, size_bucket: z.number().int() }).strict().nullable(),
+    created_at: Instant,
+    changed_at: Instant,
+  })
+  .strict();
+export type SealedMeta = z.infer<typeof SealedMeta>;
 
 interface Row {
   kind: string;
@@ -101,17 +107,18 @@ export function sealedMeta(db: Db, scope: string, entryId: string, n: number): S
   if (row === undefined || subject === undefined) return undefined;
   const changed = (db.prepare("SELECT max(at) AS at FROM sealed_version_subject WHERE entry_id = ? AND n = ?").get(entryId, n) as { at: string }).at;
   const sid = entryId.slice(scope.length + 1);
+  const confirmed = confirmationOf(db, entryId, n);
   return {
     contract: "groundnote-sealed/1",
     ref: sealedRef(scope, sid, n),
     kind: row.kind,
     form: row.form,
     subject: subjectOf(subject.type, subject.ref),
-    status: "pending",
+    status: entryLocked(db, entryId) ? "locked" : confirmed === null ? "pending" : "active",
     origin: originOf(row.origin),
-    confirmed: null,
+    confirmed,
     version: n,
-    current: false,
+    current: lastConfirmedVersion(db, entryId) === n,
     versions: row.versions,
     tier: row.tier,
     verified: verifiedOf(db, entryId, n),
@@ -121,6 +128,21 @@ export function sealedMeta(db: Db, scope: string, entryId: string, n: number): S
     created_at: row.created_at,
     changed_at: changed > row.created_at ? changed : row.created_at,
   };
+}
+
+/**
+ * `SealedMeta` of the version a ref names (16.15 5b): `n` as given, or without it the last confirmed version (16.6), never
+ * a newer pending one; an entry without a confirmed version is `sealed-pending`, no version is guessed.
+ */
+export function resolveSealed(db: Db, scope: string, sid: string, n: number | undefined): SealedMeta | "sealed-unknown" | "version-unknown" | "sealed-pending" {
+  const entryId = `${scope}-${sid}`;
+  if (db.prepare("SELECT 1 FROM sealed_entry WHERE id = ?").get(entryId) === undefined) return "sealed-unknown";
+  const version = n ?? lastConfirmedVersion(db, entryId);
+  if (version === null) return "sealed-pending";
+  if (db.prepare("SELECT 1 FROM sealed_version WHERE entry_id = ? AND n = ?").get(entryId, version) === undefined) return "version-unknown";
+  const meta = sealedMeta(db, scope, entryId, version);
+  if (meta === undefined) throw new Error("sealed: a stored version has no meta");
+  return meta;
 }
 
 /**
