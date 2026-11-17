@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Logger } from "../log.js";
 import { verifySshSignature } from "../sealed/ssh-signature.js";
-import type { SshPublicKey } from "../sealed/statements.js";
+import type { IntegrityField, SshPublicKey } from "../sealed/statements.js";
 import type { EventInput } from "./event-schema.js";
 import { MAX_ALARM_KEYS } from "./events.js";
 import { checkIntegrity, type IntegrityFetch, type IntegrityInput, type IntegrityOutcome, type ServedPins } from "./integrity.js";
@@ -222,7 +222,7 @@ export class IntegrityGate {
         return;
       case "deviation":
         log.warn("holder-integrity-deviation", { code: outcome.code, reason: outcome.reason, fields: outcome.fields.length, verified: outcome.verified });
-        await this.stop(outcome.code, outcome.reason);
+        await this.stop(outcome.code, outcome.reason, true, outcome.reason === "values" ? outcome.fields : undefined);
         return;
       case "ok":
         await this.accept(outcome);
@@ -248,7 +248,7 @@ export class IntegrityGate {
     this.okAt = now.getTime();
     if (outcome.repeat) return;
     this.deps.log.info("holder-integrity-accepted", { seq: outcome.manifest.seq, after_fresh: fresh });
-    await this.deps.send([{ code: "sealed-manifest-accepted", ...(fresh ? { reason: "after-fresh" } : {}) }]);
+    await this.deps.send([{ code: "sealed-manifest-accepted", ...(fresh ? { reason: "after-fresh" } : {}), manifest: { seq: outcome.manifest.seq, at: outcome.manifest.at } }]);
   }
 
   /**
@@ -270,13 +270,14 @@ export class IntegrityGate {
 
   /**
    * A stop by the holder unless one of the same reason stands, so `keyholder resume` lifts it and the next round sets it
-   * again while the cause remains; the alarm once per process for each code and reason.
+   * again while the cause remains; the alarm once per process for each code and reason, with the names of the deviating
+   * `fields` where the values differ (4f-1e-2b-2 point 2).
    */
-  private async stop(code: string, reason: string | null, alarm = true): Promise<void> {
+  private async stop(code: string, reason: string | null, alarm = true, fields?: readonly IntegrityField[]): Promise<void> {
     const text = reason === null ? `integrity ${code}` : `integrity ${code} ${reason}`;
     const standing = [...readStops(this.deps.state.dir).stops.values()].some((stop) => stop?.by === "holder" && stop.reason === text);
     if (!standing) addStop(this.deps.state.dir, { reason: text, by: "holder", now: this.deps.now() });
-    if (alarm && this.deps.first(`integrity:${text}`)) await this.deps.send([{ code, ...(reason === null ? {} : { reason }) }]);
+    if (alarm && this.deps.first(`integrity:${text}`)) await this.deps.send([{ code, ...(reason === null ? {} : { reason }), ...(fields === undefined ? {} : { fields }) }]);
   }
 }
 

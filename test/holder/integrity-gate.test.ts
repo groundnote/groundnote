@@ -111,7 +111,7 @@ describe("the gate's outcomes (16.16 4f-1e, S4, b1, b8)", () => {
     h.next({ result: "deviation", code: "sealed-manifest-mismatch", reason: "values", fields: ["image"], verified: true });
     await h.gate.round(signal);
     expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-mismatch values"]);
-    expect(h.events).toEqual([{ code: "sealed-manifest-mismatch", reason: "values" }]);
+    expect(h.events).toEqual([{ code: "sealed-manifest-mismatch", reason: "values", fields: ["image"] }]);
     h.clock.t += INTEGRITY_CHECK_MS;
     await h.gate.round(signal);
     expect(holderStops(h.state.dir)).toHaveLength(1);
@@ -119,7 +119,6 @@ describe("the gate's outcomes (16.16 4f-1e, S4, b1, b8)", () => {
     await h.gate.checkNow(signal);
     expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-mismatch values"]);
     expect(h.events).toHaveLength(1);
-    expect(JSON.stringify(h.events)).not.toContain("image");
     h.state.release();
   });
 
@@ -193,14 +192,14 @@ describe("accepting a manifest (b2, S15, R11/S19)", () => {
     h.next({ result: "ok", manifest: MANIFEST, repeat: false });
     expect(await integrityGate(h.gate, signal)).toBe("ok");
     expect(manifestJson(dir)).toEqual({ v: 1, ...MANIFEST, since: iso(START), seen_at: iso(START), after_fresh: false, overdue_alarm_at: null });
-    expect(h.events).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh" }]);
+    expect(h.events).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh", manifest: { seq: MANIFEST.seq, at: MANIFEST.at } }]);
     h.next({ result: "ok", manifest: MANIFEST, repeat: true });
     await h.gate.checkNow(signal);
     expect(h.events).toHaveLength(1);
     const later = { seq: 5, at: "2026-11-15T09:30:00.000Z", sha256: "d".repeat(64) };
     h.next({ result: "ok", manifest: later, repeat: false });
     await h.gate.checkNow(signal);
-    expect(h.events[1]).toEqual({ code: "sealed-manifest-accepted" });
+    expect(h.events[1]).toEqual({ code: "sealed-manifest-accepted", manifest: { seq: 5, at: later.at } });
     h.state.release();
     const again = harness({ dir });
     expect(again.state.integrity()?.manifest).toEqual(later);
@@ -326,7 +325,9 @@ describe("manifest.json only with the switch (decided by the orchestrator, 2026-
 });
 
 const OK = { result: "ok", manifest: MANIFEST, repeat: false } as const;
-const accepted = (events: readonly EventInput[]): EventInput[] => events.filter((event) => event.code === "sealed-manifest-accepted");
+// Code and reason only: these tests count after-fresh; the manifest an acceptance binds is tested in "the event fields".
+const accepted = (events: readonly EventInput[]): EventInput[] =>
+  events.filter((event) => event.code === "sealed-manifest-accepted").map(({ code, reason }) => ({ code, ...(reason === undefined ? {} : { reason }) }));
 const writeManifest = (dir: string, value: object): void => {
   writeFileSync(join(dir, "manifest.json"), `${JSON.stringify({ v: 1, seq: null, sha256: null, at: null, after_fresh: false, overdue_alarm_at: null, ...value })}\n`, { mode: 0o600 });
 };

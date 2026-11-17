@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadHolderConfig } from "../../src/holder/config.js";
-import { HolderEvent, SPOOL_FILE } from "../../src/holder/event-schema.js";
+import { HolderEvent, holderEvent, SPOOL_FILE } from "../../src/holder/event-schema.js";
 import { alarmEvents, BoundedOnce, MAX_ALARM_EVENTS, Notifier } from "../../src/holder/events.js";
 import { hostOnThisMachine, startHeartbeat } from "../../src/holder/heartbeat.js";
 import { httpsTransport, type HttpsResult, type HttpsTransport } from "../../src/holder/https.js";
@@ -181,9 +181,18 @@ describe("notifier events (proposal §5.7)", () => {
     await notifier.emit({ code: "sealed-holder-stop", scope: "acme" });
     state.release();
     expect(seen).toHaveLength(1);
-    expect(JSON.parse(seen[0]?.body ?? "")).toEqual({ v: 1, code: "sealed-holder-stop", instance: "inst-a", holder: "h-abcd1234", scope: "acme", op: null, ref: null, reason: null, count: null, at: "2026-11-12T10:00:00.000Z" });
+    expect(JSON.parse(seen[0]?.body ?? "")).toEqual({ v: 1, code: "sealed-holder-stop", instance: "inst-a", holder: "h-abcd1234", scope: "acme", op: null, ref: null, reason: null, count: null, fields: null, manifest: null, at: "2026-11-12T10:00:00.000Z" });
     expect(HolderEvent.safeParse({ ...JSON.parse(seen[0]?.body ?? ""), label: "Invented Name" }).success).toBe(false);
     expect(readSpool(state.dir, SPOOL_FILE)).toEqual([]);
+  });
+
+  it("carries fields and manifest of the integrity gate, v 1, field names only and never a value (4f-1e-2b-2 point 2)", () => {
+    const from = { instance: "inst-a", holder: "h-abcd1234", at: new Date("2026-11-17T10:00:00.000Z") };
+    expect(holderEvent({ code: "sealed-manifest-mismatch", reason: "values", fields: ["image", "files"] }, from)).toMatchObject({ v: 1, fields: ["image", "files"], manifest: null });
+    expect(holderEvent({ code: "sealed-manifest-accepted", reason: "after-fresh", manifest: { seq: 7, at: "2026-11-17T09:55:00.000Z" } }, from)).toMatchObject({ v: 1, fields: null, manifest: { seq: 7, at: "2026-11-17T09:55:00.000Z" } });
+    const event = holderEvent({ code: "sealed-manifest-mismatch", reason: "values", fields: ["image"] }, from);
+    expect(HolderEvent.safeParse({ ...event, fields: ["sha256:invented-value"] }).success).toBe(false);
+    expect(HolderEvent.safeParse({ ...event, manifest: { seq: 7, at: "2026-11-17T09:55:00.000Z", sha256: "c".repeat(64) } }).success).toBe(false);
   });
 
   it("is spooled while the notifier is down and sent in order once it is back; the fresh start's event goes first", async () => {
