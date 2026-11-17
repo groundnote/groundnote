@@ -5134,7 +5134,7 @@ never touch the same files at the same time.
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
 | 5f contract test per error code | 5b–5e | – | – | – |
-| 5g documents through MCP | spike S7 (measured 2026-11-17), 5d, 5e | – | – | – (by S7: no new path) |
+| 5g documents through MCP | spike S7 (measured 2026-11-17), 5d, 5e, 5f | – | – | – (option A proposed by S7) |
 
 **5a The `--json` line escaped** (the follow-up of 4e-4, S1 of its security review; the coordinator asked to record the
 follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
@@ -5355,64 +5355,88 @@ built.**
   - Inbound transport: `POST /mcp` has no limit of its own, so `BODY_LIMIT` (256 KiB) bounds a `tools/call`; the
     largest document it carries as base64 is **196 500 bytes**, byte for byte (0.94 % of `max_document_bytes`).
   - Outbound transport: one `BlobResourceContents` arrives byte for byte up to 20 MiB, at 1.333 times its size; the host
-    side alone holds about **9–10 bytes of RSS per document byte** (186 MB at 20 MiB), every copy after the first a
-    string that cannot be zeroed, against the one zeroed `Buffer` of a `caller` value (4g).
+    side alone raised the peak RSS by about **8–10 bytes per document byte** (165–186 MB at 20 MiB over three runs,
+    the harness's own copy of the answer included), in copies that cannot be zeroed, against the one zeroed `Buffer`
+    of a `caller` value (4g).
   - Decoding: `Buffer.from(…, "base64")` never throws; a character outside the alphabet or a dropped one gives other
     bytes without an error. A canonical-form check catches those, but not a copy cut short at a group boundary.
   - A real client, inbound: the model copied 1 KiB and 12 KiB of base64 exactly (15 797 output tokens for 12 KiB); of
     40 KiB it sent 272 characters, canonical base64 of 204 bytes, which only the hash told apart. A model cannot
     compute that hash, and a file its client reads reaches it as a document, not as base64.
   - A real client, outbound: Claude Code never handed a blob to the model. It wrote every one (text, PDF, 1 MiB
-    binary) byte for byte to `~/.claude/projects/<cwd>/<session>/tool-results/mcp-<server>-blob-<n>.<ext>`, mode
-    **0644**, kept after the session, and gave the model the path; the model read the plaintext only by opening that
-    file, which put it into the session transcript as well. `handling: "do-not-store"` (16.10) and `Cache-Control:
-    no-store` (4g) do not reach that decision.
+    octet-stream) byte for byte to `~/.claude/projects/<cwd>/<session>/tool-results/mcp-<server>-blob-<n>.<ext>`, mode
+    **0644** below the user's 0700 `~/.claude/projects`, kept after the session, and gave the model the path; the
+    model read the plaintext only by opening that file, which put it into the session transcript as well. `handling:
+    "do-not-store"` (16.10) and `Cache-Control: no-store` (4g) do not reach that decision.
 - **Recommendation: option A, no document through MCP in either direction.** Inbound, the transport admits under 1 %
   of a document and the model is an unreliable copier whose truncation no form check sees; the path that carries a
   document byte for byte with its own limit is `POST /v1/sealed` as multipart (16.13 3d), from `groundnote sealed
-  create --file`. Outbound, the measured client turns every `caller` document into a world-readable file that outlives
-  the session, and the host would hold ten unzeroed copies per byte. The sinks for a document stay `display` (PR 6, a
-  person in the holder's window), `endpoint:<id>` (the plaintext never passes the host) and `caller` through the api
-  route of 4g, whose client decides where the bytes go. Option B, not recommended: a cap, inbound at most 12 KiB with
-  canonical base64 and the declared `bytes` and `sha256` compared by the host, outbound at most 1 MiB (below D432);
-  it needs the operator to accept a sealed document as a 0644 file at the caller (Claude Code 2.1.326) as a residual
-  in the threat model, and it serves no use the three sinks above do not serve better.
+  create --file`. Outbound, the measured client keeps every `caller` document as a plain file in the user's account
+  that outlives the session (and in the transcript once the model reads it), whatever the answer's `do-not-store`
+  says, and the host would hold about 8–10 bytes of RSS per document byte in several copies it cannot zero. The sinks
+  for a document stay `display` (PR 6, a person in the holder's window), `endpoint:<id>` (the plaintext never passes
+  the host) and `caller` through the api route of 4g, whose client decides where the bytes go. Option B, not
+  recommended: a cap, inbound at most 12 KiB with canonical base64 and the declared `bytes` and `sha256` compared by
+  the host, outbound at most 1 MiB (below D432); it needs the operator to accept a sealed document kept as a file by
+  the caller's client (Claude Code 2.1.326) as a residual in the threat model, a manual proof with a real client, and
+  it serves no use the three sinks above do not serve better.
+- **Until 5g lands** (as cut on 2026-11-14): 5d takes a value only and 5e releases no document to MCP. If 5e is built
+  before 5g, 5e takes the refusal of `sealed_release` and `sealed_release_status` below with its tests, and 5g keeps
+  the rest.
 - **Cut of 5g (option A).** `sealed_create` stays value-only: its strict input already refuses a document field (5d),
   and 5g adds to its description that a document goes through `groundnote sealed create --file` or `POST /v1/sealed`,
-  never through MCP. `sealed_release` with `sink: "caller"` for an entry of form `document` is refused before the
-  release function runs: the tool reads the entry's form through `sealedMeta` (one reader per answer) after the input
-  and the scope from the ref (S1), so no `sealed_release` row is written, no holder is asked and no release of the
-  operation is spent; the same operation still releases the document over the api route or to `endpoint`. With `read`
-  the tool error is `sealed-document-not-mcp` (remedy: `endpoint`, `display` or the api route); without `read` the
-  answer 5e gives such a grant for an entry-level code (`release-denied`, through `src/sealed/refusals.ts`), so the form
-  does not leak. `sealed_release_status` checks the same before it reads the caller store, since that read consumes
-  the delivery: a document released over the api route by the same grant answers `sealed-document-not-mcp` through
-  MCP and stays fetchable over the api route until `delivery_ttl_s`. `endpoint` and `display` for a document pass as
-  in 5e; no answer of 5g holds a `resource` or `resource_link` block.
-- Codes: one new tool error code `sealed-document-not-mcp`, MCP only (`src/mcp/result.ts`); 5g adds its row to the error
-  table of 16.10 marked "MCP only, 5 (5g)", so the table test of 5f takes the tool case alone, and replaces "a document
-  as an embedded resource up to the cap of spike S7" in 16.10 with "never a document (5g, spike S7)"; that contract
-  change gets its entry in `docs/abweichungen.md` with the code.
+  never through MCP. `sealed_release` with `sink: "caller"` for an entry of form `document` is refused **in the host
+  order of 16.8, at the step of the entry and version state**: after `sealed-release`, the operation, the ref in it,
+  the requester, the sink and the host cap, and before a `sealed_release` row is written, a holder is asked or a
+  release of the operation is spent. The tool passes "caller value only" to the release function of 4g
+  (`src/sealed/releases.ts`), which reads the form from the entry of the resolved version; an entry it cannot read
+  refuses, never passes. With `read` the code is `sealed-document-not-mcp`; without `read` it is the `release-denied`
+  every entry-level code becomes for such a grant (16.8), so a grant without `read` learns no more than it learns of
+  a value: before its operation names the ref, every sid answers the same operation codes. The remedy names `endpoint`
+  and `display` only, never the api route, so a model is not steered into writing the file option A avoids; the same
+  operation still releases the document over the api route or to `endpoint`. `sealed_release_status` checks the form
+  after the binding of `release_id`, grant and ref (`404 release-unknown`, 5e) and before any wait or read of the caller
+  store, since that read consumes the delivery: a document release of the same grant, pending or delivered, answers
+  `sealed-document-not-mcp` through MCP to every such grant (it started the release under an operation naming the ref,
+  so the form tells it nothing it may not fetch) and stays fetchable over the api route until `delivery_ttl_s`.
+  `endpoint` and `display` for a document pass as in 5e; no answer of 5g holds a `resource` or `resource_link` block.
+- Codes: one new tool error code `sealed-document-not-mcp`, MCP only (`src/mcp/result.ts`, no HTTP status). 5g adds its
+  row to the error table of 16.10 with `MCP` in the HTTP column and "5 (5g), MCP only" in the PR column, and replaces "a
+  document as an embedded resource up to the cap of spike S7" in 16.10 with "never a document (5g, spike S7)"; that
+  contract change gets its entry in `docs/abweichungen.md` with the code. 5g comes after 5f: it adds the tool case to
+  `test/http/sealed-contract.test.ts` and teaches its table reader that a row marked "MCP only" has a tool case and no
+  route case.
 - Tests: `test/mcp/sealed-document.test.ts`, with the channel stub of 4g: `sealed_create` with a document field refused
   by the strict input, and its description naming the CLI; `sealed_release` `caller` for a document with `read`
-  `sealed-document-not-mcp`, without `read` byte-equal to the answer for another entry-level refusal, in both no
-  `sealed_release` row, no request in the stub and the operation's count unchanged, then the same operation releasing
-  the document over the api route; `endpoint` for a document through the tool; `sealed_release_status` for a document
-  release of the same grant made over the api route `sealed-document-not-mcp`, and the api fetch afterwards still
-  getting the bytes; no content block of type `resource` or `resource_link` in any answer of the two tools; a value
-  through `caller` unchanged as in 5e. Proof: the tests; no manual proof (no new path to a holder or a client).
-- Files: `src/mcp/tools/sealed-release.ts` (5e's), `src/mcp/tools/sealed-write.ts` (the description),
-  `src/mcp/result.ts`, `docs/architecture.md` 16.10, `docs/abweichungen.md`. No migration, no config key.
-- Security review: the order (the form told only to a grant with `read`; nothing consumed, counted or requested before
-  the refusal); no document byte in any MCP answer.
+  `sealed-document-not-mcp`, and in both cases no `sealed_release` row, no request in the stub and the operation's
+  count unchanged, then the same operation releasing the document over the api route; without `read`, with one
+  operation that does not name them, byte-equal answers for a document sid, a value sid and an unknown sid, and with an
+  operation naming them byte-equal `release-denied` for the document and for a value refused at the entry step; a
+  document behind a refused operation step answers that step's code, not the document code; `endpoint` for a document
+  through the tool; `sealed_release_status` for a document release of the same grant made over the api route, pending
+  and delivered, `sealed-document-not-mcp`, the api fetch afterwards still getting the bytes, and a `release_id` of
+  another grant `404 release-unknown` before any form; no content block of type `resource` or `resource_link` in any
+  answer of the two tools; a value through `caller` unchanged as in 5e. Proof: the tests; no manual proof (no new
+  path to a holder or a client).
+- Files: `src/mcp/tools/sealed-release.ts` (5e's), `src/sealed/releases.ts` (4g's, the "caller value only" switch at
+  the entry step), `src/mcp/tools/sealed-write.ts` (the description), `src/mcp/result.ts`,
+  `test/http/sealed-contract.test.ts` (5f's), `docs/architecture.md` 16.10, `docs/abweichungen.md`. No migration, no
+  config key.
+- Security review: the order (the form only at the entry step of 16.8, told only to a grant with `read` or to the grant
+  of its own release; nothing consumed, counted or requested before the refusal); no document byte in any MCP answer.
 - **Found on the way, outside 5g** (for 4g and 4i, computed from the code's bounds in part E of the spike, not
   measured): a channel answer carries a blob as base64 (`VerifyTask.blob`, the blob of a release request), and the
   holder reads at most 8 MiB of an answer (`MAX_ANSWER_BYTES`, `src/holder/client.ts`). With the blob bound of
   `clientBlobLimit` the largest document that fits is about 4 620 288 bytes (4.4 MiB), while `max_document_bytes`
-  admits 20 MiB: a larger document can be sealed but never verified or released by a holder. Open for the
-  coordinator: raise the holder's bound to the blob bound of `max_document_bytes` (about 35.7 MiB as base64 at 20 MiB),
-  lower the ceiling of `max_document_bytes`, or carry the blob outside the JSON answer. 4g also still has to name the
-  form of a `caller` document on its api route (bytes or JSON, and the place of D432 from 1 MiB on).
+  admits 20 MiB: a larger document can be sealed but never verified or released by a holder. Worse, by the reading of
+  the security review of this spike: the host hands the oldest unchecked blob first (`LIMIT 1` in
+  `src/sealed/attestations.ts`), the holder drops the long answer before it could name the ref in `skip`
+  (`src/holder/verify.ts`), logs a channel warning and asks for the same blob every round, so one such document, sent
+  by any `sealed-write` grant over `POST /v1/sealed`, stops the full check of every blob behind it. Open for the
+  coordinator: raise the holder's bound to the blob bound of `max_document_bytes` (about 35.7 MiB as base64 at 20
+  MiB), lower the ceiling of `max_document_bytes`, or carry the blob outside the JSON answer; and an event to the
+  operator for a blob the holder cannot take. 4g also still has to name the form of a `caller` document on its api
+  route (bytes or JSON, and the place of D432 from 1 MiB on).
 
 **Security review of the cut** (2026-11-14): safe, with seven conditions, three required (S1 scope from the ref, S2 no
 label through MCP, S3 the `sealed-value` answer under invariant 11) and four optional (S4 `@n` beside `version` and the

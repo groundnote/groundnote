@@ -44,11 +44,12 @@ function markerPdf(): Buffer {
   return Buffer.from(out, "latin1");
 }
 
-/** Text of `bytes` length with the marker once in the middle. */
+/** ASCII text of exactly `bytes` bytes with the marker once in the middle. */
 function markerText(bytes: number): Buffer {
   const filler = "Invented filler line for spike S7, no meaning.\n";
-  const half = filler.repeat(Math.ceil(bytes / 2 / filler.length)).slice(0, Math.max(0, Math.floor(bytes / 2) - MARKER.length));
-  return Buffer.from(`${half}${MARKER}\n${half}`.slice(0, bytes), "utf8");
+  const fill = (length: number): string => filler.repeat(Math.ceil(length / filler.length)).slice(0, length);
+  const head = fill(Math.floor((bytes - MARKER.length - 1) / 2));
+  return Buffer.from(`${head}${MARKER}\n${fill(bytes - head.length - MARKER.length - 1)}`, "ascii");
 }
 
 const server = new McpServer({ name: "s7", version: "0.0.0" });
@@ -57,7 +58,7 @@ server.registerTool(
   "release_document",
   {
     description: "Release one invented test document as an embedded resource.",
-    inputSchema: { media_type: z.enum(["application/pdf", "text/plain", "application/octet-stream"]), bytes: z.number().int().min(1).max(32 * 1024 * 1024) },
+    inputSchema: { media_type: z.enum(["application/pdf", "text/plain", "application/octet-stream"]), bytes: z.number().int().min(64).max(32 * 1024 * 1024) },
   },
   ({ media_type, bytes }) => {
     const document = media_type === "application/pdf" ? markerPdf() : markerText(bytes);

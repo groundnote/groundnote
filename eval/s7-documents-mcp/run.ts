@@ -80,6 +80,8 @@ interface Wire {
   responseBytes: number;
   /** `maxRSS` in bytes once the host has built its answer and before the client parses it. */
   hostMaxRss: number;
+  /** The HTTP status of the last answer. */
+  status: number;
 }
 
 /** An SDK client whose fetch goes straight into the app, counting the bytes of the last request and answer. */
@@ -90,6 +92,7 @@ async function connect(app: Hono, wire: Wire): Promise<Client> {
     const response = await app.fetch(request);
     const body = await response.arrayBuffer();
     wire.responseBytes = body.byteLength;
+    wire.status = response.status;
     wire.hostMaxRss = process.resourceUsage().maxRSS * KiB;
     return new Response(body, { status: response.status, headers: response.headers });
   };
@@ -101,14 +104,16 @@ async function connect(app: Hono, wire: Wire): Promise<Client> {
 /** Part A: does a document of `size` bytes pass `POST /mcp`, and does it arrive unchanged? */
 async function inboundFits(size: number): Promise<{ fits: boolean; exact: boolean; requestBytes: number }> {
   const received: Received[] = [];
-  const wire: Wire = { requestBytes: 0, responseBytes: 0, hostMaxRss: 0 };
+  const wire: Wire = { requestBytes: 0, responseBytes: 0, hostMaxRss: 0, status: 0 };
   const client = await connect(probeApp(received, new Uint8Array(0)), wire);
   const document = randomBytes(size);
   try {
     await client.callTool({ name: "probe_create", arguments: { media_type: "application/pdf", document_b64: document.toString("base64") } });
     const got = received[0];
     return { fits: true, exact: got?.sha256 === sha256(document) && got.bytes === size, requestBytes: wire.requestBytes };
-  } catch {
+  } catch (error) {
+    // Only the body limit's refusal is the measured signal; any other failure ends the run.
+    if (wire.status !== 413) throw error;
     return { fits: false, exact: false, requestBytes: wire.requestBytes };
   } finally {
     await client.close();
@@ -132,7 +137,7 @@ async function partA(): Promise<void> {
 async function outboundOnce(size: number): Promise<void> {
   const document = randomBytes(size);
   const app = probeApp([], document);
-  const wire: Wire = { requestBytes: 0, responseBytes: 0, hostMaxRss: 0 };
+  const wire: Wire = { requestBytes: 0, responseBytes: 0, hostMaxRss: 0, status: 0 };
   const client = await connect(app, wire);
   const baseline = process.resourceUsage().maxRSS * KiB;
   const started = performance.now();
@@ -156,8 +161,9 @@ function partB(): void {
 
 /** Part C: Node decodes base64 leniently, so a slip of a writer changes the bytes without an error. */
 function partC(): void {
-  // The last three bytes encode as `+/+/`, so the URL alphabet differs from the standard one.
-  const original = Buffer.concat([Buffer.from("%PDF-1.7 invented", "latin1"), Buffer.from([0xfb, 0xff, 0xbf])]);
+  // 18 bytes of text end a base64 group, so the next three encode as `+/+/` (the URL alphabet differs); the 22nd byte
+  // makes `==` padding.
+  const original = Buffer.concat([Buffer.from("%PDF-1.7 invented.", "latin1"), Buffer.from([0xfb, 0xff, 0xbf, 0x0a])]);
   const good = original.toString("base64");
   const variants: Record<string, string> = {
     canonical: good,

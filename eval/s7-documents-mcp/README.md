@@ -21,10 +21,10 @@ today, and talks to it with the SDK client. Output of the run (one JSON line eac
 
 ```text
 {"part":"A","body_limit":262144,"max_document_bytes":196500,"request_bytes":262142,"exact":true,"next_size_fits":false}
-{"part":"B","document_bytes":65536,"answer_bytes":87610,"ratio":1.337,"ms":8,"host_rss_over_baseline":1359872,"host_rss_per_document_byte":20.8,"peak_rss_over_baseline":1703936,"rss_per_document_byte":26,"exact":true}
-{"part":"B","document_bytes":1048576,"answer_bytes":1398330,"ratio":1.334,"ms":10,"host_rss_over_baseline":10272768,"host_rss_per_document_byte":9.8,"peak_rss_over_baseline":22036480,"rss_per_document_byte":21,"exact":true}
-{"part":"B","document_bytes":8388608,"answer_bytes":11185038,"ratio":1.333,"ms":102,"host_rss_over_baseline":82952192,"host_rss_per_document_byte":9.9,"peak_rss_over_baseline":167280640,"rss_per_document_byte":19.9,"exact":true}
-{"part":"B","document_bytes":20971520,"answer_bytes":27962254,"ratio":1.333,"ms":207,"host_rss_over_baseline":186007552,"host_rss_per_document_byte":8.9,"peak_rss_over_baseline":317128704,"rss_per_document_byte":15.1,"exact":true}
+{"part":"B","document_bytes":65536,"answer_bytes":87610,"ratio":1.337,"ms":6,"host_rss_over_baseline":1212416,"host_rss_per_document_byte":18.5,"peak_rss_over_baseline":1818624,"rss_per_document_byte":27.8,"exact":true}
+{"part":"B","document_bytes":1048576,"answer_bytes":1398330,"ratio":1.334,"ms":15,"host_rss_over_baseline":8749056,"host_rss_per_document_byte":8.3,"peak_rss_over_baseline":23953408,"rss_per_document_byte":22.8,"exact":true}
+{"part":"B","document_bytes":8388608,"answer_bytes":11185038,"ratio":1.333,"ms":104,"host_rss_over_baseline":83378176,"host_rss_per_document_byte":9.9,"peak_rss_over_baseline":167460864,"rss_per_document_byte":20,"exact":true}
+{"part":"B","document_bytes":20971520,"answer_bytes":27962254,"ratio":1.333,"ms":249,"host_rss_over_baseline":165249024,"host_rss_per_document_byte":7.9,"peak_rss_over_baseline":275890176,"rss_per_document_byte":13.2,"exact":true}
 {"part":"C","variant":"canonical","same_bytes":true,"atob_accepts":true,"canonical_regex":true,"reencodes_equal":true}
 {"part":"C","variant":"newline_inside","same_bytes":true,"atob_accepts":true,"canonical_regex":false,"reencodes_equal":false}
 {"part":"C","variant":"padding_dropped","same_bytes":true,"atob_accepts":true,"canonical_regex":false,"reencodes_equal":false}
@@ -36,13 +36,14 @@ today, and talks to it with the SDK client. Output of the run (one JSON line eac
 ```
 
 - **A, inbound.** The largest document a `tools/call` carries as base64 through the 256 KiB body limit is **196 500
-  bytes** (request 262 142 bytes); 196 503 bytes are refused with 413. The bytes arrive unchanged. `max_document_bytes`
+  bytes** (request 262 142 bytes); 196 503 bytes are refused with 413 (the harness checks the status and stops on any other failure). The bytes arrive unchanged. `max_document_bytes`
   is 20 MiB, so through MCP at most 0.94 % of it.
 - **B, outbound.** One `BlobResourceContents` arrives byte for byte up to 20 MiB; the answer is 1.333 times the document.
-  The host side alone (tool, JSON, `Response` body) raises the RSS by about 9–10 bytes per document byte (186 MB at
-  20 MiB, against `release` holding a `caller` value as one zeroed `Buffer`, 16.14 4g); every copy but the first is a
-  string that cannot be zeroed. With the client in the same process, 15–21 bytes per byte. (At 64 KiB the baseline
-  noise dominates the ratio.)
+  The host side (tool, JSON, `Response` body, and the harness's own `arrayBuffer()` copy of the answer) raises the peak
+  RSS by about 8–10 bytes per document byte (165–186 MB at 20 MiB over three runs; RSS includes the garbage collector's
+  room, so this is a bound on memory, not a count of copies), against `release` holding a `caller` value as one zeroed
+  `Buffer` (16.14 4g); none of the base64, JSON or body copies can be zeroed. With the client in the same process,
+  13–21 bytes per byte. (At 64 KiB the baseline noise dominates the ratio.)
 - **C, decoding.** `Buffer.from(text, "base64")` never throws. A character outside the alphabet is skipped and a dropped
   character shifts the rest: different bytes, no error. Whitespace, missing padding, the URL alphabet and trailing
   garbage decode to the same bytes. A canonical-form check (strict regex, re-encoding equal) refuses every variant but
@@ -73,6 +74,9 @@ claude -p --model sonnet --strict-mcp-config --mcp-config mcp-<n>.json --allowed
 
 Runs between 12:46 and 12:51 UTC = 13:46 and 13:51 CET:
 
+D1–D3 ran before `markerText` produced exact lengths, hence 2 039 and 1 048 567 bytes for 2 048 and 1 MiB asked; D3 is
+marker text sent as `application/octet-stream`.
+
 | Run | Sent | What happened (from `s7.log`, the files and the transcript) |
 |---|---|---|
 | D1 | `release_document` `text/plain`, 2 039 bytes; Read allowed | the blob did not reach the model; Claude Code wrote it byte for byte to `~/.claude/projects/<cwd>/<session>/tool-results/mcp-s7-blob-<n>.txt` and gave the model `Binary content (text/plain, 2KB) saved to <path>`; the model opened the file with Read, so the content then also stood in the session transcript `<session>.jsonl` |
@@ -82,7 +86,8 @@ Runs between 12:46 and 12:51 UTC = 13:46 and 13:51 CET:
 | D5 | 12 288 bytes (16 384 characters) | exact (15 797 output tokens) |
 | D6 | 40 960 bytes (54 616 characters) | the model sent 272 characters: canonical base64 of 204 bytes, `reencodes_equal: true`; only the hash showed the difference; the model said so afterwards |
 
-Every blob file has mode **0644** in a 0755 directory and was still there after the session ended (the D1–D3 files
+Every blob file has mode **0644** in a 0755 directory below `~/.claude/projects` (0700), so other local users cannot
+read it, and was still there after the session ended (the D1–D3 files
 were checked with `shasum -a 256` against `s7.log`: equal). The `handling: "do-not-store"` of 16.10 and the
 `Cache-Control: no-store` of 4g do not reach that client's decision; it stores every blob it receives.
 
