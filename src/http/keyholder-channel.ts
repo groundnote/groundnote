@@ -279,9 +279,9 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     // so `/keyholder/v1/%6Futcomes` would reach the outcomes without keeping its spawn place (S1 of the 4g-3 review).
     if (url.pathname !== c.req.path) return Response.json({ error: "validation-failed" }, { status: 400 });
     const body = new Uint8Array(await c.req.arrayBuffer());
-    deps.observeBody?.(body);
     // The body may carry a `caller` value (4g-4): its bytes go once the request is answered or refused (S4 of the 4g-4 review).
     try {
+      deps.observeBody?.(body);
       const auth = await authenticateChannel(
         deps.gate,
         { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },

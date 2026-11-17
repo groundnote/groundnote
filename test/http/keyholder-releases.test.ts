@@ -486,6 +486,23 @@ describe("the sink caller", () => {
     for (const bytes of posted) expect(bytes.every((byte) => byte === 0)).toBe(true);
   });
 
+  it("S6: a throwing body seam does not keep the channel from zeroing the body", async () => {
+    const { f, callers } = await callerReady();
+    const seen: Uint8Array[] = [];
+    const channel = createKeyholderChannelApp({
+      ...deps(f, gate(f), { callers }),
+      observeBody: (bytes) => {
+        seen.push(bytes);
+        throw new Error("erfundener Fehler der Naht");
+      },
+    });
+    const sent = Buffer.concat([Buffer.from("{}\n", "utf8"), Buffer.from(MARKER, "utf8")]);
+    expect((await call(f, channel, alwaysOn, "POST", OUTCOMES, sent)).status).toBe(500);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.length).toBe(sent.length);
+    expect(seen[0]?.every((byte) => byte === 0)).toBe(true);
+  });
+
   async function requestCaller(f: Ready): Promise<string> {
     const response = await api(f, "POST", `/v1/sealed/acme/${f.sid}/releases`, { operation: f.op, sink: "caller" });
     expect(response.status).toBe(202);
