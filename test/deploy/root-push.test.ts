@@ -111,11 +111,13 @@ function runUnder(fx: Fixture, limits: string, env: Record<string, string> = PAM
   });
 }
 
-/** The hook killed by SIGKILL after `ms`, as `timeout -s KILL` does (R1). */
+/** The hook's whole process group killed by SIGKILL after `ms`, as `timeout -s KILL` does, curl included (R1, R9). */
 function runKilled(fx: Fixture, ms: number): Promise<void> {
   return new Promise((resolveRun) => {
-    const child = spawn(SCRIPT, ["--fixture", fx.dir], { env: PAM_ENV, stdio: "ignore" });
-    const timer = setTimeout(() => child.kill("SIGKILL"), ms);
+    const child = spawn(SCRIPT, ["--fixture", fx.dir], { env: PAM_ENV, stdio: "ignore", detached: true });
+    const timer = setTimeout(() => {
+      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    }, ms);
     child.on("close", () => {
       clearTimeout(timer);
       resolveRun();
