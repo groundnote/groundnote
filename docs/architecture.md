@@ -7000,7 +7000,8 @@ hook changes).
   1. **Target and its token**: the hook POSTs to the fail endpoint of a dead-man check of the operator's own, as
      proposal §3.1 item 1 names it ("a check of its own at a dead-man service … called on its fail endpoint"), the one
      key `FAIL_URL` of `/etc/groundnote/root-push.conf` (root, 0600, https only). The URL is that check's token as
-     `backup.deadman_url` is the backup's; Groundnote neither serves nor authenticates anything here. curl gets the URL
+     `backup.deadman_url` is the backup's; Groundnote neither serves nor authenticates anything here, so it touches no
+     authentication of Groundnote (decided by the orchestrator, 2026-11-17). curl gets the URL
      as a config on a file descriptor, never as an argument (the process list shows argv to every account), and `-q`
      keeps root's `.curlrc` out. The holder's `notifier_url` is not used: its target and format are the holder's
      (F4 leaves it open).
@@ -7010,8 +7011,14 @@ hook changes).
      PAM, `at` UTC to the second. Every PAM value is cut at 64 bytes and every byte outside `[A-Za-z0-9._:@-]` becomes
      `?`, so no quote or backslash reaches the JSON; empty is `null`. `from_account` and `service` go beyond the list of
      16.14 (they tell `sudo` from `ssh`) and are no command. Never read: `SUDO_COMMAND`, `SSH_ORIGINAL_COMMAND`, the
-     terminal, any other environment value. Whether `SSH_AUTH_INFO_0` reaches the session hook on the VM's OpenSSH is
-     part of the manual proof; without it `key` is `null` and the push still goes out.
+     terminal, any other environment value. `SSH_AUTH_INFO_0` reaches the session hook without `ExposeAuthInfo`
+     (checked in openssh-portable V_9_2_P1 and V_10_0_P2, decided by the orchestrator, 2026-11-17): `do_pam_session()`
+     of `auth-pam.c` calls `expose_authinfo()`, which `pam_putenv`s `SSH_AUTH_INFO_0` from `session_info`, before
+     `pam_open_session()`; `auth2.c` `auth2_update_session_info()` fills `session_info` after every method that
+     succeeds, a public key as `publickey <type> <base64>`; `ExposeAuthInfo` gates only the file `SSH_USER_AUTH` of
+     `session.c` `prepare_auth_info_file()`; Linux-PAM 1.5.2 `pam_exec.c` hands the child `pam_getenvlist()`. So
+     `sshd_config` and `files.sshd` stay as they are. Without the line (an older sshd, `UsePAM no`) `key` is `null`
+     and the push still goes out.
   3. **Which sessions**: `PAM_TYPE` `open_session` only, and only when `PAM_USER` has uid 0 or cannot be resolved (a
      push too many rather than one too few).
   4. **Never locked out**: the line is `optional`; `timeout -s KILL 5` bounds the hook; the push takes at most 3 s
@@ -7044,7 +7051,7 @@ hook changes).
     send oldest first; another account and `close_session` push nothing; PAM values cleaned. `shellcheck` clean.
   - Open (the operator's): the manual proof in the disposable VM (F5): a test root session over SSH, `sudo` and the
     console reaches the fail endpoint before the prompt, with the notifier unreachable the login works and a finding
-    stays in the spool, and `SSH_AUTH_INFO_0` gives the key there; installing it on any other host, which changes
+    stays in the spool, and the key in the finding of an SSH login; installing it on any other host, which changes
     `files.pam` and so needs a newly signed manifest (guide step 5).
 
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as

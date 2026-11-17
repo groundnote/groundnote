@@ -104,8 +104,9 @@ also `/etc/pam.d/su-l` and `/etc/pam.d/sudo-i`. `sshd` needs `UsePAM yes` (the d
 **Expected:** an SSH login as root (where you allow it), `su -` and a console login each open a shell as before.
 
 **Check:** each one alerts with its service before its prompt. An SSH login by key carries the key's fingerprint
-(`"key":"SHA256:…"`), which `sshd` hands to PAM as `SSH_AUTH_INFO_0`; compare it with `ssh-keygen -lf` of your key.
-Where it stays `null` for a key login, note it: the push still names host, account and source. A login with the notifier
+(`"key":"SHA256:…"`), which `sshd` hands to PAM as `SSH_AUTH_INFO_0` without any option (`ExposeAuthInfo` is not
+needed, so `sshd_config` stays as it is); compare it with `ssh-keygen -lf` of your key. Where it stays `null` for a key
+login, note it: the push still names host, account and source. A login with the notifier
 unreachable still works and leaves a finding in the spool.
 
 **Way back:** remove the line from each file in the second root shell.
