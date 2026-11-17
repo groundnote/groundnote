@@ -4816,7 +4816,15 @@ the coordinator, 2026-11-17; the cut in 16.16, "Cut of 4f-2b"). The hook runs in
 can kill it before it writes anything. The reliable way beside it: a systemd service with a cgroup, priority and limits
 of its own reads the line `pam_unix` writes before the shell (`session opened for user …(uid=0)`) from the journal and
 pushes to the same fail endpoint; the hook stays the fast way. Dead-man ping and manifest binding make a stopped or
-changed service visible; **no dedup** between hook and service (S12 of the security review of 4f-2b-1, decided by the
+changed service visible. **The window** (S17 of the security review of 4f-2b-1, option A decided by the coordinator,
+2026-11-17): from the end of the hook to the service's 2xx the session is not yet reported; a caller who kills the hook
+at once (`cgroup.kill`) has the shell within milliseconds, before that 2xx. What root can do in it: freeze the unit, so
+the ping stays away and the dead-man check alerts after its grace; set the cursor past the session and restart the
+unit, which is itself a finding `restart` (every start but the first), sent until its 2xx and holding the ping back;
+swap or `mask` the unit, which the manifest binding of 4f-2b-3 shows. Left: root that reads the credentials and fakes
+or withholds pings and findings (the limit already named). So the report can come late, but it comes. The reason for
+a late report over a PAM line that fails closed: locking the operator out during a fault weighs more than a late but
+certain report. **No dedup** between hook and service (S12 of the security review of 4f-2b-1, decided by the
 coordinator, 2026-11-17; it replaces condition 1 of the coordinator, one push per session): every marker the hook
 writes as root the new root shell can write as well, so a sudoer who kills the hook in a scope delegated to them
 (`cgroup.kill`) and writes the markers itself would make the service skip the session, and a bound by seconds (R1 of
@@ -4838,8 +4846,10 @@ and the holder's gate does not stop for a service that is down, since the ping o
     `--after-cursor`, ends at the last line instead of following) and `curl`. Every
     service line in its Debian and RHEL form; a non-root session, `cron` and `systemd-user` push nothing; the form
     without `(uid=…)` through `getent`; a `logger` line, a missing `_EXE` and `_TRANSPORT=journal` give one `forged` per
-    minute; a line whose `_EXE` is not the program of its PAM service, or whose `_UID` is not 0 for `sudo`, `sshd`,
-    `login` and `run0` → `forged`, no push (S13); every session pushed with `"via":"journal"` and by the hook with
+    minute; a line whose `_EXE` is not the program of its PAM service, or whose `_UID` is not 0 for `sshd`, `login`
+    and `run0` → `forged`, no push (S13, S16), a real `sudo` line (`by admin(uid=1000)`, `_UID=1000`) pushed; without
+    `_EXE` sshd, login and run0 on `_UID=0` pushed, sudo, su and pkexec pushed with `"unverified":true`; every start
+    after the first one finding `restart`, also at a cursor set past a session, and no ping before its 2xx (S17); every session pushed with `"via":"journal"` and by the hook with
     `"via":"hook"`, no dedup (S12); a line a read cut off joined with its rest, a line without a cursor of journald's
     form skipped (S15); the cursor written atomically, a restart without gap or duplicate, a missing, broken or rotated cursor and another
     seqnum_id → finding; a failing push holds cursor and order; `JOURNAL_DROPPED` → finding at once; a missing canary
@@ -7162,10 +7172,11 @@ hook changes).
      (`/usr/bin/su`, `/usr/bin/sudo`, `/usr/bin/login`, `/usr/bin/pkexec`, `/usr/sbin/sshd`,
      `/usr/lib/openssh/sshd-session`, `/usr/libexec/openssh/sshd-session` for OpenSSH 9.8 and later,
      `/usr/lib/systemd/systemd-executor` for `run0` from systemd 256); `_PID`, `_BOOT_ID`, `__REALTIME_TIMESTAMP`.
-     `SYSLOG_IDENTIFIER` and `SYSLOG_PID` are the client's. `_UID` is no criterion: `pam_unix` writes
-     `by …(uid=getuid())` and `SO_PASSCRED` passes the real uid, for `su` and `pkexec` the caller's (VM proof). A line
-     of the pattern that fails the trust check (`logger`, also with `--journald`, has `_EXE=/usr/bin/logger`; a missing
-     `_EXE` because the sender is gone; another `_TRANSPORT`) is never a session; such lines go out
+     `SYSLOG_IDENTIFIER` and `SYSLOG_PID` are the client's. `_UID` as no criterion is replaced by "As built,
+     4f-2b-1" point 4 (S13, S16): `_UID=0` binds sshd, login and run0; `pam_unix` writes `by …(uid=getuid())` and
+     `SO_PASSCRED` passes the same uid, for `sudo`, `su` and `pkexec` the caller's. A line
+     of the pattern that fails the trust check (`logger`, also with `--journald`, has `_EXE=/usr/bin/logger`; another
+     `_TRANSPORT`; a missing `_EXE` is no longer forged, as built point 4) is never a session; such lines go out
      as one finding `forged` per minute with their count, a false alarm being cheaper than a lost session. `source` and
      `key` of an SSH login come from the line `Accepted <method> for <account> from <address> port <n> ssh2[: <type>
      SHA256:<fp>]` of the same `_PID` and `_BOOT_ID` at most 60 s before, else `null`; `at` is `__REALTIME_TIMESTAMP`
@@ -7215,10 +7226,12 @@ hook changes).
      `StartLimitIntervalSec=0`, `RefuseManualStop=yes` (b2: removal by `systemctl disable` and a reboot, as the guide
      says). No `WatchdogSec`: under systemd 252 a `systemd-notify` from bash is not reliably matched to the unit; a
      hanging run falls silent in ping and status.
-  6. **Race and residuals** (condition 4): the window runs from the end of a failed hook (at the latest its start + 5 s)
-     to the service's 2xx; it is open when journald lags under a flood, the network is slow or the whole host is
-     overloaded; the VM proof names the time. Root that stops the service: `systemctl stop` is refused; `kill -9`
-     restarts it after 2 s at the cursor and it pushes; `mask` or a changed unit gives a manifest mismatch and the
+  6. **Race and residuals** (condition 4; S17 in 16.14 4f-2b): the window runs from the end of the hook (a hook killed
+     at once ends it at once) to the service's 2xx; it is open when journald lags under a flood, the network is slow or
+     the whole host is overloaded; the VM proof names the time. Root that stops the service: `systemctl stop` is
+     refused; `kill -9` restarts it after 2 s at the cursor, it pushes, and the restart is itself a finding `restart`;
+     a cursor root set past the session before the restart gives the same finding (as built, S17); freezing withholds
+     the ping; `mask` or a changed unit gives a manifest mismatch and the
      holder's gate stops; `SIGSTOP` withholds the ping and the dead-man alerts after its grace. Root that reads
      `root-watch.conf` and pings by hand is the limit of the guide ("a root who is in removes the hook after the push
      has gone out"), with a window of seconds. A journal removed after the push changes nothing; before it, the next
@@ -7230,15 +7243,17 @@ hook changes).
      that still comes is a finding `dropped`, without the session's fields. A full `/dev/log` queue blocks `syslog()` rather than dropping (VM). Unchanged: only the PAM
      services of the list; `doas` (c3) and every other way to root without PAM are not covered.
   7. **Contracts**, none breaking: the payload `root-session` v1 gains `via: "hook" | "journal"` on both ways (a2; its
-     receiver is the operator's service, the hook's test of the exact keys changes with it); the payload
-     `{v: 1, kind: "root-watch-gap", host, reason, from, to, count, at}` (the service); `root-watch.conf` (the operator) and the cursor file (the service);
+     receiver is the operator's service, the hook's test of the exact keys changes with it), and from the service also
+     `unverified: boolean` (as built, a line without `_EXE`); the payload
+     `{v: 1, kind: "root-watch-gap", host, reason, from, to, count, at}` (the service; for `reason: "restart"` `from` is
+     the time of the cursor read at the start, `to` the `at` of the last status, `count` null); `root-watch.conf` (the operator) and the cursor file (the service);
      `RootWatchStatus` (single writer the service, read by doctor only) with the rows `sealed-root-watch` and
      `sealed-doas` in the doctor table of `docs/cli.md`. `root-push.conf`, `report.json` and the hello stay as they are.
      Names, the bounds 1 s, 3.5 s, canary 5 minutes and status 3 minutes, and `forged` per minute: a1–a4.
 
      ```ts
      const RootWatchReason = z.enum(["cursor-missing", "cursor-invalid", "rotated", "journal-reset", "first-start", "dropped", "forged", "canary-missing",
-       "journald-ratelimit", "journald-split"]);                                   // the last two: S8, S10, as built in 4f-2b-1
+       "journald-ratelimit", "journald-split", "restart"]);                        // S8, S10, S17, as built in 4f-2b-1
      const RootWatchStatus = z.object({
        v: z.literal(1), at: Instant,
        state: z.enum(["ok", "starting", "journal-unreadable", "canary-missing", "push-failing", "config-refused", "no-heartbeat",
@@ -7283,9 +7298,14 @@ hook changes).
      from `/proc` only when it processes a line, so a sender that writes a forged line and at once `execve`s `sudo`
      lends it sudo's `_EXE`. A line counts only with `_TRANSPORT=syslog`, the `_EXE` of the program of its own PAM
      service (`sudo`, `sudo-i` → sudo; `su`, `su-l` → su; `login`; `polkit-1` → pkexec; `sshd` → sshd or
-     sshd-session; `systemd-run0` → systemd-executor) and `_UID=0` for sudo, sshd, login and run0, which write as root;
-     `su` and `pkexec` write as their caller (`getuid()`), so for them the exec race stays a residual (VM point). The
-     `Accepted` line takes the same check as an sshd line. A `MESSAGE_ID` of `JOURNAL_DROPPED` from another transport than `driver` counts as forged. `forged`
+     sshd-session; `systemd-run0` → systemd-executor) and `_UID=0` for sshd, login and run0, which write as root.
+     `sudo`, `su` and `pkexec` write as their caller (`getuid()`, and the kernel passes that uid; S16: built first with
+     `_UID=0` for sudo too, which made every real sudo session `forged`), so for them the exec race stays a residual
+     (VM point). `_UID` is not compared with the uid after `by`: both come from the same sender, so a forger sets both
+     alike, and it would add no proof. Without `_EXE` (the sender gone before journald looked into `/proc`): sshd,
+     login and run0 count on `_UID=0`; a line of sudo, su or pkexec is pushed as a session with `"unverified": true`,
+     never `forged`, a loud report rather than a lost one. The `Accepted` line takes the check of an sshd line and
+     needs its `_EXE`. A `MESSAGE_ID` of `JOURNAL_DROPPED` from another transport than `driver` counts as forged. `forged`
      goes out 60 s after the first such line of a window, or when the reader ends, with the count and span; a count not
      yet sent is lost at a crash (no session hides behind it). `journalctl` runs with `--lines=all` (`--follow` alone
      shows the last 10), `-b` or `--after-cursor`.
@@ -7293,6 +7313,10 @@ hook changes).
      entry vacuumed loses nothing), with the count of the missing seqnums. The gap findings of the start are pushed
      before the first entry is read, so a restart before their 2xx finds the gap again (a duplicate, never a loss); the
      first start writes `first-start` and reads `-b` (b4).
+  5a. **Restart, S17** (option A, decided by the coordinator, 2026-11-17): every start but the first (no cursor and no
+     status) queues a finding `restart` before the gap findings of the cursor, `from` the time of the cursor file, `to`
+     the `at` of the last `status.json`; like every finding it is repeated until its 2xx, and the ping waits for it.
+     A restart by `Restart=always` after a crash reports as well: a finding too many rather than a cursor moved unseen.
   6. **Visibility**: the first canary goes out before the reader starts, so it is among the first entries; the first
      ping follows the first canary that came back, then every 5 minutes under the conditions of point 4 of the cut.
      `state` in this order: `config-refused`, `journald-config`, `journal-unreadable`, `canary-missing`,

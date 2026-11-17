@@ -199,7 +199,7 @@ within a minute. `sudo cat /var/lib/groundnote-integrity/root-watch/status.json`
 
 **Check:** `sudo -k; sudo true` gives a finding with `"via":"hook"` before the prompt and one with `"via":"journal"`
 within seconds. `sudo systemctl stop groundnote-root-watch` is refused. `sudo systemctl kill -s KILL
-groundnote-root-watch` is followed by a restart 2 seconds later, at its cursor, without a finding. `sudo journalctl
+groundnote-root-watch` is followed by a restart 2 seconds later, at its cursor, and one finding `"reason":"restart"`: every start but the first reports itself, so a cursor moved while the service was down never goes unseen. `sudo journalctl
 -t groundnote-root-watch` names a refused configuration or a journald setting it does not accept, never a URL.
 
 **Way back:** the service cannot be stopped by hand. `sudo systemctl disable groundnote-root-watch`, reboot, then remove
