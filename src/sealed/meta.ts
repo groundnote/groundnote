@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import { Day } from "../domain/schemas.js";
+import { storedDates } from "./dates.js";
 import { sealedRef } from "./ref.js";
 import { SealedVersionRef, Sha256, SignedText, type Subject } from "./statements.js";
 import { currentSubject } from "./subjects.js";
@@ -154,7 +155,7 @@ export function sealedDatesView(db: Db, scope: string, sid: string, n: number): 
     )
     .get(entryId, n) as DatesRow | undefined;
   if (row === undefined) return "version-unknown";
-  const dates = db.prepare("SELECT statement, signature FROM sealed_version_dates WHERE entry_id = ? AND n = ?").get(entryId, n) as { statement: string; signature: string } | undefined;
+  const dates = storedDates(db, entryId, n);
   return {
     contract: "groundnote-sealed/1",
     ref: sealedRef(scope, sid, n),
@@ -162,6 +163,6 @@ export function sealedDatesView(db: Db, scope: string, sid: string, n: number): 
     valid_until: row.valid_until,
     document_date: row.document_date,
     blob: { sha256: row.blob_sha256, tier: row.tier, epoch: row.epoch },
-    dates: dates === undefined ? null : { statement: dates.statement, signature: dates.signature },
+    dates,
   };
 }

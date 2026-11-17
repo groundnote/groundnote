@@ -1,6 +1,7 @@
 import type { Db } from "../db/connection.js";
 import { parseSignedStatement, type Failure, type SignedBytes, type StatementCode, type Tier } from "./chain.js";
 import type { AttestationAnswer, VerifyTask } from "./channel.js";
+import { storedDates } from "./dates.js";
 import { subjectOf } from "./meta.js";
 import { notInFuture } from "./operation.js";
 import { sealedRef } from "./ref.js";
@@ -104,7 +105,7 @@ export function nextVerifyTask(db: Db, scope: string, holder: string, skip: read
   const subject = sealedSubject(db, row.entry_id, row.n);
   if (subject === undefined) throw new Error("sealed: a version without its subject row seq 1");
   const sid = row.entry_id.slice(scope.length + 1);
-  const dates = db.prepare("SELECT statement, signature FROM sealed_version_dates WHERE entry_id = ? AND n = ?").get(row.entry_id, row.n) as { statement: string; signature: string } | undefined;
+  const dates = storedDates(db, row.entry_id, row.n);
   return {
     createdAt: row.created_at,
     task: {
@@ -128,7 +129,7 @@ export function nextVerifyTask(db: Db, scope: string, holder: string, skip: read
         document_date: row.document_date,
         size_bucket: row.size_bucket,
       },
-      dates: dates === undefined ? null : { statement: dates.statement, signature: dates.signature },
+      dates,
     },
   };
 }
