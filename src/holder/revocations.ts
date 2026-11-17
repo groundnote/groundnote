@@ -36,12 +36,13 @@ export function signedSha256(statement: string): string {
  * without a verdict, a transport error, never a refusal (as the integrity check, 16.16 4f-1e-2b-1 point 8): the relay
  * stops its round before it and the listener answers `sealed-direct-busy`, so the statement is checked again.
  */
+/** `timeout`: no verdict, whether `ssh-keygen` ran out of time or ended by a signal from elsewhere (S4 of the 4i-2 review). */
 export type VerifyVerdict = "ok" | "refused" | "timeout";
 export type VerifyPort = (ctx: SealedContext, strict: StrictRecipientSet, namespace: DirectNamespace, signed: SignedBytes) => Promise<VerifyVerdict>;
 export const verifyBySshKeygen: VerifyPort = async (ctx, strict, namespace, signed) => {
   const result = await verifyScopeStatement(ctx, strict, namespace, signed);
   if (result.ok) return "ok";
-  return "timeout" in result ? "timeout" : "refused";
+  return "timeout" in result || "interrupted" in result ? "timeout" : "refused";
 };
 
 /** The scope a held revocation names; one that does not parse makes `revocations.jsonl` corrupt, never a skipped line. */

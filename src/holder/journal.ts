@@ -43,14 +43,23 @@ export type JournalLine = z.infer<typeof JournalLine>;
 /** A line as its writer gives it: the chain fields come from the journal. */
 export type JournalEntry = { [K in JournalLine["kind"]]: Omit<Extract<JournalLine, { kind: K }>, "v" | "prev"> }[JournalLine["kind"]];
 
-type ReleaseLine = Extract<JournalLine, { kind: "release" }>;
-
-/** Which `release` lines to count; every given field must match, `since` counts lines at or after it. */
+/** Which lines to count; every given field must match, `since` counts lines at or after it. */
 export interface ReleaseFilter {
   op?: string;
   scope?: string;
   sid?: string;
   since?: Date;
+}
+
+function matching(lines: readonly JournalLine[], filter: ReleaseFilter): number {
+  const since = filter.since?.getTime();
+  return lines.filter(
+    (line) =>
+      (filter.op === undefined || line.op === filter.op) &&
+      (filter.scope === undefined || line.scope === filter.scope) &&
+      (filter.sid === undefined || line.sid === filter.sid) &&
+      (since === undefined || Date.parse(line.at) >= since),
+  ).length;
 }
 
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
@@ -62,7 +71,8 @@ function corrupt(path: string, why: string): HolderError {
 /** The journal as read and appended in this process; `state.ts` is its only writer, through the serial writer. */
 export class Journal {
   private readonly ids = new Set<string>();
-  private readonly releases: ReleaseLine[] = [];
+  private readonly releases: JournalLine[] = [];
+  private readonly denials: JournalLine[] = [];
   private last = JOURNAL_GENESIS;
 
   private constructor(private readonly path: string) {}
@@ -82,14 +92,12 @@ export class Journal {
 
   /** The number of `release` lines matching `filter`. */
   releaseCount(filter: ReleaseFilter): number {
-    const since = filter.since?.getTime();
-    return this.releases.filter(
-      (line) =>
-        (filter.op === undefined || line.op === filter.op) &&
-        (filter.scope === undefined || line.scope === filter.scope) &&
-        (filter.sid === undefined || line.sid === filter.sid) &&
-        (since === undefined || Date.parse(line.at) >= since),
-    ).length;
+    return matching(this.releases, filter);
+  }
+
+  /** The number of `denied` lines matching `filter`: the bound of journaled denials per operation (S1 of the 4i-2 review). */
+  deniedCount(filter: ReleaseFilter): number {
+    return matching(this.denials, filter);
   }
 
   /**
@@ -108,6 +116,7 @@ export class Journal {
     const line = this.checked(text);
     this.ids.add(line.release_id);
     if (line.kind === "release") this.releases.push(line);
+    else this.denials.push(line);
     this.last = sha256(text);
   }
 

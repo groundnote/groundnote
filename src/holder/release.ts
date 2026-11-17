@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { blobTierAllowed, FUTURE_SKEW_MS, type SealedContext, type SignedBytes } from "../sealed/chain.js";
 import type { ReleaseTask } from "../sealed/channel.js";
@@ -6,15 +7,16 @@ import { SEALED_REF } from "../sealed/ref.js";
 import { SealedScopeName, SealedSid, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import type { ReleaseBlock } from "./config.js";
 import { precheck, REVOKE_NAMESPACE, servedStrict, signedSha256, type HeldRevocations, type VerifyPort } from "./revocations.js";
-import type { OpenedState, SerialWriter } from "./state.js";
+import { SerialWriter, type OpenedState } from "./state.js";
 import { readStops } from "./stop.js";
 
 /**
  * The release decision of the always-on holder up to the kind floor (docs/architecture.md §16.14 4i, §16.18 4i-2): one
  * decision at a time per process (B1), every step on the holder's own durable state, the first failure answers. The
  * host's request is its word only: `op`, `ref`, `n`, requester and sink are checked against the signed operation the
- * request carries verbatim. A denial from the step after the operation verified on is journaled (a1 of 16.18), so one
- * release id is never decided twice; an earlier one is not, so a host cannot fill the journal with invented ids.
+ * request carries verbatim. A denial from the step after the operation verified on is journaled (a1 of 16.18), at most
+ * `DENIED_LINES_PER_OP` per operation in 24 hours; any other is kept in a bounded memory of the process, so the same
+ * release id gets the same answer without a new check.
  */
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -26,6 +28,20 @@ const DAY_MS = 24 * 60 * 60_000;
  */
 export const REQUEST_VERIFY_LIMIT = 16;
 
+/**
+ * Journaled denials per operation in 24 hours (S1 of the 4i-2 review). An honest operation meets a denial only now and
+ * then (a stop, a cap, its end), so 8 show the operator every such pattern in the journal, while a host that sends one
+ * signed operation again and again under new release ids adds at most 8 lines a day for it, at most 56 within the
+ * bound of 7 days of an operation. Beyond them a denial goes to the memory only.
+ */
+export const DENIED_LINES_PER_OP = 8;
+
+/** Release ids whose denial the memory keeps (the bound of `MAX_ALARM_KEYS`); the oldest goes first. */
+export const DENIAL_MEMORY = 1024;
+
+/** Verified operations kept per process, so a flood of one operation spawns its `ssh-keygen` once. */
+const VERIFIED_OPERATIONS = 64;
+
 export type Reason = z.infer<typeof ReleaseReason>;
 
 export interface DecisionDeps {
@@ -34,8 +50,6 @@ export interface DecisionDeps {
   state: Pick<OpenedState, "dir" | "current" | "pinStore" | "servedScopes" | "journal" | "appendJournal">;
   held: Pick<HeldRevocations, "has" | "statementsOf">;
   caps: ReleaseBlock["caps"];
-  /** The one queue of decisions; the re-seal of 4j runs its blobs in the same one (R13). */
-  queue: SerialWriter;
   /** Checks a revocation the request carries and this holder does not hold yet. */
   verifyRevocation: VerifyPort;
   /** Whether `scope` has its stored list for the current `state_id` (V1, `unlistedScopes`). */
@@ -62,47 +76,110 @@ export interface Passed {
   entry: OperationRef;
   strict: StrictRecipientSet;
 }
-export type Decision = Denied | Passed;
+type Decision = Denied | Passed;
 
 const deny = (reason: Reason, code: string, alarm: string | null = null): Denied => ({ verdict: "denied", reason, code, alarm });
 
+/** A map that keeps at most `limit` entries, the least recently used going first. */
+class Recent<V> {
+  private readonly entries = new Map<string, V>();
+
+  constructor(private readonly limit: number) {}
+
+  get(key: string): V | undefined {
+    const value = this.entries.get(key);
+    if (value === undefined) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+
+  set(key: string, value: V): void {
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    const oldest = this.entries.keys().next();
+    if (this.entries.size > this.limit && oldest.done !== true) this.entries.delete(oldest.value);
+  }
+}
+
 /**
- * Decides `task` in the queue: the steps of 4i-2, then `after` with the passed decision in the same turn of the queue, so
- * the steps of 4i-3 and the journal line come before the next decision starts (B1).
+ * The decisions of one holder process. Its queue is its own `SerialWriter`, never the state's writer (S3 of the 4i-2
+ * review): a decision waits for state writes through `state.writer`, so sharing one queue would stall it on itself.
+ * 4j's re-seal runs its blobs through `decide` of the same instance (R13).
  */
-export function decideRelease<T>(deps: DecisionDeps, task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
-  return deps.queue.run(async () => {
-    const decision = await decideUpToFloor(deps, task);
-    return decision.verdict === "pass" ? after(decision) : decision;
-  });
+export class ReleaseDecisions {
+  private readonly queue = new SerialWriter();
+  private readonly denied = new Recent<Denied>(DENIAL_MEMORY);
+  private readonly operations = new Recent<SealedOperation>(VERIFIED_OPERATIONS);
+
+  constructor(private readonly deps: DecisionDeps) {}
+
+  /**
+   * Decides `task` in the queue: the steps of 4i-2, then `after` with the passed decision in the same turn of the queue,
+   * so the steps of 4i-3 and the journal line come before the next decision starts (B1).
+   */
+  decide<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
+    return this.queue.run(async () => {
+      const remembered = this.denied.get(task.release_id);
+      if (remembered !== undefined) return remembered;
+      const decision = await this.upToFloor(task);
+      return decision.verdict === "pass" ? after(decision) : decision;
+    });
+  }
+
+  private async upToFloor(task: ReleaseTask): Promise<Decision> {
+    const early = beforeOperation(this.deps, task) ?? (await this.verifiedOperation(task));
+    if (early.verdict === "denied") return this.unjournaled(task, early);
+    const later = await afterOperation(this.deps, task, early);
+    if (later.verdict === "pass") return later;
+    const journal = this.deps.state.journal();
+    if (journal.deniedCount({ op: task.op, since: new Date(this.deps.now().getTime() - DAY_MS) }) >= DENIED_LINES_PER_OP) return this.unjournaled(task, later);
+    const journaled = await this.deps.state.appendJournal({
+      kind: "denied",
+      release_id: task.release_id,
+      op: task.op,
+      scope: task.scope,
+      sid: sidOf(task),
+      n: task.n,
+      sink: task.sink,
+      requester: task.requester.grant,
+      blob_sha256: task.blob_sha256,
+      at: this.deps.now().toISOString(),
+      reason: later.reason,
+      code: later.code,
+    });
+    return journaled ? later : deny("replay", "sealed-release-replay");
+  }
+
+  private unjournaled(task: ReleaseTask, denied: Denied): Denied {
+    if (denied.reason !== "replay") this.denied.set(task.release_id, denied);
+    return denied;
+  }
+
+  /**
+   * The operation's signature by the pinned current strict epoch of the request's scope (the scope binding is
+   * `verifyOperation`'s), and the request's `op` equal to the signed one. A verified operation is kept by its signed
+   * bytes and the signers it was checked against, so the same operation again spawns no process.
+   */
+  private async verifiedOperation(task: ReleaseTask): Promise<Verified | Denied> {
+    const strict = servedStrict(this.deps.state)(task.scope);
+    if (strict === undefined) return deny("operation", "sealed-release-scope-unpinned");
+    const key = createHash("sha256").update(JSON.stringify([task.scope, task.operation.statement, task.operation.signature, strict.signers])).digest("hex");
+    let operation = this.operations.get(key);
+    if (operation === undefined) {
+      const ctx: SealedContext = { keygen: this.deps.keygen, instance: this.deps.instance, scope: task.scope };
+      const signed: SignedBytes = { bytes: Buffer.from(task.operation.statement, "utf8"), signature: task.operation.signature };
+      const result = await (this.deps.verifyOperation ?? verifyOperation)(ctx, strict, signed);
+      if (!result.ok) return deny("operation", result.code);
+      operation = result.statement;
+      this.operations.set(key, operation);
+    }
+    if (operation.op !== task.op) return deny("operation", "sealed-release-op");
+    return { verdict: "verified", operation, strict };
+  }
 }
 
-/** The steps of 4i-2 in their order; call it only inside the queue (`decideRelease`). */
-export async function decideUpToFloor(deps: DecisionDeps, task: ReleaseTask): Promise<Decision> {
-  const early = beforeOperation(deps, task);
-  if (early !== null) return early;
-  const verified = await verifiedOperation(deps, task);
-  if (verified.verdict === "denied") return verified;
-  const later = await afterOperation(deps, task, verified);
-  if (later.verdict === "pass") return later;
-  const journaled = await deps.state.appendJournal({
-    kind: "denied",
-    release_id: task.release_id,
-    op: task.op,
-    scope: task.scope,
-    sid: sidOf(task),
-    n: task.n,
-    sink: task.sink,
-    requester: task.requester.grant,
-    blob_sha256: task.blob_sha256,
-    at: deps.now().toISOString(),
-    reason: later.reason,
-    code: later.code,
-  });
-  return journaled ? later : deny("replay", "sealed-release-replay");
-}
-
-/** Tier, replay, the request's lifetime and the held revocations (P14), none of which costs a process: nothing here is journaled. */
+/** Tier, replay, the request's lifetime and the held revocations (P14), none of which costs a process. */
 function beforeOperation(deps: DecisionDeps, task: ReleaseTask): Denied | null {
   // `strict` blobs wait for the interactive holder (PR 6), as in `verifyTask`: refused before any check (a4).
   if (task.tier !== "standard") return deny("blob-mismatch", "sealed-release-tier");
@@ -118,16 +195,17 @@ function revocationDenial(revocations: readonly SealedStatementOf<typeof REVOKE_
   return state === "open" ? null : deny("operation", `sealed-release-${state}`);
 }
 
-/** The sid of the request's versioned ref (`SealedVersionRef`, so it always parses); the host's word until 4i-2's ref step. */
+/** The sid of the request's versioned ref (`SealedVersionRef`, so it always parses); the host's word until the ref step. */
 function sidOf(task: ReleaseTask): string {
   return SEALED_REF.exec(task.ref)?.[2] ?? "";
 }
 
 /**
- * The revocations of the request this holder does not hold yet, run only after the operation verified, so a host
- * without a signed operation starts no process. Every one passes the pre-checks of 4h first, at no cost; more than
- * `REQUEST_VERIFY_LIMIT` left to check denies before any `ssh-keygen`. Each is checked against the pinned strict epoch
- * (S4): one refused is the host's and left out (a forged `unlock` opens nothing), one whose check ran out of time denies.
+ * The revocations of the request this holder does not hold yet, run only once every check before them passed, so a
+ * host without a fitting signed operation starts no process for them. Every one passes the pre-checks of 4h first, at
+ * no cost; more than `REQUEST_VERIFY_LIMIT` left to check deny before any `ssh-keygen`. Each is checked against the
+ * pinned strict epoch (S4): one refused is the host's and left out (a forged `unlock` opens nothing); one without a
+ * verdict, by time or by a signal from elsewhere, denies.
  */
 async function requestRevocationDenial(deps: DecisionDeps, task: ReleaseTask): Promise<Denied | null> {
   const gate = { instance: deps.instance, now: deps.now, strictOf: servedStrict(deps.state) };
@@ -153,21 +231,6 @@ interface Verified {
 }
 
 /**
- * The operation's signature by the pinned current strict epoch of the request's scope (the scope binding is
- * `verifyOperation`'s), and the request's `op` equal to the signed one.
- */
-async function verifiedOperation(deps: DecisionDeps, task: ReleaseTask): Promise<Verified | Denied> {
-  const strict = deps.state.servedScopes().includes(task.scope) ? deps.state.pinStore(task.scope).pinned().strict?.set : undefined;
-  if (strict === undefined) return deny("operation", "sealed-release-scope-unpinned");
-  const ctx: SealedContext = { keygen: deps.keygen, instance: deps.instance, scope: task.scope };
-  const signed: SignedBytes = { bytes: Buffer.from(task.operation.statement, "utf8"), signature: task.operation.signature };
-  const result = await (deps.verifyOperation ?? verifyOperation)(ctx, strict, signed);
-  if (!result.ok) return deny("operation", result.code);
-  if (result.statement.op !== task.op) return deny("operation", "sealed-release-op");
-  return { verdict: "verified", operation: result.statement, strict };
-}
-
-/**
  * The signed ref entry the request's version falls under: a signed `@n` admits only that `n`; an unversioned signed ref
  * admits the version here, and 4i-3 binds it by the rollback rule (16.6) to the confirmation the holder checked itself.
  */
@@ -181,12 +244,8 @@ function refEntry(operation: SealedOperation, task: ReleaseTask): OperationRef |
   return matches.find((entry) => entry.ref.endsWith(`@${String(task.n)}`)) ?? matches[0] ?? null;
 }
 
-/** Every step after the operation verified, in the order of 4i-2; a denial here is journaled. */
-async function afterOperation(deps: DecisionDeps, task: ReleaseTask, verified: Verified): Promise<Decision> {
-  const { operation, strict } = verified;
-  const revoked = await requestRevocationDenial(deps, task);
-  if (revoked !== null) return revoked;
-  const now = deps.now();
+/** The checks of the operation that cost nothing: lifetime, expiry, its age against the state, ref, requester and sink. */
+function operationDenial(deps: DecisionDeps, task: ReleaseTask, operation: SealedOperation, now: Date): Denied | OperationRef {
   if (!operationLifetime(operation, now).ok) return deny("operation", "sealed-operation-lifetime");
   if (now.getTime() > Date.parse(operation.not_after)) return deny("operation", "sealed-operation-expired");
   if (Date.parse(operation.created_at) < Date.parse(deps.state.current().created_at) + FUTURE_SKEW_MS) return deny("operation", "sealed-operation-before-state");
@@ -194,6 +253,17 @@ async function afterOperation(deps: DecisionDeps, task: ReleaseTask, verified: V
   if (entry === null) return deny("operation", "sealed-release-ref");
   if (!operation.requesters.includes(task.requester.grant)) return deny("operation", "sealed-release-requester");
   if (!operation.sinks.includes(task.sink)) return deny("operation", "sealed-release-sink");
+  return entry;
+}
+
+/** Every step after the operation verified, in the order of 4i-2; a denial here is journaled (within the bound). */
+async function afterOperation(deps: DecisionDeps, task: ReleaseTask, verified: Verified): Promise<Decision> {
+  const { operation, strict } = verified;
+  const now = deps.now();
+  const entry = operationDenial(deps, task, operation, now);
+  if ("verdict" in entry) return entry;
+  const revoked = await requestRevocationDenial(deps, task);
+  if (revoked !== null) return revoked;
   const counted = countedDenial(deps, task, operation, now);
   if (counted !== null) return counted;
   const stops = readStops(deps.state.dir);
@@ -202,7 +272,8 @@ async function afterOperation(deps: DecisionDeps, task: ReleaseTask, verified: V
   if (!(await deps.listed(task.scope))) return deny("stopped", "sealed-holder-fresh-unlisted");
   const gate = await deps.gate();
   if (gate !== "ok") return deny("pre-check", gate === "off" ? "sealed-integrity-gate-off" : "sealed-integrity-gate");
-  if (task.sink === "restore") return deny("operation", "sealed-release-restore");
+  // The always-on holder shows nothing to a person and restores nothing: both sinks are refused here (S2 of the 4i-2 review).
+  if (task.sink === "restore" || task.sink === "display") return deny("operation", `sealed-release-${task.sink}`);
   if (!blobTierAllowed(strict, entry.kind, "standard").ok) return deny("blob-mismatch", "sealed-blob-floor", "sealed-blob-floor");
   return { verdict: "pass", operation, entry, strict };
 }

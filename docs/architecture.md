@@ -8407,16 +8407,31 @@ below.
 beyond the cut, proposed for the review:
 
 - Config: `release: {caps: {entry, scope}, endpoints: [{id, url, spki_sha256}]}`, strict; `caps` defaults to 3 and 20
-  (`RELEASE_CAPS`), each a whole number from 1 up to the ceiling 10 and 100 (`RELEASE_CAP_CEILING`, b5); at most 10
-  endpoints, ids of the sink's form and unique, URLs https without credentials. A `release` block without
-  `integrity_gate: true` is `sealed-holder-config-invalid` (b3); `pre_release_check` is no key (b4). `endpoints` is
-  read by 4i-4.
-- `decideRelease(deps, task, after)` runs the steps and then `after` (the steps of 4i-3) in one turn of the decision
-  queue, the `SerialWriter` of `state.ts` used as the queue, so the journal line of one release is written before the
-  next decision reads the journal (B1).
-- Order as cut, with three placements: the ref step comes after the lifetime and `created_at` checks; `strict` is
-  refused first (a4), the tier step then refuses only `restore`; the sid that revocations, caps and a denial's journal
-  line name is the request's (`SealedVersionRef`), which the ref step then binds to a signed entry.
+  (`RELEASE_CAPS`), each a whole number from 1 up to the ceiling 10 and 100 (`RELEASE_CAP_CEILING`; decided by the
+  orchestrator, 2026-11-18, b5 left the values open); at most 10 endpoints, ids of the sink's form and unique, URLs
+  https without credentials. A `release` block without `integrity_gate: true` is `sealed-holder-config-invalid` (b3);
+  `pre_release_check` is no key (b4). `endpoints` is read by 4i-4.
+- `ReleaseDecisions` (one per holder process) with `decide(task, after)`: the steps, then `after` (the steps of 4i-3)
+  in one turn of the decision queue, so the journal line of one release is written before the next decision reads the
+  journal (B1). The queue is a `SerialWriter` of its own that `ReleaseDecisions` makes itself, never `state.writer`
+  (S3/R4 of the 4i-2 review, decided by the orchestrator, 2026-11-18): a decision waits for state writes through
+  `state.writer` and would stall on itself in one queue. 4j runs its blobs through `decide` of the same instance (R13).
+  The steps' function is not exported (R7).
+- Order as cut, with these placements: `strict` is refused first (a4); the held revocations come before the
+  operation's signature; then, after it, the checks that cost nothing (lifetime, `not_after`, `created_at` against
+  the state, ref, requester, sink) and only then the request's revocations (S1 (a) of the 4i-2 review, decided by the
+  orchestrator, 2026-11-18), so the request's revocations run only for a request that fits its operation; the tier step
+  refuses `restore` and `display`, since the always-on holder shows nothing to a person (S2); the sid that revocations,
+  caps and a denial's journal line name is the request's (`SealedVersionRef`), which the ref step then binds to a signed
+  entry.
+- A flood of one operation (S1 (b), (c), decided by the orchestrator, 2026-11-18): a verified operation is kept by its
+  signed bytes, signature and the signers it was checked against (64 per process), so the same operation under new
+  release ids spawns its `ssh-keygen` once; at most `DENIED_LINES_PER_OP` = 8 `denied` lines per operation in a sliding
+  24 hours (an honest operation meets a denial only now and then, so 8 show any pattern; a flooding host adds at most 8
+  lines a day for it, at most 56 over the 7 days an operation lives); every denial not journaled (before the operation
+  verified, or beyond the 8) is kept in a memory of `DENIAL_MEMORY` = 1024 release ids, the least recently used going
+  first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
+  after a restart, is checked again and may get a second outcome, which the host refuses as `409 sealed-outcome-exists`.
 - Reasons and codes (codes proposed): `strict` → `blob-mismatch` `sealed-release-tier`; replay → `replay`
   `sealed-release-replay`; past `expires_at` → `operation` `sealed-release-expired`; a revoked operation, a locked or
   deleted sid → `operation` `sealed-release-revoked`, `-locked`, `-deleted`; a revocation of the request whose check
@@ -8427,8 +8442,8 @@ beyond the cut, proposed for the review:
   `-sink`; `max_releases` → `cap` `sealed-release-max`; caps → `cap` `sealed-release-cap-entry`, `-cap-scope`; a stop
   or an unreadable `stop.d/` → `stopped` `sealed-holder-stop`; `fresh` → `stopped` `sealed-holder-fresh`; no list →
   `stopped` `sealed-holder-fresh-unlisted`; the gate → `pre-check` `sealed-integrity-gate` or, should it ever answer
-  `off`, `sealed-integrity-gate-off`; `restore` → `operation` `sealed-release-restore`; the floor → `blob-mismatch`
-  `sealed-blob-floor` with the alarm of the same name.
+  `off`, `sealed-integrity-gate-off`; `restore` and `display` → `operation` `sealed-release-restore`,
+  `sealed-release-display`; the floor → `blob-mismatch` `sealed-blob-floor` with the alarm of the same name.
 - Revocations, split in two (from the automatic check of 4i-2, decided by the orchestrator, 2026-11-18): the held ones
   of `revocations.jsonl` keep their place before the signature, since they cost no process; those of the request are
   checked after the operation verified, so a host without a signed operation starts no `ssh-keygen` for them. This
@@ -8439,17 +8454,28 @@ beyond the cut, proposed for the review:
   `REQUEST_VERIFY_LIMIT` (16, a quarter of `RELAY_VERIFY_PER_ROUND`; a request carries only its operation's
   revocations, a8) left to check deny with `operation` `sealed-release-revocations-bound` before any process; then
   `ssh-keygen` against the pinned strict epoch: one refused is the host's and left out (an `unlock` the host forges
-  opens nothing), one whose check ran out of time denies. 4i-2 does not store them; the relay and the direct path do
-  (4h).
+  opens nothing), one without a verdict denies. 4i-2 does not store them; the relay and the direct path do (4h).
+  Consequence of the split (R6): a held `lock` decides before the request's revocations are read, so a held `lock`
+  and a later valid `unlock` that only the request carries stay `locked` until the `unlock` is held (relay or direct
+  path), fail-closed.
+- No verdict (S4 of the 4i-2 review, decided by the orchestrator, 2026-11-18): an `ssh-keygen` ended by a signal its
+  own timers did not send is `interrupted` (`src/sealed/ssh-signature.ts`), and `verifyBySshKeygen` answers it as
+  `timeout`, no verdict, as for a time limit: a decision denies, the revocation is never left out as refused. This holds
+  for the relay and the direct path too, which now try such a revocation again instead of dropping it; callers that
+  know only `timeout` refuse it as an invalid signature, as before.
+- `verifiedOperation` takes the pinned strict epoch through `servedStrict` of `revocations.ts` (R8).
 - Tests: `test/holder/release-order.test.ts`, `test/holder/release-config.test.ts`; the date pins kept over a restart
-  are the existing test of `test/holder/state.test.ts`.
+  are the existing test of `test/holder/state.test.ts`. The release line the tests write for 4i-3 names the sid of
+  `task.ref`.
 
 **4i-3 Content checks, journal line, decryption.** For every sink but `display` a signer's `SealedConfirm`
 (`unconfirmed`), its label (`label-mismatch`), the greatest `at` and `at` no later than the clock plus 5 minutes → hash
 pin and rollback (`blob-mismatch`) → date pin in the order of S11 (before the journal line, spending neither count nor
 cap) → blob structure → revocations and stops read again (T3) → state changes synced → journal line synced → decrypt →
 envelope against the signed ref entry and `op.scope` (`envelope-mismatch`). Condition from 4i-1: `appendJournal`
-answering false (the id is journaled already) is `replay` and the blob is never decrypted. Tests: the date pin cases of 16.14 4i
+answering false (the id is journaled already) is `replay` and the blob is never decrypted. Condition from 4i-2 (decided
+by the orchestrator, 2026-11-18): the `release` line names the sid of `task.ref`, the same sid the cap per entry counts
+by. Tests: the date pin cases of 16.14 4i
 without a decryption; S11; the confirmation cases; T3; the journal line stands when the decryption fails; no value in
 logs, `state_dir` or the temp directory; the tests of `verify` unchanged.
 

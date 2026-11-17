@@ -1,12 +1,14 @@
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { decideRelease, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { DENIED_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
-import { openState, SerialWriter, type OpenedState, type SignedLine } from "../../src/holder/state.js";
+import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
 import type { ReleaseTask } from "../../src/sealed/channel.js";
 import { verifyOperation } from "../../src/sealed/operation.js";
+import { SEALED_REF } from "../../src/sealed/ref.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 import { chainKeys, strictSet } from "../support/sealed-chain.js";
@@ -72,6 +74,7 @@ interface Rig {
   state: OpenedState;
   held: HeldRevocations;
   deps: DecisionDeps;
+  decisions: ReleaseDecisions;
   close(): Promise<void>;
 }
 
@@ -87,7 +90,6 @@ async function rig(over: Partial<DecisionDeps> = {}, given?: Bench): Promise<Rig
     state,
     held,
     caps: { entry: 3, scope: 20 },
-    queue: new SerialWriter(),
     verifyRevocation: verifyBySshKeygen,
     listed: () => Promise.resolve(true),
     gate: () => Promise.resolve("ok"),
@@ -99,6 +101,7 @@ async function rig(over: Partial<DecisionDeps> = {}, given?: Bench): Promise<Rig
     state,
     held,
     deps,
+    decisions: new ReleaseDecisions(deps),
     close: async () => {
       await state.writer.run(() => undefined);
       state.release();
@@ -106,16 +109,17 @@ async function rig(over: Partial<DecisionDeps> = {}, given?: Bench): Promise<Rig
   };
 }
 
-/** The steps of 4i-3 in a test: the `release` journal line, written in the same turn of the queue. */
+/** A stand-in for the steps of 4i-3: the `release` journal line with the sid of `task.ref`, in the same turn of the queue. */
 function journalRelease(deps: DecisionDeps, t: ReleaseTask): (passed: Passed) => Promise<Passed> {
   return async (passed) => {
-    await deps.state.appendJournal({ kind: "release", release_id: t.release_id, op: t.op, scope: t.scope, sid: "s0001", n: t.n, sink: t.sink, requester: t.requester.grant, blob_sha256: t.blob_sha256, at: CLOCK.toISOString() });
+    const sid = SEALED_REF.exec(t.ref)?.[2] ?? "";
+    await deps.state.appendJournal({ kind: "release", release_id: t.release_id, op: t.op, scope: t.scope, sid, n: t.n, sink: t.sink, requester: t.requester.grant, blob_sha256: t.blob_sha256, at: CLOCK.toISOString() });
     return passed;
   };
 }
 
 async function decide(r: Rig, t: ReleaseTask): Promise<{ verdict: string; reason?: string; code?: string; alarm?: string | null }> {
-  return decideRelease(r.deps, t, journalRelease(r.deps, t));
+  return r.decisions.decide(t, journalRelease(r.deps, t));
 }
 
 describe("the operation and the request (16.14 4i, 16.8)", () => {
@@ -182,9 +186,51 @@ describe("the operation and the request (16.14 4i, 16.8)", () => {
     await r.close();
   });
 
-  it("the sink restore is always refused at the step tier, though the operation signs it", async () => {
+  it("the sinks restore and display are always refused at the step tier on the always-on holder, though the operation signs them (S2)", async () => {
     const r = await rig();
-    expect(await decide(r, task(operationOf(r.b), { sink: "restore" }))).toMatchObject({ reason: "operation", code: "sealed-release-restore" });
+    const op = operationOf(r.b, { sinks: ["endpoint:tax-office", "restore", "display"] });
+    expect(await decide(r, task(op, { sink: "restore" }))).toMatchObject({ reason: "operation", code: "sealed-release-restore" });
+    expect(await decide(r, task(op, { sink: "display" }))).toMatchObject({ reason: "operation", code: "sealed-release-display" });
+    await r.close();
+  });
+
+  it("a scope without a pinned strict epoch is refused before any process", async () => {
+    let verified = 0;
+    const r = await rig({ verifyOperation: (...args) => ((verified += 1), verifyOperation(...args)) });
+    const t = task(operationOf(r.b), { scope: "gamma", ref: "groundnote:sealed/gamma/s0001@1", asked: "groundnote:sealed/gamma/s0001@1" });
+    expect(await decide(r, t)).toMatchObject({ reason: "operation", code: "sealed-release-scope-unpinned" });
+    expect(verified).toBe(0);
+    await r.close();
+  });
+});
+
+describe("a flood of one operation (S1 of the 4i-2 review)", () => {
+  it("100 requests of one signed operation with a wrong sink: one operation check, no revocation check, a bounded journal", async () => {
+    let operations = 0;
+    let revocations = 0;
+    const r = await rig({
+      verifyOperation: (...args) => ((operations += 1), verifyOperation(...args)),
+      verifyRevocation: (...args) => ((revocations += 1), verifyBySshKeygen(...args)),
+    });
+    const op = operationOf(r.b);
+    const carried = Array.from({ length: 3 }, () => ({ ...revocation(r.b.keys.online), received_at: AT }));
+    const flood = Array.from({ length: 100 }, () => task(op, { sink: "endpoint:other-office", revocations: carried }));
+    for (const t of flood) expect(await decide(r, t)).toMatchObject({ reason: "operation", code: "sealed-release-sink" });
+    expect(operations).toBe(1);
+    expect(revocations).toBe(0);
+    expect(r.state.journal().deniedCount({ op: "op-aaaaaaaaaaa1" })).toBe(DENIED_LINES_PER_OP);
+    expect(flood.filter((t) => r.state.journal().has(t.release_id))).toHaveLength(DENIED_LINES_PER_OP);
+    await r.close();
+  });
+
+  it("a denial kept in memory answers the same release id again without a new check", async () => {
+    let operations = 0;
+    const r = await rig({ verifyOperation: (...args) => ((operations += 1), verifyOperation(...args)) });
+    const unsigned = task(operationOf(r.b, {}, r.b.other.online));
+    expect(await decide(r, unsigned)).toMatchObject({ reason: "operation", code: "sealed-operation-signer" });
+    expect(await decide(r, { ...unsigned })).toMatchObject({ reason: "operation", code: "sealed-operation-signer" });
+    expect(operations).toBe(1);
+    expect(r.state.journal().has(unsigned.release_id)).toBe(false);
     await r.close();
   });
 });
@@ -206,7 +252,7 @@ describe("replay, counts and caps from the journal (B1, B2, proposal §5.7)", ()
     await r.close();
   });
 
-  it("N requests at once for one operation with max_releases 2 give exactly 2; one release id twice at once gives one", async () => {
+  it("N requests at once for one operation with max_releases 2: exactly 2 pass the decision, whose stand-in for 4i-3 journals them; one release id twice at once passes once", async () => {
     const r = await rig();
     const op = operationOf(r.b);
     const results = await Promise.all(Array.from({ length: 6 }, () => decide(r, task(op))));
@@ -286,6 +332,20 @@ describe("stop, fresh state, lists and the integrity gate (T1, U2, V1, 16.16)", 
     expect(await decide(off, task(operationOf(off.b)))).toMatchObject({ reason: "pre-check", code: "sealed-integrity-gate-off" });
     await off.close();
   });
+
+  it("an unreadable stop.d/ counts as a stop (fail-closed)", async () => {
+    const r = await rig();
+    addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
+    chmodSync(join(r.state.dir, "stop.d"), 0o000);
+    try {
+      expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ reason: "stopped", code: "sealed-holder-stop" });
+    } finally {
+      chmodSync(join(r.state.dir, "stop.d"), 0o700);
+    }
+    rmSync(join(r.state.dir, "stop.d"), { recursive: true });
+    expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ verdict: "pass" });
+    await r.close();
+  });
 });
 
 describe("revocations (P14, B2)", () => {
@@ -329,6 +389,48 @@ describe("revocations (P14, B2)", () => {
     await r.close();
   });
 
+  it("a held lock denies before the operation is checked and journals nothing (R1)", async () => {
+    let verified = 0;
+    const r = await rig({ verifyOperation: (...args) => ((verified += 1), verifyOperation(...args)) });
+    await r.held.hold(revocation(r.b.keys.online, { action: "lock", target: "s0001", at: "2026-11-17T09:58:00.000Z" }));
+    const t = task(operationOf(r.b));
+    expect(await decide(r, t)).toMatchObject({ reason: "operation", code: "sealed-release-locked" });
+    expect(verified).toBe(0);
+    expect(r.state.journal().has(t.release_id)).toBe(false);
+    await r.close();
+  });
+
+  it("a held lock and a later valid unlock in the request stay locked: the held revocations decide first (R6, fail-closed)", async () => {
+    const r = await rig();
+    await r.held.hold(revocation(r.b.keys.online, { action: "lock", target: "s0001", at: "2026-11-17T09:58:00.000Z" }));
+    const unlock = revoke(r.b, "unlock", "2026-11-17T09:59:00.000Z");
+    expect(await decide(r, task(operationOf(r.b), { revocations: [unlock] }))).toMatchObject({ reason: "operation", code: "sealed-release-locked" });
+    await r.close();
+  });
+
+  it("a held revocation the request carries again starts no process; a revoke-op of beta signed by beta does not bind the acme operation (R3)", async () => {
+    let spawned = 0;
+    const r = await rig({ verifyRevocation: (...args) => ((spawned += 1), verifyBySshKeygen(...args)) });
+    const other = revocation(r.b.keys.online);
+    await r.held.hold(other);
+    expect(await decide(r, task(operationOf(r.b), { revocations: [{ ...other, received_at: AT }] }))).toMatchObject({ verdict: "pass" });
+    expect(spawned).toBe(0);
+    const fromBeta = { ...revocation(r.b.other.online, { scope: "beta", action: "revoke-op", target: "op-aaaaaaaaaaa1" }), received_at: AT };
+    expect(await decide(r, task(operationOf(r.b), { revocations: [fromBeta] }))).toMatchObject({ verdict: "pass" });
+    expect(spawned).toBe(0);
+    await r.close();
+  });
+
+  it("ssh-keygen ended by a signal from elsewhere gives no verdict: the request is denied, the revocation never left out", async () => {
+    const dir = tempDir("holder-release-signal-");
+    const keygen = join(dir, "ssh-keygen");
+    writeFileSync(keygen, "#!/bin/sh\nkill -TERM $$\n", { mode: 0o700 });
+    const r = await rig({ verifyRevocation: (ctx, ...rest) => verifyBySshKeygen({ ...ctx, keygen }, ...rest) });
+    const lock = revoke(r.b, "lock", "2026-11-17T09:58:00.000Z");
+    expect(await decide(r, task(operationOf(r.b), { revocations: [lock] }))).toMatchObject({ reason: "operation", code: "sealed-release-revocation-unverified" });
+    await r.close();
+  });
+
   it("a revocation whose check runs out of time fails closed", async () => {
     const r = await rig({ verifyRevocation: () => Promise.resolve("timeout") });
     const lock = revoke(r.b, "lock", "2026-11-17T09:58:00.000Z");
@@ -367,7 +469,7 @@ describe("the kind floor (R1)", () => {
     const r = await rig({}, b);
     let after = 0;
     const t = task(operationOf(b));
-    const result = await decideRelease(r.deps, t, () => Promise.resolve((after += 1)));
+    const result = await r.decisions.decide(t, () => Promise.resolve((after += 1)));
     expect(result).toMatchObject({ verdict: "denied", reason: "blob-mismatch", code: "sealed-blob-floor", alarm: "sealed-blob-floor" });
     expect(after).toBe(0);
     expect(r.state.journal().has(t.release_id)).toBe(true);
