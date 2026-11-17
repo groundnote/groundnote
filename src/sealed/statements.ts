@@ -74,12 +74,16 @@ export type SshFingerprint = z.infer<typeof SshFingerprint>;
 
 const Signed = { v: z.literal(1), instance: ScopeName, scope: ScopeName };
 
+/** The system and the key of an external subject, unanchored, so the stored form `<system>:<key>` is built from them too. */
+export const EXTERNAL_SYSTEM = "[a-z][a-z0-9-]{1,39}";
+export const EXTERNAL_KEY = "[A-Za-z0-9._:-]{1,128}";
+
 export const Subject = z.discriminatedUnion("type", [
   z.object({ type: z.literal("entity"), ref: EntityRef }).strict(),
   z.object({
     type: z.literal("external"),
-    system: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
-    key: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
+    system: z.string().regex(new RegExp(`^${EXTERNAL_SYSTEM}$`)),
+    key: z.string().regex(new RegExp(`^${EXTERNAL_KEY}$`)),
   }).strict(),
   z.object({ type: z.literal("unresolved") }).strict(),
 ]);
