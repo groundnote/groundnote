@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ScopeName } from "../../src/config/scope-name.js";
@@ -83,7 +83,9 @@ export type FrozenMeta = z.infer<typeof FrozenMeta>;
 /** Writes a file of mode 600 by a rename, so a reader never sees half of it. */
 export function writePrivate(path: string, text: string): void {
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600, flag: "w" });
+  // "wx": never write through a file or link someone left at the temporary name
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
   renameSync(tmp, path);
 }
 
@@ -103,7 +105,9 @@ function readJson<T>(path: string, name: string, schema: z.ZodType<T>): T | null
 
 export function appendHistory(useDir: string, line: HistoryLine): void {
   const path = join(useDir, HISTORY_FILE);
-  const fd = openSync(path, "a", 0o600);
+  if (existsSync(path)) checkPrivateFile(path, HISTORY_FILE);
+  // O_NOFOLLOW: a link swapped in after the check is refused, not followed
+  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {
     if ((fstatSync(fd).mode & 0o777) !== 0o600) throw new UseSetError("use-dir-unsafe", `${HISTORY_FILE} must be mode 600`);
     writeSync(fd, `${JSON.stringify(HistoryLine.parse(line))}\n`);

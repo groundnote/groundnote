@@ -240,6 +240,9 @@ function report(deps: RunDeps, only: string | undefined, last: number): number {
 
 function baselineSet(deps: RunDeps, scope: string, fromLine: number | undefined): number {
   const useDir = useDirOf(deps.evalDir);
+  checkPrivateDir(deps.evalDir, "the eval directory");
+  checkPrivateDir(useDir, "nutzen/");
+  checkPrivateDir(join(useDir, scope), `nutzen/${scope}/`);
   const lines = historyOf(useDir, scope);
   const picked = fromLine === undefined ? lines.at(-1) : lines.find((l) => l.line === fromLine);
   if (picked === undefined) {

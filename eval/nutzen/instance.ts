@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseConfig, type Config } from "../../src/config/file.js";
 import { schemaVersion } from "../../src/db/migrate.js";
@@ -67,7 +67,8 @@ export function freeze(evalDir: string, scope: string, from: string, now: Date):
   const target = join(scopeDir, FROZEN_FILE);
   const tmp = `${target}.tmp`;
   const before = fingerprint(source);
-  copyFileSync(source, tmp);
+  rmSync(tmp, { force: true });
+  copyFileSync(source, tmp, constants.COPYFILE_EXCL);
   chmodSync(tmp, 0o600);
   try {
     if (fingerprint(source) !== before) throw new UseRunError("wal-pending", "the source changed while it was copied");
