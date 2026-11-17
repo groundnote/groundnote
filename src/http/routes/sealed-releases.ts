@@ -29,7 +29,10 @@ export function isReleaseRequestPath(path: string): boolean {
   return REQUEST_PATH.test(path);
 }
 
-/** At most this many requests of one grant wait at once, `POST` and `GET` together (`429 rate-limited`, 4g-2). */
+/**
+ * At most this many requests of one grant wait at once, `POST` and `GET` together (4g-2). A `POST` without a free place is
+ * stored and answers `202` at once; only a `GET` with `wait` answers `429 rate-limited`.
+ */
 export const WAITING_PER_GRANT = 4;
 /** How often a waiting request reads its row again; an outcome comes through `releases.ts`, never as an event. */
 const POLL_MS = 200;
@@ -264,19 +267,12 @@ export function registerSealedReleases(app: App, deps: RouteDeps): void {
       const opened = s.db.transaction((): ReleaseView => {
         const checked = checkRequest(s.db, scope, sid, asked, grant, now);
         if (!checked.ok) throw refusal(checked.code, s.caller.grant.rights.includes("read"));
-        // A request that may not wait stores nothing, so a refused one counts neither against the cap nor `max_releases`.
-        if (wait > 0 && !waiting.take(grant)) throw rateLimited(1, "Fetch the status of the open requests first.");
         const ref = asked.version === undefined ? `groundnote:sealed/${scope}/${sid}` : sealedRef(scope, sid, checked.n);
         const expiresAt = new Date(Math.min(checked.notAfter, now.getTime() + REQUEST_TTL_MS));
-        try {
-          return openRelease(s.db, { op: checked.op, ref, entryId: `${scope}-${sid}`, n: checked.n, sink: asked.sink, requesterGrant: grant, now, expiresAt });
-        } catch (error) {
-          // The place was taken for a wait that never starts.
-          if (wait > 0) waiting.release(grant);
-          throw error;
-        }
+        return openRelease(s.db, { op: checked.op, ref, entryId: `${scope}-${sid}`, n: checked.n, sink: asked.sink, requesterGrant: grant, now, expiresAt });
       }).immediate();
-      const release = wait > 0 ? await waited(s, opened, wait, c.req.raw.signal) : opened;
+      // The places bound waiting, never storing: without a free one the stored request answers 202 at once.
+      const release = wait > 0 && waiting.take(grant) ? await waited(s, opened, wait, c.req.raw.signal) : opened;
       const answer = answerOf(release);
       logged(s, "request_release", answer.status, deps);
       return c.json(answer.body, answer.status);

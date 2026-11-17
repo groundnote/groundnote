@@ -365,6 +365,20 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     expect(await body(answer)).toEqual({ error: "release-denied", reason: "user-denied" });
   });
 
+  it("a POST without a free place to wait is stored and answers 202 at once; it counts against max_releases", async () => {
+    const f = await ready({ sealed: { release: { auto_wait_s: 2 } }, max_releases: 5 });
+    const posts = Array.from({ length: 4 }, () => release(f, f.sid, { operation: f.op, sink: SINK }));
+    while (rows(f) < 4) await new Promise((resolve) => setTimeout(resolve, 20));
+    const started = Date.now();
+    const fifth = await release(f, f.sid, { operation: f.op, sink: SINK });
+    expect(fifth.status).toBe(202);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(rows(f)).toBe(5);
+    expect(await error(await request(f, "GET", `/v1/sealed/releases/${((await body(fifth)) as { release_id: string }).release_id}?scope=acme&wait=2`))).toEqual([429, "rate-limited"]);
+    expect((await Promise.all(posts)).map((response) => response.status)).toEqual([202, 202, 202, 202]);
+    expect(await both(f, f.sid, { operation: f.op, sink: SINK })).toEqual([[403, "operation-exhausted"], [403, "operation-exhausted"]]);
+  });
+
   it("logs the outcome only: the access line holds neither ref, sink, operation nor body", async () => {
     const f = await ready();
     expect((await release(f, f.sid, { operation: f.op, sink: SINK })).status).toBe(202);
