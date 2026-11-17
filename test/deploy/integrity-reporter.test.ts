@@ -154,6 +154,8 @@ interface FixtureOptions {
   hostFiles?: Record<string, string>;
   /** Further host paths as symlinks to these (relative) targets, made after `hostFiles`. */
   hostLinks?: Record<string, string>;
+  /** Further entries of the mount table of PID 1 (findmnt), `vfs` by default `rw,nosuid,nodev,relatime` as FUSE has it. */
+  mounts?: readonly { target: string; fstype: string; options: string; vfs?: string }[];
 }
 
 /** The global commands and their users, none set. */
@@ -455,6 +457,7 @@ function answers(fixture: string, options: FixtureOptions): void {
       fs("/snap/tool/x5", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/tool_x5.snap"),
       fs("/snap/other", "ext4", "rw,relatime"),
       ...overlays,
+      ...(options.mounts ?? []).map((m) => fs(m.target, m.fstype, m.vfs ?? "rw,nosuid,nodev,relatime", "invented-fuse", m.options)),
     ],
   }));
 }
@@ -2008,5 +2011,102 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the names
 
   it("writes the report for a masked, failed unit without a MainPID (S12)", () => {
     parsed(run(makeFixture({ units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=failed\nMainPID=0\n" } })));
+  });
+});
+
+const FUSE_CONF_SET = "/etc/fuse.conf sets user_allow_other, so an account's FUSE mount could show sshd other files than the report; remove the line (docs/guide/host-integrity.md); no report written";
+const FUSE_SYS_ADMIN = "/sys/module/fuse/parameters/allow_sys_admin_access";
+const fuseMount = (target: string, fstype: string, options: string): FixtureOptions => ({ mounts: [{ target, fstype, options }] });
+const fuseOpen = (shown: string, uid: string): string =>
+  `${shown} is a FUSE mount of uid ${uid} with allow_other, which could show sshd other files than the report; unmount it (sudo umount ${shown}) and keep user_allow_other out of /etc/fuse.conf; no report written`;
+
+/** Exit 10 with the message, the old report whole, nothing left, and nothing of sshd or an account read before. */
+function refusedFuse(fixture: string, message: string): void {
+  const result = run(fixture);
+  expect(result.stderr).toContain(`groundnote-integrity-report: ${message}`);
+  expect(result.status).toBe(10);
+  expect(result.report).toBe("old\n");
+  expect(leftovers(result)).toEqual([]);
+  expect(result.argv).not.toMatch(/sshd\0-T/);
+  expect(result.argv).not.toContain("ssh-keygen\0");
+  expect(result.argv).not.toContain("/etc/ssh/sshd_config");
+  expect(result.argv).not.toContain("/etc/nsswitch.conf");
+}
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of an account (exit 10)", () => {
+  it.each([
+    ["the plain line", "user_allow_other\n"],
+    ["blanks and a comment around it", "  user_allow_other # x\n"],
+    ["tab, VT, FF and a comment without a blank", "\t\u000buser_allow_other\u000c#x\n"],
+    ["CRLF line ends", "# invented\r\nmount_max = 1000\r\nuser_allow_other\r\n"],
+    ["a last line without a line feed", "# invented\nuser_allow_other"],
+  ] as const)("stops when /etc/fuse.conf sets user_allow_other: %s", (_name, text) => {
+    refusedFuse(makeFixture({ hostFiles: { "/etc/fuse.conf": text }, oldReport: "old\n" }), FUSE_CONF_SET);
+  });
+
+  it.each([
+    ["a commented line", "#user_allow_other\n"],
+    ["a comment after blanks", "  # user_allow_other\n"],
+    ["a longer word", "user_allow_other_x\n"],
+    ["the word with a value", "user_allow_other x\n"],
+    ["mount_max alone", "mount_max = 1000\n"],
+  ] as const)("writes its report when /etc/fuse.conf holds %s", (_name, text) => {
+    const values = parsed(run(makeFixture({ hostFiles: { "/etc/fuse.conf": text } }))).values;
+    expect(values.files.fuse).toEqual([{ path: "/etc/fuse.conf", sha256: sha(text) }]);
+  });
+
+  it.each([
+    ["a symlink to a file", { hostFiles: { "/etc/fuse.conf.real": "# invented\n" }, hostLinks: { "/etc/fuse.conf": "fuse.conf.real" } }, "(cannot open: "],
+    ["a symlink to nothing", { hostLinks: { "/etc/fuse.conf": "invented-nowhere" } }, "(cannot open: "],
+    ["a directory", { hostFiles: { "/etc/fuse.conf/invented": "" } }, "(not a regular file)"],
+  ] as const)("stops when /etc/fuse.conf is %s", (_name, options: FixtureOptions, reason) => {
+    refusedFuse(makeFixture({ ...options, oldReport: "old\n" }), `/etc/fuse.conf is no regular file or cannot be read ${reason}`);
+  });
+
+  it("stops when /etc/fuse.conf cannot be read", () => {
+    const fixture = makeFixture({ hostFiles: { "/etc/fuse.conf": "# invented\n" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/fuse.conf"), 0o000);
+    refusedFuse(fixture, "/etc/fuse.conf is no regular file or cannot be read (cannot open: Permission denied)");
+  });
+
+  it("stops when the fuse module's allow_sys_admin_access is Y", () => {
+    const fixture = makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "Y\n" }, oldReport: "old\n" });
+    refusedFuse(fixture, "the fuse module's allow_sys_admin_access is Y, so root looks into an account's FUSE mount; set it to N (docs/guide/host-integrity.md); no report written");
+  });
+
+  it("stops when allow_sys_admin_access is there but cannot be read", () => {
+    const fixture = makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root", FUSE_SYS_ADMIN), 0o000);
+    refusedFuse(fixture, `cannot read ${FUSE_SYS_ADMIN}, so the report cannot tell whether root looks into an account's FUSE mount; no report written`);
+  });
+
+  it("writes its report when allow_sys_admin_access is N", () => {
+    parsed(run(makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n" } })));
+  });
+
+  it.each([
+    ["sshfs of uid 1001", fuseMount("/home/bob/remote", "fuse.sshfs", "rw,user_id=1001,group_id=1001,allow_other"), fuseOpen("/home/bob/remote", "1001")],
+    ["plain fuse", fuseMount("/mnt/invented", "fuse", "rw,user_id=1000,group_id=1000,allow_other"), fuseOpen("/mnt/invented", "1000")],
+    ["fuseblk", fuseMount("/media/alice/usb", "fuseblk", "rw,user_id=1000,group_id=1000,default_permissions,allow_other,blksize=4096"), fuseOpen("/media/alice/usb", "1000")],
+    ["fuseblk with a subtype", fuseMount("/media/alice/disk", "fuseblk.x", "rw,allow_other,user_id=10,group_id=10"), fuseOpen("/media/alice/disk", "10")],
+    ["allow_other without user_id", fuseMount("/mnt/other", "fuse.invented", "rw,allow_other"), fuseOpen("/mnt/other", "none")],
+    ["a target with a blank, shown by %q", fuseMount("/home/bob/my share", "fuse.sshfs", "rw,user_id=1001,group_id=1001,allow_other"), fuseOpen("/home/bob/my\\ share", "1001")],
+  ] as const)("stops at an account's FUSE mount with allow_other: %s", (_name, options, message) => {
+    refusedFuse(makeFixture({ ...options, oldReport: "old\n" }), message);
+  });
+
+  it("writes its report over root's FUSE mounts, an account's mount without allow_other and fusectl", () => {
+    const mounts = [
+      { target: "/var/lib/lxcfs", fstype: "fuse.lxcfs", options: "rw,user_id=0,group_id=0,allow_other" },
+      { target: "/proc/cpuinfo", fstype: "fuse.lxcfs", options: "rw,user_id=0,group_id=0,allow_other" },
+      { target: "/snap/invented/7", fstype: "fuse.snapfuse", options: "ro,user_id=0,group_id=0,allow_other" },
+      { target: "/run/user/1000/gvfs", fstype: "fuse.gvfsd-fuse", options: "rw,user_id=1000,group_id=1000" },
+      { target: "/sys/fs/fuse/connections", fstype: "fusectl", options: "rw,allow_other" },
+    ];
+    parsed(run(makeFixture({ mounts })));
+  });
+
+  it("does not take user_id=10 for user_id=0", () => {
+    refusedFuse(makeFixture({ ...fuseMount("/mnt/ten", "fuse.sshfs", "rw,user_id=10,group_id=10,allow_other"), oldReport: "old\n" }), fuseOpen("/mnt/ten", "10"));
   });
 });

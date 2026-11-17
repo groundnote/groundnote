@@ -18,7 +18,10 @@
 # keyword sshd -T lacks, a command line of the sshd unit the report cannot read or that sets one of the seven values,
 # a running sshd with another command line, an sshd unit that gives sshd another root, files, hidden paths or more
 # environment, an sshd unit not loaded but not stopped, an sshd socket with Accept=yes, or a Match User or Group block
-# while NSS may resolve names without regard to case.
+# while NSS may resolve names without regard to case, 10 a FUSE setting or mount by which an account could show sshd
+# other files than the report: user_allow_other in /etc/fuse.conf (or a fuse.conf that is no regular file or cannot be
+# read), allow_sys_admin_access of the fuse module at Y (or not to be read), or a FUSE mount in the mount table of the
+# start with allow_other and without user_id=0.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -1689,6 +1692,66 @@ read_mounts() {
   plain_path "$CONTAINERD_ROOT" || die 5 "containerd's root is no plain absolute path"
 }
 
+# --- FUSE of an account (exit 10) --------------------------------------------------------------------------------------
+
+readonly FUSE_CONF=/etc/fuse.conf
+readonly FUSE_SYS_ADMIN=/sys/module/fuse/parameters/allow_sys_admin_access
+# Reads /etc/fuse.conf on stdin as fusermount reads it: a `#` cuts the rest of the line, blanks (space, tab, CR, VT, FF)
+# around it go, and the line that is then `user_allow_other` sets it (exit 3). A last line without a line feed counts
+# too, stricter than fusermount. Exit 70 for a read error, also from a die.
+# shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
+readonly FUSE_CONF_PL='
+use strict;
+$SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
+my $data = "";
+while (1) {
+  my $n = sysread(STDIN, $data, 65536, length($data));
+  unless (defined $n) { print STDERR "cannot read: $!\n"; exit 70; }
+  last if $n == 0;
+}
+for my $line (split(/\n/, $data)) {
+  $line =~ s/#.*//s;
+  $line =~ s/\A[ \t\r\x0b\x0c]+//;
+  $line =~ s/[ \t\r\x0b\x0c]+\z//;
+  exit 3 if $line eq "user_allow_other";
+}
+exit 0;
+'
+# The first FUSE mount (fuse or fuseblk, alone or with a subtype) of the start's mount table whose fs-options carry
+# allow_other but not user_id=0, as {target, uid}; uid is the value of user_id= or `none`.
+# shellcheck disable=SC2016 # jq code, not shell: its variables are jq's.
+readonly JQ_FUSE_OPEN='first(.[] | select((.fstype // "") | test("^fuse(blk)?([.]|$)"))
+  | ((.["fs-options"] // "") | split(",")) as $o
+  | select(any($o[]; . == "allow_other") and (any($o[]; . == "user_id=0") | not))
+  | {target, uid: (first($o[] | select(startswith("user_id=")) | ltrimstr("user_id=")) // "none")})'
+
+# A FUSE daemon may answer every process otherwise, so a mount of an account that sshd can look into could show sshd
+# other files than the report. The kernel lets sshd and the reporter (real uid root) into such a mount only with
+# allow_other, which fusermount grants an account only under user_allow_other, or with allow_sys_admin_access (since
+# Linux 6.0). Runs before the sshd configuration or any path of an account is read ("FUSE of an account", decided by
+# the orchestrator, 2026-11-17).
+check_fuse() {
+  local out rc=0 present=0 value="" hit target uid shown
+  out=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$FUSE_CONF" - - perl -e "$FUSE_CONF_PL" 2>&1) || rc=$?
+  ((rc != 3)) || die 10 "$FUSE_CONF sets user_allow_other, so an account's FUSE mount could show sshd other files than the report; remove the line (docs/guide/host-integrity.md); no report written"
+  ((rc == 0 || rc == 66)) || die 10 "$FUSE_CONF is no regular file or cannot be read (${out:-exit $rc}), so the report cannot tell whether it sets user_allow_other; make it a regular file root can read or remove it (docs/guide/host-integrity.md); no report written"
+  presence "$FUSE_SYS_ADMIN" || present=$?
+  if ((present != 1)); then
+    if ((present == 2)) || [[ ! -r $ROOT$FUSE_SYS_ADMIN ]] || ! { read -r value || [[ -n $value ]]; } <"$ROOT$FUSE_SYS_ADMIN"; then
+      die 10 "cannot read $FUSE_SYS_ADMIN, so the report cannot tell whether root looks into an account's FUSE mount; no report written"
+    fi
+    [[ $value != Y ]] || die 10 "the fuse module's allow_sys_admin_access is Y, so root looks into an account's FUSE mount; set it to N (docs/guide/host-integrity.md); no report written"
+  fi
+  hit=$(printf '%s' "$MOUNTS" | jq -c "$JQ_FUSE_OPEN")
+  [[ -n $hit ]] || return 0
+  # A sentinel keeps a line feed at the end of the target, which a command substitution would strip.
+  target=$(printf '%s' "$hit" | jq -j '.target, "/"')
+  target=${target%/}
+  uid=$(printf '%s' "$hit" | jq -r '.uid')
+  printf -v shown '%q' "$target"
+  die 10 "$shown is a FUSE mount of uid $uid with allow_other, which could show sshd other files than the report; unmount it (sudo umount $shown) and keep user_allow_other out of /etc/fuse.conf; no report written"
+}
+
 # S13: owner and mode of both roots and of the directories that hold their overlays.
 collect_stores() {
   local path
@@ -2166,6 +2229,9 @@ main() {
   # Bash's own temporary files (a large here-string) land in the one directory the unit lets it write.
   export TMPDIR=$ROOT$REPORT_DIR
   read_key
+  # The mount table of the start, read before any path of sshd or an account: FUSE of an account stops here (exit 10).
+  read_mounts
+  check_fuse
   check_nss_case
   check_sshd_match
   # RHEL 9: the crypto policy an Include names goes through the same walk and grammar, its keywords restricted.
@@ -2180,7 +2246,6 @@ main() {
   groundnote_json=$(printf '%s' "$docker" | jq -r '.groundnote_json')
   files=$(collect_files "$groundnote_json")
   units=$(collect_units)
-  read_mounts
   stores=$(collect_stores)
   overlays=$(collect_overlays)
   snaps=$(collect_snaps)
