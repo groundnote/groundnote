@@ -205,7 +205,7 @@ function checkSeq(last: OwnLast | null, next: SealedManifest, sha256: string): S
 }
 
 /** Every scope pinned here for `instance`. */
-function pinnedScopes(root: string, instance: string): string[] {
+export function pinnedScopes(root: string, instance: string): string[] {
   try {
     return readdirSync(join(root, instance), { withFileTypes: true }).filter((entry) => entry.isDirectory() && ScopeName.safeParse(entry.name).success).map((entry) => entry.name);
   } catch (error) {

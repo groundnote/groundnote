@@ -153,6 +153,13 @@ export const DOCS_NAV = [
         summaryDe: "Den Melder als root einrichten, dessen Bericht der ständig laufende Halter mit dem signierten Manifest vergleicht (nur Testinstanzen).",
       },
       {
+        file: "guide/root-session-push.md",
+        label: "Root-session push",
+        labelDe: "Meldung jeder root-Sitzung",
+        summary: "Push every root session on the host to your notifier, and check your own machine for agent forwarding and signer keys (test instances only).",
+        summaryDe: "Jede root-Sitzung auf dem Host an den eigenen Benachrichtigungsdienst senden und den eigenen Rechner auf Agent-Weiterleitung und Signer-Schlüssel prüfen (nur Testinstanzen).",
+      },
+      {
         file: "guide/operations.md",
         label: "Operations",
         labelDe: "Betrieb im Alltag",
@@ -391,4 +398,5 @@ export const EXCLUDED = [
   "proposals/q17-one-off.md",
   "proposals/same-statement-corroboration.md",
   "proposals/sealed-vault.md",
+  "release-checklist.md",
 ];

@@ -10,3 +10,22 @@ Copyright (c) 2001 Dr Martin Porter and (c) 2002 Richard Boulton.
 age-encryption (typage) 0.3.1, https://github.com/FiloSottile/typage, BSD 3-Clause license,
 Copyright Filippo Valsorda, with its dependencies @noble/ciphers, @noble/curves, @noble/hashes,
 @noble/post-quantum and @scure/base (MIT license, Copyright Paul Miller).
+
+The container image (ghcr.io/groundnote/groundnote) includes sharp 0.35.5
+(https://github.com/lovell/sharp), Apache License 2.0, which @huggingface/transformers loads,
+and with it the prebuilt libvips 8.18.7 and the libraries it needs, as the package
+@img/sharp-libvips-linuxmusl-x64 or -arm64 1.3.4 (https://github.com/lovell/sharp-libvips),
+licensed under the GNU Lesser General Public License, version 3 or later (see
+licenses/LGPL-3.0-or-later.txt, which also holds the GNU General Public License, version 3, it
+refers to). Of the libraries bundled there, libvips, glib, pango, fribidi, librsvg, libheif,
+libexif and proxy-libintl are under the LGPL 3.0, cairo under the Mozilla Public License 1.1, and
+the others under MIT, BSD, zlib, libpng, libtiff, freetype and fontconfig licenses; the package's
+README.md in the image (node_modules/@img/sharp-libvips-*/README.md) lists each, and its
+versions.json the versions. They are shared libraries loaded at run time, which you may replace
+with your own build of the same interface.
+
+Source code: libvips at https://github.com/libvips/libvips (tag v8.18.7), and the build of every
+bundled library, with the version of its source, at https://github.com/lovell/sharp-libvips (tag
+v1.3.4). For three years after a release that ships them, the maintainers send the corresponding
+source of these LGPL libraries on request: open an issue at
+https://github.com/groundnote/groundnote/issues.

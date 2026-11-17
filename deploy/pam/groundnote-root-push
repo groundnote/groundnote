@@ -1,0 +1,251 @@
+#!/bin/bash -p
+# groundnote-root-push: the PAM session hook of the root-session push (docs/architecture.md §16.14 4f-2, §16.16
+# "As built, 4f-2"; docs/guide/root-session-push.md).
+#
+# pam_exec starts it when a session of a PAM service it is added to opens (sshd, sudo, su, login, polkit-1,
+# systemd-run0), before the shell; doas and every way to root without PAM never start it:
+#   session optional pam_exec.so quiet seteuid /usr/bin/timeout -s KILL 5 /usr/local/sbin/groundnote-root-push
+# For a session whose account has uid 0 it first writes one finding to the spool, then POSTs it to the fail URL of the
+# operator's dead-man check and removes it once the check took it. The finding holds host, account, the account that
+# asked for it, the PAM service, source address, key fingerprint and time in UTC: never a command, an argument, a
+# terminal or an environment value beyond those. With --retry (groundnote-root-push-retry.timer) it sends what the spool
+# holds, oldest first.
+#
+# It never holds up or fails a login: the PAM line is optional and bounded to 5 s by timeout, every path of a PAM run
+# ends with exit 0, the push itself takes at most 3 s, the spool is written before the push, so a run killed after the
+# spool write leaves its finding. Without the config, curl, network or room in the spool (100 findings) the session goes
+# on; a finding that found no room is still pushed once and named in the system log.
+#
+# Beside it the journal service groundnote-root-watch reads the same session from the journal and pushes it too
+# (§16.16 "As built, 4f-2b-1"); the finding says which way it came, "via":"hook" here. No dedup between the two (S12).
+#
+# --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname and <dir>/spool instead of the host's paths and <dir>/bin
+# as PATH (test/deploy/root-push.test.ts); it is refused for uid 0, so no root run ever takes a fixture.
+
+# First of all, the resource limits the caller handed down (S1 of the security review of 4f-2): sudo's
+# restore_limits() gives the PAM session the caller's limits back, so on a stack whose pam_limits runs without
+# set_all (upstream Linux-PAM, RHEL) `ulimit -S -f 0` or a small `-v` before `sudo` would stop the spool write or
+# curl. su (util-linux resets FSIZE and AS itself) and sshd and login (no caller's limits) do not hand them on; the
+# hook lifts them for every service anyway. Soft and hard are set as root may; where a value cannot be set (a run that
+# is not root), the soft limit rises to the hard one, and a failure stops nothing. Limits of a cgroup the caller set
+# up cannot be lifted here (docs/architecture.md §16.16 "As built, 4f-2", residual).
+lift() {
+  ulimit -S -H "-$1" "$2" 2>/dev/null || ulimit -S "-$1" "$(ulimit -H "-$1" 2>/dev/null)" 2>/dev/null || true
+}
+for flag in v d f t m u; do lift "$flag" unlimited; done
+lift n 1024
+lift s 8192
+set -u
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+export LC_ALL=C
+# -p in the first line keeps BASH_ENV, ENV and exported functions of the caller out.
+unset CURL_HOME
+
+CONFIG=/etc/groundnote/root-push.conf
+# The config holds the check's token: taken only from this owner, closed to group and others (S4).
+CONFIG_OWNER=0
+SPOOL=/var/spool/groundnote-root-push
+HOSTNAME_FILE=/proc/sys/kernel/hostname
+readonly SPOOL_MAX=100
+readonly PUSH_SECONDS=3
+# A login sends spooled findings only while its own run is below this many seconds, one second per finding.
+readonly LOGIN_RETRY_UNTIL=4
+readonly RETRY_BATCH=10
+FAIL_URL=
+
+log() {
+  logger -t groundnote-root-push -- "$1" >/dev/null 2>&1 || true
+}
+
+# A PAM value as it may stand in the finding: at most 64 bytes, every byte outside [A-Za-z0-9._:@-] as `?`, so no
+# quote or backslash can reach the JSON; empty stays empty.
+clean() {
+  local value=${1:0:64}
+  [ -n "$value" ] || return 0
+  printf '%s' "$value" | tr -c 'A-Za-z0-9._:@-' '?'
+}
+
+# A JSON string of a cleaned value, or null for an empty one.
+field() {
+  if [ -n "$1" ]; then printf '"%s"' "$1"; else printf 'null'; fi
+}
+
+# The SHA-256 fingerprint of the public key sshd names in SSH_AUTH_INFO_0 (its first `publickey` method), or nothing.
+fingerprint() {
+  local line fp
+  line=$(printf '%s\n' "${SSH_AUTH_INFO_0:-}" | sed -n 's/^publickey //p' | head -n 1)
+  [ -n "$line" ] || return 0
+  fp=$(printf '%s\n' "$line" | ssh-keygen -l -f /dev/stdin 2>/dev/null | awk 'NR == 1 { print $2 }')
+  if [[ $fp =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; then printf '%s' "$fp"; fi
+}
+
+host_name() {
+  local name=''
+  [ -r "$HOSTNAME_FILE" ] && name=$(head -c 255 "$HOSTNAME_FILE" 2>/dev/null)
+  [ -n "$name" ] || name=$(uname -n 2>/dev/null)
+  clean "$name"
+}
+
+# A session counts unless its account is known with a uid other than 0: an account that cannot be resolved is pushed.
+root_session() {
+  local uid
+  [ -n "${PAM_USER:-}" ] || return 0
+  uid=$(id -u -- "$PAM_USER" 2>/dev/null) || return 0
+  [ "$uid" = 0 ]
+}
+
+payload() {
+  local at
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":%s,"source":%s,"key":%s,%s}\n' \
+    "$(field "$(host_name)")" "$(field "$(clean "${PAM_USER:-}")")" "$(field "$(clean "${PAM_RUSER:-}")")" \
+    "$(field "$(clean "${PAM_SERVICE:-}")")" "$(field "$(clean "${PAM_RHOST:-}")")" "$(field "$(fingerprint)")" \
+    "\"at\":\"$at\",\"via\":\"hook\""
+}
+
+# The one key FAIL_URL, an https URL without blank, quote or backslash; anything else leaves FAIL_URL empty.
+read_config() {
+  local line key value
+  [ -f "$CONFIG" ] && [ -r "$CONFIG" ] || { log "no readable $CONFIG: findings stay in the spool"; return 0; }
+  if [ -z "$(find "$CONFIG" -maxdepth 0 -type f -user "$CONFIG_OWNER" ! -perm -g=r ! -perm -g=w ! -perm -o=r ! -perm -o=w 2>/dev/null)" ]; then
+    log "$CONFIG is no file of its owner alone (owner, mode or a symlink): findings stay in the spool"
+    return 0
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in '' | '#'*) continue ;; esac
+    key=${line%%=*}
+    value=${line#*=}
+    if [ "$key" != FAIL_URL ] || [ -n "$FAIL_URL" ]; then
+      FAIL_URL=
+      log "$CONFIG: unknown or repeated key: findings stay in the spool"
+      return 0
+    fi
+    FAIL_URL=$value
+  done <"$CONFIG"
+  case $FAIL_URL in
+    https://?*) ;;
+    *) FAIL_URL= ;;
+  esac
+  if [[ $FAIL_URL == *[![:graph:]]* || $FAIL_URL == *[\"\\]* ]]; then FAIL_URL=; fi
+  [ -n "$FAIL_URL" ] || log "$CONFIG: FAIL_URL is no https URL: findings stay in the spool"
+  return 0
+}
+
+# POSTs `$1` (`@-` for stdin or `@<file>`) to the fail URL within `$2` seconds. The URL goes to curl as a config on a
+# file descriptor, never as an argument, so no other account reads the check's token in the process list; -q keeps
+# root's .curlrc out.
+send() {
+  [ -n "$FAIL_URL" ] || return 1
+  command -v curl >/dev/null 2>&1 || return 1
+  curl -q -K <(printf 'url = "%s"\n' "$FAIL_URL") --proto =https --fail --silent --output /dev/null \
+    --connect-timeout 2 --max-time "$2" -H 'Content-Type: application/json' --data-binary "$1" 2>/dev/null
+}
+
+# The spool when it is a plain directory (made 0700 by root if missing), else nothing.
+spool_dir() {
+  [ -d "$SPOOL" ] || mkdir -m 0700 "$SPOOL" 2>/dev/null
+  if [ -d "$SPOOL" ] && [ ! -L "$SPOOL" ]; then printf '%s' "$SPOOL"; fi
+}
+
+# Writes the finding `$1` to the spool and prints its path; nothing when the spool is missing or full.
+spool_write() {
+  local dir tmp name files
+  dir=$(spool_dir)
+  [ -n "$dir" ] || return 1
+  shopt -s nullglob
+  files=("$dir"/f-*)
+  shopt -u nullglob
+  if [ "${#files[@]}" -ge "$SPOOL_MAX" ]; then
+    log "spool full ($SPOOL_MAX findings): this finding is not spooled"
+    return 1
+  fi
+  tmp=$(mktemp "$dir/.tmp-XXXXXXXX" 2>/dev/null) || return 1
+  if ! printf '%s' "$1" >"$tmp" 2>/dev/null; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  # The count of findings before it orders two of the same second.
+  name="$dir/f-$(date -u +%Y%m%dT%H%M%SZ)-$(printf "%03d" "${#files[@]}")-${tmp##*/.tmp-}"
+  mv -f -- "$tmp" "$name" 2>/dev/null || return 1
+  printf '%s' "$name"
+}
+
+# Sends up to `$1` spooled findings, oldest first, `$2` seconds each, while the run is below `$3` seconds; stops at the
+# first that fails, since the next would fail as well.
+retry_spool() {
+  local dir file sent=0 files
+  dir=$(spool_dir)
+  [ -n "$dir" ] || return 0
+  shopt -s nullglob
+  files=("$dir"/f-*)
+  shopt -u nullglob
+  [ "${#files[@]}" -gt 0 ] || return 0
+  for file in "${files[@]}"; do
+    [ "$sent" -lt "$1" ] && [ "$SECONDS" -lt "$3" ] || return 0
+    send "@$file" "$2" || return 0
+    rm -f -- "$file"
+    sent=$((sent + 1))
+  done
+}
+
+# The caller's nice value, scheduling class and IO class are inherited: this resets them to 0, SCHED_OTHER and
+# best-effort 4 (the default), which keeps the push in time under a caller's nice value or idle IO class without full
+# load. A missing or refusing tool stops nothing.
+reset_priority() {
+  renice 0 -p "$$" >/dev/null 2>&1 || true
+  if command -v chrt >/dev/null 2>&1; then chrt -o -p 0 "$$" >/dev/null 2>&1 || true; fi
+  if command -v ionice >/dev/null 2>&1; then ionice -c 2 -n 4 -p "$$" >/dev/null 2>&1 || true; fi
+}
+
+main() {
+  local retry=false fixture='' finding file
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --retry) retry=true ;;
+      --fixture)
+        [ "$#" -ge 2 ] || { echo "groundnote-root-push: --fixture needs a directory" >&2; return 2; }
+        fixture=$2
+        shift
+        ;;
+      *) echo "groundnote-root-push: usage: groundnote-root-push [--retry] [--fixture <dir>]" >&2; return 2 ;;
+    esac
+    shift
+  done
+  if [ -n "$fixture" ]; then
+    [ "$(id -u)" != 0 ] || { echo "groundnote-root-push: --fixture is refused for uid 0" >&2; return 2; }
+    CONFIG=$fixture/root-push.conf
+    SPOOL=$fixture/spool
+    HOSTNAME_FILE=$fixture/hostname
+    CONFIG_OWNER=$(id -u)
+    PATH=$fixture/bin
+  fi
+  reset_priority
+  if [ "$retry" = true ]; then
+    read_config
+    retry_spool "$RETRY_BATCH" 5 600
+    return 0
+  fi
+  [ "${PAM_TYPE:-}" = open_session ] || return 0
+  root_session || return 0
+  read_config
+  finding=$(payload)
+  file=$(spool_write "$finding") || file=
+  if [ -z "$file" ]; then
+    printf '%s' "$finding" | send @- "$PUSH_SECONDS" || log "push failed, finding not spooled"
+    return 0
+  fi
+  if send "@$file" "$PUSH_SECONDS"; then
+    rm -f -- "$file"
+    retry_spool "$SPOOL_MAX" 1 "$LOGIN_RETRY_UNTIL"
+  else
+    log "push failed: finding spooled"
+  fi
+  return 0
+}
+
+main "$@"
+status=$?
+[ "$status" = 2 ] && exit 2
+exit 0
