@@ -2,18 +2,19 @@ import { randomBytes } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Grant } from "../../src/db/ops-store.js";
 import { createKeyholderChannelApp, openKeyholderChannel, type KeyholderChannelDeps } from "../../src/http/keyholder-channel.js";
+import { ScopeLockedError } from "../../src/db/scope-store.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
-import { canonicalJson } from "../../src/sealed/chain.js";
+import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs } from "../../src/sealed/chain-store.js";
 import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
 import { readOperation } from "../../src/sealed/operations.js";
 import { readRelease } from "../../src/sealed/releases.js";
-import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { SEALED_CHANNEL_NAMESPACE, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { seedEntity } from "../graph/support.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { insert, NOW } from "../support/db.js";
-import { SIGNATURE } from "../support/sealed.js";
+import { SEALED_AT, sealedInsert, SIGNATURE } from "../support/sealed.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
@@ -73,7 +74,7 @@ async function api(f: AppFixture & { clock: { now: Date } }, method: string, pat
 /** `acme` with pinned chains naming the holders above, one value confirmed by a signer, under a signed operation. */
 async function ready(): Promise<Ready> {
   const clock = { now: NOW };
-  const f = await accessApp(["acme"], { now: () => clock.now, config: { instance: "inst-a", scopes: [{ name: "acme", providers_allowed: [] }], sealed: SEALED } });
+  const f = await accessApp(["acme", "beta"], { now: () => clock.now, config: { instance: "inst-a", scopes: [{ name: "acme", providers_allowed: [] }, { name: "beta", providers_allowed: [] }], sealed: SEALED } });
   fixtures.push(f);
   const anna = f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release", "decide"]);
   const db = f.stores.scopes.open("acme");
@@ -121,10 +122,14 @@ function gate(f: Ready, options: { budget?: SpawnBudget; verify?: ChannelGate["v
   };
 }
 
-function deps(f: Ready, channelGate: ChannelGate): KeyholderChannelDeps {
-  const scopeDb = (scope: string) => f.stores.scopes.open(scope);
+/** `beta` has no chain; a locked scope throws for its file and its epochs, as `epochsOf` of main.ts does. */
+function deps(f: Ready, channelGate: ChannelGate, options: { locked?: readonly string[]; peer?: () => string } = {}): KeyholderChannelDeps {
+  const scopeDb = (scope: string) => {
+    if (options.locked?.includes(scope) === true) throw new ScopeLockedError(scope, "quick-check-failed");
+    return f.stores.scopes.open(scope);
+  };
   return {
-    gate: channelGate, presence: new ChannelPresence(), scopes: ["acme"], epochs: (scope) => listEpochs(scopeDb(scope)), scopeDb, peer: () => "10.0.0.7",
+    gate: channelGate, presence: new ChannelPresence(), scopes: ["beta", "acme"], epochs: (scope) => listEpochs(scopeDb(scope)), scopeDb, peer: options.peer ?? (() => "10.0.0.7"),
     integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined),
   };
 }
@@ -196,6 +201,19 @@ describe("GET /keyholder/v1/requests", () => {
     f.clock.now = NOW;
     await request(f);
     expect((await fetchTask(f, channel)).dates).toBeNull();
+  });
+
+  it("passes over a locked scope beside an open one, and hands nothing after a rebase voided the epoch", async () => {
+    const f = await ready();
+    await request(f);
+    const locked = createKeyholderChannelApp(deps(f, gate(f), { locked: ["beta"] }));
+    expect((await call(f, locked, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(200);
+    await request(f);
+    const db = f.stores.scopes.open("acme");
+    const one = (db.prepare("SELECT statement FROM sealed_recipient_set WHERE tier = 'standard' AND epoch = 1").get() as { statement: string }).statement;
+    const rebase = { ...(JSON.parse(one) as Record<string, unknown>), epoch: 2, created_at: "2026-11-05T11:30:00Z", supersedes: { base: 0, base_sha256: null, voided: [epochSha256(one)] } };
+    sealedInsert(db, "sealed_recipient_set", { tier: "standard", epoch: 2, statement: canonicalJson(rebase), signature: SIGNATURE, signer_fingerprint: sshFingerprint(keys.online.publicKey), received_at: SEALED_AT });
+    expect((await call(f, createKeyholderChannelApp(deps(f, gate(f))), alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
   });
 
   it("bounds the poll: one open poll per holder, wait at most 30, and a new request ends a waiting poll at once", async () => {
@@ -293,6 +311,62 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     expect(await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).toEqual({ status: 503, json: { error: "keyholder-busy" } });
     open?.();
     expect((await pending).status).toBe(201);
+    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+  });
+
+  it("answers a scope that does not name the holder, or lies outside the sealed scopes, like an unknown request; a locked one 503", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    for (const scope of ["beta", "gamma"]) {
+      const body = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id, { scope }));
+      expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", body), scope).toEqual({ status: 400, json: { error: "sealed-outcome-invalid", reason: "sealed-outcome-unknown" } });
+    }
+    const report = { v: 1, instance: "inst-a", scope: "beta", holder: alwaysOn.id, release_id: task.release_id, op: f.op, sink: SINK, delivered_at: NOW.toISOString() };
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/deliveries", signedBody(alwaysOn.signing, REPORT, report))).toEqual({ status: 400, json: { error: "sealed-report-invalid", reason: "sealed-report-unknown" } });
+    const locked = createKeyholderChannelApp(deps(f, gate(f), { locked: ["acme"] }));
+    expect(await call(f, locked, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)))).toEqual({ status: 503, json: { error: "scope-locked" } });
+  });
+
+  it("marks a request expired itself when an outcome comes after the grace, before any process", async () => {
+    const f = await ready();
+    let spawned = 0;
+    const verify: ChannelGate["verify"] = (input) => {
+      if (input.namespace === OUTCOME) spawned += 1;
+      return verifySshSignature(input);
+    };
+    const channel = createKeyholderChannelApp(deps(f, gate(f, { verify })));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    f.clock.now = new Date(NOW.getTime() + 10 * 60_000);
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)))).toEqual({ status: 409, json: { error: "sealed-outcome-exists" } });
+    expect(spawned).toBe(0);
+    expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome?.outcome).toBe("expired");
+  });
+
+  it("serves only the canonical form of a path: a percent-encoded outcomes path is refused before the channel check", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    const path = "/keyholder/v1/%6Futcomes";
+    expect(await call(f, channel, alwaysOn, "POST", path, signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)))).toEqual({ status: 400, json: { error: "validation-failed" } });
+    expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toBeNull();
+  });
+
+  it("gives the kept spawn place back when a step after the channel check throws", async () => {
+    const f = await ready();
+    let throwOnce = true;
+    const peer = (): string => {
+      if (throwOnce) {
+        throwOnce = false;
+        throw new Error("invented failure");
+      }
+      return "10.0.0.7";
+    };
+    const channel = createKeyholderChannelApp(deps(f, gate(f), { peer }));
+    expect((await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", "{}")).status).toBe(500);
     expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
   });
 

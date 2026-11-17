@@ -6,10 +6,11 @@ import { parseSignedStatement } from "./chain.js";
 import { notInFuture } from "./operation.js";
 import { countingEpoch } from "./chain-store.js";
 import type { ReleaseTask } from "./channel.js";
+import { storedDates } from "./dates.js";
 import { signerConfirm } from "./events.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
-import { RecipientSet, type Recipient, type ReleaseReason, type SshPublicKey } from "./statements.js";
+import type { Recipient, RecipientSet, ReleaseReason, SshPublicKey } from "./statements.js";
 
 /**
  * Releases on the host (architecture.md §16.4, §16.14 4g, §16.17 4g-1): the only writer of `sealed_release`,
@@ -182,7 +183,7 @@ export function servedBy(db: Db, entryId: string, n: number): { voided: boolean;
   if (blob === undefined) return undefined;
   const set = countingEpoch(db, blob.tier, blob.epoch);
   if (set === undefined) return { voided: true, alwaysOn: false };
-  return { voided: false, alwaysOn: set.recipients.some((recipient) => recipient.kind === "always-on") };
+  return { voided: false, alwaysOn: alwaysOnOf(set) !== undefined };
 }
 
 /**
@@ -265,22 +266,17 @@ export function markExpired(db: Db, id: string, now: Date): { ok: true } | Failu
 
 /**
  * The stored set of the blob's tier and epoch, only while it counts: undefined when a stored rebase voided it (or, for
- * standard, its strict epoch) since the request was made, or when none parses. Hand-over, outcome and report all read
- * it, so a holder of a voided epoch is handed nothing and answers nothing (4g-3).
+ * standard, its strict epoch) since the request was made. Hand-over, outcome and report all read it, once per call, so a
+ * holder of a voided epoch is handed nothing and answers nothing (4g-3).
  */
 function countingSet(db: Db, release: ReleaseView): RecipientSet | undefined {
   const blob = db.prepare("SELECT tier FROM sealed_blob WHERE entry_id = ? AND n = ? AND blob_sha256 = ? AND epoch = ? LIMIT 1").get(release.entryId, release.n, release.blobSha256, release.epoch) as { tier: Tier } | undefined;
-  if (blob === undefined || countingEpoch(db, blob.tier, release.epoch) === undefined) return undefined;
-  const row = db.prepare("SELECT statement FROM sealed_recipient_set WHERE tier = ? AND epoch = ?").get(blob.tier, release.epoch) as { statement: string } | undefined;
-  if (row === undefined) return undefined;
-  // Checked at its insert; a set that no longer parses names nobody here, and `sealed-recipients` reports the damage.
-  const set = RecipientSet.safeParse(JSON.parse(row.statement));
-  return set.success ? set.data : undefined;
+  return blob === undefined ? undefined : countingEpoch(db, blob.tier, release.epoch);
 }
 
-/** The `signing_key` of the holder's entry in the counting set of the blob's tier and epoch; undefined if it names none. */
-function holderSigningKey(db: Db, release: ReleaseView, holder: string): SshPublicKey | undefined {
-  const entry = countingSet(db, release)?.recipients.find((recipient) => "holder" in recipient && recipient.holder === holder);
+/** The `signing_key` of the holder's entry in the counting set; undefined if it names none. */
+function signingKeyIn(set: RecipientSet | undefined, holder: string): SshPublicKey | undefined {
+  const entry = set?.recipients.find((recipient) => "holder" in recipient && recipient.holder === holder);
   return entry !== undefined && "signing_key" in entry ? entry.signing_key : undefined;
 }
 
@@ -295,8 +291,7 @@ function alwaysOnOf(set: RecipientSet | undefined): Extract<Recipient, { kind: "
  * blob's epoch while it counts. Any other holder of the epoch, an interactive one with a valid `signing_key` too, was
  * never handed it; a holder of a voided epoch answers nothing.
  */
-function handedOver(db: Db, ctx: ReleaseContext, release: ReleaseView, holder: string): boolean {
-  const set = countingSet(db, release);
+function handedOver(set: RecipientSet | undefined, ctx: ReleaseContext, release: ReleaseView, holder: string): boolean {
   if (set === undefined) return false;
   const handed = ctx.handedTo(release.id);
   if (handed !== undefined) return handed === holder;
@@ -304,11 +299,10 @@ function handedOver(db: Db, ctx: ReleaseContext, release: ReleaseView, holder: s
 }
 
 /**
- * Whether the channel may hand the request to `holder` (4g-3): it is open and not past `expires_at`, and `holder` is the
- * always-on holder of the served blob's epoch, an epoch no stored rebase voided since the request was made.
+ * Whether the channel may hand a request of `openReleases` to `holder` (4g-3): `holder` is the always-on holder of the
+ * served blob's epoch, an epoch no stored rebase voided since the request was made.
  */
-export function servesTo(db: Db, release: ReleaseView, holder: string, now: Date): boolean {
-  if (release.outcome !== null || !(Date.parse(release.expiresAt) > now.getTime())) return false;
+export function servesTo(db: Db, release: ReleaseView, holder: string): boolean {
   return alwaysOnOf(countingSet(db, release))?.holder === holder;
 }
 
@@ -332,7 +326,7 @@ export function releaseTask(db: Db, scope: string, release: ReleaseView): Releas
   if (blob === undefined || operation === undefined || version === undefined) throw new Error("sealed: a request without its blob, signed operation or version");
   const revocations = db.prepare("SELECT statement, signature, received_at FROM sealed_operation_revoke WHERE op = ?").all(release.op) as { statement: string; signature: string; received_at: string }[];
   const confirm = signerConfirm(db, release.entryId, release.n);
-  const dates = db.prepare("SELECT statement, signature FROM sealed_version_dates WHERE entry_id = ? AND n = ?").get(release.entryId, release.n) as { statement: string; signature: string } | undefined;
+  const dates = storedDates(db, release.entryId, release.n);
   return {
     scope,
     release_id: release.id,
@@ -353,7 +347,7 @@ export function releaseTask(db: Db, scope: string, release: ReleaseView): Releas
     confirmation: confirm === undefined ? null : { statement: confirm.text, signature: confirm.signature },
     valid_until: version.valid_until,
     document_date: version.document_date,
-    dates: dates ?? null,
+    dates,
   };
 }
 
@@ -384,14 +378,21 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
   if (outcome.holder !== holder) return failure("sealed-outcome-holder");
   const release = readRelease(db, outcome.release_id);
   if (release === undefined) return failure("sealed-outcome-unknown");
-  if (!handedOver(db, ctx, release, holder)) return failure("sealed-outcome-holder");
+  const set = countingSet(db, release);
+  if (!handedOver(set, ctx, release, holder)) return failure("sealed-outcome-holder");
   const version = sealedRef(ctx.scope, release.entryId.slice(ctx.scope.length + 1), release.n);
   if (outcome.op !== release.op || outcome.ref !== version || outcome.blob_sha256 !== release.blobSha256 || outcome.sink !== release.sink) return failure("sealed-outcome-mismatch");
   const before = storedOutcome(db, release.id);
   if (before !== undefined) return sameAs(before, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-outcome-exists");
+  // Past the grace the request is `expired` whether or not anybody asked its status (S2 of the 4g-3 review): marked here,
+  // before any process, and the late outcome meets that row.
+  if (now.getTime() >= Date.parse(release.expiresAt) + EXPIRY_GRACE_MS) {
+    markExpired(db, release.id, now);
+    return failure("sealed-outcome-exists");
+  }
   const future = notInFuture(outcome.decided_at, now);
   if (!future.ok) return future;
-  const key = holderSigningKey(db, release, holder);
+  const key = signingKeyIn(set, holder);
   if (key === undefined) return failure("sealed-outcome-holder");
   const verified = await ctx.verify({ keygen: ctx.keygen, namespace: OUTCOME_NAMESPACE, message: signed.bytes, signature: signed.signature, signers: [key] });
   if (!verified.ok) return verified;
@@ -431,7 +432,7 @@ export async function submitReport(db: Db, ctx: ReleaseContext, holder: string, 
   if (before !== undefined) return sameAs(before, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-report-exists");
   const future = notInFuture(report.delivered_at, now);
   if (!future.ok) return future;
-  const key = holderSigningKey(db, release, holder);
+  const key = signingKeyIn(countingSet(db, release), holder);
   if (key === undefined) return failure("sealed-report-holder");
   const verified = await ctx.verify({ keygen: ctx.keygen, namespace: REPORT_NAMESPACE, message: signed.bytes, signature: signed.signature, signers: [key] });
   if (!verified.ok) return verified;

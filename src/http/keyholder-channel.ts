@@ -10,7 +10,7 @@ import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import { Instant } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import { nextVerifyTask, submitAttestation } from "../sealed/attestations.js";
-import type { EpochOut } from "../sealed/chain-store.js";
+import { listEpochs, type EpochOut } from "../sealed/chain-store.js";
 import type { ReportRead } from "../sealed/integrity-report.js";
 import { RELAY_PAGE, RELAY_PATH, type RelayAnswer } from "../sealed/direct.js";
 import type { StoredManifest } from "../sealed/manifest-store.js";
@@ -152,6 +152,16 @@ function relayFor(deps: KeyholderChannelDeps, holder: string, since: string | un
   return { revocations: rows.slice(0, RELAY_PAGE).map((row) => ({ scope: row.scope, statement: row.statement, signature: row.signature, received_at: row.received_at })) };
 }
 
+/**
+ * The scope file of a scope of `sealed.scopes` whose chains name the holder, read from that file; undefined for any other
+ * scope, so a holder learns nothing of a scope it is not in (as `chains` and `verify`, 4e); `scope-locked` for a locked one.
+ */
+function namingScope(deps: KeyholderChannelDeps, scope: string, holder: string): Db | "scope-locked" | undefined {
+  const db = deps.scopes.includes(scope) ? openScope(deps, scope) : undefined;
+  if (db === undefined || db === "scope-locked") return db;
+  return listEpochs(db).some((epoch) => names(epoch, holder)) ? db : undefined;
+}
+
 /** The holder each request was handed to, by `<scope>/<release id>`, kept in memory until its grace has passed. */
 type Handovers = Map<string, { holder: string; until: number }>;
 
@@ -161,11 +171,10 @@ function handOver(deps: KeyholderChannelDeps, handovers: Handovers, holder: stri
   for (const [key, handed] of handovers) if (handed.until < now.getTime()) handovers.delete(key);
   let next: { scope: string; db: Db; release: ReturnType<typeof openReleases>[number] } | undefined;
   for (const scope of deps.scopes) {
-    if (!deps.epochs(scope).some((epoch) => names(epoch, holder))) continue;
-    // A locked scope is passed over, so it holds up no other scope.
-    const db = openScope(deps, scope);
+    // A locked scope is passed over, so it holds up no other scope; its epochs are read only from an open scope file.
+    const db = namingScope(deps, scope, holder);
     if (db === undefined || db === "scope-locked") continue;
-    const found = openReleases(db, now).find((release) => !handovers.has(`${scope}/${release.id}`) && servesTo(db, release, holder, now));
+    const found = openReleases(db, now).find((release) => !handovers.has(`${scope}/${release.id}`) && servesTo(db, release, holder));
     if (found !== undefined && (next === undefined || found.requestedAt < next.release.requestedAt)) next = { scope, db, release: found };
   }
   if (next === undefined) return undefined;
@@ -198,10 +207,12 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
       const deadline = Date.now() + (parsed.data.wait ?? 0) * 1000;
       const signal = c.req.raw.signal;
       for (;;) {
+        // A holder that went away is handed nothing: the request would be lost with the answer (R5 of the 4g-3 review).
+        if (signal.aborted) return c.body(null, 204);
         const task = handOver(deps, handovers, holder);
         if (task !== undefined) return c.json(task, 200);
         const left = deadline - Date.now();
-        if (left <= 0 || signal.aborted) return c.body(null, 204);
+        if (left <= 0) return c.body(null, 204);
         await releaseSignals.wait(OPENED, left, signal);
       }
     } finally {
@@ -216,8 +227,9 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     const named = parseSignedStatement(kind === "outcome" ? OUTCOME_NAMESPACE : REPORT_NAMESPACE, Buffer.from(parsed.data.statement, "utf8"));
     if (!named.ok) return refusedSigned(kind, named.code);
     const scope = named.statement.scope;
-    const db = deps.scopes.includes(scope) ? openScope(deps, scope) : undefined;
-    if (db === undefined) return refusedSigned(kind, "sealed-wrong-scope");
+    // A scope outside `sealed.scopes` or one whose chains do not name the holder answers like an unknown request (S4).
+    const db = namingScope(deps, scope, c.get("holder"));
+    if (db === undefined) return refusedSigned(kind, kind === "outcome" ? "sealed-outcome-unknown" : "sealed-report-unknown");
     if (db === "scope-locked") return Response.json({ error: "scope-locked" }, { status: 503 });
     const ctx: ReleaseContext = {
       instance: deps.gate.instance, scope, keygen: deps.gate.keygen, verify: deps.gate.verify,
@@ -237,6 +249,9 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
   app.use("*", bodyLimit({ maxSize: CHANNEL_BODY_LIMIT, onError: () => Response.json({ error: "payload-too-large" }, { status: 413 }) }));
   app.use("*", async (c, next) => {
     const url = new URL(c.req.url);
+    // Only the canonical form of a path: the router matches the decoded path, the signature and `keepsPlace` the raw one,
+    // so `/keyholder/v1/%6Futcomes` would reach the outcomes without keeping its spawn place (S1 of the 4g-3 review).
+    if (url.pathname !== c.req.path) return Response.json({ error: "validation-failed" }, { status: 400 });
     const body = new Uint8Array(await c.req.arrayBuffer());
     const auth = await authenticateChannel(
       deps.gate,
@@ -244,10 +259,16 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       keepsPlace(c.req.method, url.pathname),
     );
     if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
-    c.set("holder", auth.message.holder);
-    c.set("body", body);
-    deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
-    return next().finally(() => auth.place?.());
+    // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
+    try {
+      c.set("holder", auth.message.holder);
+      c.set("body", body);
+      deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
+      await next();
+    } finally {
+      auth.place?.();
+    }
+    return undefined;
   });
 
   app.post("/keyholder/v1/hello", (c) => {
