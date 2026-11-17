@@ -5384,8 +5384,8 @@ built.**
   meanwhile (S2 of its security review; "until 5g lands, 5e releases no document to MCP", as cut on 2026-11-14). So the
   refusal below, part (1), with its code, its row in 16.10, its entry in `docs/abweichungen.md` and its tests, is built
   in 5e, and 5f's table reader takes a row marked "MCP only" with a tool case alone; 5g keeps part (2). The 5e and 16.10
-  texts that still read "comes with 5g" and "up to the cap of spike S7" are replaced by the child that builds 5e, with
-  a pointer here.
+  texts that still read "comes with 5g" and "up to the cap of spike S7", and the 5f text "each reached through a real
+  route", are given a pointer here by the child that builds 5e or 5f.
 - **(1) The refusal, built in 5e.** `sealed_release` with `sink: "caller"` for an entry of form `document` is refused
   **in the host order of 16.8, at the step of the entry and version state**: after `sealed-release`, the operation, the
   ref in it, the requester, the sink and the host cap, and before a `sealed_release` row is written, a holder is asked
