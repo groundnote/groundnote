@@ -25,7 +25,7 @@
 # curl. su (util-linux resets FSIZE and AS itself) and sshd and login (no caller's limits) do not hand them on; the
 # hook lifts them for every service anyway. Soft and hard are set as root may; where a value cannot be set (a run that
 # is not root), the soft limit rises to the hard one, and a failure stops nothing. Limits of a cgroup the caller set
-# up stay: then the push may fail and the finding waits in the spool for the timer.
+# up cannot be lifted here (docs/architecture.md §16.16 "As built, 4f-2", residual).
 lift() {
   ulimit -S -H "-$1" "$2" 2>/dev/null || ulimit -S "-$1" "$(ulimit -H "-$1" 2>/dev/null)" 2>/dev/null || true
 }
@@ -186,8 +186,8 @@ retry_spool() {
   done
 }
 
-# The caller's nice value and scheduling class are inherited as well: `nice -n 19` or SCHED_IDLE before `sudo` would
-# starve the push past its 5 s. Root may set priority 0 and SCHED_OTHER; a tool that is missing or refuses stops nothing.
+# The caller's nice value and scheduling class are inherited: this resets them to 0 and SCHED_OTHER, which keeps the
+# push in time under a caller's nice value without full load. A missing or refusing tool stops nothing.
 reset_priority() {
   renice 0 -p "$$" >/dev/null 2>&1 || true
   if command -v chrt >/dev/null 2>&1; then chrt -o -p 0 "$$" >/dev/null 2>&1 || true; fi

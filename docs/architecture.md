@@ -7034,9 +7034,13 @@ hook changes).
      `restore_limits()` gives the PAM session the caller's limits back, so on a stack whose `pam_limits` runs without
      `set_all` (upstream Linux-PAM, RHEL) `ulimit -S -f 0`, a small `-v`, `nice -n 19` or SCHED_IDLE before `sudo`
      would stop or starve the spool write and curl. `su` is closed (util-linux resets FSIZE and AS itself, Debian's
-     `pam_limits` sets all), `sshd` and `login` hand on no caller's limits; the hook resets them for every service. **Residual**, the only one of this kind: limits of a cgroup the caller set up (`systemd-run --user --scope -p
-     MemoryMax=…|TasksMax=…`) cannot be lifted from inside; then the push may fail, the finding stays in the spool and
-     the retry timer, outside that cgroup, sends it. The shebang is `#!/bin/bash -p`, so the caller's `BASH_ENV`,
+     `pam_limits` sets all), `sshd` and `login` hand on no caller's limits; the hook resets them for every service. **Residual** (S5, S6 of the security review, decided by the coordinator, 2026-11-17): the hook
+     is the fast way, not a reliable one. Limits of a cgroup the caller set up (`CPUQuota`, `TasksMax`, `MemoryMax` of
+     a scope it started) cannot be lifted from inside, and under a starved CPU (nice 19 or SCHED_IDLE with load) the
+     `timeout -s KILL 5` can kill the hook before its `renice` and `chrt` and before it writes anything: then no finding
+     is spooled and nothing is pushed. A finding that was written, the new root can remove before the retry timer
+     sends it. The reliable way, a systemd service that reads `session opened for user root` from the journal, follows
+     in 4f-2b, a PR of its own directly after 4f-2. The shebang is `#!/bin/bash -p`, so the caller's `BASH_ENV`,
      `ENV` and exported functions stay out (R4); `pam_exec` starts the program by `execve()`, so the kernel reads the
      shebang and its `-p`. The line is `optional`; `timeout -s KILL 5` bounds the hook; the push takes at most 3 s
      (`--connect-timeout 2 --max-time 3`), spooled findings follow only while the run is below 4 s, one second each;
