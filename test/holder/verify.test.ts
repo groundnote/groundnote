@@ -5,7 +5,7 @@ import { BoundedOnce } from "../../src/holder/events.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { openState, type OpenedState } from "../../src/holder/state.js";
 import { DeferredBlobs, passingSshFailure, PIN_OVERDUE_MS, SLOW_SKIP_AFTER, VerifyMemory, verifyRound, verifyTask, type VerifyDeps, type VerifyOutcome, type VerifyRound } from "../../src/holder/verify.js";
-import { VERIFY_ANSWER_BYTES, type ChannelAnswer, type UnreadReason } from "../../src/holder/client.js";
+import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer, type UnreadReason } from "../../src/holder/client.js";
 import { encryptToRecipients, generateKey, type KeyIdentity } from "../../src/keys/age.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { parseVerifySkip, sha256Hex, type AttestationBody, type VerifyTask } from "../../src/sealed/channel.js";
@@ -521,10 +521,10 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     const tasks = await Promise.all(["s0001", "s0002", "s0003"].map((sid) => sealed({ sid, dates: null })));
     const h = host(tasks);
     const asked: string[] = [];
-    const bounds: (number | undefined)[] = [];
-    const request: VerifyRound["request"] = async (method, path, body, _signal, maxAnswerBytes) => {
+    const bounds: (AnswerRead | undefined)[] = [];
+    const request: VerifyRound["request"] = async (method, path, body, _signal, answerRead) => {
       const answer = await h.request(method, path, body);
-      if (method === "GET") bounds.push(maxAnswerBytes);
+      if (method === "GET") bounds.push(answerRead);
       if (method === "GET" && answer.status === 200) asked.push((answer.body as VerifyTask).sid);
       return method === "GET" && (answer.body as VerifyTask | null)?.sid === "s0001" ? { status: 200, body: null, unread: { verifyRef: "acme/s0001@1", reason } } : answer;
     };
@@ -539,7 +539,7 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     await verifyRound(r.round);
     expect(sids(h.posted)).toEqual(["s0002", "s0003"]);
     expect(h.paths).toEqual(["/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify?skip=acme/s0001@1"]);
-    expect(bounds.every((bound) => bound === VERIFY_ANSWER_BYTES)).toBe(true);
+    expect(bounds.every((bound) => bound === VERIFY_ANSWER)).toBe(true);
     expect(r.events).toEqual([{ code: "sealed-blob-too-large", scope: "acme", ref: "groundnote:sealed/acme/s0001@1", reason: "bound" }]);
     expect(r.logs).toContain(JSON.stringify({ event: "holder-verify-too-large", fields: { reason: "bound" } }));
     // The next round does not fetch it again (unlike a passing failure) and raises no second event.
@@ -576,13 +576,28 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     expect(deferred.slowAnswer(ref, 0)).toBe(1);
   });
 
-  it("an unread answer whose header names no ref in the form of skip, or a scope the holder does not serve, fails the round (S3)", async () => {
+  it("an unread answer whose header names no ref in the form of skip fails the round", async () => {
     const state = await pinned();
-    for (const verifyRef of ["groundnote:sealed/acme/s0001@1", "beta/s0001@1"]) {
-      const deferred = new DeferredBlobs();
-      const request = (): Promise<ChannelAnswer> => Promise.resolve({ status: 200, body: null, unread: { verifyRef, reason: "bound" } });
-      await expect(verifyRound(round(deps(state), request, { deferred }).round)).rejects.toThrow("names no ref of a served scope");
-      expect(deferred.refs()).toEqual([]);
+    const deferred = new DeferredBlobs();
+    const request = (): Promise<ChannelAnswer> => Promise.resolve({ status: 200, body: null, unread: { verifyRef: "groundnote:sealed/acme/s0001@1", reason: "bound" } });
+    await expect(verifyRound(round(deps(state), request, { deferred }).round)).rejects.toThrow("names no ref");
+    expect(deferred.refs()).toEqual([]);
+    state.release();
+  });
+
+  it("an unread blob of a scope not yet served waits for its pin like a read one; the blobs of served scopes behind it are verified (second review, point 1)", async () => {
+    const state = await pinned();
+    for (const reason of ["bound", "slow"] as const) {
+      const h = host(await Promise.all(["s0002", "s0003"].map((sid) => sealed({ sid, dates: null }))));
+      // The host runs ahead: its oldest blob lies in `beta`, which the holder has not pinned yet.
+      const request: VerifyRound["request"] = (method, path, body) =>
+        method === "GET" && !path.includes("beta/s0001@1") ? Promise.resolve({ status: 200, body: null, unread: { verifyRef: "beta/s0001@1", reason } }) : h.request(method, path, body);
+      const r = round(deps(state), request);
+      await verifyRound(r.round);
+      expect(sids(h.posted)).toEqual(["s0002", "s0003"]);
+      expect(h.paths.every((path) => path.includes("skip=beta/s0001@1"))).toBe(true);
+      expect(r.events).toEqual([]);
+      expect(r.logs).toContain(JSON.stringify({ event: "holder-verify-deferred", fields: { tier: "strict", epoch: 1, dates: false } }));
     }
     state.release();
   });

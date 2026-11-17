@@ -73,7 +73,7 @@ export interface ChannelAnswer {
   /**
    * Set when an answer that named its task in `VERIFY_REF_HEADER` was not read to its end (5g): `bound` when it passed
    * the request's bound, `slow` when the deadline or the idle timeout cut it. `body` is null and `verifyRef` is the
-   * header as sent. Without the header such an answer fails the request.
+   * header as sent. Without the header, or for a request other than `verify`, such an answer fails the request.
    */
   unread?: { verifyRef: string; reason: UnreadReason };
 }
@@ -89,7 +89,23 @@ export interface HolderClientDeps {
   now: () => Date;
   /** `REQUEST_DEADLINE_MS`; a test shortens it. */
   deadlineMs?: number;
+  /** The idle timeout of a request, `CONNECT_TIMEOUT_MS`; a test shortens it. */
+  idleMs?: number;
 }
+
+/**
+ * How one request reads its answer: at most `maxBytes`, and whether an answer named in `VERIFY_REF_HEADER` and not read
+ * to its end comes back as `unread` (only `verify`, 5g) or fails the request.
+ */
+export interface AnswerRead {
+  maxBytes: number;
+  unread: boolean;
+}
+
+/** `hello`, `chains`, `integrity` and `attestations`: 8 MiB, an answer cut short fails. */
+export const CHANNEL_ANSWER: AnswerRead = { maxBytes: CHANNEL_ANSWER_BYTES, unread: false };
+/** `verify` alone (S4 and point 2 of the security reviews of 5g, decided by the coordinator, 2026-11-17). */
+export const VERIFY_ANSWER: AnswerRead = { maxBytes: VERIFY_ANSWER_BYTES, unread: true };
 
 function bodyOf(raw: Buffer): unknown {
   if (raw.length === 0) return null;
@@ -124,25 +140,26 @@ export class HolderClient {
 
   /**
    * One request within `REQUEST_DEADLINE_MS` in all; past it, or when `signal` (the run's end, R2) aborts, the socket
-   * goes and the request fails. `maxAnswerBytes` bounds the answer: `CHANNEL_ANSWER_BYTES` unless the caller is
-   * `verify` (S4 of the 5g security review). An answer that named its task in `VERIFY_REF_HEADER` and then passed the
+   * goes and the request fails. `answer` bounds the answer: `CHANNEL_ANSWER` unless the caller is `verify` (S4 of the 5g
+   * security review). With `answer.unread`, an answer that named its task in `VERIFY_REF_HEADER` and then passed the
    * bound, the deadline or the idle timeout is not read further but returned as `unread` (5g).
    */
-  async request(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, maxAnswerBytes: number = CHANNEL_ANSWER_BYTES): Promise<ChannelAnswer> {
+  async request(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, answer: AnswerRead = CHANNEL_ANSWER): Promise<ChannelAnswer> {
     const ms = this.deps.deadlineMs ?? REQUEST_DEADLINE_MS;
     const cut = new AbortController();
     const timer = setTimeout(() => {
       cut.abort(deadlineError(ms));
     }, ms);
     try {
-      return await this.exchange({ method, path, body, signal: signal === undefined ? cut.signal : AbortSignal.any([cut.signal, signal]), deadline: cut.signal, limit: maxAnswerBytes });
+      return await this.exchange({ method, path, body, signal: signal === undefined ? cut.signal : AbortSignal.any([cut.signal, signal]), deadline: cut.signal, answer });
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async exchange(input: { method: "GET" | "POST"; path: string; body: unknown; signal: AbortSignal; deadline: AbortSignal; limit: number }): Promise<ChannelAnswer> {
-    const { method, path, body, signal, deadline, limit } = input;
+  private async exchange(input: { method: "GET" | "POST"; path: string; body: unknown; signal: AbortSignal; deadline: AbortSignal; answer: AnswerRead }): Promise<ChannelAnswer> {
+    const { method, path, body, signal, deadline, answer } = input;
+    const limit = answer.maxBytes;
     const bytes = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8");
     const { message, signature } = await this.signed(method, path, bytes);
     if (signal.aborted) throw signal.reason;
@@ -157,11 +174,11 @@ export class HolderClient {
       };
       // The task a `verify` answer named before its body, with the answer's status; set once the head of the answer is in.
       let named: { verifyRef: string; status: number } | null = null;
-      const req = request({ host: address.host, port: address.port, method, path, headers, createConnection: () => socket, timeout: CONNECT_TIMEOUT_MS }, (res) => {
+      const req = request({ host: address.host, port: address.port, method, path, headers, createConnection: () => socket, timeout: this.deps.idleMs ?? CONNECT_TIMEOUT_MS }, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         const verifyRef = res.headers[VERIFY_REF_HEADER];
-        if (typeof verifyRef === "string") named = { verifyRef, status: res.statusCode ?? 0 };
+        if (answer.unread && typeof verifyRef === "string") named = { verifyRef, status: res.statusCode ?? 0 };
         res.on("data", (chunk: Buffer) => {
           if (size > limit) return;
           size += chunk.length;
@@ -174,6 +191,13 @@ export class HolderClient {
           fail(new HolderError("sealed-holder-channel-failed", "the host's answer is too long"));
           req.destroy();
         });
+        // A named answer whose body stalls for the idle time is `slow` (5g). Set on the socket here: the request's
+        // `timeout` option does not reach a socket handed in through `createConnection` already connected.
+        if (named !== null) {
+          socket.setTimeout(this.deps.idleMs ?? CONNECT_TIMEOUT_MS, () => {
+            unread("slow");
+          });
+        }
         // A response cut by `req.destroy` ends in `aborted`; once settled above this changes nothing.
         res.on("error", (error) => {
           fail(error instanceof HolderError ? error : new HolderError("sealed-holder-channel-failed", "the host's answer was cut"));

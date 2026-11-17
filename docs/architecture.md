@@ -5522,9 +5522,14 @@ built.**
     - **Skip.** A `200` of `verify` names its task in the header `x-groundnote-verify-ref` (`<scope>/<sid>@<n>`, the form
       of a `skip` ref), set before the body. An answer with the header that is not read to its end is returned as
       `unread` with the ref and a reason: `bound` when it passed the bound, `slow` when the request's deadline of 45 s
-      or the idle timeout of 15 s cut it; without the header the request fails as before. The run's end and the round's
-      budget still fail the request. The round (`src/holder/verify.ts`) takes the ref only for a scope it serves, else it
-      fails (fail-closed; S3 of the security review, decided by the coordinator, 2026-11-17). `bound` defers the ref for
+      or an idle time of 15 s in its body cut it. Only `verify` reads so (`VERIFY_ANSWER`; every other request
+      `CHANNEL_ANSWER`, which fails as before, header or not; point 2 of the second security review, decided by the
+      coordinator, 2026-11-17); without the header the request fails as before. The idle time is set on the socket once
+      the named head is in, since the request's `timeout` option does not reach a socket handed in already connected;
+      every other request keeps the deadline alone, as before. The run's end and the round's budget still fail the
+      request. A ref of a scope the holder does not serve yet waits for its strict pin (epoch 1) without event, as a read
+      task of that scope does, since an honest host may run ahead (point 1 of the second security review, decided by the
+      coordinator, 2026-11-17; it replaces S3 of the first, which failed the round and so held the queue again). `bound` defers the ref for
       the rest of the process; `slow` defers it to the next round, and the `SLOW_SKIP_AFTER`th (3) slow answer in a row
       defers it for the process as `bound` does, a read to its end starting the count again (S1 of the security review,
       decided by the coordinator, 2026-11-17: at 45 s a 35.8 MiB answer needs about 6.7 Mbit/s). So `nextVerifyTask`
@@ -5546,10 +5551,12 @@ built.**
     - Tests: `test/holder/answer-limit.test.ts` (the bound from the formula, the largest task of a `max_document_bytes`
       within it, an answer of exactly the bound read, one byte more with the header `unread` `bound`, without it refused,
       8 MiB plus one byte refused for `chains`, `integrity` and `attestations` and read by `verify`),
-      `test/holder/client.timed.test.ts` (a named answer cut by the deadline `unread` `slow`, cut by the run's end a
-      failure), `test/holder/verify.test.ts` (a too-large blob and a slow blob at the head of the queue with two behind
-      it: both attested in the first round; the too-large one never fetched again, the slow one asked three times, then
-      one event each; the count in a row; a header out of form or of a scope not served fails the round; 16 refs
+      `test/holder/client.timed.test.ts` (a named answer cut by the deadline or by the idle time `unread` `slow`, the
+      same answers without `VERIFY_ANSWER` a failure, cut by the run's end a failure), `test/holder/verify.test.ts` (a
+      too-large blob and a slow blob at the head of the queue with two behind it: both attested in the first round; the
+      too-large one never fetched again, the slow one asked three times, then one event each; the count in a row; a
+      header out of form fails the round; an unread blob of a scope not yet pinned at the head waits for its pin without
+      event while the blobs of the served scope behind it are attested; 16 refs
       deferred for the process one `sealed-verify-stalled`, 16 pins none), `test/sealed/attestations.test.ts` (the
       header on every `200`, the oldest named in `skip` hiding nothing behind it, round after round).
 

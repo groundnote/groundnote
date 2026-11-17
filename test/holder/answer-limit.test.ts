@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MAX_DOCUMENT_BYTES } from "../../src/config/sealed.js";
-import { CHANNEL_ANSWER_BYTES, HolderClient, VERIFY_ANSWER_BYTES } from "../../src/holder/client.js";
+import { CHANNEL_ANSWER, CHANNEL_ANSWER_BYTES, HolderClient, VERIFY_ANSWER, VERIFY_ANSWER_BYTES } from "../../src/holder/client.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { clientBlobLimit } from "../../src/sealed/blob-structure.js";
 import { VERIFY_REF_HEADER, VERIFY_TASK_OVERHEAD, verifyAnswerLimit, VerifyTask } from "../../src/sealed/channel.js";
@@ -90,21 +90,25 @@ describe("the holder's answer bound from max_document_bytes (5g)", () => {
   it("reads an answer of exactly the request's bound; one byte more with the verify header is unread and names the ref", async () => {
     const limit = 4096;
     const exact = await hostAnswering(jsonOf(limit), "acme/s0001@1");
-    const read = await exact.client().request("GET", "/keyholder/v1/verify", undefined, undefined, limit);
+    const read = await exact.client().request("GET", "/keyholder/v1/verify", undefined, undefined, { maxBytes: limit, unread: true });
     expect(read).toEqual({ status: 200, body: { pad: "a".repeat(limit - 10) } });
     const over = await hostAnswering(jsonOf(limit + 1), "acme/s0001@1");
-    expect(await over.client().request("GET", "/keyholder/v1/verify", undefined, undefined, limit)).toEqual({ status: 200, body: null, unread: { verifyRef: "acme/s0001@1", reason: "bound" } });
+    expect(await over.client().request("GET", "/keyholder/v1/verify", undefined, undefined, { maxBytes: limit, unread: true })).toEqual({ status: 200, body: null, unread: { verifyRef: "acme/s0001@1", reason: "bound" } });
+    // Only a request that reads like verify takes the header: any other fails as before (second review, point 2).
+    await expect(over.client().request("GET", "/keyholder/v1/chains", undefined, undefined, { maxBytes: limit, unread: false })).rejects.toThrow("the host's answer is too long");
   });
 
   it("an answer over the bound without the verify header fails the request as before", async () => {
     const over = await hostAnswering(jsonOf(4097), null);
-    await expect(over.client().request("GET", "/keyholder/v1/chains", undefined, undefined, 4096)).rejects.toThrow("the host's answer is too long");
+    await expect(over.client().request("GET", "/keyholder/v1/verify", undefined, undefined, { maxBytes: 4096, unread: true })).rejects.toThrow("the host's answer is too long");
   });
 
   it("every other request keeps 8 MiB: an answer one byte over it fails, the same bytes pass the bound verify asks with (S4)", async () => {
     const over = await hostAnswering(jsonOf(CHANNEL_ANSWER_BYTES + 1), null);
     for (const path of ["/keyholder/v1/chains", "/keyholder/v1/integrity"]) await expect(over.client().request("GET", path)).rejects.toThrow("the host's answer is too long");
     await expect(over.client().request("POST", "/keyholder/v1/attestations", { statement: "s", signature: "s" })).rejects.toThrow("the host's answer is too long");
-    expect((await over.client().request("GET", "/keyholder/v1/verify", undefined, undefined, VERIFY_ANSWER_BYTES)).status).toBe(200);
+    expect((await over.client().request("GET", "/keyholder/v1/verify", undefined, undefined, VERIFY_ANSWER)).status).toBe(200);
+    expect(CHANNEL_ANSWER).toEqual({ maxBytes: CHANNEL_ANSWER_BYTES, unread: false });
+    expect(VERIFY_ANSWER).toEqual({ maxBytes: VERIFY_ANSWER_BYTES, unread: true });
   });
 });

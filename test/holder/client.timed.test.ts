@@ -1,7 +1,7 @@
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { beforeAll, describe, expect, it } from "vitest";
-import { HolderClient } from "../../src/holder/client.js";
+import { HolderClient, VERIFY_ANSWER } from "../../src/holder/client.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { VERIFY_REF_HEADER } from "../../src/sealed/channel.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
@@ -40,19 +40,28 @@ describe("the holder's channel client (16.14 4d-2)", () => {
   it("a verify answer that named its task and is cut by the deadline is unread with reason slow, not a failure (5g, S1)", async () => {
     const tls = generateChannelTls(new Date());
     const timers: NodeJS.Timeout[] = [];
-    const slow = createServer({ key: tls.keyPem, cert: tls.certPem }, (_req, res) => {
+    // `/stall` sends the head and a first part, then nothing: the idle timeout cuts it; any other path drips past it.
+    const slow = createServer({ key: tls.keyPem, cert: tls.certPem }, (req, res) => {
       res.writeHead(200, { "content-type": "application/json", [VERIFY_REF_HEADER]: "acme/s0001@1" });
       res.write('{"scope":"acme",');
-      timers.push(setInterval(() => res.write(" "), 50));
+      if (req.url !== "/stall") timers.push(setInterval(() => res.write(" "), 50));
     });
     await new Promise<void>((done) => slow.listen(0, "127.0.0.1", done));
     const port = (slow.address() as AddressInfo).port;
-    const client = new HolderClient({ config: { ...holderConfig(holderId(), auth, "https://127.0.0.1:9", tls.spki_sha256), host: { url: `https://127.0.0.1:${String(port)}`, channel_spki_sha256: tls.spki_sha256 } }, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, now: () => new Date(), deadlineMs: 800 });
+    const client = new HolderClient({ config: { ...holderConfig(holderId(), auth, "https://127.0.0.1:9", tls.spki_sha256), host: { url: `https://127.0.0.1:${String(port)}`, channel_spki_sha256: tls.spki_sha256 } }, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, now: () => new Date(), deadlineMs: 2_000, idleMs: 300 });
+    const unread = { status: 200, body: null, unread: { verifyRef: "acme/s0001@1", reason: "slow" } };
     try {
-      expect(await client.request("GET", "/keyholder/v1/verify")).toEqual({ status: 200, body: null, unread: { verifyRef: "acme/s0001@1", reason: "slow" } });
+      expect(await client.request("GET", "/keyholder/v1/verify", undefined, undefined, VERIFY_ANSWER)).toEqual(unread);
+      // The idle timeout cuts it before the deadline: the same `slow` (second review, point 3).
+      const started = Date.now();
+      expect(await client.request("GET", "/stall", undefined, undefined, VERIFY_ANSWER)).toEqual(unread);
+      expect(Date.now() - started).toBeLessThan(2_000);
+      // A request that does not read like verify fails as before, header or not (second review, point 2).
+      await expect(client.request("GET", "/keyholder/v1/verify")).rejects.toThrow("sealed-holder-channel-failed");
+      await expect(client.request("GET", "/stall")).rejects.toThrow("sealed-holder-channel-failed");
       // The run's end is no slow answer: it still fails the request.
       const end = new AbortController();
-      const pending = client.request("GET", "/keyholder/v1/verify", undefined, end.signal);
+      const pending = client.request("GET", "/keyholder/v1/verify", undefined, end.signal, VERIFY_ANSWER);
       setTimeout(() => {
         end.abort();
       }, 300);

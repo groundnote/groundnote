@@ -8,7 +8,7 @@ import { parseEnvelope, type SealedEnvelope } from "../sealed/envelope.js";
 import { sealedRef } from "../sealed/ref.js";
 import { sshSign } from "../sealed/ssh-signature.js";
 import type { RecipientSet, SealedDates } from "../sealed/statements.js";
-import { VERIFY_ANSWER_BYTES, type ChannelAnswer } from "./client.js";
+import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer } from "./client.js";
 import { HolderError } from "./config.js";
 import type { DecryptPort } from "./decrypt.js";
 import type { EventInput } from "./event-schema.js";
@@ -375,7 +375,7 @@ export class DeferredBlobs {
 
 export interface VerifyRound {
   deps: VerifyDeps;
-  request: (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, maxAnswerBytes?: number) => Promise<ChannelAnswer>;
+  request: (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, answer?: AnswerRead) => Promise<ChannelAnswer>;
   deferred: DeferredBlobs;
   /** Sends events at once (an alarm, the event of a deferred statement); content-free by their schema. */
   send: (events: readonly EventInput[]) => Promise<void>;
@@ -416,7 +416,7 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
         if (round.deferred.stalled && round.first("sealed-verify-stalled")) await round.send([{ code: "sealed-verify-stalled", count: MAX_SKIP_REFS }]);
         return;
       }
-      const answer = await round.request("GET", verifyPath(round.deferred.refs()), undefined, cut, VERIFY_ANSWER_BYTES);
+      const answer = await round.request("GET", verifyPath(round.deferred.refs()), undefined, cut, VERIFY_ANSWER);
       if (answer.status === 204) return;
       if (answer.status !== 200) throw new HolderError("sealed-holder-channel-failed", `verify answered ${String(answer.status)}`);
       if (answer.unread !== undefined) {
@@ -438,13 +438,21 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
  * A task the holder did not read to its end (5g): its ref, as the host named it before the body, is passed over in `skip`
  * so the oldest such blob holds up no blob behind it. Longer than the bound, it is deferred for the rest of the process;
  * cut by the deadline or the idle timeout, it is asked for again next round, and at the `SLOW_SKIP_AFTER`th slow answer
- * in a row deferred as one too large. Either way the operator hears of it once per process, with the reason. A header out
- * of form or of a scope the holder does not serve leaves nothing to pass over: the round fails (S3 of its security review).
+ * in a row deferred as one too large. Either way the operator hears of it once per process, with the reason. A ref of a
+ * scope the holder does not serve yet waits for its strict pin as a read task of that scope does (`beforeDecryption`: an
+ * honest host may run ahead), without event (point 1 of the second security review, decided by the coordinator,
+ * 2026-11-17). A header out of form leaves nothing to pass over: the round fails.
  */
 async function passOver(round: VerifyRound, unread: NonNullable<ChannelAnswer["unread"]>): Promise<void> {
   const ref = parseSkipRef(unread.verifyRef);
-  if (ref === undefined || !round.deps.state.servedScopes().includes(ref.scope)) throw new HolderError("sealed-holder-channel-failed", "the host's unread verify answer names no ref of a served scope");
+  if (ref === undefined) throw new HolderError("sealed-holder-channel-failed", "the host's unread verify answer names no ref");
   const now = round.deps.now().getTime();
+  if (!round.deps.state.servedScopes().includes(ref.scope)) {
+    const waiting = { tier: "strict", epoch: 1, dates: false } as const;
+    round.deferred.add(ref, waiting, now);
+    round.log("holder-verify-deferred", { tier: waiting.tier, epoch: waiting.epoch, dates: waiting.dates });
+    return;
+  }
   if (unread.reason === "slow" && round.deferred.slowAnswer(ref, now) < SLOW_SKIP_AFTER) {
     round.log("holder-verify-slow", {});
     return;
