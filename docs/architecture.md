@@ -2961,6 +2961,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-pending` (the draft of a ref without `@n` whose entry has no confirmed version, 16.17 4g-1), `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
 | 404 | `release-unknown` (a `rid` of another grant or scope, or malformed, before any wait, 16.17 4g-2; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g, built in 4g-2); 5 |
 | 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (`GET …?wait=` while 4 requests of the grant or 64 on the instance wait; a `POST` then answers 202 at once); `ref-not-in-operation` from the comparison with the last signer-confirmed version, and `holder-unavailable` from the epoch of a version that comparison chose, are `403 release-denied` without `read` (decided by the orchestrator, 2026-11-17); the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
+| 400 · 409 · 503 | the channel paths `POST /keyholder/v1/outcomes` and `/deliveries`: `sealed-outcome-invalid`, `sealed-report-invalid` with the code of `releases.ts` or of the signature check as `reason`, `validation-failed` (also for a plaintext part until 4g-4) · `sealed-outcome-exists`, `sealed-report-exists` · `scope-locked`; `GET /keyholder/v1/requests`: `503 keyholder-busy` for a second open poll of the holder (16.17 4g-3) | 4 (built in 4g-3) |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
@@ -7843,7 +7844,7 @@ host beyond the disposable VM, which needs root and comes not before 4i's proof.
 
 ### 16.17 Cut of 4g (D442)
 
-**Status: 4g-1 and 4g-2 built (2026-11-17, "As built, 4g-1" and "As built, 4g-2" below); 4g-3 and 4g-4 proposed, not built.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
+**Status: 4g-1, 4g-2 and 4g-3 built (2026-11-17, "As built, 4g-1", "As built, 4g-2" and "As built, 4g-3" below); 4g-4 proposed, not built.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against `origin/main`
 `e6b084dd`; scope 0051 is free on every branch. No manual proof (16.14 table: "–"); a real release first runs in the proof of 4i.
 
@@ -8090,4 +8091,55 @@ Choices beyond the cut, proposed for the review:
   host's request.
 - Residual: the host cap counts per scope file (b1), so a grant with `sealed-release` in N sealed scopes may make 20·N
   requests a day; `max_releases` and the holder's own count still bound what is released.
+
+**As built, 4g-3** (2026-11-17). The release paths of the channel in `src/http/keyholder-channel.ts`, the message form
+`ReleaseTask` in `src/sealed/channel.ts`, the hand-over check, the request reader and the wake-up in `src/sealed/releases.ts`;
+no migration, no config key. Choices beyond the cut, proposed for the review:
+
+- `GET /keyholder/v1/requests?wait=` (0 to 30 s, default 0; `400 validation-failed` otherwise): the oldest open request
+  over every scope whose chains name the holder that is not past `expires_at`, whose blob's epoch no stored rebase voided
+  since and names the holder as its always-on holder, and that nobody was handed yet; one per answer, otherwise `204`
+  when `wait` ran out. A second open poll of the same holder is `503 keyholder-busy`; a locked scope is passed over.
+  A new request wakes a waiting poll at once. An interactive holder gets nothing before PR 6.
+- The answer (`ReleaseTask`): `scope`, `release_id`, `asked` (the ref as stored, R9), `ref` (the version the outcome
+  names), `n`, `op`, `sink`, `requester` `{grant, asserted_by: "host"}`, `requested_at`, `expires_at`, `tier`, `epoch`,
+  `blob_sha256`, `blob`, `operation` (statement and signature as stored), `revocations` of its operation (statement,
+  signature, `received_at`), `confirmation` (the signer `SealedConfirm` with the greatest `at`, or null), the version's
+  `valid_until` and `document_date`, and `dates` (`SealedDates` and signature as stored, or null). Every signed part
+  is the stored bytes, never re-encoded; the maps of 4j join later.
+- Hand-over (condition of 4g-1): the channel keeps, in memory, the holder each request was handed to until five minutes
+  after its `expires_at`; a request is handed once and never again, so a lost answer lets it expire (fail-closed). An
+  outcome counts only from that holder; without a hand-over in this process (after a restart) only from the always-on
+  holder of the blob's epoch, of which a standard epoch has exactly one (Q9). Any other holder, an interactive one with a
+  valid `signing_key` too, is `sealed-outcome-holder` before `ssh-keygen`. Hand-over, outcome and report read the
+  epoch's set through one function that admits only a counting epoch, so once a stored rebase voids the epoch after
+  the request its holder is handed nothing and its outcome or report is `sealed-outcome-holder` or
+  `sealed-report-holder`. No migration was admitted for 4g-3, so the hand-over is not stored in the scope file.
+- `POST /keyholder/v1/outcomes` and `/deliveries` take `{statement, signature}` (strict: a part beside it, or a frame of
+  JSON, newline and bytes, is `400 validation-failed` until 4g-4). The scope comes from the parsed statement; one outside
+  `sealed.scopes` is `sealed-wrong-scope`, a locked one `503 scope-locked`. Stored `201 {stored: true}`, the same bytes
+  again `200 {stored: false}`, another answer `409 sealed-outcome-exists` or `409 sealed-report-exists`, every other
+  code `400 sealed-outcome-invalid` or `sealed-report-invalid` with the code as `reason` (also the signature codes, so an
+  outcome signed with the holder's `auth_key` is `reason: sealed-not-a-signer`).
+- Spawn budget: for these two posts the channel check keeps its place of `SpawnBudget` (one per holder, 4 per instance)
+  until the statement's own `ssh-keygen` has run, so a holder never has two processes at once and a request without a
+  place is `503 keyholder-busy` before any process.
+- Waiting: `releases.ts` wakes a waiting `POST` or `GET …?wait=` of the release routes when it stores an outcome or marks
+  `expired`, and a waiting poll when it stores a request, so an outcome ends a wait at once instead of after the poll
+  interval of 4g-2. The places stay 4 per grant and 64 per instance.
+- Lifetime: `expires_at` is the earlier of `not_after` and the request plus 5 minutes (b3) and goes to the holder in the
+  request; the host hands no request past it.
+- Locks: the paths exist only on the channel listener, which opens only with `sealed.channel` (no `sealed` block, no
+  listener), and answer `401 keyholder-auth` to every message without an enrolled holder; no holder serves before 4i.
+- Condition for 4i (from the 4g-2 condition on `n`): the holder takes `n` and `ref` of the request only as the host's
+  word. It checks them against the signed operation it gets verbatim: a signed `@n` admits only that `n`; an unversioned
+  signed ref only the version its own rollback rule (16.6) admits, read from the signer confirmation it checked itself.
+  It refuses a request past `expires_at` (a6) and checks every revocation of the request before it decides.
+- Tests: `test/http/keyholder-releases.test.ts`, a fake holder over the real listener and over the app: the request
+  bytes verbatim with the operation's revocation and `dates`, `dates` null without a row; nothing to an interactive
+  holder, to one no epoch names, or after `expires_at`; the poll bounds; an outcome of a holder never handed the request
+  (an interactive one with a valid `signing_key`), one over another holder's channel, one signed with the `auth_key`:
+  refused; once; the report only after `released`; the place held through the outcome's `ssh-keygen`; a plaintext part
+  refused; no path without an enrolled holder, no listener without `sealed.channel`. `test/sealed/releases.test.ts`:
+  the hand-over rule.
 
