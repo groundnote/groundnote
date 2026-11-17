@@ -52,7 +52,7 @@ const NO_FEEDERS: FeederOps = {
 const unwired = (): never => {
   throw new Error("the memory ops are not wired in this fixture");
 };
-const NO_MEMORY: MemoryOps = { extractionStatus: unwired, extractionBackfill: unwired, evalRun: unwired, evalStatus: unwired, evalCheck: unwired, runners: () => [], notionVerification: () => ({ connectors: [] }), login: () => undefined };
+const NO_MEMORY: MemoryOps = { extractionStatus: unwired, extractionBackfill: unwired, evalRun: unwired, evalUse: unwired, evalStatus: unwired, evalCheck: unwired, runners: () => [], notionVerification: () => ({ connectors: [] }), login: () => undefined };
 
 export const FIXTURE_NOW = new Date("2026-11-05T12:00:00.000Z");
 
