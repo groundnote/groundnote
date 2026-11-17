@@ -4791,7 +4791,7 @@ values, the order of the holder's checks and its stop are those of 16.16.
 - Security review: the honest limit and the residual above stated in the guide; per-scope signatures and `seq` against
   replay; the reporter's file not writable by the container.
 
-**4f-2 Root-session push and setup check** (proposal §3.1 item 1; R5).
+**4f-2 Root-session push and setup check** (proposal §3.1 item 1; R5). Built 2026-11-17 (16.16, "As built, 4f-2").
 
 - Files: `deploy/pam/` hook (`pam_exec` for `sshd`, `sudo`, `su`, `login`; `optional`, 5 s timeout, a failed push
   spooled and retried; payload host, account, source address, key fingerprint, time in UTC, never a command); an
@@ -5390,7 +5390,7 @@ opened for these two read operations only. **Current state until the answer: clo
 **Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1, 4f-1e-2a, 4f-1e-2b-1 and 4f-1e-2b-2 built** (2026-11-15, 4f-1e-2b-1 and 4f-1e-2b-2 2026-11-17; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
 visibility (2026-11-17, "4f-1e-2b cut" below); 4f-1e-2b-1 built (2026-11-17, decided by the orchestrator, 2026-11-17),
 4f-1e-2b-2 built (2026-11-17, readings (a) decided by the orchestrator, 2026-11-17, readings (b) decided by the
-coordinator, 2026-11-17). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+coordinator, 2026-11-17). 4f-2 of 16.14 built here as well (2026-11-17, "As built, 4f-2" below). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6986,6 +6986,67 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `test/holder/resume-visibility.test.ts`, `test/sealed/channel.test.ts`, `test/ops/doctor-channel.test.ts`). Security review for both:
   6–8 change when the gate stops, 1 and 4 touch the channel's key and message.
 
+**4f-2 Root-session push and setup check** (16.14 4f-2; proposal §3.1 item 1; needs 4c; shares `src/ops/cli-sealed.ts`
+and `src/ops/cli-help.ts` with 4f-1d and 4h, and with 4f-1 `files.pam` of the manifest, which a host that installs the
+hook changes).
+
+- **As built, 4f-2** (2026-11-17; readings decided by the orchestrator, 2026-11-17, unless a point says otherwise):
+  `deploy/pam/groundnote-root-push` (bash, shipped, installed nowhere), its PAM line `groundnote-root-push.pam`
+  (`session optional pam_exec.so quiet seteuid /usr/bin/timeout -s KILL 5 /usr/local/sbin/groundnote-root-push`, for
+  `sshd`, `sudo`, `su`, `login`, on RHEL also `su-l` and `sudo-i`), `root-push.conf.example`, the retry units
+  `groundnote-root-push-retry.service|timer`, the guide `docs/guide/root-session-push.md` and `groundnote sealed
+  setup-check` in `src/ops/cli-sealed-setup-check.ts`. No migration, no config key of `groundnote.json`, no endpoint and
+  no credential of Groundnote.
+  1. **Target and its token**: the hook POSTs to the fail endpoint of a dead-man check of the operator's own, as
+     proposal §3.1 item 1 names it ("a check of its own at a dead-man service … called on its fail endpoint"), the one
+     key `FAIL_URL` of `/etc/groundnote/root-push.conf` (root, 0600, https only). The URL is that check's token as
+     `backup.deadman_url` is the backup's; Groundnote neither serves nor authenticates anything here. curl gets the URL
+     as a config on a file descriptor, never as an argument (the process list shows argv to every account), and `-q`
+     keeps root's `.curlrc` out. The holder's `notifier_url` is not used: its target and format are the holder's
+     (F4 leaves it open).
+  2. **Payload**: `{v: 1, kind: "root-session", host, account, from_account, service, source, key, at}`; `account`
+     is `PAM_USER`, `from_account` `PAM_RUSER` (who asked `sudo` or `su`), `service` `PAM_SERVICE`, `source`
+     `PAM_RHOST`, `key` the SHA-256 fingerprint of the first `publickey` line of `SSH_AUTH_INFO_0`, which sshd hands to
+     PAM, `at` UTC to the second. Every PAM value is cut at 64 bytes and every byte outside `[A-Za-z0-9._:@-]` becomes
+     `?`, so no quote or backslash reaches the JSON; empty is `null`. `from_account` and `service` go beyond the list of
+     16.14 (they tell `sudo` from `ssh`) and are no command. Never read: `SUDO_COMMAND`, `SSH_ORIGINAL_COMMAND`, the
+     terminal, any other environment value. Whether `SSH_AUTH_INFO_0` reaches the session hook on the VM's OpenSSH is
+     part of the manual proof; without it `key` is `null` and the push still goes out.
+  3. **Which sessions**: `PAM_TYPE` `open_session` only, and only when `PAM_USER` has uid 0 or cannot be resolved (a
+     push too many rather than one too few).
+  4. **Never locked out**: the line is `optional`; `timeout -s KILL 5` bounds the hook; the push takes at most 3 s
+     (`--connect-timeout 2 --max-time 3`), spooled findings follow only while the run is below 4 s, one second each;
+     every path of a PAM run ends with exit 0 (only a wrong command line exits 2); no `set -e`. A missing or broken
+     config, a URL that is not https, no curl, a spool that is no directory or full: the session goes on, and the system
+     log (`logger -t groundnote-root-push`) names it without the URL.
+  5. **Spool**: `/var/spool/groundnote-root-push` (made 0700 by root if missing; refused as a symlink), written
+     **before** the push by `mktemp` and `mv`, so a run killed by `timeout` leaves its finding; removed only after the
+     check answered 2xx. Bound 100 findings: a finding past it is not spooled, pushed once and logged. Names
+     `f-<UTC second>-<count before it>-<random>`, so a glob sorts them oldest first.
+  6. **Retry**: at the next root session after a push that got through, and by `groundnote-root-push-retry.timer`
+     every 5 minutes (`--retry`, ten findings per run, 5 s each, stopping at the first failure). A finding sent again
+     after a run killed between the answer and its removal is a duplicate, never a loss.
+  7. **Setup check, source of `authorized_keys`**: the key files of every login account of the own last signed
+     manifest in the pin store (`<pin-dir>/<instance>/manifest.json`, 4f-1d-2), never the host over ssh: the person
+     signed those values after seeing them, and the holder stops on any later change of a key file (4f-1e), so the
+     signed ones are those in force. Signers: every signer of every pinned strict epoch of every scope pinned there,
+     an older epoch's too (a retired signer that opens a login is as exposed). `TrustedUserCAKeys` is not compared
+     (no login uses a CA key itself). Without an own last signed manifest or a pinned strict chain the key check does
+     not run and says so (exit 1); a refusal is exit 3; both checks always run.
+  8. **Setup check, agent forwarding**: `/usr/bin/ssh -G -- <host>` (no connection; an option-like or blank host is a
+     usage error); any `forwardagent` value other than `no` (OpenSSH also takes a socket path or a variable, both
+     forward) and an output without one single such line are `sealed-forward-agent`.
+  - Tests: `test/ops/sealed-setup-check.test.ts` (both refusals, each alone and together, the three forwarding forms,
+    no value, the unchecked cases), `test/deploy/root-push.test.ts` with `--fixture` (refused for uid 0), on macOS
+    and Linux alike: the payload's keys exactly, no command, terminal or token in body or argv; a notifier that accepts
+    and never answers ends the run within 5 s with exit 0 and one spooled finding; no config, another key, http, no
+    curl, a refusing check, a full spool and a spool that is a file each end with exit 0; `--retry` and the next push
+    send oldest first; another account and `close_session` push nothing; PAM values cleaned. `shellcheck` clean.
+  - Open (the operator's): the manual proof in the disposable VM (F5): a test root session over SSH, `sudo` and the
+    console reaches the fail endpoint before the prompt, with the notifier unreachable the login works and a finding
+    stays in the spool, and `SSH_AUTH_INFO_0` gives the key there; installing it on any other host, which changes
+    `files.pam` and so needs a newly signed manifest (guide step 5).
+
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as
 4f-1d-1 → 4f-1d-2 → 4f-1d-3 (`--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh` with
 `image-digest.txt`; it shares `src/ops/cli-sealed-manifest.ts`, `src/ops/cli-help.ts` and `docs/cli.md` with 4f-1d-2
@@ -7011,6 +7072,7 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default, decided by the orchestrator, 2026-11-15) | with 4i on the always-on holder's machine (c3) |
 | 4f-1e-2b-1 robustness: b8 at the start, one queue, keygen timeout, order of `reset-state` (built 2026-11-17) | 4f-1e-2a | – | – | – |
 | 4f-1e-2b-2 visibility: own `auth_key`, event fields, `resume`, `reset-state` text, hello and doctor (built 2026-11-17) | 4f-1e-2b-1, 4f-1d (shared files) | – | – | – |
+| 4f-2 root-session push and setup check (built 2026-11-17, "As built, 4f-2") | 4c | – | – | disposable VM on the operator's machine (F5) |
 
 **Residuals after 4f-1** (for the guide):
 
