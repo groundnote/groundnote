@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { caseIds, evalDirOf, evalScopes, loadEvalSet } from "../../../src/quality/eval-set.js";
 import { filesNamingCases } from "../../../src/quality/leak-check.js";
+import { loadUseCases, useScopes } from "../../../src/quality/nutzen/cases.js";
 import { tempDir } from "../../support/db.js";
 
 const ROOT = join(import.meta.dirname, "../../..");
@@ -36,6 +37,23 @@ describe("the operator's eval set stays out of the repository", () => {
     ].filter((text): text is string => typeof text === "string" && text.length >= 8);
     expect(texts.length).toBeGreaterThan(0);
     expect(filesNamingCases(trackedFiles(), texts)).toEqual([]);
+  });
+
+  /** eval/nutzen/SCHNITT.md §1: the use watch's cases, by id, text and expected quote. */
+  it.skipIf(useScopes(dir).length === 0)("no tracked file holds a case id, text or expected quote of the use watch", () => {
+    const texts = useScopes(dir)
+      .flatMap((scope) => loadUseCases(dir, scope).file.cases)
+      .flatMap((item) => [item.id, item.text, ...item.expected.map((e) => e.quote)])
+      .filter((text) => text.length >= 12);
+    expect(texts.length).toBeGreaterThan(0);
+    expect(filesNamingCases(trackedFiles(), texts)).toEqual([]);
+  });
+
+  it("the search finds a use watch id, and only the file that names it", () => {
+    const work = tempDir("groundnote-leak-");
+    writeFileSync(join(work, "a.md"), "gu-fixture-other-case");
+    writeFileSync(join(work, "b.json"), '{ "id": "gu-fixture-leaked-use-case" }');
+    expect(filesNamingCases([join(work, "a.md"), join(work, "b.json")], ["gu-fixture-leaked-use-case"])).toEqual([join(work, "b.json")]);
   });
 
   it("the search finds an id, and only the file that names it", () => {
