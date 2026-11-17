@@ -8310,14 +8310,15 @@ always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
 before 4g-4 lands (decided by the coordinator, 2026-11-17: "4i can start, since 4g and 4h stand"); they share no file of
-`src/` with it.
+`src/` with it. Settled since (R8 of the 4i-1 review): 4g-4 is on `main` (`b3e4d8fa`) and merged into the branch of 4i,
+so the bound of b1 no longer applies; the host half of the S1/R1 condition stays in 4i-4.
 
 | Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
 |---|---|---|---|---|
 | 4i-1 journal and layout | 4e-2, 4h | – | – | – |
 | 4i-2 holder file `release`, decision up to the kind floor | 4i-1, 4f-1e | – | holder file `release: {caps, endpoints}` | – |
 | 4i-3 content checks, journal line, decryption | 4i-2 | – | – | – |
-| 4i-4 outcome, sink `endpoint`, idempotence | 4i-3, 4g-3 | – | – | – |
+| 4i-4 outcome, sink `endpoint`, idempotence | 4i-3, 4g-3 | ops 0045 (proposed) | – | – |
 | 4i-5 sink `caller` | 4i-4, 4g-4 | – | – | – |
 | 4i-6 wiring into `run`, events, docs, the proof script | 4i-5 | – | – | – |
 | 4i-7 operator proof (no PR) | 4i-6, 4e-3, (c1)–(c3) of 16.16 | – | – | always-on holder's machine |
@@ -8417,7 +8418,20 @@ its last line after the decision, so the host sees a journal that stepped back; 
 4i-4): it keeps the greatest length and its hash per holder and `state_id` (the outcome names it) from the outcomes it
 stores, refuses an outcome whose length is lower, or equal with another hash, with a code of its own (proposed), and
 raises an alarm, so a cut or emptied journal is seen at the next outcome; a new `state_id` starts anew, since a fresh
-state releases nothing before `keyholder resume` and its lists (U2, V1). `src/holder/sinks.ts`: `endpoint:<id>` from the allowlist over TLS with the pinned key, body
+state releases nothing before `keyholder resume` and its lists (U2, V1). Further, from S7 and R9 of the 4i-1 review
+(decided by the orchestrator, 2026-11-17):
+- the holder sends the journal's length and last hash in the hello and with every poll as well, so the host sees a step
+  back before it hands a release;
+- at a length one above the stored one the host checks the new line's `prev` against the stored hash;
+- every change of a holder's `state_id` is an alarm on the host;
+- order: the same bytes as an outcome stored already are a repeat and are answered before any check of the length; the
+  spool sends strictly in the journal's order, one outcome at a time;
+- the host keeps the greatest length and its hash per holder and `state_id` durably in the instance database: an ops
+  migration of 4i-4 (proposed `0045-sealed-holder-journal`, the next free number after 0044; the table above names
+  it, while the row of 4i in 16.14 still says "–");
+- residual: a line whose outcome still lay in the spool and was cut with it stays unseen.
+
+`src/holder/sinks.ts`: `endpoint:<id>` from the allowlist over TLS with the pinned key, body
 `groundnote-sealed-endpoint/1` (`contract`, `release_id`, `op`, `ref`, `kind`, `form`, value), then the signed report
 to `/keyholder/v1/deliveries`. A body without a part ends without a newline (R5 of 4g-4). Tests against a fake host
 over the real listener and a local TLS endpoint with a key made in the test: the value never reaches the host; a wrong
@@ -8430,7 +8444,9 @@ with 4g-4; a full store; no repeat after the grace; the invented value in no log
 **4i-6 Wiring, events, docs, proof script.** `poll` asks `GET /keyholder/v1/requests` only with the `release` block;
 every request runs through the queue; the release events of proposal §5.7 through `events.ts` (content-free); `keyholder
 status` and doctor tell whether release is on; the guide (test instance only), "As built, 4i", the row of D443; the
-description of the operator script of 4i-7 (below), not the script. Tests: without the block a counting fake channel sees no request poll; with it an
+description of the operator script of 4i-7 (below), not the script, and its row in the proof table of
+`docs/release-checklist.md`, which also replaces the 4i part of the row "4i, 4j, 5e … the scripts these PRs bring"
+(R6 of the 4i-1 review). Tests: without the block a counting fake channel sees no request poll; with it an
 `endpoint` release end to end; a stop without a restart refuses the next request with `stopped`.
 
 **4i-7 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-6 together with 4e-3, (c1)–(c3)
