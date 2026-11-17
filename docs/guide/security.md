@@ -126,7 +126,8 @@ otherwise. Details: [Data at rest](../security/data-at-rest.md).
 
 A value released to the sink `caller` is held in memory only, for at most `sealed.release.delivery_ttl_s`. Node cannot
 lock memory, so run the host without swap (or with encrypted swap only) and without core dumps (`LimitCORE=0` in the
-unit, see [Install without Docker](install-bare-metal.md)).
+unit, see [Install without Docker](install-bare-metal.md); `--ulimit core=0` or `ulimits: { core: 0 }` for the
+container, see [Install with Docker](install-docker.md)).
 
 ### 5. Providers per scope
 

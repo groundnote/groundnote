@@ -8199,7 +8199,9 @@ endpoint. No migration. Choices beyond the cut, proposed for the review:
   (`withdrawnSince` of `release-requests.ts`); if so the value is taken out, zeroed and dropped, no row is written, and
   the answer is that refusal through `answeredReleaseCode` as in 4g-2: `403 operation-revoked`, `423 sealed-locked`,
   `409 sealed-subject-archived`, without `read` `403 release-denied` without a `reason` for the two entry-level ones
-  (the contract's own codes, which the decision admits). A deleted entry comes with PR 8.
+  (the contract's own codes, which the decision admits). A merged-away subject is covered as in P12: a merge archives
+  the given-up entity (`src/structure/merge.ts:222`), and `entityArchived` (`src/sealed/subjects.ts:162`) answers
+  `archived` or a missing row. A deleted entry comes with PR 8.
 - From the 4g-4 review: `callerStoreFor` builds the store from the config for `app.ts` and `main.ts` alike (R3); the
   channel keys its hand-overs with `callerKey` (R4); only `GET` and `POST` take the value, so a `HEAD`, which Hono runs
   through the `GET` route, answers `405 method-not-allowed` and takes nothing (S1); a caller that went away takes
@@ -8217,13 +8219,16 @@ endpoint. No migration. Choices beyond the cut, proposed for the review:
   and the zeroed buffer; a waiting `POST` and `GET` at once; another grant and an unknown id byte-equal; the ttl; the
   holder, the outcome and the grace; 413; a full store; the invented value in no log, access line, scope or ops file
   (with `-wal`) and no export; the locks. `test/http/sealed-releases.test.ts`: the invariant now reaches `sealed-pending`
-  for `caller`.
+  for `caller`. Over real listeners (S5, R7 of the 4g-4 review): every byte of the value arrives and the answer's own
+  copy is zeroed once it was sent (test seam `observeAnswer`), and the channel zeroes each body, also one its check
+  refuses (test seam `observeBody`).
 
 Residual (spike S6, named by the cut): copies outside the zeroed buffers stay until they are collected or overwritten:
 the socket and TLS buffers and the request stream of the frame, the answer's own copy until it is sent (without a
 server response, as in `app.request`, until it is collected), the client's copy. Node cannot lock its memory, so a
-held value can reach swap or a core dump; the operator guide asks for no swap and `LimitCORE=0`
-([Install without Docker](guide/install-bare-metal.md), [Security for operators](guide/security.md)). A crash leaves
+held value can reach swap or a core dump; the operator guide asks for no swap and `LimitCORE=0`, in Docker
+`--ulimit core=0` ([Install without Docker](guide/install-bare-metal.md), [Install with Docker](guide/install-docker.md),
+[Security for operators](guide/security.md)). A crash leaves
 the store to the operating system.
 
 **4g done.** Release on the host is complete: storage (4g-1), request and status (4g-2), the channel (4g-3) and the sink
