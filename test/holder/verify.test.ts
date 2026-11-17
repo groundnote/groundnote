@@ -4,7 +4,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { BoundedOnce } from "../../src/holder/events.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { openState, type OpenedState } from "../../src/holder/state.js";
-import { DeferredBlobs, passingSshFailure, PIN_OVERDUE_MS, VerifyMemory, verifyRound, verifyTask, type VerifyDeps, type VerifyOutcome, type VerifyRound } from "../../src/holder/verify.js";
+import { DeferredBlobs, passingSshFailure, PIN_OVERDUE_MS, SLOW_SKIP_AFTER, VerifyMemory, verifyRound, verifyTask, type VerifyDeps, type VerifyOutcome, type VerifyRound } from "../../src/holder/verify.js";
+import { VERIFY_ANSWER_BYTES, type ChannelAnswer, type UnreadReason } from "../../src/holder/client.js";
 import { encryptToRecipients, generateKey, type KeyIdentity } from "../../src/keys/age.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { parseVerifySkip, sha256Hex, type AttestationBody, type VerifyTask } from "../../src/sealed/channel.js";
@@ -515,23 +516,32 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     state.release();
   });
 
-  it("a blob too large to read at the head of the queue holds up nothing behind it: skipped for the process, one event (5g)", async () => {
-    const state = await pinned();
+  /** The host serves the oldest first; the holder's client does not read the answer of `s0001` to its end. */
+  async function unreadHead(reason: UnreadReason) {
     const tasks = await Promise.all(["s0001", "s0002", "s0003"].map((sid) => sealed({ sid, dates: null })));
     const h = host(tasks);
     const asked: string[] = [];
-    // The host serves the oldest first; the holder's client cuts its answer at the bound and keeps only the header.
-    const request: VerifyRound["request"] = async (method, path, body) => {
+    const bounds: (number | undefined)[] = [];
+    const request: VerifyRound["request"] = async (method, path, body, _signal, maxAnswerBytes) => {
       const answer = await h.request(method, path, body);
+      if (method === "GET") bounds.push(maxAnswerBytes);
       if (method === "GET" && answer.status === 200) asked.push((answer.body as VerifyTask).sid);
-      return method === "GET" && (answer.body as VerifyTask | null)?.sid === "s0001" ? { status: 200, body: null, tooLarge: { verifyRef: "acme/s0001@1" } } : answer;
+      return method === "GET" && (answer.body as VerifyTask | null)?.sid === "s0001" ? { status: 200, body: null, unread: { verifyRef: "acme/s0001@1", reason } } : answer;
     };
+    return { h, asked, bounds, request };
+  }
+  const sids = (posted: AttestationBody[]): string[] => posted.map((body) => (JSON.parse(body.statement) as { sid: string }).sid);
+
+  it("a blob too large to read at the head of the queue holds up nothing behind it: skipped for the process, one event (5g)", async () => {
+    const state = await pinned();
+    const { h, asked, bounds, request } = await unreadHead("bound");
     const r = round(deps(state), request);
     await verifyRound(r.round);
-    expect(h.posted.map((posted) => (JSON.parse(posted.statement) as { sid: string }).sid)).toEqual(["s0002", "s0003"]);
+    expect(sids(h.posted)).toEqual(["s0002", "s0003"]);
     expect(h.paths).toEqual(["/keyholder/v1/verify", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify?skip=acme/s0001@1", "/keyholder/v1/verify?skip=acme/s0001@1"]);
-    expect(r.events).toEqual([{ code: "sealed-blob-too-large", scope: "acme", ref: "groundnote:sealed/acme/s0001@1" }]);
-    expect(r.logs).toContain(JSON.stringify({ event: "holder-verify-too-large", fields: {} }));
+    expect(bounds.every((bound) => bound === VERIFY_ANSWER_BYTES)).toBe(true);
+    expect(r.events).toEqual([{ code: "sealed-blob-too-large", scope: "acme", ref: "groundnote:sealed/acme/s0001@1", reason: "bound" }]);
+    expect(r.logs).toContain(JSON.stringify({ event: "holder-verify-too-large", fields: { reason: "bound" } }));
     // The next round does not fetch it again (unlike a passing failure) and raises no second event.
     await verifyRound(r.round);
     expect(h.paths.at(-1)).toBe("/keyholder/v1/verify?skip=acme/s0001@1");
@@ -540,10 +550,58 @@ describe("4e-2 after the review: waits, passing failures and bounds", () => {
     state.release();
   });
 
-  it("a too-large answer whose header names no ref in the form of skip fails the round as any unreadable answer", async () => {
+  it("a slow answer at the head is asked for again next round, the blobs behind it verified; the third slow one in a row is skipped with its event (S1)", async () => {
     const state = await pinned();
-    const request = (): Promise<{ status: number; body: unknown; tooLarge: { verifyRef: string } }> => Promise.resolve({ status: 200, body: null, tooLarge: { verifyRef: "groundnote:sealed/acme/s0001@1" } });
-    await expect(verifyRound(round(deps(state), request).round)).rejects.toThrow("names no ref");
+    const { h, asked, request } = await unreadHead("slow");
+    const r = round(deps(state), request);
+    await verifyRound(r.round);
+    expect(sids(h.posted)).toEqual(["s0002", "s0003"]);
+    expect(r.events).toEqual([]);
+    await verifyRound(r.round);
+    expect(r.events).toEqual([]);
+    expect(SLOW_SKIP_AFTER).toBe(3);
+    await verifyRound(r.round);
+    expect(r.events).toEqual([{ code: "sealed-blob-too-large", scope: "acme", ref: "groundnote:sealed/acme/s0001@1", reason: "slow" }]);
+    await verifyRound(r.round);
+    expect(asked.filter((sid) => sid === "s0001")).toHaveLength(SLOW_SKIP_AFTER);
+    expect(r.logs.filter((line) => line.includes("holder-verify-slow"))).toHaveLength(SLOW_SKIP_AFTER - 1);
+    state.release();
+  });
+
+  it("slow answers count in a row only: one read to its end starts the count again", () => {
+    const deferred = new DeferredBlobs();
+    const ref = { scope: "acme", sid: "s0001", n: 1 };
+    expect([deferred.slowAnswer(ref, 0), deferred.slowAnswer(ref, 0)]).toEqual([1, 2]);
+    deferred.answered(ref);
+    expect(deferred.slowAnswer(ref, 0)).toBe(1);
+  });
+
+  it("an unread answer whose header names no ref in the form of skip, or a scope the holder does not serve, fails the round (S3)", async () => {
+    const state = await pinned();
+    for (const verifyRef of ["groundnote:sealed/acme/s0001@1", "beta/s0001@1"]) {
+      const deferred = new DeferredBlobs();
+      const request = (): Promise<ChannelAnswer> => Promise.resolve({ status: 200, body: null, unread: { verifyRef, reason: "bound" } });
+      await expect(verifyRound(round(deps(state), request, { deferred }).round)).rejects.toThrow("names no ref of a served scope");
+      expect(deferred.refs()).toEqual([]);
+    }
+    state.release();
+  });
+
+  it("skip filled by blobs deferred for the process stops the asking with one event sealed-verify-stalled (S2); 16 pins do not raise it", async () => {
+    const state = await pinned();
+    const stalled = new DeferredBlobs();
+    for (let i = 0; i < 16; i += 1) stalled.tooLarge({ scope: "acme", sid: `s${String(7000 + i)}`, n: 1 }, NOW.getTime());
+    const h = host([]);
+    const r = round(deps(state), h.request, { deferred: stalled });
+    await verifyRound(r.round);
+    await verifyRound(r.round);
+    expect(h.paths).toEqual([]);
+    expect(r.events).toEqual([{ code: "sealed-verify-stalled", count: 16 }]);
+    const pins = new DeferredBlobs();
+    for (let i = 0; i < 16; i += 1) pins.add({ scope: "acme", sid: `s${String(7000 + i)}`, n: 1 }, { tier: "standard", epoch: 9, dates: false }, NOW.getTime());
+    const p = round(deps(state), h.request, { deferred: pins });
+    await verifyRound(p.round);
+    expect(p.events).toEqual([]);
     state.release();
   });
 
