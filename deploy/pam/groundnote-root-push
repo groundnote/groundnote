@@ -13,11 +13,17 @@
 #
 # It never holds up or fails a login: the PAM line is optional and bounded to 5 s by timeout, every path of a PAM run
 # ends with exit 0, the push itself takes at most 3 s, the spool is written before the push, so a run killed after the
-# spool write leaves its finding. Without the config, curl, network or room in the spool (100 findings) the session goes on; a finding that
-# found no room is still pushed once and named in the system log.
+# spool write leaves its finding. Without the config, curl, network or room in the spool (100 findings) the session goes
+# on; a finding that found no room is still pushed once and named in the system log.
 #
-# --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname and <dir>/spool instead of the host's paths and <dir>/bin
-# as PATH (test/deploy/root-push.test.ts); it is refused for uid 0, so no root run ever takes a fixture.
+# Beside it the journal service groundnote-root-watch reads the same session from the journal (§16.16 "Cut of 4f-2b").
+# Both share one marker directory under /run, keyed by boot id, PID and start time of the PAM process: the hook writes
+# <key>.hook before its push and <key>.sent after a 2xx, and ends at once where <key>.sent is there already. Without
+# the directory it pushes as before.
+#
+# --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname, <dir>/spool, <dir>/proc and <dir>/sessions instead of the
+# host's paths and <dir>/bin as PATH (test/deploy/root-push.test.ts); it is refused for uid 0, so no root run ever
+# takes a fixture.
 
 # First of all, the resource limits the caller handed down (S1 of the security review of 4f-2): sudo's
 # restore_limits() gives the PAM session the caller's limits back, so on a stack whose pam_limits runs without
@@ -45,6 +51,8 @@ CONFIG=/etc/groundnote/root-push.conf
 CONFIG_OWNER=0
 SPOOL=/var/spool/groundnote-root-push
 HOSTNAME_FILE=/proc/sys/kernel/hostname
+PROC=/proc
+SESSIONS=/run/groundnote-root-push/sessions
 readonly SPOOL_MAX=100
 readonly PUSH_SECONDS=3
 # A login sends spooled findings only while its own run is below this many seconds, one second per finding.
@@ -96,9 +104,51 @@ root_session() {
 payload() {
   local at
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":%s,"source":%s,"key":%s,"at":"%s"}\n' \
+  printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":%s,"source":%s,"key":%s,%s}\n' \
     "$(field "$(host_name)")" "$(field "$(clean "${PAM_USER:-}")")" "$(field "$(clean "${PAM_RUSER:-}")")" \
-    "$(field "$(clean "${PAM_SERVICE:-}")")" "$(field "$(clean "${PAM_RHOST:-}")")" "$(field "$(fingerprint)")" "$at"
+    "$(field "$(clean "${PAM_SERVICE:-}")")" "$(field "$(clean "${PAM_RHOST:-}")")" "$(field "$(fingerprint)")" \
+    "\"at\":\"$at\",\"via\":\"hook\""
+}
+
+# The fields after the command name of /proc/<pid>/stat (field 3 on), or nothing; the name may hold blanks and `)`.
+stat_rest() {
+  local line
+  line=$(head -c 4096 "$PROC/$1/stat" 2>/dev/null) || return 1
+  [[ $line == *') '* ]] || return 1
+  printf '%s' "${line##*) }"
+}
+
+# The dedup key <boot id>-<pam pid>-<start time> of this session: the PAM process is the parent of timeout, our PPID,
+# and its start time field 22 of its stat, in clock ticks since boot. Nothing when one of them cannot be read.
+session_key() {
+  local boot rest pam start
+  local -a f
+  boot=$(head -c 64 "$PROC/sys/kernel/random/boot_id" 2>/dev/null | tr -d -- '-\n')
+  [[ $boot =~ ^[0-9a-f]{32}$ ]] || return 1
+  rest=$(stat_rest "$PPID") || return 1
+  read -r -a f <<<"$rest"
+  pam=${f[1]:-}
+  [[ $pam =~ ^[0-9]+$ ]] && [ "$pam" -gt 1 ] || return 1
+  rest=$(stat_rest "$pam") || return 1
+  read -r -a f <<<"$rest"
+  start=${f[19]:-}
+  [[ $start =~ ^[0-9]+$ ]] || return 1
+  printf '%s-%s-%s' "$boot" "$pam" "$start"
+}
+
+# The marker directory when it is a plain directory, else nothing: then the hook pushes without dedup.
+sessions_dir() {
+  [ -d "$SESSIONS" ] && [ ! -L "$SESSIONS" ]
+}
+
+# Creates the marker `$1` exclusively, never over one that is there; group-readable, so the journal service reads it
+# (the directory is setgid to its group).
+mark() {
+  (
+    set -C
+    umask 027
+    printf 'service=%s at=%s\n' "$(clean "${PAM_SERVICE:-}")" "$(date -u +%s)" >"$SESSIONS/$1"
+  ) 2>/dev/null
 }
 
 # The one key FAIL_URL, an https URL without blank, quote or backslash; anything else leaves FAIL_URL empty.
@@ -196,7 +246,7 @@ reset_priority() {
 }
 
 main() {
-  local retry=false fixture='' finding file
+  local retry=false fixture='' finding file key
   while [ "$#" -gt 0 ]; do
     case $1 in
       --retry) retry=true ;;
@@ -215,6 +265,8 @@ main() {
     SPOOL=$fixture/spool
     HOSTNAME_FILE=$fixture/hostname
     CONFIG_OWNER=$(id -u)
+    PROC=$fixture/proc
+    SESSIONS=$fixture/sessions
     PATH=$fixture/bin
   fi
   reset_priority
@@ -225,14 +277,27 @@ main() {
   fi
   [ "${PAM_TYPE:-}" = open_session ] || return 0
   root_session || return 0
+  key=
+  if sessions_dir && key=$(session_key); then
+    # The journal service had the 2xx for this session first.
+    [ ! -e "$SESSIONS/$key.sent" ] || return 0
+    mark "$key.hook" || true
+  else
+    key=
+  fi
   read_config
   finding=$(payload)
   file=$(spool_write "$finding") || file=
   if [ -z "$file" ]; then
-    printf '%s' "$finding" | send @- "$PUSH_SECONDS" || log "push failed, finding not spooled"
+    if printf '%s' "$finding" | send @- "$PUSH_SECONDS"; then
+      [ -z "$key" ] || mark "$key.sent" || true
+    else
+      log "push failed, finding not spooled"
+    fi
     return 0
   fi
   if send "@$file" "$PUSH_SECONDS"; then
+    [ -z "$key" ] || mark "$key.sent" || true
     rm -f -- "$file"
     retry_spool "$SPOOL_MAX" 1 "$LOGIN_RETRY_UNTIL"
   else

@@ -17,7 +17,11 @@ const SCRIPT = join(import.meta.dirname, "../../deploy/pam/groundnote-root-push"
 const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat", "sleep", "find"];
 const URL_TOKEN = "invented-check-token";
 const COMMAND = "/bin/cat /etc/invented-secret-file";
-const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at"];
+const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via"];
+const BOOT_ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+const PAM_PID = 4242;
+const PAM_START = 98765;
+const SESSION_KEY = `${BOOT_ID.replaceAll("-", "")}-${String(PAM_PID)}-${String(PAM_START)}`;
 
 function realPath(tool: string): string {
   for (const dir of ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin"]) {
@@ -34,7 +38,7 @@ n=1
 while [ -e "$dir/sent/$n.argv" ]; do n=$((n + 1)); done
 printf '%s\\n' "$@" > "$dir/sent/$n.argv"
 printf '%s %s\\n' "$(ulimit -S -v)" "$(ulimit -S -f)" > "$dir/sent/$n.limits"
-[ -e "$dir/curl-sleep" ] && sleep "$(cat "$dir/curl-sleep")"
+if [ -e "$dir/curl-sleep" ]; then : > "$dir/curl-started"; sleep "$(cat "$dir/curl-sleep")"; fi
 while [ "$#" -gt 0 ]; do
   case $1 in
     -K) cat "$2" > "$dir/sent/$n.config"; shift ;;
@@ -50,9 +54,22 @@ interface Fixture {
   spool: () => string[];
   sent: () => { argv: string; config: string; body: string; limits: string }[];
   logged: () => string;
+  markers: () => Record<string, string>;
 }
 
-function fixture(input: { curl: "shim" | "real" | "none"; url?: string | null; config?: string; curlExit?: number }): Fixture {
+/** A `/proc` of the fixture: the boot id, the caller (this test process, the hook's PPID) as the child of the PAM process. */
+function procFixture(dir: string): void {
+  mkdirSync(join(dir, "proc", "sys", "kernel", "random"), { recursive: true });
+  writeFileSync(join(dir, "proc", "sys", "kernel", "random", "boot_id"), `${BOOT_ID}\n`);
+  const stat = (pid: number, comm: string, ppid: number, start: number): string =>
+    `${String(pid)} (${comm}) S ${String(ppid)} ${Array.from({ length: 17 }, () => "0").join(" ")} ${String(start)} 0 0\n`;
+  mkdirSync(join(dir, "proc", String(process.pid)));
+  writeFileSync(join(dir, "proc", String(process.pid), "stat"), stat(process.pid, "time out) x", PAM_PID, 99999));
+  mkdirSync(join(dir, "proc", String(PAM_PID)));
+  writeFileSync(join(dir, "proc", String(PAM_PID), "stat"), stat(PAM_PID, "sshd", 1, PAM_START));
+}
+
+function fixture(input: { curl: "shim" | "real" | "none"; url?: string | null; config?: string; curlExit?: number; sessions?: boolean }): Fixture {
   const dir = mkdtempSync(join(tmpdir(), "groundnote-root-push-"));
   mkdirSync(join(dir, "bin"));
   for (const tool of TOOLS) symlinkSync(realPath(tool), join(dir, "bin", tool));
@@ -64,8 +81,11 @@ function fixture(input: { curl: "shim" | "real" | "none"; url?: string | null; c
   const url = input.url === undefined ? `https://deadman.invalid/${URL_TOKEN}/fail` : input.url;
   if (input.config !== undefined) writeFileSync(join(dir, "root-push.conf"), input.config, { mode: 0o600 });
   else if (url !== null) writeFileSync(join(dir, "root-push.conf"), `# invented\nFAIL_URL=${url}\n`, { mode: 0o600 });
+  procFixture(dir);
+  if (input.sessions === true) mkdirSync(join(dir, "sessions"));
   const list = (sub: string): string[] => (existsSync(join(dir, sub)) ? readdirSync(join(dir, sub)).sort() : []);
   return {
+    markers: () => Object.fromEntries(list("sessions").map((name) => [name, readFileSync(join(dir, "sessions", name), "utf8")])),
     dir,
     spool: () => list("spool").filter((name) => name.startsWith("f-")).map((name) => readFileSync(join(dir, "spool", name), "utf8")),
     sent: () =>
@@ -111,15 +131,18 @@ function runUnder(fx: Fixture, limits: string, env: Record<string, string> = PAM
   });
 }
 
-/** The hook's whole process group killed by SIGKILL after `ms`, as `timeout -s KILL` does, curl included (R1, R9). */
-function runKilled(fx: Fixture, ms: number): Promise<void> {
+/**
+ * The hook's whole process group killed by SIGKILL, as `timeout -s KILL` does, curl included (R1, R9), once the curl
+ * shim shows the push has started, so the kill lands during the push however slow the host is.
+ */
+function runKilledDuringPush(fx: Fixture): Promise<void> {
   return new Promise((resolveRun) => {
     const child = spawn(SCRIPT, ["--fixture", fx.dir], { env: PAM_ENV, stdio: "ignore", detached: true });
-    const timer = setTimeout(() => {
-      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-    }, ms);
+    const timer = setInterval(() => {
+      if (existsSync(join(fx.dir, "curl-started")) && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    }, 20);
     child.on("close", () => {
-      clearTimeout(timer);
+      clearInterval(timer);
       resolveRun();
     });
   });
@@ -270,10 +293,10 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     expect(JSON.parse(fx.sent()[0]?.body ?? "")).toMatchObject({ account: "gn-invented-none" });
   });
 
-  it("leaves exactly one finding in the spool when killed during the push (R1)", async () => {
+  it("leaves exactly one finding in the spool when killed during the push (R1)", { timeout: 30_000 }, async () => {
     const fx = fixture({ curl: "shim" });
-    writeFileSync(join(fx.dir, "curl-sleep"), "10");
-    await runKilled(fx, 1000);
+    writeFileSync(join(fx.dir, "curl-sleep"), "30");
+    await runKilledDuringPush(fx);
     const spooled = fx.spool();
     expect(spooled).toHaveLength(1);
     expect(JSON.parse(spooled[0] ?? "")).toMatchObject({ kind: "root-session", account: "root" });
@@ -299,5 +322,51 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     expect(lines[1]).toBe(`chrt -o -p 0 ${pid ?? ""}`);
     expect(lines[2]).toBe(`ionice -c 2 -n 4 -p ${pid ?? ""}`);
     expect(fx.sent()).toHaveLength(1);
+  });
+  it("marks the session with its key: the claim before the push, the 2xx after it, and names itself as via hook", async () => {
+    const fx = fixture({ curl: "shim", sessions: true });
+    expect((await run(fx)).code).toBe(0);
+    expect(JSON.parse(fx.sent()[0]?.body ?? "")).toMatchObject({ via: "hook", service: "sshd" });
+    const markers = fx.markers();
+    expect(Object.keys(markers).sort()).toEqual([`${SESSION_KEY}.hook`, `${SESSION_KEY}.sent`]);
+    for (const content of Object.values(markers)) expect(content).toMatch(/^service=sshd at=\d+\n$/);
+  });
+
+  it("ends without a push or a finding where the journal service had the 2xx first", async () => {
+    const fx = fixture({ curl: "shim", sessions: true });
+    writeFileSync(join(fx.dir, "sessions", `${SESSION_KEY}.sent`), "service=sshd at=1\n");
+    expect((await run(fx)).code).toBe(0);
+    expect(fx.sent()).toEqual([]);
+    expect(fx.spool()).toEqual([]);
+    expect(Object.keys(fx.markers())).toEqual([`${SESSION_KEY}.sent`]);
+  });
+
+  it("leaves the claim alone when the push fails, so the journal service pushes", async () => {
+    const fx = fixture({ curl: "shim", sessions: true, curlExit: 22 });
+    expect((await run(fx)).code).toBe(0);
+    expect(Object.keys(fx.markers())).toEqual([`${SESSION_KEY}.hook`]);
+    expect(fx.spool()).toHaveLength(1);
+  });
+
+  it("never overwrites a claim that is there, and pushes", async () => {
+    const fx = fixture({ curl: "shim", sessions: true });
+    writeFileSync(join(fx.dir, "sessions", `${SESSION_KEY}.hook`), "service=su at=1\n");
+    expect((await run(fx)).code).toBe(0);
+    expect(fx.sent()).toHaveLength(1);
+    expect(fx.markers()[`${SESSION_KEY}.hook`]).toBe("service=su at=1\n");
+  });
+
+  it("pushes without markers where the PAM process cannot be read or the directory is a symlink", async () => {
+    const fx = fixture({ curl: "shim", sessions: true });
+    writeFileSync(join(fx.dir, "proc", String(PAM_PID), "stat"), "garbage");
+    expect((await run(fx)).code).toBe(0);
+    expect(fx.sent()).toHaveLength(1);
+    expect(fx.markers()).toEqual({});
+    const linked = fixture({ curl: "shim" });
+    const elsewhere = mkdtempSync(join(tmpdir(), "groundnote-root-push-sessions-"));
+    symlinkSync(elsewhere, join(linked.dir, "sessions"));
+    expect((await run(linked)).code).toBe(0);
+    expect(linked.sent()).toHaveLength(1);
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 });
