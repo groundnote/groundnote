@@ -2960,7 +2960,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | 400 · 409 | `POST /v1/sealed` with a day: `sealed-dates-unsigned`, `sealed-dates-mismatch`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-statement-future`, `sealed-not-a-signer`, `sealed-signature-invalid`, `sealed-signature-malformed` · `sealed-dates-epoch` | 4 (16.14 4e-1b) |
 | 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-pending` (the draft of a ref without `@n` whose entry has no confirmed version, 16.17 4g-1), `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
 | 404 | `release-unknown` (a `rid` of another grant or scope, or malformed, before any wait, 16.17 4g-2; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g, built in 4g-2); 5 |
-| 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (`GET …?wait=` while 4 requests of the grant or 64 on the instance wait; a `POST` then answers 202 at once); `ref-not-in-operation` resting on the last signer confirmation is `403 release-denied` without `read`; the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
+| 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (`GET …?wait=` while 4 requests of the grant or 64 on the instance wait; a `POST` then answers 202 at once); `ref-not-in-operation` from the comparison with the last signer-confirmed version, and `holder-unavailable` from the epoch of a version that comparison chose, are `403 release-denied` without `read` (decided by the orchestrator, 2026-11-17); the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
@@ -7878,13 +7878,15 @@ host beyond the disposable VM, which needs root and comes not before 4i's proof.
 `scope-check.ts`: `request_release`, `read_release` (`sealed-release`), `audit_releases` (`decide`); `cli-routes.ts`: the three
 routes; `sealed-operations.ts:116`: `remaining_releases` from `releases.ts`; `src/config/sealed.ts`: `auto_wait_s` (20, at most 30).
 - Order (16.8, first failure answers): right → body → operation of the scope (missing, unknown, other scope: `operation-required`),
-  signed, open, not revoked, not exhausted (released plus open) → ref in it (S4: sid and version, the body's or the last
-  signer-confirmed, against the signed ref entry; a signed `@n` admits only that `n`, an unversioned one only the last
-  signer-confirmed) → requester → sink → host cap (`release-denied`, `cap`) → `503 holder-unavailable` for a sink no holder
-  serves (`display`, `restore`, `caller` until 4g-4; before the entry state, S2 of the 4g-2 review, decided by the
-  orchestrator, 2026-11-17) → entry and version state (`version-unknown`, `sealed-pending`, `sealed-unconfirmed`, P12
-  `sealed-subject-archived`, `423 sealed-locked`, `409 sealed-epoch-voided`; `release-denied` without `read`) → `503
-  holder-unavailable` for a blob whose epoch names no always-on recipient → row → wait.
+  signed, open, not revoked, not exhausted (released plus open) → ref in it as far as the signed bytes decide (S4: the sid
+  among the signed refs; an explicit version against the signed `@n` unless an unversioned entry of the sid is signed)
+  → requester → sink → host cap (`release-denied`, `cap`) → `503 holder-unavailable` for a sink no holder serves
+  (`display`, `restore`, `caller` until 4g-4; S2 of the 4g-2 review) → entry and version state: first the version
+  against the last signer-confirmed one (a2; no version asked, or an unversioned signed ref: `ref-not-in-operation`),
+  then `version-unknown`, `sealed-pending`, `sealed-unconfirmed`, P12 `sealed-subject-archived`, `423 sealed-locked`,
+  `409 sealed-epoch-voided`, `503 holder-unavailable` for a blob whose epoch names no always-on recipient; every one of
+  them `release-denied` without `read`, the last only where the last signer confirmation chose the version (S1 and R9,
+  round 2) → row → wait. The split of S4 and the place of the unserved sink were decided by the orchestrator, 2026-11-17.
 - Status: `404 release-unknown` for an unknown `rid`, another grant or scope, before any wait; `410 release-expired`; at most 4
   waiting requests per grant (`429 rate-limited`, proposed).
 - Tests: `test/http/sealed-releases.test.ts`: every code in order, each also without `read`; S4 both cases; R9 the stored ref read
@@ -7939,7 +7941,7 @@ bound for the store; `caller` no longer `holder-unavailable`. The part is at mos
 (a) Orchestrator: a1–a9 decided as recommended (decided by the orchestrator, 2026-11-17).
 
 - a1 Unknown op or op of another scope: `403 operation-required`. Recommended: no existence across scopes.
-- a2 Unversioned signed ref with another `version`: `ref-not-in-operation`. Recommended, as the holder's rollback rule (16.6).
+- a2 Unversioned signed ref with another `version`: `ref-not-in-operation`. Recommended, as the holder's rollback rule (16.6). Checked as the first step of the entry state, `release-denied` without `read` (4g-2 review, round 2, decided by the orchestrator, 2026-11-17).
 - a3 Exhausted counts released plus open requests. Recommended: fail-closed; the holder's journal stays the real count.
 - a4 `holder-unavailable` from sink and the blob's epoch, never from presence. Recommended: deterministic, no timing signal.
 - a5 The table additions of 2.6, with a row in `docs/abweichungen.md` (D442). Recommended.
@@ -8039,17 +8041,24 @@ Choices beyond the cut, proposed for the review:
   validation-failed`, `413` past 256 KiB), the grant's scope and `sealed-scope-off`, then the host order in one write
   transaction with the insert, so requests at once pass neither `max_releases` nor the cap. A missing body version
   without a last signer-confirmed version asks no version and answers `ref-not-in-operation`, also for a signed `@n`
-  (S4 read literally: the version asked is the body's or the last signer-confirmed one). A ref refusal that rests on
-  the last signer confirmation (no version asked, or an unversioned signed ref compared) is entry-level: `403
-  release-denied` without `read`, so such a grant cannot probe which version a signer confirmed last (S1 of the 4g-2
-  review); a signed `@n` against another asked version rests on the signed bytes alone and stays `ref-not-in-operation`.
+  (S4 read literally: the version asked is the body's or the last signer-confirmed one). S4 is split (S1 and R9 of
+  the 4g-2 review, round 2, decided by the orchestrator, 2026-11-17): the ref step checks only what the signed bytes
+  decide (the sid among the signed refs; an explicit version against the signed `@n`, unless an unversioned entry of the
+  sid is signed too) and answers `ref-not-in-operation` to every grant. The comparison with the last signer-confirmed
+  version (no version asked, or an unversioned signed ref) is the first step of the entry state, after requester, sink,
+  cap and an unserved sink, and is `403 release-denied` without `read`; so is `503 holder-unavailable` from the epoch
+  when the last signer confirmation chose the version. Every code a grant without `read` sees is thus decided before
+  the entry is first read, and its answers do not differ by the version asked. What stays: a request that passes
+  every step is stored and answers 202, so a grant listed as requester with a served sink learns from a stored request
+  that it asked the admitted version; that is the release the operation grants.
 - Shared with 5e (R2 of the 4g-2 review, as D440): the order is `checkRelease` of `src/sealed/release-requests.ts`, the
   answer and the hiding without `read` are `answeredReleaseCode` of `src/sealed/refusals.ts`; P12 is `entityArchived`
   of `src/sealed/subjects.ts`, shared with the draft of an operation.
 - A sink no holder serves (`display`, `restore`, `caller`) answers `503 holder-unavailable` right after the cap, before
   the entry state, so it tells nothing about the entry (S2 of the 4g-2 review, decided by the orchestrator, 2026-11-17).
-- Entry level, in this order: `404 version-unknown`, `409 sealed-pending` (for `display` a version without any
-  confirmation; outside `display` `releasable()`), `409 sealed-unconfirmed`, `409 sealed-subject-archived` (P12, an
+- Entry level, in this order: the version admitted by the last signer confirmation (above), `404 version-unknown`,
+  `409 sealed-pending` and `409 sealed-unconfirmed` (`releasable()`; `display` never reaches this step, so its branch is
+  gone), `409 sealed-subject-archived` (P12, an
   archived or merged-away entity), then the conditions of the 4g-1 reviews (both decided by the orchestrator, 2026-11-17): `423 sealed-locked` (the code PR 8 owns,
   answered already, since `entryLocked` reads the rows and only tests write them until PR 8) and `409 sealed-epoch-voided`
   (the code a pin confirmation of such an epoch already answers, 16.5: the blob needs a re-seal, which no wait or other
