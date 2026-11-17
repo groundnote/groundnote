@@ -20,7 +20,8 @@ under limits of a cgroup the caller set up (`CPUQuota=`, `TasksMax=`, `MemoryMax
 under a starved CPU or disk (a nice value of 19, SCHED_IDLE or the idle IO class, together with load) it can be killed by its timeout before it
 writes anything, so no finding is spooled and nothing is pushed; and a finding it did write, the new root can remove
 before the retry timer sends it. A reliable way that reads the opened root sessions from the journal follows as a
-service of its own (architecture.md §16.16, 4f-2b). The integrity manifest
+service of its own ([architecture.md §16.14 4f-2b, §16.16 "Cut of 4f-2b"](../architecture.md)); until it is built,
+the push is not complete. The integrity manifest
 ([Report the host's integrity](host-integrity.md)) binds the
 PAM files and keeps those paths small; a silent exploit root stays a carried risk.
 
