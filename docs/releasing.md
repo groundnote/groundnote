@@ -65,7 +65,9 @@ holds the image and the release page until a maintainer approves the run.
    ```
 
 5. Approve the `release` environment in the Actions run. The workflow
-   ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) first checks that the tag
+   ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) first checks that the
+   tagged commit is on `main` and that its newest `ci` run succeeded (a run still going fails the
+   check: wait for `ci`, then run the release workflow again for the tag), then that the tag
    matches `package.json`, `server.json` and the changelog. Then it pushes
    `ghcr.io/groundnote/groundnote` for `linux/amd64` and `linux/arm64` with SBOM and provenance
    attestations, asks the API for the repository's visibility and, unless the answer is

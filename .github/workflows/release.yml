@@ -26,10 +26,27 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read # read the check run `ci` of the tagged commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # origin/main, to check that the tagged commit is on it
+      # A tag alone never released a tested commit: one on a branch, or on a commit whose `ci` failed
+      # or never ran, would have released (docs/release-checklist.md, section 6). The newest `ci` run
+      # of the tagged commit must have succeeded; a run still going fails here, run the workflow again.
+      - name: Tagged commit is on main and passed ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(git rev-parse "${GITHUB_REF}^{commit}")"
+          git merge-base --is-ancestor "$sha" origin/main
+          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=ci&filter=latest" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion // "none"')"
+          echo "ci of $sha: $conclusion"
+          test "$conclusion" = success
       - name: Tag matches package.json and server.json
         run: |
           version="${GITHUB_REF_NAME#v}"
