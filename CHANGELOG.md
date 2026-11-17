@@ -213,6 +213,12 @@ All notable changes to this project are documented here. The format follows
   error. Fetch the new model with `groundnote model fetch` before the update; at the first start the stored
   1024-dimension vectors of every scope are re-embedded in the background (768 dimensions), and until then stage b
   finds only the rules already re-embedded. Last-token pooling, used only by Qwen, is gone.
+- The container image runs on Debian 13 (`debian:trixie-slim`, glibc) instead of Alpine (musl), so the local
+  embedding model of stage b loads in it: `onnxruntime-node` ships only glibc builds, and on Alpine
+  `@huggingface/transformers` failed to load. The image still runs as uid 10001 with `/data`, `/backups` and `/keys`
+  at 0700; its system packages are `libstdc++6`, `sqlite3`, `age`, `openssh-client` and `ca-certificates`, and no
+  file in it keeps a setuid or setgid bit. The model is not in the image: fetch it into the data volume once with
+  `docker exec <container> groundnote model fetch`. A derived image that ran `apk` must use `apt-get`.
 - The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
   the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
   with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).
