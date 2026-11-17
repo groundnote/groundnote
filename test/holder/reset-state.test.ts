@@ -26,7 +26,7 @@ vi.mock("../../src/sealed/atomic-file.js", async (original) => {
 const START = new Date("2026-11-17T09:00:00.000Z");
 
 function input(dir: string): ResumeInput {
-  return { dir, instance: "inst-a", holder: "h-abcd1234", now: START, uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) }, keygen: KEYGEN };
+  return { dir, instance: "inst-a", holder: "h-abcd1234", now: START, uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) }, keygen: () => KEYGEN };
 }
 
 const json = (dir: string, name: string): Record<string, unknown> => JSON.parse(readFileSync(join(dir, name), "utf8")) as Record<string, unknown>;

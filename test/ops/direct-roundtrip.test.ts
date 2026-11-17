@@ -79,7 +79,7 @@ afterEach(async () => {
 });
 
 function stateInput(node: Node): ResumeInput {
-  return { dir: node.dir, instance: "inst-a", holder: node.entry.holder, now: new Date(), uid: UID, host: HOST, keygen: KEYGEN };
+  return { dir: node.dir, instance: "inst-a", holder: node.entry.holder, now: new Date(), uid: UID, host: HOST, keygen: () => KEYGEN };
 }
 
 /** A holder state with the strict epoch of `acme` pinned through first use, as `keyholder run` leaves it. */

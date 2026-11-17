@@ -31,23 +31,39 @@ export function signedSha256(statement: string): string {
   return createHash("sha256").update(statement, "utf8").digest("hex");
 }
 
-/** One `ssh-keygen -Y verify` of a signer's statement against the pinned strict chain; true only when it holds. */
-export type VerifyPort = (ctx: SealedContext, strict: StrictRecipientSet, namespace: DirectNamespace, signed: SignedBytes) => Promise<boolean>;
-export const verifyBySshKeygen: VerifyPort = async (ctx, strict, namespace, signed) => (await verifyScopeStatement(ctx, strict, namespace, signed)).ok;
+/**
+ * The verdict of one `ssh-keygen -Y verify` of a signer's statement against the pinned strict chain. `timeout`: killed
+ * without a verdict, a transport error, never a refusal (as the integrity check, 16.16 4f-1e-2b-1 point 8): the relay
+ * stops its round before it and the listener answers `sealed-direct-busy`, so the statement is checked again.
+ */
+export type VerifyVerdict = "ok" | "refused" | "timeout";
+export type VerifyPort = (ctx: SealedContext, strict: StrictRecipientSet, namespace: DirectNamespace, signed: SignedBytes) => Promise<VerifyVerdict>;
+export const verifyBySshKeygen: VerifyPort = async (ctx, strict, namespace, signed) => {
+  const result = await verifyScopeStatement(ctx, strict, namespace, signed);
+  if (result.ok) return "ok";
+  return "timeout" in result ? "timeout" : "refused";
+};
+
+/** The scope a held revocation names; one that does not parse makes `revocations.jsonl` corrupt, never a skipped line. */
+function scopeOf(statement: string): string {
+  const parsed = parseSignedStatement(REVOKE_NAMESPACE, Buffer.from(statement, "utf8"));
+  if (!parsed.ok) throw new HolderError("sealed-holder-state-corrupt", `${REVOCATIONS_FILE} holds a line that is no SealedRevoke; the holder does not start over it`);
+  return parsed.statement.scope;
+}
 
 /**
  * The revocations this holder holds, by the SHA-256 of their signed bytes: read from `revocations.jsonl` at the start
  * (which `openState` checked line by line), so a revocation once held binds after a restart whatever the host serves.
  */
 export class HeldRevocations {
-  private readonly held = new Map<string, SignedLine>();
+  private readonly held = new Map<string, { line: SignedLine; scope: string }>();
 
   constructor(private readonly state: Pick<OpenedState, "dir" | "writer">) {
     const text = readFileSync(join(state.dir, REVOCATIONS_FILE), "utf8");
     for (const line of text.split("\n")) {
       if (line === "") continue;
       const signed = SignedLine.parse(JSON.parse(line));
-      this.held.set(signedSha256(signed.statement), signed);
+      this.held.set(signedSha256(signed.statement), { line: signed, scope: scopeOf(signed.statement) });
     }
   }
 
@@ -55,8 +71,13 @@ export class HeldRevocations {
     return this.held.has(sha256);
   }
 
+  /** Held as a revocation of `scope`: a list of one scope is complete only with revocations of that scope. */
+  holds(sha256: string, scope: string): boolean {
+    return this.held.get(sha256)?.scope === scope;
+  }
+
   get(sha256: string): SignedLine | undefined {
-    return this.held.get(sha256);
+    return this.held.get(sha256)?.line;
   }
 
   /**
@@ -68,8 +89,9 @@ export class HeldRevocations {
     return this.state.writer.run(() => {
       if (this.held.has(sha256)) return sha256;
       const signed = SignedLine.parse({ statement: line.statement, signature: line.signature });
+      const scope = scopeOf(signed.statement);
       appendSynced(this.state.dir, REVOCATIONS_FILE, JSON.stringify(signed));
-      this.held.set(sha256, signed);
+      this.held.set(sha256, { line: signed, scope });
       return sha256;
     });
   }
@@ -117,7 +139,7 @@ export function precheck<N extends DirectNamespace>(gate: StatementGate, namespa
 
 export interface ListCheck {
   state: Pick<OpenedState, "dir" | "current" | "servedScopes" | "pinStore">;
-  held: Pick<HeldRevocations, "has">;
+  held: Pick<HeldRevocations, "holds">;
   keygen: string;
   instance: string;
   holder: string;
@@ -150,8 +172,9 @@ async function listed(input: ListCheck, scope: string): Promise<boolean> {
   if (!parsed.ok) return false;
   const list = parsed.statement;
   if (list.instance !== input.instance || list.scope !== scope || list.holder !== input.holder || list.state_id !== stateId) return false;
-  if (!list.revoke_sha256.every((hash) => input.held.has(hash))) return false;
-  return (input.verify ?? verifyBySshKeygen)({ keygen: input.keygen, instance: input.instance, scope }, strict, LIST_NAMESPACE, { bytes, signature: line.signature });
+  if (!list.revoke_sha256.every((hash) => input.held.holds(hash, scope))) return false;
+  // A timeout counts as unlisted here: `resume` refuses and is run again, nothing moves on past it.
+  return (await (input.verify ?? verifyBySshKeygen)({ keygen: input.keygen, instance: input.instance, scope }, strict, LIST_NAMESPACE, { bytes, signature: line.signature })) === "ok";
 }
 
 /** The scopes of `scopes` without their list for the current `state_id`: `resume` out of fresh, and the release gate of 4i. */
@@ -209,9 +232,9 @@ export function rewindAfterPins(cursor: RelayDeps["cursor"], pinned: readonly un
 
 /**
  * One relay round (R14): the host's revocations of the served scopes; one held already or failing a pre-check costs no
- * spawn, at most `RELAY_VERIFY_PER_ROUND` new ones are verified, and the cursor stops before the first left over, so
- * the next round (`since` inclusive) serves it again; one refused moves the cursor on until `rewindAfterPins`. A relay
- * failure is logged and never ends the poll.
+ * spawn, at most `RELAY_VERIFY_PER_ROUND` new ones are verified, and the cursor stops before the first left over or
+ * the first whose verification timed out, so the next round (`since` inclusive) serves it again; one refused moves the
+ * cursor on until `rewindAfterPins`. A relay failure is logged and never ends the poll.
  */
 export async function relayRound(deps: RelayDeps): Promise<void> {
   const answer = await fetchRelay(deps);
@@ -225,8 +248,13 @@ export async function relayRound(deps: RelayDeps): Promise<void> {
     if (checked.ok && checked.statement.scope === entry.scope && !deps.held.has(checked.sha256)) {
       if (verified >= RELAY_VERIFY_PER_ROUND) break;
       verified += 1;
-      const ok = await deps.verify({ keygen: deps.keygen, instance: deps.gate.instance, scope: entry.scope }, checked.strict, REVOKE_NAMESPACE, { bytes: checked.bytes, signature: entry.signature });
-      if (ok) await deps.held.hold(line);
+      const verdict = await deps.verify({ keygen: deps.keygen, instance: deps.gate.instance, scope: entry.scope }, checked.strict, REVOKE_NAMESPACE, { bytes: checked.bytes, signature: entry.signature });
+      // No verdict: the cursor stays before this entry, so the next round asks it again (as at the budget).
+      if (verdict === "timeout") {
+        deps.log.warn("holder-relay-timeout", { verified, refused });
+        return;
+      }
+      if (verdict === "ok") await deps.held.hold(line);
       else refused += 1;
     }
     deps.cursor.since = entry.received_at;

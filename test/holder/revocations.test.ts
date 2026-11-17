@@ -1,11 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { join } from "node:path";
 import type { ChannelAnswer } from "../../src/holder/client.js";
+import { HolderError } from "../../src/holder/config.js";
 import { applyChains } from "../../src/holder/pins.js";
 import { HeldRevocations, RELAY_VERIFY_PER_ROUND, relayRound, rewindAfterPins, servedStrict, signedSha256, type RelayDeps, type VerifyPort } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
-import { resetState, resume } from "../../src/holder/stop.js";
+import { addStop, resetState, resume } from "../../src/holder/stop.js";
 import { RELAY_PATH } from "../../src/sealed/direct.js";
 import { KEYGEN, sshKey } from "../helpers/sealed-keys.js";
+import { tempDir } from "../support/db.js";
 import { strictSet } from "../support/sealed-chain.js";
 import { bench, counted, epochOf, NOW, revocation, revocationList, running, stateInput, type Bench } from "./direct-fixtures.js";
 
@@ -77,7 +80,7 @@ describe("the host's relay (R14)", () => {
       let verified = 0;
       const verify: VerifyPort = () => {
         verified += 1;
-        return Promise.resolve(true);
+        return Promise.resolve("ok");
       };
       const page = { status: 200, body: { revocations: [foreign, relayEntry(known, "acme", "2026-11-17T08:59:30.000Z"), ...fresh] } };
       const deps = relayDeps(state, held, [page, { status: 200, body: { revocations: fresh.slice(RELAY_VERIFY_PER_ROUND - 1) } }], verify);
@@ -117,6 +120,53 @@ describe("the host's relay (R14)", () => {
       await state.writer.run(() => undefined);
       state.release();
     }
+  });
+});
+
+describe("a relayed revocation whose verification timed out is asked again (R3)", () => {
+  it("the round stops before it, the cursor stays, and the next round verifies and holds it", async () => {
+    const b = await bench();
+    const state = openState(stateInput(b));
+    try {
+      const held = new HeldRevocations(state);
+      const first = relayEntry(revocation(b.keys.online), "acme", "2026-11-17T09:00:00.000Z");
+      const second = relayEntry(revocation(b.keys.online), "acme", "2026-11-17T09:05:00.000Z");
+      const ports = counted(b.signing);
+      const page = { status: 200, body: { revocations: [first, second] } };
+      const deps = relayDeps(state, held, [{ status: 200, body: { revocations: [first] } }], ports.verify);
+      await relayRound(deps);
+      expect(held.has(signedSha256(first.statement))).toBe(true);
+      expect(deps.cursor.since).toBe(first.received_at);
+
+      ports.timeouts.on = true;
+      const timedOut = relayDeps(state, held, [page, page], ports.verify);
+      await relayRound(timedOut);
+      expect(timedOut.cursor.since).toBe(first.received_at);
+      expect(held.has(signedSha256(second.statement))).toBe(false);
+
+      ports.timeouts.on = false;
+      await relayRound(timedOut);
+      expect(held.has(signedSha256(second.statement))).toBe(true);
+      expect(timedOut.cursor.since).toBe(second.received_at);
+    } finally {
+      await state.writer.run(() => undefined);
+      state.release();
+    }
+  });
+});
+
+describe("resume asks for ssh-keygen only out of a fresh state with a served scope", () => {
+  it("lifts a stop with an ssh-keygen that cannot be had, and refuses with its error only where lists must be checked", async () => {
+    const missing = (): string => {
+      throw new HolderError("sealed-ssh-keygen-missing", "invented: no ssh-keygen");
+    };
+    const plain = { dir: join(tempDir("holder-resume-"), "state"), holder: "h-abcd1234" };
+    expect(await resume({ ...stateInput(plain), keygen: missing })).toMatchObject({ fresh_lifted: true });
+    addStop(plain.dir, { reason: "invented", by: "person", now: NOW });
+    expect((await resume({ ...stateInput(plain), keygen: missing })).removed).toHaveLength(1);
+
+    const b = await bench();
+    await expect(resume({ ...stateInput(b), keygen: missing })).rejects.toThrow("sealed-ssh-keygen-missing");
   });
 });
 

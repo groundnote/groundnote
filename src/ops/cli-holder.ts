@@ -104,7 +104,7 @@ function stop(args: string[], io: CommandIo): Promise<number> {
 async function resumeCommand(args: string[], io: CommandIo): Promise<number> {
   const { values } = parseArgs({ args, strict: true, options: { ...JSON_FLAG, config: { type: "string" } } });
   const config = configOf(io, values.config, "resume");
-  const lifted = await resume({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid(), host: holderHost(io.home, uid()), keygen: keygenOf(config) });
+  const lifted = await resume({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid(), host: holderHost(io.home, uid()), keygen: () => keygenOf(config) });
   const result = { ...lifted, integrity_gate: config.integrity_gate === true };
   emit(io, values.json, result, () => {
     io.stderr(`removed ${String(result.removed.length)} stops${result.fresh_lifted ? "; fresh state lifted" : ""}\n`);

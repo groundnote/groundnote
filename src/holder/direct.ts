@@ -56,6 +56,11 @@ const refused = (status: 400 | 404 | 413 | 415, reason: string): Outcome => ({ s
 const BUSY: Outcome = { status: 503, body: { error: "sealed-direct-busy" } };
 const UNSIGNED: Outcome = { status: 500, body: null };
 
+/** A refused signature names the check; a verification without verdict (timeout) is no refusal, the tool sends again. */
+function verdictOutcome(verdict: "refused" | "timeout"): Outcome {
+  return verdict === "timeout" ? BUSY : refused(400, "signature");
+}
+
 const KINDS: readonly DirectKind[] = ["revoke", "list", "probe"];
 
 /** Exactly one of the three paths, no query: anything else is `404`. */
@@ -189,15 +194,18 @@ class DirectHandler {
     if (cached !== null) return cached;
     return this.placed(peer, async () => {
       if (!this.deps.held.has(checked.sha256)) {
-        const ok = await this.deps.verify({ keygen: this.deps.keygen, instance: this.deps.instance, scope }, checked.strict, REVOKE_NAMESPACE, { bytes: checked.bytes, signature: line.signature });
-        if (!ok) return refused(400, "signature");
+        const verdict = await this.deps.verify({ keygen: this.deps.keygen, instance: this.deps.instance, scope }, checked.strict, REVOKE_NAMESPACE, { bytes: checked.bytes, signature: line.signature });
+        if (verdict !== "ok") return verdictOutcome(verdict);
         await this.deps.held.hold(line);
       }
       return this.receipt(scope, checked.sha256);
     });
   }
 
-  /** A list only for this holder and its current `state_id`, and only when every revocation it names is held (U1). */
+  /**
+   * A list only for this holder and its current `state_id`, and only when every revocation it names is held as one of
+   * its own scope (U1): a hash of another scope's revocation leaves the list incomplete.
+   */
   private async list(line: SignedLine, peer: string): Promise<Outcome> {
     const checked = precheck(this.gate, LIST_NAMESPACE, line);
     if (!checked.ok) return refused(400, checked.reason);
@@ -205,12 +213,12 @@ class DirectHandler {
     const stateId = this.deps.state.current().state_id;
     if (list.holder !== this.deps.holder) return { status: 409, body: { error: "sealed-revocation-list-state", reason: "holder" } };
     if (list.state_id !== stateId) return { status: 409, body: { error: "sealed-revocation-list-state", reason: "state-id" } };
-    if (!list.revoke_sha256.every((hash) => this.deps.held.has(hash))) return { status: 409, body: { error: "sealed-revocation-list-incomplete" } };
+    if (!list.revoke_sha256.every((hash) => this.deps.held.holds(hash, list.scope))) return { status: 409, body: { error: "sealed-revocation-list-incomplete" } };
     const cached = this.cached(checked.sha256);
     if (cached !== null) return cached;
     return this.placed(peer, async () => {
-      const ok = await this.deps.verify({ keygen: this.deps.keygen, instance: this.deps.instance, scope: list.scope }, checked.strict, LIST_NAMESPACE, { bytes: checked.bytes, signature: line.signature });
-      if (!ok) return refused(400, "signature");
+      const verdict = await this.deps.verify({ keygen: this.deps.keygen, instance: this.deps.instance, scope: list.scope }, checked.strict, LIST_NAMESPACE, { bytes: checked.bytes, signature: line.signature });
+      if (verdict !== "ok") return verdictOutcome(verdict);
       await storeList(this.deps.state, stateId, list.scope, line);
       return this.receipt(list.scope, checked.sha256);
     });

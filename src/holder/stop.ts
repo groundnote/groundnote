@@ -112,9 +112,12 @@ export function liftStops(stateDir: string, read: StopRead): string[] {
   return names;
 }
 
-/** `keygen`: the checked `ssh-keygen` of the holder's file, which checks each list's signature (4h). */
+/**
+ * `keygen`: the checked `ssh-keygen` of the holder's file, which checks each list's signature (4h); asked only out of a
+ * fresh state with a served scope, so lifting a stop needs no `ssh-keygen`.
+ */
 export interface ResumeInput extends OpenStateInput {
-  keygen: string;
+  keygen: () => string;
 }
 
 /**
@@ -142,7 +145,8 @@ export async function resume(input: ResumeInput): Promise<ResumeResult> {
     const unparsed = [...read.stops].filter(([, stop]) => stop === null).map(([name]) => name);
     if (unparsed.length > 0) throw new HolderError("sealed-holder-state-corrupt", `stop files that do not parse: ${unparsed.join(", ")}`);
     const current = state.current();
-    const unlisted = current.fresh ? await unlistedScopes({ state, held: new HeldRevocations(state), keygen: input.keygen, instance: input.instance, holder: input.holder }, state.servedScopes()) : [];
+    const served = current.fresh ? state.servedScopes() : [];
+    const unlisted = served.length > 0 ? await unlistedScopes({ state, held: new HeldRevocations(state), keygen: input.keygen(), instance: input.instance, holder: input.holder }, served) : [];
     if (unlisted.length > 0) {
       throw new HolderError("sealed-holder-fresh-unlisted", `no SealedRevocationList for state ${current.state_id} in: ${unlisted.join(", ")}`);
     }

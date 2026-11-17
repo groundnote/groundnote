@@ -17,7 +17,7 @@ const NOW = new Date("2026-11-12T10:00:00.000Z");
 const LOCAL = "a".repeat(64);
 
 function input(dir: string, overrides: Partial<OpenStateInput> = {}): ResumeInput {
-  return { dir, instance: "inst-a", holder: "h-abcd1234", now: NOW, uid: UID, host: { machine: "machine-a", boot: "boot-now", local: LOCAL }, keygen: KEYGEN, ...overrides };
+  return { dir, instance: "inst-a", holder: "h-abcd1234", now: NOW, uid: UID, host: { machine: "machine-a", boot: "boot-now", local: LOCAL }, keygen: () => KEYGEN, ...overrides };
 }
 
 function spooledCodes(dir: string): string[] {

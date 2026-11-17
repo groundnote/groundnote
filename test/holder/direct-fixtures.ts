@@ -35,7 +35,7 @@ export function epochOf(set: RecipientSet, signer: SshTestKey): ChannelEpoch {
 }
 
 export function stateInput(bench: Pick<Bench, "dir" | "holder">, now = NOW): ResumeInput {
-  return { dir: bench.dir, instance: "inst-a", holder: bench.holder, now, uid: UID, host: HOST, keygen: KEYGEN };
+  return { dir: bench.dir, instance: "inst-a", holder: bench.holder, now, uid: UID, host: HOST, keygen: () => KEYGEN };
 }
 
 /** A released state with `acme` and `beta` bootstrapped through first use. */
@@ -60,6 +60,8 @@ export interface Counted {
   count: { verify: number; sign: number };
   /** Holds every verification until `open` is called: the places stay taken (U6). */
   stall(): { open: () => void };
+  /** While true, every verification ends as an `ssh-keygen` killed at its time limit, without a verdict. */
+  timeouts: { on: boolean };
 }
 
 /** The real `ssh-keygen` behind doubles that count each spawn. */
@@ -67,12 +69,14 @@ export function counted(signing: SshTestKey): Counted {
   const count = { verify: 0, sign: 0 };
   const real = signingKeyPort({ keygen: KEYGEN, signingKey: signing.path, signEnv: { HOME: tempDir("holder-direct-home-") } });
   let gate: Promise<void> = Promise.resolve();
+  const timeouts = { on: false };
   return {
     count,
+    timeouts,
     verify: async (...args) => {
       count.verify += 1;
       await gate;
-      return verifyBySshKeygen(...args);
+      return timeouts.on ? "timeout" : verifyBySshKeygen(...args);
     },
     sign: (namespace, bytes) => {
       count.sign += 1;

@@ -197,7 +197,45 @@ describe("refusals before any spawn (pre-checks of 4d-1, V4)", () => {
   });
 });
 
+describe("a verification without verdict (R3, as 4f-1e-2b-1 point 8)", () => {
+  it("an ssh-keygen timeout answers sealed-direct-busy, holds nothing, and the same revocation sent again is receipted", async () => {
+    const ports = counted(b.signing);
+    const run = await running(b, ports);
+    try {
+      const line = revocation(b.keys.online);
+      ports.timeouts.on = true;
+      expect(await run.post("revoke", line)).toEqual({ status: 503, body: { error: "sealed-direct-busy" } });
+      expect(run.held.has(signedSha256(line.statement))).toBe(false);
+      expect(ports.count).toEqual({ verify: 1, sign: 0 });
+      ports.timeouts.on = false;
+      expect((await run.post("revoke", line)).status).toBe(200);
+      expect(run.held.has(signedSha256(line.statement))).toBe(true);
+    } finally {
+      await run.stop();
+    }
+  });
+});
+
 describe("lists for the holder's state (U1, V4)", () => {
+  it("a list of acme naming a revocation held for beta is incomplete and not stored", async () => {
+    const ports = counted(b.signing);
+    const run = await running(b, ports);
+    try {
+      const own = revocation(b.keys.online);
+      const foreign = revocation(b.other.online, { scope: "beta" });
+      expect((await run.post("revoke", own)).status).toBe(200);
+      expect((await run.post("revoke", foreign)).status).toBe(200);
+      const stateId = run.state.current().state_id;
+      const before = { ...ports.count };
+      const list = revocationList(b.keys.online, { holder: b.holder, state_id: stateId, revoke_sha256: [signedSha256(own.statement), signedSha256(foreign.statement)] });
+      expect(await run.post("list", list)).toEqual({ status: 409, body: { error: "sealed-revocation-list-incomplete" } });
+      expect(ports.count).toEqual(before);
+      expect(readdirSync(join(b.dir, "lists")).filter((name) => name.includes(`${stateId}.acme`))).toEqual([]);
+    } finally {
+      await run.stop();
+    }
+  });
+
   it("refuses a list of another scope's signer, one naming another scope, another holder or state, and one with unheld revocations", async () => {
     const ports = counted(b.signing);
     const run = await running(b, ports);
@@ -213,7 +251,9 @@ describe("lists for the holder's state (U1, V4)", () => {
       expect(await run.post("list", revocationList(b.keys.online, { ...base, revoke_sha256: [hash, "f".repeat(64)] }))).toEqual({ status: 409, body: { error: "sealed-revocation-list-incomplete" } });
       expect(ports.count).toEqual(before);
       expect(await run.post("list", revocationList(b.other.online, base))).toEqual({ status: 400, body: { error: "sealed-direct-refused", reason: "signature" } });
-      expect(await run.post("list", revocationList(b.keys.online, { ...base, scope: "beta" }))).toEqual({ status: 400, body: { error: "sealed-direct-refused", reason: "signature" } });
+      // Empty, so the beta list passes its completeness and only its signer decides; acme's hashes do not count for beta.
+      expect(await run.post("list", revocationList(b.keys.online, { ...base, scope: "beta", revoke_sha256: [] }))).toEqual({ status: 400, body: { error: "sealed-direct-refused", reason: "signature" } });
+      expect(await run.post("list", revocationList(b.other.online, { ...base, scope: "beta" }))).toEqual({ status: 409, body: { error: "sealed-revocation-list-incomplete" } });
       expect(readdirSync(join(b.dir, "lists")).filter((name) => !name.startsWith("."))).toEqual([]);
 
       const good = revocationList(b.keys.online, base);
