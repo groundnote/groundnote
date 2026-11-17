@@ -5,8 +5,10 @@ import type { SealedContext } from "../sealed/chain.js";
 import { trustedSshKeygen } from "../sealed/keygen-path.js";
 import type { RecipientSet } from "../sealed/statements.js";
 import { HolderClient } from "./client.js";
+import { directListenParts } from "../sealed/direct.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
+import { signingKeyPort, startDirect, type DirectListener } from "./direct.js";
 import type { EventInput } from "./event-schema.js";
 import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
@@ -15,6 +17,7 @@ import { holderHost, readMachineId } from "./lock.js";
 import { ownAuthKey } from "./own-key.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
+import { HeldRevocations, relayRound, rewindAfterPins, servedStrict, verifyBySshKeygen } from "./revocations.js";
 import { openState, type OpenedState } from "./state.js";
 import { StopWatch } from "./stop.js";
 import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./verify.js";
@@ -23,7 +26,9 @@ import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./ver
  * `groundnote keyholder run` and `first-use` (docs/architecture.md §16.14 4d-2): the always-on holder's process. It
  * holds the lock of `state_dir`, says hello with its `state_id`, polls its chains and pins, watches `stop.d/` on a
  * timer of its own, sends events and its heartbeat, and verifies the `standard` blobs the host serves (4e-2), also
- * while a stop stands; with `integrity_gate` set it runs the integrity gate (16.16 4f-1e-2). It releases and re-seals nothing yet: those gates come with 4i and 4j, and while `fresh` is true
+ * while a stop stands; with `integrity_gate` set it runs the integrity gate (16.16 4f-1e-2). It takes revocations from
+ * the host's relay in every poll and, with `direct` set, over the direct path (4h), in a fresh state and under a stop
+ * too. It releases and re-seals nothing yet: those gates come with 4i and 4j, and while `fresh` is true
  * or a stop stands they stay shut.
  */
 
@@ -65,7 +70,8 @@ export function requireBootstrap(report: PinReport, scope: string): PinReport {
   throw new HolderError("sealed-first-use-no-bootstrap", `no bootstrap of ${scope} was pinned: the scope is pinned already, or the host serves no strict epoch 1 for it`);
 }
 
-function keygenOf(config: HolderConfig): string {
+/** The checked `ssh-keygen` of the holder's file; `keyholder resume` needs it too, to check the lists (4h). */
+export function keygenOf(config: HolderConfig): string {
   const keygen = trustedSshKeygen(config.ssh_keygen);
   if (!keygen.ok) throw new HolderError(keygen.code, keygen.detail);
   return keygen.path;
@@ -101,6 +107,24 @@ interface Loop {
   verify: { deps: VerifyDeps; deferred: DeferredBlobs } | null;
   /** Null unless the holder's file sets `integrity_gate`: then the holder neither asks nor writes nor stops for it. */
   integrity: IntegrityGate | null;
+  /** The revocations held, shared with the direct listener, and the relay's cursor (R14). */
+  held: HeldRevocations;
+  relay: { since: string | null };
+}
+
+/** The host's relay of revocations (R14), after the pins, so a scope pinned this round is served at once. */
+function relay(loop: Loop, signal: AbortSignal): Promise<void> {
+  const { config } = loop.runtime;
+  return relayRound({
+    gate: { instance: config.instance, now: loop.runtime.now, strictOf: servedStrict(loop.state) },
+    keygen: loop.ctx.keygen,
+    held: loop.held,
+    verify: verifyBySshKeygen,
+    request: (path, cut) => loop.client.request("GET", path, undefined, cut),
+    cursor: loop.relay,
+    log: loop.runtime.log,
+    signal,
+  });
 }
 
 /** Spools and sends events without holding up the caller; a failure to spool is logged by its class, never lost silently. */
@@ -124,6 +148,8 @@ async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
     await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
+    rewindAfterPins(loop.relay, report.pinned);
+    await relay(loop, signal);
     if (loop.verify !== null) {
       await verifyRound({
         ...loop.verify,
@@ -233,12 +259,18 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     config.integrity_gate === true
       ? new IntegrityGate({ state, instance: config.instance, keygen: ctx.keygen, now: runtime.now, log: runtime.log, fetch: (cut) => client.request("GET", INTEGRITY_PATH, undefined, cut), send: sendTo, first: (key) => alarmed.first(key), holderKeys })
       : null;
-  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client };
+  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client, held: new HeldRevocations(state), relay: { since: null } };
   const stopWatching = watchStops(loop, () => {
     stopCheckAt = Date.now();
   });
+  let direct: DirectListener | null = null;
   try {
     runtime.log.info("holder-started", { state_id: state.current().state_id, fresh: state.current().fresh, start: state.started });
+    if (config.direct !== undefined) {
+      const sign = signingKeyPort({ keygen: ctx.keygen, signingKey: config.signing_key, signEnv: runtime.signEnv });
+      direct = await startDirect({ instance: config.instance, holder: config.holder, keygen: ctx.keygen, state, held: loop.held, now: runtime.now, log: runtime.log, verify: verifyBySshKeygen, sign }, directListenParts(config.direct.listen));
+      runtime.log.info("holder-direct-listening", { port: direct.port });
+    }
     if (state.lockCleared !== null) runtime.log.warn("holder-lock-cleared", { code: "sealed-holder-lock-cleared", pid: state.lockCleared.pid });
     // The fresh state's event was spooled where the state was made (`openState`, `reset-state`); this sends it.
     await notifier.flush();
@@ -268,6 +300,8 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     // No send at the end: unsent events stay in the spool for the next run, so the lock goes before launchd's SIGKILL.
     stopWatching();
     heartbeat.stop();
+    // Before the lock goes: no message is taken that the state could no longer hold.
+    await direct?.close();
     await endRun({ end, notifier, state });
     runtime.log.info("holder-stopped", {});
   }

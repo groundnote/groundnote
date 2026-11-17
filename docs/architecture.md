@@ -3884,7 +3884,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   `ssh-keygen`; the signature route decides by the signed statement alone (16.10); no existence leak; personal data in
   `statement` classified; no MCP path.
 
-**4c Signer tool `groundnote sealed op`** (built 2026-11-12, D434; the manual proof with Secretive and Touch ID is open). Runs on the operator's machine, like `sealed create` (3e). Proposed and built so, open for the review: `sign` and `revoke` take the pinned strict epoch of `--scope` from the local pin store; none pinned is `sealed-pin-behind` (exit 1, as in 3e), a key outside it `sealed-operation-signer`, both before the host is asked, and every signature is checked locally with `verifyOperation` (or `verifyScopeStatement` for the `revoke-op`) against that epoch before it is sent. The read answer of 4b names no sealing head, so `sign` asks `GET /v1/sealed/:scope/next?kind=` for every kind of the operation, as 3e does (the grant needs `sealed-write` besides `sealed-release`), and compares each head with `comparePin` of `sealed create`: it signs only where the head equals the pinned epoch; a host ahead of the pin is `sealed-pin-behind`, a host behind it `sealed-host-behind-pin`, another hash `sealed-chain-fork`, both alarms with exit 3. `--key <file>` is what `ssh-keygen -Y sign -f` takes: the `.pub` of a key in the local agent (Secretive) or a key file, its public key read from the `.pub`. "Never through a forwarded agent": `sign` and `revoke` refuse to run in an SSH session (`SSH_CONNECTION` or `SSH_CLIENT` set, `sealed-op-forwarded-agent`) and pass `ssh-keygen` only `HOME` and `SSH_AUTH_SOCK`. Further CLI codes: `sealed-op-declined` (no `ja`), `sealed-op-sign-failed`, `sealed-signer-state-corrupt`. The label check against the own newest confirmation is built with an empty list until PR 6 fills it. The bound shown (Q9) is `max_releases` × the releasing holders of the pinned chains, counted as distinct ids as an upper bound: the interactive holders of the strict chain, those of the standard chain where it is pinned, and its always-on holder only where it is pinned and a ref's kind is not floored by the pinned strict epoch. The SSH session check reads environment variables: it guards against a slip, it is no boundary. Shown host texts are made visible, cut to 30 combining marks with `[+n marks]` where a run was cut, and JSON-quoted. The `revoke-op` warning names every holder with a `signing_key` of the pinned chains (P14) and the holder stop as the remedy until 4h brings receipts.
+**4c Signer tool `groundnote sealed op`** (built 2026-11-12, D434; the manual proof with Secretive and Touch ID is open). Runs on the operator's machine, like `sealed create` (3e). Proposed and built so, open for the review: `sign` and `revoke` take the pinned strict epoch of `--scope` from the local pin store; none pinned is `sealed-pin-behind` (exit 1, as in 3e), a key outside it `sealed-operation-signer`, both before the host is asked, and every signature is checked locally with `verifyOperation` (or `verifyScopeStatement` for the `revoke-op`) against that epoch before it is sent. The read answer of 4b names no sealing head, so `sign` asks `GET /v1/sealed/:scope/next?kind=` for every kind of the operation, as 3e does (the grant needs `sealed-write` besides `sealed-release`), and compares each head with `comparePin` of `sealed create`: it signs only where the head equals the pinned epoch; a host ahead of the pin is `sealed-pin-behind`, a host behind it `sealed-host-behind-pin`, another hash `sealed-chain-fork`, both alarms with exit 3. `--key <file>` is what `ssh-keygen -Y sign -f` takes: the `.pub` of a key in the local agent (Secretive) or a key file, its public key read from the `.pub`. "Never through a forwarded agent": `sign` and `revoke` refuse to run in an SSH session (`SSH_CONNECTION` or `SSH_CLIENT` set, `sealed-op-forwarded-agent`) and pass `ssh-keygen` only `HOME` and `SSH_AUTH_SOCK`. Further CLI codes: `sealed-op-declined` (no `ja`), `sealed-op-sign-failed`, `sealed-signer-state-corrupt`. The label check against the own newest confirmation is built with an empty list until PR 6 fills it. The bound shown (Q9) is `max_releases` × the releasing holders of the pinned chains, counted as distinct ids as an upper bound: the interactive holders of the strict chain, those of the standard chain where it is pinned, and its always-on holder only where it is pinned and a ref's kind is not floored by the pinned strict epoch. The SSH session check reads environment variables: it guards against a slip, it is no boundary. Shown host texts are made visible, cut to 30 combining marks with `[+n marks]` where a run was cut, and JSON-quoted. The `revoke-op` warning names every holder with a `signing_key` of the pinned chains (P14) and the holder stop as the remedy; since 4h it names only the holders without a verified receipt.
 
 - Files: `src/ops/cli-sealed-op.ts`: `sealed op new` (draft through the API, prints the op), `sealed op show <op>`,
   `sealed op sign <op> --scope <s> --instance <name> --key <file.pub>`, `sealed op revoke <op> --scope <s> --instance
@@ -3897,7 +3897,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   Europe/Berlin), asks `ja` and signs with `ssh-keygen -Y sign -n groundnote-sealed-op` from `trustedSshKeygen`, with
   the signer's key, never through a forwarded agent.
 - Local state: `$XDG_CONFIG_HOME/groundnote/sealed-signer/<instance>/<scope>/` beside the pin store (0700, files
-  0600, written by rename under a lock): every revocation it signed; receipts join with 4h.
+  0600, written by rename under a lock): every revocation it signed; beside it `receipts.jsonl`, the verified receipts of 4h.
 - Migrations: none. Codes (CLI): `sealed-operation-lifetime` (4a), `sealed-op-label-redacted`,
   `sealed-op-label-mismatch`, `sealed-op-sid-revoked`, `sealed-statement-not-canonical`, and as built
   `sealed-op-declined`, `sealed-op-forwarded-agent`, `sealed-op-sign-failed`, `sealed-signer-state-corrupt`, with
@@ -4038,8 +4038,9 @@ review):
   unread (R4 of the review), so a host cannot spend an `ssh-keygen` per invented confirmation.
 - `first-use` ends with the bootstrap of its scope: a run that pins none, because the scope is pinned already or the
   host serves no strict epoch 1 for it, is `sealed-first-use-no-bootstrap` (exit 1), never a silent exit 0 (R5).
-- `resume` out of a fresh state: the lists and their check arrive with 4h, so until then every served scope counts as
-  unlisted and `resume` lifts the fresh state only while no scope is served (`sealed-holder-fresh-unlisted`).
+- `resume` out of a fresh state: since 4h it lifts the fresh state only where every served scope has its
+  `SealedRevocationList` for the current `state_id`, verified and complete (`sealed-holder-fresh-unlisted` names the
+  scopes without one; 16.14 4h).
 - `run` reads `stop.d/` every second on a timer of its own, apart from the poll, so a host that holds a request open
   never delays a stop; it polls hello and chains every 60 seconds, each request within 45 seconds in all
   (`REQUEST_DEADLINE_MS`: the 30 s of the long poll of 4g and 15 s for signature, handshake and answer), so a host that
@@ -4950,6 +4951,62 @@ and the holder's gate does not stop for a service that is down, since the ping o
 
 **4h Direct path and receipts** (Q8, D427; before any release on the holder, S3).
 
+**Built so** (2026-11-17; the manual proof with Touch ID on the MacBook and the always-on holder is open, prepared as
+one operator script beside `tresor-nachweis.sh` in hq). The wire form both ends share is `src/sealed/direct.ts`;
+proposed and built so, open for the review:
+
+- **Transport.** Plain HTTP on the private interface `direct.listen` (`<IPv4>:<port>` or `[<IPv6>]:<port>`, never a
+  wildcard; only loopback, RFC 1918, 100.64.0.0/10, `fc00::/7` and `::1`, an IPv4-mapped form checked as IPv4), no
+  channel key: every message and every answer is a statement signed as in 16.5, so the address carries
+  no trust and the signer tool pins the holder by the `signing_key` of its pinned chains. Three requests, each `POST`
+  with a JSON body, anything else `404 sealed-direct-refused`: `/direct/v1/revoke` and `/direct/v1/list` take
+  `{statement, signature}` as signed and answer `200` with the `SealedRevokeReceipt` as signed (`{statement,
+  signature}`; for a list its `revoke_sha256` is the SHA-256 of the list's signed bytes); `/direct/v1/probe` takes
+  `{v, instance, scope, nonce}` and answers the `SealedHolderState` over that nonce. Body limits per path before any
+  parse (revoke 8 KiB, probe 1 KiB, list 1 MiB); refusals `400|404|413|415 sealed-direct-refused` with a `reason` naming
+  the check, never a value, `503 sealed-direct-busy`, `409 sealed-revocation-list-state` and `409
+  sealed-revocation-list-incomplete` (a list naming a revocation the holder does not hold; not stored).
+- **Listener bounds** (security review of 4h, S1, S2): the connection bounds of 4d-1, shared through
+  `src/sealed/peer-limits.ts` (4 per address, 16 per /64, 256 in all, a first request within 10 s, checked every
+  second); only `content-type: application/json`, else `415`, before the body is read.
+- **Spawn budget** (U6): one `ssh-keygen` (verify or sign) at a time per peer address and four for the listener; a
+  message without a place gets `503` at once and waits for none; an `ssh-keygen` that gives no verdict in time is
+  answered `503 sealed-direct-busy` as well, never as a refusal. Pre-checks before a place is taken: limit, JSON,
+  canonical form, `instance`, a served scope (a pinned strict epoch), `at` not beyond the clock plus 5 minutes, and for
+  a list its holder and its `state_id`. A revocation already held is answered from the receipts this process signed
+  for the current `state_id`, without a spawn; after a restart it is signed once more under the budget, never
+  verified again.
+- **Holder state.** A revocation is appended to `revocations.jsonl` through the serial writer and synced before its
+  receipt is signed (B2); the process keeps an index by SHA-256 of the signed bytes, read at start. A list is stored as
+  `lists/<state_id>.<scope>.json` (`{statement, signature}`), replacing an earlier one of the same state and scope.
+  `keyholder resume` out of a fresh state verifies, per served scope, that list's signature against the pinned strict
+  chain and that every hash it names is held; `ssh-keygen` is needed only there, so a `resume` of a state that is not
+  fresh does not check it; the same function serves the release gate of 4i.
+- **Relay** (R14): the host serves `GET /keyholder/v1/revocations?since=<instant>` in the channel of 4d-1, the
+  revocations of the scopes whose chains name the holder ordered by `received_at`, scope and op, at most 256, `since`
+  inclusive (the holder skips what it holds without a spawn). The holder asks it in every poll round, remembers the
+  newest `received_at` in memory (a start reads everything once) and verifies at most 64 new revocations a round, so a
+  host cannot turn invented ones into a spawn flood. The cursor goes back to the start once a new epoch is pinned, since
+  a revocation refused before may hold against it. A timeout of the relay is a transport error and leaves the cursor
+  where it was. A revocation with `at` beyond the clock plus 5 minutes is refused and read again only after a restart
+  (the direct path delivers it). The poll round is the relay's only trigger until 4g adds the holder's own requests;
+  "with every request of 4g" below is open until then.
+- **Signer tool.** Holder addresses come from `<config dir>/sealed-signer/<instance>/direct.json` (`{v: 1, holders:
+  [{holder, url}]}`, `url` `http://<ip>:<port>`, 0600 in 0700 levels), never from the host. `sealed op revoke` keeps
+  the revocation, sends it straight to every holder with a `signing_key` of the pinned chains and only then to the
+  host, so a host that is down or withholds delays nothing, and a failure of the signer's own state (`direct.json` unreadable
+  or too open, a receipt that cannot be kept) leaves that holder unreceipted as `signer-state` and never stops the
+  revocation; verified receipts go to `receipts.jsonl` beside
+  `revocations.jsonl`. `sealed revocations status --scope --instance` probes every such holder and exits 1 with
+  `sealed-revoke-unreceipted` while a holder lacks a receipt for its current `state_id` for any revocation or its
+  probe fails, naming the holders and the holder stop; it also says per holder whether a list for its current
+  `state_id` was receipted. `sealed revocations resend --holder --scope --instance --key` probes, sends every revocation,
+  then signs (Touch ID) and sends the `SealedRevocationList` for the probed `state_id`. A receipt or state is taken only
+  when it verifies against that holder's `signing_key` in the pinned chains and its `instance`, `scope`, `holder`,
+  `revoke_sha256` (or `nonce`) equal the request's, else `sealed-receipt-mismatch`. `sealed pin` names every holder a
+  newly pinned epoch adds and the `resend` it needs: the list needs a person's Touch ID, so the pin does not send it by
+  itself.
+
 - Config (R11): holder file `direct.listen` (a private interface of the always-on holder's machine), read here.
 - Files, holder: `src/holder/direct.ts`, the listener (the interactive holder's local socket comes with PR 6); the
   holder proves its `signing_key` from the signed chain to the signer tool, accepts only a `SealedRevoke` or a
@@ -4965,24 +5022,25 @@ and the holder's gate does not stop for a service that is down, since the ping o
   the listener as a whole (a fixed number at a time); a flood fills it, every further message gets
   `sealed-direct-busy`, a revocation sent meanwhile stays unreceipted, and `sealed revocations status` warns for that
   holder and names the holder stop; the host's relay (below) still delivers. The holder also takes the revocations the
-  host relays (`GET /keyholder/v1/revocations?since=`, and with every request of 4g) into the same file through the
+  host relays (`GET /keyholder/v1/revocations?since=`, in every poll round; with every request of 4g is open until 4g) into the same file through the
   serial writer of 4d-2; a revocation the holder holds binds from then on, also after a restart.
 - Files, host (R14): `GET /keyholder/v1/revocations?since=` in the channel of 4d-1 serves the signed revocations
   verbatim (`sealed_operation_revoke` of 4b; `lock`, `unlock`, `delete` from PR 8) of the scopes whose chains name
-  the holder, in the order stored.
+  the holder, ordered by `received_at`, scope and op, at most 256 per answer, `since` inclusive.
 - Files, signer tool: every revocation `sealed op revoke` signs (and from PR 8 `lock`, `unlock`, `delete`) goes to the
   host and straight to every holder with a `signing_key` in the scope's pinned chains. `groundnote sealed revocations
   status` probes every holder over the direct path for its signed `state_id` and counts, per revocation, only receipts
   that name the holder's current `state_id`: a new `state_id` makes every revocation missing for that holder again
   (U1). A probe that fails, or whose `SealedHolderState` does not verify, makes the holder count as missing for every
-  revocation, never with a cached `state_id` (V6). It warns loudly and names the holders missing and the holder stop. After a new epoch is pinned, each added
-  holder gets the whole list; `groundnote sealed revocations resend --holder <h-id>` sends a holder every revocation of
+  revocation, never with a cached `state_id` (V6). It warns loudly and names the holders missing and the holder stop. After a new epoch is pinned, `sealed pin` names each added
+  holder and the `resend` it needs, and sends nothing itself (the list needs Touch ID, 16.8 and 16.9 say "sends"; see D434); `groundnote sealed revocations resend --holder <h-id>` sends a holder every revocation of
   the scope and then a `SealedRevocationList` for the `state_id` its probe gave, which the person signs (Touch ID).
-  Holder addresses come from the operator's own file in the signer state directory, never from the host (proposed).
+  Holder addresses come from the operator's own `direct.json` in the signer state directory, never from the host. The list of a `resend` is checked against the revocations of its scope only. Interactive holders stay unreceipted until PR 6: `status` warns for them, and the receipt check looks at the entry of the always-on holder.
   Residual (16.8): the list holds what this signer tool knows; a revocation only another signer's tool knows reaches
   the holder when that signer resends too.
-- Migrations: none. Codes (proposed): `sealed-revoke-unreceipted` (warning), `sealed-receipt-mismatch`, holder
-  `sealed-direct-refused`, `sealed-direct-busy`, `sealed-revocation-list-state`; `sealed-holder-fresh-unlisted` (4d-2).
+- Migrations: none. Codes (built): `sealed-revoke-unreceipted` (warning), `sealed-receipt-mismatch`, holder
+  `sealed-direct-refused` (400, 404, 413, 415), `sealed-direct-busy`, `sealed-revocation-list-state`,
+  `sealed-revocation-list-incomplete`; `sealed-holder-fresh-unlisted` (4d-2).
 - Tests: a receipt round trip; no receipt when the sync fails; a receipt of another revocation, holder, instance, scope
   or `state_id` clears nothing; a receipt signed with the `auth_key` is refused; a message that is no `SealedRevoke`,
   list or probe, or one by B's signer, is refused, before a spawn wherever the pre-checks decide (the spawn function a
@@ -4997,7 +5055,9 @@ and the holder's gate does not stop for a service that is down, since the ping o
   delivered list `resume` lifts `fresh`. **A revocation received over the direct path, then a restart of the holder,
   then a host that withholds it: the holder still refuses** (B2; checked again in 4i's release).
 - Proof: manual on the MacBook: `sealed op revoke` signed with Secretive and Touch ID reaches the always-on holder past
-  the host, its receipt clears the warning; with the holder unreachable the warning names it and the holder stop;
+  the host, its receipt clears the warning for that holder (an interactive holder of the chains stays named until PR 6
+  brings its local socket, as the contract says; the proof checks the always-on holder's entry of `status --json`);
+  with the holder unreachable the warning names it and the holder stop;
   after `keyholder reset-state` the warning names the holder until `sealed revocations resend` (the list signed with
   Touch ID) is receipted, and only then does `keyholder resume` lift `fresh`.
 - Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations, lists
