@@ -69,12 +69,14 @@ describe("sealed.purposes and sealed.release (16.3)", () => {
     expect(SealedConfig.parse(base)).toMatchObject({ purposes: {}, release: { operation_max_days: 7, auto_wait_s: 20 } });
   });
 
-  it("admits 1 to 7 whole days and a wait of 0 to 30 whole seconds only, and refuses every other release key", () => {
+  it("admits 1 to 7 whole days, a wait of 0 to 30 and a value ttl of 1 to 120 whole seconds only, and refuses every other release key", () => {
     for (const days of [1, 7]) expect(SealedConfig.safeParse({ ...base, release: { operation_max_days: days } }).success, String(days)).toBe(true);
     for (const days of [0, 8, 2.5]) expect(SealedConfig.safeParse({ ...base, release: { operation_max_days: days } }).success, String(days)).toBe(false);
     for (const wait of [0, 30]) expect(SealedConfig.safeParse({ ...base, release: { auto_wait_s: wait } }).success, String(wait)).toBe(true);
     for (const wait of [-1, 31, 1.5]) expect(SealedConfig.safeParse({ ...base, release: { auto_wait_s: wait } }).success, String(wait)).toBe(false);
-    for (const key of ["delivery_ttl_s", "interactive_ttl_s"]) expect(SealedConfig.safeParse({ ...base, release: { [key]: 1 } }).success, key).toBe(false);
+    for (const ttl of [1, 120]) expect(SealedConfig.safeParse({ ...base, release: { delivery_ttl_s: ttl } }).success, String(ttl)).toBe(true);
+    for (const ttl of [0, 121, 1.5]) expect(SealedConfig.safeParse({ ...base, release: { delivery_ttl_s: ttl } }).success, String(ttl)).toBe(false);
+    expect(SealedConfig.safeParse({ ...base, release: { interactive_ttl_s: 1 } }).success).toBe(false);
   });
 
   it("takes a purpose with its basis and optional scopes, strictly", () => {

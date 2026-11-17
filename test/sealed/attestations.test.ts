@@ -29,6 +29,7 @@ import { devApp, devEnv } from "../http/fixture.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { closeStores } from "../support/db.js";
 import { CHAIN_CTX, chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
 
 // Verification on the host (architecture.md §16.14 4e-1). Invented holders, keys and values only (AGENTS.md); X25519
 // and ed25519/ECDSA test keys, never a Secure Enclave key.
@@ -248,7 +249,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
       startedAt: new Date(NOW.getTime() - 60 * 60_000),
       chainKeys: () => new Set(),
     };
-    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb, peer: () => "10.0.0.7", integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
+    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb, peer: () => "10.0.0.7", callers: new CallerStore(30_000), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
   }
 
   function headers(method: "GET" | "POST", path: string, body: Uint8Array = new Uint8Array()): Record<string, string> {
@@ -433,7 +434,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
         read += 1;
         return { ok: false, code: "sealed-channel-tls-missing", detail: "none" };
       },
-      deps: { gate: {} as ChannelGate, presence: new ChannelPresence(), scopes: ["acme"], epochs: () => [], scopeDb: () => s.db, integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) },
+      deps: { gate: {} as ChannelGate, presence: new ChannelPresence(), scopes: ["acme"], epochs: () => [], scopeDb: () => s.db, callers: new CallerStore(30_000), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) },
     });
     expect(channel).toEqual({ status: { state: "off" }, listener: null, detail: null });
     expect(read).toBe(0);
@@ -484,7 +485,7 @@ describe("scope before existence (16.14 4e-1, S1)", () => {
       chainKeys: () => new Set(),
     };
     const scopeDb = (name: string): Db | undefined => (name === "acme" ? f.db : name === "beta" ? beta : undefined);
-    const channel = createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes: ["acme", "beta"], epochs: () => [], scopeDb, peer: () => "10.0.0.7", integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
+    const channel = createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes: ["acme", "beta"], epochs: () => [], scopeDb, peer: () => "10.0.0.7", callers: new CallerStore(30_000), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
 
     async function send(holder: string, auth: SshTestKey, statement: Record<string, unknown>): Promise<{ status: number; text: string }> {
       const signed = signStatement(alwaysOnKey, ATTEST, statement);

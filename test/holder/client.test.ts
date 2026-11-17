@@ -20,6 +20,7 @@ import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-key
 import { tempDir } from "../support/db.js";
 import { holderConfig } from "./client-fixtures.js";
 import type * as Integrity from "../../src/holder/integrity.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
 
 // `checkIntegrity` as it is, recording the `holderKeys` the running holder hands it (R2 of the review of 4f-1e-2b-2).
 const checked = vi.hoisted(() => ({ holderKeys: [] as unknown[] }));
@@ -113,6 +114,7 @@ beforeAll(async () => {
       chainKeys: () => new Set(),
     },
     presence,
+    callers: new CallerStore(30_000),
     scopes: ["acme"],
     epochs: () => (named === null ? [] : [namedEpoch(named)]),
     scopeDb: () => undefined,
