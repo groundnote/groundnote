@@ -21,7 +21,9 @@ under a starved CPU or disk (a nice value of 19, SCHED_IDLE or the idle IO class
 writes anything, so no finding is spooled and nothing is pushed; and a finding it did write, the new root can remove
 before the retry timer sends it. The reliable way beside it is the journal service of step 6: it reads the line
 `pam_unix` writes before the shell from the journal, with a share of CPU, disk and memory of its own, and pushes the
-same session within seconds ([architecture.md §16.14 4f-2b, §16.16 "As built, 4f-2b-1"](../architecture.md)). The integrity manifest
+same session within seconds, with the caller's uid as `from_uid`. It makes the hook's limit harder to use, it does not
+close it: a root who kills the hook and acts within milliseconds, before the service's push, can still suppress the
+report without a trace ([architecture.md §16.14 4f-2b, §16.16 "As built, 4f-2b-1"](../architecture.md)). The integrity manifest
 ([Report the host's integrity](host-integrity.md)) binds the
 PAM files and keeps those paths small; a silent exploit root stays a carried risk.
 

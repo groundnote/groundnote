@@ -4822,9 +4822,15 @@ at once (`cgroup.kill`) has the shell within milliseconds, before that 2xx. What
 the ping stays away and the dead-man check alerts after its grace; set the cursor past the session and restart the
 unit, which is itself a finding `restart` (every start but the first), sent until its 2xx and holding the ping back;
 swap or `mask` the unit, which the manifest binding of 4f-2b-3 shows. Left: root that reads the credentials and fakes
-or withholds pings and findings (the limit already named). So the report can come late, but it comes. The reason for
-a late report over a PAM line that fails closed: locking the operator out during a fault weighs more than a late but
-certain report. **No dedup** between hook and service (S12 of the security review of 4f-2b-1, decided by the
+or withholds pings and findings (the limit already named). **S5 is made harder, not closed** (S19 of the security
+review of 4f-2b-1): closed is the suppression by starving the hook, by limits of the caller's cgroup or by a flood
+without a fast root; open is a root who acts within the window after the hook's death, in milliseconds: freeze the
+unit, swap `/usr/bin/curl` for a moment (`ProtectSystem=` binds it read-only for the unit, not for root), thaw it, and
+the service takes its push for a 2xx; the CA store with `/etc/hosts`, or `ptrace`, do the same. Closing it would take a
+PAM line that fails closed, which is rejected because locking the operator out during a fault weighs more than this
+residual (decided by the coordinator, 2026-11-17), or a confirmation from outside the host before the shell, named here
+only as a possible later way, with no cut or plan of its own: against root on the host 4f-2b hardens no further
+(decided by the coordinator, 2026-11-17). **No dedup** between hook and service (S12 of the security review of 4f-2b-1, decided by the
 coordinator, 2026-11-17; it replaces condition 1 of the coordinator, one push per session): every marker the hook
 writes as root the new root shell can write as well, so a sudoer who kills the hook in a scope delegated to them
 (`cgroup.kill`) and writes the markers itself would make the service skip the session, and a bound by seconds (R1 of
@@ -7236,7 +7242,8 @@ hook changes).
      the ping; `mask` or a changed unit gives a manifest mismatch and the
      holder's gate stops; `SIGSTOP` withholds the ping and the dead-man alerts after its grace. Root that reads
      `root-watch.conf` and pings by hand is the limit of the guide ("a root who is in removes the hook after the push
-     has gone out"), with a window of seconds. A journal removed after the push changes nothing; before it, the next
+     has gone out"), within the window after the hook's death, which a fast root can use to suppress the report
+     without a trace (S19, 16.14 4f-2b; the VM proof measures how long it is). A journal removed after the push changes nothing; before it, the next
      read finds `rotated` or `journal-reset` (whether `journalctl --follow` keeps reading a removed open file: VM).
      journald's rate limit per unit can drop the `pam_unix` line when the caller floods from its own scope; journald
      writes `JOURNAL_DROPPED` (`_TRANSPORT=driver`, the unit named) only with the next line of that unit, so a flood
@@ -7245,9 +7252,12 @@ hook changes).
      that still comes is a finding `dropped`, without the session's fields. A full `/dev/log` queue blocks `syslog()` rather than dropping (VM). Unchanged: only the PAM
      services of the list; `doas` (c3) and every other way to root without PAM are not covered.
   7. **Contracts**, none breaking: the payload `root-session` v1 gains `via: "hook" | "journal"` on both ways (a2; its
-     receiver is the operator's service, the hook's test of the exact keys changes with it); the payload
-     `{v: 1, kind: "root-watch-gap", host, reason, from, to, count, at}` (the service; for `reason: "restart"` `from` is
-     the time of the cursor read at the start, `to` the `at` of the last status, `count` null); `root-watch.conf` (the operator) and the cursor file (the service);
+     receiver is the operator's service, the hook's test of the exact keys changes with it), and from the service
+     `from_uid` after `from_account`, the uid after `by` in the line (S20, additive, `v` stays 1; the hook has no such
+     value); the payload `{v: 1, kind: "root-watch-gap", host, reason, from, to, count, at}` (the service; for
+     `reason: "restart"` `from` is the time of the cursor read at the start, `to` the `at` of the last status, `count`
+     null; for `forged` and `unverified` also `pairs`, at most 10 distinct `{service, from_account, from_uid}`, and
+     `more`, the count of further distinct ones); `root-watch.conf` (the operator) and the cursor file (the service);
      `RootWatchStatus` (single writer the service, read by doctor only) with the rows `sealed-root-watch` and
      `sealed-doas` in the doctor table of `docs/cli.md`. `root-push.conf`, `report.json` and the hello stay as they are.
      Names, the bounds 1 s, 3.5 s, canary 5 minutes and status 3 minutes, and `forged` per minute: a1–a4.
@@ -7308,7 +7318,10 @@ hook changes).
      a check, and a sender already gone has no `/proc` entry to read. Without `_EXE` (the sender gone before journald
      looked into `/proc`): sshd, login and run0 count on `_UID=0`; root sessions of sudo, su or pkexec are bundled like
      `forged` into one finding `unverified` per minute with their count, never a push per line, so a flood of such
-     lines from processes that end at once queues nothing before a real session; loud rather than lost.
+     lines from processes that end at once queues nothing before a real session; loud rather than lost. A bundle names
+     its accounts (`pairs`, `more`), so a flood of one account hides no line of another; while a bundle is open the
+     cursor is held and goes out with the bundle's finding, so a kill before that finding re-reads the lines, and
+     SIGTERM or SIGINT first flushes the bundles and tries the queue once.
      `pending_since` is the time the oldest entry still queued was queued, so a growing backlog never looks fresh. The `Accepted` line takes the check of an sshd line and
      needs its `_EXE`. A `MESSAGE_ID` of `JOURNAL_DROPPED` from another transport than `driver` counts as forged. `forged`
      goes out 60 s after the first such line of a window, or when the reader ends, with the count and span; a count not
@@ -7341,7 +7354,8 @@ hook changes).
   8. **Open, the operator's VM proof (F5)** beside 16.14 4f-2b-1: the real `_EXE` and `_UID` of `su` and `pkexec`;
      `Accepted` and session line of one `_PID`; S5 replayed with the time to the finding; a flood from the session's
      scope and `kill -9` of the scope, without the drop-in silence, with it the session (S8); `SplitMode` and a vacuum
-     (S10) and a vacuum while the service runs; the extended attribute `user.journald_log_ratelimit_*` on the caller's
+     (S10) and a vacuum while the service runs; the length of the window from the hook's death to the service's 2xx
+     (S19); the extended attribute `user.journald_log_ratelimit_*` on the caller's
      own scope, which may override the drop-in (S8); a hook killed by `cgroup.kill` in a delegated scope, the service
      still pushing (S12); the exec race of S13 and the real `_UID` of each service; `kill -9`, refused `stop`, a reboot at the cursor,
      `systemd-analyze security`, and whether `@system-service` allows every call of bash, `jq`, `curl` and `sync`.
