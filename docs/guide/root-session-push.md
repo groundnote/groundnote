@@ -141,9 +141,10 @@ unreachable still works and leaves a finding in the spool.
 
 The hook runs in the caller's process; the journal service does not. It follows the journal from a cursor of its own,
 takes a root session only from fields journald sets itself (never from what a program claims about itself), and
-pushes to the same fail URL. The hook leaves markers in `/run/groundnote-root-push/sessions`, a directory only root
-writes; the service skips a session the hook has pushed and pushes every other, so each session is pushed once, and
-in doubt twice. The hook always pushes, whatever the directory holds. A gap in what it read (a journal rotated past its cursor, another journal
+pushes to the same fail URL. Both ways push every session, so where both get through you receive it twice, once with
+`"via":"hook"` and once with `"via":"journal"`: expected, and at common dead-man services a second alert on a check
+that is already failing changes nothing. There is no dedup on purpose: anything the hook could leave for the service,
+the new root could write as well. A gap in what it read (a journal rotated past its cursor, another journal
 after a reboot without a persistent journal, a missing or broken cursor), a message journald dropped, a line that
 claims to be a session without coming from one of the programs that open sessions, and journald settings that could
 lose a line, are each a finding at the fail URL (`"kind":"root-watch-gap"` with a `reason`). Every 5 minutes it writes
@@ -196,8 +197,8 @@ so the sessions of this guide come again, each with `"via":"journal"`). Your hea
 within a minute. `sudo cat /var/lib/groundnote-integrity/root-watch/status.json` shows `"state":"ok"` and
 `"storage":"persistent"`.
 
-**Check:** `sudo -k; sudo true` alerts once, not twice: with `"via":"hook"` when the hook got through, else with
-`"via":"journal"` within seconds. `sudo systemctl stop groundnote-root-watch` is refused. `sudo systemctl kill -s KILL
+**Check:** `sudo -k; sudo true` gives a finding with `"via":"hook"` before the prompt and one with `"via":"journal"`
+within seconds. `sudo systemctl stop groundnote-root-watch` is refused. `sudo systemctl kill -s KILL
 groundnote-root-watch` is followed by a restart 2 seconds later, at its cursor, without a finding. `sudo journalctl
 -t groundnote-root-watch` names a refused configuration or a journald setting it does not accept, never a URL.
 
