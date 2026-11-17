@@ -21,6 +21,8 @@ export const INTEGRITY_PATH = "/keyholder/v1/integrity";
 export const INTEGRITY_CHECK_MS = 60 * 60_000;
 /** b8: 2 hours without `ok`, transport errors and waits included, add the stop `overdue`. */
 export const INTEGRITY_OVERDUE_MS = 2 * 60 * 60_000;
+/** The alarm `overdue` at most once per `since` and this span, over restarts (launchd restarts a crash after 10 s). */
+export const OVERDUE_ALARM_MS = 60 * 60_000;
 
 type Verify = typeof verifySshSignature;
 
@@ -98,8 +100,9 @@ export class IntegrityGate {
     const stored = this.deps.state.integrity();
     const ahead = stored !== null && !(Date.parse(stored.since) <= now.getTime());
     const gap = stored === null ? Number.POSITIVE_INFINITY : now.getTime() - Date.parse(stored.seen_at);
-    const since = stored !== null && (ahead || gap <= INTEGRITY_OVERDUE_MS) ? stored.since : now.toISOString();
-    await this.deps.state.writeIntegrity({ manifest: stored?.manifest ?? null, since, seen_at: now.toISOString(), after_fresh: stored?.after_fresh ?? true });
+    const kept = stored !== null && (ahead || gap <= INTEGRITY_OVERDUE_MS);
+    const since = kept ? stored.since : now.toISOString();
+    await this.deps.state.writeIntegrity({ manifest: stored?.manifest ?? null, since, seen_at: now.toISOString(), after_fresh: stored?.after_fresh ?? true, overdue_alarm_at: kept ? stored.overdue_alarm_at : null });
     const at = Date.parse(since);
     this.okAt = Number.isFinite(at) && at <= now.getTime() ? at : Number.NEGATIVE_INFINITY;
     return this.okAt;
@@ -241,28 +244,39 @@ export class IntegrityGate {
     const record = this.deps.state.integrity();
     const fresh = record?.after_fresh ?? true;
     const manifest = outcome.repeat ? (record?.manifest ?? null) : outcome.manifest;
-    await this.deps.state.writeIntegrity({ manifest, since: now.toISOString(), seen_at: now.toISOString(), after_fresh: fresh && outcome.repeat });
+    await this.deps.state.writeIntegrity({ manifest, since: now.toISOString(), seen_at: now.toISOString(), after_fresh: fresh && outcome.repeat, overdue_alarm_at: null });
     this.okAt = now.getTime();
     if (outcome.repeat) return;
     this.deps.log.info("holder-integrity-accepted", { seq: outcome.manifest.seq, after_fresh: fresh });
     await this.deps.send([{ code: "sealed-manifest-accepted", ...(fresh ? { reason: "after-fresh" } : {}) }]);
   }
 
-  /** b8: after 2 hours without `ok` the stop and the event as for a missing report. */
+  /**
+   * b8: after 2 hours without `ok` the stop and the event as for a missing report. The alarm once per process and, over
+   * restarts, once per `since` and `OVERDUE_ALARM_MS` from `manifest.json`: a poll that throws at every start reaches
+   * this at every start (point 6). Sent before the time is written, so a crash between them repeats it, never loses it.
+   */
   private async overdue(): Promise<void> {
-    if (this.deps.now().getTime() - (await this.since()) < INTEGRITY_OVERDUE_MS) return;
-    await this.stop("sealed-manifest-report-missing", "overdue");
+    const now = this.deps.now();
+    if (now.getTime() - (await this.since()) < INTEGRITY_OVERDUE_MS) return;
+    const stored = this.deps.state.integrity();
+    const alarmAt = stored?.overdue_alarm_at ?? null;
+    const last = alarmAt === null ? Number.NEGATIVE_INFINITY : Date.parse(alarmAt);
+    const due = !(now.getTime() - last < OVERDUE_ALARM_MS && last <= now.getTime());
+    await this.stop("sealed-manifest-report-missing", "overdue", due);
+    if (!due || stored === null) return;
+    await this.deps.state.writeIntegrity({ ...stored, overdue_alarm_at: now.toISOString() });
   }
 
   /**
    * A stop by the holder unless one of the same reason stands, so `keyholder resume` lifts it and the next round sets it
    * again while the cause remains; the alarm once per process for each code and reason.
    */
-  private async stop(code: string, reason: string | null): Promise<void> {
+  private async stop(code: string, reason: string | null, alarm = true): Promise<void> {
     const text = reason === null ? `integrity ${code}` : `integrity ${code} ${reason}`;
     const standing = [...readStops(this.deps.state.dir).stops.values()].some((stop) => stop?.by === "holder" && stop.reason === text);
     if (!standing) addStop(this.deps.state.dir, { reason: text, by: "holder", now: this.deps.now() });
-    if (this.deps.first(`integrity:${text}`)) await this.deps.send([{ code, ...(reason === null ? {} : { reason }) }]);
+    if (alarm && this.deps.first(`integrity:${text}`)) await this.deps.send([{ code, ...(reason === null ? {} : { reason }) }]);
   }
 }
 

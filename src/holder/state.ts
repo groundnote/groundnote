@@ -49,9 +49,10 @@ const MANIFEST_FILE = "manifest.json";
  * `since`: where the 2 hours of b8 count from, the last `ok` or the start that turned the gate on; `seen_at`: the last
  * time a process with the gate on wrote it, so a gap tells that the gate was off in between; `after_fresh`: no manifest
  * was accepted since the file was made, a fresh state or `reset-state`, so the next acceptance has no lower bound (b2,
- * S15) (16.16 4f-1e-2).
+ * S15) (16.16 4f-1e-2); `overdue_alarm_at`: the last alarm `overdue` for this `since`, null when none, so a restart loop
+ * raises it at most once an hour (4f-1e-2b-1).
  */
-const IntegrityTimes = { since: Instant, seen_at: Instant, after_fresh: z.boolean() };
+const IntegrityTimes = { since: Instant, seen_at: Instant, after_fresh: z.boolean(), overdue_alarm_at: Instant.nullable() };
 const ManifestFile = z.union([
   z.object({ v: z.literal(1), seq: z.null(), sha256: z.null(), at: z.null(), ...IntegrityTimes }).strict(),
   AcceptedManifest.extend({ v: z.literal(1), ...IntegrityTimes }).strict(),
@@ -63,6 +64,7 @@ export interface IntegrityRecord {
   since: string;
   seen_at: string;
   after_fresh: boolean;
+  overdue_alarm_at: string | null;
 }
 
 function readIntegrity(dir: string): IntegrityRecord | null {
@@ -72,14 +74,14 @@ function readIntegrity(dir: string): IntegrityRecord | null {
   if (!stat.isFile()) throw corrupt(path, "is no file");
   const parsed = ManifestFile.safeParse(readJson(path));
   if (!parsed.success) throw corrupt(path, "does not parse");
-  const { seq, sha256, at, since, seen_at, after_fresh } = parsed.data;
-  return { manifest: seq === null ? null : { seq, sha256, at }, since, seen_at, after_fresh };
+  const { seq, sha256, at, since, seen_at, after_fresh, overdue_alarm_at } = parsed.data;
+  return { manifest: seq === null ? null : { seq, sha256, at }, since, seen_at, after_fresh, overdue_alarm_at };
 }
 
 /** `manifest.json` from a record; the parse keeps every write in the form a start reads. */
 function writeIntegrityFile(dir: string, record: IntegrityRecord): void {
-  const { manifest, since, seen_at, after_fresh } = record;
-  const file = ManifestFile.parse({ v: 1, ...(manifest ?? { seq: null, sha256: null, at: null }), since, seen_at, after_fresh });
+  const { manifest, since, seen_at, after_fresh, overdue_alarm_at } = record;
+  const file = ManifestFile.parse({ v: 1, ...(manifest ?? { seq: null, sha256: null, at: null }), since, seen_at, after_fresh, overdue_alarm_at });
   writeAtomically(dir, MANIFEST_FILE, `${JSON.stringify(file)}\n`);
 }
 

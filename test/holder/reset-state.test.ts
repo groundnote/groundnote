@@ -35,7 +35,7 @@ describe("reset-state writes the state before it empties manifest.json (4f-1e-2b
     const dir = join(tempDir("holder-reset-"), "state");
     openState(input(dir)).release();
     await resume(input(dir));
-    const bound = { v: 1, seq: 4, sha256: "c".repeat(64), at: "2026-11-17T08:50:00.000Z", since: START.toISOString(), seen_at: START.toISOString(), after_fresh: false };
+    const bound = { v: 1, seq: 4, sha256: "c".repeat(64), at: "2026-11-17T08:50:00.000Z", since: START.toISOString(), seen_at: START.toISOString(), after_fresh: false, overdue_alarm_at: null };
     writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(bound)}\n`, { mode: 0o600 });
     const before = json(dir, "state.json");
     expect(before.fresh).toBe(false);
