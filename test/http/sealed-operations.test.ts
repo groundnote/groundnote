@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
 import { SealedConfig } from "../../src/config/sealed.js";
@@ -94,6 +95,24 @@ async function error(response: Response): Promise<[number, string]> {
   return [response.status, ((await body(response)) as { error: string }).error];
 }
 
+/** A signer's confirmation of the version's current blob as a fixture row: PR 4 has no writer of `sealed_event` (R8). */
+function confirmVersion(f: Fixture, n: number): void {
+  const db = f.stores.scopes.open("acme");
+  const { blob_sha256: hash } = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = 'acme-s0001' AND n = ? ORDER BY gen DESC LIMIT 1").get(n) as { blob_sha256: string };
+  const at = "2026-11-01T12:00:00Z";
+  const statement = { v: 1, instance: "inst-a", scope: "acme", sid: "s0001", n, blob_sha256: hash, subject: { type: "entity", ref: `entity/${f.entity}` }, subject_label: "Erika Beispiel", at };
+  insert(db, "sealed_event", { entry_id: "acme-s0001", n, blob_sha256: hash, kind: "confirm", at, by: `SHA256:${"E".repeat(43)}`, statement: canonicalJson(statement), signature: "-----BEGIN SSH SIGNATURE-----\nZXJmdW5kZW4=\n-----END SSH SIGNATURE-----\n", reason_code: null });
+}
+
+/** A newer version an agent sealed with another label, which nobody confirmed. */
+function pendingVersion(f: Fixture, n: number, label: string): void {
+  const db = f.stores.scopes.open("acme");
+  const content = Buffer.from(`age-encryption.org/v1\n-> X25519 erfunden\n--- erfunden\nerfundener Wert ${String(n)}`, "utf8");
+  insert(db, "sealed_version", { entry_id: "acme-s0001", n, valid_until: null, document_date: null, media_type: null, size_bucket: 256, created_at: "2026-11-01T13:00:00Z", created_by: "service:7" });
+  insert(db, "sealed_version_subject", { entry_id: "acme-s0001", n, seq: 1, subject_type: "entity", subject_ref: `entity/${f.entity}`, subject_label: label, by: "service:7", at: "2026-11-01T13:00:00Z" });
+  insert(db, "sealed_blob", { entry_id: "acme-s0001", n, gen: 1, tier: "strict", epoch: 1, blob: content, blob_sha256: createHash("sha256").update(content).digest("hex") });
+}
+
 function entityVersion(f: Fixture, version: number, change: Record<string, unknown>): void {
   insert(f.stores.scopes.open("acme"), "entity_version", {
     id: f.entity, type: "person", name: "Erika Beispiel", aliases: "[]", parent_id: null, valid_from: "2026-11-01", valid_to: null, evidence: null,
@@ -181,10 +200,22 @@ describe("POST /v1/sealed/operations (draft)", () => {
     expect(ref).toMatchObject({ subject_label: "Erika Muster", named: { by: "service:7", at: "2026-11-01T11:00:00Z" } });
   });
 
-  it("takes a ref without @n as its newest version and keeps the ref as given", async () => {
+  it("takes a ref without @n as its last confirmed version, not a newer pending one, and keeps the ref as given (16.6)", async () => {
     const f = await app();
+    const db = f.stores.scopes.open("acme");
+    confirmVersion(f, 1);
+    pendingVersion(f, 2, "Erika Zweitname");
+    expect(db.prepare("SELECT max(n) AS n FROM sealed_version WHERE entry_id = 'acme-s0001'").get()).toEqual({ n: 2 });
     const ref = (JSON.parse((await drafted(f, { refs: [{ ref: "groundnote:sealed/acme/s0001" }] })).text) as { refs: Record<string, unknown>[] }).refs[0];
     expect(ref).toEqual({ ref: "groundnote:sealed/acme/s0001", kind: "tax-id", subject: { type: "entity", ref: `entity/${f.entity}` }, subject_label: "Erika Beispiel", named: { by: "person:1", at: "2026-11-01T10:00:00Z" } });
+  });
+
+  it("refuses a ref without @n of an entry with only pending versions: 409 sealed-pending, without read 404 sealed-unknown (a9)", async () => {
+    const f = await app({ rights: ["sealed-release"] });
+    const unversioned = { refs: [{ ref: "groundnote:sealed/acme/s0001" }] };
+    expect(await error(await request(f, "POST", "/v1/sealed/operations", draft(f, unversioned)))).toEqual([409, "sealed-pending"]);
+    expect(await error(await request(f, "POST", "/v1/sealed/operations", draft(f, unversioned), { email: "berta@example.org" }))).toEqual([404, "sealed-unknown"]);
+    expect((await request(f, "POST", "/v1/sealed/operations", draft(f))).status).toBe(201);
   });
 
   it("refuses a subject a person merged away through mergeEntities", async () => {

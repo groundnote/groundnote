@@ -9,6 +9,7 @@ import type { Failure, SealedContext, SignedBytes } from "./chain.js";
 import { canonicalJson, parseSignedStatement, verifyScopeStatement } from "./chain.js";
 import { sealingHead } from "./chain-store.js";
 import type { OperationCode } from "./operation.js";
+import { lastConfirmedVersion } from "./events.js";
 import { notInFuture, operationLifetime, verifyOperation } from "./operation.js";
 import { SEALED_REF } from "./ref.js";
 import type { SealedOperation, SshFingerprint } from "./statements.js";
@@ -47,6 +48,7 @@ export type DraftCode =
   | "sealed-operation-ref-scope"
   | "sealed-unknown"
   | "version-unknown"
+  | "sealed-pending"
   | "sealed-subject-archived"
   | "sealed-operation-lifetime";
 
@@ -105,10 +107,11 @@ function refEntry(db: Db, scope: string, ref: string): { ok: true; entry: RefEnt
   const entryId = `${scope}-${match[2]}`;
   const entry = db.prepare("SELECT kind FROM sealed_entry WHERE id = ?").get(entryId) as { kind: string } | undefined;
   if (entry === undefined) return failure("sealed-unknown");
-  // Without `@n` the newest version: until PR 8 every entry has one, and the confirmed version of 16.6 comes with 4g.
-  const n = match[3] === undefined ? (db.prepare("SELECT max(n) AS n FROM sealed_version WHERE entry_id = ?").get(entryId) as { n: number | null }).n : Number(match[3]);
-  const current = n === null ? undefined : currentSubject(db, entryId, n);
-  const sealed = n === null ? undefined : sealedSubject(db, entryId, n);
+  // Without `@n` the last confirmed version (16.6), never a newer pending one; an entry with none is `sealed-pending` (a9).
+  const n = match[3] === undefined ? lastConfirmedVersion(db, entryId) : Number(match[3]);
+  if (n === null) return failure("sealed-pending");
+  const current = currentSubject(db, entryId, n);
+  const sealed = sealedSubject(db, entryId, n);
   if (current === undefined || sealed === undefined) return failure("version-unknown");
   const subject = subjectOf(current);
   if (subject.type !== "entity" || current.label === null) return { ok: true, entry: { ref, kind: entry.kind, subject } };
