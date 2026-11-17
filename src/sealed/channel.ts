@@ -175,6 +175,9 @@ export const ChannelHello = z
     state_id: StateId,
     // `off` while the holder's `identity` or `age` fails its check (16.14 4e-2): doctor `sealed-holder-verify-off`.
     verify: z.enum(["on", "off"]),
+    // `integrity_gate` of the holder's file (16.16 4f-1e-2b-2 point 4): required, so host and holder are updated
+    // together, as for `verify` (decided by the coordinator, 2026-11-17); doctor `sealed-holder-integrity`.
+    integrity: z.enum(["on", "off"]),
   })
   .strict();
 export type ChannelHello = z.infer<typeof ChannelHello>;
@@ -272,6 +275,7 @@ export interface HolderPresence {
   process: string | null;
   state_id: string | null;
   verify: ChannelHello["verify"] | null;
+  integrity: ChannelHello["integrity"] | null;
 }
 
 /** Process values that alternate within this span mean two processes run as one holder (16.14 4d-1, R17). */
@@ -284,11 +288,11 @@ export class ChannelPresence {
 
   contact(holder: string, peer: string | null, now: Date): void {
     const known = this.current.get(holder);
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null, integrity: known?.integrity ?? null });
   }
 
   hello(holder: string, hello: ChannelHello, peer: string | null, now: Date): void {
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify, integrity: hello.integrity });
     const window = this.window(holder, now);
     if (window.at(-1)?.process !== hello.process) window.push({ process: hello.process, at: now.getTime() });
     this.changes.set(holder, window);

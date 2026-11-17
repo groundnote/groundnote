@@ -5,7 +5,7 @@ import { HolderError, loadHolderConfig, type HolderConfig } from "../holder/conf
 import { httpsTransport } from "../holder/https.js";
 import { holderHost } from "../holder/lock.js";
 import { firstUse, runHolder, type HolderRuntime } from "../holder/run.js";
-import { addStop, resetState, resume } from "../holder/stop.js";
+import { addStop, resetState, resume, type ResumeResult } from "../holder/stop.js";
 import { jsonLogger } from "../log.js";
 import { JSON_FLAG } from "./cli-args.js";
 import type { OpsHandler } from "./cli-grants.js";
@@ -104,11 +104,20 @@ function stop(args: string[], io: CommandIo): Promise<number> {
 async function resumeCommand(args: string[], io: CommandIo): Promise<number> {
   const { values } = parseArgs({ args, strict: true, options: { ...JSON_FLAG, config: { type: "string" } } });
   const config = configOf(io, values.config, "resume");
-  const result = await resume({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid(), host: holderHost(io.home, uid()) });
+  const lifted = await resume({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid(), host: holderHost(io.home, uid()) });
+  const result = { ...lifted, integrity_gate: config.integrity_gate === true };
   emit(io, values.json, result, () => {
     io.stderr(`removed ${String(result.removed.length)} stops${result.fresh_lifted ? "; fresh state lifted" : ""}\n`);
+    io.stderr(`${integrityLine(result)}\n`);
   });
   return EXIT.ok;
+}
+
+/** The gate as `resume` found it; the manifest's time is the signers' word, so it is made visible like every host string. */
+function integrityLine(result: ResumeResult & { integrity_gate: boolean }): string {
+  if (!result.integrity_gate) return "integrity gate off";
+  if (result.manifest === null) return "integrity gate on; no manifest accepted";
+  return `integrity gate on; manifest seq ${String(result.manifest.seq)} at ${visible(result.manifest.at)}`;
 }
 
 async function resetStateCommand(args: string[], io: CommandIo): Promise<number> {
@@ -116,7 +125,7 @@ async function resetStateCommand(args: string[], io: CommandIo): Promise<number>
   const config = configOf(io, values.config, "reset-state");
   const result = await resetState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: new Date(), uid: uid(), host: holderHost(io.home, uid()) });
   emit(io, values.json, result, () => {
-    io.stderr(`new state ${result.state_id}, fresh; nothing is released until keyholder resume\n`);
+    io.stderr(`new state ${result.state_id}, fresh${result.manifest_emptied ? "; manifest.json emptied, the next accepted manifest has no lower bound" : ""}; nothing is released until keyholder resume\n`);
   });
   return EXIT.ok;
 }

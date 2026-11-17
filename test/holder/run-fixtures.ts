@@ -38,9 +38,9 @@ export function holderFile(host: { url: string; pin: string } = { url: "https://
   return { config, stateDir };
 }
 
-export function cli(args: string[]): { status: number | null; stderr: string } {
+export function cli(args: string[]): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync(process.execPath, [...CLI, ...args], { cwd: ROOT, env: ENV, encoding: "utf8", timeout: 60_000 });
-  return { status: result.status, stderr: result.stderr };
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
 export function waitForLine(child: ChildProcessWithoutNullStreams, event: string, timeoutMs = 30_000): Promise<string> {

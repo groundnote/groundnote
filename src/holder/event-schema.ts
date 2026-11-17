@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { Instant } from "../domain/schemas.js";
-import { HolderId, OpId, SealedRef } from "../sealed/statements.js";
+import { HolderId, IntegrityField, OpId, SealedRef } from "../sealed/statements.js";
 
 /**
  * The form of a notifier event (proposal §5.7, docs/architecture.md §16.14 4d-2): code, instance, scope, holder, op,
@@ -23,6 +23,11 @@ export const HolderEvent = z
     ref: SealedRef.nullable(),
     reason: EventCode.nullable(),
     count: z.number().int().min(2).nullable(),
+    // 16.16 4f-1e-2b-2 point 2 (decided by the coordinator, 2026-11-17): additive and null where they do not apply, `v`
+    // stays 1. `fields` names the deviating fields of `sealed-manifest-mismatch` `values`, never a value (R8);
+    // `manifest` names the manifest `sealed-manifest-accepted` binds.
+    fields: z.array(IntegrityField).nullable(),
+    manifest: z.object({ seq: z.number().int().min(1), at: Instant }).strict().nullable(),
     at: Instant,
   })
   .strict();
@@ -35,6 +40,8 @@ export interface EventInput {
   ref?: string;
   reason?: string;
   count?: number;
+  fields?: readonly IntegrityField[];
+  manifest?: { seq: number; at: string };
 }
 
 /** The spool of events not yet sent, `state_dir/spool/events.jsonl`. */
@@ -51,6 +58,8 @@ export function holderEvent(input: EventInput, from: { instance: string; holder:
     ref: input.ref ?? null,
     reason: input.reason ?? null,
     count: input.count ?? null,
+    fields: input.fields ?? null,
+    manifest: input.manifest ?? null,
     at: from.at.toISOString(),
   });
 }

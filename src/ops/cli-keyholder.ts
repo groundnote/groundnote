@@ -43,6 +43,7 @@ const HolderChannel = z
     same_machine: z.enum(["peer-loopback", "peer-own-address", "machine-id"]).nullable(),
     duplicate: z.boolean(),
     verify: z.enum(["on", "off"]).nullable(),
+    integrity: z.enum(["on", "off"]).nullable(),
   })
   .strict();
 const ChannelStatus = z.discriminatedUnion("state", [

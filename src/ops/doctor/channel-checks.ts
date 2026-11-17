@@ -58,8 +58,30 @@ function verifyOffFinding(list: KeyholderList): Finding {
   return fail("sealed-holder-verify-off", `key holder ${seen.map((holder) => holder.id).join(", ")} runs without verification and attests nothing`, "on the holder's machine fix `identity` and `age` of the holder's file (its log names the code, `holder-verify-off`), then restart `keyholder run`");
 }
 
+/**
+ * The holder's `integrity_gate` as its last hello said it, against `sealed.integrity` of groundnote.json (16.16
+ * 4f-1e-2b-2 point 4, decided by the coordinator, 2026-11-17): a holder with the gate and no report stops at its first
+ * check (`fail`); a report no holder checks is a hint (`warn`). With the report, a holder seen without its gate in a
+ * hello, or no holder seen at all, is a hint too, so `ok` names only gates a hello reported (S1/R5 of the review,
+ * decided by the coordinator, 2026-11-17). The holder's word as the host saw it, no proof.
+ */
+function integrityFinding(facts: ChannelFacts, list: KeyholderList): Finding {
+  const report = facts.config?.sealed?.integrity !== undefined;
+  const seen = list.holders.filter((holder) => holder.channel !== null);
+  const ids = (value: "on" | "off" | null): string => seen.filter((holder) => holder.channel?.integrity === value).map((holder) => holder.id).join(", ");
+  if (!report) {
+    if (ids("on") === "") return ok("sealed-holder-integrity", "no key holder runs the integrity gate and groundnote.json sets no sealed.integrity");
+    return fail("sealed-holder-integrity", `key holder ${ids("on")} runs the integrity gate but groundnote.json has no sealed.integrity, so it stops at its first check`, "set up the reporter and sealed.integrity on the host (guide host-integrity.md), or set integrity_gate to false in the holder's file and restart `keyholder run`");
+  }
+  const remedy = "set integrity_gate to true in the holder's file and restart `keyholder run` (guide host-integrity.md)";
+  if (ids("off") !== "") return warn("sealed-holder-integrity", `groundnote.json sets sealed.integrity but key holder ${ids("off")} runs without the integrity gate`, remedy);
+  if (ids(null) !== "") return warn("sealed-holder-integrity", `groundnote.json sets sealed.integrity but key holder ${ids(null)} has not reported its integrity gate in a hello yet`, `wait for its next poll; if it stays, run host and holder of the same release, then ${remedy}`);
+  if (seen.length === 0) return warn("sealed-holder-integrity", "groundnote.json sets sealed.integrity but no key holder was seen since the service started", "start `keyholder run` with integrity_gate on the holder's machine (guide host-integrity.md)");
+  return ok("sealed-holder-integrity", `every key holder seen (${String(seen.length)}) runs the integrity gate`);
+}
+
 export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
-  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off"] as const;
+  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity"] as const;
   if (!facts.host) return ids.map((id) => skip(id, NO_HOST));
   if (facts.config?.sealed === undefined) return ids.map((id) => skip(id, facts.config === undefined ? "groundnote.json unreadable (see config-file)" : "no sealed block in groundnote.json"));
   if (facts.list === null) return ids.map((id) => skip(id, "the service did not answer (see ops-socket)"));
@@ -67,5 +89,5 @@ export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
     const code = shownCode(facts.list.code);
     return ids.map((id) => warn(id, `the service gave no key holder list: ${code}`, "see `groundnote keyholder list`"));
   }
-  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list)];
+  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list)];
 }

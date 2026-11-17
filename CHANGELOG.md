@@ -162,6 +162,16 @@ All notable changes to this project are documented here. The format follows
   `--expect <file>` or typed, from the own key, the holders' devices and paper; ssh runs without any forwarding; an
   online signer's epoch a holder's confirmation and a typed `ja`; a fork is an alarm and keeps the pin. A configurable
   `ssh-keygen` must be owned by root or the own user in directories nobody else can write. `sealed chain export --stdout`.
+- The host integrity manifest of the sealed store (architecture.md §16.16, 4f-1): a root-owned reporter describes the
+  host, signers sign a manifest of what they expect, and the always-on holder, with `integrity_gate` in its file and off
+  by default, checks the two against its own pins and stops itself at a deviation; `groundnote doctor` shows the
+  holder's switch as `sealed-holder-integrity`.
+
+### Breaking
+
+- The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
+  the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
+  with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).
 
 ### Fixed
 

@@ -234,6 +234,34 @@ HMAC-SHA-256 with the reporter's own key.
    "integrity_gate": true
    ```
 
+   With the gate the holder reads the public half of its `auth_key`: the path itself where it ends in `.pub`,
+   otherwise `<auth_key>.pub` beside it. If that file is missing or holds no single OpenSSH public key, the holder does
+   not start and names the path with `sealed-holder-config-invalid`; put the `.pub` there and start it again. The
+   `.pub` must be a regular file, not a symlink, and must belong to `auth_key`: the holder cannot tell, and a wrong
+   one leaves its own key unguarded in the check. Compare the two on the holder's machine as the holder user (for a
+   private key file; it may ask for the passphrase):
+
+   ```sh
+   ssh-keygen -y -f /path/to/auth_key | cut -d' ' -f1,2
+   cut -d' ' -f1,2 /path/to/auth_key.pub
+   ```
+
+   Both lines are the same, for example `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA…`. For a key in an agent (an
+   `auth_key` that ends in `.pub`), the line of `ssh-add -L` for that key is the one in the file.
+
+   Check on the host after the holder's first poll (within a minute):
+
+   ```sh
+   groundnote doctor
+   ```
+
+   The row `sealed-holder-integrity` is `ok`. It is `fail` while a holder says `integrity: on` and `groundnote.json`
+   has no `sealed.integrity` (go back to step 1), and `warn` while `groundnote.json` has it and a holder still says
+   `off` (the holder runs an older file or was not restarted). Host and holder must run the same release: a host of an
+   older release refuses the holder's hello, and every poll then ends in `sealed-holder-channel-failed`.
+   `groundnote keyholder resume --config groundnote-holder.json` on the holder's machine (service stopped) shows
+   `integrity gate on` and the manifest it accepted last.
+
    The holder then checks the manifest against its own pins and the report. A manifest it accepts is written to
    `manifest.json` in its `state_dir`; a deviation, a missing or stale report, or 2 hours without an accepted check
    add a stop by the holder that only `groundnote keyholder resume` lifts. A manifest whose epochs differ from the

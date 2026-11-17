@@ -113,9 +113,15 @@ export function liftStops(stateDir: string, read: StopRead): string[] {
 
 export type ResumeInput = OpenStateInput;
 
+/**
+ * What `resume` lifted, and the last accepted manifest of `manifest.json` at this moment, the holder's own (S8,
+ * 4f-1e-2b-2 point 3, decided by the orchestrator, 2026-11-17); the command adds the switch of the holder's file. Which
+ * manifest binds after a fresh state the event `sealed-manifest-accepted` names.
+ */
 export interface ResumeResult {
   removed: string[];
   fresh_lifted: boolean;
+  manifest: { seq: number; at: string } | null;
 }
 
 /**
@@ -138,7 +144,8 @@ export async function resume(input: ResumeInput): Promise<ResumeResult> {
     }
     const removed = liftStops(input.dir, read);
     if (current.fresh) await state.setState({ ...current, fresh: false });
-    return { removed, fresh_lifted: current.fresh };
+    const manifest = state.integrity()?.manifest ?? null;
+    return { removed, fresh_lifted: current.fresh, manifest: manifest === null ? null : { seq: manifest.seq, at: manifest.at } };
   } finally {
     state.release();
   }
@@ -148,8 +155,9 @@ export async function resume(input: ResumeInput): Promise<ResumeResult> {
  * `keyholder reset-state` after a restore of `state_dir` (U4): keeps the files, writes a new `state_id` and `fresh: true`,
  * then empties `manifest.json` where it is there (16.16 4f-1e-2). The state first (4f-1e-2b-1 point 5): a crash between
  * the two leaves a fresh state with the old lower bound, which is stricter, and a second `reset-state` empties it.
+ * `manifest_emptied`: `manifest.json` was there and holds no manifest now (4f-1e-2b-2 point 5).
  */
-export async function resetState(input: ResumeInput): Promise<{ state_id: string }> {
+export async function resetState(input: ResumeInput): Promise<{ state_id: string; manifest_emptied: boolean }> {
   const state = openState(input);
   try {
     const next = { ...state.current(), state_id: randomBytes(16).toString("hex"), created_at: input.now.toISOString(), fresh: true };
@@ -157,8 +165,8 @@ export async function resetState(input: ResumeInput): Promise<{ state_id: string
       spoolFresh(input.dir, input);
     });
     await state.setState(next);
-    await state.emptyIntegrity();
-    return { state_id: next.state_id };
+    const emptied = await state.emptyIntegrity();
+    return { state_id: next.state_id, manifest_emptied: emptied };
   } finally {
     state.release();
   }
