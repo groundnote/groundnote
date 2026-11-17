@@ -1,3 +1,4 @@
+import { CALLER_TTL_S_DEFAULT, type SealedConfig } from "../config/sealed.js";
 import { VALUE_BUCKET } from "./envelope.js";
 
 /**
@@ -26,6 +27,11 @@ export interface CallerStoreOptions {
   perInstance?: number;
   /** Test seam: sees each held `Buffer` once, so a test can check that it is zeroed after the fetch or the ttl. */
   observe?: (value: Buffer) => void;
+}
+
+/** The store of an instance: `release.delivery_ttl_s` in seconds, its default without the `sealed` block. */
+export function callerStoreFor(sealed: SealedConfig | undefined, options: CallerStoreOptions = {}): CallerStore {
+  return new CallerStore((sealed?.release.delivery_ttl_s ?? CALLER_TTL_S_DEFAULT) * 1000, options);
 }
 
 /** The key of a held value: the scope and the release id, as the channel keys its hand-overs. */

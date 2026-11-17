@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
+import { SealedConfig } from "../../src/config/sealed.js";
 import { zeroWhenSent } from "../../src/http/routes/sealed-releases.js";
-import { CALLER_HELD_PER_GRANT, CALLER_HELD_PER_INSTANCE, CALLER_PART_MAX_BYTES, callerKey, CallerStore } from "../../src/sealed/caller-store.js";
+import { CALLER_HELD_PER_GRANT, CALLER_HELD_PER_INSTANCE, CALLER_PART_MAX_BYTES, callerKey, CallerStore, callerStoreFor } from "../../src/sealed/caller-store.js";
 import { VALUE_BUCKET } from "../../src/sealed/envelope.js";
 
 // The store of `caller` values (architecture.md §16.17 4g-4). Grants and values are invented.
@@ -79,6 +80,17 @@ describe("CallerStore", () => {
     callers.clear();
     expect(observed.every(zeroed)).toBe(true);
     expect(callers.take("acme/rel-aaaaaaaaaaaa", "person:1", NOW)).toBeUndefined();
+  });
+
+  it("R3: callerStoreFor takes release.delivery_ttl_s in seconds, and 30 s without the block", () => {
+    const five = callerStoreFor(SealedConfig.parse({ scopes: {}, kinds: {}, release: { delivery_ttl_s: 5 } }));
+    five.hold("acme/rel-aaaaaaaaaaaa", "person:1", VALUE, NOW);
+    five.hold("acme/rel-bbbbbbbbbbbb", "person:1", VALUE, NOW);
+    expect(five.take("acme/rel-aaaaaaaaaaaa", "person:1", new Date(NOW.getTime() + 4_999))?.equals(VALUE)).toBe(true);
+    expect(five.take("acme/rel-bbbbbbbbbbbb", "person:1", new Date(NOW.getTime() + 5_000))).toBeUndefined();
+    const fallback = callerStoreFor(undefined);
+    fallback.hold("acme/rel-aaaaaaaaaaaa", "person:1", VALUE, NOW);
+    expect(fallback.take("acme/rel-aaaaaaaaaaaa", "person:1", new Date(NOW.getTime() + 29_999))?.equals(VALUE)).toBe(true);
   });
 });
 

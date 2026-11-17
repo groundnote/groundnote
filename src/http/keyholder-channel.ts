@@ -10,7 +10,7 @@ import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import { Instant } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import { nextVerifyTask, submitAttestation } from "../sealed/attestations.js";
-import { CALLER_PART_MAX_BYTES, type CallerStore } from "../sealed/caller-store.js";
+import { CALLER_PART_MAX_BYTES, callerKey, type CallerStore } from "../sealed/caller-store.js";
 import { listEpochs, type EpochOut } from "../sealed/chain-store.js";
 import type { ReportRead } from "../sealed/integrity-report.js";
 import { RELAY_PAGE, RELAY_PATH, type RelayAnswer } from "../sealed/direct.js";
@@ -177,11 +177,11 @@ function handOver(deps: KeyholderChannelDeps, handovers: Handovers, holder: stri
     // A locked scope is passed over, so it holds up no other scope; its epochs are read only from an open scope file.
     const db = namingScope(deps, scope, holder);
     if (db === undefined || db === "scope-locked") continue;
-    const found = openReleases(db, now).find((release) => !handovers.has(`${scope}/${release.id}`) && servesTo(db, release, holder));
+    const found = openReleases(db, now).find((release) => !handovers.has(callerKey(scope, release.id)) && servesTo(db, release, holder));
     if (found !== undefined && (next === undefined || found.requestedAt < next.release.requestedAt)) next = { scope, db, release: found };
   }
   if (next === undefined) return undefined;
-  handovers.set(`${next.scope}/${next.release.id}`, { holder, until: Date.parse(next.release.expiresAt) + EXPIRY_GRACE_MS });
+  handovers.set(callerKey(next.scope, next.release.id), { holder, until: Date.parse(next.release.expiresAt) + EXPIRY_GRACE_MS });
   return releaseTask(next.db, next.scope, next.release);
 }
 
@@ -253,7 +253,7 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     if (db === "scope-locked") return Response.json({ error: "scope-locked" }, { status: 503 });
     const ctx: ReleaseContext = {
       instance: deps.gate.instance, scope, keygen: deps.gate.keygen, verify: deps.gate.verify,
-      handedTo: (id) => handovers.get(`${scope}/${id}`)?.holder,
+      handedTo: (id) => handovers.get(callerKey(scope, id))?.holder,
       callers: deps.callers,
     };
     const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };

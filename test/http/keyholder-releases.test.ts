@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { Grant } from "../../src/db/ops-store.js";
+import type { Grant, Right } from "../../src/db/ops-store.js";
 import { createKeyholderChannelApp, openKeyholderChannel, type KeyholderChannelDeps } from "../../src/http/keyholder-channel.js";
 import { ScopeLockedError } from "../../src/db/scope-store.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
@@ -76,7 +76,7 @@ async function api(f: AppFixture & { clock: { now: Date } }, method: string, pat
 }
 
 /** `acme` with pinned chains naming the holders above, one value confirmed by a signer, under a signed operation. */
-async function ready(options: { sinks?: string[]; autoWait?: number; callerStore?: CallerStore } = {}): Promise<Ready> {
+async function ready(options: { sinks?: string[]; autoWait?: number; callerStore?: CallerStore; rights?: Right[] } = {}): Promise<Ready> {
   const clock = { now: NOW };
   const sealed = { ...SEALED, release: { auto_wait_s: options.autoWait ?? 0, delivery_ttl_s: 30 } };
   const f = await accessApp(["acme", "beta"], {
@@ -85,7 +85,7 @@ async function ready(options: { sinks?: string[]; autoWait?: number; callerStore
     ...(options.callerStore === undefined ? {} : { callerStore: options.callerStore }),
   });
   fixtures.push(f);
-  const anna = f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release", "decide"]);
+  const anna = f.person(ANNA, ["acme"], options.rights ?? ["read", "sealed-write", "sealed-release", "decide"]);
   const db = f.stores.scopes.open("acme");
   const entity = seedEntity(db, { name: "Erika Beispiel", type: "person", status: "active" });
   insert(db, "review", { seq: 1, id: "acme-r0001", target: `entity/${entity}@2`, verdict: "confirm", via: "single", decided_by: "person:1", decided_by_identity: ANNA, decided_at: "2026-11-01T11:00:00Z", reason: null, new_version: null });
@@ -417,13 +417,13 @@ describe("the sink caller", () => {
   const BOB = "bob@example.org";
   const OUTCOMES = "/keyholder/v1/outcomes";
 
-  async function callerReady(options: { autoWait?: number; perGrant?: number } = {}): Promise<{ f: Ready; channel: Channel; observed: Buffer[]; logs: string[] }> {
+  async function callerReady(options: { autoWait?: number; perGrant?: number; rights?: Right[] } = {}): Promise<{ f: Ready; channel: Channel; observed: Buffer[]; logs: string[] }> {
     const observed: Buffer[] = [];
     const logs: string[] = [];
     const callers = new CallerStore(30_000, { observe: (value) => observed.push(value), ...(options.perGrant === undefined ? {} : { perGrant: options.perGrant }) });
     const f = await ready({
       sinks: ["caller", SINK], callerStore: callers,
-      ...(options.autoWait === undefined ? {} : { autoWait: options.autoWait }),
+      ...(options.autoWait === undefined ? {} : { autoWait: options.autoWait }), ...(options.rights === undefined ? {} : { rights: options.rights }),
     });
     return { f, channel: createKeyholderChannelApp(deps(f, gate(f), { callers, logs })), observed, logs };
   }
@@ -571,13 +571,20 @@ describe("the sink caller", () => {
   });
 
   /** A request of the grant released to `caller` with the invented value held for it. */
-  async function released(): Promise<{ f: Ready; id: string; observed: Buffer[] }> {
-    const { f, channel, observed } = await callerReady();
+  async function released(options: { rights?: Right[] } = {}): Promise<{ f: Ready; id: string; observed: Buffer[] }> {
+    const { f, channel, observed } = await callerReady(options);
     const id = await requestCaller(f);
     const task = await fetchTask(f, channel);
     expect((await call(f, channel, alwaysOn, "POST", OUTCOMES, frame(alwaysOn.signing, outcomeOf(f, task, alwaysOn.id), Buffer.from(MARKER, "utf8")))).status).toBe(201);
     return { f, id, observed };
   }
+
+  it("R2: a requester with sealed-release and without read gets its own value", async () => {
+    const { f, id } = await released({ rights: ["sealed-write", "sealed-release"] });
+    const answer = await status(f, id);
+    expect(answer.status).toBe(200);
+    expect(Buffer.from(await answer.arrayBuffer()).toString("hex")).toBe(HEX);
+  });
 
   it("S1: HEAD answers 405 and takes nothing, so the GET after it gets the value", async () => {
     const { f, id, observed } = await released();
