@@ -12,6 +12,7 @@ import { mergeEntities } from "../../src/structure/merge.js";
 import { seedEntity } from "../graph/support.js";
 import { signStatement, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { insert, NOW } from "../support/db.js";
+import { sealedInsert } from "../support/sealed.js";
 import { CHAIN_CTX, chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 
@@ -110,7 +111,7 @@ function pendingVersion(f: Fixture, n: number, label: string): void {
   const content = Buffer.from(`age-encryption.org/v1\n-> X25519 erfunden\n--- erfunden\nerfundener Wert ${String(n)}`, "utf8");
   insert(db, "sealed_version", { entry_id: "acme-s0001", n, valid_until: null, document_date: null, media_type: null, size_bucket: 256, created_at: "2026-11-01T13:00:00Z", created_by: "service:7" });
   insert(db, "sealed_version_subject", { entry_id: "acme-s0001", n, seq: 1, subject_type: "entity", subject_ref: `entity/${f.entity}`, subject_label: label, by: "service:7", at: "2026-11-01T13:00:00Z" });
-  insert(db, "sealed_blob", { entry_id: "acme-s0001", n, gen: 1, tier: "strict", epoch: 1, blob: content, blob_sha256: createHash("sha256").update(content).digest("hex") });
+  sealedInsert(db, "sealed_blob", { entry_id: "acme-s0001", n, gen: 1, tier: "strict", epoch: 1, blob: content, blob_sha256: createHash("sha256").update(content).digest("hex") });
 }
 
 function entityVersion(f: Fixture, version: number, change: Record<string, unknown>): void {
