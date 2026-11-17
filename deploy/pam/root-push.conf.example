@@ -1,0 +1,6 @@
+# /etc/groundnote/root-push.conf of the root-session push (docs/guide/root-session-push.md).
+# Owner root, mode 0600: the URL is the token of your dead-man check. One line FAIL_URL=<url>, no spaces around `=`,
+# no quotes; a line starting with # is a comment. Another or a repeated key leaves every finding in the spool.
+
+# The "fail" endpoint of a check of its own at your dead-man service, https only; a POST there alerts at once.
+FAIL_URL=https://<your dead-man service>/<check>/fail

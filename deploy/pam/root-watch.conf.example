@@ -1,0 +1,7 @@
+# /etc/groundnote/root-watch.conf of the journal service (docs/guide/root-session-push.md).
+# Owner root, mode 0600: the URL is the token of your dead-man check. One line HEARTBEAT_URL=<url>, no spaces around
+# `=`, no quotes; a line starting with # is a comment. Another or a repeated key withholds every heartbeat.
+
+# The plain ping URL of a check of its own at your dead-man service, https only, with a grace period of some minutes
+# (the service pings every 5). Not the check of root-push.conf, not the backup's and not the holder's.
+HEARTBEAT_URL=https://<your dead-man service>/<check>
