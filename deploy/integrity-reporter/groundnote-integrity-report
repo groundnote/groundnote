@@ -276,7 +276,8 @@ exit 0;
 readonly ENV_PL='
 use strict; use warnings; use Fcntl;
 $SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
-my ($path, $name) = @ARGV;
+my ($path, $name, $allowed) = @ARGV;
+my %allowed = map { $_ => 1 } split /,/, $allowed // "";
 sub stop { print "$_[0]\n"; exit 9; }
 my $fh;
 unless (sysopen($fh, $path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW)) {
@@ -294,6 +295,7 @@ for my $line (split /\n/, $text) {
   next if $line =~ /^[ \t]*([#;]|\z)/;
   $line =~ /^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(.*?)[ \t]*\z/ or stop(" line $n: not NAME=value");
   my ($key, $raw) = ($1, $2);
+  $allowed{$key} or stop(" line $n: $key, while this file may set only " . ($allowed eq "" ? "nothing" : $allowed) . " for sshd; another variable such as LD_PRELOAD would change sshd");
   my $v;
   if ($raw =~ /^"([^"\x27\$`]*)"\z/ || $raw =~ /^\x27([^"\x27\$`]*)\x27\z/) { $v = $1; }
   elsif ($raw =~ /^[^"\x27\$`]*\z/) { $v = $raw; }
@@ -513,6 +515,7 @@ UNIT_OPTIONS=()
 SSHD_CRYPTO=""
 TMP_READ=""
 VAR_VALUE=""
+VAR_SET=0
 MANAGER_ENV=""
 MOUNTS=""
 DOCKER_ROOT=""
@@ -1164,13 +1167,13 @@ check_sshd_sockets() {
   done
 }
 
-# The value an sshd unit's ExecStart gets for $<name>, into VAR_VALUE: from its EnvironmentFiles in their order, each
-# read by ENV_PL, the last one setting it winning. A value from anywhere else, the unit's Environment= or
-# UnsetEnvironment= or the service manager's environment (which PassEnvironment= draws on), stops the run (exit 9): the
-# report would have to rank sources as systemd does (decided by the orchestrator, 2026-11-17). $CRYPTO_POLICY comes
-# from RHEL 8's crypto policy alone (crypto_policy).
+# The value an sshd unit's ExecStart gets for $<name>, into VAR_VALUE: from its EnvironmentFiles in their order, a
+# file that sets it replacing the value before and one that does not leaving it, as in systemd (R2 of the review of the
+# gaps). A value from anywhere else, the unit's Environment= or UnsetEnvironment= or the service manager's environment
+# (which PassEnvironment= draws on), stops the run (exit 9): the report would have to rank sources as systemd does
+# (decided by the orchestrator, 2026-11-17). $CRYPTO_POLICY must hold crypto keywords alone (crypto_policy).
 sshd_variable() {
-  local unit=$1 name=$2 environment=$3 unset_list=$4 file out rc value="" re
+  local unit=$1 name=$2 environment=$3 unset_list=$4 file value="" re
   shift 4
   re="(^|[^A-Za-z0-9_])$name(=|\$| )"
   [[ ! $environment =~ $re ]] || die 9 "$unit sets $name by Environment=, which the report does not read; no report written"
@@ -1178,50 +1181,37 @@ sshd_variable() {
   re="(^|"$'\n'")$name="
   [[ ! $MANAGER_ENV =~ $re ]] || die 9 "the environment of the service manager sets $name; no report written"
   for file in "$@"; do
-    if [[ $file == "$CRYPTO_CONFIG" ]]; then
-      crypto_read "$name"
-      [[ -z $VAR_VALUE || $name == CRYPTO_POLICY ]] ||
-        die 9 "$CRYPTO_CONFIG sets $name, while it may set only CRYPTO_POLICY; no report written"
-      if [[ $name == CRYPTO_POLICY ]]; then crypto_policy; fi
-      value=$VAR_VALUE
-      continue
-    fi
-    rc=0
-    out=$(perl -e "$ENV_PL" -- "$ROOT$file" "$name") || rc=$?
-    ((rc != 66)) || continue
-    ((rc != 9)) || die 9 "$(printf '%q' "$file")$out; no report written"
-    ((rc == 0)) || die 5 "$(printf '%q' "$file"): cannot read this environment file of $unit"
-    [[ -z $out ]] || [[ $name != CRYPTO_POLICY ]] ||
-      die 9 "$(printf '%q' "$file") sets CRYPTO_POLICY, which the report takes only from $CRYPTO_CONFIG; no report written"
-    if [[ -n $out ]]; then value=${out#set }; fi
+    env_file_value "$unit" "$file" "$name"
+    if ((VAR_SET)); then value=$VAR_VALUE; fi
   done
   VAR_VALUE=$value
+  if [[ $name == CRYPTO_POLICY ]]; then crypto_policy; fi
 }
 
-# RHEL 8's crypto policy, CRYPTO_CONFIG as an EnvironmentFile (decided by the coordinator, 2026-11-17): it goes through
-# the walk of SSHD_PL like a file of the configuration (levels and target root's alone, usually a symlink into
-# /usr/share/crypto-policies/), its bytes, copied to a temporary file in the report directory, through ENV_PL for the
-# variable named, into VAR_VALUE (empty when unset or when the file is not there); its hash stands in `files.sshd`.
-crypto_read() {
-  local name=$1 rc=0 out owners=-
-  VAR_VALUE=""
-  [[ -e $ROOT$CRYPTO_CONFIG || -L $ROOT$CRYPTO_CONFIG ]] || return 0
-  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
-  TMP_READ=$(mktemp)
-  perl -e "$SSHD_PL" -- "$CRYPTO_CONFIG" "$ROOT$CRYPTO_CONFIG" "${FIXTURE_UID:-0}" "$owners" "$ROOT" raw >"$TMP_READ" || rc=$?
-  if ((rc == 9)); then
-    IFS= read -r out <"$TMP_READ" || true
-    die 9 "$CRYPTO_CONFIG$out; no report written"
+# One EnvironmentFile of an sshd unit (S5 of the review of the gaps, decided by the orchestrator, 2026-11-17): read
+# through walk_read, so it and every level and a symlink's target are root's alone, then by ENV_PL, which allows one
+# name per file, SSHD_OPTS in /etc/default/ssh, OPTIONS in /etc/sysconfig/sshd and CRYPTO_POLICY in RHEL 8's crypto
+# policy, and none in any other file: another variable, LD_PRELOAD or OPENSSL_CONF, would change sshd unseen. VAR_SET
+# is 1 and VAR_VALUE the value when the file sets <name>; a file that is not there sets nothing. The crypto policy
+# stands with the hash of the bytes read in `files.sshd`.
+env_file_value() {
+  local unit=$1 file=$2 name=$3 allowed="" rc=0 out
+  VAR_SET=0 VAR_VALUE=""
+  case $file in
+    /etc/default/ssh) allowed=SSHD_OPTS ;;
+    /etc/sysconfig/sshd) allowed=OPTIONS ;;
+    "$CRYPTO_CONFIG") allowed=CRYPTO_POLICY ;;
+  esac
+  walk_read "$file" || return 0
+  if [[ $file == "$CRYPTO_CONFIG" ]]; then
+    SSHD_CONTENT[$file]=$(sha256_stdin <"$TMP_READ")
+    SSHD_CRYPTO="env"
   fi
-  ((rc == 0)) || die 5 "$CRYPTO_CONFIG: cannot read it"
-  SSHD_CONTENT[$CRYPTO_CONFIG]=$(sha256_stdin <"$TMP_READ")
-  SSHD_CRYPTO="env"
-  out=$(perl -e "$ENV_PL" -- "$TMP_READ" "$name") || rc=$?
-  rm -f -- "$TMP_READ"
-  TMP_READ=""
-  ((rc != 9)) || die 9 "$CRYPTO_CONFIG$out; no report written"
-  ((rc == 0)) || die 5 "$CRYPTO_CONFIG: cannot read it"
-  VAR_VALUE=${out#set }
+  out=$(perl -e "$ENV_PL" -- "$TMP_READ" "$name" "$allowed") || rc=$?
+  ((rc != 9)) || die 9 "$(printf '%q' "$file")$out; no report written"
+  ((rc == 0)) || die 5 "$(printf '%q' "$file"): cannot read this environment file of $unit"
+  [[ -n $out ]] || return 0
+  VAR_SET=1 VAR_VALUE=${out#set }
 }
 
 # The value of $CRYPTO_POLICY in VAR_VALUE may hold only `-o<Keyword>=<value>` or `-o <Keyword>=<value>` with a keyword
@@ -1280,6 +1270,7 @@ sshd_running() {
 check_sshd_unit() {
   local unit=$1 show line id="" load="" pid="" exec="" environment="" unset_list="" path argv token arg i=0 count=0
   local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; start_time=\[[^]]*\] ; stop_time=\[[^]]*\] ; pid=[0-9]+ ; code=[^ ;]+ ; status=[^ ;]+ \}$'
+  local env_re='^(/[^ ]+) \(ignore_errors=(yes|no)\)$'
   local -a files=() tokens=() args=() words=()
   show=$(systemctl show --property=Id,LoadState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles -- "$unit")
   while IFS= read -r line; do
@@ -1291,8 +1282,11 @@ check_sshd_unit() {
       Environment=*) environment=${line#Environment=} ;;
       UnsetEnvironment=*) unset_list=${line#UnsetEnvironment=} ;;
       EnvironmentFiles=?*)
-        path=${line#EnvironmentFiles=}
-        files+=("${path%% (*}")
+        # R3 and S3 of the review of the gaps: a glob or a blank in the path would read otherwise than systemd.
+        if ! [[ ${line#EnvironmentFiles=} =~ $env_re ]] || ! plain_path "${BASH_REMATCH[1]}"; then
+          die 9 "$unit: an EnvironmentFiles= entry the report cannot read unambiguously (a glob, a blank or a dot level in its path); no report written"
+        fi
+        files+=("${BASH_REMATCH[1]}")
         ;;
     esac
   done <<<"$show"

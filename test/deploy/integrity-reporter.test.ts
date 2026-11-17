@@ -1651,7 +1651,7 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the comma
   it("reads $OPTIONS of RHEL's sshd.service from /etc/sysconfig/sshd and compares the raw command line", () => {
     const result = run(makeFixture({
       units: { "sshd.service": sshdUnit({ id: "sshd.service", pid: 77, exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) },
-      hostFiles: { "/etc/sysconfig/sshd": "# invented\nSSH_USE_STRONG_RNG=0\nOPTIONS='-o LogLevel=VERBOSE'\n", "/proc/77/cmdline": "/usr/sbin/sshd\0-D\0-o\0LogLevel=VERBOSE\0" },
+      hostFiles: { "/etc/sysconfig/sshd": "# invented\nOPTIONS='-o LogLevel=VERBOSE'\n", "/proc/77/cmdline": "/usr/sbin/sshd\0-D\0-o\0LogLevel=VERBOSE\0" },
     }));
     parsed(result);
     expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0\n");
@@ -1778,7 +1778,7 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: RHEL's cr
     ["RHEL 8's policy sets another keyword", rhel8("CRYPTO_POLICY='-oCiphers=aes128-ctr -oPermitRootLogin=yes'\n"), "-oPermitRootLogin=yes in CRYPTO_POLICY, which may hold only"],
     ["RHEL 8's policy sets a value of the report", rhel8("CRYPTO_POLICY='-oAuthorizedKeysCommand=/usr/local/bin/keys'\n"), "in CRYPTO_POLICY, which may hold only"],
     ["RHEL 8's policy holds a word without -o", rhel8("CRYPTO_POLICY='Ciphers=aes128-ctr'\n"), "Ciphers=aes128-ctr in CRYPTO_POLICY"],
-    ["/etc/sysconfig/sshd sets CRYPTO_POLICY too", rhel8(RHEL8_POLICY, "CRYPTO_POLICY=-oCiphers=aes128-ctr\n"), "sets CRYPTO_POLICY, which the report takes only from"],
+    ["/etc/sysconfig/sshd sets CRYPTO_POLICY too", rhel8(RHEL8_POLICY, "CRYPTO_POLICY=-oCiphers=aes128-ctr\n"), "line 1: CRYPTO_POLICY, while this file may set only OPTIONS"],
     ["RHEL 9's policy sets another keyword", rhel9("Ciphers aes128-ctr\nPermitRootLogin yes\n"), "line 2: PermitRootLogin, while the crypto policy may set only"],
     ["RHEL 9's policy holds a Match block", rhel9("Match All\n  Ciphers aes128-ctr\n"), "line 1: Match, while the crypto policy may set only"],
     ["an Include names another file of crypto-policies", rhel9(RHEL9_POLICY, "/etc/crypto-policies/back-ends/openssh.config"), "an Include of files outside /etc/ssh/sshd_config.d/"],
@@ -1798,6 +1798,49 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: RHEL's cr
     chmodSync(join(fixture, "root", CRYPTO_TARGET), 0o664);
     const result = run(fixture);
     expect(result.stderr).toContain("a file that root does not own or that group or others may write");
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the environment files and command line of the sshd unit (as built, gaps, review)", () => {
+  const DEBIAN = { "ssh.service": sshdUnit({}) };
+
+  it("keeps $OPTIONS of an earlier file when a later one does not set it (R2)", () => {
+    const result = run(makeFixture({
+      units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS $CRYPTO_POLICY"], files: ["/etc/sysconfig/sshd", CRYPTO] }) },
+      hostFiles: { [CRYPTO_TARGET]: RHEL8_POLICY, "/etc/sysconfig/sshd": "OPTIONS='-o LogLevel=VERBOSE'\n" },
+      hostLinks: CRYPTO_LINK,
+    }));
+    parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0LogLevel=VERBOSE\0-o\0Ciphers=aes256-gcm@openssh.com,aes128-ctr\0");
+  });
+
+  it.each([
+    ["/etc/default/ssh sets LD_PRELOAD (S5)", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "# invented\nSSHD_OPTS=\nLD_PRELOAD=/srv/invented.so\n" } }, "line 3: LD_PRELOAD, while this file may set only SSHD_OPTS"],
+    ["/etc/sysconfig/sshd sets another variable (S5)", { units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS"], files: ["/etc/sysconfig/sshd"] }) }, hostFiles: { "/etc/sysconfig/sshd": "SSH_USE_STRONG_RNG=0\n" } }, "SSH_USE_STRONG_RNG, while this file may set only OPTIONS"],
+    ["the crypto policy sets another variable (R4)", rhel8(`${RHEL8_POLICY}OPENSSL_CONF=/srv/invented.cnf\n`), "OPENSSL_CONF, while this file may set only CRYPTO_POLICY"],
+    ["another environment file sets anything (S5)", { units: { "ssh.service": sshdUnit({ files: ["/etc/default/ssh", "/etc/default/ssh-invented"] }) }, hostFiles: { ...DEBIAN_OPTS(""), "/etc/default/ssh-invented": "SSHD_OPTS=-oPort=1\n" } }, "SSHD_OPTS, while this file may set only nothing"],
+    ["/etc/default/ssh leads to a directory (R4)", { units: DEBIAN, hostLinks: { "/etc/default/ssh": "." } }, "/etc/default/ssh: neither a regular file nor a symlink to one"],
+    ["/etc/default/ssh holds a line without NAME=value (R4)", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "SSHD_OPTS\n" } }, "line 1: not NAME=value"],
+    ["an EnvironmentFiles= path holds a glob (R3)", { units: { "ssh.service": sshdUnit({ files: ["/etc/default/ssh*"] }) } }, "an EnvironmentFiles= entry the report cannot read unambiguously"],
+    ["an EnvironmentFiles= path holds a blank (R3)", { units: { "ssh.service": sshdUnit({ files: ["/etc/default/ssh (invented)"] }) } }, "an EnvironmentFiles= entry the report cannot read unambiguously"],
+    ["UnsetEnvironment= names the variable (R4)", { units: { "ssh.service": sshdUnit({ unset: "SSHD_OPTS" }) } }, "unsets SSHD_OPTS by UnsetEnvironment="],
+    ["argv[0] is not the path (R4)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/bin/sshd -D"] }) } }, "starts sshd under another name than its path"],
+    ["-o has no value (R4)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -o"] }) } }, "-o without its value"],
+    ["-f has no value (R4)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -f"] }) } }, "-f without its value"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("stops without a report when /etc/default/ssh leads to a file group may write (S5)", () => {
+    const fixture = makeFixture({ units: DEBIAN, hostFiles: { "/etc/default/ssh-target": "SSHD_OPTS=\n" }, hostLinks: { "/etc/default/ssh": "ssh-target" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/default/ssh-target"), 0o664);
+    const result = run(fixture);
+    expect(result.stderr).toContain("/etc/default/ssh: a file that root does not own or that group or others may write");
     expect(result.status).toBe(9);
     expect(result.report).toBe("old\n");
   });
