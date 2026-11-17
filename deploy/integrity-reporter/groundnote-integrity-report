@@ -21,8 +21,9 @@
 # while NSS may resolve names without regard to case, 10 a FUSE setting or mount by which an account could show sshd
 # other files than the report: user_allow_other in /etc/fuse.conf (or a fuse.conf that is no regular file, cannot be
 # read or is not root's alone along /etc and /), allow_sys_admin_access of the fuse module at Y (or not to be read), or
-# set for it in modprobe.d or on the kernel command line while it is not loaded, or a FUSE mount with allow_other and
-# without user_id=0 in the mount table of the start or in that of a running sshd with a mount namespace of its own.
+# named in any form in modprobe.d or on the kernel command line while it is not loaded (or a file of modprobe.d not
+# root's alone or not to be read), or a FUSE mount with allow_other and without user_id=0 in the mount table of the
+# start or in that of a running sshd with a mount namespace of its own.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -1728,65 +1729,11 @@ readonly JQ_FUSE_OPEN='first(.[] | select((.fstype // "") | test("^fuse(blk)?([.
   | ((.["fs-options"] // "") | split(",")) as $o
   | select(any($o[]; . == "allow_other") and (any($o[]; . == "user_id=0") | not))
   | {target, uid: (first($o[] | select(startswith("user_id=")) | ltrimstr("user_id=")) // "none")})'
-# While the fuse module is not loaded: whether it would load with allow_sys_admin_access set, by an `options fuse` line
-# of a .conf file in a directory of modprobe.d, kmod's order, or by `fuse.allow_sys_admin_access` on the kernel command
-# line. A parameter name reads `-` as `_`, a value is true as the kernel's kstrtobool takes it (y, t, 1 or on, any
-# case; a bare name is true). Every .conf file counts, also one a file of the same name in an earlier directory hides,
-# stricter than kmod. A symlink is followed and a file that is then no regular file (a mask to /dev/null) holds
-# nothing. Exit 3 with the file on stdout when one sets it, 70 with the reason when a file cannot be read.
+# kmod's places of modprobe.d, read while the fuse module is not loaded.
+readonly MODPROBE_PLACES=(/etc/modprobe.d /run/modprobe.d /usr/local/lib/modprobe.d /usr/lib/modprobe.d /lib/modprobe.d)
+# Exit 3 when the file names allow_sys_admin_access in any case, `-` for `_`, also split by a `\` line continuation.
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
-readonly FUSE_LOAD_PL='
-use strict; use Fcntl;
-$SIG{__DIE__} = sub { return if $^S; print $_[0]; exit 70; };
-my ($root) = @ARGV;
-sub slurp {
-  my ($path) = @_;
-  my $fh;
-  unless (sysopen($fh, "$root$path", O_RDONLY | O_NONBLOCK | O_NOCTTY)) {
-    return undef if $!{ENOENT} || $!{ENOTDIR};
-    print "$path: cannot open: $!\n"; exit 70;
-  }
-  -f $fh or return "";
-  my $data = "";
-  while (1) {
-    my $n = sysread($fh, $data, 65536, length($data));
-    unless (defined $n) { print "$path: cannot read: $!\n"; exit 70; }
-    return $data if $n == 0;
-  }
-}
-sub sets {
-  my ($name, $value) = @_;
-  $name =~ tr/-/_/;
-  return 0 unless $name eq "allow_sys_admin_access";
-  return 1 unless defined $value;
-  $value =~ s/\A"(.*)"\z/$1/s;
-  return $value =~ /\A(?:[yYtT1]|[oO][nN])/ ? 1 : 0;
-}
-for my $dir ("/etc/modprobe.d", "/run/modprobe.d", "/usr/local/lib/modprobe.d", "/usr/lib/modprobe.d", "/lib/modprobe.d") {
-  my $d;
-  unless (opendir($d, "$root$dir")) { next if $!{ENOENT} || $!{ENOTDIR}; print "$dir: cannot list: $!\n"; exit 70; }
-  for my $name (sort grep { /\.conf\z/ } readdir($d)) {
-    my $text = slurp("$dir/$name") // next;
-    $text =~ s/\\\n//g;
-    for my $line (split(/\n/, $text)) {
-      next if $line =~ /\A#/;
-      my ($cmd, $module, @options) = split(" ", $line);
-      next unless defined $module && $cmd eq "options";
-      $module =~ tr/-/_/;
-      next unless $module eq "fuse";
-      for my $option (@options) {
-        if (sets(split(/=/, $option, 2))) { print "$dir/$name\n"; exit 3; }
-      }
-    }
-  }
-}
-my $cmdline = slurp("/proc/cmdline") // "";
-for my $word (split(" ", $cmdline)) {
-  next unless $word =~ /\Afuse\.(.*)\z/s;
-  if (sets(split(/=/, $1, 2))) { print "/proc/cmdline\n"; exit 3; }
-}
-exit 0;
-'
+readonly FUSE_NAMES_PL='binmode STDIN; local $/; my $t = <STDIN> // ""; $t =~ s/\\\n//g; exit($t =~ /allow[-_]sys[-_]admin[-_]access/i ? 3 : 0);'
 
 # A FUSE daemon may answer every process otherwise, so a mount of an account that sshd can look into could show sshd
 # other files than the report. The kernel lets sshd and the reporter (real uid root) into such a mount only with
@@ -1815,21 +1762,77 @@ check_fuse_conf() {
 }
 
 # allow_sys_admin_access of the loaded fuse module, or, while it is not loaded, of the configuration it would load
-# with (S2 of the security review of FUSE, decided by the orchestrator, 2026-11-17).
+# with (S2 of the security review of FUSE and its second round, decided by the orchestrator, 2026-11-17).
 check_fuse_sys_admin() {
-  local out rc=0 present=0 value="" shown
+  local present=0 value=""
   presence "$FUSE_SYS_ADMIN" || present=$?
   if ((present == 1)); then
-    out=$(perl -e "$FUSE_LOAD_PL" -- "$ROOT") || rc=$?
-    printf -v shown '%q' "${out%$'\n'}"
-    ((rc != 3)) || die 10 "$shown sets allow_sys_admin_access for the fuse module, which takes it once it loads, so root would look into an account's FUSE mount; remove it (docs/guide/host-integrity.md); no report written"
-    ((rc == 0)) || die 10 "${out%$'\n'}, so the report cannot tell whether the fuse module would load with allow_sys_admin_access; no report written"
+    check_fuse_load
     return 0
   fi
   if ((present == 2)) || [[ ! -r $ROOT$FUSE_SYS_ADMIN ]] || ! { read -r value || [[ -n $value ]]; } <"$ROOT$FUSE_SYS_ADMIN"; then
     die 10 "cannot read $FUSE_SYS_ADMIN, so the report cannot tell whether root looks into an account's FUSE mount; no report written"
   fi
   [[ $value != Y ]] || die 10 "the fuse module's allow_sys_admin_access is Y, so root looks into an account's FUSE mount; set it to N (docs/guide/host-integrity.md); no report written"
+}
+
+# No rebuild of kmod's reading (quotes, escapes, aliases such as fs-fuse): while the module is not loaded, every file of
+# modprobe.d's places that names allow_sys_admin_access at all, in whatever form or value, and the kernel command line
+# naming it stop the run, fail closed. A place that is a regular file is read as one, as kmod does; every place, entry and
+# symlink's target must be root's alone along every level (SSHD_PL), and nothing is read before that check.
+check_fuse_load() {
+  local place entry present rc
+  local -a entries
+  for place in "${MODPROBE_PLACES[@]}"; do
+    present=0
+    presence "$place" || present=$?
+    ((present != 1)) || continue
+    if ((present == 2)) || [[ ! -d $ROOT$place ]]; then
+      fuse_load_file "$place"
+      continue
+    fi
+    fuse_load_trusted "$place" dir
+    mapfile -d '' -t entries < <(find -H "$ROOT$place" -mindepth 1 -maxdepth 1 -ignore_readdir_race -print0)
+    wait "$!" || die 5 "$place: cannot list it"
+    for entry in "${entries[@]}"; do fuse_load_file "${entry#"$ROOT"}"; done
+  done
+  present=0
+  presence /proc/cmdline || present=$?
+  ((present != 1)) || return 0
+  rc=0
+  perl -e "$OPEN_PL" -- follow "$ROOT/proc/cmdline" - - perl -e "$FUSE_NAMES_PL" 2>/dev/null || rc=$?
+  fuse_load_named /proc/cmdline "$rc"
+}
+
+# One file of modprobe.d: checked along its levels and its symlink's target by SSHD_PL, read by it, then searched.
+fuse_load_file() {
+  local path=$1 rc=0
+  fuse_load_trusted "$path" raw
+  perl -e "$FUSE_NAMES_PL" <"$TMP_READ" || rc=$?
+  fuse_load_named "$path" "$rc"
+}
+
+# SSHD_PL on a place or file of modprobe.d (`dir` or `raw`, the bytes of the latter in TMP_READ); a refusal stops the
+# run with exit 10, since an account that may write there could set allow_sys_admin_access after this check.
+fuse_load_trusted() {
+  local path=$1 want=$2 rc=0 owners=- reason="" shown
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  if [[ -z $TMP_READ ]]; then TMP_READ=$(mktemp); fi
+  printf -v shown '%q' "$path"
+  perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT" "$want" >"$TMP_READ" || rc=$?
+  if ((rc == 9)); then
+    IFS= read -r reason <"$TMP_READ" || true
+    die 10 "$shown$reason, so the report cannot trust what the fuse module would load with; make it root's alone (sudo chown root:root, sudo chmod go-w) (docs/guide/host-integrity.md); no report written"
+  fi
+  ((rc == 0)) || die 10 "$shown: cannot read it, so the report cannot tell what the fuse module would load with; no report written"
+}
+
+# The status of FUSE_NAMES_PL on one file: 3 names it, 0 does not, anything else is a read that failed.
+fuse_load_named() {
+  local path=$1 rc=$2 shown
+  printf -v shown '%q' "$path"
+  ((rc != 3)) || die 10 "$shown names allow_sys_admin_access while the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows (docs/guide/host-integrity.md); no report written"
+  ((rc == 0)) || die 10 "$shown: cannot read it, so the report cannot tell what the fuse module would load with; no report written"
 }
 
 # Rule (c) on one mount table: stops at its first FUSE mount with allow_other and without user_id=0. The second argument
@@ -1852,11 +1855,15 @@ fuse_open_mount() {
 # ProtectSystem= or ReadOnlyPaths= runs sshd in a mount namespace of its own, whose mounts the table of PID 1 lacks. When
 # its namespace differs from that of PID 1, rule (c) applies to its table too, before any path of an account is read.
 check_fuse_sshd_ns() {
-  local unit=$1 pid=$2 own init mounts
+  local unit=$1 pid=$2 own init mounts again
   own=$(readlink -- "$ROOT/proc/$pid/ns/mnt") || die 5 "$unit: cannot read the mount namespace of its sshd (MainPID $pid)"
   init=$(readlink -- "$ROOT/proc/1/ns/mnt") || die 5 "cannot read the mount namespace of PID 1"
   [[ $own != "$init" ]] || return 0
   mounts=$(findmnt --task "$pid" --json --list --output TARGET,SOURCE,FSTYPE,VFS-OPTIONS,FS-OPTIONS | jq -c '.filesystems')
+  # The table must be that of the namespace compared above: a MainPID that ended and was taken again meanwhile, or an
+  # sshd restarted, could have given another (second round of the security review of FUSE, 2026-11-17).
+  again=$(readlink -- "$ROOT/proc/$pid/ns/mnt") || die 5 "$unit: its sshd (MainPID $pid) ended while the report read its mount table; no report written"
+  [[ $again == "$own" ]] || die 5 "$unit: the mount namespace of its sshd (MainPID $pid) changed while the report read its mount table; no report written"
   fuse_open_mount "$mounts" " in the mount namespace of the sshd of $unit (MainPID $pid)" "restart sshd, whose new namespace leaves the mount behind (sudo systemctl restart $unit),"
 }
 

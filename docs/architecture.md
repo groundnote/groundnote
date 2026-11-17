@@ -6204,18 +6204,23 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     `CAP_SYS_ADMIN` into every FUSE mount, so the walk and `SSHD_PL` would look into an account's mount: `the fuse
     module's allow_sys_admin_access is Y, so root looks into an account's FUSE mount; set it to N
     (docs/guide/host-integrity.md); no report written`. A file that is there but cannot be read stops alike. With no
-    such file (an older kernel, or no `fuse` module loaded) the reporter reads the configuration the module would load
-    with: every `options fuse …` line of a `.conf` file in `/etc/modprobe.d`, `/run/modprobe.d`,
-    `/usr/local/lib/modprobe.d`, `/usr/lib/modprobe.d` and `/lib/modprobe.d` (a `\` at the end of a line continues it,
-    a symlink is followed, a file that is then no regular file holds nothing, every file counts, also one a file of
-    the same name in an earlier directory hides) and `fuse.allow_sys_admin_access` on `/proc/cmdline`; a name reads
-    `-` as `_`, a value is true as the kernel's `kstrtobool` takes it (`y`, `t`, `1` or `on` in any case, a bare name
-    true). One that sets it stops with exit 10: `<file> sets allow_sys_admin_access for the fuse module, which takes it
-    once it loads, so root would look into an account's FUSE mount; remove it (docs/guide/host-integrity.md); no report
-    written`, the file shown by `printf '%q'`; one that cannot be read stops alike. It does not run `modprobe -c`, which
-    the unit's `ProtectKernelModules=yes` would leave unsure. A host without the file and without such a setting passes:
-    an unknown state counted as a stop would stop every host without `fuse` (S2 of the security review of FUSE, decided
-    by the orchestrator, 2026-11-17);
+    such file (an older kernel, or no `fuse` module loaded) the reporter does not rebuild kmod's reading (quotes,
+    escapes, aliases such as `fs-fuse`, `char-major-10-229` or `devname:fuse`), but stops fail closed: every file in
+    `/etc/modprobe.d`, `/run/modprobe.d`, `/usr/local/lib/modprobe.d`, `/usr/lib/modprobe.d` and `/lib/modprobe.d`,
+    not only `.conf`, a place that is a regular file read as one as kmod does, and `/proc/cmdline` are searched for the
+    string `allow_sys_admin_access`, any case, `-` for `_`, also split by a `\` line continuation; found in whatever
+    form or with whatever value, comments included, it stops with exit 10: `<file> names allow_sys_admin_access while
+    the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once
+    it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows
+    (docs/guide/host-integrity.md); no report written`, the file shown by `printf '%q'`. Every place, file and
+    symlink's target there must be root's alone along every level as SSHD_PL checks it (no level, symlink or file of
+    another owner or writable by group or others, nothing below `/proc`, `/sys` or `/dev`), and SSHD_PL reads a file
+    only after that check: else exit 10, `<path><reason>, so the report cannot trust what the fuse module would load
+    with; …`; a file that cannot be read stops alike. It does not run `modprobe -c`, which the unit's
+    `ProtectKernelModules=yes` would leave unsure. A host without the sysfs file and without the string passes: an
+    unknown state counted as a stop would stop every host without `fuse` (S2 of the security review of FUSE and its
+    second round, decided by the orchestrator, 2026-11-17). An `install fuse …` line or another way root sets up to
+    load the module with the parameter is root's own act and a residual;
     (c) the mount table of PID 1, read once at the start (the table whose mounts the walk prunes, R18), holds a FUSE
     mount, `fstype` `fuse` or `fuseblk`, alone or followed by `.` and a subtype, whose `fs-options` carry
     `allow_other` but not the option `user_id=0`, as one an account made while `user_allow_other` was still set:
@@ -6229,7 +6234,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     allow_other in the mount namespace of the sshd of <unit> (MainPID <pid>), which could show sshd other files than
     the report; restart sshd, whose new namespace leaves the mount behind (sudo systemctl restart <unit>), and keep
     user_allow_other out of /etc/fuse.conf; no report written` (S3 of the security review of FUSE, decided by the
-    orchestrator, 2026-11-17).
+    orchestrator, 2026-11-17). After `findmnt --task <pid>` the reporter reads `/proc/<pid>/ns/mnt` again; another
+    namespace, or a process gone, stops the run with exit 5, since the table may be that of another process (second
+    round of that review, 2026-11-17).
     Not refused, since root on the host is beyond the contract and the rest is no way for an account: a FUSE mount
     with `user_id=0`, which only root makes (`lxcfs` under `/var/lib/lxcfs` and its files below `/proc` in a
     container, `snapfuse` for snaps in a container, an `sshfs` or `rclone` mount of root), whatever its options;

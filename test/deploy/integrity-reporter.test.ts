@@ -156,8 +156,11 @@ interface FixtureOptions {
   hostLinks?: Record<string, string>;
   /** Further entries of the mount table of PID 1 (findmnt), `vfs` by default `rw,nosuid,nodev,relatime` as FUSE has it. */
   mounts?: readonly { target: string; fstype: string; options: string; vfs?: string }[];
-  /** The sshd of this MainPID in a mount namespace of its own (`same`: in PID 1's), whose table holds these further mounts. */
-  sshdNamespace?: { pid: number; mounts: readonly { target: string; fstype: string; options: string }[]; same?: boolean };
+  /**
+   * The sshd of this MainPID in a mount namespace of its own (`same`: in PID 1's), whose table holds these further
+   * mounts; `swap` moves it into another namespace right after findmnt read the table.
+   */
+  sshdNamespace?: { pid: number; mounts: readonly { target: string; fstype: string; options: string }[]; same?: boolean; swap?: boolean };
 }
 
 /** The global commands and their users, none set. */
@@ -336,7 +339,13 @@ function fakes(fixture: string, bin: string, log: string): void {
   ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
   // `findmnt --task <pid>` answers findmnt-<pid>.json where a test gave one (sshd's own namespace), else PID 1's table.
-  shim(bin, log, "findmnt", `if [[ -f '${answers}'/findmnt-"$2".json ]]; then exec ${real("cat")} '${answers}'/findmnt-"$2".json; fi\nexec ${real("cat")} '${answers}/findmnt.json'`);
+  // ns-swap: the process moves into another mount namespace right after its table was read.
+  shim(bin, log, "findmnt", [
+    `if [[ ! -f '${answers}'/findmnt-"$2".json ]]; then exec ${real("cat")} '${answers}/findmnt.json'; fi`,
+    `${real("cat")} '${answers}'/findmnt-"$2".json; rc=$?`,
+    `if [[ -f '${fixture}/ns-swap' ]]; then ${real("ln")} -sfn 'mnt:[4026533000]' '${fixture}/root/proc/'"$2"/ns/mnt; fi`,
+    "exit $rc",
+  ].join("\n"));
   shim(bin, log, "id", `exec ${real("cat")} '${answers}'/id-G-"$3"`);
   shim(bin, log, "getfacl", `f=\${!#}\nwhile IFS=$'\\t' read -r p a; do [[ "${fixture}/root$p" == "$f" ]] && printf '%s\\n' "$a"; done <'${answers}/acl'; exit 0`);
 }
@@ -516,6 +525,7 @@ function makeFixture(options: FixtureOptions = {}): string {
   if (options.killJq !== undefined) writeFileSync(join(fixture, "kill-jq"), `${options.killJq}\n`);
   if (options.walkMemoryMib !== undefined) writeFileSync(join(fixture, "walk-memory-mib"), `${String(options.walkMemoryMib)}\n`);
   if (options.swapAfterWalk !== undefined) writeFileSync(join(fixture, "swap"), `${options.swapAfterWalk.join(" ")}\n`);
+  if (options.sshdNamespace?.swap === true) writeFileSync(join(fixture, "ns-swap"), "");
   writeFileSync(join(fixture, "xattrs"), [`/usr/bin/ping-fake\t${CAPS_V2_NET_RAW}`, ...(options.xattrs ?? []), ""].join("\n"));
   if (options.vanishOnStat !== undefined) writeFileSync(join(fixture, "vanish-on-stat"), `${options.vanishOnStat}\n`);
   if (options.vanishAfterStat !== undefined) writeFileSync(join(fixture, "vanish-after-stat"), `${options.vanishAfterStat}\n`);
@@ -2129,8 +2139,9 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of a
   });
 });
 
-const MODPROBE_SET = (path: string): string =>
-  `${path} sets allow_sys_admin_access for the fuse module, which takes it once it loads, so root would look into an account's FUSE mount; remove it (docs/guide/host-integrity.md); no report written`;
+const MODPROBE_NAMED = (shown: string): string =>
+  `${shown} names allow_sys_admin_access while the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows (docs/guide/host-integrity.md); no report written`;
+const MODPROBE_UNTRUSTED = ", so the report cannot trust what the fuse module would load with";
 const SSHD_4242 = { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0" } };
 const SSHFS_BOB = { target: "/tmp/invented-sshfs", fstype: "fuse.sshfs", options: "rw,user_id=1001,group_id=1001,allow_other" };
 
@@ -2158,27 +2169,51 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of a
     ["/lib/modprobe.d with a quoted on", "/lib/modprobe.d/invented.conf", 'options fuse allow_sys_admin_access="on"\n'],
     ["/usr/local/lib/modprobe.d with t", "/usr/local/lib/modprobe.d/invented.conf", "options fuse allow_sys_admin_access=t\n"],
     ["the kernel command line", "/proc/cmdline", "BOOT_IMAGE=/vmlinuz root=/dev/invented fuse.allow_sys_admin_access=y quiet\n"],
-  ] as const)("stops when the fuse module is not loaded and %s sets allow_sys_admin_access (S2)", (_name, path, text) => {
-    refusedFuse(makeFixture({ hostFiles: { [path]: text }, oldReport: "old\n" }), MODPROBE_SET(path));
+    ["a quoted token", "/etc/modprobe.d/fuse.conf", 'options fuse "allow_sys_admin_access=1 x"\n'],
+    ["a comment that a backslash continues", "/etc/modprobe.d/fuse.conf", "# invented \\\nallow_sys_\\\nadmin_access=1\n"],
+    ["an alias in a file without .conf", "/etc/modprobe.d/invented", "alias fs-fuse fuse\noptions fs-fuse ALLOW_SYS_ADMIN_ACCESS=1\n"],
+    ["the value N", "/etc/modprobe.d/fuse.conf", "options fuse allow_sys_admin_access=N\n"],
+    ["a commented line", "/etc/modprobe.d/fuse.conf", "#options fuse allow_sys_admin_access=Y\n"],
+    ["the place itself as a regular file", "/run/modprobe.d", "options fuse allow_sys_admin_access=Y\n"],
+    ["a kernel command line with a leading quote", "/proc/cmdline", 'BOOT_IMAGE=/vmlinuz "fuse.allow_sys_admin_access=Y" quiet\n'],
+  ] as const)("stops when the fuse module is not loaded and %s names allow_sys_admin_access (S2, round 2)", (_name, path, text) => {
+    refusedFuse(makeFixture({ hostFiles: { [path]: text }, oldReport: "old\n" }), MODPROBE_NAMED(path));
   });
 
-  it("writes its report when nothing would load the fuse module with allow_sys_admin_access (S2)", () => {
+  it("shows the path of a file of modprobe.d by %q (round 2)", () => {
+    refusedFuse(makeFixture({ hostFiles: { "/etc/modprobe.d/my fuse.conf": "options fuse allow_sys_admin_access=Y\n" }, oldReport: "old\n" }), MODPROBE_NAMED("/etc/modprobe.d/my\\ fuse.conf"));
+  });
+
+  it("writes its report when nothing in modprobe.d or the kernel command line names allow_sys_admin_access (S2)", () => {
     const hostFiles = {
-      "/etc/modprobe.d/fuse.conf": "options fuse allow_sys_admin_access=N\n#options fuse allow_sys_admin_access=Y\noptions fuse_x allow_sys_admin_access=Y\noptions fuse max_user_bgreq=10\n",
-      "/etc/modprobe.d/fuse.conf.disabled": "options fuse allow_sys_admin_access=Y\n",
-      "/proc/cmdline": "BOOT_IMAGE=/vmlinuz fuse.allow_sys_admin_access=0 quiet\n",
+      "/etc/modprobe.d/fuse.conf": "options fuse max_user_bgreq=10\nalias fs-fuse fuse\n",
+      "/usr/lib/modprobe.d/invented.conf": "# invented\n",
+      "/proc/cmdline": "BOOT_IMAGE=/vmlinuz quiet\n",
     };
     parsed(run(makeFixture({ hostFiles })));
   });
 
-  it("follows the loaded module, not modprobe.d, once allow_sys_admin_access is in /sys (S2)", () => {
-    parsed(run(makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n", "/etc/modprobe.d/fuse.conf": "options fuse allow_sys_admin_access=Y\n" } })));
+  it.each([
+    ["a group-writable place", "/etc/modprobe.d", 0o775, {}, "/etc/modprobe.d: a directory that root does not own or that group or others may write, sticky bit or not"],
+    ["a group-writable file", "/etc/modprobe.d/fuse.conf", 0o664, {}, "/etc/modprobe.d/fuse.conf: a file that root does not own or that group or others may write"],
+    ["a file that cannot be read", "/etc/modprobe.d/fuse.conf", 0o000, {}, "/etc/modprobe.d/fuse.conf: cannot open the file it leads to: Permission denied"],
+    ["a symlink to an account's file", "/etc/modprobe.d/fuse.conf", 0o644, { hostFiles: { "/home/alice/invented.conf": "options fuse allow_sys_admin_access=Y\n" }, hostLinks: { "/etc/modprobe.d/fuse.conf": "../../home/alice/invented.conf" }, owners: ["/home/alice/\t1000\t1000\talice\talice"] }, "/etc/modprobe.d/fuse.conf: a file that root does not own or that group or others may write"],
+    ["a symlink through an account's directory", "/etc/modprobe.d/fuse.conf", 0o644, { hostFiles: { "/home/alice/conf/invented.conf": "# invented\n" }, hostLinks: { "/etc/modprobe.d/fuse.conf": "../../home/alice/conf/invented.conf" }, owners: ["/home/alice/conf\t1000\t1000\talice\talice"] }, "/etc/modprobe.d/fuse.conf: a directory on its way that root does not own"],
+  ] as const)("stops when modprobe.d holds %s (round 2)", (_name, path, mode, options: FixtureOptions, message) => {
+    const fixture = makeFixture({ hostFiles: { "/etc/modprobe.d/fuse.conf": "# invented\n" }, ...options, oldReport: "old\n" });
+    if (options.hostLinks === undefined) chmodSync(join(fixture, "root", path), mode);
+    refusedFuse(fixture, `${message}${MODPROBE_UNTRUSTED}`);
   });
 
-  it("stops when a file of modprobe.d cannot be read (S2)", () => {
-    const fixture = makeFixture({ hostFiles: { "/etc/modprobe.d/fuse.conf": "# invented\n" }, oldReport: "old\n" });
-    chmodSync(join(fixture, "root/etc/modprobe.d/fuse.conf"), 0o000);
-    refusedFuse(fixture, "/etc/modprobe.d/fuse.conf: cannot open: Permission denied, so the report cannot tell whether the fuse module would load with allow_sys_admin_access");
+  it("stops with exit 5 when sshd's mount namespace changes while its table is read (round 2)", () => {
+    const result = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB], swap: true }, oldReport: "old\n" }));
+    expect(result.stderr).toContain("groundnote-integrity-report: ssh.service: the mount namespace of its sshd (MainPID 4242) changed while the report read its mount table; no report written");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("follows the loaded module, not modprobe.d, once allow_sys_admin_access is in /sys (S2)", () => {
+    parsed(run(makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n", "/etc/modprobe.d/fuse.conf": "options fuse allow_sys_admin_access=Y\n" } })));
   });
 
   it("stops at an account's FUSE mount in the mount namespace of a running sshd (S3)", () => {
