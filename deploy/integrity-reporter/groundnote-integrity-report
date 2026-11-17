@@ -16,8 +16,9 @@
 # or one holding a FIFO or device, a file of the configuration (or a symlink's target) that is no regular file or not
 # root's alone, or along a level or symlink not root's alone, no openat2, a line outside the grammar of SSHD_PL, a
 # keyword sshd -T lacks, a command line of the sshd unit the report cannot read or that sets one of the seven values,
-# a running sshd with another command line, an sshd socket with Accept=yes, or a Match User or Group block while NSS
-# may resolve names without regard to case.
+# a running sshd with another command line, an sshd unit that gives sshd another root, files, hidden paths or more
+# environment, an sshd unit not loaded but not stopped, an sshd socket with Accept=yes, or a Match User or Group block
+# while NSS may resolve names without regard to case.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -1275,6 +1276,35 @@ sshd_running() {
   die 9 "the sshd of $unit (MainPID $pid) runs with another command line than its unit gives now; restart it with systemctl restart $unit; no report written"
 }
 
+# S11 of the review of the gaps (decided by the orchestrator, 2026-11-17): the properties of an sshd unit that must be
+# empty, since each gives sshd another root, other files at a path, a hidden path or more environment than the report
+# reads; ProtectHome may be no or read-only only. Properties that leave what sshd reads stay unread (§16.16 (f)).
+readonly SSHD_UNIT_EMPTY=(RootDirectory RootImage BindPaths BindReadOnlyPaths TemporaryFileSystem InaccessiblePaths
+  MountImages ExtensionImages ExtensionDirectories PassEnvironment PAMName WorkingDirectory)
+
+sshd_unit_refused() {
+  die 9 "$1 sets $2=, which changes the files, root or environment its sshd sees, so the report would show another sshd than runs; remove it from the unit and its drop-ins; no report written"
+}
+
+# systemd 239 prints every array of structures as `Name=[unprintable]`, empty or not; busctl reads it again from the
+# unit's object, whose path writes every byte of the Id other than a letter or digit, and a leading digit, as `_` and
+# two hex digits (ssh_2eservice). Only an empty array passes, a signature beginning with `a` and the count 0.
+sshd_unit_bus_empty() {
+  local unit=$1 id=$2 name=$3 object="" c out i
+  for ((i = 0; i < ${#id}; i++)); do
+    c=${id:i:1}
+    if [[ $c == [A-Za-z] || ($c == [0-9] && i -gt 0) ]]; then
+      object+=$c
+    else
+      printf -v c '_%02x' "'$c"
+      object+=$c
+    fi
+  done
+  out=$(busctl get-property org.freedesktop.systemd1 "/org/freedesktop/systemd1/unit/$object" org.freedesktop.systemd1.Service "$name") ||
+    die 5 "$unit: busctl cannot read $name"
+  [[ $out =~ ^a[^[:space:]]+\ 0$ ]] || sshd_unit_refused "$unit" "$name"
+}
+
 # The command line systemd starts an sshd unit with (decided by the orchestrator, 2026-11-17): exactly one ExecStart=,
 # as `systemctl show` gives it after its drop-ins, its program sshd; its words plain characters only, since systemd
 # shows them joined by blanks, and $SSHD_OPTS or $OPTIONS split at blanks as systemd splits them. Allowed are -D, -e, -q,
@@ -1283,9 +1313,10 @@ sshd_running() {
 check_sshd_unit() {
   local unit=$1 show line id="" load="" active="" pid="" exec="" environment="" unset_list="" path argv token arg i=0 count=0
   local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; start_time=\[[^]]*\] ; stop_time=\[[^]]*\] ; pid=[0-9]+ ; code=[^ ;]+ ; status=[^ ;]+ \}$'
-  local env_re='^(/[^ ]+) \(ignore_errors=(yes|no)\)$'
-  local -a files=() tokens=() args=() words=()
-  show=$(systemctl show --property=Id,LoadState,ActiveState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles -- "$unit")
+  local env_re='^(/[^ ]+) \(ignore_errors=(yes|no)\)$' namespace name set_name=""
+  local -a files=() tokens=() args=() words=() protect=() unprintable=()
+  printf -v namespace ',%s' "${SSHD_UNIT_EMPTY[@]}"
+  show=$(systemctl show --property="Id,LoadState,ActiveState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles,ProtectHome$namespace" -- "$unit")
   while IFS= read -r line; do
     case $line in
       Id=*) id=${line#Id=} ;;
@@ -1304,15 +1335,27 @@ check_sshd_unit() {
         fi
         files+=("$path")
         ;;
+      ProtectHome=*) protect+=("${line#ProtectHome=}") ;;
+      # S11: a missing line is a property this systemd does not know and cannot apply; every line counts.
+      *=?*)
+        name=${line%%=*}
+        in_list "$name" "${SSHD_UNIT_EMPTY[@]}" || continue
+        if [[ ${line#*=} == "[unprintable]" ]]; then
+          unprintable+=("$name")
+        elif [[ -z $set_name ]]; then
+          set_name=$name
+        fi
+        ;;
     esac
   done <<<"$show"
   [[ -n $load ]] || die 5 "$unit: systemctl show gives no LoadState"
   [[ $pid =~ ^[0-9]+$ ]] || die 5 "$unit: systemctl show gives no MainPID"
-  # S10 of the review of the gaps (decided by the orchestrator, 2026-11-17): a unit not found or masked may still run
-  # an sshd started before; then the report cannot read its command line.
+  # S10 and S12 of the review of the gaps (decided by the orchestrator, 2026-11-17): a unit not found or masked may
+  # still run an sshd started before, whose command line the report cannot read; only the stopped states pass, so an
+  # empty state or one a later systemd adds stops the run. Its properties of S11 stay unread.
   if [[ $load != loaded ]]; then
-    if ((pid != 0)) || [[ $active == active || $active == activating || $active == reloading || $active == deactivating ]]; then
-      die 9 "$unit is $load while its sshd runs (${active:-in no state}, MainPID $pid); no report written"
+    if ((pid != 0)) || [[ $active != inactive && $active != failed ]]; then
+      die 9 "$unit is $load while ${active:-in no state} with MainPID $pid; only an inactive or failed unit without a MainPID may be $load, since its sshd may still run; no report written"
     fi
     return 0
   fi
@@ -1322,6 +1365,12 @@ check_sshd_unit() {
   # other variable for sshd, so it must be empty.
   [[ -z $environment ]] ||
     die 9 "$unit sets Environment=, which an sshd unit must not, since a variable such as LD_PRELOAD would change sshd; set options in its environment file; no report written"
+  # S11, whatever its MainPID: the next start applies them.
+  for line in "${protect[@]}"; do
+    [[ $line == no || $line == read-only ]] || sshd_unit_refused "$unit" ProtectHome
+  done
+  [[ -z $set_name ]] || sshd_unit_refused "$unit" "$set_name"
+  for name in "${unprintable[@]}"; do sshd_unit_bus_empty "$unit" "$id" "$name"; done
   ENV_VALUES=()
   for path in "${files[@]}"; do env_file_read "$unit" "$path"; done
   # S4 of the review of the gaps (decided by the orchestrator, 2026-11-17): only a unit that is inactive or failed may

@@ -147,6 +147,9 @@ interface FixtureOptions {
   units?: Record<string, string>;
   /** The answer of `systemctl show-environment`. */
   managerEnv?: string;
+  /** `busctl get-property` answers by property name; a property without one fails, as does every one with `busctlFails`. */
+  busctl?: Record<string, string>;
+  busctlFails?: boolean;
   /** Further host files (an EnvironmentFile, /proc/<pid>/cmdline, nsswitch.conf, sssd.conf) with this content. */
   hostFiles?: Record<string, string>;
   /** Further host paths as symlinks to these (relative) targets, made after `hostFiles`. */
@@ -320,6 +323,11 @@ function fakes(fixture: string, bin: string, log: string): void {
     `if [[ -f "$A/$4" ]]; then exec ${real("cat")} "$A/$4"; fi`,
     "printf 'FragmentPath=\\nActiveState=inactive\\nMainPID=0\\nDropInPaths=\\nLoadState=not-found\\n'",
   ].join("\n"));
+  // `busctl get-property <service> <object> <interface> <property>` answers by the property; a missing answer fails.
+  shim(bin, log, "busctl", [
+    `if [[ -e '${answers}/busctl-fails' ]]; then exit 1; fi`,
+    `exec ${real("cat")} '${answers}/busctl'/"$5"`,
+  ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
   shim(bin, log, "findmnt", `exec ${real("cat")} '${answers}/findmnt.json'`);
   shim(bin, log, "id", `exec ${real("cat")} '${answers}'/id-G-"$3"`);
@@ -426,6 +434,9 @@ function answers(fixture: string, options: FixtureOptions): void {
   for (const [account, text] of Object.entries(options.sshdAnswers ?? {})) writeFileSync(join(a, `sshd-T-${account}`), text);
   for (const [unit, text] of Object.entries(options.units ?? {})) writeFileSync(join(a, "units", unit), text);
   if (options.managerEnv !== undefined) writeFileSync(join(a, "manager-env"), options.managerEnv);
+  mkdirSync(join(a, "busctl"));
+  for (const [property, text] of Object.entries(options.busctl ?? {})) writeFileSync(join(a, "busctl", property), text);
+  if (options.busctlFails === true) writeFileSync(join(a, "busctl-fails"), "");
   // `id -G` of the accounts whose files a switching run opens with their rights.
   writeFileSync(join(a, "id-G-alice"), "1000\n");
   writeFileSync(join(a, "id-G-bob"), "999 1001\n");
@@ -1633,10 +1644,10 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture as root", 
 });
 
 /** One `systemctl show` answer of an sshd unit; ExecStart as systemd shows it, its words joined by blanks. */
-function sshdUnit(o: { id?: string; load?: string; active?: string; pid?: number; exec?: readonly string[]; path?: string; env?: string; unset?: string; files?: readonly string[] }): string {
+function sshdUnit(o: { id?: string; load?: string; active?: string; pid?: number; exec?: readonly string[]; path?: string; env?: string; unset?: string; files?: readonly string[]; extra?: readonly string[] }): string {
   const exec = (o.exec ?? ["/usr/sbin/sshd -D $SSHD_OPTS"]).map((argv) => `ExecStart={ path=${o.path ?? "/usr/sbin/sshd"} ; argv[]=${argv} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }`);
   const files = (o.files ?? ["/etc/default/ssh"]).map((file) => `EnvironmentFiles=${file} (ignore_errors=yes)`);
-  return [`Id=${o.id ?? "ssh.service"}`, `LoadState=${o.load ?? "loaded"}`, `ActiveState=${o.active ?? ((o.pid ?? 0) === 0 ? "inactive" : "active")}`, `MainPID=${String(o.pid ?? 0)}`, "FragmentPath=", "DropInPaths=", ...exec, `Environment=${o.env ?? ""}`, `UnsetEnvironment=${o.unset ?? ""}`, ...files, ""].join("\n");
+  return [`Id=${o.id ?? "ssh.service"}`, `LoadState=${o.load ?? "loaded"}`, `ActiveState=${o.active ?? ((o.pid ?? 0) === 0 ? "inactive" : "active")}`, `MainPID=${String(o.pid ?? 0)}`, "FragmentPath=", "DropInPaths=", ...exec, `Environment=${o.env ?? ""}`, `UnsetEnvironment=${o.unset ?? ""}`, ...files, ...(o.extra ?? []), ""].join("\n");
 }
 
 const socket = (accept: string, active: string, state: string): string => `LoadState=loaded\nAccept=${accept}\nActiveState=${active}\nUnitFileState=${state}\n`;
@@ -1683,7 +1694,7 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the comma
     ["the service manager's environment sets it", { units: DEBIAN, managerEnv: "LANG=C.UTF-8\nSSHD_OPTS=-oPort=1\n" }, "the environment of the service manager sets SSHD_OPTS"],
     ["the running sshd has other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0-o\0AuthorizedKeysFile=/srv/keys/%u\0" } }, "(MainPID 4242) runs with another command line"],
     ["the listener's title shows other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS("-oPort=2222"), "/proc/4242/cmdline": TITLE("-D -oPort=22") } }, "runs with another command line"],
-    ["a masked unit's sshd still runs", { units: { "ssh.service": sshdUnit({ load: "masked", pid: 31 }) } }, "ssh.service is masked while its sshd runs"],
+    ["a masked unit's sshd still runs", { units: { "ssh.service": sshdUnit({ load: "masked", pid: 31 }) } }, "ssh.service is masked while active with MainPID 31; only an inactive or failed unit without a MainPID may be masked"],
     ["ssh.socket with Accept=yes is active", { units: { ...DEBIAN, "ssh.socket": socket("yes", "active", "enabled") } }, "ssh.socket starts one sshd per connection"],
     ["RHEL's sshd.socket with Accept=yes is enabled", { units: { "sshd.socket": socket("yes", "inactive", "enabled") } }, "sshd.socket starts one sshd per connection"],
     ["ssh.service and sshd.service differ", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }), "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D -oPort=2"], files: [] }) } }, "start sshd with different -o options"],
@@ -1893,8 +1904,8 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: every env
   it.each([
     ["/etc/default/ssh sets LD_PRELOAD while ExecStart names no variable (R8)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D"] }) }, hostFiles: { "/etc/default/ssh": "LD_PRELOAD=/srv/invented.so\n" } }, "line 1: LD_PRELOAD, while this file may set only SSHD_OPTS"],
     ["Environment= sets LD_PRELOAD (S9)", { units: { "ssh.service": sshdUnit({ env: "LD_PRELOAD=/srv/invented.so" }) } }, "ssh.service sets Environment=, which an sshd unit must not"],
-    ["a unit not found still runs its sshd (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=not-found\nActiveState=active\nMainPID=4242\n" } }, "ssh.service is not-found while its sshd runs (active, MainPID 4242)"],
-    ["a masked unit is still active (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=deactivating\nMainPID=0\n" } }, "ssh.service is masked while its sshd runs (deactivating, MainPID 0)"],
+    ["a unit not found still runs its sshd (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=not-found\nActiveState=active\nMainPID=4242\n" } }, "ssh.service is not-found while active with MainPID 4242; only an inactive or failed unit without a MainPID may be not-found, since its sshd may still run"],
+    ["a masked unit is still active (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=deactivating\nMainPID=0\n" } }, "ssh.service is masked while deactivating with MainPID 0; only an inactive or failed unit without a MainPID may be masked"],
     ["ssh.service and sshd.service start different programs (R9)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D"] }), "sshd.service": sshdUnit({ id: "sshd.service", path: "/usr/bin/sshd", exec: ["/usr/bin/sshd -D"], files: [] }) } }, "sshd.service and ssh.service start different programs as sshd"],
     ["compat has no passwd_compat line (R10)", { hostFiles: nss("passwd: compat\ngroup: compat\n"), sshdConf: MATCH_USER }, "a Match on User, while compat without a passwd_compat line, which glibc reads from nis, may resolve"],
   ] as const)("stops without a report when %s", (_name, options, message) => {
@@ -1911,5 +1922,80 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: every env
     expect(result.stderr).toContain("no sshd in /usr/sbin/sshd /usr/bin/sshd /sbin/sshd");
     expect(result.status).toBe(5);
     expect(result.report).toBe("old\n");
+  });
+});
+
+/** The properties of an sshd unit that must be empty (S11), each with an invented value that sets it. */
+const NAMESPACE_SET = {
+  RootDirectory: "/srv/invented",
+  RootImage: "/srv/invented.raw",
+  BindPaths: "/srv/invented:/etc/ssh",
+  BindReadOnlyPaths: "/srv/invented:/etc/ssh",
+  TemporaryFileSystem: "/etc/ssh/sshd_config.d",
+  InaccessiblePaths: "/etc/ssh/sshd_config.d",
+  MountImages: "/srv/invented.raw:/usr",
+  ExtensionImages: "/srv/invented.raw",
+  ExtensionDirectories: "/srv/invented",
+  PassEnvironment: "LD_PRELOAD",
+  PAMName: "sshd",
+  WorkingDirectory: "/srv/invented",
+} as const;
+const SETS = (unit: string, name: string): string => `${unit} sets ${name}=, which changes the files, root or environment its sshd sees`;
+const BUS = (name: string): string => `busctl\0get-property\0org.freedesktop.systemd1\0/org/freedesktop/systemd1/unit/sshd_2eservice\0org.freedesktop.systemd1.Service\0${name}\0\n`;
+/** RHEL 8's sshd.service as systemd 239 shows it: arrays of structures as [unprintable], the newer properties without a line. */
+const RHEL8_UNIT = sshdUnit({
+  id: "sshd.service", exec: ["/usr/sbin/sshd -D"], files: [],
+  extra: ["RootDirectory=", "RootImage=", "BindPaths=[unprintable]", "BindReadOnlyPaths=[unprintable]", "TemporaryFileSystem=[unprintable]", "InaccessiblePaths=", "PassEnvironment=", "PAMName=", "WorkingDirectory=", "ProtectHome=no"],
+});
+const RHEL8_EMPTY = { BindPaths: "a(ssbt) 0\n", BindReadOnlyPaths: "a(ssbt) 0\n", TemporaryFileSystem: "a(ss) 0\n" };
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the namespace and environment of the sshd unit and a unit that is not loaded (as built, gaps, S11, S12)", () => {
+  it.each([
+    ...Object.entries(NAMESPACE_SET).map(([name, value]) => [`${name} is set`, { units: { "ssh.service": sshdUnit({ extra: [`${name}=${value}`] }) } }, SETS("ssh.service", name)] as const),
+    ["ProtectHome is yes", { units: { "ssh.service": sshdUnit({ extra: ["ProtectHome=yes"] }) } }, SETS("ssh.service", "ProtectHome")],
+    ["ProtectHome is tmpfs", { units: { "ssh.service": sshdUnit({ extra: ["ProtectHome=tmpfs"] }) } }, SETS("ssh.service", "ProtectHome")],
+    ["a second line of a property is set", { units: { "ssh.service": sshdUnit({ extra: ["InaccessiblePaths=", "InaccessiblePaths=/etc/ssh/sshd_config.d"] }) } }, SETS("ssh.service", "InaccessiblePaths")],
+    ["a running unit sets BindPaths", { units: { "ssh.service": sshdUnit({ pid: 4242, extra: ["BindPaths=/srv/invented:/etc/ssh"] }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0" } }, SETS("ssh.service", "BindPaths")],
+    ["busctl gives BindPaths an entry (systemd 239)", { units: { "sshd.service": RHEL8_UNIT }, busctl: { ...RHEL8_EMPTY, BindPaths: 'a(ssbt) 1 "/srv/invented" "/etc/ssh" false 0\n' } }, SETS("sshd.service", "BindPaths")],
+    ["a unit not found is in no state (S12)", { units: { "ssh.service": "Id=ssh.service\nLoadState=not-found\nActiveState=\nMainPID=0\n" } }, "ssh.service is not-found while in no state with MainPID 0; only an inactive or failed unit without a MainPID may be not-found"],
+    ["a masked unit is in maintenance (S12)", { units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=maintenance\nMainPID=0\n" } }, "ssh.service is masked while maintenance with MainPID 0; only an inactive or failed unit"],
+    ["a unit not found has no ActiveState line (S12)", { units: { "ssh.service": "Id=ssh.service\nLoadState=not-found\nMainPID=0\n" } }, "ssh.service is not-found while in no state with MainPID 0"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("writes the report for systemd 252's empty lines, ProtectHome=read-only and the unread PrivateTmp and ProtectSystem, without busctl", () => {
+    const extra = [...Object.keys(NAMESPACE_SET).map((name) => `${name}=`), "ProtectHome=read-only", "PrivateTmp=yes", "ProtectSystem=full"];
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ extra }) } }));
+    parsed(result);
+    expect(result.argv).toContain("--property=Id,LoadState,ActiveState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles,ProtectHome,RootDirectory,RootImage,BindPaths,BindReadOnlyPaths,TemporaryFileSystem,InaccessiblePaths,MountImages,ExtensionImages,ExtensionDirectories,PassEnvironment,PAMName,WorkingDirectory\0");
+    expect(result.argv).not.toContain("busctl\0");
+  });
+
+  it("writes the report for systemd 239's [unprintable] lines on busctl's empty arrays, read from the unit's object", () => {
+    const result = run(makeFixture({ units: { "sshd.service": RHEL8_UNIT }, busctl: RHEL8_EMPTY }));
+    parsed(result);
+    for (const name of ["BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem"]) expect(result.argv).toContain(BUS(name));
+    expect(result.argv).not.toContain(BUS("InaccessiblePaths"));
+  });
+
+  it("stops with exit 5 and no report when busctl fails", () => {
+    const result = run(makeFixture({ units: { "sshd.service": RHEL8_UNIT }, busctl: RHEL8_EMPTY, busctlFails: true, oldReport: "old\n" }));
+    expect(result.stderr).toContain("sshd.service: busctl cannot read BindPaths");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("skips a masked, inactive unit with BindPaths set, its namespace unread (S12)", () => {
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ load: "masked", extra: ["BindPaths=/srv/invented:/etc/ssh"] }) } }));
+    parsed(result);
+    expect(result.argv).not.toContain("busctl\0");
+  });
+
+  it("writes the report for a masked, failed unit without a MainPID (S12)", () => {
+    parsed(run(makeFixture({ units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=failed\nMainPID=0\n" } })));
   });
 });
