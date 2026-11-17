@@ -5134,7 +5134,7 @@ never touch the same files at the same time.
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
 | 5f contract test per error code | 5b–5e | – | – | – |
-| 5g documents through MCP | spike S7 (measured 2026-11-17), 5d, 5e, 5f | – | – | – (option A proposed by S7) |
+| 5g documents through MCP | spike S7 (measured 2026-11-17), 5d, 5e (which builds the refusal, see 5g) | – | – | – (option A proposed by S7) |
 
 **5a The `--json` line escaped** (the follow-up of 4e-4, S1 of its security review; the coordinator asked to record the
 follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
@@ -5380,50 +5380,57 @@ built.**
   the host, outbound at most 1 MiB (below D432); it needs the operator to accept a sealed document kept as a file by
   the caller's client (Claude Code 2.1.326) as a residual in the threat model, a manual proof with a real client, and
   it serves no use the three sinks above do not serve better.
-- **Until 5g lands** (as cut on 2026-11-14): 5d takes a value only and 5e releases no document to MCP. If 5e is built
-  before 5g, 5e takes the refusal of `sealed_release` and `sealed_release_status` below with its tests, and 5g keeps
-  the rest.
-- **Cut of 5g (option A).** `sealed_create` stays value-only: its strict input already refuses a document field (5d),
-  and 5g adds to its description that a document goes through `groundnote sealed create --file` or `POST /v1/sealed`,
-  never through MCP. `sealed_release` with `sink: "caller"` for an entry of form `document` is refused **in the host
-  order of 16.8, at the step of the entry and version state**: after `sealed-release`, the operation, the ref in it,
-  the requester, the sink and the host cap, and before a `sealed_release` row is written, a holder is asked or a
-  release of the operation is spent. The tool passes "caller value only" to the release function of 4g
-  (`src/sealed/releases.ts`), which reads the form from the entry of the resolved version; an entry it cannot read
-  refuses, never passes. With `read` the code is `sealed-document-not-mcp`; without `read` it is the `release-denied`
-  every entry-level code becomes for such a grant (16.8), so a grant without `read` learns no more than it learns of
-  a value: before its operation names the ref, every sid answers the same operation codes. The remedy names `endpoint`
-  and `display` only, never the api route, so a model is not steered into writing the file option A avoids; the same
-  operation still releases the document over the api route or to `endpoint`. `sealed_release_status` checks the form
-  after the binding of `release_id`, grant and ref (`404 release-unknown`, 5e) and before any wait or read of the caller
-  store, since that read consumes the delivery: a document release of the same grant, pending or delivered, answers
-  `sealed-document-not-mcp` through MCP to every such grant (it started the release under an operation naming the ref,
-  so the form tells it nothing it may not fetch) and stays fetchable over the api route until `delivery_ttl_s`.
-  `endpoint` and `display` for a document pass as in 5e; no answer of 5g holds a `resource` or `resource_link` block.
-- Codes: one new tool error code `sealed-document-not-mcp`, MCP only (`src/mcp/result.ts`, no HTTP status). 5g adds its
-  row to the error table of 16.10 with `MCP` in the HTTP column and "5 (5g), MCP only" in the PR column, and replaces "a
-  document as an embedded resource up to the cap of spike S7" in 16.10 with "never a document (5g, spike S7)"; that
-  contract change gets its entry in `docs/abweichungen.md` with the code. 5g comes after 5f: it adds the tool case to
-  `test/http/sealed-contract.test.ts` and teaches its table reader that a row marked "MCP only" has a tool case and no
-  route case.
-- Tests: `test/mcp/sealed-document.test.ts`, with the channel stub of 4g: `sealed_create` with a document field refused
-  by the strict input, and its description naming the CLI; `sealed_release` `caller` for a document with `read`
-  `sealed-document-not-mcp`, and in both cases no `sealed_release` row, no request in the stub and the operation's
-  count unchanged, then the same operation releasing the document over the api route; without `read`, with one
-  operation that does not name them, byte-equal answers for a document sid, a value sid and an unknown sid, and with an
-  operation naming them byte-equal `release-denied` for the document and for a value refused at the entry step; a
-  document behind a refused operation step answers that step's code, not the document code; `endpoint` for a document
-  through the tool; `sealed_release_status` for a document release of the same grant made over the api route, pending
-  and delivered, `sealed-document-not-mcp`, the api fetch afterwards still getting the bytes, and a `release_id` of
-  another grant `404 release-unknown` before any form; no content block of type `resource` or `resource_link` in any
-  answer of the two tools; a value through `caller` unchanged as in 5e. Proof: the tests; no manual proof (no new
-  path to a holder or a client).
-- Files: `src/mcp/tools/sealed-release.ts` (5e's), `src/sealed/releases.ts` (4g's, the "caller value only" switch at
-  the entry step), `src/mcp/tools/sealed-write.ts` (the description), `src/mcp/result.ts`,
-  `test/http/sealed-contract.test.ts` (5f's), `docs/architecture.md` 16.10, `docs/abweichungen.md`. No migration, no
-  config key.
-- Security review: the order (the form only at the entry step of 16.8, told only to a grant with `read` or to the grant
-  of its own release; nothing consumed, counted or requested before the refusal); no document byte in any MCP answer.
+- **Placement** (R9 of the review of this spike): 5g needs 5e, and 5e must not serve a document through `caller`
+  meanwhile (S2 of its security review; "until 5g lands, 5e releases no document to MCP", as cut on 2026-11-14). So the
+  refusal below, part (1), with its code, its row in 16.10, its entry in `docs/abweichungen.md` and its tests, is built
+  in 5e, and 5f's table reader takes a row marked "MCP only" with a tool case alone; 5g keeps part (2). The 5e and 16.10
+  texts that still read "comes with 5g" and "up to the cap of spike S7" are replaced by the child that builds 5e, with
+  a pointer here.
+- **(1) The refusal, built in 5e.** `sealed_release` with `sink: "caller"` for an entry of form `document` is refused
+  **in the host order of 16.8, at the step of the entry and version state**: after `sealed-release`, the operation, the
+  ref in it, the requester, the sink and the host cap, and before a `sealed_release` row is written, a holder is asked
+  or a release of the operation is spent. The release function of 4g (`src/sealed/releases.ts`) takes a required
+  parameter for the forms a `caller` release may deliver, with no default: the tool passes value only, the api route
+  passes both. It reads the form from the entry of the resolved version; an entry it cannot read refuses, never passes.
+  With `read` the code is `sealed-document-not-mcp`; without `read` it is the `release-denied` every entry-level code
+  becomes for such a grant (16.8), so a grant without `read` learns no more than it learns of a value: before its
+  operation names the ref, every sid answers the same operation codes. The remedy names `endpoint` and `display` only,
+  never the api route, so a model is not steered into writing the file option A avoids; the same operation still
+  releases the document over the api route or to `endpoint`. `sealed_release_status`, for a release with sink `caller`
+  only, checks the form after the binding of `release_id`, grant and ref (`404 release-unknown`, 5e) and before any
+  wait or read of the caller store, since that read consumes the delivery; a form it cannot read refuses. A `caller`
+  document release of the same grant, made over the api route, pending or delivered, answers `sealed-document-not-mcp`
+  through MCP, also to a grant without `read`: it passed the whole host order with `caller` in a signed operation that
+  names it as requester and spent a release, so it may fetch the bytes over the api route, where they stay until
+  `delivery_ttl_s`. Residual: such a grant learns the form before the holder decides (it may still answer
+  `user-denied`), at the price of a release. A release with sink `endpoint` or `display` answers its status as in 5e,
+  with or without `read`. No answer of either tool holds a `resource` or `resource_link` block.
+  - Code: one new tool error code `sealed-document-not-mcp`, MCP only (`src/mcp/result.ts`, no HTTP status), its row in
+    the error table of 16.10 with `MCP` in the HTTP column and "5 (5e), MCP only" in the PR column.
+  - Tests (`test/mcp/sealed-release.test.ts` of 5e, with the channel stub of 4g): `caller` for a document with `read`
+    `sealed-document-not-mcp`, and in both cases no `sealed_release` row, no request in the stub and the operation's
+    count unchanged, then the same operation releasing the document over the api route; without `read`, with one
+    operation that does not name them, byte-equal answers for a document sid, a value sid and an unknown sid, and with
+    an operation naming them byte-equal `release-denied` for the document and for a value refused at the entry step; a
+    document behind a refused operation step answers that step's code, not the document code; the release function
+    without the parameter does not compile; `endpoint` for a document through the tool; `sealed_release_status` for a
+    `caller` document release of the same grant made over the api route, pending and delivered, with and without `read`,
+    `sealed-document-not-mcp`, the api fetch afterwards still getting the bytes; for an `endpoint` document release
+    its status as in 5e, also without `read`; a `release_id` of another grant `404 release-unknown` before any form;
+    no content block of type `resource` or `resource_link` in any answer of the two tools.
+  - Files (in 5e): `src/mcp/tools/sealed-release.ts`, `src/sealed/releases.ts` (4g's, the required parameter),
+    `src/http/routes/sealed-releases.ts` (passes both forms), `src/mcp/result.ts`, `docs/architecture.md` 16.10,
+    `docs/abweichungen.md`.
+- **(2) Cut of 5g (option A).** `sealed_create` stays value-only: its strict input already refuses a document field
+  (5d), and 5g adds to its description that a document goes through `groundnote sealed create --file` or `POST
+  /v1/sealed`, never through MCP; 5g replaces "a document as an embedded resource up to the cap of spike S7" in 16.10
+  with "never a document (5g, spike S7)", unless 5e did. Tests: `test/mcp/sealed-write.test.ts` (5d's): a document
+  field refused by the strict input and the description naming the CLI. Files: `src/mcp/tools/sealed-write.ts`, the
+  test, `docs/architecture.md` 16.10. Proof: the tests; no manual proof (no new path to a holder or a client). No
+  migration, no config key.
+- Security review: of (1) in 5e, the order (the form only at the entry step of 16.8, told only to a grant with `read` or
+  to the grant of its own `caller` release; nothing consumed, counted or requested before the refusal; the parameter
+  without a default); of (2), none beyond the description.
 - **Found on the way, outside 5g** (for 4g and 4i, computed from the code's bounds in part E of the spike, not
   measured): a channel answer carries a blob as base64 (`VerifyTask.blob`, the blob of a release request), and the
   holder reads at most 8 MiB of an answer (`MAX_ANSWER_BYTES`, `src/holder/client.ts`). With the blob bound of
