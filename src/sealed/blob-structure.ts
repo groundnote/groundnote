@@ -3,6 +3,7 @@ import { decodeBase64NoPad, parseAgeHeader } from "./age-header.js";
 import type { AgeHeaderCode, AgeStanza } from "./age-header.js";
 import { decodeAgeRecipient } from "./age-recipient.js";
 import type { Failure } from "./chain.js";
+import { DOCUMENT_BUCKET } from "./envelope.js";
 import type { HolderId, RecipientSet } from "./statements.js";
 
 /**
@@ -51,6 +52,19 @@ export function agePlaintextLength(payload: number): number | undefined {
 /** The size of the age file of a plaintext of `plain` bytes without its header. */
 export function agePayloadLength(plain: number): number {
   return AGE_NONCE + plain + Math.ceil(plain / AGE_CHUNK) * AGE_TAG;
+}
+
+/** Room for the age header of a client blob: about a hundred stanzas (16.13 3e). */
+export const AGE_HEADER_ALLOWANCE = 16 * 1024;
+
+/**
+ * The largest age file a client sends for a document of `maxDocument` bytes (16.13 3e): its base64 in the envelope, the
+ * other fields of the envelope (well under one bucket), padded to the bucket, as age payload, and the header allowance.
+ * Here rather than beside the route, so the holder derives the bound of its `verify` answer from it (5g).
+ */
+export function clientBlobLimit(maxDocument: number): number {
+  const plain = Math.ceil((4 * Math.ceil(maxDocument / 3) + DOCUMENT_BUCKET) / DOCUMENT_BUCKET) * DOCUMENT_BUCKET;
+  return AGE_HEADER_ALLOWANCE + agePayloadLength(plain);
 }
 
 /** `-> X25519 <share>` and `-> p256tag <tag> <enc>`: the argument lengths in bytes; every body is the wrapped 16-byte file key. */

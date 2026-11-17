@@ -6,9 +6,9 @@ import { isSealedScope, type SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import { Day } from "../../domain/schemas.js";
 import type { Db } from "../../db/connection.js";
-import { agePayloadLength } from "../../sealed/blob-structure.js";
+import { clientBlobLimit } from "../../sealed/blob-structure.js";
 import { SpawnBudget } from "../../sealed/channel.js";
-import { DOCUMENT_BUCKET, MediaType } from "../../sealed/envelope.js";
+import { MediaType } from "../../sealed/envelope.js";
 import { sealedDatesView, sealedMeta } from "../../sealed/meta.js";
 import { SEALED_REF } from "../../sealed/ref.js";
 import { answeredSealCode, SEAL_STATUS } from "../../sealed/refusals.js";
@@ -27,19 +27,8 @@ export const MULTIPART_OVERHEAD = 16 * 1024;
 export const BODY_READ_TIMEOUT_MS = 90_000;
 /** Bodies at the full per-grant budget the instance reads and seals at once; each grant one (16.13 3d, S2). */
 export const DOCUMENTS_PER_INSTANCE = 2;
-/** Room for the age header of a client blob: about a hundred stanzas (16.13 3e). */
-export const AGE_HEADER_ALLOWANCE = 16 * 1024;
 /** `ssh-keygen -Y verify` answers in milliseconds and is cut at 10 s; a place frees within that (16.14 4e-1b). */
 export const DATES_RETRY_AFTER_S = 10;
-
-/**
- * The largest age file a client sends for a document of `maxDocument` bytes (16.13 3e): its base64 in the envelope, the
- * other fields of the envelope (well under one bucket), padded to the bucket, as age payload, and the header allowance.
- */
-export function clientBlobLimit(maxDocument: number): number {
-  const plain = Math.ceil((4 * Math.ceil(maxDocument / 3) + DOCUMENT_BUCKET) / DOCUMENT_BUCKET) * DOCUMENT_BUCKET;
-  return AGE_HEADER_ALLOWANCE + agePayloadLength(plain);
-}
 
 /** The body is `multipart/form-data`, by the media type of its `content-type` alone. */
 function isMultipart(contentType: string): boolean {
