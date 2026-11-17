@@ -154,6 +154,21 @@ describe("releases: the holder's outcome", () => {
     expect(await submitOutcome(db, { ...CTX, handedTo: () => A }, A, signStatement(keyA, OUTCOME, outcome(id)), NOW)).toEqual({ ok: true, stored: true });
   });
 
+  it("refuses outcome and report of the epoch's holder once a stored rebase voided the epoch after the request", async () => {
+    const db = scope();
+    const released = open(db, "endpoint:tax-office");
+    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(released)), NOW)).ok).toBe(true);
+    const id = open(db);
+    const one = (db.prepare("SELECT statement FROM sealed_recipient_set WHERE tier = 'standard' AND epoch = 1").get() as { statement: string }).statement;
+    const rebase = { ...(JSON.parse(one) as Record<string, unknown>), epoch: 2, created_at: "2026-11-10T09:30:00Z", supersedes: { base: 0, base_sha256: null, voided: [epochSha256(one)] } };
+    sealedInsert(db, "sealed_recipient_set", { tier: "standard", epoch: 2, statement: canonicalJson(rebase), signature: SIGNATURE, signer_fingerprint: FINGERPRINT, received_at: SEALED_AT });
+    expect(await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(id)), NOW)).toEqual({ ok: false, code: "sealed-outcome-holder" });
+    expect(await submitOutcome(db, { ...CTX, handedTo: () => A }, A, signStatement(keyA, OUTCOME, outcome(id)), NOW)).toEqual({ ok: false, code: "sealed-outcome-holder" });
+    expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(released)), NOW)).toEqual({ ok: false, code: "sealed-report-holder" });
+    expect(readRelease(db, id)?.outcome).toBeNull();
+    expect(readRelease(db, released)?.report).toBeNull();
+  });
+
   it("refuses another operation, version, sink, scope, instance, an unknown release, a holder outside the epoch and a future time", async () => {
     const db = scope();
     const id = open(db);

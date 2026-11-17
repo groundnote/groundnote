@@ -263,10 +263,14 @@ export function markExpired(db: Db, id: string, now: Date): { ok: true } | Failu
   return marked;
 }
 
-/** The stored set of the blob's tier and epoch as signed, voided or not; undefined if none parses. */
-function epochSet(db: Db, release: ReleaseView): RecipientSet | undefined {
+/**
+ * The stored set of the blob's tier and epoch, only while it counts: undefined when a stored rebase voided it (or, for
+ * standard, its strict epoch) since the request was made, or when none parses. Hand-over, outcome and report all read
+ * it, so a holder of a voided epoch is handed nothing and answers nothing (4g-3).
+ */
+function countingSet(db: Db, release: ReleaseView): RecipientSet | undefined {
   const blob = db.prepare("SELECT tier FROM sealed_blob WHERE entry_id = ? AND n = ? AND blob_sha256 = ? AND epoch = ? LIMIT 1").get(release.entryId, release.n, release.blobSha256, release.epoch) as { tier: Tier } | undefined;
-  if (blob === undefined) return undefined;
+  if (blob === undefined || countingEpoch(db, blob.tier, release.epoch) === undefined) return undefined;
   const row = db.prepare("SELECT statement FROM sealed_recipient_set WHERE tier = ? AND epoch = ?").get(blob.tier, release.epoch) as { statement: string } | undefined;
   if (row === undefined) return undefined;
   // Checked at its insert; a set that no longer parses names nobody here, and `sealed-recipients` reports the damage.
@@ -274,9 +278,9 @@ function epochSet(db: Db, release: ReleaseView): RecipientSet | undefined {
   return set.success ? set.data : undefined;
 }
 
-/** The `signing_key` of the holder's entry in the stored set of the blob's tier and epoch; undefined if it names none. */
+/** The `signing_key` of the holder's entry in the counting set of the blob's tier and epoch; undefined if it names none. */
 function holderSigningKey(db: Db, release: ReleaseView, holder: string): SshPublicKey | undefined {
-  const entry = epochSet(db, release)?.recipients.find((recipient) => "holder" in recipient && recipient.holder === holder);
+  const entry = countingSet(db, release)?.recipients.find((recipient) => "holder" in recipient && recipient.holder === holder);
   return entry !== undefined && "signing_key" in entry ? entry.signing_key : undefined;
 }
 
@@ -288,12 +292,15 @@ function alwaysOnOf(set: RecipientSet | undefined): Extract<Recipient, { kind: "
 /**
  * Condition of 4g-1 for 4g-3: an outcome counts only from the holder the request was handed to, the one that fetched it
  * over the channel, or without a hand-over in this process (a restart forgets them) exactly the always-on holder of the
- * blob's epoch. Any other holder of the epoch, an interactive one with a valid `signing_key` too, was never handed it.
+ * blob's epoch while it counts. Any other holder of the epoch, an interactive one with a valid `signing_key` too, was
+ * never handed it; a holder of a voided epoch answers nothing.
  */
 function handedOver(db: Db, ctx: ReleaseContext, release: ReleaseView, holder: string): boolean {
+  const set = countingSet(db, release);
+  if (set === undefined) return false;
   const handed = ctx.handedTo(release.id);
   if (handed !== undefined) return handed === holder;
-  return alwaysOnOf(epochSet(db, release))?.holder === holder;
+  return alwaysOnOf(set)?.holder === holder;
 }
 
 /**
@@ -302,9 +309,7 @@ function handedOver(db: Db, ctx: ReleaseContext, release: ReleaseView, holder: s
  */
 export function servesTo(db: Db, release: ReleaseView, holder: string, now: Date): boolean {
   if (release.outcome !== null || !(Date.parse(release.expiresAt) > now.getTime())) return false;
-  const set = epochSet(db, release);
-  if (set === undefined || countingEpoch(db, set.tier, release.epoch) === undefined) return false;
-  return alwaysOnOf(set)?.holder === holder;
+  return alwaysOnOf(countingSet(db, release))?.holder === holder;
 }
 
 /** The open requests of this scope file not past `expires_at`, oldest first: what the channel may hand to a holder. */
