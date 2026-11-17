@@ -8428,7 +8428,7 @@ beyond the cut, proposed for the review:
   signed bytes, signature and the signers it was checked against (64 per process), so the same operation under new
   release ids spawns its `ssh-keygen` once; at most `DENIED_LINES_PER_OP` = 8 `denied` lines per operation in a sliding
   24 hours (an honest operation meets a denial only now and then, so 8 show any pattern; a flooding host adds at most 8
-  lines a day for it, at most 56 over the 7 days an operation lives); every denial not journaled (before the operation
+  lines a day for it, at most 56 within an operation's bound of 7 days); every denial not journaled (before the operation
   verified, or beyond the 8) is kept in a memory of `DENIAL_MEMORY` = 1024 release ids, the least recently used going
   first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
   after a restart, is checked again and may get a second outcome, which the host refuses as `409 sealed-outcome-exists`.
