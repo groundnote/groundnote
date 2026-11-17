@@ -237,6 +237,74 @@ then start the service again. `keyholder run` starts and logs `holder-started`, 
 `groundnote keyholder list` shows the holder's next hello. `groundnote doctor` runs on the host and does not read
 `state_dir`, so it has no check for these files; the holder's start is the check.
 
+### The direct path for revocations
+
+A revocation reaches the always-on holder two ways: the host relays it in every poll round, and the signer tool sends
+it straight to the holder. The direct path needs neither the host nor a channel key (every message and answer is
+signed, and the signer tool pins the holder by its `signing_key`), so a revocation arrives even while the host is
+down or withholds. A holder with no `direct.listen` takes revocations from the relay only, and its fresh state can
+never be lifted by `resume`, since the lists arrive on this path.
+
+1. On the holder's machine, add the listener to `groundnote-holder.json`: one private interface address of that
+   machine and a free port (invented here: a Tailscale address).
+
+   ```json
+   "direct": { "listen": "100.64.0.7:8444" }
+   ```
+
+   Only loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7` and `::1` are
+   accepted (`[<IPv6>]:<port>` for IPv6); a wildcard or a public address is `sealed-holder-config-invalid`. The
+   traffic is plain HTTP, so let the firewall (or your Tailscale access rules) pass the port only from the signer's
+   machine. Restart the service so it reads the file.
+
+2. On the signer's machine, write `direct.json` in the signer directory of the instance, `inst-a` here:
+   `~/.config/groundnote/sealed-signer/inst-a/direct.json` (`$XDG_CONFIG_HOME` instead of `~/.config` where set).
+   Both directories are 0700, the file 0600. The holder id is the one of the holder file; the address is never
+   taken from the host:
+
+   ```json
+   { "v": 1, "holders": [{ "holder": "h-abcd1234", "url": "http://100.64.0.7:8444" }] }
+   ```
+
+   ```sh
+   chmod 700 ~/.config/groundnote/sealed-signer ~/.config/groundnote/sealed-signer/inst-a
+   chmod 600 ~/.config/groundnote/sealed-signer/inst-a/direct.json
+   ```
+
+3. Check:
+
+   ```sh
+   groundnote sealed revocations status --scope acme --instance inst-a
+   ```
+
+   ```text
+   2 own revocations of acme (instance inst-a), 1 holders with a signing_key in the pinned chains
+     h-abcd1234: state <32 hex characters>: 2 of 2 receipted, list for this state receipted
+   ```
+
+   Exit 0 means every holder receipted every revocation. A holder that is down, unknown in `direct.json` or has
+   a new state is named with `WARNING sealed-revoke-unreceipted` and exit 1: until it is receipted, set the holder stop
+   on its machine if an operation must not release, then run `resend`.
+
+4. After `sealed chain pin` adds a holder, and after `keyholder reset-state` or a restore, the holder lacks the
+   revocations and the list for its new state. `pin` names the holder and the command; the list needs Touch ID,
+   so nothing is sent by itself. Run on the signer's machine (`--key` is the public key file of the signer key):
+
+   ```sh
+   groundnote sealed revocations resend --holder h-abcd1234 --scope acme --instance inst-a --key ~/.ssh/groundnote-signer.pub
+   ```
+
+   It shows the list, asks for Touch ID and stops at the first answer that is no valid receipt, with the holder's
+   code (`sealed-direct-busy`, `sealed-revocation-list-state`, `sealed-revocation-list-incomplete`). Then, on the
+   holder's machine with the service stopped, `groundnote keyholder resume --config ~/.groundnote/groundnote-holder.json`
+   lifts the fresh state; it refuses with `sealed-holder-fresh-unlisted` naming a scope that lacks its list. `resume`
+   needs `ssh-keygen` (the `ssh_keygen` of the file) only for that check.
+
+   Interactive holders have no direct path yet: `status` warns for them until a later part of the sealed store.
+
+5. Roll back: remove `direct` from the holder file and restart the service, and delete the holder's entry from
+   `direct.json` (or the file). The relay goes on; `status` then names the holder with `no-address`.
+
 ### Stop and resume
 
 - **Stop** at once, whether or not the service runs, as the holder user:
