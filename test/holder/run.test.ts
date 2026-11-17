@@ -1,12 +1,11 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { getEventListeners } from "node:events";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ROOT } from "../arch/graph.js";
 import { pause } from "../../src/holder/run.js";
 import { STOP_DIR } from "../../src/holder/state.js";
-import { cli, CLI, ENV, holderFile, waitForLine } from "./run-fixtures.js";
+import { cli, holderFile, spawnRun, waitForLine } from "./run-fixtures.js";
 
 // `keyholder run` as a real child process holding the lock, `keyholder stop` and `resume` as second processes
 // (architecture.md §16.14 4d-2, T1). The host, the notifier and the dead-man check are closed ports on 127.0.0.1, so
@@ -34,7 +33,7 @@ describe("the pause between two polls (R1)", () => {
 describe("the heartbeat with the integrity gate (4f-1e-2b-1 point 6, decided by the orchestrator, 2026-11-17)", () => {
   it("withholds the ping at the start, so a poll that throws at every start leaves the dead-man check silent", async () => {
     const { config } = holderFile(undefined, { integrity_gate: true });
-    const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnRun(config);
     running = child;
     // The invented `age` turns verification off, which withholds every ping with the reason verify-off; the gate's
     // withholding comes first and names no reason.
@@ -47,7 +46,7 @@ describe("the heartbeat with the integrity gate (4f-1e-2b-1 point 6, decided by 
 describe("keyholder run, stop and resume as processes (T1)", () => {
   it("a second process sets the stop while run holds the lock, and run sees it without a restart", async () => {
     const { config, stateDir } = holderFile();
-    const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawnRun(config);
     running = child;
     const started = await waitForLine(child, "holder-started");
     expect(started).toContain('"fresh":true');
