@@ -12,6 +12,7 @@ import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
 import { IntegrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
 import { holderHost, readMachineId } from "./lock.js";
+import { ownAuthKey } from "./own-key.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
 import { openState, type OpenedState } from "./state.js";
@@ -202,6 +203,8 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   const { config } = runtime;
   const ctx = { keygen: keygenOf(config), instance: config.instance };
   const machine = machineId();
+  // Before the lock: a holder whose own key cannot be read never starts with the gate (4f-1e-2b-2 point 1).
+  const holderKeys = config.integrity_gate === true ? [ownAuthKey(config)] : [];
   const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid, host: holderHost(runtime.signEnv.HOME, runtime.uid) });
   // With the gate, no round before the first finished one (4f-1e-2b-1 point 6): a poll that throws at every start leaves
   // the dead-man check silent. Without it the start counts as the last round, as 4d-2 built it.
@@ -228,7 +231,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   const sendTo = (events: readonly EventInput[]): Promise<void> => send({ notifier, runtime }, events);
   const integrity =
     config.integrity_gate === true
-      ? new IntegrityGate({ state, instance: config.instance, keygen: ctx.keygen, now: runtime.now, log: runtime.log, fetch: (cut) => client.request("GET", INTEGRITY_PATH, undefined, cut), send: sendTo, first: (key) => alarmed.first(key), holderKeys: [] })
+      ? new IntegrityGate({ state, instance: config.instance, keygen: ctx.keygen, now: runtime.now, log: runtime.log, fetch: (cut) => client.request("GET", INTEGRITY_PATH, undefined, cut), send: sendTo, first: (key) => alarmed.first(key), holderKeys })
       : null;
   const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client };
   const stopWatching = watchStops(loop, () => {

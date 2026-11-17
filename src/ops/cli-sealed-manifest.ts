@@ -1,9 +1,10 @@
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { writeAtomically } from "../sealed/atomic-file.js";
+import { readBounded as readBoundedFile, readFd } from "../sealed/bounded-read.js";
 import { parseSignedStatement } from "../sealed/chain.js";
 import { entryDiff, manifestEpochs, manifestSeq, verifyManifestScope, type EpochAnswer, type GroupDiff, type ManifestPins } from "../sealed/manifest.js";
 import { notInFuture } from "../sealed/operation.js";
@@ -79,27 +80,11 @@ function missing(error: unknown): boolean {
  * when it holds more than `max`.
  */
 function readBounded(path: string, what: string, max: number): Buffer | null {
-  let fd: number | undefined;
   try {
-    fd = openSync(path, "r");
-    return readFd(fd, max);
+    return readBoundedFile(path, max);
   } catch {
     throw new CommandUsageError(`cannot read the ${what} ${path}`);
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
-}
-
-/** An open file read up to `max` bytes and one more: null when it holds more than `max`. */
-function readFd(fd: number, max: number): Buffer | null {
-  const buffer = Buffer.alloc(max + 1);
-  let filled = 0;
-  let read = 1;
-  while (read > 0 && filled < buffer.length) {
-    read = readSync(fd, buffer, filled, buffer.length - filled, null);
-    filled += read;
-  }
-  return filled > max ? null : buffer.subarray(0, filled);
 }
 
 function utf8(bytes: Buffer, path: string): string {
