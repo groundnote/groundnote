@@ -148,6 +148,25 @@ describe("the holder's channel client (16.14 4d-2)", () => {
     socket.destroy();
     await expect(pinnedConnect({ host: "127.0.0.1", port: host.port, pin: "0".repeat(64) })).rejects.toThrow("sealed-channel-key-mismatch");
   });
+
+  it("the handshake's timeout listener goes with its timer: a later idle timer does not end the socket as a handshake", async () => {
+    const socket = await pinnedConnect({ host: "127.0.0.1", port: host.port, pin: tls.spki_sha256 });
+    try {
+      expect(socket.listenerCount("timeout")).toBe(0);
+      const closed = new Promise<Error | undefined>((done) => {
+        socket.once("error", done);
+        socket.once("close", () => {
+          done(undefined);
+        });
+      });
+      socket.setTimeout(50, () => {
+        socket.destroy();
+      });
+      expect(await closed).toBeUndefined();
+    } finally {
+      socket.destroy();
+    }
+  });
 });
 
 describe("runHolder without a usable age (4e-2, R7 of the review)", () => {

@@ -41,9 +41,10 @@ function deadlineError(ms: number): HolderError {
 export function pinnedConnect(input: { host: string; port: number; pin: string; timeoutMs?: number; signal?: AbortSignal }): Promise<TLSSocket> {
   return new Promise((done, fail) => {
     const socket = connect({ host: input.host, port: input.port, ...(isIP(input.host) === 0 ? { servername: input.host } : {}), rejectUnauthorized: false, minVersion: "TLSv1.3" });
-    socket.setTimeout(input.timeoutMs ?? CONNECT_TIMEOUT_MS, () => {
+    const onHandshakeTimeout = (): void => {
       socket.destroy(new HolderError("sealed-holder-channel-failed", "the host did not complete the TLS handshake in time"));
-    });
+    };
+    socket.setTimeout(input.timeoutMs ?? CONNECT_TIMEOUT_MS, onHandshakeTimeout);
     const onAbort = (): void => {
       socket.destroy(input.signal?.reason instanceof HolderError ? input.signal.reason : new HolderError("sealed-holder-channel-failed", "the request was cut"));
     };
@@ -60,7 +61,9 @@ export function pinnedConnect(input: { host: string; port: number; pin: string; 
         fail(new HolderError("sealed-channel-key-mismatch", "the host's channel key is not the one pinned in the holder's file; nothing was sent"));
         return;
       }
+      // The listener goes with the timer: a later idle timer on this socket must not end it as a handshake.
       socket.setTimeout(0);
+      socket.removeListener("timeout", onHandshakeTimeout);
       input.signal?.removeEventListener("abort", onAbort);
       done(socket);
     });
