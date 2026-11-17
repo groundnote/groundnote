@@ -25,7 +25,9 @@ const LIVE = process.env.GROUNDNOTE_IMAGE_JEV === "live";
 const DRIVER_DIR = resolve(import.meta.dirname);
 
 /** Raise it for a run under emulation, where each step takes minutes. */
-const SETUP_MS = Number(process.env.GROUNDNOTE_IMAGE_SETUP_MIN ?? "25") * 60_000;
+const SETUP_MIN = Number(process.env.GROUNDNOTE_IMAGE_SETUP_MIN ?? "25");
+if (!Number.isFinite(SETUP_MIN) || SETUP_MIN <= 0) throw new Error("GROUNDNOTE_IMAGE_SETUP_MIN must be a positive number of minutes");
+const SETUP_MS = SETUP_MIN * 60_000;
 const STEP_MS = 10 * 60_000;
 const POLL_MS = 2000;
 
