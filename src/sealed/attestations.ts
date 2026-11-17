@@ -1,8 +1,7 @@
 import type { Db } from "../db/connection.js";
 import { parseSignedStatement, type Failure, type SignedBytes, type StatementCode, type Tier } from "./chain.js";
 import type { AttestationAnswer, VerifyTask } from "./channel.js";
-import { storedDates } from "./dates.js";
-import { subjectOf } from "./meta.js";
+import { storedDates, subjectOf } from "./meta.js";
 import { notInFuture } from "./operation.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
