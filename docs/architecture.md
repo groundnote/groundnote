@@ -8048,7 +8048,10 @@ Choices beyond the cut, proposed for the review:
   version (no version asked, or an unversioned signed ref) is the first step of the entry state, after requester, sink,
   cap and an unserved sink, and is `403 release-denied` without `read`; so is `503 holder-unavailable` from the epoch
   when the last signer confirmation chose the version. Every code a grant without `read` sees is thus decided before
-  the entry is first read, and its answers do not differ by the version asked. What stays: a request that passes
+  the entry is first read, and its answers do not differ by the version asked, with one exception: for a signed `@n`
+  and an explicit version, `503 holder-unavailable` from the epoch stays visible. It tells a named requester only
+  whether the signed version n can be released, which a 202 into a served sink would tell as well (decided by the
+  orchestrator, 2026-11-17). What stays: a request that passes
   every step is stored and answers 202, so a grant listed as requester with a served sink learns from a stored request
   that it asked the admitted version; that is the release the operation grants.
 - Shared with 5e (R2 of the 4g-2 review, as D440): the order is `checkRelease` of `src/sealed/release-requests.ts`, the
