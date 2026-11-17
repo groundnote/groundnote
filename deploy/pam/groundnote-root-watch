@@ -41,11 +41,11 @@ readonly CURSOR_RE='^s=([0-9a-f]{32});i=([0-9a-f]{1,16});b=[0-9a-f]{32};m=[0-9a-
 # realpath at start; _EXE is what the kernel names.
 readonly EXE_LIST=(/usr/bin/su:su /usr/bin/sudo:sudo /usr/bin/login:login /usr/bin/pkexec:pkexec /usr/sbin/sshd:sshd
   /usr/lib/openssh/sshd-session:sshd /usr/libexec/openssh/sshd-session:sshd /usr/lib/systemd/systemd-executor:run0)
-# The program a PAM service's line must come from; sudo, sshd, login and run0 run as uid 0 when they write it, su and
-# pkexec as their caller (pam_unix logs getuid()), so _UID binds only the first four.
+# The program a PAM service's line must come from. sshd, login and run0 write it as uid 0; sudo, su and pkexec as their
+# caller (pam_unix logs getuid(), and the kernel passes the same uid), so _UID binds only the first three (S16).
 declare -A PROGRAM=([sshd]=sshd [sudo]=sudo [sudo-i]=sudo [su]=su [su-l]=su [login]=login [polkit-1]=pkexec
   [systemd-run0]=run0)
-declare -A UID0=([sshd]=1 [sudo]=1 [login]=1 [run0]=1)
+declare -A UID0=([sshd]=1 [login]=1 [run0]=1)
 readonly CANARY_EVERY=300 CANARY_WAIT=30 PING_EVERY=300 PENDING_MAX=300 STATUS_EVERY=60 FORGED_EVERY=60
 readonly ACCEPTED_AGE=60
 
@@ -74,6 +74,7 @@ NONCE='' CANARY_SENT=0 CANARY_AT=0 PING_AT=0 PENDING_SINCE=0 STATUS_AT=0
 FORGED_COUNT=0 FORGED_FIRST=0 FORGED_FROM=0 FORGED_TO=0
 NEXT_TRY=0 BACKOFF=5
 FROM_BOOT=false
+RESTART_PENDING=false
 CURSOR=''
 STARTED=false
 LAST_STATE=''
@@ -270,6 +271,7 @@ push_head() {
     return 0
   fi
   commit_cursor "${Q_CURSOR[0]}"
+  [[ ${Q_BODY[0]} != *'"reason":"restart"'* ]] || RESTART_PENDING=false
   Q_BODY=("${Q_BODY[@]:1}") Q_CURSOR=("${Q_CURSOR[@]:1}")
   PUSH_FAILING=false BACKOFF=5 NEXT_TRY=0
   if [ "${#Q_BODY[@]}" -eq 0 ]; then PENDING_SINCE=0; else PENDING_SINCE=$EPOCHSECONDS; fi
@@ -315,6 +317,7 @@ send_canary() {
 maybe_ping() {
   [ "$CANARY_AT" != 0 ] && [ "$CANARY_AT" -ge "$CANARY_SENT" ] || return 0
   [ "$CONFIG_REFUSED" = false ] && [ "$JOURNALD_BAD" = false ] && [ "$CANARY_MISSING" = false ] || return 0
+  [ "$RESTART_PENDING" = false ] || return 0
   [ "$PENDING_SINCE" = 0 ] || [ $((EPOCHSECONDS - PENDING_SINCE)) -le "$PENDING_MAX" ] || return 0
   [ "$PING_AT" = 0 ] || [ $((EPOCHSECONDS - PING_AT)) -ge "$PING_EVERY" ] || return 0
   if ping_heartbeat; then PING_AT=$EPOCHSECONDS PING_FAILING=false; else PING_FAILING=true; fi
@@ -359,18 +362,24 @@ remember_accepted() {
 # Whether a line of PAM service `$1` comes from its own program: `_TRANSPORT=syslog`, `_EXE` the program of that
 # service, and `_UID` 0 where that program writes as root (S13: a sender that execs sudo right after its line would
 # otherwise lend the line sudo's `_EXE`, which journald reads from /proc only when it processes the line).
+# Exit 0: trusted; 2: no `_EXE` (the sender was gone before journald looked), for sshd, login and run0 still trusted on
+# `_UID=0`, for sudo, su and pkexec pushed as unverified rather than lost; 1: forged.
 trusted_for() {
   local svc=$1 transport=$2 exe=$3 uid=$4 pid=$5 program
   program=${PROGRAM[$svc]:-}
-  [ "$transport" = syslog ] && [ -n "$exe" ] && [ -n "$program" ] && [ "${TRUSTED[$exe]:-}" = "$program" ] &&
-    [[ $pid =~ ^[0-9]+$ ]] || return 1
-  [ -z "${UID0[$program]:-}" ] || [ "$uid" = 0 ]
+  [ "$transport" = syslog ] && [ -n "$program" ] && [[ $pid =~ ^[0-9]+$ ]] || return 1
+  [ -z "${UID0[$program]:-}" ] || [ "$uid" = 0 ] || return 1
+  if [ -z "$exe" ]; then
+    [ -n "${UID0[$program]:-}" ] && return 0
+    return 2
+  fi
+  [ "${TRUSTED[$exe]:-}" = "$program" ]
 }
 
 # One entry: cursor, realtime, transport, exe, pid, boot, unit, message id, identifier, message, uid.
 handle() {
   local cursor=$1 rt=$2 transport=$3 exe=$4 pid=$5 boot=$6 unit=$7 mid=$8 ident=$9 message=${10} juid=${11}
-  local entry_s svc user uid by source='' fp='' body seen
+  local entry_s svc user uid by source='' fp='' body seen unverified=false
   [[ $rt =~ ^[0-9]{7,}$ ]] || rt=$(now_us)
   entry_s=$((rt / 1000000))
   if [ "$mid" = "$DROPPED_ID" ]; then
@@ -386,19 +395,25 @@ handle() {
     CANARY_MISSING=false
   elif [[ $message =~ $ACCEPTED_RE ]]; then
     source=$(clean "${BASH_REMATCH[1]}") fp=${BASH_REMATCH[3]:-}
-    ! trusted_for sshd "$transport" "$exe" "$juid" "$pid" || remember_accepted "$boot-$pid" "$entry_s" "$source" "$fp"
+    [ -z "$exe" ] || ! trusted_for sshd "$transport" "$exe" "$juid" "$pid" || remember_accepted "$boot-$pid" "$entry_s" "$source" "$fp"
   elif [[ $message =~ $SESSION_RE ]]; then
     svc=${BASH_REMATCH[1]} user=${BASH_REMATCH[2]} uid=${BASH_REMATCH[4]:-} by=${BASH_REMATCH[5]}
-    if ! trusted_for "$svc" "$transport" "$exe" "$juid" "$pid"; then
+    trusted_for "$svc" "$transport" "$exe" "$juid" "$pid"
+    case $? in
+      0) ;;
+      2) unverified=true ;;
+      *) unverified=forged ;;
+    esac
+    if [ "$unverified" = forged ]; then
       forged "$entry_s"
     elif is_root "$user" "$uid"; then
       if [ "$svc" = sshd ] && [ -n "${ACCEPTED[$boot-$pid]:-}" ]; then
         read -r seen source fp <<<"${ACCEPTED[$boot-$pid]}"
         if [ $((entry_s - seen)) -gt "$ACCEPTED_AGE" ]; then source='' fp=''; fi
       fi
-      body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":"%s","source":%s,"key":%s,"at":"%s","via":"journal"}' \
+      body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":"%s","source":%s,"key":%s,%s}' \
         "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "$svc" "$(field "$source")" "$(field "$fp")" \
-        "$(iso "$entry_s")")
+        "\"at\":\"$(iso "$entry_s")\",\"via\":\"journal\",\"unverified\":$unverified")
       enqueue "$body" "$cursor"
       return 0
     fi
@@ -414,12 +429,31 @@ forged() {
   FORGED_TO=$1
 }
 
+# Every start but the first is itself a finding `restart` (S17): root who freezes the unit, sets the cursor past a
+# session and kills the unit would otherwise have it go on without a word. `from` the time of the cursor it read, `to`
+# that of the last status; the ping waits until the finding has its 2xx.
+queue_restart() {
+  local cursor='' from='' last=''
+  [ -f "$STATE/cursor" ] && cursor=$(head -c 512 "$STATE/cursor")
+  if [[ ${cursor%$'\n'} =~ $CURSOR_RE ]]; then from=$((16#${BASH_REMATCH[3]} / 1000000)); fi
+  last=$(jq -r '.at | fromdateiso8601' "$STATUS_DIR/status.json" 2>/dev/null) || last=''
+  [[ $last =~ ^[0-9]{1,12}$ ]] || last=''
+  queue_finding restart "$from" "$last" ''
+  RESTART_PENDING=true
+}
+
 # Where reading starts: after the cursor, or from the start of the boot with the gap as a finding.
 start_point() {
   local oldest os oi cs ci ct
+  if [ ! -f "$STATE/cursor" ] && [ ! -f "$STATUS_DIR/status.json" ]; then
+    FROM_BOOT=true
+    queue_finding first-start '' '' ''
+    return
+  fi
+  queue_restart
   if [ ! -f "$STATE/cursor" ]; then
     FROM_BOOT=true
-    if [ -f "$STATUS_DIR/status.json" ]; then queue_finding cursor-missing '' '' ''; else queue_finding first-start '' '' ''; fi
+    queue_finding cursor-missing '' '' ''
     return
   fi
   CURSOR=$(head -c 512 "$STATE/cursor")

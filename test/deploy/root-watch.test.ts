@@ -10,17 +10,17 @@ import { requireReporterTools } from "../support/reporter-tools.js";
  * "As built, 4f-2b-1") with `--fixture <dir>`: `bin/` is its whole PATH, real tools beside stubs for `journalctl` (replays
  * `journal.jsonl`, takes `--after-cursor`, ends at the last line instead of following unless told to hold), `curl` (records), `logger`
  * (appends the canary to the journal), `systemd-analyze` and `getent`; `/proc`, the trusted programs and every state
- * under the fixture. Every value is invented; never as root, Linux and bash 5 only (GNU stat for the ctime).
+ * under the fixture. Every value is invented; never as root, Linux and bash 5 only.
  */
 
 const SCRIPT = join(import.meta.dirname, "../../deploy/pam/groundnote-root-watch");
-const TOOLS = ["jq", "head", "find", "mkdir", "chmod", "mv", "mktemp", "sync", "realpath", "getconf", "stat", "sleep", "od", "tr", "cut", "id", "uname", "cat", "grep"];
+const TOOLS = ["jq", "head", "find", "mkdir", "chmod", "mv", "mktemp", "sync", "realpath", "sleep", "od", "tr", "cut", "id", "uname", "cat", "grep"];
 const SEQ_ID = "5eed5eed5eed5eed5eed5eed5eed5eed";
 const BOOT = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const MACHINE = "1234567890abcdef1234567890abcdef";
 const FAIL_TOKEN = "invented-fail-token";
 const BEAT_TOKEN = "invented-beat-token";
-const SESSION_KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via"];
+const SESSION_KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via", "unverified"];
 const GAP_KEYS = ["v", "kind", "host", "reason", "from", "to", "count", "at"];
 const FP = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg";
 
@@ -30,7 +30,7 @@ function toolPath(tool: string): string | null {
 }
 
 function skipReason(): string | null {
-  if (process.platform !== "linux") return "needs Linux (GNU stat, /proc)";
+  if (process.platform !== "linux") return "needs Linux";
   if (process.getuid?.() === 0) return "never runs as root";
   const missing = TOOLS.filter((tool) => toolPath(tool) === null);
   if (missing.length > 0) return `misses ${missing.join(", ")}`;
@@ -58,6 +58,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 printf '%s' "$method" > "$dir/sent/$n.method"
+[ "$method" = POST ] && [ -e "$dir/curl-post-exit" ] && exit "$(cat "$dir/curl-post-exit")"
 exit "$(cat "$dir/curl-exit" 2>/dev/null || echo 0)"
 `;
 const JOURNALCTL = `#!/bin/bash
@@ -141,7 +142,8 @@ function line(entry: Entry): string {
     _PID: String(entry.pid ?? 5000 + entry.i),
     _BOOT_ID: BOOT,
     SYSLOG_FACILITY: "10",
-    _UID: entry.uid ?? "0",
+    // pam_unix writes `by …(uid=getuid())` and the kernel passes the same uid, so by default _UID is that uid.
+    _UID: entry.uid ?? (/\(uid=(\d+)\)$/.exec(entry.message)?.[1] ?? "0"),
     MESSAGE: entry.message,
   };
   if (entry.exe !== null) record._EXE = entry.exe ?? "/usr/bin/sudo";
@@ -160,6 +162,7 @@ interface Fixture {
   sent: () => Sent[];
   pushed: () => Record<string, unknown>[];
   gaps: () => Record<string, unknown>[];
+  restarts: () => Record<string, unknown>[];
   status: () => Record<string, unknown>;
   cursor: () => string | null;
   lastCursor: () => string;
@@ -203,7 +206,8 @@ function fixture(input: { cursor?: string | null; journald?: string; status?: bo
     append: (...entries) => { appendFileSync(join(dir, "journal.jsonl"), entries.map((entry) => `${line(entry)}\n`).join("")); },
     sent,
     pushed: () => sent().filter((s) => s.body?.kind === "root-session").map((s) => s.body ?? {}),
-    gaps: () => sent().filter((s) => s.body?.kind === "root-watch-gap").map((s) => s.body ?? {}),
+    gaps: () => sent().filter((s) => s.body?.kind === "root-watch-gap" && s.body.reason !== "restart").map((s) => s.body ?? {}),
+    restarts: () => sent().filter((s) => s.body?.kind === "root-watch-gap" && s.body.reason === "restart").map((s) => s.body ?? {}),
     status: () => JSON.parse(readFileSync(join(dir, "status", "status.json"), "utf8")) as Record<string, unknown>,
     cursor: () => (existsSync(join(dir, "state", "cursor")) ? readFileSync(join(dir, "state", "cursor"), "utf8").trim() : null),
     lastCursor: () => (JSON.parse(readFileSync(join(dir, "journal.jsonl"), "utf8").trim().split("\n").at(-1) ?? "{}") as { __CURSOR: string }).__CURSOR,
@@ -236,16 +240,17 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
   it("pushes every service line of the hook's list, in its Debian and RHEL form, once each and as via journal", { timeout: T }, async () => {
     const fx = fixture();
     const services: [string, string][] = [["sshd", "/usr/sbin/sshd-real"], ["sudo", "/usr/bin/sudo"], ["sudo-i", "/usr/bin/sudo"], ["su", "/usr/bin/su"], ["su-l", "/usr/bin/su"], ["login", "/usr/bin/login"], ["polkit-1", "/usr/bin/pkexec"]];
-    fx.append(...services.map(([svc, exe], n) => ({ i: n + 2, exe, message: svc === "sshd" ? opened(svc, "root", "0", "", 0) : opened(svc) })));
+    fx.append(...services.map(([svc, exe], n) => ({ i: n + 2, exe, message: svc === "sshd" || svc === "login" ? opened(svc, "root", "0", "", 0) : opened(svc) })));
     await run(fx);
     const pushed = fx.pushed();
     expect(pushed.map((body) => body.service)).toEqual(services.map(([svc]) => svc));
     for (const body of pushed) {
       expect(Object.keys(body)).toEqual(SESSION_KEYS);
-      expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", via: "journal" });
+      expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", via: "journal", unverified: false });
       expect(body.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     }
     expect(pushed[0]).toMatchObject({ from_account: null });
+    expect(pushed[5]).toMatchObject({ from_account: null, service: "login" });
     expect(pushed[1]).toMatchObject({ from_account: "admin" });
     for (const s of fx.sent()) expect(s.argv).not.toMatch(/invented-(fail|beat)-token/);
     expect(fx.sent().filter((s) => s.method === "POST").every((s) => s.config.includes(FAIL_TOKEN))).toBe(true);
@@ -282,7 +287,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     expect(fx.pushed().map((body) => [body.source, body.key])).toEqual([["192.0.2.7", FP], [null, null], [null, null]]);
   });
 
-  it("never takes a forged line as a session: logger, a missing _EXE and _TRANSPORT=journal give one finding forged", { timeout: T }, async () => {
+  it("never takes a forged line as a session: logger and _TRANSPORT=journal give one finding forged, a missing _EXE of su an unverified push", { timeout: T }, async () => {
     const fx = fixture();
     fx.append(
       { i: 2, exe: "/usr/bin/logger", message: opened("sudo") },
@@ -291,26 +296,41 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       { i: 5, transport: "journal", mid: "a596d6fe7bfa4994828e72dfac0ffb6c", message: "Suppressed 9 messages from invented.scope" },
     );
     await run(fx);
-    expect(fx.pushed()).toEqual([]);
+    expect(fx.pushed()).toMatchObject([{ service: "su", unverified: true }]);
     const gaps = fx.gaps();
     expect(gaps).toHaveLength(1);
     expect(Object.keys(gaps[0] ?? {})).toEqual(GAP_KEYS);
-    expect(gaps[0]).toMatchObject({ reason: "forged", count: 4, host: "invented-host" });
+    expect(gaps[0]).toMatchObject({ reason: "forged", count: 3, host: "invented-host" });
   });
 
   it("binds a line to the program of its PAM service and to uid 0 where that program writes as root (S13)", { timeout: T }, async () => {
     const fx = fixture();
     fx.append(
-      { i: 2, exe: "/usr/bin/sudo", uid: "1000", message: opened("sudo") },
+      { i: 2, exe: "/usr/bin/sudo", message: opened("sudo") },
       { i: 3, exe: "/usr/bin/su", message: opened("sudo") },
       { i: 4, exe: "/usr/sbin/sshd-real", uid: "1000", message: opened("sshd", "root", "0", "", 0) },
       { i: 5, exe: "/usr/bin/sudo", message: opened("su") },
-      { i: 6, exe: "/usr/bin/su", uid: "1000", message: opened("su") },
-      { i: 7, exe: "/usr/bin/pkexec", uid: "1000", message: opened("polkit-1") },
+      { i: 6, exe: "/usr/bin/su", message: opened("su") },
+      { i: 7, exe: "/usr/bin/pkexec", message: opened("polkit-1") },
+      { i: 8, exe: "/usr/bin/login", uid: "1000", message: opened("login", "root", "0", "", 0) },
     );
     await run(fx);
-    expect(fx.pushed().map((body) => body.service)).toEqual(["su", "polkit-1"]);
+    expect(fx.pushed().map((body) => [body.service, body.unverified])).toEqual([["sudo", false], ["su", false], ["polkit-1", false]]);
     expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 4 }]);
+  });
+
+  it("takes sshd, login and run0 without _EXE on _UID=0, and pushes sudo and su without _EXE as unverified, never as forged", { timeout: T }, async () => {
+    const fx = fixture();
+    fx.append(
+      { i: 2, exe: null, message: opened("sshd", "root", "0", "", 0) },
+      { i: 3, exe: null, message: opened("login", "root", "0", "", 0) },
+      { i: 4, exe: null, uid: "1000", message: opened("login", "root", "0", "", 0) },
+      { i: 5, exe: null, message: opened("sudo") },
+      { i: 6, exe: null, message: opened("su") },
+    );
+    await run(fx);
+    expect(fx.pushed().map((body) => [body.service, body.unverified])).toEqual([["sshd", false], ["login", false], ["sudo", true], ["su", true]]);
+    expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 1 }]);
   });
 
   it("keeps a line a read cut off and joins it with the rest, and never writes a cursor of another form (S15)", { timeout: T }, async () => {
@@ -333,7 +353,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     fx.append({ i: 2, transport: "driver", exe: null, mid: "a596d6fe7bfa4994828e72dfac0ffb6c", message: "Suppressed 42 messages from session-7.scope" });
     await run(fx);
     expect(fx.gaps()).toMatchObject([{ reason: "dropped", count: 42 }]);
-    expect(fx.status().findings).toMatchObject([{ reason: "dropped" }]);
+    expect(fx.status().findings).toMatchObject([{ reason: "restart" }, { reason: "dropped" }]);
   });
 
   describe("cursor", () => {
@@ -370,6 +390,40 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       expect(fx.pushed()).toHaveLength(1);
     });
 
+    it("reports every restart once, with the cursor's time and the last status, and loses no line after it (S17)", { timeout: T }, async () => {
+      const fx = fixture({ cursor: null });
+      fx.append({ i: 2, message: opened("sudo") });
+      await run(fx);
+      expect(fx.restarts()).toEqual([]);
+      const lastStatus = String(fx.status().at);
+      fx.append({ i: 3, exe: "/usr/bin/su", message: opened("su") });
+      await run(fx);
+      const restarts = fx.restarts();
+      expect(restarts).toHaveLength(1);
+      expect(Object.keys(restarts[0] ?? {})).toEqual(GAP_KEYS);
+      expect(restarts[0]).toMatchObject({ to: lastStatus, count: null });
+      expect(restarts[0]?.from).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect(fx.pushed().map((body) => body.service)).toEqual(["sudo", "su"]);
+    });
+
+    it("reports a restart at a cursor set past a session (S17)", { timeout: T }, async () => {
+      const fx = fixture();
+      const later = nowUs();
+      fx.append({ i: 2, message: opened("sudo") }, { i: 3, us: later, message: "an invented later line", exe: "/usr/bin/cron" });
+      writeFileSync(join(fx.dir, "state", "cursor"), `${cursorOf(3, later)}\n`);
+      await run(fx);
+      expect(fx.pushed()).toEqual([]);
+      expect(fx.restarts()).toMatchObject([{ reason: "restart", from: new Date(Math.floor(later / 1_000_000) * 1000).toISOString().replace(".000", "") }]);
+    });
+
+    it("withholds the ping while the restart finding has no 2xx", { timeout: T }, async () => {
+      const fx = fixture();
+      writeFileSync(join(fx.dir, "curl-post-exit"), "7");
+      await run(fx, { ms: 3000 });
+      expect(fx.sent().filter((s) => s.method === "GET")).toEqual([]);
+      expect(fx.sent().filter((s) => s.method === "POST").map((s) => s.body?.reason)).toContain("restart");
+    });
+
     it("holds cursor and order while the push fails, then sends in order", { timeout: T }, async () => {
       const fx = fixture();
       const before = fx.cursor();
@@ -397,7 +451,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       expect(pings[0]?.argv).not.toContain(BEAT_TOKEN);
       const status = fx.status();
       expect(Object.keys(status)).toEqual(["v", "at", "state", "storage", "canary_at", "heartbeat_at", "pending_since", "findings"]);
-      expect(status).toMatchObject({ v: 1, storage: "persistent", pending_since: null, findings: [] });
+      expect(status).toMatchObject({ v: 1, storage: "persistent", pending_since: null, findings: [{ reason: "restart" }] });
       expect(status.canary_at).not.toBeNull();
       expect(status.heartbeat_at).not.toBeNull();
       expect(statSync(join(fx.dir, "status", "status.json")).mode & 0o777).toBe(0o644);
@@ -464,7 +518,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       await run(fx);
       expect(fx.gaps().map((body) => body.reason)).toEqual(reasons);
       expect(fx.sent().filter((s) => s.method === "GET")).toEqual([]);
-      expect(fx.status().findings).toMatchObject(reasons.map((reason) => ({ reason })));
+      expect(fx.status().findings).toMatchObject([...reasons, "restart"].map((reason) => ({ reason })));
     });
 
     it("takes RateLimitBurst=0 as the rate limit off", { timeout: T }, async () => {
