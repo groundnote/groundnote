@@ -9,11 +9,12 @@ import type { Db } from "../../db/connection.js";
 import { clientBlobLimit } from "../../sealed/blob-structure.js";
 import { SpawnBudget } from "../../sealed/channel.js";
 import { MediaType } from "../../sealed/envelope.js";
-import { sealedDatesView, sealedMeta } from "../../sealed/meta.js";
+import { listSealed, SubjectFilter } from "../../sealed/list.js";
+import { resolveSealed, sealedDatesView, sealedMeta } from "../../sealed/meta.js";
 import { SEALED_REF } from "../../sealed/ref.js";
-import { answeredSealCode, SEAL_STATUS } from "../../sealed/refusals.js";
+import { answeredSealCode, OPERATION_STATUS, SEAL_STATUS } from "../../sealed/refusals.js";
 import { verifySshSignature } from "../../sealed/ssh-signature.js";
-import { N, SealedKind, SealedVersionRef, SignedText, Sid, Subject } from "../../sealed/statements.js";
+import { N, SealedKind, SealedRef, SignedText, Sid, Subject } from "../../sealed/statements.js";
 import { bindDates, commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, SealValueRequest, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
 import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps, type SealedDatesGate } from "../app.js";
 import { BodyReads } from "../body-reads.js";
@@ -298,6 +299,7 @@ export function registerSealedRoutes(app: App, deps: RouteDeps): void {
   const reads = new BodyReads(documentLimit, DOCUMENTS_PER_INSTANCE * documentLimit);
   registerNext(app, deps);
   registerDates(app, deps);
+  registerReaders(app, deps);
   app.post(SEALED_PATH, async (c) => {
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
     const caller = callerOf(c);
@@ -355,14 +357,75 @@ function registerNext(app: App, deps: RouteDeps): void {
   });
 }
 
-/** The ref asked, given exactly once with its version; anything else is `ref-invalid`. */
-function versionRef(c: Context<AppEnv>): { ref: string; scope: string; sid: string; n: number } {
+/** The ref asked, given exactly once and alone, with or without its version; anything else is `ref-invalid`. */
+function askedRef(c: Context<AppEnv>): { ref: string; scope: string; sid: string; n: number | undefined } {
   const keys = Object.keys(c.req.queries());
   const given = c.req.queries("ref") ?? [];
-  const ref = SealedVersionRef.safeParse(given.length === 1 && keys.length === 1 ? given[0] : undefined);
+  const ref = SealedRef.safeParse(given.length === 1 && keys.length === 1 ? given[0] : undefined);
   const match = ref.success ? SEALED_REF.exec(ref.data) : null;
-  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) throw new ApiError(400, "ref-invalid");
-  return { ref: match[0], scope: match[1], sid: match[2], n: Number(match[3]) };
+  if (match?.[1] === undefined || match[2] === undefined) throw new ApiError(400, "ref-invalid");
+  return { ref: match[0], scope: match[1], sid: match[2], n: match[3] === undefined ? undefined : Number(match[3]) };
+}
+
+/** The ref asked, given exactly once and alone with its version; anything else is `ref-invalid`. */
+function versionRef(c: Context<AppEnv>): { ref: string; scope: string; sid: string; n: number } {
+  const { ref, scope, sid, n } = askedRef(c);
+  if (n === undefined) throw new ApiError(400, "ref-invalid");
+  return { ref, scope, sid, n };
+}
+
+/** The grant's scope and `scope-locked` (5.2), then the scope's sealed state; existence only after both. */
+function sealedScope(c: Context<AppEnv>, deps: RouteDeps, sealed: SealedConfig, operation: "list_sealed" | "resolve_sealed" | "read_sealed_dates", scope: string): { caller: Caller; db: Db } {
+  const caller = callerOf(c);
+  const access = checkAccess(caller, { operation, scopes: [scope], crossScope: false }, deps);
+  const db = access.dbs.get(scope);
+  if (db === undefined) throw new Error("checked scope has no handle");
+  if (!Object.hasOwn(sealed.scopes, scope)) throw new ApiError(409, "sealed-scope-off");
+  return { caller, db };
+}
+
+/** The query of the list, each key at most once: a key twice or another key is `validation-failed`. */
+const ListQuery = z.object({ scope: ScopeName, subject: SubjectFilter.optional(), kind: SealedKind.optional(), after: Sid.optional() }).strict();
+
+function listQuery(c: Context<AppEnv>): z.infer<typeof ListQuery> {
+  const repeated = Object.entries(c.req.queries()).filter(([, values]) => values.length > 1).map(([key]) => ({ path: [key], code: "custom" }));
+  if (repeated.length > 0) throw new ApiError(400, "validation-failed", { issues: repeated });
+  const query = ListQuery.safeParse(c.req.query());
+  if (!query.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(query.error) });
+  return query.data;
+}
+
+/**
+ * `GET /v1/sealed?scope=&subject=&kind=&after=` and `GET /v1/sealed/resolve?ref=` (architecture.md §16.10, §16.15 5b; api,
+ * right `read`): a page of `SealedMeta` and the `SealedMeta` of one ref, through `listSealed` and `resolveSealed`. In the
+ * order of `GET /v1/sealed/dates`: `sealed-off`, the right before the query is read, the query, the grant's scope and
+ * `scope-locked`, `sealed-scope-off`, only then existence (`resolve` only; an unknown subject or kind is an empty page).
+ * The days in an answer are the host's word. The access line carries the outcome and no ref.
+ */
+function registerReaders(app: App, deps: RouteDeps): void {
+  app.get(SEALED_PATH, (c) => {
+    const sealed = deps.config.sealed;
+    if (sealed === undefined) throw new ApiError(409, "sealed-off");
+    authorizeScopes(callerOf(c), { operation: "list_sealed", scopes: "grant", crossScope: true }, deps.log);
+    const { scope, ...query } = listQuery(c);
+    const { caller, db } = sealedScope(c, deps, sealed, "list_sealed", scope);
+    const list = listSealed(db, scope, query);
+    logAccess([db], { caller, operation: "list_sealed", outcome: 200, crossScope: false, refs: [], at: deps.now() });
+    return c.json(list);
+  });
+
+  app.get(`${SEALED_PATH}/resolve`, (c) => {
+    const sealed = deps.config.sealed;
+    if (sealed === undefined) throw new ApiError(409, "sealed-off");
+    authorizeScopes(callerOf(c), { operation: "resolve_sealed", scopes: "grant", crossScope: true }, deps.log);
+    const { scope, sid, n } = askedRef(c);
+    const { caller, db } = sealedScope(c, deps, sealed, "resolve_sealed", scope);
+    const meta = resolveSealed(db, scope, sid, n);
+    const status = typeof meta === "string" ? OPERATION_STATUS[meta] : 200;
+    logAccess([db], { caller, operation: "resolve_sealed", outcome: status, crossScope: false, refs: [], at: deps.now() });
+    if (typeof meta === "string") throw new ApiError(OPERATION_STATUS[meta], meta);
+    return c.json(meta);
+  });
 }
 
 /**
@@ -376,13 +439,9 @@ function registerDates(app: App, deps: RouteDeps): void {
   app.get(`${SEALED_PATH}/dates`, (c) => {
     const sealed = deps.config.sealed;
     if (sealed === undefined) throw new ApiError(409, "sealed-off");
-    const caller = callerOf(c);
-    authorizeScopes(caller, { operation: "read_sealed_dates", scopes: "grant", crossScope: true }, deps.log);
+    authorizeScopes(callerOf(c), { operation: "read_sealed_dates", scopes: "grant", crossScope: true }, deps.log);
     const { ref, scope, sid, n } = versionRef(c);
-    const access = checkAccess(caller, { operation: "read_sealed_dates", scopes: [scope], crossScope: false }, deps);
-    const db = access.dbs.get(scope);
-    if (db === undefined) throw new Error("checked scope has no handle");
-    if (!Object.hasOwn(sealed.scopes, scope)) throw new ApiError(409, "sealed-scope-off");
+    const { caller, db } = sealedScope(c, deps, sealed, "read_sealed_dates", scope);
     const view = sealedDatesView(db, scope, sid, n);
     logAccess([db], { caller, operation: "read_sealed_dates", outcome: typeof view === "string" ? 404 : 200, crossScope: false, refs: [], at: deps.now() });
     if (typeof view === "string") throw new ApiError(404, view);

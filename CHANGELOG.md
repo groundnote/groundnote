@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Host readers of the sealed store (architecture.md §16.15 5b, D440): `GET /v1/sealed?scope=&subject=&kind=&after=` lists
+  `SealedMeta` 50 per page, one item per entry of its last confirmed version (its newest where none is), and for
+  `subject=entity/<id>` also the entries of the entities merged into it, whose ids `merged_from` names;
+  `GET /v1/sealed/resolve?ref=` answers `SealedMeta` of one ref, without `@n` of the last confirmed version and
+  `409 sealed-pending` without one. Both on the api channel with the right `read`, closed to agent grants. `status`,
+  `confirmed` and `current` of `SealedMeta` now follow the signer events (§16.6); `SealedMeta` is a strict Zod schema
+  with `MediaType` for a document's media type. No answer holds a value, label, name, blob hash or signer.
+
 - The sink `caller` of a release (architecture.md §16.17 4g-4, D442): the key holder sends the value as the raw part of a
   frame beside its signed outcome on `POST /keyholder/v1/outcomes`; the host holds it in memory only, at most 4 values
   per grant and 64 on the instance, and zeroes it at the one fetch, after `sealed.release.delivery_ttl_s` (new, default
