@@ -17,9 +17,9 @@ export const REPORT_VALUES: IntegrityValues = {
   accounts: {
     uid0: ["root"],
     root_groups: [],
-    sshd: { authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "none", authorizedprincipalsfile: "none" },
+    sshd: { authorizedkeysfile: ".ssh/authorized_keys", authorizedkeyscommand: "none", trustedusercakeys: "none", authorizedprincipalsfile: "none", authorizedkeyscommanduser: "none", authorizedprincipalscommand: "none", authorizedprincipalscommanduser: "none" },
     ca_keys: null,
-    login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [] }],
+    login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", key_files: [], principals: [], authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null }],
   },
   files: { groundnote_json: [], sshd: [{ path: "/etc/ssh/sshd_config", sha256: H("6") }], pam: [], sudoers: [], polkit: [], docker: [], preload: [], fuse: [], cron: [], reporter: [] },
   units: [],

@@ -59,7 +59,7 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
 
   it.each<[string, (values: IntegrityValues) => IntegrityValues, string]>([
     ["an image digest", (v) => ({ ...v, image: { ...v.image, id: `sha256:${H("e")}` } }), "image"],
-    ["a key file of authorized_keys", (v) => ({ ...v, accounts: { ...v.accounts, login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", principals: [], key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [`SHA256:${"B".repeat(43)}`] }] }] } }), "accounts"],
+    ["a key file of authorized_keys", (v) => ({ ...v, accounts: { ...v.accounts, login: [{ account: "root", uid: 0, gid: 0, shell: "/bin/bash", principals: [], key_files: [{ path: "/root/.ssh/authorized_keys", owner: "root", mode: "0600", keys: [`SHA256:${"B".repeat(43)}`] }], authorizedkeyscommand: null, authorizedkeyscommanduser: null, authorizedprincipalscommand: null, authorizedprincipalscommanduser: null, trustedusercakeys: null, ca_keys: null }] } }), "accounts"],
     ["the docker members", (v) => ({ ...v, docker_group: ["mallory"] }), "docker_group"],
   ])("refuses another value (%s) as values with the field only", async (_name, change, field) => {
     const w = await world();
