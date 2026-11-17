@@ -6300,6 +6300,49 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `image-digest.txt` with `curl` instead of `gh`. Tests: R1 with `--expect` in `verify` and `sign`, S2, a missing file, one
   without JSON, a symlink and mode 000, a draft with `ca_keys` null against an expected CA key, `sign` with an invalid
   file (exit 1, nothing asked) (R2), and the digest file cases of S3.
+- **Release hardening of 4f-1d-3** (decided by the coordinator, 2026-11-16): (a) immutable releases are a required
+  repository setting before the first release (`docs/releasing.md` step 2), so `image-digest.txt` cannot be replaced
+  after publication and the tag stays on its commit; the release notes stay editable, so the attached file, not the
+  digest in the notes, is the protected value; (b) the `image` job of `release.yml` attests the build provenance of the
+  index digest with `actions/attest-build-provenance` (`subject-name` the image name in GHCR, `subject-digest` the
+  `digest` output of the push, `push-to-registry`, no storage record), with `id-token: write` and
+  `attestations: write` added to the job; the way to check it, `gh attestation verify
+  oci://ghcr.io/groundnote/groundnote@<digest> -R groundnote/groundnote --cert-identity
+  https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/v<version> --source-ref
+  refs/tags/v<version> --deny-self-hosted-runners`
+  (every job of `release.yml` runs on `ubuntu-latest`), stands in `docs/releasing.md` and step 7 of the guide before
+  the digest is copied into `image_digest`. Attestations need a public repository on the free plan
+  (GitHub Enterprise Cloud for private ones), so the attestation applies from the first release after the repository
+  is public. Release without attestation (decided by the coordinator, 2026-11-17, option B with two conditions): the
+  `image` job asks `gh api repos/$GITHUB_REPOSITORY --jq .visibility` and skips the attestation only when the answer
+  is exactly `private`; any other answer or a failed query keeps it required (fail closed), and a failed attestation
+  fails the job before any release. The job output `attested` is `true` only when the step succeeded; otherwise the
+  release job attaches `attestation.txt`, one line `not attested: <reason>`, and `release-notes.sh <version>
+  [changelog] [image-digest-file] [attestation-file]` appends a section "Build provenance" with that line, refusing a
+  file of another form (one line of printable ASCII without a backtick, the reason starting with a visible character,
+  at most 256 bytes, exit 1). An attested release has no `attestation.txt` and no such section. `image-digest.txt`
+  stays the authoritative digest, the notes a reading aid. Tests: `test/scripts/release-notes.test.ts` (no section
+  without the file, the section with it, exactly 256 and 257 bytes, the refused forms, a reason of spaces only).
+  After its review and security review (review and security review condition, decided by the coordinator,
+  2026-11-17): `attestation.txt` counts only while the repository is private, since anyone with write access can
+  create a release by hand with files of their own; the operator reads the visibility (`gh repo view --json
+  visibility`), and with `PUBLIC` the verify is required and an `attestation.txt` is a reason to stop and report
+  (S1); the verify binds signer workflow, source ref and GitHub-hosted runners (R1, S2); a ruleset of its own,
+  `release-tag-creation`, holds only the rule `creation` for `refs/tags/v*` with the repository admin role
+  (`RepositoryRole` 5) as its only bypass actor, while `release-tags` keeps no bypass, so nobody deletes or moves a `v*`
+  tag (the stricter model, decided by the coordinator, 2026-11-17); both are applied by `apply-public-settings.sh` once
+  the repository is public, and the release workflow creates no tag (`gh release create --verify-tag`); the immutable releases check reads `--jq .enabled` and
+  expects `true` (R2); the image tags exist in GHCR before the attestation, so only a digest from a release counts
+  (S3). Follow-up, not taken over (decided by the coordinator, 2026-11-17): the attestation in a job of its own, so
+  the build job holds no `id-token: write` (S4). Last round (review and security review condition, decided by the
+  coordinator, 2026-11-17): the verify takes the exact `--cert-identity` of `release.yml` at the release's tag in
+  place of `--signer-workflow`, since `gh` takes only one of them and no minimum `gh` version for the latter is on
+  record (S6); a missing `attestation.txt` proves nothing, only the verify decides (S7); a failed download in the
+  private case stops (R8); releases from the private time keep `attestation.txt` and serve no `--expect` after the
+  switch (R9); the setup check names the bypass "Repository admin" (`RepositoryRole` 5, R7). Residual (S5): the
+  verify proves the origin of a digest, not that it is current, and an older release passes it too; the guide has the
+  operator compare the version with the newest release (`gh release view --json tagName`) and stop on a difference
+  unless an older release is chosen on purpose, and then only the latest release receives security fixes.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
