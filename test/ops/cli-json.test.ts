@@ -374,7 +374,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-eval.ts": { count: 8, source: "scope, error, cause, fingerprint and time of the host after visible(); metrics and outcomes are enums" },
   "cli-feeders.ts": { count: 2, source: "user_code, verification_uri and mailbox of the host after visible()" },
   "cli-grants.ts": { count: 5, source: "grant id, identity, fingerprint and label of the host after visible(); scope names and ids from argv" },
-  "cli-holder.ts": { count: 6, source: "the holder's own run report; an alarm detail after visible()" },
+  "cli-holder.ts": { count: 7, source: "the holder's own run report; an alarm detail after visible(); the gate's switch and the seq and time of manifest.json, parsed by its schema, the time after visible()" },
   "cli-import.ts": { count: 3, source: "counts, indexes and the host's error code after visible()" },
   "cli-io.ts": { count: 1, source: "renderHuman: foreign text framed by renderResultForModel" },
   "cli-keyholder.ts": { count: 20, source: "times, fingerprints, codes and channel contacts of the host after visible(); holder ids checked by HolderId" },
