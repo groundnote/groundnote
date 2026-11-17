@@ -96,6 +96,7 @@ function run(fx: Fixture, env: Record<string, string> = PAM_ENV, args: string[] 
   return new Promise((resolveRun) => {
     const child = spawn(SCRIPT, ["--fixture", fx.dir, ...args], { env, stdio: "ignore" });
     child.on("close", (code) => { resolveRun({ code, ms: Date.now() - started }); });
+    child.on("error", () => { resolveRun({ code: null, ms: Date.now() - started }); });
   });
 }
 
