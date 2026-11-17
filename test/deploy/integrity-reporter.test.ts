@@ -1687,3 +1687,26 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the comma
   });
 });
 
+const MATCH_USER = "Match User alice\n  PasswordAuthentication no\n";
+const SSS = { "/etc/nsswitch.conf": "# invented\npasswd: files sss [NOTFOUND=return]\ngroup: files sss\nhosts: files dns\n" };
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: names without regard to case (as built, gaps)", () => {
+  it.each([
+    ["sssd has case_sensitive = false and a Match User block", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[domain/invented.example]\ncase_sensitive = false\n" }, sshdConf: MATCH_USER }, "sssd (case_sensitive false or preserving)"],
+    ["sssd has case_sensitive = preserving in conf.d and a Match Group block", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[sssd]\ndomains = invented\n", "/etc/sssd/conf.d/50-invented.conf": "[domain/invented]\ncase_sensitive = Preserving\n" }, sshdConf: "Match Group staff\n  X11Forwarding no\n" }, "sssd (case_sensitive false or preserving)"],
+    ["an NSS source the report cannot tell and a Match user= block", { hostFiles: { "/etc/nsswitch.conf": "passwd: files ldap\ngroup: files\n" }, sshdConf: "Match user=alice\n  PasswordAuthentication no\n" }, "the NSS source ldap"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain("a Match on User or Group, while " + message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["sssd keeps case", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[domain/invented]\ncase_sensitive = true\n" }, sshdConf: MATCH_USER }],
+    ["sssd folds case but no block is on User or Group", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[domain/invented]\ncase_sensitive = false\n" }, sshdConf: "Match Address 198.51.100.0/24\n  PasswordAuthentication no\n" }],
+    ["files only", { hostFiles: { "/etc/nsswitch.conf": "passwd: files systemd\ngroup: files systemd\n" }, sshdConf: MATCH_USER }],
+  ] as const)("writes the report when %s", (_name, options) => {
+    parsed(run(makeFixture(options)));
+  });
+});

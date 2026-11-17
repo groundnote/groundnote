@@ -15,7 +15,8 @@
 # or one holding a FIFO or device, a file of the configuration (or a symlink's target) that is no regular file or not
 # root's alone, or along a level or symlink not root's alone, no openat2, a line outside the grammar of SSHD_PL, a
 # keyword sshd -T lacks, a command line of the sshd unit the report cannot read or that sets one of the seven values,
-# a running sshd with another command line, or an sshd socket with Accept=yes.
+# a running sshd with another command line, an sshd socket with Accept=yes, or a Match User or Group block while NSS
+# may resolve names without regard to case.
 #
 # --fixture <dir> reads a fake root tree and recorded command answers instead of the host (test/deploy/); it is refused
 # for uid 0, so no root run ever takes a fixture.
@@ -219,6 +220,11 @@ for my $line (split /\n/, $text) {
   }
   my @words = split /[ \t]+/, $rest;
   if ($key eq "match") {
+    # GN_NAMES_FOLD names an NSS source that may resolve a name without regard to case: sshd compares the name of the
+    # login as the client spelled it, so a block on User or Group would hold for one spelling of an account only.
+    my $fold = $ENV{GN_NAMES_FOLD} // "";
+    $fold ne "" && grep({ /^(user|group)(=|\z)/i } @words)
+      and stop(" line $n: a Match on User or Group, while $fold may resolve names without regard to case, so a login under another spelling of the name would pass the block");
     $block = account_only(@words) ? "" : "$shown line $n";
   } elsif ($key eq "include") {
     $block eq "" or stop(" line $n: an Include in the Match block of $block$connection");
@@ -1020,6 +1026,67 @@ check_sshd_match() {
   while IFS= read -r -d '' entry; do scan_sshd_file "${entry#"$ROOT"}"; done \
     < <(find "$ROOT/etc/ssh/sshd_config.d" -mindepth 1 -maxdepth 1 -ignore_readdir_race \( -type f -o -type l \) -print0)
   wait "$!" || die 5 "/etc/ssh/sshd_config.d: cannot list it"
+}
+
+# --- names without regard to case ----------------------------------------------------------------------------------------
+
+# One root file as text through OPEN_PL (no symlink followed, never blocking, a regular file only) into ROOT_TEXT;
+# status 1 when it is not there, any other failure stops the run (exit 5).
+ROOT_TEXT=""
+root_text() {
+  local rc=0
+  ROOT_TEXT=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$1" - - cat) || rc=$?
+  ((rc != 66)) || return 1
+  ((rc == 0)) || die 5 "$1: cannot read it"
+}
+
+# Whether sssd resolves names without regard to case: `case_sensitive` with any other value than `true` (false or
+# preserving) in /etc/sssd/sssd.conf or a file of /etc/sssd/conf.d/.
+sssd_folds() {
+  local file line value
+  local -a confs=("$ROOT/etc/sssd/sssd.conf")
+  shopt -s nullglob
+  confs+=("$ROOT"/etc/sssd/conf.d/*.conf)
+  shopt -u nullglob
+  for file in "${confs[@]}"; do
+    root_text "${file#"$ROOT"}" || continue
+    while IFS= read -r line; do
+      line=${line%%[#;]*}
+      [[ ${line,,} =~ ^[[:space:]]*case_sensitive[[:space:]]*=(.*)$ ]] || continue
+      value=${BASH_REMATCH[1]}
+      [[ ${value//[[:space:]]/} == true ]] || return 0
+    done <<<"$ROOT_TEXT"
+  done
+  return 1
+}
+
+# NSS may resolve the name of a login without regard to case, while sshd compares `Match User` and `Match Group` with
+# the name as the client spelled it: `sshd -T -C user=<account>` then gives values that do not hold for another
+# spelling of the same account (decided by the orchestrator, 2026-11-17). A source of passwd or group in
+# /etc/nsswitch.conf other than files, compat and systemd counts as such, unless it is sss and sssd keeps case
+# (`case_sensitive = true`, its default); GN_NAMES_FOLD then names it, and SSHD_PL stops at any Match on User or Group
+# (exit 9). Without /etc/nsswitch.conf glibc reads files only.
+check_nss_case() {
+  local line sources source fold="" action_re='\[[^]]*\]'
+  local -a nss_sources=()
+  export GN_NAMES_FOLD=""
+  root_text /etc/nsswitch.conf || return 0
+  while IFS= read -r line; do
+    line=${line%%#*}
+    [[ $line =~ ^[[:space:]]*(passwd|group)[[:space:]]*:(.*)$ ]] || continue
+    sources=${BASH_REMATCH[2]}
+    while [[ $sources =~ $action_re ]]; do sources=${sources/"${BASH_REMATCH[0]}"/ }; done
+    read -r -a nss_sources <<<"$sources"
+    for source in "${nss_sources[@]}"; do
+      [[ -z $fold ]] || break
+      case $source in
+        files | compat | systemd) ;;
+        sss) if sssd_folds; then fold="sssd (case_sensitive false or preserving)"; fi ;;
+        *) fold="the NSS source $(printf '%q' "$source")" ;;
+      esac
+    done
+  done <<<"$ROOT_TEXT"
+  GN_NAMES_FOLD=$fold
 }
 
 # --- the running sshd ----------------------------------------------------------------------------------------------------
@@ -1904,6 +1971,7 @@ main() {
   # Bash's own temporary files (a large here-string) land in the one directory the unit lets it write.
   export TMPDIR=$ROOT$REPORT_DIR
   read_key
+  check_nss_case
   check_sshd_match
   check_sshd_units
   docker=$(collect_docker)
