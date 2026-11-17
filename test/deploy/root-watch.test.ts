@@ -530,7 +530,8 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       const before = fx.cursor();
       fx.append({ i: 2, message: opened("sudo") }, { i: 3, exe: "/usr/bin/su", message: opened("su") });
       writeFileSync(join(fx.dir, "curl-exit"), "7");
-      await run(fx, { ms: 2500 });
+      // Stopped once the status shows the failing push, not after a fixed time, so a slow host waits as long as it needs.
+      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "push-failing", ms: 20_000 });
       expect(fx.cursor()).toBe(before);
       expect(fx.status().state).toBe("push-failing");
       expect(fx.status().pending_since).not.toBeNull();
