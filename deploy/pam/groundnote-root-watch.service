@@ -1,0 +1,65 @@
+# The journal service of the root-session push (docs/architecture.md §16.16 "Cut of 4f-2b", "As built, 4f-2b-1";
+# docs/guide/root-session-push.md). Shipped, never installed or started by anything in the repository.
+#
+# It reads the journal as its own account in the group systemd-journal and pushes to the fail URL of
+# /etc/groundnote/root-push.conf; the heartbeat URL is in /etc/groundnote/root-watch.conf. Both come in as credentials,
+# since the account cannot read root's files; ExecStartPre= checks owner and mode at the source, as root, and writes
+# only its verdict. Both files must exist, else the unit does not start and the heartbeat stays away.
+#
+# /var/lib/groundnote-integrity is REPORT_DIR of the integrity reporter (integrity-reporter.conf.example): where yours
+# differs, change --status-dir, ReadWritePaths= below and groundnote-root-watch.tmpfiles.conf alike.
+#
+# It cannot be stopped by hand (RefuseManualStop=yes): to take it away, `systemctl disable` and a reboot, as the guide
+# says. A crash or kill -9 restarts it after 2 s at its cursor.
+
+[Unit]
+Description=Groundnote root-session push: the journal service
+After=systemd-journald.service systemd-tmpfiles-setup.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+RefuseManualStop=yes
+
+[Service]
+Type=simple
+User=groundnote-root-watch
+Group=groundnote-root-watch
+SupplementaryGroups=systemd-journal
+LoadCredential=root-push.conf:/etc/groundnote/root-push.conf
+LoadCredential=root-watch.conf:/etc/groundnote/root-watch.conf
+ExecStartPre=+/usr/local/sbin/groundnote-root-watch --check-config
+ExecStart=/usr/local/sbin/groundnote-root-watch --status-dir /var/lib/groundnote-integrity/root-watch
+Restart=always
+RestartSec=2
+RuntimeDirectory=groundnote-root-watch
+RuntimeDirectoryMode=0755
+StateDirectory=groundnote-root-watch
+StateDirectoryMode=0700
+ReadWritePaths=/run/groundnote-root-push/sessions /var/lib/groundnote-integrity/root-watch
+
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+
+# Its own share of the host, so a caller who starves the CPU or the disk does not starve it (S5 of 4f-2).
+Nice=-10
+CPUSchedulingPolicy=other
+CPUWeight=1000
+IOWeight=1000
+OOMScoreAdjust=-900
+MemoryMin=32M
+MemoryMax=128M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,598 @@
+#!/bin/bash -p
+# groundnote-root-watch: the journal service of the root-session push (docs/architecture.md §16.14 4f-2b, §16.16
+# "Cut of 4f-2b" and "As built, 4f-2b-1"; docs/guide/root-session-push.md).
+#
+# The PAM hook groundnote-root-push runs in the caller's process, so a starved CPU can kill it before it writes
+# anything. This service, with a cgroup, priority and limits of its own, follows the journal from a persistent cursor,
+# takes the line pam_unix writes before the shell (`session opened for user …(uid=0)`) only from fields journald sets
+# itself, and pushes the session to the same fail URL. One push per session: the hook and this service share markers
+# under /run/groundnote-root-push/sessions; in doubt it pushes twice rather than not at all.
+#
+# A gap in what it read (cursor missing, broken, rotated past, another journal), a dropped message, a forged line, a
+# canary that does not come back and a journald that rate-limits or splits its files are each a finding at the fail
+# URL. A GET to the heartbeat URL of a dead-man check of its own every 5 minutes, sent only while the canary comes back
+# and no finding waits, makes a stopped, frozen or dead service visible outside the host. status.json, every minute,
+# lets doctor see the same on the host.
+#
+# Modes:
+#   (none)            the service (groundnote-root-watch.service, as its own account)
+#   --check-config    as root before it (ExecStartPre=+): checks owner and mode of both source files and writes the
+#                     verdict to the runtime directory; always exit 0
+#   --status-dir <d>  where status.json goes (default /var/lib/groundnote-integrity/root-watch)
+#   --fixture <dir>   every path under <dir> and <dir>/bin as PATH (test/deploy/root-watch.test.ts); refused for uid 0
+#
+# Bash 5 or later (Debian 12 and RHEL 9 ship 5.x), journalctl (systemd 236 or later), jq and curl.
+
+set -u
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C TZ=UTC
+unset CURL_HOME
+
+readonly UNIT=groundnote-root-watch.service
+readonly TAG=groundnote-root-watch
+# JOURNAL_DROPPED of systemd's sd-messages.h: journald's "Suppressed N messages from <unit>".
+readonly DROPPED_ID=a596d6fe7bfa4994828e72dfac0ffb6c
+readonly SERVICES='sshd|sudo|sudo-i|su|su-l|login|polkit-1|systemd-run0'
+readonly SESSION_RE="^pam_unix\\(($SERVICES):session\\): session opened for user ([^ (]{1,64})(\\(uid=([0-9]+)\\))? by ([^ (]{0,64})\\(uid=([0-9]+)\\)$"
+readonly ACCEPTED_RE='^Accepted [a-z0-9-]+ for [^ ]{1,64} from ([^ ]{1,64}) port [0-9]{1,5} ssh2(: [A-Z0-9-]+ (SHA256:[A-Za-z0-9+/]{43}))?$'
+readonly CURSOR_RE='^s=([0-9a-f]{32});i=([0-9a-f]{1,16});b=[0-9a-f]{32};m=[0-9a-f]{1,16};t=([0-9a-f]{1,16});x=[0-9a-f]{1,16}$'
+# The programs that write a pam_unix session line, resolved by realpath at start; _EXE is what the kernel names.
+readonly EXE_LIST=(/usr/bin/su /usr/bin/sudo /usr/bin/login /usr/bin/pkexec /usr/sbin/sshd /usr/lib/openssh/sshd-session
+  /usr/libexec/openssh/sshd-session /usr/lib/systemd/systemd-executor)
+readonly CANARY_EVERY=300 CANARY_WAIT=30 PING_EVERY=300 PENDING_MAX=300 STATUS_EVERY=60 FORGED_EVERY=60
+readonly CLAIM_WAIT_US=1000000 SENT_WAIT_US=3500000 HOOK_BOUND=5 ACCEPTED_AGE=60 MARKER_AGE_MIN=60
+
+ROOT=''
+CONF_FAIL=/etc/groundnote/root-push.conf
+CONF_HEARTBEAT=/etc/groundnote/root-watch.conf
+CONF_OWNER=0
+RUNTIME=/run/groundnote-root-watch
+CREDS=${CREDENTIALS_DIRECTORY:-}
+STATE=/var/lib/groundnote-root-watch
+STATUS_DIR=/var/lib/groundnote-integrity/root-watch
+SESSIONS=/run/groundnote-root-push/sessions
+PROC=/proc
+HOSTNAME_FILE=/proc/sys/kernel/hostname
+JOURNAL_DIR=/var/log/journal
+MACHINE_ID_FILE=/etc/machine-id
+
+FAIL_URL=''
+HEARTBEAT_URL=''
+HOST=''
+BOOT=''
+BTIME=0
+TICKS=100
+declare -A TRUSTED=() ACCEPTED=()
+# The queue of pushes, in order: body, cursor to commit after the 2xx, marker key and PAM service.
+Q_BODY=() Q_CURSOR=() Q_KEY=() Q_SVC=()
+FINDINGS=()
+CONFIG_REFUSED=false JOURNALD_BAD=false JOURNAL_DEAD=false CANARY_MISSING=false PUSH_FAILING=false PING_FAILING=false
+STORAGE=volatile
+NONCE='' CANARY_SENT=0 CANARY_AT=0 PING_AT=0 PENDING_SINCE=0 STATUS_AT=0 MARKERS_AT=0
+FORGED_COUNT=0 FORGED_FIRST=0 FORGED_FROM=0 FORGED_TO=0
+NEXT_TRY=0 BACKOFF=5
+FROM_BOOT=false
+CURSOR=''
+STARTED=false
+JOURNAL=''
+
+log() {
+  logger -t "$TAG" -- "$1" >/dev/null 2>&1 || true
+}
+
+now_us() {
+  local t=$EPOCHREALTIME
+  printf '%s' "${t/./}"
+}
+
+iso() {
+  printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"
+}
+
+# A value as it may stand in a finding: at most 64 bytes, every byte outside [A-Za-z0-9._:@-] as `?`.
+clean() {
+  local value=${1:0:64}
+  printf '%s' "${value//[^A-Za-z0-9._:@-]/?}"
+}
+
+field() {
+  if [ -n "$1" ]; then printf '"%s"' "$1"; else printf 'null'; fi
+}
+
+# `$1` when it is a regular file of CONF_OWNER closed to group and others, not a symlink.
+owned_closed() {
+  [ -f "$1" ] && [ ! -L "$1" ] &&
+    [ -n "$(find "$1" -maxdepth 0 -type f -user "$CONF_OWNER" ! -perm -g=r ! -perm -g=w ! -perm -o=r ! -perm -o=w 2>/dev/null)" ]
+}
+
+# Prints the https URL of the one key `$2` in file `$1` (the grammar of the hook's read_config), or fails.
+parse_url() {
+  local line key value url=''
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in '' | '#'*) continue ;; esac
+    key=${line%%=*}
+    value=${line#*=}
+    [ "$key" = "$2" ] && [ -z "$url" ] || return 1
+    url=$value
+  done <"$1"
+  case $url in https://?*) ;; *) return 1 ;; esac
+  [[ $url != *[![:graph:]]* && $url != *[\"\\]* ]] || return 1
+  printf '%s' "$url"
+}
+
+# --check-config, as root before the service: the credentials are copies, so owner and mode are checked here, at the
+# source. The verdict, one line per key, goes to the runtime directory the service reads it from.
+check_config() {
+  local fail=refused heartbeat=refused
+  if owned_closed "$CONF_FAIL" && parse_url "$CONF_FAIL" FAIL_URL >/dev/null; then fail=ok; fi
+  if owned_closed "$CONF_HEARTBEAT" && parse_url "$CONF_HEARTBEAT" HEARTBEAT_URL >/dev/null; then heartbeat=ok; fi
+  [ -d "$RUNTIME" ] || mkdir -p -- "$RUNTIME" 2>/dev/null
+  printf 'FAIL_URL=%s\nHEARTBEAT_URL=%s\n' "$fail" "$heartbeat" >"$RUNTIME/config-verdict.tmp" 2>/dev/null &&
+    chmod 0644 "$RUNTIME/config-verdict.tmp" && mv -f -- "$RUNTIME/config-verdict.tmp" "$RUNTIME/config-verdict"
+  [ "$fail" = ok ] || log "$CONF_FAIL is no file of root alone with one https FAIL_URL: the service pushes nothing"
+  [ "$heartbeat" = ok ] || log "$CONF_HEARTBEAT is no file of root alone with one https HEARTBEAT_URL: no ping"
+  return 0
+}
+
+# Both URLs from the credentials, each only where the check at the source said ok; else config-refused.
+load_config() {
+  local verdict=''
+  # Framed by newlines, so one key never matches inside another.
+  [ -f "$RUNTIME/config-verdict" ] && verdict=$'\n'$(head -c 256 "$RUNTIME/config-verdict")$'\n'
+  if [[ $verdict == *$'\nFAIL_URL=ok\n'* ]] && [ -n "$CREDS" ]; then
+    FAIL_URL=$(parse_url "$CREDS/root-push.conf" FAIL_URL) || FAIL_URL=''
+  fi
+  if [[ $verdict == *$'\nHEARTBEAT_URL=ok\n'* ]] && [ -n "$CREDS" ]; then
+    HEARTBEAT_URL=$(parse_url "$CREDS/root-watch.conf" HEARTBEAT_URL) || HEARTBEAT_URL=''
+  fi
+  if [ -z "$FAIL_URL" ] || [ -z "$HEARTBEAT_URL" ]; then
+    CONFIG_REFUSED=true
+    log "configuration refused (owner, mode, key or URL of root-push.conf or root-watch.conf): see the guide"
+  fi
+}
+
+# journald must keep every line: no rate limit (S8: a flood from the session's scope, then a kill of the scope, leaves
+# no JOURNAL_DROPPED) and one file for all (S10: under SplitMode=uid a vacuum of user-<uid>.journal can open a gap
+# without `rotated`). The effective configuration as systemd-analyze merges it; a value it cannot read counts as bad.
+check_journald() {
+  local merged line section='' interval=30s burst=10000 split=uid
+  merged=$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null) || merged=''
+  if [ -z "$merged" ]; then
+    queue_finding journald-ratelimit '' '' ''
+    JOURNALD_BAD=true
+    return
+  fi
+  while IFS= read -r line; do
+    line=${line%%#*}
+    line=${line//[[:space:]]/}
+    case $line in
+      '[Journal]') section=journal ;;
+      '['*) section='' ;;
+      RateLimitIntervalSec=* | RateLimitInterval=*) [ "$section" = journal ] && interval=${line#*=} ;;
+      RateLimitBurst=*) [ "$section" = journal ] && burst=${line#*=} ;;
+      SplitMode=*) [ "$section" = journal ] && split=${line#*=} ;;
+    esac
+  done <<<"$merged"
+  if [[ ! $interval =~ ^0(s|us|ms|min|h)?$ && $burst != 0 ]]; then
+    queue_finding journald-ratelimit '' '' ''
+    JOURNALD_BAD=true
+  fi
+  if [ "$split" != none ]; then
+    queue_finding journald-split '' '' ''
+    JOURNALD_BAD=true
+  fi
+}
+
+host_name() {
+  local name=''
+  [ -r "$HOSTNAME_FILE" ] && name=$(head -c 255 "$HOSTNAME_FILE" 2>/dev/null)
+  [ -n "$name" ] || name=$(uname -n 2>/dev/null)
+  clean "$name"
+}
+
+setup() {
+  local exe resolved root_real='' line
+  HOST=$(host_name)
+  BOOT=$(head -c 64 "$PROC/sys/kernel/random/boot_id" 2>/dev/null)
+  BOOT=${BOOT//[-$'\n']/}
+  [[ $BOOT =~ ^[0-9a-f]{32}$ ]] || BOOT=''
+  while IFS= read -r line; do
+    case $line in "btime "*) BTIME=${line#btime } ;; esac
+  done <"$PROC/stat" 2>/dev/null
+  [[ $BTIME =~ ^[0-9]+$ ]] || BTIME=0
+  TICKS=$(getconf CLK_TCK 2>/dev/null) || TICKS=100
+  [[ $TICKS =~ ^[1-9][0-9]*$ ]] || TICKS=100
+  [ -z "$ROOT" ] || root_real=$(realpath -e -- "$ROOT")
+  for exe in "${EXE_LIST[@]}"; do
+    resolved=$(realpath -e -- "$ROOT$exe" 2>/dev/null) || continue
+    TRUSTED[${resolved#"$root_real"}]=1
+  done
+  local machine=''
+  [ -r "$MACHINE_ID_FILE" ] && machine=$(head -c 64 "$MACHINE_ID_FILE")
+  machine=${machine//[^0-9a-f]/}
+  if [ -n "$machine" ] && [ -d "$JOURNAL_DIR/$machine" ]; then STORAGE=persistent; fi
+}
+
+record_finding() {
+  FINDINGS+=("$EPOCHSECONDS $1")
+  [ "${#FINDINGS[@]}" -le 10 ] || FINDINGS=("${FINDINGS[@]:1}")
+}
+
+enqueue() {
+  Q_BODY+=("$1")
+  Q_CURSOR+=("$2")
+  Q_KEY+=("$3")
+  Q_SVC+=("$4")
+  [ "$PENDING_SINCE" != 0 ] || PENDING_SINCE=$EPOCHSECONDS
+}
+
+# A finding root-watch-gap with `reason` `$1`, the span `$2`–`$3` (epoch seconds or empty) and the count `$4`.
+queue_finding() {
+  local from=null to=null count=null
+  [ -z "$2" ] || from="\"$(iso "$2")\""
+  [ -z "$3" ] || to="\"$(iso "$3")\""
+  [ -z "$4" ] || count=$4
+  record_finding "$1"
+  enqueue "$(printf '{"v":1,"kind":"root-watch-gap","host":%s,"reason":"%s","from":%s,"to":%s,"count":%s,"at":"%s"}' \
+    "$(field "$HOST")" "$1" "$from" "$to" "$count" "$(iso "$EPOCHSECONDS")")" '' '' ''
+}
+
+# The URL `$1` goes to curl as a config on a file descriptor, never as an argument; -q keeps a .curlrc out.
+post() {
+  [ -n "$FAIL_URL" ] || return 1
+  curl -q -K <(printf 'url = "%s"\n' "$FAIL_URL") --proto =https --fail --silent --output /dev/null \
+    --connect-timeout 2 --max-time 5 -H 'Content-Type: application/json' --data-binary @- <<<"$1" 2>/dev/null
+}
+
+ping_heartbeat() {
+  [ -n "$HEARTBEAT_URL" ] || return 1
+  curl -q -K <(printf 'url = "%s"\n' "$HEARTBEAT_URL") --proto =https --fail --silent --output /dev/null \
+    --connect-timeout 5 --max-time 10 2>/dev/null
+}
+
+# Written after each entry handled: a temporary file, synced, then moved over the cursor.
+commit_cursor() {
+  [ -n "$1" ] || return 0
+  printf '%s\n' "$1" >"$STATE/cursor.tmp" || { log "cannot write the cursor"; return 1; }
+  sync --data -- "$STATE/cursor.tmp" 2>/dev/null || log "cannot sync the cursor"
+  mv -f -- "$STATE/cursor.tmp" "$STATE/cursor" || { log "cannot move the cursor"; return 1; }
+  CURSOR=$1
+}
+
+mark_sent() {
+  (
+    set -C
+    umask 027
+    printf 'service=%s at=%s\n' "$2" "$EPOCHSECONDS" >"$SESSIONS/$1.sent"
+  ) 2>/dev/null
+}
+
+# The head of the queue, once its time has come; on a 2xx its cursor and marker, else the next try after 5–60 s.
+push_head() {
+  [ "${#Q_BODY[@]}" -gt 0 ] && [ "$EPOCHSECONDS" -ge "$NEXT_TRY" ] || return 0
+  if ! post "${Q_BODY[0]}"; then
+    PUSH_FAILING=true
+    NEXT_TRY=$((EPOCHSECONDS + BACKOFF))
+    BACKOFF=$((BACKOFF * 2 > 60 ? 60 : BACKOFF * 2))
+    return 0
+  fi
+  [ -z "${Q_KEY[0]}" ] || mark_sent "${Q_KEY[0]}" "${Q_SVC[0]}" || true
+  commit_cursor "${Q_CURSOR[0]}"
+  Q_BODY=("${Q_BODY[@]:1}") Q_CURSOR=("${Q_CURSOR[@]:1}") Q_KEY=("${Q_KEY[@]:1}") Q_SVC=("${Q_SVC[@]:1}")
+  PUSH_FAILING=false BACKOFF=5 NEXT_TRY=0
+  if [ "${#Q_BODY[@]}" -eq 0 ]; then PENDING_SINCE=0; else PENDING_SINCE=$EPOCHSECONDS; fi
+}
+
+state() {
+  if [ "$CONFIG_REFUSED" = true ]; then printf 'config-refused'
+  elif [ "$JOURNALD_BAD" = true ]; then printf 'journald-config'
+  elif [ "$JOURNAL_DEAD" = true ]; then printf 'journal-unreadable'
+  elif [ "$CANARY_MISSING" = true ]; then printf 'canary-missing'
+  elif [ "$PUSH_FAILING" = true ]; then printf 'push-failing'
+  elif [ "$PING_FAILING" = true ]; then printf 'no-heartbeat'
+  elif [ "$STARTED" != true ] || [ "$CANARY_AT" = 0 ]; then printf 'starting'
+  else printf 'ok'; fi
+}
+
+instant_or_null() {
+  if [ "$1" = 0 ]; then printf 'null'; else printf '"%s"' "$(iso "$1")"; fi
+}
+
+# status.json, written atomically, 0644 and without a secret, for doctor (4f-2b-2).
+write_status() {
+  local tmp findings='' entry
+  for entry in "${FINDINGS[@]}"; do
+    findings+="${findings:+,}{\"at\":\"$(iso "${entry%% *}")\",\"reason\":\"${entry#* }\"}"
+  done
+  tmp=$(mktemp "$STATUS_DIR/.status.XXXXXXXX" 2>/dev/null) || { log "cannot write status.json"; return 0; }
+  printf '{"v":1,"at":"%s","state":"%s","storage":"%s","canary_at":%s,"heartbeat_at":%s,"pending_since":%s,"findings":[%s]}\n' \
+    "$(iso "$EPOCHSECONDS")" "$(state)" "$STORAGE" "$(instant_or_null "$CANARY_AT")" "$(instant_or_null "$PING_AT")" \
+    "$(instant_or_null "$PENDING_SINCE")" "$findings" >"$tmp" && chmod 0644 "$tmp" && mv -f -- "$tmp" "$STATUS_DIR/status.json"
+  STATUS_AT=$EPOCHSECONDS
+}
+
+send_canary() {
+  NONCE=$(head -c 12 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  [ -n "$NONCE" ] || NONCE=$EPOCHSECONDS-$$
+  CANARY_SENT=$EPOCHSECONDS
+  logger -p authpriv.info -t "$TAG" -- "canary $NONCE" >/dev/null 2>&1 || true
+}
+
+# The ping only while the last canary came back, no finding waited longer than 5 minutes and nothing is refused.
+maybe_ping() {
+  [ "$CANARY_AT" != 0 ] && [ "$CANARY_AT" -ge "$CANARY_SENT" ] || return 0
+  [ "$CONFIG_REFUSED" = false ] && [ "$JOURNALD_BAD" = false ] && [ "$CANARY_MISSING" = false ] || return 0
+  [ "$PENDING_SINCE" = 0 ] || [ $((EPOCHSECONDS - PENDING_SINCE)) -le "$PENDING_MAX" ] || return 0
+  [ "$PING_AT" = 0 ] || [ $((EPOCHSECONDS - PING_AT)) -ge "$PING_EVERY" ] || return 0
+  if ping_heartbeat; then PING_AT=$EPOCHSECONDS PING_FAILING=false; else PING_FAILING=true; fi
+}
+
+flush_forged() {
+  [ "$FORGED_COUNT" -gt 0 ] || return 0
+  queue_finding forged "$FORGED_FROM" "$FORGED_TO" "$FORGED_COUNT"
+  FORGED_COUNT=0 FORGED_FIRST=0
+}
+
+tick() {
+  if [ "$NONCE" != '' ] && [ "$CANARY_AT" -lt "$CANARY_SENT" ] && [ $((EPOCHSECONDS - CANARY_SENT)) -ge "$CANARY_WAIT" ] &&
+    [ "$CANARY_MISSING" = false ]; then
+    CANARY_MISSING=true
+    queue_finding canary-missing "$CANARY_SENT" '' ''
+  fi
+  [ $((EPOCHSECONDS - CANARY_SENT)) -lt "$CANARY_EVERY" ] || send_canary
+  if [ "$FORGED_COUNT" -gt 0 ] && [ $((EPOCHSECONDS - FORGED_FIRST)) -ge "$FORGED_EVERY" ]; then flush_forged; fi
+  push_head
+  maybe_ping
+  if [ $((EPOCHSECONDS - MARKERS_AT)) -ge 300 ]; then
+    find "$SESSIONS" -maxdepth 1 -type f -mmin +"$MARKER_AGE_MIN" -delete 2>/dev/null
+    MARKERS_AT=$EPOCHSECONDS
+  fi
+  [ $((EPOCHSECONDS - STATUS_AT)) -lt "$STATUS_EVERY" ] || write_status
+}
+
+# Prints the start of process `$1` in epoch seconds from field 22 of its stat, or fails when it is gone.
+proc_start() {
+  local line rest
+  local -a f
+  line=$(head -c 4096 "$PROC/$1/stat" 2>/dev/null) || return 1
+  [[ $line == *') '* ]] || return 1
+  rest=${line##*) }
+  read -r -a f <<<"$rest"
+  [[ ${f[19]:-} =~ ^[0-9]+$ ]] || return 1
+  printf '%s %s' "${f[19]}" "$((BTIME + f[19] / TICKS))"
+}
+
+ctime() {
+  stat -c %Z -- "$1" 2>/dev/null
+}
+
+# K.sent counts only as the hook's own, written while the session still opened (R12): the hook killed at the latest
+# 5 s after the pam_unix line, so a K.sent whose ctime lies later, or without a K.hook that came before it, is no proof
+# (a new root writes one as easily), and the service pushes. The ctime, never the mtime, which `touch -d` sets.
+sent_counts() {
+  local key=$1 svc=$2 entry_s=$3 content sent_c hook_c
+  [ -f "$SESSIONS/$key.sent" ] && [ ! -L "$SESSIONS/$key.sent" ] && [ -f "$SESSIONS/$key.hook" ] || return 1
+  content=$(head -c 128 "$SESSIONS/$key.sent" 2>/dev/null)
+  [[ $content == "service=$svc at="* ]] || return 1
+  sent_c=$(ctime "$SESSIONS/$key.sent") && hook_c=$(ctime "$SESSIONS/$key.hook") || return 1
+  [ "$hook_c" -le "$sent_c" ] && [ "$sent_c" -le $((entry_s + HOOK_BOUND)) ]
+}
+
+# Whether the hook pushed this session already (exit 0: skip). Fail-closed: no directory, another boot, a process
+# gone or started after the entry, a marker of another service, a removed marker → push. Prints the key to mark.
+dedup() {
+  local pid=$1 boot=$2 svc=$3 entry_us=$4 entry_s key deadline hook_c
+  local -a p
+  entry_s=$((entry_us / 1000000))
+  [ -d "$SESSIONS" ] && [ ! -L "$SESSIONS" ] && [ -n "$BOOT" ] && [ "$boot" = "$BOOT" ] || return 1
+  read -r -a p <<<"$(proc_start "$pid")"
+  [ "${#p[@]}" -eq 2 ] && [ "${p[1]}" -le $((entry_s + 1)) ] || return 1
+  key=$boot-$pid-${p[0]}
+  printf '%s' "$key"
+  deadline=$(($(now_us) + CLAIM_WAIT_US))
+  while [ ! -e "$SESSIONS/$key.hook" ] && [ ! -e "$SESSIONS/$key.sent" ] && [ "$(now_us)" -lt "$deadline" ]; do sleep 0.1; done
+  if [ -e "$SESSIONS/$key.hook" ] && [ ! -e "$SESSIONS/$key.sent" ]; then
+    hook_c=$(ctime "$SESSIONS/$key.hook") || return 1
+    deadline=$((hook_c * 1000000 + SENT_WAIT_US))
+    while [ -e "$SESSIONS/$key.hook" ] && [ ! -e "$SESSIONS/$key.sent" ] && [ "$(now_us)" -lt "$deadline" ]; do sleep 0.1; done
+  fi
+  sent_counts "$key" "$svc" "$entry_s"
+}
+
+# Whether account `$1` (with uid `$2` from the line, or empty) is root: uid 0, or unknown to getent.
+is_root() {
+  local entry
+  [ -z "$2" ] || { [ "$2" = 0 ]; return; }
+  entry=$(getent passwd -- "$1" 2>/dev/null) || return 0
+  [ "$(printf '%s' "$entry" | cut -d: -f3)" = 0 ]
+}
+
+remember_accepted() {
+  local id
+  for id in "${!ACCEPTED[@]}"; do
+    [ $((EPOCHSECONDS - ${ACCEPTED[$id]%% *})) -le "$ACCEPTED_AGE" ] || unset "ACCEPTED[$id]"
+  done
+  ACCEPTED[$1]="$2 $3 $4"
+}
+
+# One entry: cursor, realtime, transport, exe, pid, boot, unit, message id, identifier, message.
+handle() {
+  local cursor=$1 rt=$2 transport=$3 exe=$4 pid=$5 boot=$6 unit=$7 mid=$8 ident=$9 message=${10}
+  local trusted=false entry_s svc user uid by source='' fp='' key body seen
+  [[ $rt =~ ^[0-9]{7,}$ ]] || rt=$(now_us)
+  entry_s=$((rt / 1000000))
+  [ "$transport" = syslog ] && [ -n "$exe" ] && [ -n "${TRUSTED[$exe]:-}" ] && [[ $pid =~ ^[0-9]+$ ]] && trusted=true
+  if [ "$mid" = "$DROPPED_ID" ]; then
+    if [ "$transport" = driver ]; then
+      [[ $message =~ ^Suppressed\ ([0-9]{1,12})\  ]] && seen=${BASH_REMATCH[1]} || seen=''
+      queue_finding dropped "$entry_s" "$entry_s" "$seen"
+      Q_CURSOR[-1]=$cursor
+      return 0
+    fi
+    forged "$entry_s"
+  elif [ "$ident" = "$TAG" ] && [ "$message" = "canary $NONCE" ] && [ "$unit" = "$UNIT" ] && [ "$transport" = syslog ]; then
+    CANARY_AT=$EPOCHSECONDS
+    CANARY_MISSING=false
+  elif [[ $message =~ $ACCEPTED_RE ]]; then
+    [ "$trusted" = false ] || remember_accepted "$boot-$pid" "$entry_s" "$(clean "${BASH_REMATCH[1]}")" "${BASH_REMATCH[3]:-}"
+  elif [[ $message =~ $SESSION_RE ]]; then
+    svc=${BASH_REMATCH[1]} user=${BASH_REMATCH[2]} uid=${BASH_REMATCH[4]:-} by=${BASH_REMATCH[5]}
+    if [ "$trusted" = false ]; then
+      forged "$entry_s"
+    elif is_root "$user" "$uid"; then
+      if [ "$svc" = sshd ] && [ -n "${ACCEPTED[$boot-$pid]:-}" ]; then
+        read -r seen source fp <<<"${ACCEPTED[$boot-$pid]}"
+        if [ $((entry_s - seen)) -gt "$ACCEPTED_AGE" ]; then source='' fp=''; fi
+      fi
+      if key=$(dedup "$pid" "$boot" "$svc" "$rt"); then
+        commit_cursor "$cursor"
+        return 0
+      fi
+      body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":"%s","source":%s,"key":%s,"at":"%s","via":"journal"}' \
+        "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "$svc" "$(field "$source")" "$(field "$fp")" \
+        "$(iso "$entry_s")")
+      enqueue "$body" "$cursor" "$key" "$svc"
+      return 0
+    fi
+  fi
+  if [ "${#Q_BODY[@]}" -eq 0 ]; then commit_cursor "$cursor"; else Q_CURSOR[-1]=$cursor; fi
+}
+
+# A line of the session's or the dropped pattern that fails the trust check: never a session, never a marker; one
+# finding per minute with their count.
+forged() {
+  [ "$FORGED_COUNT" -gt 0 ] || { FORGED_FIRST=$EPOCHSECONDS FORGED_FROM=$1; }
+  FORGED_COUNT=$((FORGED_COUNT + 1))
+  FORGED_TO=$1
+}
+
+# Where reading starts: after the cursor, or from the start of the boot with the gap as a finding.
+start_point() {
+  local oldest os oi cs ci ct
+  if [ ! -f "$STATE/cursor" ]; then
+    FROM_BOOT=true
+    if [ -f "$STATUS_DIR/status.json" ]; then queue_finding cursor-missing '' '' ''; else queue_finding first-start '' '' ''; fi
+    return
+  fi
+  CURSOR=$(head -c 512 "$STATE/cursor")
+  CURSOR=${CURSOR%$'\n'}
+  if [[ ! $CURSOR =~ $CURSOR_RE ]]; then
+    CURSOR='' FROM_BOOT=true
+    queue_finding cursor-invalid '' '' ''
+    return
+  fi
+  cs=${BASH_REMATCH[1]} ci=$((16#${BASH_REMATCH[2]})) ct=$((16#${BASH_REMATCH[3]} / 1000000))
+  oldest=$(journalctl --no-pager --quiet --output=json --output-fields=__CURSOR 2>/dev/null | head -n 1 | jq -r '.__CURSOR // empty' 2>/dev/null)
+  if [[ ! $oldest =~ $CURSOR_RE ]]; then
+    JOURNAL_DEAD=true
+    return
+  fi
+  os=${BASH_REMATCH[1]} oi=$((16#${BASH_REMATCH[2]}))
+  if [ "$os" != "$cs" ]; then
+    CURSOR='' FROM_BOOT=true
+    queue_finding journal-reset "$ct" "$((16#${BASH_REMATCH[3]} / 1000000))" ''
+  elif [ "$oi" -gt $((ci + 1)) ]; then
+    CURSOR='' FROM_BOOT=true
+    queue_finding rotated "$ct" "$((16#${BASH_REMATCH[3]} / 1000000))" "$((oi - ci - 1))"
+  fi
+}
+
+# The reader: journalctl from the start point, every entry one line of ten fields split by 0x1f, control bytes as `?`.
+open_journal() {
+  local -a where=(--lines=all)
+  if [ "$FROM_BOOT" = true ]; then where+=(-b); else where+=("--after-cursor=$CURSOR"); fi
+  exec {JOURNAL}< <(
+    journalctl --no-pager --quiet --follow --output=json \
+      --output-fields=_TRANSPORT,_EXE,_PID,_BOOT_ID,_SYSTEMD_UNIT,MESSAGE_ID,SYSLOG_IDENTIFIER,MESSAGE "${where[@]}" \
+      SYSLOG_FACILITY=10 SYSLOG_FACILITY=4 + MESSAGE_ID="$DROPPED_ID" + SYSLOG_IDENTIFIER="$TAG" 2>/dev/null |
+      jq --unbuffered -r '[.__CURSOR, .__REALTIME_TIMESTAMP, ._TRANSPORT, ._EXE, ._PID, ._BOOT_ID, ._SYSTEMD_UNIT,
+        .MESSAGE_ID, .SYSLOG_IDENTIFIER, .MESSAGE] | map(if type == "string" then gsub("[\u0000-\u001f\u007f]"; "?")
+        else "" end) | join("\u001f")'
+  )
+}
+
+# The journal ended (in the service only when journalctl or jq failed): the rest of the queue once, the status, exit 1
+# so systemd starts it again at the cursor.
+finish() {
+  local tries
+  JOURNAL_DEAD=true
+  flush_forged
+  if [ "$CANARY_AT" -lt "$CANARY_SENT" ] && [ "$CANARY_MISSING" = false ]; then
+    CANARY_MISSING=true
+    queue_finding canary-missing "$CANARY_SENT" '' ''
+  fi
+  for ((tries = ${#Q_BODY[@]}; tries > 0; tries--)); do
+    NEXT_TRY=0
+    push_head
+    [ "$PUSH_FAILING" = false ] || break
+  done
+  write_status
+  log "the journal reader ended; systemd starts the service again"
+  exit 1
+}
+
+main_loop() {
+  local line rc
+  local -a f
+  while true; do
+    tick
+    if [ "${#Q_BODY[@]}" -gt 0 ] || [ "$CONFIG_REFUSED" = true ]; then
+      sleep 1
+      continue
+    fi
+    IFS= read -r -t 1 -u "$JOURNAL" line
+    rc=$?
+    if [ "$rc" -gt 128 ]; then continue; fi
+    [ "$rc" = 0 ] || finish
+    IFS=$'\x1f' read -r -a f <<<"$line"
+    [ -n "${f[0]:-}" ] || continue
+    handle "${f[0]}" "${f[1]:-}" "${f[2]:-}" "${f[3]:-}" "${f[4]:-}" "${f[5]:-}" "${f[6]:-}" "${f[7]:-}" "${f[8]:-}" "${f[9]:-}"
+  done
+}
+
+main() {
+  local mode=watch fixture=''
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --check-config) mode=check ;;
+      --status-dir)
+        [ "$#" -ge 2 ] && [[ $2 == /* ]] || { echo "$TAG: --status-dir needs an absolute directory" >&2; return 2; }
+        STATUS_DIR=$2
+        shift
+        ;;
+      --fixture)
+        [ "$#" -ge 2 ] || { echo "$TAG: --fixture needs a directory" >&2; return 2; }
+        fixture=$2
+        shift
+        ;;
+      *) echo "$TAG: usage: $TAG [--check-config] [--status-dir <dir>] [--fixture <dir>]" >&2; return 2 ;;
+    esac
+    shift
+  done
+  if [ -n "$fixture" ]; then
+    [ "$(id -u)" != 0 ] || { echo "$TAG: --fixture is refused for uid 0" >&2; return 2; }
+    ROOT=$fixture/root CONF_FAIL=$fixture/root-push.conf CONF_HEARTBEAT=$fixture/root-watch.conf CONF_OWNER=$(id -u)
+    RUNTIME=$fixture/run CREDS=$fixture/credentials STATE=$fixture/state STATUS_DIR=$fixture/status
+    SESSIONS=$fixture/sessions PROC=$fixture/proc HOSTNAME_FILE=$fixture/hostname JOURNAL_DIR=$fixture/journal
+    MACHINE_ID_FILE=$fixture/machine-id PATH=$fixture/bin
+  fi
+  if [ "$mode" = check ]; then
+    check_config
+    return 0
+  fi
+  [ "${BASH_VERSINFO[0]}" -ge 5 ] || { echo "$TAG: needs bash 5 or later" >&2; return 2; }
+  trap 'write_status; exit 0' TERM INT
+  setup
+  load_config
+  check_journald
+  start_point
+  send_canary
+  open_journal
+  STARTED=true
+  write_status
+  main_loop
+}
+
+main "$@"
