@@ -118,7 +118,7 @@ describe("releases: the holder's outcome", () => {
     expect(row).toEqual({ statement: Buffer.from(signed.bytes).toString("utf8"), holder_sig: signed.signature });
   });
 
-  it("refuses an outcome of A over B's channel, one naming B signed by A, one signed with A's auth_key, and one over another blob", async () => {
+  it("refuses an outcome of A over B's channel, one naming B signed by A, one signed with a key the epoch does not name (unknown key; the stored auth_key case comes with 4g-3), and one over another blob", async () => {
     const db = scope();
     const id = open(db);
     expect(await submitOutcome(db, CTX, B, signStatement(keyA, OUTCOME, outcome(id)), NOW)).toEqual({ ok: false, code: "sealed-outcome-holder" });
