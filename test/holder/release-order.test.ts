@@ -2,7 +2,7 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { DENIED_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { DENIALS_SUPPRESSED, DENIED_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -218,8 +218,26 @@ describe("a flood of one operation (S1 of the 4i-2 review)", () => {
     for (const t of flood) expect(await decide(r, t)).toMatchObject({ reason: "operation", code: "sealed-release-sink" });
     expect(operations).toBe(1);
     expect(revocations).toBe(0);
-    expect(r.state.journal().deniedCount({ op: "op-aaaaaaaaaaa1" })).toBe(DENIED_LINES_PER_OP);
-    expect(flood.filter((t) => r.state.journal().has(t.release_id))).toHaveLength(DENIED_LINES_PER_OP);
+    expect(r.state.journal().deniedCount({ op: "op-aaaaaaaaaaa1" })).toBe(DENIED_LINES_PER_OP + 1);
+    expect(flood.filter((t) => r.state.journal().has(t.release_id))).toHaveLength(DENIED_LINES_PER_OP + 1);
+    await r.close();
+  });
+
+  it("after 8 host-caused denials one summary line stands for the rest, and a stop is still journaled", async () => {
+    const r = await rig();
+    const op = operationOf(r.b);
+    const cheap = Array.from({ length: DENIED_LINES_PER_OP + 3 }, () => task(op, { sink: "endpoint:other-office" }));
+    for (const t of cheap) expect(await decide(r, t)).toMatchObject({ code: "sealed-release-sink" });
+    const journal = r.state.journal();
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-sink"]) })).toBe(DENIED_LINES_PER_OP);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([DENIALS_SUPPRESSED]) })).toBe(1);
+    expect(journal.has(cheap[DENIED_LINES_PER_OP]?.release_id ?? "")).toBe(true);
+    expect(cheap.slice(DENIED_LINES_PER_OP + 1).filter((t) => journal.has(t.release_id))).toHaveLength(0);
+    addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
+    const stopped = task(op);
+    expect(await decide(r, stopped)).toMatchObject({ reason: "stopped", code: "sealed-holder-stop" });
+    expect(journal.has(stopped.release_id)).toBe(true);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([DENIALS_SUPPRESSED]) })).toBe(1);
     await r.close();
   });
 

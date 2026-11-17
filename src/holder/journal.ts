@@ -49,12 +49,16 @@ export interface ReleaseFilter {
   scope?: string;
   sid?: string;
   since?: Date;
+  /** Only `denied` lines with one of these codes. */
+  codes?: ReadonlySet<string>;
 }
 
 function matching(lines: readonly JournalLine[], filter: ReleaseFilter): number {
   const since = filter.since?.getTime();
+  const { codes } = filter;
   return lines.filter(
     (line) =>
+      (codes === undefined || (line.kind === "denied" && codes.has(line.code))) &&
       (filter.op === undefined || line.op === filter.op) &&
       (filter.scope === undefined || line.scope === filter.scope) &&
       (filter.sid === undefined || line.sid === filter.sid) &&

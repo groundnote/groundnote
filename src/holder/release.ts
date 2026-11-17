@@ -29,12 +29,25 @@ const DAY_MS = 24 * 60 * 60_000;
 export const REQUEST_VERIFY_LIMIT = 16;
 
 /**
- * Journaled denials per operation in 24 hours (S1 of the 4i-2 review). An honest operation meets a denial only now and
- * then (a stop, a cap, its end), so 8 show the operator every such pattern in the journal, while a host that sends one
- * signed operation again and again under new release ids adds at most 8 lines a day for it, at most 56 within the
- * bound of 7 days of an operation. Beyond them a denial goes to the memory only.
+ * Journaled denials per operation in 24 hours that the host alone causes (S1 of the 4i-2 review): `HOST_CAUSED`. An
+ * honest operation meets such a denial only now and then, so 8 show the operator every such pattern in the journal,
+ * while a host that sends one signed operation again and again under new release ids adds at most 8 lines a day for it
+ * and one line `sealed-release-denials-suppressed`, at most 63 within the bound of 7 days of an operation. Beyond them a
+ * denial of `HOST_CAUSED` goes to the memory only.
  */
 export const DENIED_LINES_PER_OP = 8;
+
+/**
+ * The denials a host can cause with a fitting signed operation and that show no state of the holder: a wrong ref,
+ * requester or sink, an operation out of its time or older than the state, another `op`. Every other denial (an alarm,
+ * a revocation, a cap, a stop, the list, the gate, the floor) is always journaled, so a flood cannot hide one
+ * (decided by the orchestrator, 2026-11-18).
+ */
+const HOST_CAUSED: ReadonlySet<string> = new Set(["sealed-release-ref", "sealed-release-requester", "sealed-release-sink", "sealed-operation-lifetime", "sealed-operation-expired", "sealed-operation-before-state", "sealed-release-op"]);
+
+/** The code of the one line per operation and window that says further denials of `HOST_CAUSED` went unjournaled. */
+export const DENIALS_SUPPRESSED = "sealed-release-denials-suppressed";
+const SUPPRESSED: ReadonlySet<string> = new Set([DENIALS_SUPPRESSED]);
 
 /** Release ids whose denial the memory keeps (the bound of `MAX_ALARM_KEYS`); the oldest goes first. */
 export const DENIAL_MEMORY = 1024;
@@ -132,8 +145,8 @@ export class ReleaseDecisions {
     if (early.verdict === "denied") return this.unjournaled(task, early);
     const later = await afterOperation(this.deps, task, early);
     if (later.verdict === "pass") return later;
-    const journal = this.deps.state.journal();
-    if (journal.deniedCount({ op: task.op, since: new Date(this.deps.now().getTime() - DAY_MS) }) >= DENIED_LINES_PER_OP) return this.unjournaled(task, later);
+    const code = this.journalCode(task, later);
+    if (code === null) return this.unjournaled(task, later);
     const journaled = await this.deps.state.appendJournal({
       kind: "denied",
       release_id: task.release_id,
@@ -146,9 +159,21 @@ export class ReleaseDecisions {
       blob_sha256: task.blob_sha256,
       at: this.deps.now().toISOString(),
       reason: later.reason,
-      code: later.code,
+      code,
     });
     return journaled ? later : deny("replay", "sealed-release-replay");
+  }
+
+  /**
+   * The code a denial is journaled with: its own, except for a `HOST_CAUSED` one once 8 of them stand for the operation
+   * in 24 hours; then the first further one is journaled as `DENIALS_SUPPRESSED` and the rest not at all (null).
+   */
+  private journalCode(task: ReleaseTask, denied: Denied): string | null {
+    if (!HOST_CAUSED.has(denied.code)) return denied.code;
+    const journal = this.deps.state.journal();
+    const since = new Date(this.deps.now().getTime() - DAY_MS);
+    if (journal.deniedCount({ op: task.op, since, codes: HOST_CAUSED }) < DENIED_LINES_PER_OP) return denied.code;
+    return journal.deniedCount({ op: task.op, since, codes: SUPPRESSED }) === 0 ? DENIALS_SUPPRESSED : null;
   }
 
   private unjournaled(task: ReleaseTask, denied: Denied): Denied {
