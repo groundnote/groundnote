@@ -8228,7 +8228,8 @@ no migration, no config key. Choices beyond the cut, proposed for the review:
 
 ### 16.18 Cut of 4i (D443)
 
-**Status: cut decided by the coordinator, 2026-11-17; 4i-1 to 4i-6 proposed, not built.** 4i of 16.14 (release on the
+**Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 to 4i-6
+proposed, not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -8277,6 +8278,23 @@ before 4g-4 lands (decided by the coordinator, 2026-11-17: "4i can start, since 
 - Tests: the raise; a 4i layout without journal corrupt; the chain checks; journal, counts and pins kept over a
   restart; lines in the writer's order when appended at once.
 - Safe alone: only tests append; a holder with 4i-1 only raises its layout.
+
+**As built, 4i-1** (2026-11-17). `src/holder/journal.ts`, `journal.jsonl` in `CORE_FILES`, the raise and the writers
+in `src/holder/state.ts`, as cut above; no config key, no caller outside tests. Choices beyond the cut, proposed for the
+review:
+
+- A line names the version as `scope`, `sid` and `n`, not as a ref string, so the counts per entry read no ref back;
+  `v: 1` on every line. A line with a field the schema does not know, a release id twice, a line taken out, changed or
+  swapped, or a missing final newline is `sealed-holder-state-corrupt` at the open, and the lock is given back.
+- `appendJournal` answers false and writes nothing for a release id already journaled, inside the serial writer, so
+  calls at once for one id write exactly one line.
+- The raise: the 4e-2 layout gets `journal.jsonl` empty, then `state.json` with the raised layout, each written
+  atomically; an empty journal already beside the old layout (a start cut between the two writes) is taken, one that
+  holds a line is corrupt. A layout that names a core file twice is now unknown and corrupt (before, the set decided).
+- `hash-pins.json` keeps the first hash per (scope, sid, `n`), `highest-n.json` the highest `n` per (scope, sid),
+  `confirm-at.json` the greatest `at` per (scope, sid, `n`); a lower or equal value writes nothing. The release
+  checks that compare against them come with 4i-3.
+- Tests: `test/holder/journal.test.ts`; `test/holder/state.test.ts` unchanged, its layout tests now cover the journal.
 
 **4i-2 Holder file `release` and the decision up to the kind floor.** The block `release: {caps, endpoints}`
 (`endpoints`: id, https URL, `spki_sha256`); without it release is off. `src/holder/release.ts`: one decision queue
