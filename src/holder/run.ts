@@ -153,7 +153,7 @@ async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
     if (loop.verify !== null) {
       await verifyRound({
         ...loop.verify,
-        request: (method, path, body, cut) => loop.client.request(method, path, body, cut),
+        request: (method, path, body, cut, answer) => loop.client.request(method, path, body, cut, answer),
         send: (events) => send(loop, events),
         first: (key) => loop.alarmed.first(key),
         log: (event, fields) => {
