@@ -203,7 +203,9 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   const ctx = { keygen: keygenOf(config), instance: config.instance };
   const machine = machineId();
   const state = openState({ dir: config.state_dir, instance: config.instance, holder: config.holder, now: runtime.now(), uid: runtime.uid, host: holderHost(runtime.signEnv.HOME, runtime.uid) });
-  let roundAt = Date.now();
+  // With the gate, no round before the first finished one (4f-1e-2b-1 point 6): a poll that throws at every start leaves
+  // the dead-man check silent. Without it the start counts as the last round, as 4d-2 built it.
+  let roundAt = config.integrity_gate === true ? Number.NEGATIVE_INFINITY : Date.now();
   let stopCheckAt = Date.now();
   const decrypt = decryptOf(runtime);
   const heartbeat = startHeartbeat({
