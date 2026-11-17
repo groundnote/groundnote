@@ -1,4 +1,4 @@
-import { isIP } from "node:net";
+import { BlockList, isIP, isIPv4 } from "node:net";
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { Instant } from "../domain/schemas.js";
@@ -43,7 +43,7 @@ export const DirectAnswer = z.object({ statement: SignedText, signature: z.strin
 export type DirectAnswer = z.infer<typeof DirectAnswer>;
 
 /**
- * The refusals of the holder's listener: `sealed-direct-refused` (400/404/413, with a reason that names the check and
+ * The refusals of the holder's listener: `sealed-direct-refused` (400/404/413/415, with a reason that names the check and
  * never a value), `sealed-direct-busy` (503, no place in the spawn budget), `sealed-revocation-list-state` (409, a list
  * naming another holder state) and `sealed-revocation-list-incomplete` (409, a list naming a revocation the holder
  * does not hold).
@@ -56,23 +56,44 @@ export const DirectRefusal = z
   .strict();
 export type DirectRefusal = z.infer<typeof DirectRefusal>;
 
-/** An IP literal and a port; never a wildcard, since the holder listens on one private interface (16.9). */
+/**
+ * The private ranges a holder may listen on or be reached at (16.9): loopback, RFC 1918, the shared space 100.64.0.0/10
+ * (Tailscale), IPv6 unique local fc00::/7 and ::1. Plain HTTP stays off any public interface, and a wildcard is in none.
+ */
+const PRIVATE = new BlockList();
+for (const [network, prefix] of [["127.0.0.0", 8], ["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["100.64.0.0", 10]] as const) PRIVATE.addSubnet(network, prefix, "ipv4");
+PRIVATE.addSubnet("fc00::", 7, "ipv6");
+PRIVATE.addAddress("::1", "ipv6");
+
+/** An IP literal and a port; an IPv4 address mapped into IPv6 (`::ffff:a.b.c.d`) is the IPv4 address. */
 function listenParts(value: string): { host: string; port: number } | null {
   const match = /^(?:\[([0-9a-fA-F:.]+)\]|(\d{1,3}(?:\.\d{1,3}){3})):(\d{1,5})$/.exec(value);
   if (match === null) return null;
-  const host = match[1] ?? match[2] ?? "";
+  const literal = match[1] ?? match[2] ?? "";
+  const host = /^::ffff:/i.test(literal) && isIPv4(literal.slice(7)) ? literal.slice(7) : literal;
   const port = Number(match[3]);
   if (isIP(host) === 0 || port < 1 || port > 65_535) return null;
-  if (host === "0.0.0.0" || /^[0:]+$/.test(host)) return null;
   return { host, port };
 }
 
-/** The holder file's `direct.listen`: `<IPv4>:<port>` or `[<IPv6>]:<port>` of a private interface, no wildcard. */
-export const DirectListen = z.string().max(64).refine((value) => listenParts(value) !== null, { message: "must be <ip>:<port> of one interface, no wildcard" });
+function privateParts(value: string): boolean {
+  const parts = listenParts(value);
+  return parts !== null && PRIVATE.check(parts.host, isIPv4(parts.host) ? "ipv4" : "ipv6");
+}
+
+const FORM = "must be <ip>:<port> of one interface";
+const PRIVATE_ONLY = "must be a private interface address";
+
+/** The holder file's `direct.listen`: `<IPv4>:<port>` or `[<IPv6>]:<port>` of a private interface. */
+export const DirectListen = z
+  .string()
+  .max(64)
+  .refine((value) => listenParts(value) !== null, { message: FORM, abort: true })
+  .refine(privateParts, { message: PRIVATE_ONLY });
 
 export function directListenParts(value: string): { host: string; port: number } {
   const parts = listenParts(value);
-  if (parts === null) throw new Error("sealed: direct.listen not checked by its schema");
+  if (parts === null || !privateParts(value)) throw new Error("sealed: direct.listen not checked by its schema");
   return parts;
 }
 
@@ -83,7 +104,8 @@ export const DirectUrl = z
   .refine((value) => {
     const match = /^http:\/\/(.+)$/.exec(value);
     return match?.[1] !== undefined && listenParts(match[1]) !== null;
-  }, { message: "must be http://<ip>:<port> without path" });
+  }, { message: "must be http://<ip>:<port> without path", abort: true })
+  .refine((value) => privateParts(value.slice("http://".length)), { message: PRIVATE_ONLY });
 
 /**
  * The signer's own file of holder addresses, `<config dir>/sealed-signer/<instance>/direct.json` (0600 in 0700 levels):

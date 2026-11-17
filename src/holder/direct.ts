@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Logger } from "../log.js";
 import { canonicalJson } from "../sealed/chain.js";
 import { SpawnBudget } from "../sealed/channel.js";
+import { firstRequestDeadline, limitPerPeer, PEER_BOUNDS } from "../sealed/peer-limits.js";
 import { DIRECT_BODY_LIMIT, DIRECT_PATHS, DIRECT_SPAWN_LIMIT, DirectProbe, DirectStatement, type DirectAnswer, type DirectKind, type DirectRefusal } from "../sealed/direct.js";
 import { sshSign, type SshSignResult } from "../sealed/ssh-signature.js";
 import { SealedHolderState, SealedRevokeReceipt } from "../sealed/statements.js";
@@ -14,8 +15,10 @@ import type { OpenedState, SignedLine } from "./state.js";
  * the private interface of `direct.listen`, plain HTTP: every message and answer is a signed statement, so the address
  * carries no trust. It takes a `SealedRevoke`, a `SealedRevocationList` and the probe of `sealed revocations status`;
  * every pre-check that costs no process runs before a place in the spawn budget is taken, and a receipt is signed only
- * once the revocation or list is durable (B2). It takes them in a fresh state and while a stop stands (4d-2): holding a
- * revocation only ever adds a refusal. Nothing it receives is forwarded or logged.
+ * once the revocation or list is durable (B2). It takes them in a fresh state and while a stop stands (4d-2), so a
+ * revocation reaches the holder whatever its state; an `unlock` is held like every other, and how it binds (the role
+ * that may sign it) comes with PR 8. The connections have the bounds of the key-holder channel (`PEER_BOUNDS`, 4d-1).
+ * Nothing it receives is forwarded or logged.
  */
 
 const RECEIPT_NAMESPACE = "groundnote-sealed-revoke-receipt";
@@ -23,9 +26,6 @@ const HOLDER_STATE_NAMESPACE = "groundnote-sealed-holder-state";
 const SIGN_TIMEOUT_MS = 15_000;
 /** Receipts this process signed, by `state_id` and hash; the oldest go first and are signed again under the budget. */
 const RECEIPT_CACHE = 16_384;
-/** A peer that drips its headers or body holds no connection longer than this (the private interface is no excuse). */
-const HEADERS_TIMEOUT_MS = 10_000;
-const REQUEST_TIMEOUT_MS = 30_000;
 
 /** One `ssh-keygen -Y sign` with the holder's `signing_key`; a test passes a counted double. */
 export type SignPort = (namespace: typeof RECEIPT_NAMESPACE | typeof HOLDER_STATE_NAMESPACE, bytes: Buffer) => Promise<SshSignResult>;
@@ -52,7 +52,7 @@ interface Outcome {
   body: DirectAnswer | DirectRefusal | null;
 }
 
-const refused = (status: 400 | 404 | 413, reason: string): Outcome => ({ status, body: { error: "sealed-direct-refused", reason } });
+const refused = (status: 400 | 404 | 413 | 415, reason: string): Outcome => ({ status, body: { error: "sealed-direct-refused", reason } });
 const BUSY: Outcome = { status: 503, body: { error: "sealed-direct-busy" } };
 const UNSIGNED: Outcome = { status: 500, body: null };
 
@@ -62,6 +62,11 @@ const KINDS: readonly DirectKind[] = ["revoke", "list", "probe"];
 function kindOf(req: IncomingMessage): DirectKind | null {
   if (req.method !== "POST") return null;
   return KINDS.find((kind) => DIRECT_PATHS[kind] === req.url) ?? null;
+}
+
+/** `application/json`, parameters such as `charset` allowed; checked before a byte of the body is read. */
+function jsonContent(req: IncomingMessage): boolean {
+  return (req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
 /** The body up to `limit`, counted while it streams; null as soon as it exceeds it, before anything is parsed. */
@@ -123,6 +128,7 @@ class DirectHandler {
   private async answer(req: IncomingMessage): Promise<Outcome> {
     const kind = kindOf(req);
     if (kind === null) return refused(404, "path");
+    if (!jsonContent(req)) return refused(415, "content-type");
     const body = await readBody(req, DIRECT_BODY_LIMIT[kind]);
     if (body === null) return refused(413, "body-limit");
     const json = parseJson(body);
@@ -256,11 +262,13 @@ function closeServer(server: Server): Promise<void> {
 /** Binds the listener to `listen` (`directListenParts` of `direct.listen`); a bind that fails ends the start. */
 export function startDirect(deps: DirectDeps, listen: { host: string; port: number }): Promise<DirectListener> {
   const handler = new DirectHandler(deps);
-  const server = createServer((req, res) => {
+  const deadline = PEER_BOUNDS.requestDeadlineMs;
+  const server = createServer({ headersTimeout: deadline, requestTimeout: deadline, connectionsCheckingInterval: PEER_BOUNDS.checkIntervalMs }, (req, res) => {
     handler.serve(req, res);
   });
-  server.headersTimeout = HEADERS_TIMEOUT_MS;
-  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.maxConnections = PEER_BOUNDS.maxConnections;
+  limitPerPeer(server, PEER_BOUNDS);
+  firstRequestDeadline(server, deadline, "connection");
   return new Promise((done, fail) => {
     const onError = (error: Error): void => {
       fail(new HolderError("sealed-holder-config-invalid", `direct.listen cannot be bound (${"code" in error ? String(error.code) : error.name})`));

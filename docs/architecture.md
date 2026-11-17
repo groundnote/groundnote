@@ -4872,7 +4872,8 @@ one operator script beside `tresor-nachweis.sh` in hq). The wire form both ends 
 proposed and built so, open for the review:
 
 - **Transport.** Plain HTTP on the private interface `direct.listen` (`<IPv4>:<port>` or `[<IPv6>]:<port>`, never a
-  wildcard), no channel key: every message and every answer is a statement signed as in 16.5, so the address carries
+  wildcard; only loopback, RFC 1918, 100.64.0.0/10, `fc00::/7` and `::1`, an IPv4-mapped form checked as IPv4), no
+  channel key: every message and every answer is a statement signed as in 16.5, so the address carries
   no trust and the signer tool pins the holder by the `signing_key` of its pinned chains. Three requests, each `POST`
   with a JSON body, anything else `404 sealed-direct-refused`: `/direct/v1/revoke` and `/direct/v1/list` take
   `{statement, signature}` as signed and answer `200` with the `SealedRevokeReceipt` as signed (`{statement,
@@ -4881,6 +4882,9 @@ proposed and built so, open for the review:
   parse (revoke 8 KiB, probe 1 KiB, list 1 MiB); refusals `400|404|413 sealed-direct-refused` with a `reason` naming
   the check, never a value, `503 sealed-direct-busy`, `409 sealed-revocation-list-state` and `409
   sealed-revocation-list-incomplete` (a list naming a revocation the holder does not hold; not stored).
+- **Listener bounds** (security review of 4h, S1, S2): the connection bounds of 4d-1, shared through
+  `src/sealed/peer-limits.ts` (4 per address, 16 per /64, 256 in all, a first request within 10 s, checked every
+  second); only `content-type: application/json`, else `415`, before the body is read.
 - **Spawn budget** (U6): one `ssh-keygen` (verify or sign) at a time per peer address and four for the listener; a
   message without a place gets `503` at once and waits for none. Pre-checks before a place is taken: limit, JSON,
   canonical form, `instance`, a served scope (a pinned strict epoch), `at` not beyond the clock plus 5 minutes, and for
@@ -4958,7 +4962,9 @@ proposed and built so, open for the review:
   delivered list `resume` lifts `fresh`. **A revocation received over the direct path, then a restart of the holder,
   then a host that withholds it: the holder still refuses** (B2; checked again in 4i's release).
 - Proof: manual on the MacBook: `sealed op revoke` signed with Secretive and Touch ID reaches the always-on holder past
-  the host, its receipt clears the warning; with the holder unreachable the warning names it and the holder stop;
+  the host, its receipt clears the warning for that holder (an interactive holder of the chains stays named until PR 6
+  brings its local socket, as the contract says; the proof checks the always-on holder's entry of `status --json`);
+  with the holder unreachable the warning names it and the holder stop;
   after `keyholder reset-state` the warning names the holder until `sealed revocations resend` (the list signed with
   Touch ID) is receipted, and only then does `keyholder resume` lift `fresh`.
 - Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations, lists

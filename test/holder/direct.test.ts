@@ -1,8 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { signedSha256 } from "../../src/holder/revocations.js";
 import type * as AtomicFile from "../../src/sealed/atomic-file.js";
+import { DIRECT_PATHS } from "../../src/sealed/direct.js";
+import { PEER_BOUNDS } from "../../src/sealed/peer-limits.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { AT, bench, counted, revocation, revocationList, running, signed, type Bench } from "./direct-fixtures.js";
@@ -125,6 +128,50 @@ describe("refusals before any spawn (pre-checks of 4d-1, V4)", () => {
       expect(ports.count).toEqual({ verify: 1, sign: 0 });
       expect(run.held.has(signedSha256(line.statement))).toBe(false);
     } finally {
+      await run.stop();
+    }
+  });
+
+  it("only application/json is read (a charset allowed); another content type is 415 before the body, without a spawn", async () => {
+    const ports = counted(b.signing);
+    const run = await running(b, ports);
+    try {
+      const url = `http://127.0.0.1:${String(run.listener.port)}${DIRECT_PATHS.probe}`;
+      const probe = JSON.stringify({ v: 1, instance: "inst-a", scope: "acme", nonce: "ef".repeat(32) });
+      const plain = await fetch(url, { method: "POST", headers: { "content-type": "text/plain" }, body: probe });
+      expect([plain.status, await plain.json()]).toEqual([415, { error: "sealed-direct-refused", reason: "content-type" }]);
+      expect(ports.count).toEqual({ verify: 0, sign: 0 });
+      const charset = await fetch(url, { method: "POST", headers: { "content-type": "Application/JSON; charset=utf-8" }, body: probe });
+      expect(charset.status).toBe(200);
+    } finally {
+      await run.stop();
+    }
+  });
+
+  it("a connection beyond the bound per peer address is closed at once (S1, the bounds of 4d-1)", async () => {
+    const run = await running(b, counted(b.signing));
+    const open: Socket[] = [];
+    const connected = (): Promise<Socket> =>
+      new Promise((done, fail) => {
+        const socket = connect(run.listener.port, "127.0.0.1", () => {
+          done(socket);
+        });
+        socket.once("error", fail);
+      });
+    try {
+      for (let i = 0; i < PEER_BOUNDS.maxPerAddress; i += 1) open.push(await connected());
+      // Closed by the listener, whether before or after the client saw its connect.
+      const closed = await new Promise<boolean>((done) => {
+        const extra = connect(run.listener.port, "127.0.0.1");
+        extra.once("error", () => undefined);
+        extra.once("close", () => {
+          done(true);
+        });
+      });
+      expect(closed).toBe(true);
+      expect(open.every((socket) => !socket.destroyed)).toBe(true);
+    } finally {
+      for (const socket of open) socket.destroy();
       await run.stop();
     }
   });
