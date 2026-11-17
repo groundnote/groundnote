@@ -154,6 +154,8 @@ export async function checkIntegrity(input: IntegrityInput): Promise<IntegrityOu
   }
   const waits = new Set<string>();
   let checked = 0;
+  // A timeout is no verdict: the other scopes and the values go on, and a deviation found there stops (S1 of the review).
+  let timedOut = false;
   for (const [pins, state] of states) {
     if (state.standardWaits || state.strict === "behind") waits.add(pins.scope);
     if (state.strict !== "equal" && state.strict !== "behind") {
@@ -161,12 +163,17 @@ export async function checkIntegrity(input: IntegrityInput): Promise<IntegrityOu
       continue;
     }
     const answer = await scopeSignature(input, manifest, bytes, signatures, pins, state.strict);
+    if (typeof answer !== "string" && answer.result === "failed") {
+      timedOut = true;
+      continue;
+    }
     if (typeof answer !== "string") return checked > 0 && answer.result === "deviation" ? { ...answer, verified: true } : answer;
     if (answer === "counted") checked += 1;
     if (answer === "wait") waits.add(pins.scope);
   }
   const values = compareIntegrity(report, manifest);
   if (!values.ok) return deviation(values.code, "values", values.fields, checked > 0);
+  if (timedOut) return { result: "failed", cause: "timeout" };
   if (waits.size > 0 || checked === 0) return { result: "wait", scopes: [...waits].sort() };
   return { result: "ok", manifest: { seq: manifest.seq, at: manifest.at, sha256 }, repeat: seq.repeat };
 }
