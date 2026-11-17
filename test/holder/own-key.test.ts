@@ -1,5 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { chmodSync, renameSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { chmodSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ROOT } from "../arch/graph.js";
@@ -55,6 +55,28 @@ describe("ownAuthKey reads the public half only", () => {
     const refused = refusal(() => ownAuthKey({ auth_key: secret }));
     expect(refused.code).toBe("sealed-holder-config-invalid");
     expect(refused.detail).not.toContain("invented");
+  });
+});
+
+describe("ownAuthKey opens only a regular file reached without a symlink (S2 of the security review of 4f-1e-2b-2)", () => {
+  it("refuses a .pub that is a symlink, even to a valid public key, and so never opens a private key through one", () => {
+    const key = sshKey();
+    const dir = tempDir("own-key-");
+    symlinkSync(key.path, join(dir, "to-private.pub"));
+    symlinkSync(`${key.path}.pub`, join(dir, "to-public.pub"));
+    for (const name of ["to-private.pub", "to-public.pub"]) {
+      const refused = refusal(() => ownAuthKey({ auth_key: join(dir, name) }));
+      expect(refused.code).toBe("sealed-holder-config-invalid");
+      expect(refused.detail).toContain("is a symlink");
+    }
+  });
+
+  it("refuses a FIFO at once instead of waiting for a writer", () => {
+    const fifo = join(tempDir("own-key-"), "agent.pub");
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+    const refused = refusal(() => ownAuthKey({ auth_key: fifo }));
+    expect(refused.code).toBe("sealed-holder-config-invalid");
+    expect(refused.detail).toContain("is no regular file");
   });
 });
 
