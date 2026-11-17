@@ -16,7 +16,9 @@ import { takeStateLock, type Host, type StateLock } from "./lock.js";
  * The durable state of the always-on holder in `state_dir` (docs/architecture.md §16.14 4d-2, B2, U1, U5, V2). Core
  * files of layout 1: `state.json` (written last at a fresh start, so it names the layout the start wrote),
  * `pins/` (the D424 pin store per scope and tier), `revocations.jsonl`, `lists/`, `hash-pins.json`, `highest-n.json`,
- * `confirm-at.json`, `date-pins.json` (4e-1b, written by the verification of 4e-2). Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
+ * `confirm-at.json`, `date-pins.json` (4e-1b, written by the verification of 4e-2). Besides them `manifest.json` (16.16
+ * 4f-1e-2), no core file: only a start with `integrity_gate` makes it, so a holder without the switch writes nothing.
+ * Besides them `stop.d/` (outside the lock, `stop.ts`), `spool/` (events not yet sent) and `lock`.
  * One `run` holds `lock`; every write passes one serial queue.
  */
 
@@ -38,6 +40,60 @@ export const DatePin = z.object({ scope: ScopeName, sid: Sid, n: N, sha256: Sha2
 export type DatePin = z.infer<typeof DatePin>;
 const DatePins = z.object({ v: z.literal(1), pins: z.array(DatePin) }).strict();
 const DATE_PINS_FILE = "date-pins.json";
+
+/** The last accepted integrity manifest (16.16 4f-1e): written only at `ok`, before the acceptance counts. */
+export const AcceptedManifest = z.object({ seq: z.number().int().min(1), sha256: Sha256, at: Instant }).strict();
+export type AcceptedManifest = z.infer<typeof AcceptedManifest>;
+const MANIFEST_FILE = "manifest.json";
+/**
+ * `since`: where the 2 hours of b8 count from, the last `ok` or the start that turned the gate on; `seen_at`: the last
+ * time a process with the gate on wrote it, so a gap tells that the gate was off in between; `after_fresh`: no manifest
+ * was accepted since the file was made, a fresh state or `reset-state`, so the next acceptance has no lower bound (b2,
+ * S15) (16.16 4f-1e-2).
+ */
+const IntegrityTimes = { since: Instant, seen_at: Instant, after_fresh: z.boolean() };
+const ManifestFile = z.union([
+  z.object({ v: z.literal(1), seq: z.null(), sha256: z.null(), at: z.null(), ...IntegrityTimes }).strict(),
+  AcceptedManifest.extend({ v: z.literal(1), ...IntegrityTimes }).strict(),
+]);
+
+/** What `manifest.json` holds; null while no start with `integrity_gate` made it. */
+export interface IntegrityRecord {
+  manifest: AcceptedManifest | null;
+  since: string;
+  seen_at: string;
+  after_fresh: boolean;
+}
+
+function readIntegrity(dir: string): IntegrityRecord | null {
+  const path = join(dir, MANIFEST_FILE);
+  const stat = statOrNull(path, lstatSync);
+  if (stat === null) return null;
+  if (!stat.isFile()) throw corrupt(path, "is no file");
+  const parsed = ManifestFile.safeParse(readJson(path));
+  if (!parsed.success) throw corrupt(path, "does not parse");
+  const { seq, sha256, at, since, seen_at, after_fresh } = parsed.data;
+  return { manifest: seq === null ? null : { seq, sha256, at }, since, seen_at, after_fresh };
+}
+
+/** `manifest.json` from a record; the parse keeps every write in the form a start reads. */
+function writeIntegrityFile(dir: string, record: IntegrityRecord): void {
+  const { manifest, since, seen_at, after_fresh } = record;
+  const file = ManifestFile.parse({ v: 1, ...(manifest ?? { seq: null, sha256: null, at: null }), since, seen_at, after_fresh });
+  writeAtomically(dir, MANIFEST_FILE, `${JSON.stringify(file)}\n`);
+}
+
+/**
+ * A fresh state or `reset-state` empties a `manifest.json` that is there (R2 of the review of 4f-1e-2a, decided by the
+ * orchestrator, 2026-11-15): no lower bound and `after_fresh`, the times of b8 kept; without one nothing is written.
+ */
+function emptyIntegrity(dir: string): IntegrityRecord | null {
+  const record = readIntegrity(dir);
+  if (record === null) return null;
+  const empty = { ...record, manifest: null, after_fresh: true };
+  writeIntegrityFile(dir, empty);
+  return empty;
+}
 
 /** The empty form of every JSON core file; the start only checks that they parse. Writers: `date-pins.json` 4e-2, the rest 4h and 4i. */
 const JSON_CORE = {
@@ -248,6 +304,7 @@ function writeFresh(input: OpenStateInput): StateFile {
   for (const file of CORE_DIRS) if (statOrNull(join(dir, file), lstatSync) === null) mkdirSync(join(dir, file), { mode: 0o700 });
   for (const [file, { empty }] of Object.entries(JSON_CORE)) writeAtomically(dir, file, `${JSON.stringify(empty)}\n`);
   writeAtomically(dir, "revocations.jsonl", "");
+  emptyIntegrity(dir);
   spoolFresh(dir, input);
   const state = newStateFile(input.now);
   writeAtomically(dir, STATE_FILE, `${JSON.stringify(state)}\n`);
@@ -292,6 +349,12 @@ export interface OpenedState {
   datePins(): readonly DatePin[];
   /** Adds a date pin through the serial writer, durable when the promise resolves; a version pinned already is kept as it is. */
   pinDates(pin: DatePin): Promise<void>;
+  /** `manifest.json` as last written, or null while no start with `integrity_gate` made it. */
+  integrity(): IntegrityRecord | null;
+  /** Writes `manifest.json` through the serial writer, durable when the promise resolves, before an acceptance counts. */
+  writeIntegrity(record: IntegrityRecord): Promise<void>;
+  /** Empties `manifest.json` where it is there, for `reset-state`; without one it writes nothing. */
+  emptyIntegrity(): Promise<void>;
   /** Appends a line to `spool/<name>` through the serial writer. */
   appendSpool(name: string, line: string): Promise<void>;
   /** Replaces `spool/<name>` through the serial writer. */
@@ -334,6 +397,7 @@ export function openState(input: OpenStateInput): OpenedState {
     const pinStore = (scope: string): PinStore => openPinStore({ root: pinRoot, instance: input.instance, scope, create: false });
     // Parsed by `checkLayout` or written empty by `writeFresh` just before.
     let datePins = DatePins.parse(readJson(join(input.dir, DATE_PINS_FILE))).pins;
+    let integrity = readIntegrity(input.dir);
     return {
       dir: input.dir,
       started,
@@ -364,6 +428,16 @@ export function openState(input: OpenStateInput): OpenedState {
           const next = [...datePins, DatePin.parse(pin)];
           writeAtomically(input.dir, DATE_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
           datePins = next;
+        }),
+      integrity: () => integrity,
+      writeIntegrity: (record) =>
+        writer.run(() => {
+          writeIntegrityFile(input.dir, record);
+          integrity = { ...record, manifest: record.manifest === null ? null : AcceptedManifest.parse(record.manifest) };
+        }),
+      emptyIntegrity: () =>
+        writer.run(() => {
+          integrity = emptyIntegrity(input.dir);
         }),
       appendSpool: (name, line) =>
         writer.run(() => {

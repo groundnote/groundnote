@@ -18,6 +18,8 @@ upsert_ruleset() {
 
 upsert_ruleset main .github/rulesets/main.json
 upsert_ruleset release-tags .github/rulesets/release-tags.json
+# Only the repository admin role (RepositoryRole 5) may create a v* tag; release-tags keeps no bypass.
+upsert_ruleset release-tag-creation .github/rulesets/release-tag-creation.json
 
 # The release environment: a maintainer approves every run, and only v* tags may deploy to it.
 # Required reviewers need a public repository on the free plan. The reviewer is rubensyv (user id).

@@ -5382,7 +5382,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2 and 4f-1d-3 built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file); 4f-1e proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1 and 4f-1e-2a built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -5444,7 +5444,8 @@ each marked where it stands; every choice without such a mark is proposed.
   Docker daemon's own configuration (a daemon listening on TCP is a root path the socket's mode does not show). The
   manifest covers the directories.
 - **4i's layout.** 4i creates `journal.jsonl` "in a directory of the 4d-2 layout"; 4e-2 raised that layout already
-  (`date-pins.json`) and 4f-1e raises it once more, so 4i reads it as the layout before 4i.
+  (`date-pins.json`); 4f-1e-2 raises it no further, since `manifest.json` is no core file and only a holder with the
+  switch makes it (decided by the orchestrator, 2026-11-15), so 4i reads the layout of 4e-2 as the layout before 4i.
 
 **Rules for every sub-PR** (those of 16.14, and):
 
@@ -6449,6 +6450,49 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `/etc/ssh/ssh_known_hosts`, `~/.rhosts`, `~/.shosts`, `/etc/krb5.keytab`, `~/.k5login`); rule 6 only keeps them
   out of blocks on a connection's criterion. A residual of the same class as PAM and passwords, which the report does
   not cover either.
+- **Release hardening of 4f-1d-3** (decided by the coordinator, 2026-11-16): (a) immutable releases are a required
+  repository setting before the first release (`docs/releasing.md` step 2), so `image-digest.txt` cannot be replaced
+  after publication and the tag stays on its commit; the release notes stay editable, so the attached file, not the
+  digest in the notes, is the protected value; (b) the `image` job of `release.yml` attests the build provenance of the
+  index digest with `actions/attest-build-provenance` (`subject-name` the image name in GHCR, `subject-digest` the
+  `digest` output of the push, `push-to-registry`, no storage record), with `id-token: write` and
+  `attestations: write` added to the job; the way to check it, `gh attestation verify
+  oci://ghcr.io/groundnote/groundnote@<digest> -R groundnote/groundnote --cert-identity
+  https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/v<version> --source-ref
+  refs/tags/v<version> --deny-self-hosted-runners`
+  (every job of `release.yml` runs on `ubuntu-latest`), stands in `docs/releasing.md` and step 7 of the guide before
+  the digest is copied into `image_digest`. Attestations need a public repository on the free plan
+  (GitHub Enterprise Cloud for private ones), so the attestation applies from the first release after the repository
+  is public. Release without attestation (decided by the coordinator, 2026-11-17, option B with two conditions): the
+  `image` job asks `gh api repos/$GITHUB_REPOSITORY --jq .visibility` and skips the attestation only when the answer
+  is exactly `private`; any other answer or a failed query keeps it required (fail closed), and a failed attestation
+  fails the job before any release. The job output `attested` is `true` only when the step succeeded; otherwise the
+  release job attaches `attestation.txt`, one line `not attested: <reason>`, and `release-notes.sh <version>
+  [changelog] [image-digest-file] [attestation-file]` appends a section "Build provenance" with that line, refusing a
+  file of another form (one line of printable ASCII without a backtick, the reason starting with a visible character,
+  at most 256 bytes, exit 1). An attested release has no `attestation.txt` and no such section. `image-digest.txt`
+  stays the authoritative digest, the notes a reading aid. Tests: `test/scripts/release-notes.test.ts` (no section
+  without the file, the section with it, exactly 256 and 257 bytes, the refused forms, a reason of spaces only).
+  After its review and security review (review and security review condition, decided by the coordinator,
+  2026-11-17): `attestation.txt` counts only while the repository is private, since anyone with write access can
+  create a release by hand with files of their own; the operator reads the visibility (`gh repo view --json
+  visibility`), and with `PUBLIC` the verify is required and an `attestation.txt` is a reason to stop and report
+  (S1); the verify binds signer workflow, source ref and GitHub-hosted runners (R1, S2); a ruleset of its own,
+  `release-tag-creation`, holds only the rule `creation` for `refs/tags/v*` with the repository admin role
+  (`RepositoryRole` 5) as its only bypass actor, while `release-tags` keeps no bypass, so nobody deletes or moves a `v*`
+  tag (the stricter model, decided by the coordinator, 2026-11-17); both are applied by `apply-public-settings.sh` once
+  the repository is public, and the release workflow creates no tag (`gh release create --verify-tag`); the immutable releases check reads `--jq .enabled` and
+  expects `true` (R2); the image tags exist in GHCR before the attestation, so only a digest from a release counts
+  (S3). Follow-up, not taken over (decided by the coordinator, 2026-11-17): the attestation in a job of its own, so
+  the build job holds no `id-token: write` (S4). Last round (review and security review condition, decided by the
+  coordinator, 2026-11-17): the verify takes the exact `--cert-identity` of `release.yml` at the release's tag in
+  place of `--signer-workflow`, since `gh` takes only one of them and no minimum `gh` version for the latter is on
+  record (S6); a missing `attestation.txt` proves nothing, only the verify decides (S7); a failed download in the
+  private case stops (R8); releases from the private time keep `attestation.txt` and serve no `--expect` after the
+  switch (R9); the setup check names the bypass "Repository admin" (`RepositoryRole` 5, R7). Residual (S5): the
+  verify proves the origin of a digest, not that it is current, and an older release passes it too; the guide has the
+  operator compare the version with the newest release (`gh release view --json tagName`) and stop on a difference
+  unless an older release is chosen on purpose, and then only the latest release receives security fixes.
 
 **4f-1e The holder's check and the integrity gate** (needs 4f-1c, 4d-2, and 4f-1d for the shared files).
 
@@ -6564,6 +6608,112 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   it names from the own pin history; `seq` durable before it counts,
   its lower bound after a fresh state shown at `resume`; `at` checked by the holder's own clock; events without content;
   the host cannot lift the stop.
+- **As built, 4f-1e-1** (2026-11-15; cut by the orchestrator's brief, decided by the orchestrator, 2026-11-15): 4f-1e
+  is cut into **4f-1e-1**, the check as a function, and **4f-1e-2**, the gate and its wiring. 4f-1e-1 adds
+  `src/holder/integrity.ts` with `checkIntegrity()` and `test/holder/integrity.test.ts`. It takes the answer of the
+  request (a transport error or status and body), the own instance and clock, the `seq` and hash of the last accepted
+  manifest (null after a fresh state), the pin history of every served scope and the holders' `auth_key`s, and answers
+  `ok` (with `seq`, `at`, the hash and `repeat`), `wait` (with the holder's own scope names), `deviation` (code, a
+  `reason` of a fixed union, `fields`, `verified`) or `failed` (transport only). It writes nothing and nothing calls it
+  yet: without 4f-1e-2 no holder behaves differently.
+  Readings (each decided by the orchestrator, 2026-11-15):
+  1. A holder that serves no scope answers `wait` (S25) right after the answer's form and instance, before report and
+     manifest, since the channel serves such a holder `report: null, manifest: null`; a `503` is a deviation for it too.
+  2. A `200` with `report: null` for a holder that serves a scope is unclear (`sealed-manifest-mismatch`, `reason`
+     `answer`), not a wait: the route asks `some` over every stored epoch of every scope, so it answers `report: null`
+     only to a holder that no stored epoch ever named, while a holder that serves a scope holds a pin of an epoch that
+     names it. The answer contradicts the holder's own pins.
+  3. A `503` counts as a missing report only with `error` `sealed-manifest-report-missing` and one of the four reasons
+     of the reader (`absent`, `stale`, `unreadable`, `writable`); any other body is `answer`, so no text of the host
+     reaches `reason`. A manifest that `parseSignedStatement` refuses (not canonical, another schema) is `answer` too,
+     and so are two signatures for one scope, in any order (S4: another form; never the first of them counted).
+  4. Within step 2: no manifest (`sealed-manifest-scope-signature`, `reason` `none`), then the manifest's form, its
+     `instance` (`reason` `instance`), then the report's `at` (`stale`, the bounds of the reader: older than 45
+     minutes or more than 5 minutes ahead, exactly 45:00 and 5:00 still taken, an `at` without a finite age stale).
+     `sealed-manifest-seq` has `reason` null.
+  5. Stop or wait at the signature follows the strict tier alone (R1 of the review of 4f-1e-1): a fork in either tier
+     is the deviation `epoch`; a strict tier not named or `ahead` waits without a signature check; at strict `equal` a
+     missing or invalid signature stops, at strict `behind` R14 applies. A standard tier `behind` or `ahead`, which
+     includes a pinned standard epoch the manifest leaves out, only adds a wait and never lifts a stop.
+  6. `behind` (R14): the signature is checked against every signer of the named strict epoch, less the holders' keys;
+     invalid there is the stop, valid by a signer the newest pinned strict epoch no longer names is a wait, as is none.
+     The `reason` of `sealed-manifest-scope-signature` is `missing` for no signature at `equal`, else the code of
+     `verifyManifestScope` (for example `sealed-not-a-signer`), a fixed code, never host text.
+  7. The keys that never count as a signer: the `signing_key` of every recipient of the newest pinned strict and
+     standard epochs of every served scope, beside the `auth_key`s the caller passes.
+  8. The values are compared after the signatures also when a scope waits (step 6 before the answer `wait`), so a
+     manifest with an `ahead` scope and other values is the deviation `values`. A host could stop the holder anyway
+     with a `500`, so this gives it no new power. `verified` says whether a counting signature over the manifest was
+     checked before the deviation, so a `seq` or `values` deviation of an unverified manifest is recognisable; it
+     stops all the same (S3 of the security review of 4f-1e-1).
+  9. Two signed manifests of the same `seq` with other bytes: the second is `sealed-manifest-seq` (a stop in 4f-1e-2),
+     found before any signature; an epoch the holder pinned above the named one is `behind`, so `wait` (brief of the
+     coordinator, 2026-11-15; both held by tests).
+  10. An epoch at or below the pin that the own history lacks stays `fork` (`manifestEpochs`) and so a stop, the
+      follow-up point above (R5 of the review of 4f-1e-1, decided by the orchestrator, 2026-11-15).
+  Left for **4f-1e-2**: the request in `client.ts`, `manifest.json` in `state.ts` with the raised layout, the stop
+  and the events (`sealed-manifest-accepted`, `sealed-manifest-pin-skew`), the alarm once per process for each code
+  and reason, the 2 hours of b8, one spawn per manifest hash, scope and process, `run.ts` (start and every 60
+  minutes), `integrityGate()`, what `keyholder resume` shows, `docs/cli.md` and `STDERR_ALLOWLIST`. For 4f-1e-2
+  (review of 4f-1e-1, decided by the orchestrator, 2026-11-15): an exception `checkIntegrity` throws closes the gate;
+  the holder's own `auth_key` belongs to `holderKeys`; **without configuration** the gate stays off through a switch
+  of the holder's own, off by default, since the host answers a holder `503 sealed-manifest-report-missing` `absent`
+  without `sealed.integrity`, which is a stop by S4 ((c3)).
+- **As built, 4f-1e-2** (2026-11-15): the switch, the gate and its wiring, cut once more into **4f-1e-2a** (built) and
+  **4f-1e-2b** (open) for the budget of one sub-PR (the cut proposed). 4f-1e-2a adds `src/holder/integrity-gate.ts`
+  (`IntegrityGate`, `integrityGate()`, `cachedVerify`), the file `manifest.json` in `src/holder/state.ts`, its emptying
+  in `keyholder reset-state` (`src/holder/stop.ts`), the switch in `src/holder/config.ts`, the round in
+  `src/holder/run.ts`, `test/holder/integrity-gate.test.ts` and the run against the test host in
+  `test/holder/client.test.ts`.
+  Decided by the orchestrator, 2026-11-15:
+  1. The switch is `integrity_gate` in `groundnote-holder.json`, a boolean, off unless `true`, nothing turns it on (with
+     the coordinator's consent). It is the holder's file, not `src/config/`, so no `groundnote.json` changes. Without it
+     the holder neither asks the route nor writes anything nor stops for the gate; `integrityGate()` answers `off`, and
+     4i decides what `off` means for a release.
+  2. Without the switch no file, no empty `manifest.json` either: `manifest.json` is no core file and the layout stays
+     as 4e-2 left it, which replaces the core file and the raised layout of 4f-1e above. The first start with the switch
+     makes it (`{"v":1,"seq":null,"sha256":null,"at":null,"since":<now>,"seen_at":<now>,"after_fresh":true}`). One that
+     is no file or does not parse is `sealed-holder-state-corrupt`.
+  3. The 2 hours of b8 count from `since` in `manifest.json`, the last `ok` or the start that turned the gate on, so a
+     restart or a crash loop with the switch on never sets them back (security check of 4f-1e-2). A gate that was off
+     uses up none of them: `seen_at` is written at every round with the switch, and a start that finds it more than 2
+     hours old starts `since` anew.
+  4. A `since` ahead of the own clock counts as overdue and stays as it is, never set to now, whatever `seen_at` says
+     (security check of 4f-1e-2; S4 of the review of 4f-1e-2a).
+  5. `after-fresh` follows the state, not an empty manifest (R2 of the review of 4f-1e-2a): the fresh start and
+     `keyholder reset-state` empty a `manifest.json` that is there (no manifest, `after_fresh: true`, the times of b8
+     kept) and write none where there is none; the first `ok` after them, or after the first switch-on, raises
+     `sealed-manifest-accepted` with `after-fresh`.
+  6. A check cut before `manifest.json` is written answers `error`, never `ok`, so `integrityGate()` refuses (S1 of the
+     review of 4f-1e-2a).
+  Readings of the development, confirmed by the orchestrator, 2026-11-15:
+  7. The same bytes again (`repeat`) set `since` and `seen_at` and raise no event.
+  8. A request whose own signature fails on the holder's machine counts as a transport error, since no answer of the
+     host exists; a transport error and a thrown exception ask again at the next poll, add no stop by themselves and
+     fall under b8.
+  9. A `since` that does not parse is the corrupt state of reading 2 (the schema refuses it at the start), not an
+     overdue stop.
+  10. A holder that did not run for more than 2 hours starts `since` anew like a gate that was off, since a start
+      without the switch writes nothing and the two cannot be told apart.
+  Decided by the orchestrator, 2026-11-15, as built after the review of 4f-1e-2a:
+  11. A stop by the holder is added unless one of the same text stands (`integrity <code> <reason>`, the reason left out
+      where it is null); the alarm once per process for each code and reason. So after `keyholder resume` a cause that
+      remains sets the stop again at the next check, without a second alarm, and an overdue stop is not added twice.
+  12. One spawn per manifest hash, scope and process: `cachedVerify` keeps a valid result of `verifySshSignature` per
+      namespace, manifest bytes, signature and signer set, at most 1024, the oldest first out; a refusal, a timeout
+      (exit null, which the function cannot tell from an invalid signature) or a rejection is asked again (R7/S3).
+  13. The run reads or writes `since` before its first poll (S2), so a host that holds up that poll makes no gap; the
+      gate's round runs after each poll, so it reads the pins the poll just applied, and while a stop stands.
+  Left for **4f-1e-2b**: the holder's own `auth_key` in `holderKeys` (passed empty in 4f-1e-2a; the enrollment keeps
+  an `auth_key` out of every chain and the pinned recipients' `signing_key`s are excluded already, and the holder's
+  file names a key file, which may be a private key, so how the holder reads its public `auth_key` is open); `fields`
+  and `manifest` in `src/holder/event-schema.ts` (the events of 4f-1e-2a carry code, scope and reason only); what
+  `keyholder resume` shows, `docs/cli.md` and `STDERR_ALLOWLIST`; a doctor line for the switch, which the host does
+  not see today, since `doctor` runs at the host and the holder's file stays on its machine (the hello would have to
+  name it, as it names `verify`). To check there (security review of 4f-1e-2a): an error of the poll that is no
+  `HolderError` (`src/holder/run.ts`, `poll`) must not end in a crash loop before b8 applies; a check of `round` and
+  one of `integrityGate()` at the same time must not raise `sealed-manifest-accepted` or `after-fresh` twice, so they
+  are serialised before 4i.
 
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as
 4f-1d-1 → 4f-1d-2 → 4f-1d-3 (`--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh` with
@@ -6573,7 +6723,7 @@ written beside 4f-1d. 4f-2 needs nothing of 4f-1; it shares `src/ops/cli-sealed.
 `deploy/` and the guide index with 4f-1b and 4f-1d. 4g shares `src/http/keyholder-channel.ts` and `src/config/sealed.ts`
 with 4f-1b and 4f-1c; its scope 0051 and the ops 0044 count apart. 4h shares `src/holder/run.ts`,
 `src/http/keyholder-channel.ts`, `src/ops/cli-sealed.ts` and `src/ops/cli-help.ts`. 4i needs 4f-1e (the gate) and takes
-the layout 4f-1e raised; its manual proof needs (c1)–(c3). 4j needs nothing of 4f-1: a stop halts a re-seal already
+the layout as 4e-2 left it, which 4f-1e-2 does not raise; its manual proof needs (c1)–(c3). 4j needs nothing of 4f-1: a stop halts a re-seal already
 (4d-2), and a re-seal lets no plaintext leave the holder's machine. Of the open PR 5 sub-PRs, 5b and 5c share no file
 with 4f-1 (`src/http/routes/sealed.ts`, `src/auth/scope-check.ts`, `src/mcp/**`); 5e's manual proof waits for 4i, so for
 4f-1e and (c1)–(c3); 5f is untouched (no row of 16.10); 5g needs nothing of it. 5a is built and binds every `--json`
@@ -6586,7 +6736,9 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1c host storage and routes | 4f-1a, 4f-1b | ops 0044 | – | – |
 | 4f-1d signer tool | 4f-1c, 4c | – | – | MacBook, Secretive, Touch ID (c2) |
 | 4f-1d-3 `--expect`, image digest file | 4f-1d-2 | – | – | a release with `image-digest.txt` |
-| 4f-1e holder check, gate | 4f-1c, 4d-2, 4f-1d (shared files) | – | – | with 4i on the always-on holder's machine (c3) |
+| 4f-1e-1 holder check as a function | 4f-1a | – | – | – |
+| 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default, decided by the orchestrator, 2026-11-15) | with 4i on the always-on holder's machine (c3) |
+| 4f-1e-2b `resume`, `docs/cli.md`, `STDERR_ALLOWLIST`, event fields, own `auth_key`, doctor | 4f-1e-2a, 4f-1d (shared files) | – | – | – |
 
 **Residuals after 4f-1** (for the guide):
 
@@ -6603,7 +6755,10 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 4. After a fresh or reset state the newest `seq` of the host's store is the holder's lower bound (b2): a host restored
    from a snapshot at the provider after the holder's reset serves an older store, whose newest manifest then binds;
    `keyholder resume` shows its `seq` and `at`, so the person can see it (S8, security review condition, decided by the
-   orchestrator, 2026-11-15).
+   orchestrator, 2026-11-15). A host taken over chooses after `fresh` any manifest it stored that is validly signed for
+   the current epochs as that bound, and since the same bytes again pass as `repeat`, every manifest from the accepted
+   one on stays valid until the epochs change (S4 of the security review of 4f-1e-1, decided by the orchestrator,
+   2026-11-15).
 5. Every holder sees the names and epochs of every scope in the manifest (b3, decided by the coordinator, 2026-11-15),
    and every holder a stored epoch names sees the host's topology (ports, mounts, accounts, special files), a holder
    taken out of the sets but not revoked as well (S9, security review condition, decided by the orchestrator,
@@ -6690,8 +6845,8 @@ the earlier claim that it equals `canonicalJson`; S25 a holder that serves no sc
 **Open points.** (a) Proposed in this cut, for the review: the cut into 4f-1a–4f-1e and its order; plain values where
 short and file hashes per path over the directories; image digest and start parameters from the reporter; the
 manifest's own bound in `SEALED_STATEMENTS` without `scope`; one signature per scope with one Touch ID per key; the host
-takes a `seq` above the stored one, the holder one above its last or the same bytes again, kept in the core file
-`manifest.json` raised without a reset; the list of units, the paths of `sshd -T -C user=<account>`, the host's mount
+takes a `seq` above the stored one, the holder one above its last or the same bytes again, kept in
+`manifest.json` (no core file since 4f-1e-2a, made only with the switch); the list of units, the paths of `sshd -T -C user=<account>`, the host's mount
 table for the walk, the timeouts, the timer every 15 minutes; the reporter in bash with `jq`, no `eval` or `source`,
 its fixture mode refused as uid 0; the mount check by `ro` and the owner of `report.json`; `deploy/` as a new top-level
 directory; the gate's refusal as reason `pre-check` in 4i; the names of the events and the codes' reasons; the

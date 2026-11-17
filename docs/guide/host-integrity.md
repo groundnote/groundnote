@@ -19,6 +19,10 @@ HMAC-SHA-256 with the reporter's own key.
 - A Linux host with systemd, Docker and the Groundnote container from [Install with Docker](install-docker.md),
   started by the release's image digest (`ghcr.io/groundnote/groundnote@sha256:<digest>`), not by a tag: the report
   needs the digest, and a run without one writes no report.
+- On your own machine, for step 7: the [GitHub CLI](https://cli.github.com/) `gh` with the command
+  `gh attestation verify` and its flags `--cert-identity`, `--source-ref` and `--deny-self-hosted-runners`
+  (`gh attestation verify --help` lists them), logged in (`gh auth status`), to
+  check the release's image digest.
 - `jq` and `getfacl`. On Debian and Ubuntu:
 
   ```sh
@@ -136,8 +140,8 @@ HMAC-SHA-256 with the reporter's own key.
    ([CLI reference](../cli.md)). The first manifest otherwise signs whatever the host reports. Every value comes from
    outside the host:
 
-   - `image_digest`: the line of `image-digest.txt` attached to the release you installed. The same digest stands in
-     the release notes under "Image digest".
+   - `image_digest`: the line of `image-digest.txt` attached to the release you installed. The file is authoritative;
+     the same digest in the release notes under "Image digest" is only a reading aid, since notes can be edited.
    - `keys`: per login account, the fingerprint of every SSH key you put into that account's `authorized_keys` when
      you set the host up. Take each from your own record of that setup, or with `ssh-keygen -lf` of the public key on
      the machine that holds the private key. Never take one from the host, the report or a draft. List every account
@@ -158,6 +162,47 @@ HMAC-SHA-256 with the reporter's own key.
    ssh-keygen -lf ~/.ssh/<admin-key>.pub
    ```
 
+   Before you take the digest, check it against the release workflow
+   ([releasing.md](../releasing.md#releases-with-and-without-attestation)). The repository's visibility decides
+   whether that check is required, not the files of the release: anyone who may write to the repository can attach
+   files of their own to a release made by hand.
+
+   ```sh
+   gh repo view groundnote/groundnote --json visibility --jq .visibility
+   gh release download v<version> --repo groundnote/groundnote --pattern attestation.txt --output -
+   ```
+
+   - `PUBLIC` (or any answer other than `PRIVATE`, or a failed command): the check is required. The second command
+     must fail with `no assets match the file pattern`. If it prints a line instead, stop: do not take the digest,
+     and report the release to the maintainers ([SECURITY.md](../../SECURITY.md)). Then check the digest, with the
+     line `cat` printed:
+
+     ```sh
+     gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote \
+       --cert-identity https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/v<version> \
+       --source-ref refs/tags/v<version> --deny-self-hosted-runners
+     ```
+
+     It prints `✓ Verification succeeded!` and exits 0. A line with `✗` or another exit code: do not take the
+     digest, and report the release as above. A missing `attestation.txt` alone proves nothing; this check decides.
+   - `PRIVATE`: releases are not attested, and `gh attestation verify` finds nothing. The second command prints one
+     line `not attested: <reason>`. If it fails instead, stop and report the release as above. `attestation.txt`
+     counts only while the repository is private; the digest then rests on `image-digest.txt` alone, an asset that
+     cannot change after publication, so take it only from a release you trust.
+
+   The check proves where the digest comes from, not that it is current. Compare `<version>` with the newest release:
+
+   ```sh
+   gh release view --repo groundnote/groundnote --json tagName --jq .tagName
+   ```
+
+   It prints the tag of the newest release, for example `v<version>`. If it differs from yours, stop, unless you
+   choose an older release on purpose; then the residual risk is yours, since only the latest release receives
+   security fixes ([SECURITY.md](../../SECURITY.md)).
+
+   These commands only read; there is no way back to take. If you stopped, write no expectation file and sign no
+   manifest until the maintainers have answered.
+
    Run `ssh-keygen -lf` for each further key and CA key. Then write the file, closed to group and others:
 
    ```sh
@@ -177,6 +222,28 @@ HMAC-SHA-256 with the reporter's own key.
 
    `<instance>` is the name you give `--instance`. Write each fingerprint whole, with `SHA256:`. A key the draft holds
    that the file does not name, and a key the file names that the draft lacks, are both an alarm.
+
+8. Turn on the integrity gate of the always-on holder, on the holder's machine, once `doctor` shows
+   `sealed-integrity-report` green and a signed manifest is stored (`groundnote sealed manifest submit`). The gate is
+   off until you set it: a holder with the gate on asks the host for the report and the manifest at its start and
+   every 60 minutes, and stops when the host answers without them. A host without `sealed.integrity` answers
+   `503 absent`, which stops the holder at once, so turn the gate on only after steps 1 to 7. Add the key to
+   `groundnote-holder.json` ([Key holder channel](keyholder-channel.md)) and restart the holder as you started it:
+
+   ```json
+   "integrity_gate": true
+   ```
+
+   The holder then checks the manifest against its own pins and the report. A manifest it accepts is written to
+   `manifest.json` in its `state_dir`; a deviation, a missing or stale report, or 2 hours without an accepted check
+   add a stop by the holder that only `groundnote keyholder resume` lifts. A manifest whose epochs differ from the
+   holder's pins (a scope pinned since, an epoch the manifest does not name yet) closes the gate without a stop and
+   raises `sealed-manifest-pin-skew`; sign a manifest that names the holder's pins within 2 hours. The 2 hours count
+   from the last accepted check, or from the start that turned the gate on, and a restart of the holder does not set them
+   back; a gate that was off, or a holder that did not run, for more than 2 hours starts them anew at its next start
+with the gate on. The holder notes every round (each minute) in `seen_at`, so a stop of the holder of less than 2
+hours keeps them. A `since` in
+   `manifest.json` ahead of the holder's clock counts as overdue: set the clock right and let a check be accepted.
 
 ## Expected output
 
@@ -199,12 +266,32 @@ prints one line per key, with the fingerprint as its second field:
 256 SHA256:<43 characters> <comment> (ED25519)
 ```
 
+With the gate on (step 8), the holder's log names the first accepted manifest with its `seq`, and the notifier gets the
+event `sealed-manifest-accepted` with the reason `after-fresh`:
+
+```text
+{"seq":1,"after_fresh":true,"at":"2026-11-15T10:00:00.000Z","level":"info","event":"holder-integrity-accepted"}
+```
+
 ## Check
 
 ```sh
 docker exec <container> groundnote doctor
 sudo jq '.values.stores, .values.overlays_unguarded' /var/lib/groundnote-integrity/report.json
 ```
+
+On the holder's machine, with the gate on:
+
+```sh
+jq '.seq, .at, .since' <state_dir>/manifest.json
+ls <state_dir>/stop.d
+```
+
+`manifest.json` names the `seq` and `at` of the manifest you signed last and in `since` the time of the last accepted
+check, at most 60 minutes old, and `stop.d/` holds no stop. The holder makes `manifest.json` at its first start with the
+gate on; without the gate there is none. A
+`manifest.json` with `seq` null means no manifest was accepted yet: look in the holder's log for
+`holder-integrity-wait` (pin skew) or `holder-integrity-deviation` with its code and reason.
 
 `doctor` shows `sealed-integrity-report` green. `overlays_unguarded` is `[]`: every overlay path of the host has a level
 above it that belongs to root, gives others no `x`, gives its group no `x` unless the group is `root` or a root-equal one
@@ -285,8 +372,13 @@ sudo systemctl daemon-reload
 sudo rm /usr/local/sbin/groundnote-integrity-report /etc/groundnote/integrity-reporter.conf
 ```
 
-Remove `sealed.integrity.report_dir` and the `-v` option of step 4, and start the container again. The always-on holder
-then has no report to compare and waits. Keep the key in the backup if you return to the manifest later; a new key needs
+First turn the holder's gate off: set `"integrity_gate": false` in `groundnote-holder.json`, or remove the key, and
+restart the holder. It then asks nothing, writes nothing and stops for nothing of the integrity check, as before step 8;
+a stop the gate added stays until `groundnote keyholder resume`, and `manifest.json` stays as it is for a later
+return, which after more than 2 hours off starts the 2 hours anew. `groundnote keyholder reset-state` empties it, and
+the next accepted manifest binds again with the event `after-fresh`. Then
+remove `sealed.integrity.report_dir` and the `-v` option of step 4, and start the container again. A holder with the gate
+still on would stop, since the host then answers `503 absent`. Keep the key in the backup if you return to the manifest later; a new key needs
 a new signature.
 
 Step 7 changes nothing on the host. To take it back, remove the directory on your machine:

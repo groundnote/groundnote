@@ -144,7 +144,10 @@ export async function resume(input: ResumeInput): Promise<ResumeResult> {
   }
 }
 
-/** `keyholder reset-state` after a restore of `state_dir` (U4): keeps the files, writes a new `state_id` and `fresh: true`. */
+/**
+ * `keyholder reset-state` after a restore of `state_dir` (U4): keeps the files, writes a new `state_id` and `fresh: true`,
+ * and empties `manifest.json` where it is there (16.16 4f-1e-2).
+ */
 export async function resetState(input: ResumeInput): Promise<{ state_id: string }> {
   const state = openState(input);
   try {
@@ -152,6 +155,7 @@ export async function resetState(input: ResumeInput): Promise<{ state_id: string
     await state.writer.run(() => {
       spoolFresh(input.dir, input);
     });
+    await state.emptyIntegrity();
     await state.setState(next);
     return { state_id: next.state_id };
   } finally {
