@@ -20,7 +20,7 @@ const BOOT = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const MACHINE = "1234567890abcdef1234567890abcdef";
 const FAIL_TOKEN = "invented-fail-token";
 const BEAT_TOKEN = "invented-beat-token";
-const SESSION_KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via", "unverified"];
+const SESSION_KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via"];
 const GAP_KEYS = ["v", "kind", "host", "reason", "from", "to", "count", "at"];
 const FP = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg";
 
@@ -246,7 +246,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     expect(pushed.map((body) => body.service)).toEqual(services.map(([svc]) => svc));
     for (const body of pushed) {
       expect(Object.keys(body)).toEqual(SESSION_KEYS);
-      expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", via: "journal", unverified: false });
+      expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", via: "journal" });
       expect(body.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     }
     expect(pushed[0]).toMatchObject({ from_account: null });
@@ -287,7 +287,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     expect(fx.pushed().map((body) => [body.source, body.key])).toEqual([["192.0.2.7", FP], [null, null], [null, null]]);
   });
 
-  it("never takes a forged line as a session: logger and _TRANSPORT=journal give one finding forged, a missing _EXE of su an unverified push", { timeout: T }, async () => {
+  it("never takes a forged line as a session: logger and _TRANSPORT=journal give one finding forged, a missing _EXE of su one finding unverified", { timeout: T }, async () => {
     const fx = fixture();
     fx.append(
       { i: 2, exe: "/usr/bin/logger", message: opened("sudo") },
@@ -296,11 +296,11 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       { i: 5, transport: "journal", mid: "a596d6fe7bfa4994828e72dfac0ffb6c", message: "Suppressed 9 messages from invented.scope" },
     );
     await run(fx);
-    expect(fx.pushed()).toMatchObject([{ service: "su", unverified: true }]);
+    expect(fx.pushed()).toEqual([]);
     const gaps = fx.gaps();
-    expect(gaps).toHaveLength(1);
+    expect(gaps).toHaveLength(2);
     expect(Object.keys(gaps[0] ?? {})).toEqual(GAP_KEYS);
-    expect(gaps[0]).toMatchObject({ reason: "forged", count: 3, host: "invented-host" });
+    expect(gaps).toMatchObject([{ reason: "forged", count: 3, host: "invented-host" }, { reason: "unverified", count: 1 }]);
   });
 
   it("binds a line to the program of its PAM service and to uid 0 where that program writes as root (S13)", { timeout: T }, async () => {
@@ -313,13 +313,15 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       { i: 6, exe: "/usr/bin/su", message: opened("su") },
       { i: 7, exe: "/usr/bin/pkexec", message: opened("polkit-1") },
       { i: 8, exe: "/usr/bin/login", uid: "1000", message: opened("login", "root", "0", "", 0) },
+      // A borrowed _EXE of sudo with a uid other than the one after `by`.
+      { i: 9, exe: "/usr/bin/sudo", uid: "1001", message: opened("sudo") },
     );
     await run(fx);
-    expect(fx.pushed().map((body) => [body.service, body.unverified])).toEqual([["sudo", false], ["su", false], ["polkit-1", false]]);
-    expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 4 }]);
+    expect(fx.pushed().map((body) => body.service)).toEqual(["sudo", "su", "polkit-1"]);
+    expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 5 }]);
   });
 
-  it("takes sshd, login and run0 without _EXE on _UID=0, and pushes sudo and su without _EXE as unverified, never as forged", { timeout: T }, async () => {
+  it("takes sshd, login and run0 without _EXE on _UID=0, and bundles sudo and su without _EXE as unverified, never as forged", { timeout: T }, async () => {
     const fx = fixture();
     fx.append(
       { i: 2, exe: null, message: opened("sshd", "root", "0", "", 0) },
@@ -329,8 +331,21 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       { i: 6, exe: null, message: opened("su") },
     );
     await run(fx);
-    expect(fx.pushed().map((body) => [body.service, body.unverified])).toEqual([["sshd", false], ["login", false], ["sudo", true], ["su", true]]);
-    expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 1 }]);
+    expect(fx.pushed().map((body) => body.service)).toEqual(["sshd", "login"]);
+    expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 1 }, { reason: "unverified", count: 2 }]);
+  });
+
+  it("bundles a flood of 1000 unverified lines into one finding and pushes a real session behind it first", { timeout: T }, async () => {
+    const fx = fixture();
+    fx.append(...Array.from({ length: 1000 }, (_, n) => ({ i: n + 2, exe: null, message: opened("sudo") })));
+    fx.append({ i: 1002, exe: "/usr/sbin/sshd-real", message: opened("sshd", "root", "0", "", 0) });
+    await run(fx);
+    const posts = fx.sent().filter((s) => s.method === "POST").map((s) => s.body ?? {});
+    const unverified = posts.filter((body) => body.reason === "unverified");
+    expect(unverified).toMatchObject([{ count: 1000 }]);
+    const session = posts.findIndex((body) => body.kind === "root-session" && body.service === "sshd");
+    expect(session).toBeGreaterThanOrEqual(0);
+    expect(session).toBeLessThan(posts.indexOf(unverified[0] ?? {}));
   });
 
   it("keeps a line a read cut off and joins it with the rest, and never writes a cursor of another form (S15)", { timeout: T }, async () => {

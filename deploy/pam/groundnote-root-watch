@@ -46,7 +46,7 @@ readonly EXE_LIST=(/usr/bin/su:su /usr/bin/sudo:sudo /usr/bin/login:login /usr/b
 declare -A PROGRAM=([sshd]=sshd [sudo]=sudo [sudo-i]=sudo [su]=su [su-l]=su [login]=login [polkit-1]=pkexec
   [systemd-run0]=run0)
 declare -A UID0=([sshd]=1 [login]=1 [run0]=1)
-readonly CANARY_EVERY=300 CANARY_WAIT=30 PING_EVERY=300 PENDING_MAX=300 STATUS_EVERY=60 FORGED_EVERY=60
+readonly CANARY_EVERY=300 CANARY_WAIT=30 PING_EVERY=300 PENDING_MAX=300 STATUS_EVERY=60 BUNDLE_EVERY=60
 readonly ACCEPTED_AGE=60
 
 ROOT=''
@@ -65,13 +65,14 @@ FAIL_URL=''
 HEARTBEAT_URL=''
 HOST=''
 declare -A TRUSTED=() ACCEPTED=()
-# The queue of pushes, in order: body and the cursor to commit after the 2xx.
-Q_BODY=() Q_CURSOR=()
+# The queue of pushes, in order: body, the cursor to commit after the 2xx and when it was queued.
+Q_BODY=() Q_CURSOR=() Q_AT=()
 FINDINGS=()
 CONFIG_REFUSED=false JOURNALD_BAD=false JOURNAL_DEAD=false CANARY_MISSING=false PUSH_FAILING=false PING_FAILING=false
 STORAGE=volatile
 NONCE='' CANARY_SENT=0 CANARY_AT=0 PING_AT=0 PENDING_SINCE=0 STATUS_AT=0
-FORGED_COUNT=0 FORGED_FIRST=0 FORGED_FROM=0 FORGED_TO=0
+# Lines bundled into one finding per minute, by reason (forged, unverified): count, first read, span of their times.
+declare -A B_COUNT=() B_FIRST=() B_FROM=() B_TO=()
 NEXT_TRY=0 BACKOFF=5
 FROM_BOOT=false
 RESTART_PENDING=false
@@ -224,7 +225,8 @@ record_finding() {
 enqueue() {
   Q_BODY+=("$1")
   Q_CURSOR+=("$2")
-  [ "$PENDING_SINCE" != 0 ] || PENDING_SINCE=$EPOCHSECONDS
+  Q_AT+=("$EPOCHSECONDS")
+  PENDING_SINCE=${Q_AT[0]}
 }
 
 # A finding root-watch-gap with `reason` `$1`, the span `$2`–`$3` (epoch seconds or empty) and the count `$4`.
@@ -272,9 +274,10 @@ push_head() {
   fi
   commit_cursor "${Q_CURSOR[0]}"
   [[ ${Q_BODY[0]} != *'"reason":"restart"'* ]] || RESTART_PENDING=false
-  Q_BODY=("${Q_BODY[@]:1}") Q_CURSOR=("${Q_CURSOR[@]:1}")
+  Q_BODY=("${Q_BODY[@]:1}") Q_CURSOR=("${Q_CURSOR[@]:1}") Q_AT=("${Q_AT[@]:1}")
   PUSH_FAILING=false BACKOFF=5 NEXT_TRY=0
-  if [ "${#Q_BODY[@]}" -eq 0 ]; then PENDING_SINCE=0; else PENDING_SINCE=$EPOCHSECONDS; fi
+  # The oldest entry still waiting, so a backlog that keeps growing never looks fresh.
+  PENDING_SINCE=${Q_AT[0]:-0}
 }
 
 state() {
@@ -323,10 +326,15 @@ maybe_ping() {
   if ping_heartbeat; then PING_AT=$EPOCHSECONDS PING_FAILING=false; else PING_FAILING=true; fi
 }
 
-flush_forged() {
-  [ "$FORGED_COUNT" -gt 0 ] || return 0
-  queue_finding forged "$FORGED_FROM" "$FORGED_TO" "$FORGED_COUNT"
-  FORGED_COUNT=0 FORGED_FIRST=0
+# One finding per reason with the count of its lines; `$1` all to flush every bundle, else only those a minute old.
+flush_bundles() {
+  local reason
+  for reason in forged unverified; do
+    [ "${B_COUNT[$reason]:-0}" -gt 0 ] || continue
+    [ "$1" = all ] || [ $((EPOCHSECONDS - B_FIRST[$reason])) -ge "$BUNDLE_EVERY" ] || continue
+    queue_finding "$reason" "${B_FROM[$reason]}" "${B_TO[$reason]}" "${B_COUNT[$reason]}"
+    B_COUNT[$reason]=0
+  done
 }
 
 tick() {
@@ -336,7 +344,7 @@ tick() {
     queue_finding canary-missing "$CANARY_SENT" '' ''
   fi
   [ $((EPOCHSECONDS - CANARY_SENT)) -lt "$CANARY_EVERY" ] || send_canary
-  if [ "$FORGED_COUNT" -gt 0 ] && [ $((EPOCHSECONDS - FORGED_FIRST)) -ge "$FORGED_EVERY" ]; then flush_forged; fi
+  flush_bundles due
   push_head
   maybe_ping
   # Every minute, and at once when the state changes.
@@ -363,12 +371,18 @@ remember_accepted() {
 # service, and `_UID` 0 where that program writes as root (S13: a sender that execs sudo right after its line would
 # otherwise lend the line sudo's `_EXE`, which journald reads from /proc only when it processes the line).
 # Exit 0: trusted; 2: no `_EXE` (the sender was gone before journald looked), for sshd, login and run0 still trusted on
-# `_UID=0`, for sudo, su and pkexec pushed as unverified rather than lost; 1: forged.
+# `_UID=0`, for sudo, su and pkexec reported as unverified rather than lost; 1: forged. sudo, su and pkexec write as
+# their caller, so their `_UID` must be the uid after `by` (`$6`): a borrowed `_EXE` then holds only for the forger's
+# own account.
 trusted_for() {
-  local svc=$1 transport=$2 exe=$3 uid=$4 pid=$5 program
+  local svc=$1 transport=$2 exe=$3 uid=$4 pid=$5 by_uid=${6:-} program
   program=${PROGRAM[$svc]:-}
   [ "$transport" = syslog ] && [ -n "$program" ] && [[ $pid =~ ^[0-9]+$ ]] || return 1
-  [ -z "${UID0[$program]:-}" ] || [ "$uid" = 0 ] || return 1
+  if [ -n "${UID0[$program]:-}" ]; then
+    [ "$uid" = 0 ] || return 1
+  elif [ -n "$exe" ]; then
+    [ -n "$by_uid" ] && [ "$uid" = "$by_uid" ] || return 1
+  fi
   if [ -z "$exe" ]; then
     [ -n "${UID0[$program]:-}" ] && return 0
     return 2
@@ -379,7 +393,7 @@ trusted_for() {
 # One entry: cursor, realtime, transport, exe, pid, boot, unit, message id, identifier, message, uid.
 handle() {
   local cursor=$1 rt=$2 transport=$3 exe=$4 pid=$5 boot=$6 unit=$7 mid=$8 ident=$9 message=${10} juid=${11}
-  local entry_s svc user uid by source='' fp='' body seen unverified=false
+  local entry_s svc user uid by by_uid source='' fp='' body seen trust
   [[ $rt =~ ^[0-9]{7,}$ ]] || rt=$(now_us)
   entry_s=$((rt / 1000000))
   if [ "$mid" = "$DROPPED_ID" ]; then
@@ -389,7 +403,7 @@ handle() {
       Q_CURSOR[-1]=$cursor
       return 0
     fi
-    forged "$entry_s"
+    bundle forged "$entry_s"
   elif [ "$ident" = "$TAG" ] && [ "$message" = "canary $NONCE" ] && [ "$unit" = "$UNIT" ] && [ "$transport" = syslog ]; then
     CANARY_AT=$EPOCHSECONDS
     CANARY_MISSING=false
@@ -397,23 +411,23 @@ handle() {
     source=$(clean "${BASH_REMATCH[1]}") fp=${BASH_REMATCH[3]:-}
     [ -z "$exe" ] || ! trusted_for sshd "$transport" "$exe" "$juid" "$pid" || remember_accepted "$boot-$pid" "$entry_s" "$source" "$fp"
   elif [[ $message =~ $SESSION_RE ]]; then
-    svc=${BASH_REMATCH[1]} user=${BASH_REMATCH[2]} uid=${BASH_REMATCH[4]:-} by=${BASH_REMATCH[5]}
-    trusted_for "$svc" "$transport" "$exe" "$juid" "$pid"
-    case $? in
-      0) ;;
-      2) unverified=true ;;
-      *) unverified=forged ;;
-    esac
-    if [ "$unverified" = forged ]; then
-      forged "$entry_s"
-    elif is_root "$user" "$uid"; then
+    svc=${BASH_REMATCH[1]} user=${BASH_REMATCH[2]} uid=${BASH_REMATCH[4]:-} by=${BASH_REMATCH[5]} by_uid=${BASH_REMATCH[6]}
+    trusted_for "$svc" "$transport" "$exe" "$juid" "$pid" "$by_uid"
+    trust=$?
+    if [ "$trust" = 1 ]; then
+      bundle forged "$entry_s"
+    elif ! is_root "$user" "$uid"; then
+      :
+    elif [ "$trust" = 2 ]; then
+      bundle unverified "$entry_s"
+    else
       if [ "$svc" = sshd ] && [ -n "${ACCEPTED[$boot-$pid]:-}" ]; then
         read -r seen source fp <<<"${ACCEPTED[$boot-$pid]}"
         if [ $((entry_s - seen)) -gt "$ACCEPTED_AGE" ]; then source='' fp=''; fi
       fi
       body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":"%s","source":%s,"key":%s,%s}' \
         "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "$svc" "$(field "$source")" "$(field "$fp")" \
-        "\"at\":\"$(iso "$entry_s")\",\"via\":\"journal\",\"unverified\":$unverified")
+        "\"at\":\"$(iso "$entry_s")\",\"via\":\"journal\"")
       enqueue "$body" "$cursor"
       return 0
     fi
@@ -421,12 +435,13 @@ handle() {
   if [ "${#Q_BODY[@]}" -eq 0 ]; then commit_cursor "$cursor"; else Q_CURSOR[-1]=$cursor; fi
 }
 
-# A line of the session's or the dropped pattern that fails the trust check: never a session; one finding per minute
-# with their count.
-forged() {
-  [ "$FORGED_COUNT" -gt 0 ] || { FORGED_FIRST=$EPOCHSECONDS FORGED_FROM=$1; }
-  FORGED_COUNT=$((FORGED_COUNT + 1))
-  FORGED_TO=$1
+# A line bundled under reason `$1` at entry time `$2`: `forged` for a line of the session's or the dropped pattern that
+# fails the trust check, `unverified` for a root session of sudo, su or pkexec without `_EXE`. Never a push per line,
+# so a flood of such lines from short-lived processes cannot queue up before a real session; one finding per minute.
+bundle() {
+  if [ "${B_COUNT[$1]:-0}" -eq 0 ]; then B_FIRST[$1]=$EPOCHSECONDS B_FROM[$1]=$2; fi
+  B_COUNT[$1]=$((${B_COUNT[$1]:-0} + 1))
+  B_TO[$1]=$2
 }
 
 # Every start but the first is itself a finding `restart` (S17): root who freezes the unit, sets the cursor past a
@@ -500,7 +515,7 @@ open_journal() {
 finish() {
   local tries
   JOURNAL_DEAD=true
-  flush_forged
+  flush_bundles all
   if [ "$CANARY_AT" -lt "$CANARY_SENT" ] && [ "$CANARY_MISSING" = false ]; then
     CANARY_MISSING=true
     queue_finding canary-missing "$CANARY_SENT" '' ''
