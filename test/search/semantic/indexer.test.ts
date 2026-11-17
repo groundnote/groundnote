@@ -3,7 +3,8 @@ import { ScopeStore } from "../../../src/db/scope-store.js";
 import { jsonLogger } from "../../../src/log.js";
 import { startVectorIndexer, type VectorIndexer } from "../../../src/search/semantic/indexer.js";
 import { MODELS, type ModelSpec } from "../../../src/search/semantic/models.js";
-import { searchable } from "../../../src/search/semantic/vector-store.js";
+import { textSha256 } from "../../../src/search/semantic/text.js";
+import { missingVectors, searchable, writeVectors } from "../../../src/search/semantic/vector-store.js";
 import type { Db } from "../../../src/db/connection.js";
 import type { EmbedKind } from "../../../src/search/semantic/embedder.js";
 import { insert, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
@@ -86,7 +87,7 @@ describe("VectorIndexer (stages-b-c.md §5.3)", () => {
     const { stores, acme } = searchScopes();
     addRule(acme, { status: "confirmed" });
     addRule(acme, { status: "confirmed", statement: "Another rule." });
-    const other: ModelSpec = { ...MODELS["qwen3-embedding-0.6b"], dims: FAKE_SPEC.dims };
+    const other: ModelSpec = { ...MODELS["granite-embedding-97m-multilingual-r2"], dims: FAKE_SPEC.dims };
     const first = indexer(stores, new FakeEmbedder(other), other);
     await vi.waitFor(() => {
       expect(first.status("acme").embedded).toBe(2);
@@ -98,6 +99,21 @@ describe("VectorIndexer (stages-b-c.md §5.3)", () => {
       expect(second.status("acme")).toMatchObject({ embedded: 2, otherModel: 0 });
     });
     await second.stop();
+  });
+
+  it("re-embeds the 1024-dimension vectors of the removed bge-m3 in the background at start (D443)", async () => {
+    const { stores, acme } = searchScopes();
+    addRule(acme, { status: "confirmed" });
+    addRule(acme, { status: "confirmed", statement: "Another rule." });
+    const old = missingVectors(acme, FAKE_SPEC).map((m) => ({ seq: m.seq, version: m.version, model: "bge-m3", dims: 1024, textSha256: textSha256(m.text), vector: new Float32Array(1024).fill(1 / 32) }));
+    expect(writeVectors(acme, old, NOW)).toEqual({ written: 2, discarded: 0 });
+    const ix = indexer(stores, new FakeEmbedder());
+    expect(ix.status("acme").otherModel).toBe(2);
+    await vi.waitFor(() => {
+      expect(ix.status("acme")).toMatchObject({ embedded: 2, otherModel: 0 });
+    });
+    expect(acme.prepare("SELECT DISTINCT model, dims FROM vec_rule").all()).toEqual([{ model: FAKE_SPEC.id, dims: FAKE_SPEC.dims }]);
+    await ix.stop();
   });
 
   it("rebuilds in place: the old vectors keep serving until replaced", async () => {

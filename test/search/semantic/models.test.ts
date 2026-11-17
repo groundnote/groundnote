@@ -17,7 +17,6 @@ describe("model table", () => {
     const suffix = { q8: "_quantized", fp16: "_fp16", fp32: "" }[spec.dtype];
     const onnx = `onnx/${spec.modelFileName ?? "model"}${suffix}.onnx`;
     expect(spec.files.map((f) => f.path)).toEqual(expect.arrayContaining(["config.json", "tokenizer.json", "tokenizer_config.json", onnx]));
-    expect(["cls", "last_token"]).toContain(spec.pooling);
     expect(spec.dims).toBeGreaterThan(0);
     expect(spec.maxTokens).toBe(512);
     // a quantized graph either way: q8 by name, or IBM's quint8 file under its own name
@@ -25,10 +24,8 @@ describe("model table", () => {
     expect(spec.documentPrefix).toBe("");
   });
 
-  it("keeps the measured query prefixes", () => {
-    expect(MODELS["bge-m3"].queryPrefix).toBe("");
-    expect(MODELS["qwen3-embedding-0.6b"].queryPrefix).toBe(
-      "Instruct: Given a question or message, retrieve stored business rules that are relevant to it\nQuery: ",
-    );
+  it("offers only the IBM models, the measured ones without a query prefix (D443)", () => {
+    expect(Object.keys(MODELS)).toEqual(["granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]);
+    for (const spec of Object.values(MODELS)) expect(spec.queryPrefix).toBe("");
   });
 });

@@ -205,6 +205,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- Stage b offers only IBM's granite-embedding r2 (Apache-2.0); `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) are
+  removed without transition (models of Chinese origin, D443). The default of `search.semantic.model` is now
+  `granite-embedding-311m-multilingual-r2`; `granite-embedding-97m-multilingual-r2` stays an option. A configuration
+  that names a removed model fails at start with `search.semantic.model: "bge-m3" is no longer supported (model of
+  Chinese origin); use "granite-embedding-311m-multilingual-r2"`, and `groundnote model fetch --model bge-m3` is a usage
+  error. Fetch the new model with `groundnote model fetch` before the update; at the first start the stored
+  1024-dimension vectors of every scope are re-embedded in the background (768 dimensions), and until then stage b
+  finds only the rules already re-embedded. Last-token pooling, used only by Qwen, is gone.
 - The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
   the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
   with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).

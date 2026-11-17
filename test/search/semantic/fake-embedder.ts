@@ -1,8 +1,8 @@
 import { EmbedderHandle, EmbedQueue, normalize, type Embedder, type EmbedderLoad, type EmbedKind } from "../../../src/search/semantic/embedder.js";
 import { MODELS, type ModelSpec } from "../../../src/search/semantic/models.js";
 
-/** bge-m3 with 16 dimensions: the fake's vectors fit it; ids and prefixes stay those of the table. */
-export const FAKE_SPEC: ModelSpec = { ...MODELS["bge-m3"], dims: 16 };
+/** granite-embedding-311m-multilingual-r2 with 16 dimensions: the fake's vectors fit it; ids and prefixes stay those of the table. */
+export const FAKE_SPEC: ModelSpec = { ...MODELS["granite-embedding-311m-multilingual-r2"], dims: 16 };
 
 function bucket(word: string, dims: number): number {
   let h = 2166136261;
