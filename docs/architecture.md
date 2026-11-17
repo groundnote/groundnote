@@ -8194,6 +8194,17 @@ endpoint. No migration. Choices beyond the cut, proposed for the review:
   operation covers the release, `read` concerns only metadata (decided by the orchestrator, 2026-11-17).
 - New codes `400 sealed-outcome-invalid` with `reason: sealed-outcome-part` and `503 caller-store-full` (decided by the
   orchestrator, 2026-11-17).
+- Check at the fetch (decided by the orchestrator, 2026-11-17, 4g-4 review): before the value is taken the host checks
+  again whether the operation was revoked, the entry locked, or its subject archived, merged away or gone
+  (`withdrawnSince` of `release-requests.ts`); if so the value is taken out, zeroed and dropped, no row is written, and
+  the answer is that refusal through `answeredReleaseCode` as in 4g-2: `403 operation-revoked`, `423 sealed-locked`,
+  `409 sealed-subject-archived`, without `read` `403 release-denied` without a `reason` for the two entry-level ones
+  (the contract's own codes, which the decision admits). A deleted entry comes with PR 8.
+- From the 4g-4 review: `callerStoreFor` builds the store from the config for `app.ts` and `main.ts` alike (R3); the
+  channel keys its hand-overs with `callerKey` (R4); only `GET` and `POST` take the value, so a `HEAD`, which Hono runs
+  through the `GET` route, answers `405 method-not-allowed` and takes nothing (S1); a caller that went away takes
+  nothing and the value stays (S2); the answer's own copy is zeroed at `finish` or `close` of Node's server response,
+  where there is one (S3); the channel middleware zeroes every request body once it is answered or refused (S4).
 - Zeroing at the answer: the `Response` of `@hono/node-server` keeps the very bytes it is given until it is sent, so the
   answer gets a copy of its own (`new Uint8Array`, never the pool of `Buffer.from`) and the store's buffer is zeroed at
   once; `Content-Length` keeps `holdAnswers` (D432) from reading the body into a further copy. The channel zeroes its
@@ -8209,14 +8220,18 @@ endpoint. No migration. Choices beyond the cut, proposed for the review:
   for `caller`.
 
 Residual (spike S6, named by the cut): copies outside the zeroed buffers stay until they are collected or overwritten:
-the socket and TLS buffers and the request stream of the frame, the answer's own copy until it is sent, the client's
-copy. A crash leaves the store to the operating system.
+the socket and TLS buffers and the request stream of the frame, the answer's own copy until it is sent (without a
+server response, as in `app.request`, until it is collected), the client's copy. Node cannot lock its memory, so a
+held value can reach swap or a core dump; the operator guide asks for no swap and `LimitCORE=0`
+([Install without Docker](guide/install-bare-metal.md), [Security for operators](guide/security.md)). A crash leaves
+the store to the operating system.
 
 **4g done.** Release on the host is complete: storage (4g-1), request and status (4g-2), the channel (4g-3) and the sink
 `caller` (4g-4). The three locks stay (c1): no `sealed` block in production until PR 8, no writer of `confirm` rows in
 PR 4, no holder before 4i; with the block and no holder a `caller` request only expires, without the block it is
 `409 sealed-off` (tested). Conditions for 4i: the holder sends a `caller` value only as the frame's part, never in the
 signed outcome, and only for a request it decided `released`; it sends the frame once more only after a `503
-caller-store-full` or a lost answer, before the grace. For 5e: `sealed_release_status` takes the value through the same
+caller-store-full` or a lost answer, before the grace; a body without a part ends without a newline (R5 of the 4g-4
+review), since the first newline starts the part. For 5e: `sealed_release_status` takes the value through the same
 `takeCallerValue`, so the tool and the route hand it out once between them.
 
