@@ -180,6 +180,64 @@ docker exec groundnote groundnote doctor
   means: [Operations](operations.md#doctor-lines).
 - Connect a client: [Connect MCP clients](mcp-clients.md).
 
+## Optional: stage b (semantic search)
+
+Stage b finds rules by meaning, with a local embedding model. Without it only stage a (keyword search) runs. The
+image carries the runtime but not the model. The model runs inside the container; no text leaves the host
+([Providers](../providers.md)). Do this after the check above is green.
+
+> [!WARNING]
+> `groundnote model fetch` downloads the model files once from `huggingface.co` and checks each file by SHA-256.
+> This is the only step that needs that outbound connection. Get the operator's agreement before you run it.
+
+1. Allow `local` in the scope and switch stage b on. In `/srv/groundnote/groundnote.json` change the scope to
+   `{ "name": "sales", "providers_allowed": ["local"] }` and add a `search` block:
+
+   ```json
+   "search": { "semantic": { "enabled": true, "model": "granite-embedding-311m-multilingual-r2" } }
+   ```
+
+   Use `granite-embedding-97m-multilingual-r2` instead if the host is small. `model_dir` is optional;
+   the default `<data dir>/models` lies in the volume `groundnote-data`.
+
+2. Fetch the model into the data volume. The command is repeatable and prints one line per file.
+
+   ```sh
+   docker exec groundnote groundnote model fetch
+   docker exec groundnote groundnote model verify
+   ```
+
+   Expected: every line starts with `ok`, exit code 0. Disk: 348 MB for the 311m model, 124 MB for the 97m model.
+   To fetch the other model pass `--model <id>`.
+
+3. Give the container enough memory. After loading, the process takes about 1.6 GB (311m) or 0.85 GB (97m).
+   Reading PDF attachments adds up to about 0.5 GB that the process keeps, and about 0.3 GB more while a large
+   one is read (measured in this image). Set a limit of at least 3 GB for the 311m model, or use the 97m model
+   on a smaller host, then restart so the service reads the new config:
+
+   ```sh
+   docker update --memory 3g --memory-swap 3g groundnote
+   docker restart groundnote
+   ```
+
+   Add `--memory 3g --memory-swap 3g` to the `docker run` command of step 5 as well, so a rebuilt container keeps it.
+
+4. Check. The rules of each scope are embedded in the background after the start.
+
+   ```sh
+   docker exec groundnote groundnote doctor
+   docker exec groundnote groundnote vector-index status
+   ```
+
+   `doctor` shows `stage-b-model` as `ok`. `vector-index status` prints one line per scope, such as
+   `sales granite-embedding-311m-multilingual-r2: 120 of 120 embedded, 0 of another model`; wait until
+   `embedded` equals `of`. If the model is missing, the start logs `semantic-unavailable` and search answers
+   with stage a alone (`stages.b` is `failed`); repeat step 2. Switching the model later re-embeds every scope.
+
+To go back, set `search.semantic.enabled` to `false` (or remove `local` from `providers_allowed`), then
+`docker restart groundnote`. Stage b is off again and search uses stage a alone. The model files stay in the
+volume; delete `/data/models` there to free the disk, and remove the memory limit if you no longer need it.
+
 ## Update the image
 
 Back up first, then rebuild and replace the container with the same volumes. Migrations run when the

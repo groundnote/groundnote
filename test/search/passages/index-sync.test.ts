@@ -15,7 +15,7 @@ import { closeStores, NOW, openStores, tempDir, type Stores } from "../../suppor
 import { jamieRequest } from "../../domain/sources-fixtures.js";
 
 const PAGE = "notion:0f1e2d3c-4b5a-4968-8776-655443322110";
-const SPEC = { ...MODELS["bge-m3"], dims: 4 };
+const SPEC = { ...MODELS["granite-embedding-311m-multilingual-r2"], dims: 4 };
 const SEARCH = searchSettings(parseConfig(validConfig()));
 const log = { info: () => undefined, warn: () => undefined, error: () => undefined } as never;
 

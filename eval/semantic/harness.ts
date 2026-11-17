@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import type { Config } from "../../src/config/file.js";
-import { parseConfig } from "../../src/config/file.js";
+import { DEFAULT_SEMANTIC_MODEL, parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
 import { reindexRule } from "../../src/db/fts.js";
 import type { OpsStore } from "../../src/db/ops-store.js";
@@ -25,9 +25,9 @@ import { loadTransformersEmbedder } from "../../src/search/semantic/transformers
 import { missingVectors, nearest, writeVectors } from "../../src/search/semantic/vector-store.js";
 import { insert, jamieSource, openStores, ruleRow, version, type Stores } from "../../test/support/db.js";
 
-/** `--model <id>` of a runner, default bge-m3; refuses an id the model table does not know. */
+/** `--model <id>` of a runner, default the configuration default; refuses an id the model table does not know. */
 export function specOf(id: string | undefined): ModelSpec {
-  const wanted = id ?? "bge-m3";
+  const wanted = id ?? DEFAULT_SEMANTIC_MODEL;
   if (!Object.hasOwn(MODELS, wanted)) throw new Error(`--model must be one of ${Object.keys(MODELS).join(", ")}`);
   return MODELS[wanted as ModelId];
 }
@@ -153,7 +153,7 @@ export async function embedAll(db: Db, embedder: Embedder, now: Date): Promise<n
 // ---------- configuration and stages ----------
 
 /** A `groundnote.json` with stage b (and c when asked) on for every scope, parsed by the real parser. */
-export function evalConfig(scopes: readonly string[], modelDir: string, reranker: boolean, model: ModelId = "bge-m3", threshold?: number, timeoutMs?: number): Config {
+export function evalConfig(scopes: readonly string[], modelDir: string, reranker: boolean, model: ModelId = DEFAULT_SEMANTIC_MODEL, threshold?: number, timeoutMs?: number): Config {
   return parseConfig({
     instance: "eval",
     zone: "Europe/Berlin",

@@ -14,7 +14,7 @@ Copyright Filippo Valsorda, with its dependencies @noble/ciphers, @noble/curves,
 The container image (ghcr.io/groundnote/groundnote) includes sharp 0.35.5
 (https://github.com/lovell/sharp), Apache License 2.0, which @huggingface/transformers loads,
 and with it the prebuilt libvips 8.18.7 and the libraries it needs, as the package
-@img/sharp-libvips-linuxmusl-x64 or -arm64 1.3.4 (https://github.com/lovell/sharp-libvips),
+@img/sharp-libvips-linux-x64 or -arm64 1.3.4 (https://github.com/lovell/sharp-libvips),
 licensed under the GNU Lesser General Public License, version 3 or later (see
 licenses/LGPL-3.0-or-later.txt, which also holds the GNU General Public License, version 3, it
 refers to). Of the libraries bundled there, libvips, glib, pango, fribidi, librsvg, libheif,
@@ -33,22 +33,24 @@ https://github.com/groundnote/groundnote/issues.
 The container image also contains, beside the npm packages in /app/node_modules (each with its
 own license file there):
 
-- Alpine Linux 3.24 (https://alpinelinux.org) as its base, with the packages its Dockerfile adds
-  (libstdc++, sqlite, age, openssh-keygen) and their dependencies. The list with versions is
-  /lib/apk/db/installed in the image; the SBOM attached to every release image names each
-  package with its license. Under copyleft licenses are: busybox, busybox-binsh, ssl_client,
-  apk-tools, libapk, alpine-baselayout, alpine-baselayout-data and scanelf (GPL-2.0-only),
-  musl-utils (in part GPL-2.0-or-later), readline (GPL-3.0-or-later, used by the sqlite3 shell),
-  libgcc and libstdc++ (GPL-2.0-or-later and LGPL-2.1-or-later, as Alpine declares them) and ca-certificates-bundle (MPL-2.0 and MIT). Their license texts are in licenses/
-  (GPL-2.0-only.txt, GPL-3.0-or-later.txt, LGPL-2.1-or-later.txt, MPL-2.0.txt).
-  Source code: the build recipe of every package is in Alpine's aports repository
-  (https://gitlab.alpinelinux.org/alpine/aports, branch 3.24-stable), and Alpine keeps the
-  source archives it built from. For three years after a release that ships them, the
+- Debian GNU/Linux 13 "trixie" (https://www.debian.org), the debian:trixie-slim image, as its
+  base, with the packages its Dockerfile adds (libstdc++6, sqlite3, age, openssh-client,
+  ca-certificates) and their dependencies, all from Debian's main archive. The list with
+  versions is /var/lib/dpkg/status in the image; the SBOM attached to every release image names
+  each package with its licenses. Many of them, among them glibc, coreutils, bash, util-linux,
+  readline, libstdc++6, perl-base and openssh-client, are wholly or in part under the GNU GPL or
+  LGPL (versions 1 to 3), ca-certificates under the Mozilla Public License 2.0 and libdb5.3 under
+  the Sleepycat license. The license of every package is /usr/share/doc/<package>/copyright in
+  the image, and the GNU, Mozilla and Artistic license texts these refer to are in
+  /usr/share/common-licenses.
+  Source code: Debian keeps the source package of every version it published at
+  https://snapshot.debian.org (to browse: https://sources.debian.org); the name and version in
+  /var/lib/dpkg/status lead to it. For three years after a release that ships them, the
   maintainers send the corresponding source of these GPL and LGPL packages on request: open an
   issue at https://github.com/groundnote/groundnote/issues.
-- Node.js (https://nodejs.org), the binary of the official node:22-alpine image, MIT license
+- Node.js (https://nodejs.org), the binary of the official node:22-trixie-slim image, MIT license
   with the licenses of the libraries Node.js bundles; see licenses/node-LICENSE.txt (from
-  Node.js 22.23.4; the file of another version is LICENSE at its tag in
+  Node.js 22.23.5; the file of another version is LICENSE at its tag in
   https://github.com/nodejs/node).
 - Litestream (https://github.com/benbjohnson/litestream), Apache License 2.0 (see LICENSE), the
   release binary, with the Go modules compiled into it, all under permissive licenses (Apache

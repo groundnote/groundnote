@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfigFile, modelDirOf } from "../config/file.js";
+import { DEFAULT_SEMANTIC_MODEL, loadConfigFile, modelDirOf } from "../config/file.js";
 import { fetchModel, ModelFetchError, verifyModelFiles } from "../search/semantic/model-files.js";
 import { MODELS, type ModelId } from "../search/semantic/models.js";
 import { JSON_FLAG, none } from "./cli-args.js";
@@ -21,7 +21,7 @@ async function modelCommand(action: "fetch" | "verify", args: string[], io: Comm
   none(positionals);
   if (values.model !== undefined && !isModelId(values.model)) throw new CommandUsageError(`--model must be one of ${Object.keys(MODELS).join(", ")}`);
   const config = loadConfigFile(resolve(io.cwd, io.env.GROUNDNOTE_CONFIG ?? "./groundnote.json"));
-  const configured = config.search.semantic.enabled ? config.search.semantic.model : "bge-m3";
+  const configured = config.search.semantic.enabled ? config.search.semantic.model : DEFAULT_SEMANTIC_MODEL;
   const spec = MODELS[values.model ?? configured];
   const modelDir = modelDirOf(config, resolve(io.cwd, io.env.GROUNDNOTE_DATA_DIR ?? "./data"));
 

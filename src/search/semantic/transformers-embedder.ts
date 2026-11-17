@@ -69,7 +69,7 @@ export function poolBatch(output: TensorLike, mask: TensorLike, spec: ModelSpec)
   const vectors: Float32Array[] = [];
   for (let i = 0; i < batch; i++) {
     const tokens = output.data.subarray(i * length * dims, (i + 1) * length * dims);
-    vectors.push(pool(tokens, dims, maskValues.slice(i * length, (i + 1) * length), spec.pooling));
+    vectors.push(pool(tokens, dims, maskValues.slice(i * length, (i + 1) * length)));
   }
   return vectors;
 }

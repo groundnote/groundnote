@@ -1,0 +1,123 @@
+# License ids check-image-licenses.sh accepts for Debian packages (purl pkg:deb) beside its
+# permissive ones. syft reads them from /usr/share/doc/<pkg>/copyright, which the image ships,
+# and joins all of them with AND, also those of a single file (docs, tests, build scripts).
+# All occur in the debian:trixie-slim layer of the image as of 2026-11-17 (amd64 and arm64);
+# every package there is from Debian main, which Debian admits only under DFSG-free terms.
+# A new id fails the check until a maintainer adds it here with its reason.
+# Format: <id> <reason>. Copyleft texts: /usr/share/common-licenses or the copyright file.
+
+# Copyleft (GNU and others); NOTICE offers the source.
+GPL-1.0-only copyleft; text in /usr/share/common-licenses/GPL-1
+GPL-1.0-or-later copyleft; text in /usr/share/common-licenses/GPL-1
+GPL-2.0-only copyleft; text in /usr/share/common-licenses/GPL-2
+GPL-2.0-or-later copyleft; text in /usr/share/common-licenses/GPL-2
+GPL-3.0-only copyleft; text in /usr/share/common-licenses/GPL-3
+GPL-3.0-or-later copyleft; text in /usr/share/common-licenses/GPL-3
+LGPL-2.0-only copyleft; text in /usr/share/common-licenses/LGPL-2
+LGPL-2.0-or-later copyleft; text in /usr/share/common-licenses/LGPL-2
+LGPL-2.1-only copyleft; text in /usr/share/common-licenses/LGPL-2.1
+LGPL-2.1-or-later copyleft; text in /usr/share/common-licenses/LGPL-2.1
+LGPL-3.0-only copyleft; text in /usr/share/common-licenses/LGPL-3
+LGPL-3.0-or-later copyleft; text in /usr/share/common-licenses/LGPL-3
+LicenseRef-GPL GPL without a version in the copyright file; text in /usr/share/common-licenses
+LicenseRef-LGPL LGPL without a version in the copyright file; text in /usr/share/common-licenses
+LicenseRef-GPL-2--with-link-exception GPL-2.0 with an exception that allows linking
+LicenseRef-LGPL-2.1--with-link-exception LGPL-2.1 with an exception that allows linking
+LicenseRef-GPL-3--WITH-BISON-EXCEPTION GPL-3.0 with Bison's exception for generated parsers
+LicenseRef-GPL-3.0-or-later-WITH-Autoconf-exception-macro GPL-3.0 with Autoconf's exception for macros
+SMAIL-GPL debianutils; GPL-style copyleft of smail
+MPL-2.0 ca-certificates; file-level copyleft; text in /usr/share/common-licenses/MPL-2.0
+MS-PL libdb5.3t64; Microsoft Public License, OSI-approved, file-level copyleft
+Sleepycat libdb5.3t64; Berkeley DB, OSI-approved copyleft: the source of programs using it must be obtainable
+Artistic-2.0 perl-base; OSI-approved
+Artistic-dist perl-base; Perl's Artistic License as distributed with Perl
+LicenseRef-Artistic Perl's Artistic License (dual with GPL in perl, openssl, libdb); text in /usr/share/common-licenses/Artistic
+
+# Documentation licenses (manuals inside the packages).
+GFDL-1.3-only free documentation license; text in /usr/share/common-licenses/GFDL-1.3
+LicenseRef-GFDL GFDL without a version; readline's manuals, without invariant sections
+LicenseRef-GFDL-3 GFDL 1.3 of gzip's manual
+LicenseRef-GFDL-NIV-1.3 GFDL 1.3 without invariant sections
+LicenseRef-GFDL-NIV-1.3- GFDL 1.3 or later without invariant sections (syft drops the "+")
+LicenseRef-GFDL-1.3--no-invariant GFDL 1.3 without invariant sections
+LicenseRef-FSF-manpages verbatim copying of FSF manual pages
+Latex2e bash, libcom-err2; permissive license of LaTeX2e documentation
+CC-BY-3.0 mawk; attribution only
+
+# License texts licensed verbatim (the GPL document itself and similar).
+LicenseRef-noderivs liblzma5; covers only the files COPYING.GPLv2/GPLv3/LGPLv2.1 (the license texts)
+LicenseRef-DONT-CHANGE-THE-GPL perl-base; the GPL text may be copied but not changed
+LicenseRef-verbatim base-files; the license texts in /usr/share/common-licenses
+
+# Permissive variants of BSD, MIT, ISC and others.
+BSD-4-Clause permissive with advertising clause
+BSD-4-Clause-UC permissive with advertising clause (University of California)
+BSL-1.0 permissive (Boost Software License)
+Beerware permissive
+curl permissive (curl license)
+FSFAP permissive (FSF all-permissive)
+FSFUL permissive (FSF unlimited)
+FSFULLR permissive (FSF unlimited, with retention)
+Kazlib libcom-err2; permissive
+SunPro libc6; permissive (Sun Microsystems)
+Unicode-DFS-2016 permissive (Unicode data files)
+LicenseRef-Unicode permissive (Unicode data files)
+LicenseRef-Expat MIT (Debian's name for it)
+LicenseRef-Expat-with-advertising-restriction openssh-client; MIT that forbids using the author's name in advertising
+LicenseRef-MIT-X11 MIT/X11
+LicenseRef-MIT-like MIT variant
+LicenseRef-MIT-like-Lord MIT variant
+LicenseRef-MIT-old MIT variant
+LicenseRef-ISC-no-attribution ISC without the attribution clause
+LicenseRef-ISC-Original ISC, original wording
+LicenseRef-OpenSSH openssh-client; permissive OpenSSH terms
+LicenseRef-BSD-2-clause-author BSD-2-Clause variant
+LicenseRef-BSD-2-clause-verbatim BSD-2-Clause variant
+LicenseRef-BSD-3-clause-Aaron-D-Gifford BSD-3-Clause variant
+LicenseRef-BSD-3-clause-author BSD-3-Clause variant
+LicenseRef-BSD-3-clause-Berkeley BSD-3-Clause variant
+LicenseRef-BSD-3-clause-Cambridge BSD-3-Clause variant
+LicenseRef-BSD-3-clause-Carnegie BSD-3-Clause variant
+LicenseRef-BSD-3-clause-fjord BSD-3-Clause variant
+LicenseRef-BSD-3-clause-GENERIC BSD-3-Clause variant
+LicenseRef-BSD-3-clause-John-Birrell BSD-3-Clause variant
+LicenseRef-BSD-3-clause-Oracle BSD-3-Clause variant
+LicenseRef-BSD-3-clause-Regents BSD-3-Clause variant
+LicenseRef-BSD-3-Clause-Variant BSD-3-Clause variant
+LicenseRef-BSD-3-clause-WIDE BSD-3-Clause variant
+LicenseRef-BSD-3-clause-with-weird-numbering BSD-3-Clause variant
+LicenseRef-BSD-4-Clause-CMU BSD-4-Clause variant
+LicenseRef-BSD-4-clause-POWERDOG BSD-4-Clause variant
+LicenseRef-BSD-5-clause-Peter-Wemm BSD variant
+LicenseRef-BSD-like-Spencer BSD variant (Henry Spencer's regex)
+LicenseRef-BSD-tcp-wrappers BSD variant
+LicenseRef-BSD-variant BSD variant
+LicenseRef-BSLA util-linux; BSD variant
+LicenseRef-Mazieres-BSD-style BSD variant
+LicenseRef-Powell-BSD-style BSD variant
+LicenseRef-BZIP permissive (bzip2)
+LicenseRef-Carnegie permissive (Carnegie Mellon)
+LicenseRef-CORE-MATH libc6; permissive (MIT terms of CORE-MATH)
+LicenseRef-DEC libc6; permissive (Digital Equipment)
+LicenseRef-GAP permissive (GNU all-permissive)
+LicenseRef-IBM libc6; permissive (IBM)
+LicenseRef-Inner-Net libc6; BSD variant (Inner Net)
+LicenseRef-pcre permissive (PCRE, BSD)
+LicenseRef-PCRE permissive (PCRE, BSD)
+LicenseRef-permissive permissive
+LicenseRef-permissive-nowarranty permissive
+LicenseRef-REGCOMP permissive (regcomp)
+LicenseRef-REGCOMP- permissive (regcomp)
+LicenseRef-TCL-like permissive (Tcl)
+LicenseRef-TEXT-TABS perl-base; permissive
+LicenseRef-Univ-Coimbra libc6; permissive
+
+# Public domain.
+LicenseRef-public-domain public domain
+LicenseRef-public-domain-md4 public domain
+LicenseRef-public-domain-md5 public domain
+LicenseRef-public-domain-s-s-d public domain
+LicenseRef-public-domain-sha1 public domain
+LicenseRef-PD public domain
+LicenseRef-PD-debian public domain (Debian packaging files)
+LicenseRef-SDBM-PUBLIC-DOMAIN public domain
