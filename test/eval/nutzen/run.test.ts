@@ -160,10 +160,15 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
 
   it("refuses bge-m3 and Qwen, a model without --stages ab and ab without a model", async () => {
     const w = world();
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     for (const model of ["bge-m3", "qwen3-embedding-0.6b"]) {
       expect(await main(["run", "--stages", "ab", "--model", model], w.deps)).toBe(64);
       expect(w.err.at(-1)).toMatch(/^- error=model-refused /);
     }
+    // refused before anything runs: no model loaded, no run directory, no history line
+    expect(w.runDirModes).toEqual([]);
+    expect(runDirs(w.dir)).toEqual([]);
+    expect(existsSync(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(false);
     expect(await main(["run", "--model", GRANITE.id], w.deps)).toBe(64);
     expect(await main(["run", "--stages", "ab"], w.deps)).toBe(64);
     expect(await main(["run", "--stages", "abc", "--model", GRANITE.id], w.deps)).toBe(64);
@@ -204,6 +209,8 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     const fresh = join(w.dir, "nutzen", ".run-fresh1");
     mkdirSync(fresh, { mode: 0o700 });
     expect(await main(["run", ...AB], w.deps)).toBe(69);
+    // while the model loaded there were two run directories, the fresh one and this run's (700); the throw removed this run's
+    expect(w.runDirModes).toEqual([0o700, 0o700]);
     expect(w.err).toEqual([expect.stringMatching(/^acme error=model-missing /)]);
     expect(w.out.at(-1)).toBe("acme fehler model-missing");
     expect(runDirs(w.dir)).toEqual([".run-fresh1"]);
