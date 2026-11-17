@@ -165,7 +165,7 @@ async function ready(options: OpOptions & { sealed?: unknown } = {}): Promise<Fi
   return Object.assign(f, { sid, op });
 }
 
-const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature };
+const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined };
 
 /** The always-on holder's signed outcome for a stored request, through the writer of 4g-1. */
 async function outcome(f: Fixture, id: string, change: Record<string, unknown> = {}): Promise<void> {
