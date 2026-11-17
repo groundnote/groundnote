@@ -158,7 +158,8 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    one the host serves no strict epoch 1 for, is `sealed-first-use-no-bootstrap` (exit 1). `first-use` takes the lock
    of `state_dir`: for a new scope later on, stop the service first, run `first-use`, then start the service again.
    After the first `first-use` the holder is still a fresh state with the scope pinned, and `resume` refuses with
-   `sealed-holder-fresh-unlisted` until the revocation lists arrive (sub-PR 4h).
+   `sealed-holder-fresh-unlisted` until a signer has sent the revocation list of each served scope for this state
+   (`groundnote sealed revocations resend`) over the direct path.
 
 3. Run the holder as a service of the holder user (launchd on macOS). It holds the lock of `state_dir`; a second
    `run` on the same directory answers `sealed-holder-state-busy`. SIGTERM ends it at once, also during a poll the
@@ -254,8 +255,9 @@ then start the service again. `keyholder run` starts and logs `holder-started`, 
   ```
 
   It removes exactly the stop files it read; one added meanwhile stays. Out of a fresh state it refuses with
-  `sealed-holder-fresh-unlisted` while a scope the holder serves has no signed revocation list for its state id;
-  those lists arrive with a later part, so until then a fresh holder with a pinned scope stays fresh.
+  `sealed-holder-fresh-unlisted`, naming the scopes, while a scope the holder serves has no revocation list for its
+  state id that a signer of the scope's pinned strict chain signed and whose revocations the holder all holds. The
+  lists arrive over the direct path (`direct.listen` in the holder's file) with `groundnote sealed revocations resend`.
 
 ### After a restore of `state_dir`
 

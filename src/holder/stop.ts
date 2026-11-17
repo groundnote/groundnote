@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Instant } from "../domain/schemas.js";
 import { writeAtomically } from "../sealed/atomic-file.js";
 import { HolderError } from "./config.js";
+import { HeldRevocations, unlistedScopes } from "./revocations.js";
 import { openState, spoolFresh, STOP_DIR, type OpenStateInput } from "./state.js";
 
 /**
@@ -111,7 +112,10 @@ export function liftStops(stateDir: string, read: StopRead): string[] {
   return names;
 }
 
-export type ResumeInput = OpenStateInput;
+/** `keygen`: the checked `ssh-keygen` of the holder's file, which checks each list's signature (4h). */
+export interface ResumeInput extends OpenStateInput {
+  keygen: string;
+}
 
 /**
  * What `resume` lifted, and the last accepted manifest of `manifest.json` at this moment, the holder's own (S8,
@@ -127,8 +131,8 @@ export interface ResumeResult {
 /**
  * Lifts the stop and the fresh state, only while no `run` holds the lock (`sealed-holder-state-busy`). A compare-and-swap
  * (U3): every stop it read must parse, and it removes exactly those names, so a stop added meanwhile stays. Out of a
- * fresh state it refuses while a served scope lacks its `SealedRevocationList` for this `state_id`; the lists and their
- * check arrive with 4h, so until then every served scope counts as unlisted (`sealed-holder-fresh-unlisted`).
+ * fresh state it refuses while a served scope lacks its `SealedRevocationList` for this `state_id` that passes
+ * `unlistedScopes` (16.14 4h, U1): `sealed-holder-fresh-unlisted` with the scopes that lack it.
  */
 export async function resume(input: ResumeInput): Promise<ResumeResult> {
   const state = openState(input);
@@ -138,9 +142,9 @@ export async function resume(input: ResumeInput): Promise<ResumeResult> {
     const unparsed = [...read.stops].filter(([, stop]) => stop === null).map(([name]) => name);
     if (unparsed.length > 0) throw new HolderError("sealed-holder-state-corrupt", `stop files that do not parse: ${unparsed.join(", ")}`);
     const current = state.current();
-    const served = state.servedScopes();
-    if (current.fresh && served.length > 0) {
-      throw new HolderError("sealed-holder-fresh-unlisted", `no SealedRevocationList for state ${current.state_id} in: ${served.join(", ")}`);
+    const unlisted = current.fresh ? await unlistedScopes({ state, held: new HeldRevocations(state), keygen: input.keygen, instance: input.instance, holder: input.holder }, state.servedScopes()) : [];
+    if (unlisted.length > 0) {
+      throw new HolderError("sealed-holder-fresh-unlisted", `no SealedRevocationList for state ${current.state_id} in: ${unlisted.join(", ")}`);
     }
     const removed = liftStops(input.dir, read);
     if (current.fresh) await state.setState({ ...current, fresh: false });
@@ -157,7 +161,7 @@ export async function resume(input: ResumeInput): Promise<ResumeResult> {
  * the two leaves a fresh state with the old lower bound, which is stricter, and a second `reset-state` empties it.
  * `manifest_emptied`: `manifest.json` was there and holds no manifest now (4f-1e-2b-2 point 5).
  */
-export async function resetState(input: ResumeInput): Promise<{ state_id: string; manifest_emptied: boolean }> {
+export async function resetState(input: OpenStateInput): Promise<{ state_id: string; manifest_emptied: boolean }> {
   const state = openState(input);
   try {
     const next = { ...state.current(), state_id: randomBytes(16).toString("hex"), created_at: input.now.toISOString(), fresh: true };

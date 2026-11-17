@@ -7,11 +7,12 @@ import { REDACTED_TEXT } from "../db/redaction-columns.js";
 import { blobTierAllowed, canonicalJson, parseSignedStatement, verifyScopeStatement, type SealedContext, type SignedBytes } from "../sealed/chain.js";
 import { operationLifetime, revocationState, verifyOperation } from "../sealed/operation.js";
 import { writeAtomically } from "../sealed/atomic-file.js";
-import { checkPrivate, openPinStore, PinStoreError, withLock, type PinStore } from "../sealed/pin-store.js";
+import { checkPrivate, openPinStore, withLock, type PinStore } from "../sealed/pin-store.js";
 import { SEALED_REF } from "../sealed/ref.js";
 import { OpId, SealedScopeName, SealedSid, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { comparePin, NextAnswer } from "./cli-sealed-create.js";
+import { checkLevels, deliverToAll, fromStore, readAddresses, signerDir, signingHolders, unreceiptedWarning, type DirectHolder } from "./cli-sealed-direct.js";
 import { signingStart, sshSignWith } from "./cli-sealed-sign.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
@@ -94,29 +95,6 @@ export function revokedSid(op: SealedOperation, revocations: readonly Revocation
   });
 }
 
-function fromStore<T>(read: () => T): T {
-  try {
-    return read();
-  } catch (error) {
-    if (error instanceof PinStoreError) throw new CommandError(error.code, error.detail);
-    throw error;
-  }
-}
-
-function signerDir(io: CommandIo, instance: string, scope: string): string {
-  return join(dirname(cliConfigPath(io)), "sealed-signer", instance, scope);
-}
-
-/**
- * `sealed-signer`, `<instance>` and `<scope>`, as far as they exist, each 0700 and the own user's, as `openPinStore`
- * checks its levels: a directory others may write could hide a revocation, so a missing file is no reason to skip it.
- */
-function checkLevels(dir: string): void {
-  fromStore(() => {
-    for (const level of [dirname(dirname(dir)), dirname(dir), dir]) if (existsSync(level)) checkPrivate(level, "dir");
-  });
-}
-
 function parsedLine(line: string): unknown {
   try {
     return JSON.parse(line);
@@ -125,8 +103,11 @@ function parsedLine(line: string): unknown {
   }
 }
 
-/** Every revocation this signer signed for the scope, each parsed again as signed; one that does not parse stops the tool. */
-export function readRevocations(dir: string): Revocation[] {
+/**
+ * Every revocation this signer signed for the scope, as signed and parsed again, in the order kept; one that does not
+ * parse stops the tool.
+ */
+export function readSignedRevocations(dir: string): { signed: { statement: string; signature: string }; statement: Revocation }[] {
   const path = join(dir, REVOCATIONS);
   checkLevels(dir);
   if (!existsSync(path)) return [];
@@ -136,9 +117,13 @@ export function readRevocations(dir: string): Revocation[] {
   return readFileSync(path, "utf8").split("\n").filter((line) => line !== "").map((line) => {
     const stored = StoredRevocation.safeParse(parsedLine(line));
     const parsed = stored.success ? parseSignedStatement(REVOKE_NAMESPACE, Buffer.from(stored.data.statement, "utf8")) : null;
-    if (parsed?.ok !== true) throw new CommandError("sealed-signer-state-corrupt", `${path} holds a line that is no signed revocation`);
-    return parsed.statement;
+    if (!stored.success || parsed?.ok !== true) throw new CommandError("sealed-signer-state-corrupt", `${path} holds a line that is no signed revocation`);
+    return { signed: stored.data, statement: parsed.statement };
   });
+}
+
+export function readRevocations(dir: string): Revocation[] {
+  return readSignedRevocations(dir).map((kept) => kept.statement);
 }
 
 /** Appended by rename under a lock (0700, 0600), before the revocation leaves the machine. */
@@ -160,15 +145,9 @@ interface Signer {
   keyFile: string;
   strict: StrictRecipientSet;
   /** Holders of the pinned chains with a `signing_key`: each owes a receipt for a revocation (P14). */
-  holders: string[];
+  holders: DirectHolder[];
   store: PinStore;
   dir: string;
-}
-
-function holdersOf(store: PinStore): string[] {
-  const { strict, standard } = store.pinned();
-  const all = [...(strict?.set.recipients ?? []), ...(standard?.set.recipients ?? [])];
-  return [...new Set(all.flatMap((r) => (r.kind === "recovery" ? [] : [r.holder])))].sort();
 }
 
 /**
@@ -202,7 +181,7 @@ function signerOf(args: string[], io: CommandIo, command: string): { signer: Sig
   const start = signingStart(io, { key: values.key, sshKeygen: values["ssh-keygen"], scope: scope.data }, () => fromStore(() => openPinStore({ root, instance: instance.data, scope: scope.data, create: false })));
   const ctx = { keygen: start.keygen, instance: instance.data, scope: scope.data };
   const { store } = start;
-  return { signer: { ctx, op: op.data, keyFile: start.keyFile, strict: start.strict, holders: holdersOf(store), store, dir: signerDir(io, instance.data, scope.data) }, json: values.json === true };
+  return { signer: { ctx, op: op.data, keyFile: start.keyFile, strict: start.strict, holders: signingHolders(store.pinned()), store, dir: signerDir(io, instance.data, scope.data) }, json: values.json === true };
 }
 
 class Alarm extends Error {
@@ -273,8 +252,9 @@ async function sign(args: string[], io: CommandIo): Promise<number> {
 }
 
 /**
- * A `revoke-op` signed here, checked against the pinned strict epoch, kept in the own state, then sent. No holder can
- * receipt it before 4h, so the tool warns for every holder of the pinned chains and names the holder stop as the remedy.
+ * A `revoke-op` signed here, checked against the pinned strict epoch, kept in the own state, then sent straight to every
+ * holder with a `signing_key` of the pinned chains and only then to the host (16.14 4h), so a host that is down or
+ * withholds delays no holder. The warning names only the holders without a valid receipt, and the holder stop.
  */
 async function revoke(args: string[], io: CommandIo): Promise<number> {
   const { signer: s, json } = signerOf(args, io, "revoke");
@@ -286,12 +266,16 @@ async function revoke(args: string[], io: CommandIo): Promise<number> {
   const checked = await verifyScopeStatement(s.ctx, s.strict, REVOKE_NAMESPACE, signed);
   if (!checked.ok) throw new CommandError(checked.code, "the revocation does not hold against the pinned strict epoch; nothing sent");
   keepRevocation(s.dir, { statement: text, signature });
+  const direct = { io, ctx: s.ctx, dir: s.dir, addresses: readAddresses(io, s.ctx.instance) };
+  const missing = await deliverToAll(direct, s.holders, { statement: text, signature });
+  const receipted = s.holders.filter((h) => !missing.some((m) => m.holder === h.holder)).map((h) => h.holder);
+  io.stderr(`receipted over the direct path by ${receipted.length === 0 ? "no holder" : receipted.join(", ")}\n`);
+  if (missing.length > 0) io.stderr(unreceiptedWarning(missing));
   const reply = await callApi(io, apiCredential(io), "sealedOperationRevoke", { params: { op: s.op }, query: { scope: s.ctx.scope }, body: { statement: text, signature } });
-  const answer = { ...(isRecord(reply.body) ? reply.body : {}), receipts_missing: s.holders };
+  const answer = { ...(isRecord(reply.body) ? reply.body : {}), receipts_missing: missing.map((m) => m.holder) };
   emit(io, json, answer, () => {
     io.stderr(`revoked ${s.op} of ${s.ctx.scope}, stored by the host\n`);
   });
-  io.stderr(`WARNING: no receipt yet from ${s.holders.length === 0 ? "any holder" : s.holders.join(", ")}; receipts come over the direct path (4h). Until each holder has sent one, set the holder stop on its machine if this operation must not release.\n`);
   return EXIT.ok;
 }
 

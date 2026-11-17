@@ -5,7 +5,8 @@ import { HolderError } from "../../src/holder/config.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
 import { bootId, localHostId, localIdPath, readMachineId, type Host } from "../../src/holder/lock.js";
 import { CORE_FILES, openState, readSpool, SerialWriter, STOP_DIR, type OpenStateInput } from "../../src/holder/state.js";
-import { addStop, liftStops, readStops, resetState, resume, StopWatch } from "../../src/holder/stop.js";
+import { addStop, liftStops, readStops, resetState, resume, StopWatch, type ResumeInput } from "../../src/holder/stop.js";
+import { KEYGEN } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 
 // The durable state of the always-on holder (architecture.md §16.14 4d-2). Every directory is a fresh tmpdir; nothing real.
@@ -15,8 +16,8 @@ const NOW = new Date("2026-11-12T10:00:00.000Z");
 
 const LOCAL = "a".repeat(64);
 
-function input(dir: string, overrides: Partial<OpenStateInput> = {}): OpenStateInput {
-  return { dir, instance: "inst-a", holder: "h-abcd1234", now: NOW, uid: UID, host: { machine: "machine-a", boot: "boot-now", local: LOCAL }, ...overrides };
+function input(dir: string, overrides: Partial<OpenStateInput> = {}): ResumeInput {
+  return { dir, instance: "inst-a", holder: "h-abcd1234", now: NOW, uid: UID, host: { machine: "machine-a", boot: "boot-now", local: LOCAL }, keygen: KEYGEN, ...overrides };
 }
 
 function spooledCodes(dir: string): string[] {

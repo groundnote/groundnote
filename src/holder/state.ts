@@ -105,7 +105,8 @@ const JSON_CORE = {
   [DATE_PINS_FILE]: { schema: DatePins, empty: { v: 1, pins: [] } },
 } as const;
 /** A signed statement as the holder keeps it: its exact text and the armored signature (16.8: "as signed"). */
-const SignedLine = z.object({ statement: z.string().min(2), signature: z.string().min(1) }).strict();
+export const SignedLine = z.object({ statement: z.string().min(2), signature: z.string().min(1) }).strict();
+export type SignedLine = z.infer<typeof SignedLine>;
 
 function errnoOf(error: unknown): string | undefined {
   return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
