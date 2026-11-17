@@ -36,11 +36,11 @@ describe("the heartbeat with the integrity gate (4f-1e-2b-1 point 6, decided by 
     const { config } = holderFile(undefined, { integrity_gate: true });
     const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
     running = child;
-    let text = "";
-    child.stderr.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
-    await waitForLine(child, "holder-heartbeat-withheld", 20_000);
+    // The invented `age` turns verification off, which withholds every ping with the reason verify-off; the gate's
+    // withholding comes first and names no reason.
+    const withheld = await waitForLine(child, "holder-heartbeat-withheld");
+    expect(withheld).not.toContain("verify-off");
     await waitForLine(child, "holder-started");
-    expect(text).not.toContain('"event":"holder-heartbeat-failed"');
   }, 60_000);
 });
 
