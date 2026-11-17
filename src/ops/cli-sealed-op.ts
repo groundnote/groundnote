@@ -12,7 +12,7 @@ import { SEALED_REF } from "../sealed/ref.js";
 import { OpId, SealedScopeName, SealedSid, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { JSON_FLAG } from "./cli-args.js";
 import { comparePin, NextAnswer } from "./cli-sealed-create.js";
-import { checkLevels, deliverToAll, fromStore, readAddresses, signerDir, signingHolders, unreceiptedWarning, type DirectHolder } from "./cli-sealed-direct.js";
+import { checkLevels, deliverToAll, fromStore, signerDir, signingHolders, unreceiptedWarning, type DirectHolder } from "./cli-sealed-direct.js";
 import { signingStart, sshSignWith } from "./cli-sealed-sign.js";
 import { apiCredential, cliConfigPath } from "./cli-credentials.js";
 import { callApi } from "./cli-http.js";
@@ -266,8 +266,7 @@ async function revoke(args: string[], io: CommandIo): Promise<number> {
   const checked = await verifyScopeStatement(s.ctx, s.strict, REVOKE_NAMESPACE, signed);
   if (!checked.ok) throw new CommandError(checked.code, "the revocation does not hold against the pinned strict epoch; nothing sent");
   keepRevocation(s.dir, { statement: text, signature });
-  const direct = { io, ctx: s.ctx, dir: s.dir, addresses: readAddresses(io, s.ctx.instance) };
-  const missing = await deliverToAll(direct, s.holders, { statement: text, signature });
+  const missing = await deliverToAll(io, s.ctx, s.dir, s.holders, { statement: text, signature });
   const receipted = s.holders.filter((h) => !missing.some((m) => m.holder === h.holder)).map((h) => h.holder);
   io.stderr(`receipted over the direct path by ${receipted.length === 0 ? "no holder" : receipted.join(", ")}\n`);
   if (missing.length > 0) io.stderr(unreceiptedWarning(missing));

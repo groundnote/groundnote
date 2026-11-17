@@ -34,6 +34,7 @@ const RESEND_CODES: Readonly<Record<Unreceipted, string>> = {
   "list-incomplete": "sealed-revocation-list-incomplete",
   mismatch: "sealed-receipt-mismatch",
   "no-receipt": "sealed-revoke-unreceipted",
+  "signer-state": "sealed-revoke-unreceipted",
 };
 
 function nonce(): string {

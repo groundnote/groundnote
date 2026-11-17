@@ -328,6 +328,21 @@ describe("groundnote sealed op revoke and show", () => {
     expect(h.f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_operation_revoke").get()).toEqual({ n: 1 });
   });
 
+  it("a broken direct.json leaves every holder unreceipted with its code and still sends the revocation to the host (S4)", async () => {
+    const h = await host();
+    const instance = join(h.home, ".config", "groundnote", "sealed-signer", "inst-a");
+    mkdirSync(instance, { recursive: true, mode: 0o700 });
+    writeFileSync(join(instance, "direct.json"), "{kein json", { mode: 0o600 });
+    const r = await cli(h, [...signArgs(h, "revoke"), "--json"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ op: h.op, receipts_missing: [keys.interactive.holder] });
+    expect(r.err).toContain(`from ${keys.interactive.holder} (signer-state: sealed-signer-state-corrupt)`);
+    expect(h.f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_operation_revoke").get()).toEqual({ n: 1 });
+    chmodSync(join(instance, "direct.json"), 0o644);
+    const wide = await cli(h, [...signArgs(h, "revoke"), "--json"]);
+    expect(wide.err).toContain(`from ${keys.interactive.holder} (signer-state: sealed-pin-store-permissions)`);
+  });
+
   it("show renders the stored statement without control characters", async () => {
     const h = await host();
     const r = await cli(h, ["sealed", "op", "show", h.op, "--scope", "acme"]);

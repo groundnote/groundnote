@@ -25,7 +25,7 @@ const RECEIPTS = "receipts.jsonl";
 const ADDRESSES = "direct.json";
 
 /** Why a holder has no valid receipt or state: never a value of its answer. `no-receipt`: none kept for its current state. */
-export type Unreceipted = "no-address" | "unreachable" | "busy" | "refused" | "list-state" | "list-incomplete" | "mismatch" | "no-receipt";
+export type Unreceipted = "no-address" | "unreachable" | "busy" | "refused" | "list-state" | "list-incomplete" | "mismatch" | "no-receipt" | "signer-state";
 
 /** A holder of the pinned chains with every `signing_key` it has there (one id may stand in both chains). */
 export interface DirectHolder {
@@ -231,14 +231,47 @@ export async function deliver(d: Direct, h: DirectHolder, kind: Receipt["for"], 
   return { ok: true, state_id: receipt.state_id };
 }
 
-/** One revocation straight to every holder at once; the holders without a valid receipt, with why. */
-export async function deliverToAll(d: Direct, holders: readonly DirectHolder[], signed: DirectStatement): Promise<{ holder: string; reason: Unreceipted }[]> {
-  const results = await Promise.all(holders.map(async (h) => ({ holder: h.holder, result: await deliver(d, h, "revoke", signed) })));
-  return results.flatMap(({ holder, result }) => (result.ok ? [] : [{ holder, reason: result.reason }]));
+/** A holder without a valid receipt: why, and for a failure of the signer's own state its code (never a value). */
+export interface Missing {
+  holder: string;
+  reason: Unreceipted;
+  code?: string;
+}
+
+/** A failure of the own state (`direct.json`, `receipts.jsonl`, its lock) as `signer-state` with its code; anything else is a bug and stays thrown. */
+function stateFailure(holder: string, error: unknown): Missing {
+  if (!(error instanceof CommandError)) throw error;
+  return { holder, reason: "signer-state", code: error.code };
+}
+
+/**
+ * One revocation straight to every holder at once (`sealed op revoke`, 16.14 4h); the holders without a valid receipt,
+ * with why. The direct path never stops the revocation: an unreadable or too open `direct.json` or a receipt that cannot
+ * be kept (a busy lock of a parallel run) leaves the holder unreceipted with the code, and the host is asked anyway.
+ */
+export async function deliverToAll(io: CommandIo, ctx: SealedContext, dir: string, holders: readonly DirectHolder[], signed: DirectStatement): Promise<Missing[]> {
+  let addresses: Map<string, string>;
+  try {
+    addresses = readAddresses(io, ctx.instance);
+  } catch (error) {
+    return holders.map((h) => stateFailure(h.holder, error));
+  }
+  const d: Direct = { io, ctx, dir, addresses };
+  const results = await Promise.all(
+    holders.map(async (h): Promise<Missing | null> => {
+      try {
+        const result = await deliver(d, h, "revoke", signed);
+        return result.ok ? null : { holder: h.holder, reason: result.reason };
+      } catch (error) {
+        return stateFailure(h.holder, error);
+      }
+    }),
+  );
+  return results.filter((m): m is Missing => m !== null);
 }
 
 /** The loud warning of `sealed op revoke` and `sealed revocations status` (16.14 4h): the holders and the holder stop. */
-export function unreceiptedWarning(missing: readonly { holder: string; reason: Unreceipted }[]): string {
-  const names = missing.map((m) => `${m.holder} (${m.reason})`).join(", ");
+export function unreceiptedWarning(missing: readonly Missing[]): string {
+  const names = missing.map((m) => `${m.holder} (${m.reason}${m.code === undefined ? "" : `: ${m.code}`})`).join(", ");
   return `WARNING sealed-revoke-unreceipted: no valid receipt for its current state from ${names}. Such a holder may not hold every revocation: until it has receipted them, set the holder stop on its machine (groundnote keyholder stop) if an operation must not release, then run groundnote sealed revocations resend for it.\n`;
 }
