@@ -1,7 +1,8 @@
 /**
  * Every HTTP request the CLI can make (architecture §2, AT6): the api channel with the caller's own
- * credential, `GET /health` without any credential, the one approval-channel route `GET /v1/export/:scope`, and the ops socket. No route
- * here decides, reviews, archives or opens an approval page; the architecture test reads this table.
+ * credential, `GET /health` without any credential, the two approval-channel reads `GET /v1/export/:scope` and
+ * `GET /v1/sealed/releases` (the release audit, 16.17 4g-2), and the ops socket. No route here decides, reviews,
+ * archives or opens an approval page; the architecture test reads this table.
  */
 export interface CliRoute {
   readonly method: "GET" | "POST";
@@ -34,8 +35,11 @@ export const CLI_ROUTES = {
   sealedOperation: { method: "GET", path: "/v1/sealed/operations/:op", channel: "api" },
   sealedOperationSign: { method: "POST", path: "/v1/sealed/operations/:op/signature", channel: "api" },
   sealedOperationRevoke: { method: "POST", path: "/v1/sealed/operations/:op/revoke", channel: "api" },
+  sealedRelease: { method: "POST", path: "/v1/sealed/:scope/:sid/releases", channel: "api" },
+  sealedReleaseStatus: { method: "GET", path: "/v1/sealed/releases/:rid", channel: "api" },
   health: { method: "GET", path: "/health", channel: "public" },
   export: { method: "GET", path: "/v1/export/:scope", channel: "approval" },
+  sealedReleaseAudit: { method: "GET", path: "/v1/sealed/releases", channel: "approval" },
   scopeCreate: { method: "POST", path: "/ops/scopes", channel: "ops" },
   grantsList: { method: "GET", path: "/ops/grants", channel: "ops" },
   grantsAdd: { method: "POST", path: "/ops/grants", channel: "ops" },
