@@ -7308,7 +7308,7 @@ hook changes).
      a check, and a sender already gone has no `/proc` entry to read. Without `_EXE` (the sender gone before journald
      looked into `/proc`): sshd, login and run0 count on `_UID=0`; root sessions of sudo, su or pkexec are bundled like
      `forged` into one finding `unverified` per minute with their count, never a push per line, so a flood of such
-     lines from short-lived processes queues nothing before a real session; loud rather than lost.
+     lines from processes that end at once queues nothing before a real session; loud rather than lost.
      `pending_since` is the time the oldest entry still queued was queued, so a growing backlog never looks fresh. The `Accepted` line takes the check of an sshd line and
      needs its `_EXE`. A `MESSAGE_ID` of `JOURNAL_DROPPED` from another transport than `driver` counts as forged. `forged`
      goes out 60 s after the first such line of a window, or when the reader ends, with the count and span; a count not

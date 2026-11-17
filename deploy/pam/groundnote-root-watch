@@ -437,7 +437,7 @@ handle() {
 
 # A line bundled under reason `$1` at entry time `$2`: `forged` for a line of the session's or the dropped pattern that
 # fails the trust check, `unverified` for a root session of sudo, su or pkexec without `_EXE`. Never a push per line,
-# so a flood of such lines from short-lived processes cannot queue up before a real session; one finding per minute.
+# so a flood of such lines from processes that end at once cannot queue up before a real session; one finding per minute.
 bundle() {
   if [ "${B_COUNT[$1]:-0}" -eq 0 ]; then B_FIRST[$1]=$EPOCHSECONDS B_FROM[$1]=$2; fi
   B_COUNT[$1]=$((${B_COUNT[$1]:-0} + 1))
