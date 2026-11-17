@@ -8,7 +8,7 @@ import { requireReporterTools } from "../support/reporter-tools.js";
 /**
  * The journal service of 4f-2b-1 (`deploy/pam/groundnote-root-watch`, architecture.md §16.16 "Cut of 4f-2b" and
  * "As built, 4f-2b-1") with `--fixture <dir>`: `bin/` is its whole PATH, real tools beside stubs for `journalctl` (replays
- * `journal.jsonl`, takes `--after-cursor`, ends at the last line instead of following), `curl` (records), `logger`
+ * `journal.jsonl`, takes `--after-cursor`, ends at the last line instead of following unless told to hold), `curl` (records), `logger`
  * (appends the canary to the journal), `systemd-analyze` and `getent`; `/proc`, the trusted programs and every state
  * under the fixture. Every value is invented; never as root, Linux and bash 5 only (GNU stat for the ctime).
  */
@@ -23,8 +23,6 @@ const BEAT_TOKEN = "invented-beat-token";
 const SESSION_KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via"];
 const GAP_KEYS = ["v", "kind", "host", "reason", "from", "to", "count", "at"];
 const FP = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg";
-const BOOT_EPOCH = Math.floor(Date.now() / 1000) - 5000;
-const TICKS = 100;
 
 function toolPath(tool: string): string | null {
   for (const dir of ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin"]) if (existsSync(join(dir, tool))) return join(dir, tool);
@@ -67,12 +65,19 @@ dir=\${0%/bin/journalctl}
 printf '%s\\n' "$*" >> "$dir/journalctl-args"
 after=''
 for a in "$@"; do case $a in --after-cursor=*) after=\${a#*=} ;; esac; done
+follow=0
+case " $* " in *" --follow "*) follow=1 ;; esac
+[ "$follow" = 1 ] || [ ! -e "$dir/no-oldest" ] || exit 0
 started=0
 [ -n "$after" ] || started=1
 while IFS= read -r line; do
-  if [ "$started" = 1 ]; then printf '%s\\n' "$line"; continue; fi
+  if [ "$started" = 1 ]; then
+    printf '%s\\n' "$line"
+    continue
+  fi
   case $line in *"\\"__CURSOR\\":\\"$after\\""*) started=1 ;; esac
 done < "$dir/journal.jsonl"
+[ "$follow" = 0 ] || [ ! -e "$dir/hold" ] || sleep "$(cat "$dir/hold")"
 `;
 const LOGGER = `#!/bin/bash
 dir=\${0%/bin/logger}
@@ -83,6 +88,16 @@ if [ "$1" = -p ] && [ "\${6%% *}" = canary ] && [ ! -e "$dir/canary-lost" ]; the
 else
   printf '%s\\n' "$*" >> "$dir/logged"
 fi
+`;
+/** jq as the reader runs it, its output line that holds SPLIT-HERE written in two parts 1.5 s apart (S15). */
+const splitJq = (real: string): string => `#!/bin/bash
+[ "$1" = --unbuffered ] || exec ${real} "$@"
+${real} "$@" | while IFS= read -r line; do
+  case $line in
+    *SPLIT-HERE*) printf '%s' "\${line%%SPLIT-HERE*}"; sleep 1.5; printf 'SPLIT-HERE%s\\n' "\${line#*SPLIT-HERE}" ;;
+    *) printf '%s\\n' "$line" ;;
+  esac
+done
 `;
 const ANALYZE = `#!/bin/bash
 dir=\${0%/bin/systemd-analyze}
@@ -95,6 +110,8 @@ grep "^$3:" "$dir/passwd"
 
 interface Entry {
   i: number;
+  uid?: string;
+  cursor?: string;
   us?: number;
   transport?: string;
   exe?: string | null;
@@ -118,12 +135,13 @@ const nowUs = (): number => Date.now() * 1000;
 function line(entry: Entry): string {
   const us = entry.us ?? nowUs();
   const record: Record<string, string> = {
-    __CURSOR: cursorOf(entry.i, us, entry.seq),
+    __CURSOR: entry.cursor ?? cursorOf(entry.i, us, entry.seq),
     __REALTIME_TIMESTAMP: String(us),
     _TRANSPORT: entry.transport ?? "syslog",
     _PID: String(entry.pid ?? 5000 + entry.i),
     _BOOT_ID: BOOT,
     SYSLOG_FACILITY: "10",
+    _UID: entry.uid ?? "0",
     MESSAGE: entry.message,
   };
   if (entry.exe !== null) record._EXE = entry.exe ?? "/usr/bin/sudo";
@@ -140,18 +158,17 @@ interface Fixture {
   dir: string;
   append: (...entries: Entry[]) => void;
   sent: () => Sent[];
-  sessions: () => Record<string, unknown>[];
+  pushed: () => Record<string, unknown>[];
   gaps: () => Record<string, unknown>[];
   status: () => Record<string, unknown>;
   cursor: () => string | null;
   lastCursor: () => string;
   args: () => string[];
-  proc: (pid: number, startEpoch: number | null) => void;
 }
 
-function fixture(input: { cursor?: string | null; journald?: string; sessions?: boolean; status?: boolean; persistent?: boolean } = {}): Fixture {
+function fixture(input: { cursor?: string | null; journald?: string; status?: boolean; persistent?: boolean } = {}): Fixture {
   const dir = mkdtempSync(join(tmpdir(), "groundnote-root-watch-"));
-  for (const sub of ["bin", "credentials", "run", "state", "status", "proc/sys/kernel/random", "root/usr/bin", "root/usr/sbin", "root/usr/lib/openssh"]) mkdirSync(join(dir, sub), { recursive: true });
+  for (const sub of ["bin", "credentials", "check", "state", "status", "root/usr/bin", "root/usr/sbin", "root/usr/lib/openssh"]) mkdirSync(join(dir, sub), { recursive: true });
   for (const tool of TOOLS) symlinkSync(toolPath(tool) ?? "", join(dir, "bin", tool));
   const stubs: [string, string][] = [["curl", CURL], ["journalctl", JOURNALCTL], ["logger", LOGGER], ["systemd-analyze", ANALYZE], ["getent", GETENT]];
   for (const [name, body] of stubs) writeFileSync(join(dir, "bin", name), body, { mode: 0o755 });
@@ -160,14 +177,11 @@ function fixture(input: { cursor?: string | null; journald?: string; sessions?: 
   symlinkSync("sshd-real", join(dir, "root", "usr", "sbin", "sshd"));
   writeFileSync(join(dir, "hostname"), "invented-host\n");
   writeFileSync(join(dir, "passwd"), "root:x:0:0::/root:/bin/bash\nadmin:x:1000:1000::/home/admin:/bin/bash\n");
-  writeFileSync(join(dir, "proc", "sys", "kernel", "random", "boot_id"), "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\n");
-  writeFileSync(join(dir, "proc", "stat"), `cpu 1 2 3\nbtime ${String(BOOT_EPOCH)}\n`);
   writeFileSync(join(dir, "machine-id"), `${MACHINE}\n`);
   if (input.persistent !== false) mkdirSync(join(dir, "journal", MACHINE), { recursive: true });
   writeFileSync(join(dir, "journald.conf"), input.journald ?? "# /etc/systemd/journald.conf\n[Journal]\n#Storage=auto\n\n# /etc/systemd/journald.conf.d/groundnote-root-watch.conf\n[Journal]\nRateLimitIntervalSec=0\nSplitMode=none\n");
   writeFileSync(join(dir, "root-push.conf"), `FAIL_URL=https://deadman.invalid/${FAIL_TOKEN}/fail\n`, { mode: 0o600 });
   writeFileSync(join(dir, "root-watch.conf"), `# invented\nHEARTBEAT_URL=https://deadman.invalid/${BEAT_TOKEN}\n`, { mode: 0o600 });
-  if (input.sessions === true) mkdirSync(join(dir, "sessions"), { mode: 0o755 });
   if (input.status === true) writeFileSync(join(dir, "status", "status.json"), "{}\n");
   writeFileSync(join(dir, "now-us"), String(nowUs()));
   const first = nowUs() - 60_000_000;
@@ -184,38 +198,28 @@ function fixture(input: { cursor?: string | null; journald?: string; sessions?: 
         const body = at(".body");
         return { method: at(".method"), body: body === "" ? null : (JSON.parse(body) as Record<string, unknown>), argv: at(".argv"), config: at(".config") };
       });
-  const proc = (pid: number, startEpoch: number | null): void => {
-    mkdirSync(join(dir, "proc", String(pid)), { recursive: true });
-    if (startEpoch === null) {
-      rmSync(join(dir, "proc", String(pid), "stat"), { force: true });
-      return;
-    }
-    const ticks = (startEpoch - BOOT_EPOCH) * TICKS;
-    writeFileSync(join(dir, "proc", String(pid), "stat"), `${String(pid)} (sshd: x) S 1 ${Array.from({ length: 17 }, () => "0").join(" ")} ${String(ticks)} 0\n`);
-  };
   return {
     dir,
     append: (...entries) => { appendFileSync(join(dir, "journal.jsonl"), entries.map((entry) => `${line(entry)}\n`).join("")); },
     sent,
-    sessions: () => sent().filter((s) => s.body?.kind === "root-session").map((s) => s.body ?? {}),
+    pushed: () => sent().filter((s) => s.body?.kind === "root-session").map((s) => s.body ?? {}),
     gaps: () => sent().filter((s) => s.body?.kind === "root-watch-gap").map((s) => s.body ?? {}),
     status: () => JSON.parse(readFileSync(join(dir, "status", "status.json"), "utf8")) as Record<string, unknown>,
     cursor: () => (existsSync(join(dir, "state", "cursor")) ? readFileSync(join(dir, "state", "cursor"), "utf8").trim() : null),
     lastCursor: () => (JSON.parse(readFileSync(join(dir, "journal.jsonl"), "utf8").trim().split("\n").at(-1) ?? "{}") as { __CURSOR: string }).__CURSOR,
     args: () => (existsSync(join(dir, "journalctl-args")) ? readFileSync(join(dir, "journalctl-args"), "utf8").trim().split("\n") : []),
-    proc,
   };
 }
 
 /** `--check-config` as ExecStartPre= runs it, then the service; stopped by SIGTERM once `until` holds or after `ms`. */
-async function run(fx: Fixture, input: { until?: () => boolean; ms?: number; credentials?: boolean } = {}): Promise<{ code: number | null; ms: number }> {
+async function run(fx: Fixture, input: { until?: () => boolean; ms?: number; credentials?: boolean; args?: string[] } = {}): Promise<{ code: number | null; ms: number }> {
   spawnSync(SCRIPT, ["--check-config", "--fixture", fx.dir], { stdio: "ignore" });
   if (input.credentials !== false) {
     for (const name of ["root-push.conf", "root-watch.conf"]) if (existsSync(join(fx.dir, name))) writeFileSync(join(fx.dir, "credentials", name), readFileSync(join(fx.dir, name)));
   }
   const started = Date.now();
   return new Promise((resolveRun) => {
-    const child = spawn(SCRIPT, ["--fixture", fx.dir], { stdio: "ignore" });
+    const child = spawn(SCRIPT, ["--fixture", fx.dir, ...(input.args ?? [])], { stdio: "ignore" });
     const timer = setInterval(() => {
       if ((input.until?.() ?? false) || Date.now() - started > (input.ms ?? 20_000)) child.kill("SIGTERM");
     }, 50);
@@ -234,7 +238,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     const services: [string, string][] = [["sshd", "/usr/sbin/sshd-real"], ["sudo", "/usr/bin/sudo"], ["sudo-i", "/usr/bin/sudo"], ["su", "/usr/bin/su"], ["su-l", "/usr/bin/su"], ["login", "/usr/bin/login"], ["polkit-1", "/usr/bin/pkexec"]];
     fx.append(...services.map(([svc, exe], n) => ({ i: n + 2, exe, message: svc === "sshd" ? opened(svc, "root", "0", "", 0) : opened(svc) })));
     await run(fx);
-    const pushed = fx.sessions();
+    const pushed = fx.pushed();
     expect(pushed.map((body) => body.service)).toEqual(services.map(([svc]) => svc));
     for (const body of pushed) {
       expect(Object.keys(body)).toEqual(SESSION_KEYS);
@@ -260,7 +264,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       { i: 8, exe: "/usr/bin/su", message: opened("su", "gn-invented-none", null) },
     );
     await run(fx);
-    expect(fx.sessions().map((body) => body.account)).toEqual(["root", "gn-invented-none"]);
+    expect(fx.pushed().map((body) => body.account)).toEqual(["root", "gn-invented-none"]);
   });
 
   it("takes source and key of an SSH login from its Accepted line of the same PID, at most 60 s before", { timeout: T }, async () => {
@@ -275,11 +279,11 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       { i: 7, exe: "/usr/sbin/sshd-real", pid: 902, us: now, message: opened("sshd", "root", "0", "", 0) },
     );
     await run(fx);
-    expect(fx.sessions().map((body) => [body.source, body.key])).toEqual([["192.0.2.7", FP], [null, null], [null, null]]);
+    expect(fx.pushed().map((body) => [body.source, body.key])).toEqual([["192.0.2.7", FP], [null, null], [null, null]]);
   });
 
-  it("never takes a forged line as a session or a marker: logger, a missing _EXE and _TRANSPORT=journal give one finding forged", { timeout: T }, async () => {
-    const fx = fixture({ sessions: true });
+  it("never takes a forged line as a session: logger, a missing _EXE and _TRANSPORT=journal give one finding forged", { timeout: T }, async () => {
+    const fx = fixture();
     fx.append(
       { i: 2, exe: "/usr/bin/logger", message: opened("sudo") },
       { i: 3, exe: null, message: opened("su") },
@@ -287,12 +291,41 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       { i: 5, transport: "journal", mid: "a596d6fe7bfa4994828e72dfac0ffb6c", message: "Suppressed 9 messages from invented.scope" },
     );
     await run(fx);
-    expect(fx.sessions()).toEqual([]);
+    expect(fx.pushed()).toEqual([]);
     const gaps = fx.gaps();
     expect(gaps).toHaveLength(1);
     expect(Object.keys(gaps[0] ?? {})).toEqual(GAP_KEYS);
     expect(gaps[0]).toMatchObject({ reason: "forged", count: 4, host: "invented-host" });
-    expect(readdirSync(join(fx.dir, "sessions"))).toEqual([]);
+  });
+
+  it("binds a line to the program of its PAM service and to uid 0 where that program writes as root (S13)", { timeout: T }, async () => {
+    const fx = fixture();
+    fx.append(
+      { i: 2, exe: "/usr/bin/sudo", uid: "1000", message: opened("sudo") },
+      { i: 3, exe: "/usr/bin/su", message: opened("sudo") },
+      { i: 4, exe: "/usr/sbin/sshd-real", uid: "1000", message: opened("sshd", "root", "0", "", 0) },
+      { i: 5, exe: "/usr/bin/sudo", message: opened("su") },
+      { i: 6, exe: "/usr/bin/su", uid: "1000", message: opened("su") },
+      { i: 7, exe: "/usr/bin/pkexec", uid: "1000", message: opened("polkit-1") },
+    );
+    await run(fx);
+    expect(fx.pushed().map((body) => body.service)).toEqual(["su", "polkit-1"]);
+    expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 4 }]);
+  });
+
+  it("keeps a line a read cut off and joins it with the rest, and never writes a cursor of another form (S15)", { timeout: T }, async () => {
+    const fx = fixture();
+    const before = fx.cursor();
+    rmSync(join(fx.dir, "bin", "jq"));
+    writeFileSync(join(fx.dir, "bin", "jq"), splitJq(toolPath("jq") ?? ""), { mode: 0o755 });
+    fx.append({ i: 2, ident: "SPLIT-HERE", message: opened("sudo") });
+    fx.append({ i: 3, cursor: "not-a-cursor", message: opened("sudo") });
+    fx.append({ i: 4, exe: "/usr/bin/su", message: opened("su") });
+    await run(fx);
+    expect(fx.gaps()).toEqual([]);
+    expect(fx.pushed().map((body) => body.service)).toEqual(["sudo", "su"]);
+    expect(fx.cursor()).not.toBe(before);
+    expect(fx.cursor()).toBe(fx.lastCursor());
   });
 
   it("turns JOURNAL_DROPPED of journald into a finding dropped at once, with the count", { timeout: T }, async () => {
@@ -303,80 +336,6 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     expect(fx.status().findings).toMatchObject([{ reason: "dropped" }]);
   });
 
-  describe("dedup with the hook", () => {
-    const keyOf = (pid: number, startEpoch: number): string => `${BOOT}-${String(pid)}-${String((startEpoch - BOOT_EPOCH) * TICKS)}`;
-    const setup = (pid: number, svc = "sshd"): { fx: Fixture; key: string } => {
-      const fx = fixture({ sessions: true });
-      const start = Math.floor(Date.now() / 1000) - 20;
-      fx.proc(pid, start);
-      fx.append({ i: 2, pid, exe: svc === "sshd" ? "/usr/sbin/sshd-real" : "/usr/bin/sudo", message: opened(svc, "root", "0", "", 0) });
-      return { fx, key: keyOf(pid, start) };
-    };
-    const mark = (fx: Fixture, name: string, svc = "sshd"): void => { writeFileSync(join(fx.dir, "sessions", name), `service=${svc} at=1\n`, { mode: 0o644 }); };
-
-    it("skips a session whose K.sent the hook wrote after its K.hook, while the session opened", { timeout: T }, async () => {
-      const { fx, key } = setup(4100);
-      mark(fx, `${key}.hook`);
-      mark(fx, `${key}.sent`);
-      await run(fx);
-      expect(fx.sessions()).toEqual([]);
-      expect(fx.cursor()).toBe(fx.lastCursor());
-    });
-
-    it("pushes after 1 s without a marker and writes none itself (the directory is root's alone)", { timeout: T }, async () => {
-      const { fx } = setup(4101);
-      const { ms } = await run(fx);
-      expect(fx.sessions()).toHaveLength(1);
-      expect(ms).toBeGreaterThanOrEqual(1000);
-      expect(readdirSync(join(fx.dir, "sessions"))).toEqual([]);
-    });
-
-    it("waits for K.sent until 3.5 s after K.hook, then pushes", { timeout: T }, async () => {
-      const { fx, key } = setup(4102);
-      mark(fx, `${key}.hook`);
-      const { ms } = await run(fx);
-      expect(fx.sessions()).toHaveLength(1);
-      expect(ms).toBeGreaterThanOrEqual(2500);
-    });
-
-    it("pushes at once when the claim is removed while it waits", { timeout: T }, async () => {
-      const { fx, key } = setup(4103);
-      mark(fx, `${key}.hook`);
-      setTimeout(() => { rmSync(join(fx.dir, "sessions", `${key}.hook`)); }, 300);
-      await run(fx, { until: () => fx.sessions().length > 0 });
-      expect(fx.sessions()).toHaveLength(1);
-    });
-
-    it.each([
-      ["the process is gone", (fx: Fixture, key: string) => { fx.proc(4104, null); mark(fx, `${key}.hook`); mark(fx, `${key}.sent`); }],
-      ["the process started after the entry", (fx: Fixture) => { fx.proc(4104, Math.floor(Date.now() / 1000) + 30); }],
-      ["K.sent names another service", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); mark(fx, `${key}.sent`, "su"); }],
-      ["K.sent stands without K.hook (R12)", (fx: Fixture, key: string) => { mark(fx, `${key}.sent`); }],
-      ["K.sent is a symlink", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); mark(fx, "elsewhere"); symlinkSync("elsewhere", join(fx.dir, "sessions", `${key}.sent`)); }],
-      ["K.sent is a FIFO", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); spawnSync("mkfifo", [join(fx.dir, "sessions", `${key}.sent`)]); }],
-      ["the directory is open to the group", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); mark(fx, `${key}.sent`); chmodSync(join(fx.dir, "sessions"), 0o775); }],
-    ])("pushes when %s", { timeout: T }, async (_, arrange) => {
-      const { fx, key } = setup(4104);
-      arrange(fx, key);
-      await run(fx);
-      expect(fx.sessions()).toHaveLength(1);
-    });
-
-    it("pushes when K.sent came later than 5 s after the session line, as one a new root writes (R12)", { timeout: T }, async () => {
-      const fx = fixture({ sessions: true });
-      const start = Math.floor(Date.now() / 1000) - 60;
-      fx.proc(4105, start);
-      fx.append({ i: 2, pid: 4105, exe: "/usr/sbin/sshd-real", us: nowUs() - 20_000_000, message: opened("sshd", "root", "0", "", 0) });
-      const key = keyOf(4105, start);
-      mark(fx, `${key}.hook`);
-      mark(fx, `${key}.sent`);
-      // The mtime set back as `touch -d` would: the ctime still says when the file was written.
-      spawnSync("touch", ["-d", "@" + String(Math.floor(Date.now() / 1000) - 19), join(fx.dir, "sessions", `${key}.sent`), join(fx.dir, "sessions", `${key}.hook`)]);
-      await run(fx);
-      expect(fx.sessions()).toHaveLength(1);
-    });
-  });
-
   describe("cursor", () => {
     it("continues at the cursor after a restart, without a gap or a duplicate, and writes it atomically", { timeout: T }, async () => {
       const fx = fixture();
@@ -384,7 +343,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       await run(fx);
       fx.append({ i: 3, exe: "/usr/bin/su", message: opened("su") });
       await run(fx);
-      expect(fx.sessions().map((body) => body.service)).toEqual(["sudo", "su"]);
+      expect(fx.pushed().map((body) => body.service)).toEqual(["sudo", "su"]);
       expect(fx.gaps()).toEqual([]);
       const follows = fx.args().filter((a) => a.includes("--follow"));
       expect(follows).toHaveLength(2);
@@ -408,7 +367,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       expect(gaps[0]).toMatchObject({ reason, kind: "root-watch-gap" });
       if (count !== undefined) expect(gaps[0]).toMatchObject({ count });
       expect(fx.args().find((a) => a.includes("--follow"))).toMatch(/ -b /);
-      expect(fx.sessions()).toHaveLength(1);
+      expect(fx.pushed()).toHaveLength(1);
     });
 
     it("holds cursor and order while the push fails, then sends in order", { timeout: T }, async () => {
@@ -461,7 +420,38 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "config-refused", ms: 5000 });
       expect(fx.status().state).toBe("config-refused");
       expect(fx.sent().filter((s) => s.method === "GET")).toEqual([]);
-      expect(readFileSync(join(fx.dir, "run", "config-verdict"), "utf8")).toBe("FAIL_URL=ok\nHEARTBEAT_URL=refused\n");
+      expect(readFileSync(join(fx.dir, "check", "config-verdict"), "utf8")).toBe("FAIL_URL=ok\nHEARTBEAT_URL=refused\n");
+      expect(statSync(join(fx.dir, "check", "config-verdict")).mode & 0o777).toBe(0o644);
+    });
+
+    it("writes no verdict into a check directory that is a symlink, so the service refuses (S14)", { timeout: T }, async () => {
+      const fx = fixture();
+      const elsewhere = mkdtempSync(join(tmpdir(), "groundnote-root-watch-elsewhere-"));
+      rmSync(join(fx.dir, "check"), { recursive: true });
+      symlinkSync(elsewhere, join(fx.dir, "check"));
+      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "config-refused", ms: 5000 });
+      expect(readdirSync(elsewhere)).toEqual([]);
+      expect(fx.status().state).toBe("config-refused");
+    });
+
+    it("writes status.json where --status-dir says, also under a fixture", { timeout: T }, async () => {
+      const fx = fixture();
+      mkdirSync(join(fx.dir, "elsewhere"));
+      await run(fx, { args: ["--status-dir", join(fx.dir, "elsewhere")] });
+      expect(JSON.parse(readFileSync(join(fx.dir, "elsewhere", "status.json"), "utf8"))).toMatchObject({ v: 1 });
+      expect(existsSync(join(fx.dir, "status", "status.json"))).toBe(false);
+      expect(spawnSync(SCRIPT, ["--status-dir", "relative"], { stdio: "ignore" }).status).toBe(2);
+    });
+
+    it("reports a journal without an oldest entry as journal-reset and reaches ok once the canary came back (V2)", { timeout: T }, async () => {
+      const fx = fixture();
+      writeFileSync(join(fx.dir, "no-oldest"), "");
+      writeFileSync(join(fx.dir, "hold"), "4");
+      fx.append({ i: 2, message: opened("sudo") });
+      await run(fx, { until: () => existsSync(join(fx.dir, "status", "status.json")) && fx.status().state === "ok", ms: 8000 });
+      expect(fx.status().state).toBe("ok");
+      expect(fx.gaps()).toMatchObject([{ reason: "journal-reset" }]);
+      expect(fx.pushed()).toHaveLength(1);
     });
 
     it.each([
