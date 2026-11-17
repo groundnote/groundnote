@@ -355,8 +355,8 @@ export interface OpenedState {
   integrity(): IntegrityRecord | null;
   /** Writes `manifest.json` through the serial writer, durable when the promise resolves, before an acceptance counts. */
   writeIntegrity(record: IntegrityRecord): Promise<void>;
-  /** Empties `manifest.json` where it is there, for `reset-state`; without one it writes nothing. */
-  emptyIntegrity(): Promise<void>;
+  /** Empties `manifest.json` where it is there, for `reset-state`; without one it writes nothing. True where it was there. */
+  emptyIntegrity(): Promise<boolean>;
   /** Appends a line to `spool/<name>` through the serial writer. */
   appendSpool(name: string, line: string): Promise<void>;
   /** Replaces `spool/<name>` through the serial writer. */
@@ -440,6 +440,7 @@ export function openState(input: OpenStateInput): OpenedState {
       emptyIntegrity: () =>
         writer.run(() => {
           integrity = emptyIntegrity(input.dir);
+          return integrity !== null;
         }),
       appendSpool: (name, line) =>
         writer.run(() => {

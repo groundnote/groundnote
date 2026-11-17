@@ -19,6 +19,20 @@ import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 import { holderConfig } from "./client-fixtures.js";
+import type * as Integrity from "../../src/holder/integrity.js";
+
+// `checkIntegrity` as it is, recording the `holderKeys` the running holder hands it (R2 of the review of 4f-1e-2b-2).
+const checked = vi.hoisted(() => ({ holderKeys: [] as unknown[] }));
+vi.mock("../../src/holder/integrity.js", async (importOriginal) => {
+  const original = await importOriginal<typeof Integrity>();
+  return {
+    ...original,
+    checkIntegrity: (input: Integrity.IntegrityInput) => {
+      checked.holderKeys.push(input.holderKeys);
+      return original.checkIntegrity(input);
+    },
+  };
+});
 
 // The holder's side of the channel (architecture.md §16.14 4d-2) against the host part of 4d-1, on 127.0.0.1 only:
 // the listener binds exactly the address the client dials. Invented holder, keys and TLS pair.
@@ -105,7 +119,7 @@ afterAll(async () => {
 
 describe("the holder's channel client (16.14 4d-2)", () => {
   it("with the pinned SPKI it says hello and the host's channel authenticates it", async () => {
-    const answer = await client(tls.spki_sha256).request("POST", "/keyholder/v1/hello", { machine: "invented-machine", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on" });
+    const answer = await client(tls.spki_sha256).request("POST", "/keyholder/v1/hello", { machine: "invented-machine", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off" });
     expect(answer.status).toBe(204);
     expect(presence.list()).toMatchObject([{ holder: HOLDER, machine: "invented-machine", state_id: "b".repeat(32) }]);
     const chains = await client(tls.spki_sha256).request("GET", "/keyholder/v1/chains");
@@ -115,7 +129,7 @@ describe("the holder's channel client (16.14 4d-2)", () => {
   it("with another pin the socket closes before a byte of the request is sent (fail-closed)", async () => {
     const before = reached;
     const failure = await client(other.spki_sha256)
-      .request("POST", "/keyholder/v1/hello", { machine: "m", process: "c".repeat(32), state_id: "d".repeat(32), verify: "on" })
+      .request("POST", "/keyholder/v1/hello", { machine: "m", process: "c".repeat(32), state_id: "d".repeat(32), verify: "on", integrity: "off" })
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(HolderError);
     expect((failure as HolderError).code).toBe("sealed-channel-key-mismatch");
@@ -210,6 +224,9 @@ describe("runHolder and the integrity gate against a host without sealed.integri
     const file = JSON.parse(readFileSync(join(own.state_dir, "manifest.json"), "utf8")) as Record<string, unknown>;
     expect(file).toMatchObject({ v: 1, seq: null, after_fresh: true });
     expect(typeof file.since).toBe("string");
+    // 4f-1e-2b-2 points 1 and 4 (R2 of the review): the own auth_key reaches the check, and the hello says the gate.
+    expect(checked.holderKeys.at(-1)).toEqual([auth.publicKey]);
+    expect(presence.list().find((seen) => seen.holder === HOLDER)?.integrity).toBe("on");
   }, 60_000);
 
   it("without the switch: no request to the route and no manifest.json", async () => {
@@ -225,5 +242,6 @@ describe("runHolder and the integrity gate against a host without sealed.integri
     expect(paths.slice(before)).not.toContain(INTEGRITY_PATH);
     expect(existsSync(join(own.state_dir, "manifest.json"))).toBe(false);
     expect(holderStops(own.state_dir)).toEqual([]);
+    expect(presence.list().find((seen) => seen.holder === HOLDER)?.integrity).toBe("off");
   }, 60_000);
 });
