@@ -311,6 +311,38 @@ describe("GET /v1/sealed (16.15 5b)", () => {
     expect([split.merged_from, split.items.map((item) => item.ref)]).toEqual([[], ["groundnote:sealed/acme/s0001@1"]]);
   });
 
+  it("takes an after that names no entry: s0000 before the first, a sid past the last an empty page", async () => {
+    // Sids have no gaps (`sealed-entry-gap`), so an unknown sid lies before the first or past the last.
+    const h = await host();
+    entries(h.db, 3, 4);
+    expect((await listed(h, "scope=acme&after=s0000")).items.map((item) => item.ref)).toEqual(["s0001", "s0002", "s0003", "s0004"].map((sid) => `groundnote:sealed/acme/${sid}@1`));
+    expect(await listed(h, "scope=acme&after=s0042")).toEqual({ contract: "groundnote-sealed/1", items: [], merged_from: [], next: null });
+  });
+
+  it("names two merged entities in merged_from sorted by id, whatever order they were merged in", async () => {
+    const h = await host();
+    const second = seedEntity(h.db, { name: "Erika Zwei", type: "person", status: "active" });
+    const third = seedEntity(h.db, { name: "Erika Drei", type: "person", status: "active" });
+    const decided = { decided_by: "person:1", decided_by_identity: ANNA, decided_at: "2026-11-02T10:00:00Z" };
+    const none = JSON.stringify({ identifiers: [], links: [] });
+    for (const [seq, id, name] of [[1, third, "Erika Drei"], [2, second, "Erika Zwei"]] as const) {
+      insert(h.db, "entity_version", { id, type: "person", name, aliases: "[]", parent_id: null, valid_from: "2026-11-01", evidence: null, reason: "seeded", version: 3, status: "archived", valid_to: "2026-11-02", change: "archive", channel: "approval", changed_by: "person:1", changed_at: "2026-11-02T10:00:00Z" });
+      insert(h.db, "entity_merge", { ...decided, seq, id: `acme-m000${String(seq)}`, from_id: id, into_id: "acme-e0001", from_version: 3, reason: "dieselbe Person", moved: none });
+    }
+    expect([second < third, (await listed(h, "scope=acme&subject=entity%2Facme-e0001")).merged_from]).toEqual([true, [second, third]]);
+  });
+
+  it("answers 500 for an entry without a version or a version without a subject row, never a page without it", async () => {
+    const h = await host();
+    sealedInsert(h.db, "sealed_entry", entry(3));
+    expect((await get(h, "/v1/sealed?scope=acme")).status).toBe(500);
+    const g = await host();
+    sealedInsert(g.db, "sealed_entry", entry(3));
+    sealedInsert(g.db, "sealed_version", sealedVersion("acme-s0003", 1));
+    sealedInsert(g.db, "sealed_blob", blob("acme-s0003", 1, 1, ageBlob("erfunden-3")));
+    expect((await get(g, "/v1/sealed?scope=acme")).status).toBe(500);
+  });
+
   it("holds no value, label, name, hash or signer", async () => {
     const h = await host();
     confirm(h.db, "s0001", 1, "signer");

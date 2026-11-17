@@ -5339,7 +5339,8 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
 - `SealedMeta` becomes the Zod schema of 16.10 in `src/sealed/meta.ts` (today an interface), parsed strict by the route
   and MCP tests. Owner of every field is the host's read `sealedMeta`; `status`, `confirmed` and `current` come from
   `src/sealed/events.ts` of 4g (16.6: `active` from the `confirm` row on, `confirmed.by` `signer` or `policy`, `current`
-  true for the last confirmed version); `locked` and `deleted` come with PR 8. `document.media_type` is `MediaType` of
+  true for the last confirmed version); `locked` already from `entryLocked` of 4g-2 (its rows with PR 8, "As built, 5b"),
+  `deleted` with PR 8. `document.media_type` is `MediaType` of
   `src/sealed/envelope.ts`, not any string, S6 (security review condition, decided by the orchestrator, 2026-11-14):
   both writers of `POST /v1/sealed` already take it through `MediaType` (`400 sealed-media-type`), so the meaning of
   `/1` stays; the schema in 16.10 says so.
@@ -5380,7 +5381,7 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   only; no new right; the days marked as the host's word.
 
 **As built, 5b** (2026-11-17). `SealedMeta` and `resolveSealed` in `src/sealed/meta.ts`, `listSealed` in
-`src/sealed/list.ts`, `confirmationOf` in `src/sealed/events.ts`, the two routes in `src/http/routes/sealed.ts`, the
+`src/sealed/list.ts`, `confirmedAt` in `src/sealed/events.ts`, the two routes in `src/http/routes/sealed.ts`, the
 operations `list_sealed` and `resolve_sealed` (`read`, not in `AGENT_OPERATIONS`) in `src/auth/scope-check.ts`; tests in
 `test/http/sealed-read.test.ts`. No migration, config key, CLI command or new code. Choices beyond the cut, proposed for
 the review:
@@ -5391,18 +5392,25 @@ the review:
 - `status` is `locked` while `entryLocked` holds (a signed `lock` without a later `unlock`, the reader 4g-2 already uses
   for `423 sealed-locked`), so a reader never sees `active` where a release answers `423`; until PR 8 writes such rows
   only fixtures hold them. `confirmed` stays as it was while locked.
-- `confirmed.at` is the greatest `at` among the confirmations of the version's current blob of the kind that decides `by`:
-  a signer's over a policy one, as `versionStatus` decides. A confirmation of an older blob of the version counts for none
-  of the three fields (4g-1: fail-closed until 4j's map).
+- `status`, `confirmed.by` and the lock come from `versionStatus`, so the rule "a signer's confirmation over a policy one"
+  stands once; `confirmedAt` adds only the greatest `at` among the confirmations of the version's current blob of that
+  kind. A confirmation of an older blob of the version counts for none of the three fields (4g-1: fail-closed until 4j's
+  map).
+- An entry without a version, or a version without a subject row, is damage: `listSealed` throws (`500 internal`) rather
+  than leave it out of the page; only the subject filter skips an entry.
 - The nested objects of `SealedMeta` are strict as well (the schema in 16.10 says so now), so a test parsing strict also
   catches a key added inside `confirmed` or `document`.
-- `after` is a sid; the page continues behind its number, so an `after` that names no entry still works. `next` is the
+- `after` is a sid; the page continues behind its number, so an `after` that names no entry still works (sids have no
+  gaps, so such a sid lies before the first entry, `s0000`, or past the last, an empty page). `next` is the
   sid of the page's last item, and null when no further entry matches, also when the page holds exactly 50.
 - The list's query reads every key once: a key given twice is `400 validation-failed` with its path, as an unknown key
   is, rather than the last value silently winning.
 - The subject filter takes candidates through `sealed_version_subject_ref` (any row of the entry naming one of the
   subjects asked), then matches the current subject row of the version shown, so an entry whose shown version has
-  another subject is left out.
+  another subject is left out. Residual (decided by the orchestrator, 2026-11-17): where a subject filter meets only old
+  subject rows, every such candidate is read and checked on its own per request, up to every entry of the scope; an
+  index or an upper bound comes with migration 0052. The external form `<system>:<key>` is built from the constants of
+  `Subject` in `src/sealed/statements.ts`.
 - The routes share one helper with `GET /v1/sealed/dates` for the grant's scope, `scope-locked` and `sealed-scope-off`, and
   answer the existence codes with the statuses of `OPERATION_STATUS` (`src/sealed/refusals.ts`); a grant without `read`
   never reaches them, since `read` is the routes' right and is checked before the query.

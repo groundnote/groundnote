@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import { Day, Instant } from "../domain/schemas.js";
 import { MediaType } from "./envelope.js";
-import { confirmationOf, entryLocked, lastConfirmedVersion } from "./events.js";
+import { confirmedAt, lastConfirmedVersion, versionStatus } from "./events.js";
 import { sealedRef } from "./ref.js";
 import { SealedKind, SealedVersionRef, Sha256, SignedText, Subject } from "./statements.js";
 import { currentSubject } from "./subjects.js";
@@ -93,6 +93,13 @@ function verifiedOf(db: Db, entryId: string, n: number): SealedMeta["verified"] 
   return kinds.includes("structural") ? "structural" : "none";
 }
 
+/** `versionStatus` found a confirmation of that kind, so its instant exists; a missing one is damage. */
+function confirmedAtOf(db: Db, entryId: string, n: number, by: "signer" | "policy"): string {
+  const at = confirmedAt(db, entryId, n, by);
+  if (at === undefined) throw new Error("sealed: a confirmation without its instant");
+  return at;
+}
+
 export function sealedMeta(db: Db, scope: string, entryId: string, n: number): SealedMeta | undefined {
   const row = db
     .prepare(
@@ -107,16 +114,16 @@ export function sealedMeta(db: Db, scope: string, entryId: string, n: number): S
   if (row === undefined || subject === undefined) return undefined;
   const changed = (db.prepare("SELECT max(at) AS at FROM sealed_version_subject WHERE entry_id = ? AND n = ?").get(entryId, n) as { at: string }).at;
   const sid = entryId.slice(scope.length + 1);
-  const confirmed = confirmationOf(db, entryId, n);
+  const { status, confirmedBy, locked } = versionStatus(db, entryId, n);
   return {
     contract: "groundnote-sealed/1",
     ref: sealedRef(scope, sid, n),
     kind: row.kind,
     form: row.form,
     subject: subjectOf(subject.type, subject.ref),
-    status: entryLocked(db, entryId) ? "locked" : confirmed === null ? "pending" : "active",
+    status: locked ? "locked" : status,
     origin: originOf(row.origin),
-    confirmed,
+    confirmed: confirmedBy === null ? null : { at: confirmedAtOf(db, entryId, n, confirmedBy), by: confirmedBy },
     version: n,
     current: lastConfirmedVersion(db, entryId) === n,
     versions: row.versions,

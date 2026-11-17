@@ -64,15 +64,15 @@ export function versionStatus(db: Db, entryId: string, n: number): VersionStatus
 }
 
 /**
- * When and by what the version's current blob was confirmed, as `SealedMeta.confirmed` shows it (16.6, 16.10): a signer's
- * confirmation wins over a policy one, as in `versionStatus`, and of those the one with the greatest `at`; null while
- * `pending`. Neither the signer nor the statement leaves this function.
+ * The greatest `at` among the confirmations of the version's current blob by `by`, the kind `versionStatus` decided, as
+ * `SealedMeta.confirmed.at` shows it (16.6, 16.10); undefined without one. Neither the signer nor the statement leaves
+ * this function.
  */
-export function confirmationOf(db: Db, entryId: string, n: number): { at: string; by: "signer" | "policy" } | null {
+export function confirmedAt(db: Db, entryId: string, n: number, by: "signer" | "policy"): string | undefined {
   const row = db
-    .prepare(`SELECT e.at, e.by <> 'policy' AS signer FROM sealed_event e WHERE e.entry_id = ? AND e.n = ? AND ${CONFIRM_OF_CURRENT} ORDER BY signer DESC, julianday(e.at) DESC, e.seq DESC LIMIT 1`)
-    .get(entryId, n) as { at: string; signer: number } | undefined;
-  return row === undefined ? null : { at: row.at, by: row.signer === 1 ? "signer" : "policy" };
+    .prepare(`SELECT e.at FROM sealed_event e WHERE e.entry_id = ? AND e.n = ? AND ${CONFIRM_OF_CURRENT} AND (e.by <> 'policy') = ? ${NEWEST} LIMIT 1`)
+    .get(entryId, n, by === "signer" ? 1 : 0) as { at: string } | undefined;
+  return row?.at;
 }
 
 /**

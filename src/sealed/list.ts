@@ -4,6 +4,7 @@ import type { Db } from "../db/connection.js";
 import { mergedInto } from "../graph/merge.js";
 import { lastConfirmedVersion } from "./events.js";
 import { SealedMeta, sealedMeta } from "./meta.js";
+import { EXTERNAL_KEY, EXTERNAL_SYSTEM } from "./statements.js";
 import { currentSubject } from "./subjects.js";
 
 /**
@@ -15,7 +16,7 @@ import { currentSubject } from "./subjects.js";
 export const SEALED_PAGE = 50;
 
 /** `entity/<id>`, `<system>:<key>` as a subject row stores it, or `unresolved` (16.4). */
-export const SubjectFilter = z.union([z.literal("unresolved"), EntityRef, z.string().regex(/^[a-z][a-z0-9-]{1,39}:[A-Za-z0-9._:-]{1,128}$/)]);
+export const SubjectFilter = z.union([z.literal("unresolved"), EntityRef, z.string().regex(new RegExp(`^${EXTERNAL_SYSTEM}:${EXTERNAL_KEY}$`))]);
 
 export interface SealedListQuery {
   subject?: string | undefined;
@@ -61,9 +62,11 @@ export function listSealed(db: Db, scope: string, query: SealedListQuery): Seale
   let lastSid: string | null = null;
   for (const { id } of candidates) {
     const n = lastConfirmedVersion(db, id) ?? (db.prepare("SELECT max(n) AS n FROM sealed_version WHERE entry_id = ?").get(id) as { n: number | null }).n;
-    if (n === null) continue;
+    // An entry without a version, or a version without a subject row, is damage, never an entry to leave out.
+    if (n === null) throw new Error("sealed: a stored entry has no version");
     const shown = currentSubject(db, id, n);
-    if (shown === undefined || (subjects !== null && !subjects.includes(subjectKey(shown)))) continue;
+    if (shown === undefined) throw new Error("sealed: a stored version has no subject row");
+    if (subjects !== null && !subjects.includes(subjectKey(shown))) continue;
     // A 51st match only tells that a next page exists: the page ends at the 50th, whose sid is `next`.
     if (items.length === SEALED_PAGE) {
       next = lastSid;
