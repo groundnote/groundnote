@@ -5506,6 +5506,11 @@ built.**
   (`src/holder/verify.ts`), logs a channel warning and asks for the same blob every round, so one such document, sent
   by any `sealed-write` grant over `POST /v1/sealed`, stops the full check of every blob behind it. 4g also still has
   to name the form of a `caller` document on its api route (bytes or JSON, and the place of D432 from 1 MiB on).
+  - **Still open for 4g and 4i** (R2 of the review of this change): "Settled" below holds for `verify` only. The release
+    request that carries a document's blob to the holder has no bound of its own yet: as built, every request other
+    than `verify` reads with `CHANNEL_ANSWER` (8 MiB), so a release of a document above about 4.4 MiB would fail at the
+    holder. 4g names which answer bound the release request gets (for example `VERIFY_ANSWER_BYTES`, or a bound of its
+    own derived the same way) and what a release answer too large to read does.
   - **Settled** (decided by the coordinator, 2026-11-17: "MAX_ANSWER_BYTES in src/holder/client.ts aus
     max_document_bytes ableiten (Base64-Aufschlag eingerechnet, nicht hart kodiert); ein Blob, den der Halter trotzdem
     nicht annehmen kann, darf die Vollprüfung nie blockieren: Halter meldet die Ref in skip, Host überspringt sie bei
@@ -5517,7 +5522,8 @@ built.**
       At the ceiling of 20 MiB that is 37 495 744 bytes (about 35.8 MiB). The holder takes the ceiling, not the host's
       value: every host's `max_document_bytes` stays at or below it, so the holder needs no config key and no field in
       the protocol, at the price of reading up to the ceiling's answer from a host configured lower. Only `verify` asks
-      with it: the bound is a parameter of each request, and `hello`, `chains`, `integrity` and `attestations` keep 8 MiB
+      with it: the bound is a parameter of each request, and `hello`, `chains`, `integrity`, `attestations` and the
+      relay request for revocations (4h) keep 8 MiB
       (`CHANNEL_ANSWER_BYTES`; S4 of the security review of this change, decided by the coordinator, 2026-11-17).
     - **Skip.** A `200` of `verify` names its task in the header `x-groundnote-verify-ref` (`<scope>/<sid>@<n>`, the form
       of a `skip` ref), set before the body. An answer with the header that is not read to its end is returned as

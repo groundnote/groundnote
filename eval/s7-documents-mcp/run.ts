@@ -187,7 +187,11 @@ function partC(): void {
   }
 }
 
-/** `MAX_ANSWER_BYTES` of `src/holder/client.ts` (not exported) and room for the other fields of a task, dates included. */
+/**
+ * The holder's answer bound as measured before 5g (8 MiB for every answer, then `MAX_ANSWER_BYTES` of
+ * `src/holder/client.ts`; since 5g `CHANNEL_ANSWER_BYTES`, with `VERIFY_ANSWER_BYTES` for `verify`) and room for the
+ * other fields of a task, dates included.
+ */
 const HOLDER_ANSWER_BYTES = 8 * MiB;
 const TASK_FIELDS_BYTES = 10 * KiB;
 

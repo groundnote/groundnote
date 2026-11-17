@@ -24,7 +24,7 @@ const SIGN_TIMEOUT_MS = 15_000;
  * sends one byte at a time would hold the poll as long as it likes.
  */
 export const REQUEST_DEADLINE_MS = 45_000;
-/** The longest answer of `hello`, `chains`, `integrity` and `attestations`; the answer of `chains` for every scope of a holder stays far below this. */
+/** The longest answer of `hello`, `chains`, `integrity`, `attestations` and the relay of revocations; the answer of `chains` for every scope of a holder stays far below this. */
 export const CHANNEL_ANSWER_BYTES = 8 * 1024 * 1024;
 /**
  * The longest `verify` answer the holder reads: one for a document of the ceiling of `max_document_bytes`, which every
@@ -105,7 +105,7 @@ export interface AnswerRead {
   unread: boolean;
 }
 
-/** `hello`, `chains`, `integrity` and `attestations`: 8 MiB, an answer cut short fails. */
+/** `hello`, `chains`, `integrity`, `attestations` and the relay of revocations: 8 MiB, an answer cut short fails. */
 export const CHANNEL_ANSWER: AnswerRead = { maxBytes: CHANNEL_ANSWER_BYTES, unread: false };
 /** `verify` alone (S4 and point 2 of the security reviews of 5g, decided by the coordinator, 2026-11-17). */
 export const VERIFY_ANSWER: AnswerRead = { maxBytes: VERIFY_ANSWER_BYTES, unread: true };
