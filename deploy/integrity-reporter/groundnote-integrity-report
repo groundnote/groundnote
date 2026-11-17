@@ -510,12 +510,14 @@ SSHD_OPTIONS=()
 SSHD_FROM=""
 SSHD_SEEN=()
 UNIT_OPTIONS=()
-# How the crypto policy of RHEL comes in, `include` (9) or `env` (8), empty for none; its temporary copy; the value of a
-# variable of ExecStart.
+# How the crypto policy of RHEL comes in, `include` (9) or `env` (8), empty for none; the temporary copy of a file
+# walk_read read; the value of a variable of ExecStart and whether a file set it; the program of the sshd unit, which
+# every `sshd -T` runs (S6 of the review of the gaps).
 SSHD_CRYPTO=""
 TMP_READ=""
 VAR_VALUE=""
 VAR_SET=0
+SSHD_BIN=""
 MANAGER_ENV=""
 MOUNTS=""
 DOCKER_ROOT=""
@@ -1268,15 +1270,16 @@ sshd_running() {
 # -4, -6, -f with /etc/ssh/sshd_config and -o Keyword=value; anything else stops the run (exit 9). The -o options go to
 # every `sshd -T`, so the report shows what the running daemon applies; two units with different ones stop the run.
 check_sshd_unit() {
-  local unit=$1 show line id="" load="" pid="" exec="" environment="" unset_list="" path argv token arg i=0 count=0
+  local unit=$1 show line id="" load="" active="" pid="" exec="" environment="" unset_list="" path argv token arg i=0 count=0
   local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; start_time=\[[^]]*\] ; stop_time=\[[^]]*\] ; pid=[0-9]+ ; code=[^ ;]+ ; status=[^ ;]+ \}$'
   local env_re='^(/[^ ]+) \(ignore_errors=(yes|no)\)$'
   local -a files=() tokens=() args=() words=()
-  show=$(systemctl show --property=Id,LoadState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles -- "$unit")
+  show=$(systemctl show --property=Id,LoadState,ActiveState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles -- "$unit")
   while IFS= read -r line; do
     case $line in
       Id=*) id=${line#Id=} ;;
       LoadState=*) load=${line#LoadState=} ;;
+      ActiveState=*) active=${line#ActiveState=} ;;
       MainPID=*) pid=${line#MainPID=} ;;
       ExecStart=?*) exec=${line#ExecStart=} count=$((count + 1)) ;;
       Environment=*) environment=${line#Environment=} ;;
@@ -1299,6 +1302,11 @@ check_sshd_unit() {
   fi
   ! in_list "$id" "${SSHD_SEEN[@]}" || return 0
   SSHD_SEEN+=("$id")
+  # S4 of the review of the gaps (decided by the orchestrator, 2026-11-17): only a unit that is inactive or failed may
+  # have no MainPID; an active, activating or reloading one without it runs sshd in a way the report cannot compare.
+  if ((pid == 0)) && [[ $active != inactive && $active != failed ]]; then
+    die 9 "$unit is ${active:-in no state} without a MainPID, so the report cannot compare its sshd; no report written"
+  fi
   ((count == 1)) || die 9 "$unit has $count ExecStart= lines, not one; no report written"
   [[ $exec =~ $exec_re ]] || die 9 "$unit: an ExecStart= the report cannot read; no report written"
   path=${BASH_REMATCH[1]} argv=${BASH_REMATCH[2]}
@@ -1335,6 +1343,10 @@ check_sshd_unit() {
     esac
   done
   if ((pid != 0)); then sshd_running "$unit" "$pid" "$path" "${args[@]}"; fi
+  if [[ -n $SSHD_FROM && $path != "$SSHD_BIN" ]]; then
+    die 9 "$unit and $SSHD_FROM start different programs as sshd; no report written"
+  fi
+  SSHD_BIN=$path
   if [[ -n $SSHD_FROM && $(printf '%q ' "${UNIT_OPTIONS[@]}") != "$(printf '%q ' "${SSHD_OPTIONS[@]}")" ]]; then
     die 9 "$unit and $SSHD_FROM start sshd with different -o options; no report written"
   fi
@@ -1347,6 +1359,13 @@ check_sshd_units() {
   MANAGER_ENV=$(systemctl show-environment)
   check_sshd_sockets
   for unit in "${SSHD_UNITS[@]}"; do check_sshd_unit "$unit"; done
+  # Without an sshd unit `sshd -T` runs the first sshd there is, never one PATH finds (S6).
+  local path
+  for path in "${SSHD_BINARIES[@]}"; do
+    [[ -z $SSHD_BIN && -f $ROOT$path ]] || continue
+    SSHD_BIN=$path
+  done
+  [[ -n $SSHD_BIN ]] || die 5 "no sshd in ${SSHD_BINARIES[*]}; no report written"
 }
 
 # The paths an sshd value names for an account: %% %h %u %U expanded, a relative path below the home, `none` none.
@@ -1458,7 +1477,7 @@ readonly JQ_OPEN_WITHOUT_FILES='def open_without_files: .authorizedkeyscommand !
 login_json() {
   local account=$1 uid=$2 gid=$3 home=$4 shell=$5 global=$6 global_tuc=$7 config path principals
   local apf akf akc akcu apc apcu tuc rights ca_json=null
-  config=$(sshd -T "${SSHD_OPTIONS[@]}" -C "user=$account")
+  config=$("$ROOT$SSHD_BIN" -T "${SSHD_OPTIONS[@]}" -C "user=$account")
   rights=$(account_rights "$account" "$uid" "$gid")
   # Each command substitution its own assignment, so a killed child stops the run rather than giving an empty value.
   apf=$(sshd_value "$config" authorizedprincipalsfile "sshd -T -C user=$account")
@@ -1502,7 +1521,7 @@ collect_accounts() {
   local passwd groups config ca account uid gid home shell logins ca_json=null akf akc akcu apf apc apcu sshd_json count every
   passwd=$(getent passwd)
   groups=$(getent group)
-  config=$(sshd -T "${SSHD_OPTIONS[@]}")
+  config=$("$ROOT$SSHD_BIN" -T "${SSHD_OPTIONS[@]}")
   akf=$(sshd_value "$config" authorizedkeysfile "sshd -T")
   akc=$(sshd_value "$config" authorizedkeyscommand "sshd -T")
   akcu=$(sshd_value "$config" authorizedkeyscommanduser "sshd -T")
@@ -1544,12 +1563,14 @@ collect_accounts() {
 
 # --- units --------------------------------------------------------------------------------------------------------------
 
+# A unit stands under its Id, so Debian's alias sshd.service stands once, as ssh.service (R7 of the review of the gaps).
 unit_json() {
-  local unit=$1 show line fragment="" drop_ins="" env_files="" path fragment_json=null drops_json envs_json
+  local unit=$1 show line id="" fragment="" drop_ins="" env_files="" path fragment_json=null drops_json envs_json
   local -a drops=() envs=()
-  show=$(systemctl show --property=FragmentPath,DropInPaths,EnvironmentFiles -- "$unit")
+  show=$(systemctl show --property=Id,FragmentPath,DropInPaths,EnvironmentFiles -- "$unit")
   while IFS= read -r line; do
     case $line in
+      Id=*) id=${line#Id=} ;;
       FragmentPath=*) fragment=${line#FragmentPath=} ;;
       DropInPaths=*) drop_ins=${line#DropInPaths=} ;;
       EnvironmentFiles=*)
@@ -1564,7 +1585,7 @@ unit_json() {
   drops_json=$(files_value "${drops[@]}")
   envs_json=$(files_value "${envs[@]}")
   printf '%s\n%s\n%s' "$fragment_json" "$drops_json" "$envs_json" |
-    jq -cs --arg unit "$unit" '{unit: $unit, fragment: .[0], drop_ins: .[1], environment_files: .[2]}'
+    jq -cs --arg unit "${id:-$unit}" '{unit: $unit, fragment: .[0], drop_ins: .[1], environment_files: .[2]}'
 }
 
 collect_units() {

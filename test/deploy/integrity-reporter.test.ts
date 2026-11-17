@@ -301,12 +301,18 @@ function fakes(fixture: string, bin: string, log: string): void {
     `exec ${jq} "$@"`,
   ].join("\n"));
   // `sshd -T [-o …] -C user=<account>` answers per account; the -o options of the sshd unit stand before -C.
-  shim(bin, log, "sshd", [
+  const sshdBody = [
     `A='${answers}'`,
     'u=""; for a; do if [[ $a == user=* ]]; then u=${a#user=}; fi; done',
     `if [[ -n $u && -e "$A/sshd-T-$u" ]]; then exec ${real("cat")} "$A/sshd-T-$u"; fi`,
     `exec ${real("cat")} "$A/sshd-T"`,
-  ].join("\n"));
+  ].join("\n");
+  shim(bin, log, "sshd", sshdBody);
+  // The reporter runs the sshd of the unit by its path (S6), in a fixture below its root, logged under that path.
+  for (const path of ["/usr/sbin/sshd", "/usr/bin/sshd"]) {
+    mkdirSync(join(fixture, "root", dirname(path)), { recursive: true, mode: 0o755 });
+    writeFileSync(join(fixture, "root", path), `#!${real("bash")}\nprintf '%s\\0' ${path} "$@" >>'${log}'\nprintf '\\n' >>'${log}'\n${sshdBody}\n`, { mode: 0o755 });
+  }
   // A unit without an answer is not there (LoadState=not-found); show-environment answers manager-env or nothing.
   shim(bin, log, "systemctl", [
     `A='${answers}/units'`,
@@ -1627,10 +1633,10 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture as root", 
 });
 
 /** One `systemctl show` answer of an sshd unit; ExecStart as systemd shows it, its words joined by blanks. */
-function sshdUnit(o: { id?: string; load?: string; pid?: number; exec?: readonly string[]; path?: string; env?: string; unset?: string; files?: readonly string[] }): string {
+function sshdUnit(o: { id?: string; load?: string; active?: string; pid?: number; exec?: readonly string[]; path?: string; env?: string; unset?: string; files?: readonly string[] }): string {
   const exec = (o.exec ?? ["/usr/sbin/sshd -D $SSHD_OPTS"]).map((argv) => `ExecStart={ path=${o.path ?? "/usr/sbin/sshd"} ; argv[]=${argv} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }`);
   const files = (o.files ?? ["/etc/default/ssh"]).map((file) => `EnvironmentFiles=${file} (ignore_errors=yes)`);
-  return [`Id=${o.id ?? "ssh.service"}`, `LoadState=${o.load ?? "loaded"}`, `MainPID=${String(o.pid ?? 0)}`, "FragmentPath=", "DropInPaths=", ...exec, `Environment=${o.env ?? ""}`, `UnsetEnvironment=${o.unset ?? ""}`, ...files, ""].join("\n");
+  return [`Id=${o.id ?? "ssh.service"}`, `LoadState=${o.load ?? "loaded"}`, `ActiveState=${o.active ?? ((o.pid ?? 0) === 0 ? "inactive" : "active")}`, `MainPID=${String(o.pid ?? 0)}`, "FragmentPath=", "DropInPaths=", ...exec, `Environment=${o.env ?? ""}`, `UnsetEnvironment=${o.unset ?? ""}`, ...files, ""].join("\n");
 }
 
 const socket = (accept: string, active: string, state: string): string => `LoadState=loaded\nAccept=${accept}\nActiveState=${active}\nUnitFileState=${state}\n`;
@@ -1688,11 +1694,14 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the comma
     expect(result.report).toBe("old\n");
   });
 
-  it("reads Debian's alias sshd.service once, as the unit it names", () => {
-    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }), "sshd.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }) } }));
-    parsed(result);
-    expect(result.argv.match(/systemctl\0show\0--property=Id[^\n]*\n/g)).toHaveLength(2);
+  it("reads Debian's alias sshd.service once, as the unit it names, in the command line and in units (R7)", () => {
+    // Different answers under the two names: without the Id the run would stop on two units with different options.
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=1"] }), "sshd.service": sshdUnit({ exec: ["/usr/sbin/sshd -D -oPort=2"] }) } }));
+    const report = parsed(result);
     expect(result.argv).toContain("sshd\0-T\0-o\0Port=1\0\n");
+    const names = report.values.units.map((u) => u.unit);
+    expect(names.filter((name) => name === "ssh.service")).toHaveLength(1);
+    expect(names).not.toContain("sshd.service");
   });
 });
 
@@ -1782,7 +1791,7 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: RHEL's cr
     ["RHEL 9's policy sets another keyword", rhel9("Ciphers aes128-ctr\nPermitRootLogin yes\n"), "line 2: PermitRootLogin, while the crypto policy may set only"],
     ["RHEL 9's policy holds a Match block", rhel9("Match All\n  Ciphers aes128-ctr\n"), "line 1: Match, while the crypto policy may set only"],
     ["an Include names another file of crypto-policies", rhel9(RHEL9_POLICY, "/etc/crypto-policies/back-ends/openssh.config"), "an Include of files outside /etc/ssh/sshd_config.d/"],
-    ["ExecStart= shows no full block", { units: { "ssh.service": "Id=ssh.service\nLoadState=loaded\nMainPID=0\nExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D ; ignore_errors=no ; start_time=[n/a] }\n" } }, "an ExecStart= the report cannot read"],
+    ["ExecStart= shows no full block", { units: { "ssh.service": "Id=ssh.service\nLoadState=loaded\nActiveState=inactive\nMainPID=0\nExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D ; ignore_errors=no ; start_time=[n/a] }\n" } }, "an ExecStart= the report cannot read"],
   ] as const)("stops without a report when %s", (_name, options, message) => {
     const result = run(makeFixture({ ...options, oldReport: "old\n" }));
     expect(result.stderr).toContain(message);
@@ -1843,5 +1852,30 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the envir
     expect(result.stderr).toContain("/etc/default/ssh: a file that root does not own or that group or others may write");
     expect(result.status).toBe(9);
     expect(result.report).toBe("old\n");
+  });
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the state and program of the sshd unit (as built, gaps, review)", () => {
+  it.each([
+    ["active", "active"],
+    ["reloading", "reloading"],
+    ["activating", "activating"],
+  ])("stops without a report when the unit is %s without a MainPID (S4)", (_name, active) => {
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ active }) }, oldReport: "old\n" }));
+    expect(result.stderr).toContain(`ssh.service is ${active} without a MainPID`);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("writes the report for a failed unit without a MainPID (S4)", () => {
+    parsed(run(makeFixture({ units: { "ssh.service": sshdUnit({ active: "failed" }) } })));
+  });
+
+  it("runs sshd -T as the program of the unit, never by PATH (S6)", () => {
+    const result = run(makeFixture({ units: { "ssh.service": sshdUnit({ path: "/usr/bin/sshd", exec: ["/usr/bin/sshd -D"] }) } }));
+    parsed(result);
+    expect(result.argv).toContain("/usr/bin/sshd\0-T\0-C\0user=alice\0");
+    expect(result.argv).not.toMatch(/(^|\n)sshd\0-T/);
+    expect(result.argv).not.toContain("/usr/sbin/sshd\0-T");
   });
 });
