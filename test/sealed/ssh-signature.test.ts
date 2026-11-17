@@ -79,8 +79,11 @@ describe("a verification that times out (4f-1e-2b-1 point 8)", () => {
 });
 
 describe("the end of a verification after its timer (R5/S2, S3 of the review of 4f-1e-2b-1)", () => {
-  // The script writes `<path>.ready` once its trap stands, so the timers fire only after that.
-  async function afterTimer(script: string, steps: readonly number[]): Promise<{ result: unknown; pendingAfter: boolean[] }> {
+  // The script writes `<path>.ready` once its trap stands, so the timers fire only after that. After every step but the
+  // last the verification must still run, which only a look can show; after the last step the test waits for its end.
+  // That end is the kernel reaping the killed child: under load it came up to 14 ms after SIGKILL, while the 50
+  // event-loop turns of a look passed in 0.1–1.5 ms, so a look there saw a running verification in 4 of 30 runs.
+  async function afterTimer(script: string, steps: readonly number[]): Promise<{ result: unknown; runningBeforeLast: boolean[] }> {
     const keygen = join(tempDir("sshsig-trap-"), "ssh-keygen");
     writeFileSync(keygen, `#!/bin/sh\n${script}\n`, { mode: 0o700 });
     const signature = sshSign(ed, NS, message);
@@ -89,13 +92,14 @@ describe("the end of a verification after its timer (R5/S2, S3 of the review of 
       const end = { settled: false };
       const pending = verifySshSignature({ keygen, namespace: NS, message, signature, signers: [ed.publicKey] }).finally(() => (end.settled = true));
       while (!existsSync(`${keygen}.ready`)) await new Promise((done) => setImmediate(done));
-      const pendingAfter: boolean[] = [];
-      for (const step of steps) {
+      const runningBeforeLast: boolean[] = [];
+      for (const [index, step] of steps.entries()) {
         await vi.advanceTimersByTimeAsync(step);
+        if (index === steps.length - 1) break;
         for (let turn = 0; turn < 50 && !end.settled; turn += 1) await new Promise((done) => setImmediate(done));
-        pendingAfter.push(!end.settled);
+        runningBeforeLast.push(!end.settled);
       }
-      return { result: await pending, pendingAfter };
+      return { result: await pending, runningBeforeLast };
     } finally {
       vi.useRealTimers();
     }
@@ -107,8 +111,9 @@ describe("the end of a verification after its timer (R5/S2, S3 of the review of 
   });
 
   it("a child that ignores SIGTERM gets SIGKILL 2 s later, and that is a timeout", async () => {
-    const { result, pendingAfter } = await afterTimer(`trap '' TERM\n: > "$0.ready"\nexec sleep 30`, [10_000, 2_000]);
-    expect(pendingAfter).toEqual([true, false]);
+    // The child ignores SIGTERM and would exit 0 only after 30 s, so `timeout: true` is the SIGKILL of the 2 000 ms step.
+    const { result, runningBeforeLast } = await afterTimer(`trap '' TERM\n: > "$0.ready"\nexec sleep 30`, [10_000, 2_000]);
+    expect(runningBeforeLast).toEqual([true]);
     expect(result).toEqual({ ok: false, code: "sealed-signature-invalid", timeout: true });
   });
 });
