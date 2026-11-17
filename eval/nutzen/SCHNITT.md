@@ -10,10 +10,12 @@ and a baseline; a drop below the baseline is loud.
 Two stages share one measuring core:
 
 - **Stage 1 (now)**: local, on the Mac mini, weekly. Cases and a frozen copy of a real scope file live
-  below `~/.groundnote-eval/nutzen/` (mode 700). The real `search()` runs with stage a + b (bge-m3 from
-  `~/.groundnote-eval/models`), on the code of the current `main`. Stage c (JEV, network) never runs.
-- **Stage 2 (prepared, not run)**: the same core as `groundnote eval nutzen` on the server instance,
-  output numbers only, read by a new verb `groundnote-lesen nutzen <bereich>` in the hq repository.
+  below `~/.groundnote-eval/nutzen/` (mode 700). The real `search()` runs with stage a only, as the server
+  instance does (§7.8); a comparison run may add stage b with an allowed model (§7.9). Code of the current
+  `main`. Stage c (JEV, network) never runs.
+- **Stage 2**: the same core as `groundnote eval nutzen` on the server instance, with the stages the
+  instance has configured, output numbers only, read by a new verb `groundnote-lesen nutzen <bereich>` in
+  the hq repository.
 
 ## 1. Case format
 
@@ -119,7 +121,7 @@ normalisation, the output quoting another version, a cut in the bundle builder.
 
 | `art` | Caller | Request |
 |---|---|---|
-| `question` | `{ grantId: "service:nutzen", kind: "service", channel: "mcp" }` | `{ scopes: [scope], text, limit: 10, cross_scope: false, as_of: null, include_proposals: false, kinds: [...ENTRY_KINDS] }`, `purpose` absent (`lookup`) |
+| `question` | `{ grantId: "service:nutzen", kind: "service", channel: "mcp" }` | `{ scopes: [scope], text, limit: 10, cross_scope: false, as_of: null, include_proposals: true, kinds: [...ENTRY_KINDS] }`, `purpose` absent (`lookup`) |
 | `mail` | same caller | same request with `purpose: "message"` (fewer weak hits, `src/search/search.ts:256`) |
 | negative (either `art`) | same caller | `purpose: "message"`, as `false_alarms_proactive` measures it; in `lookup` stage a nearly always returns something, so a negative there says nothing |
 
@@ -130,8 +132,15 @@ gets by default; the metrics read ranks 1–5. `now` is the case's `at`, else th
 (stage 1): with the wall clock, entries would expire (`valid_until`, `expires_on`) week by week and the
 frozen measure would drift without a code change.
 
-Stage b must run for every search; a search where it did not (`stages.b.state !== "ran"`) ends the scope
-with `stage-b-missing`, never with stage-a numbers. Stage c is `null` in both stages.
+`include_proposals: true` for the four metrics (§7.7): the watch measures whether the search finds the
+statement; how much is approved is a number of its own. Every positive case is asked a second time with an
+agent's default request (`include_proposals: false`); its top-5 hits are the reported `default_top5`: what an
+agent sees today without approvals. No alarm rests on it.
+
+Stage 1 measures stage a by default (§7.8); a comparison run with `--stages ab --model <id>` needs stage b
+on every search, and a search without it ends the scope with `stage-b-missing`, never with stage-a numbers.
+Stage 2 measures the stages the instance has configured and reports `stage_b_ran` (searches where stage b
+ran). Stage c is `null` in both stages.
 
 ## 3. Module cut
 
@@ -184,20 +193,26 @@ are (`vectors_missing` says how many are absent).
 2. `.run-XXXXXX/scopes/<s>.sqlite` ← byte copy of `frozen.sqlite` (600);
 3. open it through the instance's own wiring (`src/runtime/scope-wiring.ts`) on a data dir in the run
    directory: migrations of the current `main`, `rehashOnOpen`, passage index; config from
-   `parseConfig` with `search.semantic` on (`bge-m3`, `model_dir ~/.groundnote-eval/models`), the scope
-   `providers_allowed: ["local"]`, `reranker: false`, `search.reranker.enabled: false`;
-4. `catchUpVectors` until no current version misses a vector (failed batch: `vectors-incomplete`, 69);
+   `parseConfig` with `search.semantic` off (stage a, as production) or, for `--stages ab --model <id>`, on with
+   that model from `~/.groundnote-eval/models`; the scope `providers_allowed: ["local"]`, `reranker: false`,
+   `search.reranker.enabled: false`;
+4. with stage b only: `catchUpVectors` until no current version misses a vector (failed batch:
+   `vectors-incomplete`, 69);
 5. `measureUse` twice; differing ranked refs end the run `unstable` (3), because the tolerance below
    rests on a deterministic measure;
 6. compare with `baseline.json` (§3.2), append one line to `verlauf.jsonl`, print one numbers line per
-   scope, remove the run directory.
+   scope, remove the run directory; at the end one summary line per scope for an Orca comment
+   (`privat ok top1 24/28 top5 28/28 zitat 159/159 falsch 7/8 standard 0/28`).
+
+`report [--scope s] [--last n]` prints per scope a table of the last `n` history lines (default 10): date
+(UTC), short commit, stages, top1, top5, quote_fidelity, false_hits, default_top5, verdict; numbers only.
 
 `baseline set --scope s [--from-line <n>]` copies the numbers of a history line (default: the last)
 into `baseline.json`. It is a deliberate step, never automatic.
 
 ### 3.2 Baseline, tolerance, exit code
 
-A baseline is valid only for the same `cases_sha256`, `frozen_sha256` and model id. A new case file or a
+A baseline is valid only for the same `cases_sha256`, `frozen_sha256`, stages and model (null for `a`). A new case file or a
 new frozen copy leaves the scope without baseline (`no-baseline`, exit 2) until the operator sets one;
 the run never adopts its own numbers, so a regression that lands together with new cases is not
 swallowed.
@@ -227,7 +242,8 @@ const HistoryLine = z.object({
   at: Instant,                                   // UTC
   scope: ScopeName,
   commit: z.string().regex(/^[0-9a-f]{40}$/), dirty: z.boolean(),
-  cases_sha256: Sha256, frozen_sha256: Sha256, model: z.literal("bge-m3"),
+  cases_sha256: Sha256, frozen_sha256: Sha256,
+  stages: z.enum(["a", "ab"]), model: ModelName.nullable(),   // null with stages a
   cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
   metrics: z.record(z.enum(["top1", "top5", "quote_fidelity", "false_hits"]), Fraction),
   reported: z.object({ /* §2.2 reported numbers */ }).strict(),
@@ -237,13 +253,13 @@ const HistoryLine = z.object({
 }).strict();
 ```
 
-## 4. Stage 2 (prepared, not run)
+## 4. Stage 2
 
 - Route `POST /ops/eval/nutzen` `{ scope?: ScopeName }`, under the existing `exclusive(lock, "eval")`
   (`src/ops/app.ts:654`); `memoryOps().evalUse(scope)` takes a snapshot into `<dataDir>/.eval-XXXXXX`
   (`COPY_PREFIX`, `src/quality/night.ts:75`, so start-up and redaction remove a stale one), opens it with
-  `openConnection(copy, { mustExist: true })`, runs `measureUse` with the instance's stage b and
-  `c: null`, `now` from the case or the instance clock, closes and deletes the copy. `409
+  `openConnection(copy, { mustExist: true })`, runs `measureUse` with the instance's configured stage b
+  (none while `search.semantic` is off, as on the server today) and `c: null`, `now` from the case or the instance clock, closes and deletes the copy. `409
   eval-dir-unset` without `GROUNDNOTE_EVAL_DIR`, as `eval run`.
 - Verb `groundnote eval nutzen [--scope s] [--json]`. Exit 0 when every scope measured, 1 otherwise. No
   baseline on the server: the numbers go to hq, which keeps its own series.
@@ -252,11 +268,11 @@ const HistoryLine = z.object({
 export const EvalUseAnswer = z.object({
   scopes: z.array(z.object({
     scope: ScopeName,
-    error: z.enum(["use-set-invalid", "stage-b-missing", "run-failed"]).nullable(),
+    error: z.enum(["use-set-invalid", "run-failed"]).nullable(),
     cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
     metrics: z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict(),
     by_art: z.object({ question: z.object({ top1: Fraction, top5: Fraction }).strict(), mail: z.object({ top1: Fraction, top5: Fraction }).strict() }).strict(),
-    reported: z.object({ recall_at_5: Fraction, wrong_top1_message: Fraction, fidelity_source_unknown: Int, stage_b_ran: Int, vectors_missing: Int, duration_ms: Int }).strict(),
+    reported: z.object({ recall_at_5: Fraction, default_top5: Fraction, wrong_top1_message: Fraction, fidelity_source_unknown: Int, stage_b_ran: Int, vectors_missing: Int, duration_ms: Int }).strict(),
   }).strict()),
 }).strict();
 ```
@@ -326,8 +342,17 @@ logs `duration_ms` so that can be watched.
 4. **`mail` text**: the whole mail as an agent passes it.
 5. **Scope names**: the case directory follows the server name (`privat`, `sylvester-ug`); the frozen
    copies were taken from files whose `meta.scope` already carries that name.
-6. **Server eval directory and the E9 extension** stay with the coordinator's root bundle (stage 2 is
-   prepared, not run).
+6. **Server eval directory and the E9 extension** stay with the coordinator's root bundle.
+7. **Proposals count** (2026-11-17): on the server every statement is still proposed (privat 740/740,
+   sylvester-ug 828/828, no decision), so a measure with `include_proposals: false` finds nothing. The four
+   metrics take `include_proposals: true`: the watch measures whether the search finds the statement; the
+   approval state is a number of its own (`default_top5`, reported, no alarm).
+8. **Stage a like production** (2026-11-17): the server runs with `search.semantic.enabled: false` and
+   `reranker.enabled: false`, so stage 1 measures stage a without a model by default; `stage-b-missing` is no
+   longer a duty of every run. Stage 2 measures the instance's configured stages.
+9. **No model of Chinese origin** (coordinator, 2026-11-17): a comparison run `--stages ab --model <id>` takes
+   only `granite-embedding-311m-multilingual-r2` or `granite-embedding-97m-multilingual-r2`; `bge-m3` (BAAI) and
+   Qwen are refused with `model-refused` (exit 64). embeddinggemma is not in the model table yet.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)
 
@@ -350,7 +375,7 @@ Where the code differs from the cut above, the code is right:
    least `MIN_QUOTE_CHARS` after `normalizeQuote`.
 5. **jamie `timestamp_s`** comes from the `rule_version` row of the head's ref: `KindsEntryReadPort` does not
    expose it.
-6. **`measureUse(scope, cases, ports, fallbackAt)`**: `ports` holds `search`, `quotes` and `vectorsMissing`; the
+6. **`measureUse(scope, cases, ports, fallbackAt, requireB)`**: `ports` holds `search`, `quotes` and `vectorsMissing`; the
    answer is `{ ok: false, error: "stage-b-missing" }` or the numbers, with the ranked refs per case for the
    stability check (never written anywhere). Stage c is `null` by construction of the search port.
 7. **History line and baseline carry `top5_hits`** (case ids with a top-5 hit): `changed` against the baseline
@@ -360,3 +385,9 @@ Where the code differs from the cut above, the code is right:
 9. **Exit 70** for an unexpected error (class name only). Several scopes: the worst code wins, in the order
    70, 69, 65, 3, 1, 2, 0. `baseline set --from-line` is a line number of `verlauf.jsonl` and refuses an
    `unstable` line.
+10. **Stages and model**: `useConfig(scope, modelDir, { stages, model })`; `measureUse(…, requireB)` ends with
+    `stage-b-missing` only for a comparison run; stage 2 passes `false` and counts `stage_b_ran`. The answer
+    of stage 2 has no `stage-b-missing` any more. Every positive case runs two searches (with proposals and
+    the default request), so `stage_b_ran` counts both.
+11. **Stage 2** lives in `src/quality/nutzen/server.ts` (`evalUse`), wired by `memoryOps().evalUse`; the verb
+    prints `scope top1 … top5 … zitat … falsch … standard … stufe_b n` to stderr, `--json` the parsed answer.
