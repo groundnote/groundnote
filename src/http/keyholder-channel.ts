@@ -24,7 +24,7 @@ import {
   CHANNEL_MESSAGE_HEADER,
   CHANNEL_SIGNATURE_HEADER,
   ChannelHello,
-  DELIVERIES_PATH,
+  REPORTS_PATH,
   OUTCOMES_PATH,
   parseVerifySkip,
   REQUEST_WAIT_CEILING_S,
@@ -74,7 +74,7 @@ const Wait = z.object({ wait: z.coerce.number().int().min(0).max(REQUEST_WAIT_CE
 
 /** The posts whose own `ssh-keygen` keeps the spawn place the channel check took (4g-3). */
 function keepsPlace(method: string, path: string): boolean {
-  return method === "POST" && (path === OUTCOMES_PATH || path === DELIVERIES_PATH);
+  return method === "POST" && (path === OUTCOMES_PATH || path === REPORTS_PATH);
 }
 
 /** The codes of the signature check, answered as they are; every other refusal of an attestation is `sealed-attest-invalid`. */
@@ -229,7 +229,7 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     return c.json({ stored: result.stored }, result.stored ? 201 : 200);
   };
   app.post(OUTCOMES_PATH, signedPost("outcome", submitOutcome));
-  app.post(DELIVERIES_PATH, signedPost("report", submitReport));
+  app.post(REPORTS_PATH, signedPost("report", submitReport));
 }
 
 export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<KeyholderChannelEnv> {

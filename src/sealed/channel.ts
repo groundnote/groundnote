@@ -278,7 +278,7 @@ const Verbatim = z.object({ statement: z.string().min(1).max(65_536), signature:
 export const REQUEST_WAIT_CEILING_S = 30;
 export const REQUESTS_PATH = "/keyholder/v1/requests";
 export const OUTCOMES_PATH = "/keyholder/v1/outcomes";
-export const DELIVERIES_PATH = "/keyholder/v1/deliveries";
+export const REPORTS_PATH = "/keyholder/v1/deliveries";
 
 /**
  * The answer of `GET /keyholder/v1/requests` (16.14 4g, 16.17 4g-3): one request, handed to the always-on holder of the
