@@ -214,6 +214,23 @@ export async function submitSignature(input: { db: Db; ctx: OperationsContext; o
   return refused === null ? { ok: true, fingerprint: verified.signer.fingerprint } : failure(refused);
 }
 
+/** A revocation as the host stored it, verbatim, for the holder's relay (R14). */
+export interface StoredRevocation {
+  op: string;
+  statement: string;
+  signature: string;
+  received_at: string;
+}
+
+/**
+ * The stored revocations of the scope received at `since` or later (inclusive; every `received_at` is written by
+ * `toISOString`, so text order is time order), oldest first by `received_at` and `op`, at most `limit` (16.14 4h, R14).
+ * `lock`, `unlock` and `delete` join with PR 8.
+ */
+export function revocationsSince(db: Db, since: string | undefined, limit: number): StoredRevocation[] {
+  return db.prepare("SELECT op, statement, signature, received_at FROM sealed_operation_revoke WHERE received_at >= ? ORDER BY received_at, op LIMIT ?").all(since ?? "", limit) as StoredRevocation[];
+}
+
 /**
  * Stores a `revoke-op` for the operation (16.8), signed by a signer of the sealing head of the strict chain, dated no
  * later than the clock plus 5 minutes, at most once per operation.

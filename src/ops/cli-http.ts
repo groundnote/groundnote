@@ -90,6 +90,15 @@ export async function callApi(io: CommandIo, credential: Credential, route: Rout
 }
 
 /**
+ * One `POST` of the signer tool to a holder over the direct path (16.14 4h): a JSON body, no credential and no other
+ * header of the CLI, `redirect: "error"`, aborted after `timeoutMs` also while the answer is read. The caller bounds what
+ * it reads of the answer.
+ */
+export function directPost(io: Pick<CommandIo, "fetch">, url: string, body: string, timeoutMs: number): Promise<Response> {
+  return io.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+}
+
+/**
  * The dead-man ping of `backup nightly` (cli.md §5): one GET to the configured url with no credential
  * and no header of the CLI, `redirect: "error"`, aborted after `timeoutMs`. Resolves with the status.
  */
