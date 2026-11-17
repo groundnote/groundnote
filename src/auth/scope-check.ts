@@ -48,6 +48,8 @@ export type Operation =
   | "read_operation"
   | "sign_operation"
   | "read_sealed_dates"
+  | "list_sealed"
+  | "resolve_sealed"
   | "request_release"
   | "read_release"
   | "audit_releases";
@@ -94,6 +96,8 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   read_operation: "read",
   sign_operation: "sealed-release",
   read_sealed_dates: "read",
+  list_sealed: "read",
+  resolve_sealed: "read",
   request_release: "sealed-release",
   read_release: "sealed-release",
   audit_releases: "decide",
