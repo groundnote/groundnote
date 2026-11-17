@@ -27,14 +27,14 @@ export function useSearchPort(db: Db, deps: UseSearchDeps): UseSearchPort {
   const settings = searchSettings(deps.config);
   const output = searchOutputOf(deps.config);
   return {
-    async search(scope, text, purpose, now) {
+    async search(scope, text, purpose, now, proposals) {
       const request = SearchRequest.parse({
         scopes: [scope],
         text,
         limit: USE_LIMIT,
         cross_scope: false,
         as_of: null,
-        include_proposals: false,
+        include_proposals: proposals,
         kinds: [...ENTRY_KINDS],
         ...(purpose === "message" ? { purpose } : {}),
       });

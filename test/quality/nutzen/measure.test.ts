@@ -33,9 +33,11 @@ interface Call {
   text: string;
   purpose: UsePurpose;
   now: string;
+  proposals: boolean;
 }
 
-function ports(answers: Record<string, UseHead[]>, checks: Record<string, QuoteCheck> = {}, stageB: (text: string) => string = () => "ran"): { ports: UsePorts; calls: Call[]; checked: string[] } {
+/** `answers` with proposals; `plain` answers the default request (none when absent). */
+function ports(answers: Record<string, UseHead[]>, checks: Record<string, QuoteCheck> = {}, stageB: (text: string) => string = () => "ran", plain: Record<string, UseHead[]> = {}): { ports: UsePorts; calls: Call[]; checked: string[] } {
   const calls: Call[] = [];
   const checked: string[] = [];
   return {
@@ -43,9 +45,9 @@ function ports(answers: Record<string, UseHead[]>, checks: Record<string, QuoteC
     checked,
     ports: {
       search: {
-        search(_scope, text, purpose, now) {
-          calls.push({ text, purpose, now: now.toISOString() });
-          return Promise.resolve({ heads: answers[text] ?? [], stageB: stageB(text) });
+        search(_scope, text, purpose, now, proposals) {
+          calls.push({ text, purpose, now: now.toISOString(), proposals });
+          return Promise.resolve({ heads: (proposals ? answers[text] : plain[text]) ?? [], stageB: stageB(text) });
         },
       },
       quotes: {
@@ -69,15 +71,20 @@ describe("measureUse (SCHNITT §2)", () => {
       negative("gu-fixture-n1"),
       negative("gu-fixture-n2", "mail"),
     ];
-    const { ports: p } = ports({
+    const { ports: p } = ports(
+      {
       "gu-fixture-q1 text": [PASSAGE, A],
       "gu-fixture-q2 text": [OTHER, OTHER, OTHER, OTHER, OTHER, B],
       "gu-fixture-m1 text": [OTHER, B],
       "gu-fixture-m2 text": [B],
       "gu-fixture-n1 text": [PASSAGE],
       "gu-fixture-n2 text": [OTHER],
-    });
-    const result = await measureUse("acme", cases, p, AT);
+      },
+      {},
+      () => "ran",
+      { "gu-fixture-m2 text": [B] },
+    );
+    const result = await measureUse("acme", cases, p, AT, true);
     if (!result.ok) throw new Error(result.error);
     const n = result.numbers;
     expect(n.cases).toEqual({ question: 2, mail: 2, negative: 2 });
@@ -88,7 +95,8 @@ describe("measureUse (SCHNITT §2)", () => {
     expect(n.by_art.mail).toEqual({ top1: { numerator: 1, denominator: 2 }, top5: { numerator: 2, denominator: 2 } });
     expect(n.reported.recall_at_5).toEqual({ numerator: 3, denominator: 5 });
     expect(n.reported.wrong_top1_message).toEqual({ numerator: 1, denominator: 2 });
-    expect(n.reported.stage_b_ran).toBe(6);
+    expect(n.reported.stage_b_ran).toBe(10);
+    expect(n.reported.default_top5).toEqual({ numerator: 1, denominator: 4 });
     expect(n.top5_hits).toEqual(["gu-fixture-m1", "gu-fixture-m2", "gu-fixture-q1"]);
     expect(n.ranked["gu-fixture-q1"]).toEqual([A.ref]);
     expect(n.ranked["gu-fixture-q2"]).toHaveLength(5);
@@ -99,16 +107,24 @@ describe("measureUse (SCHNITT §2)", () => {
       { "gu-fixture-q1 text": [A, B, REDACTED, MANUAL, PASSAGE, OTHER], "gu-fixture-q2 text": [A] },
       { [B.ref]: "source-unknown", [OTHER.ref]: "not-found" },
     );
-    const result = await measureUse("acme", [positive("gu-fixture-q1", "question", [A]), positive("gu-fixture-q2", "question", [A])], p, AT);
+    const result = await measureUse("acme", [positive("gu-fixture-q1", "question", [A]), positive("gu-fixture-q2", "question", [A])], p, AT, true);
     if (!result.ok) throw new Error(result.error);
     expect(result.numbers.metrics.quote_fidelity).toEqual({ numerator: 2, denominator: 4 });
     expect(result.numbers.reported.fidelity_source_unknown).toBe(1);
     expect(checked).toEqual([A.ref, B.ref, OTHER.ref]);
   });
 
-  it("ends the scope when stage b did not run for a search: never stage-a numbers", async () => {
+  it("without requireB a search without stage b is measured and only not counted as stage b", async () => {
+    const { ports: p } = ports({ "gu-fixture-q1 text": [A] }, {}, () => "off");
+    const result = await measureUse("acme", [positive("gu-fixture-q1", "question", [A])], p, AT, false);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.numbers.metrics.top1).toEqual({ numerator: 1, denominator: 1 });
+    expect(result.numbers.reported.stage_b_ran).toBe(0);
+  });
+
+  it("ends the scope when stage b was required and did not run for a search: never stage-a numbers", async () => {
     const { ports: p } = ports({}, {}, (text) => (text === "gu-fixture-q2 text" ? "failed" : "ran"));
-    const result = await measureUse("acme", [positive("gu-fixture-q1", "question", [A]), positive("gu-fixture-q2", "question", [A])], p, AT);
+    const result = await measureUse("acme", [positive("gu-fixture-q1", "question", [A]), positive("gu-fixture-q2", "question", [A])], p, AT, true);
     expect(result).toEqual({ ok: false, error: "stage-b-missing" });
   });
 
@@ -119,20 +135,23 @@ describe("measureUse (SCHNITT §2)", () => {
       [positive("gu-fixture-q1", "question", [A], "2026-06-01T08:00:00Z"), positive("gu-fixture-m1", "mail", [A]), negative("gu-fixture-n1"), negative("gu-fixture-n2", "mail")],
       p,
       AT,
+      true,
     );
     expect(calls).toEqual([
-      { text: "gu-fixture-q1 text", purpose: "lookup", now: "2026-06-01T08:00:00.000Z" },
-      { text: "gu-fixture-m1 text", purpose: "message", now: AT.toISOString() },
-      { text: "gu-fixture-n1 text", purpose: "message", now: AT.toISOString() },
-      { text: "gu-fixture-n2 text", purpose: "message", now: AT.toISOString() },
+      { text: "gu-fixture-q1 text", purpose: "lookup", now: "2026-06-01T08:00:00.000Z", proposals: true },
+      { text: "gu-fixture-q1 text", purpose: "lookup", now: "2026-06-01T08:00:00.000Z", proposals: false },
+      { text: "gu-fixture-m1 text", purpose: "message", now: AT.toISOString(), proposals: true },
+      { text: "gu-fixture-m1 text", purpose: "message", now: AT.toISOString(), proposals: false },
+      { text: "gu-fixture-n1 text", purpose: "message", now: AT.toISOString(), proposals: true },
+      { text: "gu-fixture-n2 text", purpose: "message", now: AT.toISOString(), proposals: true },
     ]);
     expect(purposeOf(negative("gu-fixture-n3"))).toBe("message");
   });
 
   it("two passes with other ranked refs are not the same", async () => {
     const cases = [positive("gu-fixture-q1", "question", [A])];
-    const one = await measureUse("acme", cases, ports({ "gu-fixture-q1 text": [A, B] }).ports, AT);
-    const two = await measureUse("acme", cases, ports({ "gu-fixture-q1 text": [B, A] }).ports, AT);
+    const one = await measureUse("acme", cases, ports({ "gu-fixture-q1 text": [A, B] }).ports, AT, true);
+    const two = await measureUse("acme", cases, ports({ "gu-fixture-q1 text": [B, A] }).ports, AT, true);
     if (!one.ok || !two.ok) throw new Error("stage b");
     expect(sameRanking(one.numbers, one.numbers)).toBe(true);
     expect(sameRanking(one.numbers, two.numbers)).toBe(false);

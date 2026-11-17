@@ -77,10 +77,12 @@ describe("the probe of the use watch over the real search (SCHNITT §2.3)", () =
       ],
       await ports(),
       AT,
+      true,
     );
     if (!result.ok) throw new Error(result.error);
     expect(result.numbers.metrics.top1).toEqual({ numerator: 2, denominator: 2 });
-    expect(result.numbers.reported.stage_b_ran).toBe(2);
+    expect(result.numbers.reported.stage_b_ran).toBe(4);
+    expect(result.numbers.reported.default_top5).toEqual({ numerator: 2, denominator: 2 });
     expect(result.numbers.metrics.quote_fidelity.denominator).toBeGreaterThan(0);
     expect(result.numbers.metrics.quote_fidelity.numerator).toBe(result.numbers.metrics.quote_fidelity.denominator);
   });
@@ -95,12 +97,24 @@ describe("the probe of the use watch over the real search (SCHNITT §2.3)", () =
       ],
       await ports(),
       AT,
+      true,
     );
-    expect(logged()).toEqual([
-      { purpose: null, at: "2026-06-01T08:00:00.000Z", grant: "service:nutzen", channel: "mcp" },
-      { purpose: "message", at: AT.toISOString(), grant: "service:nutzen", channel: "mcp" },
-      { purpose: "message", at: AT.toISOString(), grant: "service:nutzen", channel: "mcp" },
-    ]);
+    const question = { purpose: null, at: "2026-06-01T08:00:00.000Z", grant: "service:nutzen", channel: "mcp" };
+    const message = { purpose: "message", at: AT.toISOString(), grant: "service:nutzen", channel: "mcp" };
+    // positive cases twice: with proposals for the metrics, then the agent's default request for default_top5
+    expect(logged()).toEqual([question, question, message, message, message]);
+  });
+
+  it("a proposed statement counts for the metrics, not for default_top5 (an agent's default request)", async () => {
+    const quote = "Die Rechnungen gehen künftig immer an die Buchhaltung in Köln";
+    const stored = storeSource(db, SourceRequest.parse({ scope: "acme", source: { kind: "mail", id: "mail:<gu-fixture-proposed@example.org>", title: "Rechnung", occurred_at: "2026-03-12T09:00:00Z", sender: "x@example.org", thread: null, link: null }, text: `${quote}.`, attachments: [] }), { feeder: "service:1", now: NOW });
+    if (!stored.ok) throw new Error(stored.conflict);
+    addRule(db, { status: "proposed", statement: "Invoices go to accounting in Cologne.", keywords: ["rechnungen", "buchhaltung"], sourceId: "mail:<gu-fixture-proposed@example.org>", quote, timestampS: null });
+    expect(await catchUpVectors(db, FAKE_SPEC, new FakeEmbedder(FAKE_SPEC), { scope: "acme", force: false, now: () => NOW, log: silent, stopped: () => false })).toBe(0);
+    const result = await measureUse("acme", [{ id: "gu-fixture-invoice", art: "question", text: "Wohin gehen die Rechnungen?", expected: [{ quote, source: { id: "mail:<gu-fixture-proposed@example.org>" } }] }], await ports(), AT, true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.numbers.metrics.top5).toEqual({ numerator: 1, denominator: 1 });
+    expect(result.numbers.reported.default_top5).toEqual({ numerator: 0, denominator: 1 });
   });
 
   it("reads a jamie head's second from its row: a quote outside its window is not faithful", () => {

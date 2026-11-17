@@ -27,7 +27,8 @@ export interface UseSearchAnswer {
 }
 
 export interface UseSearchPort {
-  search(scope: string, text: string, purpose: UsePurpose, now: Date): Promise<UseSearchAnswer>;
+  /** `proposals`: whether proposed entries count (`include_proposals`); the four metrics take them, `default_top5` does not. */
+  search(scope: string, text: string, purpose: UsePurpose, now: Date, proposals: boolean): Promise<UseSearchAnswer>;
 }
 
 export interface UseQuotePort {
@@ -57,6 +58,8 @@ export interface UseNumbers {
   by_art: { question: { top1: Fraction; top5: Fraction }; mail: { top1: Fraction; top5: Fraction } };
   reported: {
     recall_at_5: Fraction;
+    /** top5 with an agent's default request (`include_proposals: false`): what an agent sees before anything is approved. */
+    default_top5: Fraction;
     wrong_top1_message: Fraction;
     fidelity_source_unknown: number;
     stage_b_ran: number;
@@ -89,7 +92,7 @@ function emptyNumbers(): UseNumbers {
     cases: { question: 0, mail: 0, negative: 0 },
     metrics: { top1: fraction(), top5: fraction(), quote_fidelity: fraction(), false_hits: fraction() },
     by_art: { question: { top1: fraction(), top5: fraction() }, mail: { top1: fraction(), top5: fraction() } },
-    reported: { recall_at_5: fraction(), wrong_top1_message: fraction(), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0 },
+    reported: { recall_at_5: fraction(), default_top5: fraction(), wrong_top1_message: fraction(), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0 },
     top5_hits: [],
     ranked: {},
   };
@@ -109,25 +112,33 @@ function countPositive(out: UseNumbers, item: UseCase, top: readonly UseHead[]):
   if (item.art === "mail") count(out.reported.wrong_top1_message, first !== undefined && !top1);
 }
 
+const topOf = (answer: UseSearchAnswer): UseHead[] => answer.heads.filter((head) => !head.passage).slice(0, TOP);
+
 /**
- * Runs every case once. `fallbackAt` is the moment a case without `at` is asked: the copy's `frozen_at` in stage 1,
- * so entries do not expire week by week. A search where stage b did not run ends the measure: never stage-a numbers.
+ * Runs every case once, with proposals counted (SCHNITT §7.7: the watch measures whether the search finds a statement;
+ * how much is approved is a number of its own), and every positive case once more with an agent's default request. `fallbackAt` is the moment a case without `at` is asked: the copy's `frozen_at` in stage 1,
+ * so entries do not expire week by week. `requireB`: a run that was asked to measure stages a and b ends when a search
+ * ran without b, so it never reports stage-a numbers as a+b; otherwise `stage_b_ran` only counts the searches where b ran.
  */
-export async function measureUse(scope: string, cases: readonly UseCase[], ports: UsePorts, fallbackAt: Date): Promise<UseMeasure> {
+export async function measureUse(scope: string, cases: readonly UseCase[], ports: UsePorts, fallbackAt: Date, requireB: boolean): Promise<UseMeasure> {
   const out = emptyNumbers();
   const checked = new Map<string, QuoteCheck>();
   for (const item of cases) {
     const now = item.at === undefined ? fallbackAt : new Date(item.at);
-    const answer = await ports.search.search(scope, item.text, purposeOf(item), now);
-    if (answer.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
-    out.reported.stage_b_ran += 1;
-    const top = answer.heads.filter((head) => !head.passage).slice(0, TOP);
+    const answer = await ports.search.search(scope, item.text, purposeOf(item), now, true);
+    if (requireB && answer.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
+    if (answer.stageB === "ran") out.reported.stage_b_ran += 1;
+    const top = topOf(answer);
     out.ranked[item.id] = top.map((head) => head.ref);
     if (item.expected.length === 0) {
       out.cases.negative += 1;
       count(out.metrics.false_hits, top.length > 0);
     } else {
       countPositive(out, item, top);
+      const plain = await ports.search.search(scope, item.text, purposeOf(item), now, false);
+      if (requireB && plain.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
+      if (plain.stageB === "ran") out.reported.stage_b_ran += 1;
+      count(out.reported.default_top5, topOf(plain).some((head) => hitsAny(head.source, item.expected)));
     }
     for (const head of top) {
       if (!QUOTED_SOURCES.has(head.source.kind) || head.source.redacted) continue;

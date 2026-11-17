@@ -11,7 +11,10 @@ import type { UseMetric } from "./measure.js";
 export interface Measured {
   cases_sha256: string;
   frozen_sha256: string;
-  model: string;
+  /** The search stages that ran: `a` (lexical only, as production) or `ab` (with an embedding model). */
+  stages: "a" | "ab";
+  /** The embedding model of stage b; null for `a`. */
+  model: string | null;
   metrics: Record<UseMetric, Fraction>;
   top5_hits: readonly string[];
 }
@@ -37,7 +40,7 @@ function worse(metric: UseMetric, base: Fraction, run: Fraction): number {
 const LOUD_AT: Record<UseMetric, number> = { top1: 2, top5: 2, false_hits: 2, quote_fidelity: 1 };
 
 export function validFor(baseline: Measured, run: Measured): boolean {
-  return baseline.cases_sha256 === run.cases_sha256 && baseline.frozen_sha256 === run.frozen_sha256 && baseline.model === run.model;
+  return baseline.cases_sha256 === run.cases_sha256 && baseline.frozen_sha256 === run.frozen_sha256 && baseline.stages === run.stages && baseline.model === run.model;
 }
 
 export function compareUse(baseline: Measured | null, run: Measured): Comparison {
