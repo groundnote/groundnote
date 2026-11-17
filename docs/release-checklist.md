@@ -19,9 +19,7 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
 | Sub-PR | Needs | Check |
 |---|---|---|
 | 4f-2 root-session push (#239 open) | 4c | merged; its manual proof in the disposable VM recorded in §16.14 4f-2 |
-| 4f-2b-1 journal service: service and dedup | 4f-2, 4f-1b | merged; proof in the disposable VM |
-| 4f-2b-2 journal service: status and doctor | 4f-2b-1 | merged; `groundnote doctor` shows `sealed-root-watch` in the VM |
-| 4f-2b-3 journal service: manifest binding | 4f-2b-2, 4f-1d | merged; 4f-2 counts as done only now (decided by the coordinator, 2026-11-17) |
+| 4f-2b-1 journal service: service and dedup | 4f-2, 4f-1b | merged; proof in the disposable VM; with the proposal below, 4f-2 counts as done for the release from here |
 | 4g release on the host | 4b, 4d-1, 4e-1b | merged |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | merged; manual proof on the always-on holder's machine |
 | 4j re-seal of `standard` | 4i | merged; manual proof on the always-on holder's machine |
@@ -40,11 +38,18 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   they do. Then the release says so: the README's status, the guide and the changelog name the
   sealed store as without the interactive holder, and, until PR 6 brings its local socket,
   `sealed revocations status` names every interactive holder as without a receipt (§16.14 4h).
-- [ ] **Open for the operator:** on 2026-11-17 the coordinator proposed to move 4f-2b-2 and 4f-2b-3
-  after the release, while the decision on #239 says 4f-2 is done only after 4f-2b-3. Until the
-  operator changes that decision, both rows stay above. If they move, section 3 names as residual
-  that a root session's push is not shown by `doctor` and not bound by the manifest (S5 of 4f-2
-  stays open until 4f-2b).
+After the release (proposed by the coordinator, 2026-11-17; the operator's decision is open):
+
+| Sub-PR | Needs | Check |
+|---|---|---|
+| 4f-2b-2 journal service: status and doctor | 4f-2b-1 | merged; `groundnote doctor` shows `sealed-root-watch` in the VM |
+| 4f-2b-3 journal service: manifest binding | 4f-2b-2, 4f-1d | merged; 4f-2 is complete as the decision on #239 says ("done only after 4f-2b-3") |
+
+- [ ] **Open for the operator:** whether 4f-2b-2 and 4f-2b-3 come after the release, as proposed above.
+  The decision on #239 says 4f-2 is done only after 4f-2b-3; the proposal changes that for the first
+  release. If the operator agrees, the release names the residual of section 3 (a root session's
+  push not shown by `doctor`, not bound by the manifest); if not, both rows move back into the
+  table above.
 - [ ] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release
   (`gh issue view 82 -R groundnote/groundnote --json state` → `CLOSED`, or its text names only
   PR 6–12).
@@ -99,6 +104,10 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
 - [ ] **Fresh holder state** (§16.14 4d-2, V7): until the holder sees them anew, an older blob with an
   older confirmation passes rollback and hash pin for a new operation.
 - [ ] **Integrity manifest** (§16.16, "Residuals after 4f-1", items 1–11).
+- [ ] **Root-session push without status and binding** (only while 4f-2b-2 and 4f-2b-3 come after the
+  release, section 1): `doctor` does not show whether the journal service runs, and the manifest
+  does not bind its files, so a root that stops or swaps it is noticed only by the missing push at
+  the dead-man check (S5 of 4f-2, open until 4f-2b).
 - [ ] **No hardening against root on the host beyond the contract** (decided 2026-11-17): the guide
   says what the host's root can do and that the holder stop is the answer.
 - [ ] SECURITY.md gains a section on the sealed store: what it protects (S1–S3 of §16.1), the
