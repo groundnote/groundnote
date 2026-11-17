@@ -7259,7 +7259,9 @@ hook changes).
      value); the payload `{v: 1, kind: "root-watch-gap", host, reason, from, to, count, at}` (the service; for
      `reason: "restart"` `from` is the time of the cursor read at the start, `to` the `at` of the last status, `count`
      null; for `forged` and `unverified` also `pairs`, at most 10 distinct `{service, from_account, from_uid}`, and
-     `more`, the count of further distinct ones); `root-watch.conf` (the operator) and the cursor file (the service);
+     `more`, the count of the lines whose pair is not among them (R13: lines, not pairs, so no set of seen pairs has to
+     be kept or bounded; `count` minus `more` are the lines of the named pairs); `from_uid` only as a decimal of at most
+     10 digits without a leading zero, else null (S22)); `root-watch.conf` (the operator) and the cursor file (the service);
      `RootWatchStatus` (single writer the service, read by doctor only) with the rows `sealed-root-watch` and
      `sealed-doas` in the doctor table of `docs/cli.md`. `root-push.conf`, `report.json` and the hello stay as they are.
      Names, the bounds 1 s, 3.5 s, canary 5 minutes and status 3 minutes, and `forged` per minute: a1–a4.
@@ -7321,9 +7323,13 @@ hook changes).
      looked into `/proc`): sshd, login and run0 count on `_UID=0`; root sessions of sudo, su or pkexec are bundled like
      `forged` into one finding `unverified` per minute with their count, never a push per line, so a flood of such
      lines from processes that end at once queues nothing before a real session; loud rather than lost. A bundle names
-     its accounts (`pairs`, `more`), so a flood of one account hides no line of another; while a bundle is open the
-     cursor is held and goes out with the bundle's finding, so a kill before that finding re-reads the lines, and
-     SIGTERM or SIGINT first flushes the bundles and tries the queue once.
+     its accounts (`pairs`, `more`), so a flood of one account hides no line of another. Each bundle keeps the cursor
+     before its first line; its finding commits, after its 2xx, nothing past a bundle still open that opened before it,
+     the start of one still open that opened after it, or else every line handled (S24), so a kill before a finding
+     re-reads its lines and a long bundle does not hold the cursor of a short one. A line of sudo, su or pkexec without
+     `_EXE` also needs `_UID` equal to the uid after `by`, else it is `forged` (S23): a forger fills `unverified` only
+     with their own account. SIGTERM or SIGINT is entered once (`trap '' TERM INT`), flushes the bundles and tries
+     each queued entry once within 2 s (R11), then exits.
      `pending_since` is the time the oldest entry still queued was queued, so a growing backlog never looks fresh. The `Accepted` line takes the check of an sshd line and
      needs its `_EXE`. A `MESSAGE_ID` of `JOURNAL_DROPPED` from another transport than `driver` counts as forged. `forged`
      goes out 60 s after the first such line of a window, or when the reader ends, with the count and span; a count not
