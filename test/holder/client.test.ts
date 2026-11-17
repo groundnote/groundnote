@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { HolderClient, pinnedConnect } from "../../src/holder/client.js";
 import { HolderError, type HolderConfig } from "../../src/holder/config.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
@@ -39,17 +39,33 @@ vi.mock("../../src/holder/integrity.js", async (importOriginal) => {
 
 const HOLDER = holderId();
 let auth: SshTestKey;
+/** The holders the host knows, by id, with their `auth_key`. */
+const holders = new Map<string, SshTestKey>();
+interface TestHolder {
+  id: string;
+  key: SshTestKey;
+}
+/**
+ * A holder of its own for one run. The host keeps one spawn slot and one presence entry per holder, and a run that a
+ * test ends mid-request may still be verified on the host when the next test starts: it holds the slot, so the next
+ * run's hello is refused `503 keyholder-busy` (the poll logs that and goes on), and its own hello lands in presence.
+ */
+function enroll(): TestHolder {
+  const holder = { id: holderId(), key: sshKey() };
+  holders.set(holder.id, holder.key);
+  return holder;
+}
 let tls: ChannelTls;
 let other: ChannelTls;
 let host: Listener;
 let presence: ChannelPresence;
 let reached = 0;
 /**
- * Whether the host's store names the holder in an epoch of `acme`: only then does the integrity route read the report
- * and answer `503 absent`; the invented epoch never pins, so the poll fails and the run goes on.
+ * The holder the host's store names in an epoch of `acme`: only for it does the integrity route read the report and
+ * answer `503 absent`; the invented epoch never pins, so the poll fails and the run goes on.
  */
-let named = false;
-function namedEpoch(): EpochOut {
+let named: string | null = null;
+function namedEpoch(holder: string): EpochOut {
   return {
     tier: "strict",
     epoch: 1,
@@ -60,15 +76,15 @@ function namedEpoch(): EpochOut {
     received_at: "2026-11-15T09:00:00.000Z",
     voided_by: null,
     signers: { before: [], after: [] },
-    recipients: { before: [], after: [{ holder: HOLDER, kind: "always-on", recipient: "invented", fingerprint: "SHA256:invented" }] },
+    recipients: { before: [], after: [{ holder, kind: "always-on", recipient: "invented", fingerprint: "SHA256:invented" }] },
     confirmations: [],
   };
 }
 /** The paths the host was asked, in order. */
 const paths: string[] = [];
 
-function config(pin: string): HolderConfig {
-  return holderConfig(HOLDER, auth, `https://127.0.0.1:${String(host.port)}`, pin);
+function config(pin: string, holder: TestHolder = { id: HOLDER, key: auth }): HolderConfig {
+  return holderConfig(holder.id, holder.key, `https://127.0.0.1:${String(host.port)}`, pin);
 }
 
 function client(pin: string): HolderClient {
@@ -77,6 +93,7 @@ function client(pin: string): HolderClient {
 
 beforeAll(async () => {
   auth = sshKey();
+  holders.set(HOLDER, auth);
   tls = generateChannelTls(new Date());
   other = generateChannelTls(new Date());
   presence = new ChannelPresence();
@@ -84,7 +101,10 @@ beforeAll(async () => {
     gate: {
       instance: "inst-a",
       keygen: KEYGEN,
-      holder: (id) => (id === HOLDER ? { auth_key: auth.publicKey, revoked: false } : undefined),
+      holder: (id) => {
+        const key = holders.get(id);
+        return key === undefined ? undefined : { auth_key: key.publicKey, revoked: false };
+      },
       nonces: new NonceWindow(),
       budget: new SpawnBudget(),
       verify: verifySshSignature,
@@ -94,7 +114,7 @@ beforeAll(async () => {
     },
     presence,
     scopes: ["acme"],
-    epochs: () => (named ? [namedEpoch()] : []),
+    epochs: () => (named === null ? [] : [namedEpoch(named)]),
     scopeDb: () => undefined,
     integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null },
     log: jsonLogger(() => undefined),
@@ -225,16 +245,20 @@ describe("runHolder and the integrity gate against a host without sealed.integri
       await running;
     }
   }
-  beforeAll(() => {
-    named = true;
+  // A holder of its own for each run, so a request of an earlier test still on the host can neither take its spawn slot
+  // nor overwrite its presence.
+  let holder: TestHolder;
+  beforeEach(() => {
+    holder = enroll();
+    named = holder.id;
   });
   afterAll(() => {
-    named = false;
+    named = null;
   });
   const holderStops = (dir: string): string[] => [...readStops(dir).stops.values()].flatMap((stop) => (stop?.by === "holder" ? [stop.reason] : []));
 
   it("with the switch: manifest.json with since, and the stop integrity sealed-manifest-report-missing absent", async () => {
-    const own = { ...config(tls.spki_sha256), integrity_gate: true };
+    const own = { ...config(tls.spki_sha256, holder), integrity_gate: true };
     const before = paths.length;
     await runUntil(own, () => {
       expect(holderStops(own.state_dir)).toEqual(["integrity sealed-manifest-report-missing absent"]);
@@ -244,12 +268,12 @@ describe("runHolder and the integrity gate against a host without sealed.integri
     expect(file).toMatchObject({ v: 1, seq: null, after_fresh: true });
     expect(typeof file.since).toBe("string");
     // 4f-1e-2b-2 points 1 and 4 (R2 of the review): the own auth_key reaches the check, and the hello says the gate.
-    expect(checked.holderKeys.at(-1)).toEqual([auth.publicKey]);
-    expect(presence.list().find((seen) => seen.holder === HOLDER)?.integrity).toBe("on");
+    expect(checked.holderKeys.at(-1)).toEqual([holder.key.publicKey]);
+    expect(presence.list().find((seen) => seen.holder === holder.id)?.integrity).toBe("on");
   }, 60_000);
 
   it("without the switch: no request to the route and no manifest.json", async () => {
-    const own = config(tls.spki_sha256);
+    const own = config(tls.spki_sha256, holder);
     const before = paths.length;
     await runUntil(
       own,
@@ -261,6 +285,6 @@ describe("runHolder and the integrity gate against a host without sealed.integri
     expect(paths.slice(before)).not.toContain(INTEGRITY_PATH);
     expect(existsSync(join(own.state_dir, "manifest.json"))).toBe(false);
     expect(holderStops(own.state_dir)).toEqual([]);
-    expect(presence.list().find((seen) => seen.holder === HOLDER)?.integrity).toBe("off");
+    expect(presence.list().find((seen) => seen.holder === holder.id)?.integrity).toBe("off");
   }, 60_000);
 });
