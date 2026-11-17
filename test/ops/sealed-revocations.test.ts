@@ -173,6 +173,20 @@ describe("groundnote sealed revocations status and resend", () => {
     expect([after.code, after.report.holders.map((h) => [h.holder, h.missing.length, h.list_receipted])]).toEqual([0, [[a.entry.holder, 0, true], [b.entry.holder, 0, true]].sort()]);
   });
 
+  it("a holder whose probe finds no place (503 sealed-direct-busy, a flood) is missing with reason busy (U6)", async () => {
+    const a = await testHolder("interactive");
+    const b = await testHolder("always-on");
+    const s = signer([a, b], 1);
+    pinSets(s, [strictSet(a), standardSet(a, b)]);
+    expect((await resend(s, a)).code).toBe(0);
+    expect((await resend(s, b)).code).toBe(0);
+    b.tamper = { refuse: { status: 503, error: "sealed-direct-busy" } };
+    const r = await status(s);
+    expect([r.code, r.report.receipts_missing, r.report.holders.find((h) => h.holder === b.entry.holder)?.probe]).toEqual([1, [b.entry.holder], "busy"]);
+    expect(r.err).toContain(`${b.entry.holder} (busy)`);
+    expect(r.err).toContain("groundnote keyholder stop");
+  });
+
   it("a new state_id makes every revocation missing for that holder again, its list too (U1)", async () => {
     const a = await testHolder("interactive");
     const s = signer([a], 2);
@@ -258,6 +272,18 @@ function hostAnd(status: number): typeof fetch {
 }
 
 describe("groundnote sealed op revoke over the direct path", () => {
+  it("a receipt that cannot be kept (an errno of the file system) leaves the holder unreceipted and still asks the host (R6)", async () => {
+    const a = await testHolder("interactive");
+    const s = signer([a], 0);
+    pinSets(s, [strictSet(a)]);
+    mkdirSync(join(s.dir, "receipts.jsonl"), { mode: 0o700 });
+    const r = await run(["sealed", "op", "revoke", "op-abcdef123456", ...scoped(s), "--key", online.path, "--json"], { fetch: hostAnd(201), home: s.home });
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ op: "op-abcdef123456", receipts_missing: [a.entry.holder] });
+    expect(r.err).toContain(`${a.entry.holder} (signer-state: sealed-signer-state-write)`);
+    expect(a.got.map((g) => g.path)).toEqual(["/direct/v1/revoke"]);
+  });
+
   it("sends straight to every holder before the host, and keeps the receipts although the host fails", async () => {
     const a = await testHolder("interactive");
     const b = await testHolder("always-on");

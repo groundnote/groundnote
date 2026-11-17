@@ -100,7 +100,7 @@ export function readAddresses(io: CommandIo, instance: string): Map<string, stri
   fromStore(() => {
     checkPrivate(path, "file");
   });
-  const parsed = DirectAddresses.safeParse(parsedJson(readFileSync(path, "utf8")));
+  const parsed = DirectAddresses.safeParse(parsedJson(fsFailure("sealed-signer-state-read", path, () => readFileSync(path, "utf8"))));
   if (!parsed.success) throw new CommandError("sealed-signer-state-corrupt", `${path} is no {v: 1, holders: [{holder, url}]} of distinct holders with http://<ip>:<port>`);
   return new Map(parsed.data.holders.map((entry) => [entry.holder, entry.url]));
 }
@@ -121,16 +121,31 @@ export function readReceipts(dir: string): Receipt[] {
   });
 }
 
+/**
+ * A file system error of the own state (ENOSPC, EIO, EISDIR …) as `code` with its errno code, never its message, which
+ * names a path; so the caller decides on a `CommandError` like every other failure of the state (S4, R6).
+ */
+function fsFailure<T>(code: string, path: string, run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof CommandError || !(error instanceof Error && "code" in error && typeof error.code === "string")) throw error;
+    throw new CommandError(code, `${path}: ${error.code}`);
+  }
+}
+
 /** Appended by rename under a lock (0700, 0600) as `keepRevocation` does; a receipt kept already is not kept twice. */
 function keepReceipt(dir: string, kind: Receipt["for"], answer: DirectAnswer): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  checkLevels(dir);
   const line = `${JSON.stringify({ for: kind, statement: answer.statement, signature: answer.signature })}\n`;
-  fromStore(() => {
-    withLock(dir, "receipts", () => {
-      const path = join(dir, RECEIPTS);
-      const before = existsSync(path) ? readFileSync(path, "utf8") : "";
-      if (!before.split("\n").includes(line.slice(0, -1))) writeAtomically(dir, RECEIPTS, `${before}${line}`);
+  fsFailure("sealed-signer-state-write", join(dir, RECEIPTS), () => {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    checkLevels(dir);
+    fromStore(() => {
+      withLock(dir, "receipts", () => {
+        const path = join(dir, RECEIPTS);
+        const before = existsSync(path) ? readFileSync(path, "utf8") : "";
+        if (!before.split("\n").includes(line.slice(0, -1))) writeAtomically(dir, RECEIPTS, `${before}${line}`);
+      });
     });
   });
 }
