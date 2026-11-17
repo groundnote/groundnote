@@ -80,6 +80,18 @@ export class HeldRevocations {
     return this.held.get(sha256)?.line;
   }
 
+  /** Every held revocation of `scope`, parsed; each was verified before it was held (4h), so a release binds to it (P14). */
+  statementsOf(scope: string): SealedStatementOf<typeof REVOKE_NAMESPACE>[] {
+    const out: SealedStatementOf<typeof REVOKE_NAMESPACE>[] = [];
+    for (const { line, scope: held } of this.held.values()) {
+      if (held !== scope) continue;
+      const parsed = parseSignedStatement(REVOKE_NAMESPACE, Buffer.from(line.statement, "utf8"));
+      if (!parsed.ok) throw new HolderError("sealed-holder-state-corrupt", `${REVOCATIONS_FILE} holds a line that is no SealedRevoke`);
+      out.push(parsed.statement);
+    }
+    return out;
+  }
+
   /**
    * Appends a verified revocation through the serial writer, synced (B2): the promise resolves only once it is durable,
    * so a receipt is signed after it and never for a revocation a crash could lose. One held already is not written twice.
