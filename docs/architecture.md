@@ -4040,7 +4040,10 @@ review):
   never delays a stop; it polls hello and chains every 60 seconds, each request within 45 seconds in all
   (`REQUEST_DEADLINE_MS`: the 30 s of the long poll of 4g and 15 s for signature, handshake and answer), so a host that
   drips its answer is cut. The heartbeat goes out only while a poll round ended within 5 minutes and the stop timer ran
-  within 30 seconds; a process that hangs falls silent and the dead-man check raises its alarm.
+  within 30 seconds; a process that hangs falls silent and the dead-man check raises its alarm. With `integrity_gate`
+  the start counts as no round, so the first ping goes out only after the first finished round and a poll that throws
+  at every start leaves the check silent; without the switch the start counts as the last round as before (4f-1e-2b-1
+  point 6, decided by the orchestrator, 2026-11-17).
 - A poll reads only the scopes the holder serves (a pin in `state_dir`) and, for `first-use`, its scope; other scopes
   and repeats of a scope are skipped unread (`holder-scopes-ignored`), so a host cannot turn invented scopes into
   alarms. An alarm is sent once per process for its code, scope and tier (not its epoch, which the host chooses), at
@@ -5383,7 +5386,8 @@ opened for these two read operations only. **Current state until the answer: clo
 ### 16.16 Cut of 4f-1 (D441)
 
 **Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1 and 4f-1e-2a built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
-visibility (2026-11-17, proposed, not decided, "4f-1e-2b cut" below). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+visibility (2026-11-17, "4f-1e-2b cut" below); 4f-1e-2b-1 built (2026-11-17, decided by the orchestrator, 2026-11-17),
+4f-1e-2b-2 proposed, not decided. 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6566,8 +6570,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `HolderError` (`src/holder/run.ts`, `poll`) must not end in a crash loop before b8 applies; a check of `round` and
   one of `integrityGate()` at the same time must not raise `sealed-manifest-accepted` or `after-fresh` twice, so they
   are serialised before 4i.
-- **4f-1e-2b cut** (2026-11-17; proposed, not decided; each reading below proposed, not decided, (a) for the
-  orchestrator, (b) for the coordinator). 4f-1e-2b is cut into two sub-PRs, one after the other, since both change
+- **4f-1e-2b cut** (2026-11-17; the cut and 4f-1e-2b-1 (points 5 order, 6, 7, 8) decided by the orchestrator,
+  2026-11-17, and built; each reading of 4f-1e-2b-2 below proposed, not decided, (a) for the orchestrator, (b) for the
+  coordinator). 4f-1e-2b is cut into two sub-PRs, one after the other, since both change
   `src/holder/run.ts`: **4f-1e-2b-1 robustness** (points 5 order, 6, 7, 8) changes no contract, touches neither
   authentication nor scope isolation, waits for no answer of the coordinator and holds what 4i needs (7) and what the
   switch on the test instance's holder needs at (c3) (6, 8); **4f-1e-2b-2 visibility** (points 1, 2, 3, 4, 5 text)
@@ -6624,8 +6629,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      lower bound gone while the state is neither fresh nor new, so the next run accepts the store's newest manifest
      without the fresh state's barrier (with `after-fresh`). Its line (`src/ops/cli-holder.ts:119`) and `docs/cli.md:98`
      do not say that `manifest.json` was emptied. Proposed: the state first, then `manifest.json`; a crash between them
-     leaves a fresh state with the old bound, which is stricter, and a second `reset-state` empties it (4f-1e-2b-1); the
-     result gains `manifest_emptied`, and the line and `docs/cli.md` say it (4f-1e-2b-2; **contract: `--json` of
+     leaves a fresh state with the old bound, which is stricter, and a second `reset-state` empties it (4f-1e-2b-1,
+     decided by the orchestrator, 2026-11-17, built in `resetState`); the result gains `manifest_emptied`, and the line and `docs/cli.md` say it (4f-1e-2b-2; **contract: `--json` of
      `reset-state`**, additive).
   6. **A poll error that is no `HolderError`** (4f-1e-2b-1). As built: `poll` throws it on (`src/holder/run.ts:140`),
      `runHolder` ends and the service manager starts it anew; b8's `overdue` is looked at only in `round`
@@ -6638,6 +6643,13 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      the process. Readings (a): (i) b8 at the start rather than catching every error in `poll`, which would hide a
      programming error instead of fixing its cause (recommended); (ii) the heartbeat's first ping only after the first
      finished round, so the dead-man check sees the loop: a change of 4d-2, recommended here since it is the same loop.
+     Decided by the orchestrator, 2026-11-17, and built: `prepare` adds the stop `overdue` and raises its alarm at
+     every start after 2 hours without `ok`, before the first poll (`src/holder/integrity-gate.ts`); with the switch
+     the run's last round starts unset (`src/holder/run.ts`), so the ping at the start is withheld and logged as
+     `holder-heartbeat-withheld`, and the first ping goes out at the first interval after the first finished round. Reading of
+     the implementer, for the orchestrator: (ii) only with `integrity_gate`; without the switch the start still counts
+     as the last round, since a holder without it would otherwise change what its dead-man check sees (a crash loop
+     raising the alarm where it stayed quiet), and 4f-1e-2b-1 changes no holder without the switch. 4d-2 above says so.
   7. **`checkNow` twice at once** (4f-1e-2b-1). As built: `checkNow` takes no lock (`integrity-gate.ts:144-156`);
      `accept` reads `after_fresh` before it writes (`:213-218`), and the first `since()` writes (`:94-105`). `round` and
      `integrityGate()` (`:247-252`, called by 4i, by tests only today) can overlap, both reach `ok` against the same
@@ -6645,7 +6657,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      through which `prepare`, `round` and `checkNow` run. Reading (a): a queue, not a join, since 4i needs a check anew
      before each release and a check begun before the release's request is not that (recommended); the second check
      sees the first one's manifest as `repeat` and raises nothing; one whose signal aborts while it waits answers
-     `error`, so `integrityGate()` refuses.
+     `error`, so `integrityGate()` refuses. Decided by the orchestrator, 2026-11-17, and built: `prepare`, `round` and
+     `checkNow` run through one queue of `IntegrityGate`, each call checked anew, none joined; a call whose signal
+     aborted while it waited answers `error` without a request.
   8. **A timeout of `ssh-keygen` told from an invalid signature** (4f-1e-2b-1). As built: `runVerify` spawns with
      `VERIFY_TIMEOUT_MS` (10 s, `src/sealed/ssh-signature.ts:32`, `:76`) and resolves `code ?? -1` (`:79`), so a killed
      child is `sealed-signature-invalid` (`:112`), which `checkIntegrity` turns into the stop
@@ -6656,7 +6670,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      (recommended; no contract changes); (ii) a code of its own: clearer, but it reaches the host's mapping
      (`src/http/errors.ts`, `src/sealed/refusals.ts`) and the errors of 16.10, a contract change; (iii) a thrown error:
      every other caller would throw where it refuses today, and in `poll` that is point 6. `cachedVerify` keeps no
-     refusal, so a timeout is asked again as before.
+     refusal, so a timeout is asked again as before. Decided by the orchestrator, 2026-11-17, and built as (i): the
+     refusal `{ok: false, code: "sealed-signature-invalid", timeout: true}` (`SignatureTimeout`), the kill by a timer
+     of `runVerify` itself rather than spawn's `timeout`, so a signal from elsewhere stays an invalid signature;
+     `checkIntegrity` answers `{result: "failed", cause: "timeout"}`, the gate logs the cause, adds no stop and checks
+     again at the next poll; the errors of 16.10 unchanged.
   Tests of 4f-1e-2b-1: a poll that throws at every start adds the stop `overdue` at the first start after 2 hours; with
   6 (ii) no ping before the first finished round; `round` and `integrityGate()` at once raise one
   `sealed-manifest-accepted`; a verification that times out adds no stop, the gate refusing meanwhile; `reset-state` cut
