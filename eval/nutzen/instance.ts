@@ -11,7 +11,7 @@ import { checkPrivateDir, useDirOf } from "../../src/quality/nutzen/cases.js";
 import { embedderHandle, scopeStoreOptions, semanticStageOf, vectorPrepare } from "../../src/runtime/scope-wiring.js";
 import type { EmbedderHandle } from "../../src/search/semantic/embedder.js";
 import { catchUpVectors } from "../../src/search/semantic/indexer.js";
-import type { ModelSpec } from "../../src/search/semantic/models.js";
+import type { ModelId } from "../../src/search/semantic/models.js";
 import type { SemanticStage } from "../../src/search/semantic/stage-b.js";
 import { missingVectors } from "../../src/search/semantic/vector-store.js";
 import { FROZEN_FILE, writeFrozenMeta, type FrozenMeta } from "./history.js";
@@ -21,7 +21,7 @@ import { FROZEN_FILE, writeFrozenMeta, type FrozenMeta } from "./history.js";
  * opened through the instance's own wiring in a run directory below the nutzen directory.
  */
 
-export type RunErrorCode = "usage" | "wal-pending" | "copy-invalid" | "scope-mismatch" | "frozen-missing" | "model-missing" | "vectors-incomplete" | "stage-b-missing";
+export type RunErrorCode = "usage" | "model-refused" | "wal-pending" | "copy-invalid" | "scope-mismatch" | "frozen-missing" | "model-missing" | "vectors-incomplete" | "stage-b-missing";
 
 /** An expected refusal: a code, and a message that names a file or a scope, never a value of it. */
 export class UseRunError extends Error {
@@ -113,15 +113,43 @@ export function makeRunDir(useDir: string): string {
   return dir;
 }
 
-/** The config of §3.1: stage b on with bge-m3 from the eval model directory, local only, no reranker. */
-export function useConfig(scope: string, modelDir: string): Config {
+/**
+ * Models a comparison run may take (decision of the coordinator, 2026-11-17: no model of Chinese origin). `bge-m3`
+ * (BAAI) and Qwen are refused with `model-refused`; a model the table of `src/search/semantic/models.ts` does not
+ * know cannot run at all.
+ */
+export const ALLOWED_MODELS: readonly ModelId[] = ["granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"];
+
+/** What a run measures: stage a only, as production runs, or stages a and b with an allowed model. */
+export type UseStages = { stages: "a"; model: null } | { stages: "ab"; model: ModelId };
+
+export function stagesOf(stages: string | undefined, model: string | undefined): UseStages {
+  if (stages === undefined || stages === "a") {
+    if (model !== undefined) throw new UseRunError("usage", "--model needs --stages ab");
+    return { stages: "a", model: null };
+  }
+  if (stages !== "ab") throw new UseRunError("usage", "--stages is a or ab");
+  if (model === undefined) throw new UseRunError("usage", "--stages ab needs --model");
+  const allowed = ALLOWED_MODELS.find((id) => id === model);
+  if (allowed === undefined) throw new UseRunError("model-refused", `--model must be one of ${ALLOWED_MODELS.join(", ")}`);
+  return { stages: "ab", model: allowed };
+}
+
+/**
+ * The config of §3.1. Stage a only by default, as the server instance runs (`search.semantic.enabled: false`); with
+ * `ab` the model comes from the eval model directory. Local only, never a reranker.
+ */
+export function useConfig(scope: string, modelDir: string, what: UseStages): Config {
   return parseConfig({
     instance: "nutzen",
     zone: "Europe/Berlin",
     public_url: "https://groundnote.example.org",
     scopes: [{ name: scope, providers_allowed: ["local"], reranker: false }],
     access: { team_domain: "https://example.cloudflareaccess.com", aud_mcp: "aud-mcp", aud_approval: "aud-approval", aud_api: "aud-api" },
-    search: { semantic: { enabled: true, model: "bge-m3", model_dir: modelDir }, reranker: { enabled: false } },
+    search: {
+      semantic: what.stages === "ab" ? { enabled: true, model: what.model, model_dir: modelDir } : { enabled: false },
+      reranker: { enabled: false },
+    },
     backup: { kind: "litestream", target: "s3://bucket/groundnote", prefix: "nutzen", deadman_url: "https://hc.example.org/ping/abc", retention_days: 30 },
     at_rest: { kind: "volume" },
   });
@@ -132,15 +160,17 @@ export type HandleFactory = (config: Config, dataDir: string, log: Logger) => Em
 export interface OpenedCopy {
   db: Db;
   config: Config;
-  b: SemanticStage;
-  model: ModelSpec;
+  /** Null with stages `a`. */
+  b: SemanticStage | null;
+  /** The model id of stage b; null with stages `a`. */
+  model: string | null;
   vectorsMissing: () => number;
   close(): void;
 }
 
 /**
  * Opens `<runDir>/scopes/<scope>.sqlite`, a byte copy of the frozen file, as the instance opens a scope file
- * (migrations of the current code, rehash, passage index), waits for the model and catches the vectors up.
+ * (migrations of the current code, rehash). With stage b on it waits for the model and catches the vectors up.
  */
 export async function openCopy(runDir: string, frozen: string, scope: string, config: Config, log: Logger, handleOf: HandleFactory = embedderHandle): Promise<OpenedCopy> {
   const copy = join(runDir, "scopes", `${scope}.sqlite`);
@@ -154,6 +184,7 @@ export async function openCopy(runDir: string, frozen: string, scope: string, co
   };
   try {
     const db = scopes.open(scope);
+    if (!config.search.semantic.enabled) return { db, config, b: null, model: null, vectorsMissing: () => 0, close };
     const handle = handleOf(config, runDir, log);
     const state = handle === null ? null : await handle.ready;
     if (handle === null || state?.state !== "ready") throw new UseRunError("model-missing", "the model did not load; run `groundnote model fetch`");
@@ -162,7 +193,7 @@ export async function openCopy(runDir: string, frozen: string, scope: string, co
     const failed = await catchUpVectors(db, model, state.embedder, { scope, force: false, now, log, stopped: () => false });
     const vectorsMissing = (): number => missingVectors(db, model).length;
     if (failed > 0 || vectorsMissing() > 0) throw new UseRunError("vectors-incomplete", `scope ${scope}: vectors are missing after the catch-up`);
-    return { db, config, b: semanticStageOf(config, handle, log), model, vectorsMissing, close };
+    return { db, config, b: semanticStageOf(config, handle, log), model: model.id, vectorsMissing, close };
   } catch (error) {
     close();
     throw error;

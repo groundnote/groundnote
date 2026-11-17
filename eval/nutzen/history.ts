@@ -20,6 +20,11 @@ const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 export const Fraction = z.object({ numerator: Int, denominator: Int }).strict();
 const Metrics = z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict();
 const ArtNumbers = z.object({ top1: Fraction, top5: Fraction }).strict();
+/** `a`: lexical only, as production runs; `ab`: with an embedding model, for a comparison run. */
+export const Stages = z.enum(["a", "ab"]);
+export type Stages = z.infer<typeof Stages>;
+/** The model of stage b; null with stages `a`. */
+const ModelName = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,79}$/).nullable();
 
 export const HistoryLine = z
   .object({
@@ -30,13 +35,15 @@ export const HistoryLine = z
     dirty: z.boolean(),
     cases_sha256: Sha256,
     frozen_sha256: Sha256,
-    model: z.literal("bge-m3"),
+    stages: Stages,
+    model: ModelName,
     cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
     metrics: Metrics,
     reported: z
       .object({
         by_art: z.object({ question: ArtNumbers, mail: ArtNumbers }).strict(),
         recall_at_5: Fraction,
+        default_top5: Fraction,
         wrong_top1_message: Fraction,
         fidelity_source_unknown: Int,
         stage_b_ran: Int,
@@ -62,7 +69,8 @@ export const Baseline = z
     set_at: Instant,
     cases_sha256: Sha256,
     frozen_sha256: Sha256,
-    model: z.literal("bge-m3"),
+    stages: Stages,
+    model: ModelName,
     metrics: Metrics,
     top5_hits: z.array(UseCaseId),
   })
@@ -130,8 +138,8 @@ export function readBaseline(scopeDir: string, scope: string): Baseline | null {
 }
 
 export function baselineOf(line: HistoryLine, setAt: Date): Baseline {
-  const { scope, at, cases_sha256, frozen_sha256, model, metrics, top5_hits } = line;
-  return { v: 1, scope, from: at, set_at: setAt.toISOString(), cases_sha256, frozen_sha256, model, metrics, top5_hits };
+  const { scope, at, cases_sha256, frozen_sha256, stages, model, metrics, top5_hits } = line;
+  return { v: 1, scope, from: at, set_at: setAt.toISOString(), cases_sha256, frozen_sha256, stages, model, metrics, top5_hits };
 }
 
 export function writeBaseline(scopeDir: string, baseline: Baseline): void {

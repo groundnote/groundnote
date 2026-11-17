@@ -18,7 +18,7 @@ import { measureUse, sameRanking, type UseNumbers } from "../../src/quality/nutz
 import { useQuotePort, useSearchPort } from "../../src/quality/nutzen/probe.js";
 import type { Fraction } from "../../src/quality/suites.js";
 import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type HistoryLine } from "./history.js";
-import { freeze, makeRunDir, openCopy, removeStaleRuns, useConfig, UseRunError, type HandleFactory } from "./instance.js";
+import { freeze, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
 
 export const EXIT = { ok: 0, loud: 1, noBaseline: 2, unstable: 3, usage: 64, cases: 65, missing: 69, failed: 70 } as const;
 
@@ -32,7 +32,8 @@ export interface RunDeps {
   handleOf?: HandleFactory;
 }
 
-const USAGE = "usage: eval:nutzen freeze --scope <s> --from <file> | run [--scope <s>] | baseline set --scope <s> [--from-line <n>]";
+const USAGE =
+  "usage: eval:nutzen freeze --scope <s> --from <file> | run [--scope <s>] [--stages a|ab --model <id>] | report [--scope <s>] [--last <n>] | baseline set --scope <s> [--from-line <n>]";
 
 /** §6: counts warn and error events by name and prints no field. */
 export class CountingLogger implements Logger {
@@ -53,11 +54,13 @@ export class CountingLogger implements Logger {
 
 const frac = (f: Fraction): string => `${String(f.numerator)}/${String(f.denominator)}`;
 
-function numbersLine(scope: string, verdict: string, n: UseNumbers, durationMs: number): string {
+function numbersLine(scope: string, verdict: string, what: UseStages, n: UseNumbers, durationMs: number): string {
   const r = n.reported;
   return [
     scope,
     `verdict=${verdict}`,
+    `stages=${what.stages}`,
+    ...(what.model === null ? [] : [`model=${what.model}`]),
     `cases.question=${String(n.cases.question)}`,
     `cases.mail=${String(n.cases.mail)}`,
     `cases.negative=${String(n.cases.negative)}`,
@@ -70,6 +73,7 @@ function numbersLine(scope: string, verdict: string, n: UseNumbers, durationMs: 
     `mail.top1=${frac(n.by_art.mail.top1)}`,
     `mail.top5=${frac(n.by_art.mail.top5)}`,
     `recall_at_5=${frac(r.recall_at_5)}`,
+    `default_top5=${frac(r.default_top5)}`,
     `wrong_top1_message=${frac(r.wrong_top1_message)}`,
     `fidelity_source_unknown=${String(r.fidelity_source_unknown)}`,
     `stage_b_ran=${String(r.stage_b_ran)}`,
@@ -83,18 +87,20 @@ function sha256Of(path: string): string {
 }
 
 /** The two passes of one scope; the run directory is gone when this returns or throws. */
-async function measureTwice(deps: RunDeps, scope: string, log: Logger, fallbackAt: Date, cases: Parameters<typeof measureUse>[1]): Promise<{ first: UseNumbers; stable: boolean; model: string }> {
+async function measureTwice(deps: RunDeps, scope: string, what: UseStages, log: Logger, fallbackAt: Date, cases: Parameters<typeof measureUse>[1]): Promise<{ first: UseNumbers; stable: boolean }> {
   const useDir = useDirOf(deps.evalDir);
   const runDir = makeRunDir(useDir);
   try {
-    const config = useConfig(scope, deps.modelDir);
+    const config = useConfig(scope, deps.modelDir, what);
     const opened = await openCopy(runDir, join(useDir, scope, FROZEN_FILE), scope, config, log, deps.handleOf);
     try {
+      if (opened.model !== what.model) throw new UseRunError("model-missing", `scope ${scope}: stage b loaded another model`);
       const ports = { search: useSearchPort(opened.db, { config, b: opened.b, log }), quotes: useQuotePort(opened.db), vectorsMissing: opened.vectorsMissing };
-      const first = await measureUse(scope, cases, ports, fallbackAt);
-      const second = first.ok ? await measureUse(scope, cases, ports, fallbackAt) : first;
+      const requireB = what.stages === "ab";
+      const first = await measureUse(scope, cases, ports, fallbackAt, requireB);
+      const second = first.ok ? await measureUse(scope, cases, ports, fallbackAt, requireB) : first;
       if (!first.ok || !second.ok) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
-      return { first: first.numbers, stable: sameRanking(first.numbers, second.numbers), model: opened.model.id };
+      return { first: first.numbers, stable: sameRanking(first.numbers, second.numbers) };
     } finally {
       opened.close();
     }
@@ -103,7 +109,18 @@ async function measureTwice(deps: RunDeps, scope: string, log: Logger, fallbackA
   }
 }
 
-async function runScope(deps: RunDeps, scope: string, log: Logger): Promise<number> {
+interface ScopeResult {
+  code: number;
+  /** The one line of the scope for an Orca comment: verdict and the numbers, or the error code. */
+  summary: string;
+}
+
+/** `privat ok top1 24/28 top5 28/28 zitat 159/159 falsch 7/8 standard 0/28` */
+export function summaryOf(scope: string, verdict: string, metrics: UseNumbers["metrics"], defaultTop5: Fraction): string {
+  return `${scope} ${verdict} top1 ${frac(metrics.top1)} top5 ${frac(metrics.top5)} zitat ${frac(metrics.quote_fidelity)} falsch ${frac(metrics.false_hits)} standard ${frac(defaultTop5)}`;
+}
+
+async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logger): Promise<ScopeResult> {
   const started = performance.now();
   const useDir = useDirOf(deps.evalDir);
   const scopeDir = join(useDir, scope);
@@ -112,9 +129,9 @@ async function runScope(deps: RunDeps, scope: string, log: Logger): Promise<numb
   const frozen = join(scopeDir, FROZEN_FILE);
   if (meta === null || !existsSync(frozen)) throw new UseRunError("frozen-missing", `scope ${scope}: no frozen copy; run freeze first`);
   if (sha256Of(frozen) !== meta.sha256) throw new UseRunError("frozen-missing", `scope ${scope}: ${FROZEN_FILE} does not match frozen.json; freeze again`);
-  const { first, stable, model } = await measureTwice(deps, scope, log, new Date(meta.frozen_at), loaded.file.cases);
+  const { first, stable } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases);
   const durationMs = Math.round(performance.now() - started);
-  const measured = { cases_sha256: loaded.sha256, frozen_sha256: meta.sha256, model, metrics: first.metrics, top5_hits: first.top5_hits };
+  const measured = { cases_sha256: loaded.sha256, frozen_sha256: meta.sha256, stages: what.stages, model: what.model, metrics: first.metrics, top5_hits: first.top5_hits };
   const comparison = compareUse(readBaseline(scopeDir, scope), measured);
   const verdict = stable ? comparison.verdict : "unstable";
   const { commit, dirty } = deps.commit();
@@ -126,7 +143,8 @@ async function runScope(deps: RunDeps, scope: string, log: Logger): Promise<numb
     dirty,
     cases_sha256: loaded.sha256,
     frozen_sha256: meta.sha256,
-    model: "bge-m3",
+    stages: what.stages,
+    model: what.model,
     cases: first.cases,
     metrics: first.metrics,
     reported: { by_art: first.by_art, ...first.reported, duration_ms: durationMs },
@@ -134,10 +152,10 @@ async function runScope(deps: RunDeps, scope: string, log: Logger): Promise<numb
     changed: comparison.changed,
     top5_hits: first.top5_hits,
   };
-  if (model !== line.model) throw new UseRunError("model-missing", `scope ${scope}: the model is not bge-m3`);
   appendHistory(useDir, line);
-  deps.out(numbersLine(scope, verdict, first, durationMs));
-  return { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
+  deps.out(numbersLine(scope, verdict, what, first, durationMs));
+  const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
+  return { code, summary: summaryOf(scope, verdict, first.metrics, first.reported.default_top5) };
 }
 
 /** The exit code of an error; the message is printed only for our own errors, which never carry a value. */
@@ -148,7 +166,7 @@ function failure(deps: RunDeps, scope: string, error: unknown): number {
   }
   if (error instanceof UseRunError) {
     deps.err(`${scope} error=${error.code} ${error.message}`);
-    return error.code === "usage" ? EXIT.usage : EXIT.missing;
+    return error.code === "usage" || error.code === "model-refused" ? EXIT.usage : EXIT.missing;
   }
   deps.err(`${scope} error=run-failed class=${error instanceof Error ? error.name : typeof error}`);
   return EXIT.failed;
@@ -161,7 +179,7 @@ function worst(codes: readonly number[]): number {
   return SEVERITY.find((code) => codes.includes(code)) ?? EXIT.ok;
 }
 
-async function run(deps: RunDeps, only: string | undefined): Promise<number> {
+async function run(deps: RunDeps, only: string | undefined, what: UseStages): Promise<number> {
   const useDir = useDirOf(deps.evalDir);
   checkPrivateDir(deps.evalDir, "the eval directory");
   checkPrivateDir(useDir, "nutzen/");
@@ -172,16 +190,52 @@ async function run(deps: RunDeps, only: string | undefined): Promise<number> {
     return EXIT.usage;
   }
   const log = new CountingLogger();
-  const codes: number[] = [];
+  const results: ScopeResult[] = [];
   for (const scope of scopes) {
     try {
-      codes.push(await runScope(deps, scope, log));
+      results.push(await runScope(deps, scope, what, log));
     } catch (error) {
-      codes.push(failure(deps, scope, error));
+      const code = failure(deps, scope, error);
+      results.push({ code, summary: `${scope} fehler ${errorCode(error)}` });
     }
   }
   for (const [key, n] of [...log.counts].sort()) deps.err(`event ${key}=${String(n)}`);
-  return worst(codes);
+  for (const result of results) deps.out(result.summary);
+  return worst(results.map((result) => result.code));
+}
+
+function errorCode(error: unknown): string {
+  return error instanceof UseSetError || error instanceof UseRunError ? error.code : "run-failed";
+}
+
+const REPORT_HEADER = ["datum_utc", "commit", "stufen", "top1", "top5", "zitat", "falsch", "standard", "urteil"];
+
+/** `report`: per scope the last `last` history lines as a table of numbers, oldest first. */
+function report(deps: RunDeps, only: string | undefined, last: number): number {
+  const useDir = useDirOf(deps.evalDir);
+  checkPrivateDir(deps.evalDir, "the eval directory");
+  checkPrivateDir(useDir, "nutzen/");
+  const scopes = only === undefined ? useScopes(deps.evalDir) : [only];
+  for (const scope of scopes) {
+    const rows = historyOf(useDir, scope)
+      .slice(-last)
+      .map(({ entry }) => [
+        `${entry.at.slice(0, 16).replace("T", " ")}Z`,
+        entry.commit.slice(0, 7) + (entry.dirty ? "+" : ""),
+        entry.stages === "a" ? "a" : `ab:${entry.model ?? ""}`,
+        frac(entry.metrics.top1),
+        frac(entry.metrics.top5),
+        frac(entry.metrics.quote_fidelity),
+        frac(entry.metrics.false_hits),
+        frac(entry.reported.default_top5),
+        entry.verdict,
+      ]);
+    const table = [REPORT_HEADER, ...rows];
+    const widths = REPORT_HEADER.map((_, i) => Math.max(...table.map((row) => (row[i] ?? "").length)));
+    deps.out(`${scope} (${String(rows.length)} of the last ${String(last)} runs)`);
+    for (const row of table) deps.out(`  ${row.map((cell, i) => cell.padEnd(widths[i] ?? 0)).join("  ").trimEnd()}`);
+  }
+  return EXIT.ok;
 }
 
 function baselineSet(deps: RunDeps, scope: string, fromLine: number | undefined): number {
@@ -214,7 +268,7 @@ async function dispatch(argv: readonly string[], deps: RunDeps): Promise<number>
   const { values, positionals } = parseArgs({
     args: argv[0] === "--" ? argv.slice(1) : [...argv],
     allowPositionals: true,
-    options: { scope: { type: "string" }, from: { type: "string" }, "from-line": { type: "string" } },
+    options: { scope: { type: "string" }, from: { type: "string" }, "from-line": { type: "string" }, stages: { type: "string" }, model: { type: "string" }, last: { type: "string" } },
   });
   const [command, sub] = positionals;
   if (command === "freeze" && positionals.length === 1) {
@@ -224,7 +278,12 @@ async function dispatch(argv: readonly string[], deps: RunDeps): Promise<number>
     deps.out(`${scope} frozen bytes=${String(meta.bytes)} schema_version=${String(meta.schema_version)}`);
     return EXIT.ok;
   }
-  if (command === "run" && positionals.length === 1) return run(deps, scopeArg(values.scope, false));
+  if (command === "run" && positionals.length === 1) return run(deps, scopeArg(values.scope, false), stagesOf(values.stages, values.model));
+  if (command === "report" && positionals.length === 1) {
+    const last = values.last ?? "10";
+    if (!/^[1-9]\d{0,4}$/.test(last)) throw new UseRunError("usage", "--last is a count of runs");
+    return report(deps, scopeArg(values.scope, false), Number(last));
+  }
   if (command === "baseline" && sub === "set" && positionals.length === 2) {
     const line = values["from-line"];
     if (line !== undefined && !/^[1-9]\d{0,8}$/.test(line)) throw new UseRunError("usage", "--from-line is no line number");
