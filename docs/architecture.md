@@ -2108,7 +2108,7 @@ const Sealed = z.object({
     basis: z.enum(["art-6-1-b", "art-6-1-c", "art-6-1-f", "art-2-2-c"]),
     scopes: z.array(ScopeName).optional() }).strict()),                  // set: usable only where op.scope is listed
   release: z.object({ auto_wait_s, interactive_ttl_s, operation_max_days, // proposal 20 s, 900 s (PR 6); 7 days (D427, proposal 30), only lowers the bound signer tool and holder hold (16.8)
-    delivery_ttl_s: z.number().int().max(120).default(30) }).strict(),   // PR 4
+    delivery_ttl_s: z.number().int().min(1).max(120).default(30) }).strict(), // PR 4 (4g-4)
   scrub_pending_max_days: z.number().int().default(14),                  // PR 11
   recovery_attested_at: Day.optional(),                                  // PR 7
   dms: z.object({ stub_marker, hint_marker, never_seal_correspondent_classes }).strict(), // PR 10, 12
@@ -2940,8 +2940,8 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 | `GET /v1/sealed/dates?ref=` | api, `read` | the two days of one version (`@n` required) with `origin`, hash and set of its blob of generation 1 and the stored `SealedDates` or null, for `groundnote sealed dates` (16.14 4e-4) | 4 |
 | `POST /v1/sealed/operations` · `GET /v1/sealed/operations/:op?scope=` | api, `sealed-release` · `read` | draft → 201 with `op`, refs with kind, subject and the labels `subject_label`, `sealed_label` and `named` only for `read`, `{ref}` alone otherwise (the signer tool reads the signed bytes; through MCP never the labels, 16.15) · the operation and its remaining releases | 4 |
 | `POST /v1/sealed/operations/:op/{signature,revoke}?scope=` | api, `sealed-release`; the signed statement alone decides | from `groundnote sealed op sign` and `op revoke` | 4 |
-| `POST /v1/sealed/:scope/:sid/releases` | api, `sealed-release` | `{operation, sink, version?}` → 200 `{delivered, sink, release_id}` (value only for `caller`) or 202 | 4 |
-| `GET /v1/sealed/releases/:rid?scope=&wait=30` · `GET /v1/sealed/releases?scope=&from=&to=` | api, `sealed-release`, same grant · approval, `decide` | status or the `caller` value once · release audit | 4 |
+| `POST /v1/sealed/:scope/:sid/releases` | api, `sealed-release` | `{operation, sink, version?}` → 200 `{delivered, sink, release_id}`, for `caller` the value itself once (raw bytes, `application/octet-stream`, `Cache-Control: no-store`, `Groundnote-Handling: do-not-store`, 16.17 4g-4), or 202 | 4 |
+| `GET /v1/sealed/releases/:rid?scope=&wait=30` · `GET /v1/sealed/releases?scope=&from=&to=` | api, `sealed-release`, same grant · approval, `decide` | status or the `caller` value once, as above · release audit | 4 |
 | `POST /approval/sealed/:scope/:sid/{lock,unlock,dismiss}` · `POST /approval/sealed/candidates/:id/seal` | approval, person, each with a signer signature (16.5) | events · seal what no detector found | 8, 10 · 12 |
 | `POST /v1/redactions` (existing) | approval, `redact` | shred, and delete with a signed `SealedRevoke` (16.4) | 8 |
 | `GET /v1/sealed/events?scope=&since=` · `/v1/sealed/dms/{tasks,reports,hints}` | api, `read` · `sealed-write` | deletion events · DMS executor and hints | 8 · 12 |
@@ -2970,10 +2970,10 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-pending` (the draft of a ref without `@n` whose entry has no confirmed version, 16.17 4g-1), `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
 | 404 | `release-unknown` (a `rid` of another grant or scope, or malformed, before any wait, 16.17 4g-2; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g, built in 4g-2); 5 |
 | 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (`GET …?wait=` while 4 requests of the grant or 64 on the instance wait; a `POST` then answers 202 at once); `ref-not-in-operation` from the comparison with the last signer-confirmed version, and `holder-unavailable` from the epoch of a version that comparison chose, are `403 release-denied` without `read` (decided by the orchestrator, 2026-11-17); the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
-| 400 · 409 · 503 | the channel paths `POST /keyholder/v1/outcomes` and `/deliveries`: `sealed-outcome-invalid`, `sealed-report-invalid` with the code of `releases.ts` or of the signature check as `reason`, `validation-failed` (also for a plaintext part until 4g-4) · `sealed-outcome-exists` (also for an outcome after the grace), `sealed-report-exists` · `scope-locked`; `GET /keyholder/v1/requests`: `503 keyholder-busy` for a second open poll of the holder (16.17 4g-3) | 4 (built in 4g-3) |
+| 400 · 409 · 503 | the channel paths `POST /keyholder/v1/outcomes` and `/deliveries`: `sealed-outcome-invalid`, `sealed-report-invalid` with the code of `releases.ts` or of the signature check as `reason`, `validation-failed` (a part beside the statement inside the JSON, an empty part, any part of a report) · `sealed-outcome-exists` (also for an outcome after the grace), `sealed-report-exists` · `scope-locked`; `GET /keyholder/v1/requests`: `503 keyholder-busy` for a second open poll of the holder (16.17 4g-3); since 4g-4 an outcome may come as a frame (JSON head, newline, raw part): `sealed-outcome-invalid` with `reason: sealed-outcome-part` for a `released` outcome for `caller` without a part or a part beside any other, `413 payload-too-large` for a part beyond 2048 bytes, `503 caller-store-full` when the grant (4) or the instance (64) holds no further value | 4 (built in 4g-3, 4g-4) |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
-| 202 · 410 · 422 · 503 | `release-pending` · `release-expired`, `release-consumed` · `purpose-sensitive` · `holder-unavailable` | 4 |
+| 202 · 410 · 422 · 503 | `release-pending` · `release-expired` (also a `caller` value gone after `delivery_ttl_s` or a restart, 16.17 4g-4), `release-consumed` (a second fetch of a `caller` value) · `purpose-sensitive` · `holder-unavailable` | 4 |
 | 422 | `sealed-value-detected` (a proposal holds a sealed kind; nothing stored, a content-free finding row) | 9 |
 | 409 · CLI | `dms-not-ready` · `detection-off` (`sealed sweep` without `--dry-run` at detection `off`) | 12 · 11 |
 
@@ -7953,7 +7953,7 @@ host beyond the disposable VM, which needs root and comes not before 4i's proof.
 
 ### 16.17 Cut of 4g (D442)
 
-**Status: 4g-1, 4g-2 and 4g-3 built (2026-11-17, "As built, 4g-1", "As built, 4g-2" and "As built, 4g-3" below); 4g-4 proposed, not built.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
+**Status: 4g-1 to 4g-4 built (2026-11-17, "As built, 4g-1" to "As built, 4g-4" below); 4g is done.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against `origin/main`
 `e6b084dd`; scope 0051 is free on every branch. No manual proof (16.14 table: "–"); a real release first runs in the proof of 4i.
 
@@ -8271,4 +8271,81 @@ no migration, no config key. Choices beyond the cut, proposed for the review:
   nothing handed after a rebase voided the epoch; a scope outside or not naming the holder; an outcome after the grace
   without a status call; a percent-encoded path; the place back after a throw. `test/sealed/releases.test.ts`: the
   hand-over rule and a voided epoch.
+
+**As built, 4g-4** (2026-11-17). `src/sealed/caller-store.ts`, the frame on `POST /keyholder/v1/outcomes`, the binding and
+the one fetch in `src/sealed/releases.ts`, the binary answer in `src/http/routes/sealed-releases.ts` and
+`release.delivery_ttl_s` (1 to 120, default 30); `caller` leaves `UNSERVED_SINKS`, so it meets the entry state like an
+endpoint. No migration. Choices beyond the cut, proposed for the review:
+
+- Frame (a7): the body up to the first newline is the JSON head `{statement, signature}`, the rest the raw part; a compact
+  head holds no raw newline, so a body without one is the head alone. The part is never decoded. A part of a report, an
+  empty part or a part inside the JSON is `400 validation-failed`; a part beyond `CALLER_PART_MAX_BYTES` (2048: 512
+  characters of at most 4 bytes, eight value buckets) `413 payload-too-large`, before the statement is parsed.
+- Binding: the part counts only beside a `released` outcome for `caller`, and then it is required
+  (`sealed-outcome-invalid`, `reason: sealed-outcome-part`); only from the holder the request was handed to and only
+  before the grace, as every outcome of 4g-3. The store's place is checked in the transaction of the insert and the value
+  is held in the same turn after the commit, so a stored `released` row for `caller` always has its value, and a full
+  store stores no row (`503 caller-store-full`; the holder may send the frame again until the grace). The same frame
+  again stores nothing and holds no second copy.
+- Store: one `Buffer.alloc` copy per release, keyed by scope and release id, for the requesting grant; at most 4 values
+  per grant and 64 on the instance (128 KiB). Zeroed at the fetch, at `delivery_ttl_s` (by the clock it is asked with
+  and by its own timer) and at shutdown (`clear` in `main.ts`); a restart starts empty. One store is shared by the
+  channel listener and the public app (`main.ts`). A test seam (`observe`) sees each held buffer, so the tests check
+  the zeroing on that buffer instead of a heap snapshot (decided by the orchestrator's brief).
+- Fetch: the first answer of `POST …/releases` or `GET /v1/sealed/releases/:rid` to the same grant after the outcome
+  takes the value and writes the unsigned `sealed_release_delivery` row (`delivered_at` the host's time) in one turn, so
+  of a waiting `POST` and a waiting `GET` exactly one gets it. The answer is the raw bytes, `application/octet-stream`,
+  `Content-Length`, `Cache-Control: no-store`, `Groundnote-Handling: do-not-store` (the cut's `handling` as a header,
+  since the answer is no JSON) and `Groundnote-Release-Id`. A later fetch is `410 release-consumed`; a fetch after
+  `delivery_ttl_s` or a restart, with no row, `410 release-expired` (decided by the orchestrator, 2026-11-17). Another
+  grant, also one with `sealed-release` and without `read`, gets the same `404 release-unknown` as an unknown id and
+  leaves the value; the requester gets its own value with or without `read`, as its status in 4g-2: the signed
+  operation covers the release, `read` concerns only metadata (decided by the orchestrator, 2026-11-17).
+- New codes `400 sealed-outcome-invalid` with `reason: sealed-outcome-part` and `503 caller-store-full` (decided by the
+  orchestrator, 2026-11-17).
+- Check at the fetch (decided by the orchestrator, 2026-11-17, 4g-4 review): before the value is taken the host checks
+  again whether the operation was revoked, the entry locked, or its subject archived, merged away or gone
+  (`withdrawnSince` of `release-requests.ts`); if so the value is taken out, zeroed and dropped, no row is written, and
+  the answer is that refusal through `answeredReleaseCode` as in 4g-2: `403 operation-revoked`, `423 sealed-locked`,
+  `409 sealed-subject-archived`, without `read` `403 release-denied` without a `reason` for the two entry-level ones
+  (the contract's own codes, which the decision admits). A merged-away subject is covered as in P12: a merge archives
+  the given-up entity (`src/structure/merge.ts:222`), and `entityArchived` (`src/sealed/subjects.ts:162`) answers
+  `archived` or a missing row. A deleted entry comes with PR 8.
+- From the 4g-4 review: `callerStoreFor` builds the store from the config for `app.ts` and `main.ts` alike (R3); the
+  channel keys its hand-overs with `callerKey` (R4); only `GET` and `POST` take the value, so a `HEAD`, which Hono runs
+  through the `GET` route, answers `405 method-not-allowed` and takes nothing (S1); a caller that went away takes
+  nothing and the value stays (S2); the answer's own copy is zeroed at `finish` or `close` of Node's server response,
+  where there is one (S3); the channel middleware zeroes every request body once it is answered or refused (S4).
+- Zeroing at the answer: the `Response` of `@hono/node-server` keeps the very bytes it is given until it is sent, so the
+  answer gets a copy of its own (`new Uint8Array`, never the pool of `Buffer.from`) and the store's buffer is zeroed at
+  once; `Content-Length` keeps `holdAnswers` (D432) from reading the body into a further copy. The channel zeroes its
+  request body after every outcome and report.
+- Body before the check: the channel reads its body (at most 64 KiB) before the channel check, since the signed message
+  binds `body_sha256`; the part is bounded and taken only after the check. This differs from the brief's "body after the
+  check" and is the order of 4d-1.
+- Tests: `test/sealed/caller-store.test.ts`; the `caller` tests stand in `test/http/keyholder-releases.test.ts`
+  ("the sink caller"), beside the fake holder of 4g-3, instead of a file of their own: once, `no-store`, the unsigned row
+  and the zeroed buffer; a waiting `POST` and `GET` at once; another grant and an unknown id byte-equal; the ttl; the
+  holder, the outcome and the grace; 413; a full store; the invented value in no log, access line, scope or ops file
+  (with `-wal`) and no export; the locks. `test/http/sealed-releases.test.ts`: the invariant now reaches `sealed-pending`
+  for `caller`. Over real listeners (S5, R7 of the 4g-4 review): every byte of the value arrives and the answer's own
+  copy is zeroed once it was sent (test seam `observeAnswer`), and the channel zeroes each body, also one its check
+  refuses (test seam `observeBody`).
+
+Residual (spike S6, named by the cut): copies outside the zeroed buffers stay until they are collected or overwritten:
+the socket and TLS buffers and the request stream of the frame, the answer's own copy until it is sent (without a
+server response, as in `app.request`, until it is collected), the client's copy. Node cannot lock its memory, so a
+held value can reach swap or a core dump; the operator guide asks for no swap and `LimitCORE=0`, in Docker
+`--ulimit core=0` ([Install without Docker](guide/install-bare-metal.md), [Install with Docker](guide/install-docker.md),
+[Security for operators](guide/security.md)). A crash leaves
+the store to the operating system.
+
+**4g done.** Release on the host is complete: storage (4g-1), request and status (4g-2), the channel (4g-3) and the sink
+`caller` (4g-4). The three locks stay (c1): no `sealed` block in production until PR 8, no writer of `confirm` rows in
+PR 4, no holder before 4i; with the block and no holder a `caller` request only expires, without the block it is
+`409 sealed-off` (tested). Conditions for 4i: the holder sends a `caller` value only as the frame's part, never in the
+signed outcome, and only for a request it decided `released`; it sends the frame once more only after a `503
+caller-store-full` or a lost answer, before the grace; a body without a part ends without a newline (R5 of the 4g-4
+review), since the first newline starts the part. For 5e: `sealed_release_status` takes the value through the same
+`takeCallerValue`, so the tool and the route hand it out once between them.
 

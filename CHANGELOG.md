@@ -16,6 +16,14 @@ All notable changes to this project are documented here. The format follows
   `confirmed` and `current` of `SealedMeta` now follow the signer events (§16.6); `SealedMeta` is a strict Zod schema
   with `MediaType` for a document's media type. No answer holds a value, label, name, blob hash or signer.
 
+- The sink `caller` of a release (architecture.md §16.17 4g-4, D442): the key holder sends the value as the raw part of a
+  frame beside its signed outcome on `POST /keyholder/v1/outcomes`; the host holds it in memory only, at most 4 values
+  per grant and 64 on the instance, and zeroes it at the one fetch, after `sealed.release.delivery_ttl_s` (new, default
+  30 s, at most 120) or at shutdown. The first answer of `POST /v1/sealed/:scope/:sid/releases` or `GET
+  /v1/sealed/releases/:rid` to the requesting grant carries the value as bytes with `Cache-Control: no-store`; a later
+  one is `410 release-consumed`. The value is never stored, logged, exported or put into JSON. No holder serves
+  requests before 4i.
+
 - Release paths of the key-holder channel (architecture.md §16.17 4g-3, D442): `GET /keyholder/v1/requests?wait=` hands
   one open request at a time to the always-on holder of the served blob's epoch, with the signed operation, its
   revocations, the signer's newest confirmation and the version's dates as stored, and its `expires_at`; one open poll
