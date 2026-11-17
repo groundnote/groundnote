@@ -37,7 +37,8 @@
     "eval:prefilter": "tsx eval/prefilter/jev.ts",
     "eval:prefilter-gemini": "tsx eval/prefilter/gemini.ts",
     "eval:one-off-label": "tsx eval/one-off/label.ts",
-    "eval:one-off-suggest": "tsx eval/one-off/suggest.ts"
+    "eval:one-off-suggest": "tsx eval/one-off/suggest.ts",
+    "eval:nutzen": "tsx eval/nutzen/run.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.6",

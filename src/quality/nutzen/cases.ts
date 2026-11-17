@@ -132,7 +132,7 @@ export function loadUseCases(evalDir: string, scope: string): LoadedUseCases {
   }
   const parsed = UseCaseFile.safeParse(raw);
   if (!parsed.success) {
-    const paths = parsed.error.issues.slice(0, 5).map((issue) => issue.path.join("."));
+    const paths = [...new Set(parsed.error.issues.map((issue) => issue.path.join(".")))].slice(0, 5);
     throw new UseSetError("use-set-invalid", `${name}: ${paths.join(", ")}`);
   }
   if (parsed.data.scope !== scope) throw new UseSetError("use-set-invalid", `${name}: scope`);
