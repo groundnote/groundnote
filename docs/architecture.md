@@ -6208,7 +6208,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     escapes, aliases such as `fs-fuse`, `char-major-10-229` or `devname:fuse`), but stops fail closed: every file in
     `/etc/modprobe.d`, `/run/modprobe.d`, `/usr/local/lib/modprobe.d`, `/usr/lib/modprobe.d` and `/lib/modprobe.d`,
     not only `.conf`, a place that is a regular file read as one as kmod does, and `/proc/cmdline` are searched for the
-    string `allow_sys_admin_access`, any case, `-` for `_`, also split by a `\` line continuation; found in whatever
+    string `allow_sys_admin_access`, any case, `-` for `_`, after every backslash is dropped together with a line feed
+    right after it, as kmod reads `\X` as `X` and a `\` at a line's end as its continuation (`freadline_wrapped`;
+    third round of that review, decided by the orchestrator, 2026-11-17); found in whatever
     form or with whatever value, comments included, it stops with exit 10: `<file> names allow_sys_admin_access while
     the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once
     it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows
@@ -6223,8 +6225,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     not run `modprobe -c`, which the unit's
     `ProtectKernelModules=yes` would leave unsure. A host without the sysfs file and without the string passes: an
     unknown state counted as a stop would stop every host without `fuse` (S2 of the security review of FUSE and its
-    second round, decided by the orchestrator, 2026-11-17). An `install fuse …` line or another way root sets up to
-    load the module with the parameter is root's own act and a residual;
+    second round, decided by the orchestrator, 2026-11-17). The bound of this check, a residual of root's own acts: a
+    value set at load time without the name standing in modprobe.d, such as an `install` or `softdep` line that builds
+    the name at run time, a udev rule with `ATTR{parameters/allow_sys_admin_access}`, a tmpfiles line `w /sys/…`, or
+    another helper named in `/proc/sys/kernel/modprobe`;
     (c) the mount table of PID 1, read once at the start (the table whose mounts the walk prunes, R18), holds a FUSE
     mount, `fstype` `fuse` or `fuseblk`, alone or followed by `.` and a subtype, whose `fs-options` carry
     `allow_other` but not the option `user_id=0`, as one an account made while `user_allow_other` was still set:

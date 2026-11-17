@@ -1731,9 +1731,11 @@ readonly JQ_FUSE_OPEN='first(.[] | select((.fstype // "") | test("^fuse(blk)?([.
   | {target, uid: (first($o[] | select(startswith("user_id=")) | ltrimstr("user_id=")) // "none")})'
 # kmod's places of modprobe.d, read while the fuse module is not loaded.
 readonly MODPROBE_PLACES=(/etc/modprobe.d /run/modprobe.d /usr/local/lib/modprobe.d /usr/lib/modprobe.d /lib/modprobe.d)
-# Exit 3 when the file names allow_sys_admin_access in any case, `-` for `_`, also split by a `\` line continuation.
+# Exit 3 when the file names allow_sys_admin_access in any case, `-` for `_`. Every backslash goes first, with a line
+# feed right after it, as kmod reads `\X` as `X` and `\` at a line's end as its continuation (freadline_wrapped; third
+# round of the security review of FUSE, decided by the orchestrator, 2026-11-17).
 # shellcheck disable=SC2016 # Perl code, not shell: its variables are Perl's.
-readonly FUSE_NAMES_PL='binmode STDIN; local $/; my $t = <STDIN> // ""; $t =~ s/\\\n//g; exit($t =~ /allow[-_]sys[-_]admin[-_]access/i ? 3 : 0);'
+readonly FUSE_NAMES_PL='binmode STDIN; local $/; my $t = <STDIN> // ""; $t =~ s/\\\n?//g; exit($t =~ /allow[-_]sys[-_]admin[-_]access/i ? 3 : 0);'
 
 # A FUSE daemon may answer every process otherwise, so a mount of an account that sshd can look into could show sshd
 # other files than the report. The kernel lets sshd and the reporter (real uid root) into such a mount only with
@@ -1869,11 +1871,14 @@ fuse_open_mount() {
 # ProtectSystem= or ReadOnlyPaths= runs sshd in a mount namespace of its own, whose mounts the table of PID 1 lacks. When
 # its namespace differs from that of PID 1, rule (c) applies to its table too, before any path of an account is read.
 check_fuse_sshd_ns() {
-  local unit=$1 pid=$2 own init mounts again
+  local unit=$1 pid=$2 own init table mounts again
   own=$(readlink -- "$ROOT/proc/$pid/ns/mnt") || die 5 "$unit: cannot read the mount namespace of its sshd (MainPID $pid)"
   init=$(readlink -- "$ROOT/proc/1/ns/mnt") || die 5 "cannot read the mount namespace of PID 1"
   [[ $own != "$init" ]] || return 0
-  mounts=$(findmnt --task "$pid" --json --list --output TARGET,SOURCE,FSTYPE,VFS-OPTIONS,FS-OPTIONS | jq -c '.filesystems')
+  # findmnt exits 1 when the process ended before it read /proc/<pid>/mountinfo (util-linux 2.38).
+  table=$(findmnt --task "$pid" --json --list --output TARGET,SOURCE,FSTYPE,VFS-OPTIONS,FS-OPTIONS) ||
+    die 5 "$unit: its sshd (MainPID $pid) ended while the report read its mount table; no report written"
+  mounts=$(printf '%s' "$table" | jq -c '.filesystems')
   # The table must be that of the namespace compared above: a MainPID that ended and was taken again meanwhile, or an
   # sshd restarted, could have given another (second round of the security review of FUSE, 2026-11-17).
   again=$(readlink -- "$ROOT/proc/$pid/ns/mnt") || die 5 "$unit: its sshd (MainPID $pid) ended while the report read its mount table; no report written"

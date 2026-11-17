@@ -158,9 +158,10 @@ interface FixtureOptions {
   mounts?: readonly { target: string; fstype: string; options: string; vfs?: string }[];
   /**
    * The sshd of this MainPID in a mount namespace of its own (`same`: in PID 1's), whose table holds these further
-   * mounts; `swap` moves it into another namespace right after findmnt read the table.
+   * mounts; `swap` moves it into another namespace right after findmnt read the table, `gone` ends it before findmnt
+   * reads it.
    */
-  sshdNamespace?: { pid: number; mounts: readonly { target: string; fstype: string; options: string }[]; same?: boolean; swap?: boolean };
+  sshdNamespace?: { pid: number; mounts: readonly { target: string; fstype: string; options: string }[]; same?: boolean; swap?: boolean; gone?: boolean };
 }
 
 /** The global commands and their users, none set. */
@@ -339,9 +340,11 @@ function fakes(fixture: string, bin: string, log: string): void {
   ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
   // `findmnt --task <pid>` answers findmnt-<pid>.json where a test gave one (sshd's own namespace), else PID 1's table.
-  // ns-swap: the process moves into another mount namespace right after its table was read.
+  // ns-swap: the process moves into another mount namespace right after its table was read; ns-gone: it ended before,
+  // and findmnt fails as util-linux 2.38 does.
   shim(bin, log, "findmnt", [
     `if [[ ! -f '${answers}'/findmnt-"$2".json ]]; then exec ${real("cat")} '${answers}/findmnt.json'; fi`,
+    `if [[ -f '${fixture}/ns-gone' ]]; then printf 'findmnt: can%st read /proc/%s/mountinfo: No such file or directory\\n' "'" "$2" >&2; exit 1; fi`,
     `${real("cat")} '${answers}'/findmnt-"$2".json; rc=$?`,
     `if [[ -f '${fixture}/ns-swap' ]]; then ${real("ln")} -sfn 'mnt:[4026533000]' '${fixture}/root/proc/'"$2"/ns/mnt; fi`,
     "exit $rc",
@@ -526,6 +529,7 @@ function makeFixture(options: FixtureOptions = {}): string {
   if (options.walkMemoryMib !== undefined) writeFileSync(join(fixture, "walk-memory-mib"), `${String(options.walkMemoryMib)}\n`);
   if (options.swapAfterWalk !== undefined) writeFileSync(join(fixture, "swap"), `${options.swapAfterWalk.join(" ")}\n`);
   if (options.sshdNamespace?.swap === true) writeFileSync(join(fixture, "ns-swap"), "");
+  if (options.sshdNamespace?.gone === true) writeFileSync(join(fixture, "ns-gone"), "");
   writeFileSync(join(fixture, "xattrs"), [`/usr/bin/ping-fake\t${CAPS_V2_NET_RAW}`, ...(options.xattrs ?? []), ""].join("\n"));
   if (options.vanishOnStat !== undefined) writeFileSync(join(fixture, "vanish-on-stat"), `${options.vanishOnStat}\n`);
   if (options.vanishAfterStat !== undefined) writeFileSync(join(fixture, "vanish-after-stat"), `${options.vanishAfterStat}\n`);
@@ -2227,6 +2231,20 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of a
     expect(result.stderr).toContain("groundnote-integrity-report: ssh.service: the mount namespace of its sshd (MainPID 4242) changed while the report read its mount table; no report written");
     expect(result.status).toBe(5);
     expect(result.report).toBe("old\n");
+  });
+
+  it("stops with exit 5 when sshd ends just before findmnt reads its table (round 3)", () => {
+    const result = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB], gone: true }, oldReport: "old\n" }));
+    expect(result.stderr).toContain("groundnote-integrity-report: ssh.service: its sshd (MainPID 4242) ended while the report read its mount table; no report written");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["a backslash inside the name", "options fuse allow\\_sys_admin_access=Y\n"],
+    ["a backslash before a letter", "options fuse allow_sys_admin_acces\\s=Y\n"],
+  ] as const)("stops when modprobe.d names allow_sys_admin_access with %s, which kmod drops (round 3)", (_name, text) => {
+    refusedFuse(makeFixture({ hostFiles: { "/etc/modprobe.d/fuse.conf": text }, oldReport: "old\n" }), MODPROBE_NAMED("/etc/modprobe.d/fuse.conf"));
   });
 
   it("follows the loaded module, not modprobe.d, once allow_sys_admin_access is in /sys (S2)", () => {
