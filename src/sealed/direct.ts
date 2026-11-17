@@ -44,7 +44,7 @@ export type DirectAnswer = z.infer<typeof DirectAnswer>;
 
 /**
  * The refusals of the holder's listener: `sealed-direct-refused` (400/404/413/415, with a reason that names the check and
- * never a value), `sealed-direct-busy` (503, no place in the spawn budget), `sealed-revocation-list-state` (409, a list
+ * never a value), `sealed-direct-busy` (503, no place in the spawn budget, or a verification that gave no verdict in time), `sealed-revocation-list-state` (409, a list
  * naming another holder state) and `sealed-revocation-list-incomplete` (409, a list naming a revocation the holder
  * does not hold).
  */

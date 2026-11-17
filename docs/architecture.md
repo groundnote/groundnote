@@ -4886,7 +4886,8 @@ proposed and built so, open for the review:
   `src/sealed/peer-limits.ts` (4 per address, 16 per /64, 256 in all, a first request within 10 s, checked every
   second); only `content-type: application/json`, else `415`, before the body is read.
 - **Spawn budget** (U6): one `ssh-keygen` (verify or sign) at a time per peer address and four for the listener; a
-  message without a place gets `503` at once and waits for none. Pre-checks before a place is taken: limit, JSON,
+  message without a place gets `503` at once and waits for none; an `ssh-keygen` that gives no verdict in time is
+  answered `503 sealed-direct-busy` as well, never as a refusal. Pre-checks before a place is taken: limit, JSON,
   canonical form, `instance`, a served scope (a pinned strict epoch), `at` not beyond the clock plus 5 minutes, and for
   a list its holder and its `state_id`. A revocation already held is answered from the receipts this process signed
   for the current `state_id`, without a spawn; after a restart it is signed once more under the budget, never

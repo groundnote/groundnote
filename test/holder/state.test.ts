@@ -239,6 +239,14 @@ describe("fresh start and layout (T2, U5, V2)", () => {
     expect(codeOf(() => openState(input(other)))).toBe("sealed-holder-state-corrupt");
   });
 
+  it("a signed line of revocations.jsonl that is no SealedRevoke is corrupt at the open, before any lock is kept (4h, R7)", () => {
+    const dir = stateDir();
+    openState(input(dir)).release();
+    writeFileSync(join(dir, "revocations.jsonl"), '{"statement":"{}","signature":"invented"}\n', { mode: 0o600 });
+    expect(codeOf(() => openState(input(dir)))).toBe("sealed-holder-state-corrupt");
+    expect(existsSync(join(dir, "lock"))).toBe(false);
+  });
+
   it("date-pins.json (4e-1b): unparsable or another form is corrupt, and a state of the 4d-2 layout without it needs reset-state", async () => {
     const dir = stateDir();
     const state = openState(input(dir));
