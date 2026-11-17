@@ -109,8 +109,7 @@ function handedOut(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: Ro
     throw refusal(taken.code, s.caller.grant.rights.includes("read"));
   }
   try {
-    // `new Uint8Array` copies into memory of its own; `Buffer.from` could take a slice of the shared pool.
-    const sent = new Uint8Array(taken.value);
+    const sent = deps.callerStore.answerCopy(taken.value);
     zeroWhenSent(c.env, sent);
     return new Response(sent, {
       status: 200,

@@ -27,6 +27,8 @@ export interface CallerStoreOptions {
   perInstance?: number;
   /** Test seam: sees each held `Buffer` once, so a test can check that it is zeroed after the fetch or the ttl. */
   observe?: (value: Buffer) => void;
+  /** Test seam: sees each answer's own copy (`answerCopy`), so a test can check that it is zeroed once it was sent. */
+  observeAnswer?: (copy: Uint8Array) => void;
 }
 
 /** The store of an instance: `release.delivery_ttl_s` in seconds, its default without the `sealed` block. */
@@ -42,6 +44,7 @@ export class CallerStore {
   private readonly perGrant: number;
   private readonly perInstance: number;
   private readonly observe: ((value: Buffer) => void) | undefined;
+  private readonly observeAnswer: ((copy: Uint8Array) => void) | undefined;
 
   constructor(
     private readonly ttlMs: number,
@@ -50,6 +53,17 @@ export class CallerStore {
     this.perGrant = options.perGrant ?? CALLER_HELD_PER_GRANT;
     this.perInstance = options.perInstance ?? CALLER_HELD_PER_INSTANCE;
     this.observe = options.observe;
+    this.observeAnswer = options.observeAnswer;
+  }
+
+  /**
+   * The answer's own copy of a taken value: `new Uint8Array` copies into memory of its own, where `Buffer.from` could
+   * take a slice of the shared pool. The route zeroes it once it was sent.
+   */
+  answerCopy(value: Buffer): Uint8Array {
+    const copy = new Uint8Array(value);
+    this.observeAnswer?.(copy);
+    return copy;
   }
 
   /** Whether a value for `grant` fits now, after the values past their ttl are zeroed. */

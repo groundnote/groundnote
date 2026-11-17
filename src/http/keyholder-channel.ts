@@ -66,6 +66,8 @@ export interface KeyholderChannelDeps {
   peer(bindings: unknown): string | null;
   /** The values released to `caller`, shared with the release routes of the public app (4g-4). */
   callers: CallerStore;
+  /** Test seam: sees each request body once it is read, so a test can check that it is zeroed after the answer. */
+  observeBody?: (body: Uint8Array) => void;
 }
 
 export interface KeyholderChannelEnv {
@@ -275,6 +277,7 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     // so `/keyholder/v1/%6Futcomes` would reach the outcomes without keeping its spawn place (S1 of the 4g-3 review).
     if (url.pathname !== c.req.path) return Response.json({ error: "validation-failed" }, { status: 400 });
     const body = new Uint8Array(await c.req.arrayBuffer());
+    deps.observeBody?.(body);
     // The body may carry a `caller` value (4g-4): its bytes go once the request is answered or refused (S4 of the 4g-4 review).
     try {
       const auth = await authenticateChannel(

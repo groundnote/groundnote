@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { request as httpsRequest } from "node:https";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { listen } from "../../src/http/listen.js";
 import type { Grant, Right } from "../../src/db/ops-store.js";
 import { createKeyholderChannelApp, openKeyholderChannel, type KeyholderChannelDeps } from "../../src/http/keyholder-channel.js";
 import { ScopeLockedError } from "../../src/db/scope-store.js";
@@ -418,16 +420,71 @@ describe("the sink caller", () => {
   const BOB = "bob@example.org";
   const OUTCOMES = "/keyholder/v1/outcomes";
 
-  async function callerReady(options: { autoWait?: number; perGrant?: number; rights?: Right[] } = {}): Promise<{ f: Ready; channel: Channel; observed: Buffer[]; logs: string[] }> {
+  async function callerReady(options: { autoWait?: number; perGrant?: number; rights?: Right[] } = {}): Promise<{ f: Ready; channel: Channel; observed: Buffer[]; answers: Uint8Array[]; logs: string[]; callers: CallerStore }> {
     const observed: Buffer[] = [];
+    const answers: Uint8Array[] = [];
     const logs: string[] = [];
-    const callers = new CallerStore(30_000, { observe: (value) => observed.push(value), ...(options.perGrant === undefined ? {} : { perGrant: options.perGrant }) });
+    const callers = new CallerStore(30_000, {
+      observe: (value) => observed.push(value), observeAnswer: (copy) => answers.push(copy),
+      ...(options.perGrant === undefined ? {} : { perGrant: options.perGrant }),
+    });
     const f = await ready({
       sinks: ["caller", SINK], callerStore: callers,
       ...(options.autoWait === undefined ? {} : { autoWait: options.autoWait }), ...(options.rights === undefined ? {} : { rights: options.rights }),
     });
-    return { f, channel: createKeyholderChannelApp(deps(f, gate(f), { callers, logs })), observed, logs };
+    return { f, channel: createKeyholderChannelApp(deps(f, gate(f), { callers, logs })), observed, answers, logs, callers };
   }
+
+  function postBytes(port: number, path: string, headers: Record<string, string>, payload: Buffer): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const sent = httpsRequest({ host: "127.0.0.1", port, path, method: "POST", headers, rejectUnauthorized: false }, (res) => {
+        res.resume();
+        res.on("end", () => {
+          resolve(res.statusCode ?? 0);
+        });
+      });
+      sent.on("error", reject);
+      sent.end(payload);
+    });
+  }
+
+  it("S5: over a real listener every byte arrives and the answer's own copy is zeroed once it was sent", async () => {
+    const { f, channel, answers } = await callerReady();
+    const id = await requestCaller(f);
+    const task = await fetchTask(f, channel);
+    expect((await call(f, channel, alwaysOn, "POST", OUTCOMES, frame(alwaysOn.signing, outcomeOf(f, task, alwaysOn.id), Buffer.from(MARKER, "utf8")))).status).toBe(201);
+    const server = await listen(f.app.fetch, "127.0.0.1", 0);
+    opened.push(server);
+    const jwt = await f.sign({ email: ANNA }, { aud: AUD.api, issuedAtInS: 0, expiresInS: 300 });
+    const answer = await fetch(`http://127.0.0.1:${String(server.port)}/v1/sealed/releases/${id}?scope=acme`, { headers: { "cf-access-jwt-assertion": jwt } });
+    expect(answer.status).toBe(200);
+    expect(Buffer.from(await answer.arrayBuffer()).toString("hex")).toBe(HEX);
+    expect(answers).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(answers[0]?.every((byte) => byte === 0)).toBe(true);
+    });
+  });
+
+  it("S4: over the real channel listener every body is zeroed after its answer, also one the channel check refuses", async () => {
+    const { f, callers } = await callerReady();
+    const bodies: Uint8Array[] = [];
+    const tls = generateChannelTls(new Date());
+    const { gate: channelGate, ...rest } = deps(f, gate(f), { callers });
+    const listened = await openKeyholderChannel({ listen: { host: "127.0.0.1", port: 0 }, tls: () => ({ ok: true, tls }), deps: { gate: channelGate, ...rest, observeBody: (bytes) => bodies.push(bytes) } });
+    if (listened.listener === null) throw new Error("the channel did not open");
+    opened.push(listened.listener);
+    const port = listened.listener.port;
+    await requestCaller(f);
+    const polled = await https(port, "/keyholder/v1/requests", "GET", headers(f, alwaysOn, "GET", "/keyholder/v1/requests", ""));
+    const task = ReleaseTask.parse(JSON.parse(polled.body));
+    const sent = frame(alwaysOn.signing, outcomeOf(f, task, alwaysOn.id), Buffer.from(MARKER, "utf8"));
+    const forged = { ...headers(f, alwaysOn, "POST", OUTCOMES, sent), [CHANNEL_SIGNATURE_HEADER]: headers(f, stranger, "POST", OUTCOMES, sent)[CHANNEL_SIGNATURE_HEADER] ?? "" };
+    expect(await postBytes(port, OUTCOMES, forged, sent)).toBe(401);
+    expect(await postBytes(port, OUTCOMES, headers(f, alwaysOn, "POST", OUTCOMES, sent), sent)).toBe(201);
+    const posted = bodies.filter((bytes) => bytes.length > 0);
+    expect(posted).toHaveLength(2);
+    for (const bytes of posted) expect(bytes.every((byte) => byte === 0)).toBe(true);
+  });
 
   async function requestCaller(f: Ready): Promise<string> {
     const response = await api(f, "POST", `/v1/sealed/acme/${f.sid}/releases`, { operation: f.op, sink: "caller" });
