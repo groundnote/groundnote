@@ -7548,20 +7548,18 @@ bound for the store; `caller` no longer `holder-unavailable`. The part is at mos
 - a8 Revocations in the request: those of its operation (from PR 8 also of its sid); the full list through the relay. Recommended.
 - a9 A draft's unversioned ref without confirmed version: `409 sealed-pending`, as `resolve` in 5b. Recommended.
 
-(b) Coordinator: b1–b4 decided as recommended (decided by the coordinator, 2026-11-17).
+(b) Coordinator: b1–b4 decided as recommended (decided by the coordinator, 2026-11-17); c1 decided by the coordinator, 2026-11-17
+(technical).
 
 - b1 Host cap: 20 per grant and scope in 24 hours, constant in `releases.ts`, every stored request counts (across scopes: ops table).
 - b2 `404 release-unknown` as proposed: the same for unknown, other grant, other scope, and (5e) other ref. Recommended.
 - b3 Request lifetime: the earlier of `not_after` and request plus 5 minutes, until PR 6 brings `interactive_ttl_s`. Recommended.
 - b4 Export of 4g-1 (`sealed_event.statement` omitted until PR 8). Recommended; built so in 4g-1, `sealed_event.signature`
   omitted as well (S3 of the security review of 4g-1).
-
-(c) Operator: c1 decided, no release switch (relayed by the coordinator, 2026-11-17).
-
 - c1 An extra release switch? Recommended: none. Release stays off by three locks: no `sealed` block in production until PR 8
   (`409 sealed-off`); no writer of `confirm` rows in PR 4, so outside tests every sink but `display` answers `409 sealed-pending`
   (R8); no holder serves requests before 4i; 4g-2 tests that a fresh instance with the block releases nothing. If wanted anyway:
-  `sealed.release.enabled`, default false, read in 4g-2.
+  `sealed.release.enabled`, default false, read in 4g-2. Decided by the coordinator, 2026-11-17 (technical): no switch.
 
 **Invariant: release stays off by three locks** (c1, no switch of its own): (1) no `sealed` block in production until
 PR 8 (`409 sealed-off`); (2) no writer of `confirm` rows in PR 4, so outside tests every sink but `display` answers `409
@@ -7614,8 +7612,13 @@ Choices beyond the cut, proposed for the review:
   rows by `at`, a lock holding at a tie (R1, S2); `deleted` comes with PR 8 from `sealed_revocation`. `sealed_event.at`
   is admitted only as seconds or with exactly three fraction digits (S1): `julianday`, which orders the events, is exact
   to the millisecond and no finer, so a finer fraction would let the insert order decide instead of the greatest `at`; a
-  comparison as fixed-width text was not chosen, since `…:00Z` and `…:00.000Z` are the same instant. A writer of PR 5
-  and 6 refuses a `SealedConfirm` with a finer `at`.
+  comparison as fixed-width text was not chosen, since `…:00Z` and `…:00.000Z` are the same instant. Condition for the writers of PR 5, 6
+  and 8: `Instant` also takes one or two fraction digits or more than three, so every writer of `sealed_event`
+  (`confirm`, `lock`, `unlock`, `dismiss`) refuses a statement whose `at` is neither whole seconds nor exactly three
+  fraction digits before it stores it, instead of meeting the CHECK.
+- Condition for PR 8: for `lock`, `unlock` and `dismiss` the trigger `sealed_event_in_scope` binds only the statement's
+  scope, not its target to `entry_id` (0051); the writer of PR 8 checks that the statement's target (`sid`) is the
+  row's entry.
 - `releases.ts`: outcome and report codes (proposed, mapped to the channel codes of 4g-3): `sealed-outcome-holder` (not
   the authenticated holder, or one the blob's epoch names without a `signing_key`), `sealed-outcome-unknown`,
   `sealed-outcome-mismatch`, `sealed-outcome-exists`; `sealed-report-holder`, `sealed-report-unknown`,
