@@ -5582,7 +5582,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
 - `units` (S2, security review condition, decided by the orchestrator, 2026-11-15): per unit of Groundnote, its backup,
   Docker (`docker.service`, `docker.socket`, `containerd.service`), `ssh.service` and `ssh.socket` (socket
   activation; added by the security follow-up round, security review condition, decided by the orchestrator,
-  2026-11-15) and the reporter's own two, the `FragmentPath`, `DropInPaths` and `EnvironmentFiles` that `systemctl show`
+  2026-11-15), RHEL's `sshd.service` and `sshd.socket` ("As built, gaps") and the reporter's own two, the `FragmentPath`, `DropInPaths` and `EnvironmentFiles` that `systemctl show`
   names, so a drop-in under `/run`, one of `system.control` and `/etc/default/docker` count as well (proposed: the rest
   of this list of units).
 - `accounts` (S1, security review condition, decided by the orchestrator, 2026-11-15): the accounts with uid 0, the
@@ -6450,6 +6450,61 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `/etc/ssh/ssh_known_hosts`, `~/.rhosts`, `~/.shosts`, `/etc/krb5.keytab`, `~/.k5login`); rule 6 only keeps them
   out of blocks on a connection's criterion. A residual of the same class as PAM and passwords, which the report does
   not cover either.
+- **As built, gaps** (2026-11-17; the gaps left after "As built, Match blocks", decided by the coordinator, readings
+  decided by the orchestrator, 2026-11-17): (a) **RHEL's units**: `sshd.service` and `sshd.socket` stand in `units`
+  beside Debian's `ssh.service` and `ssh.socket`. The templates `ssh@.service` and `sshd@.service` do not: `systemctl
+  show` loads no template by its name, and they run only behind a socket with `Accept=yes`, which (c) refuses. (b)
+  **The command line of the sshd unit**: `sshd -T` read only the files, while `-o` on the command line of the running
+  daemon outranks them and `-f` names another file. For `ssh.service` and `sshd.service` the reporter reads `Id`,
+  `LoadState`, `MainPID`, `ExecStart`, `Environment`, `UnsetEnvironment` and `EnvironmentFiles` from `systemctl
+  show`, that is after every drop-in, as systemd loaded the unit; an alias (Debian's `sshd.service`, whose `Id` is
+  `ssh.service`) counts once, a unit not found is skipped, and a masked or broken unit whose `MainPID` is not 0
+  stops the run. It stops with exit 9 and no report when the unit has not exactly one `ExecStart=`; its program is
+  not `/usr/sbin/sshd`, `/usr/bin/sshd` or `/sbin/sshd`, or `argv[0]` differs from it; a word of `argv[]` holds
+  anything but letters, digits and `_.,:/@+^%=$-`, or an empty word, since `systemctl show` joins the words by blanks
+  and a quote, a blank inside a word or a brace would read otherwise than systemd ran it; a variable other than
+  `$SSHD_OPTS` (Debian, `/etc/default/ssh`) or `$OPTIONS` (RHEL, `/etc/sysconfig/sshd`) stands in it, or one of them
+  in braces; such a variable is set by `Environment=`, unset by `UnsetEnvironment=` or set in the environment of the
+  service manager (`systemctl show-environment`); an environment file of the unit, read by `ENV_PL` without following
+  a symlink and never blocking, holds a NUL, CR or backslash anywhere (systemd carries a comment over a line ending
+  in a backslash), a quote that does not enclose the whole value, `$` or a backtick, or a line that is neither empty,
+  a `#` or `;` comment nor `NAME=value`; the value, split at blanks as systemd splits `$NAME`, and the words of
+  `ExecStart` hold another argument than `-D`, `-e`, `-q`, `-4`, `-6`, `-f /etc/ssh/sshd_config` and `-o
+  Keyword=value` (also `-oKeyword=value`, the value of the same characters as above); an `-o` sets `Match`,
+  `Include`, one of the seven values of the report or `AuthorizedKeysFile2`; or `ssh.service` and `sshd.service`
+  are two units with different `-o` options. The environment files later in the list win, as in systemd; one that is
+  not there counts as empty. **Reading: pass on, not refuse** (decided by the orchestrator, 2026-11-17): every other
+  `-o` goes to each `sshd -T`, global and per account, before `-C`, so the report shows what the running daemon
+  applies and `sshd -T` checks the same command line it does; refusing every `-o` would stop hosts that set a port
+  or a log level that way, and passing on is safe, since the values are plain words in their own arguments, no shell
+  sees them and none can set what the report carries. **The running daemon**: with a `MainPID` other than 0,
+  `/proc/<MainPID>/cmdline` must equal the expected command line word for word, or, since sshd sets its title, read
+  `sshd: <the words joined by blanks> [listener] <n> of <n>-<n> startups`; otherwise the run stops with exit 9 (root
+  changed the unit or its environment file since the start, or started sshd otherwise). A `MainPID` of 0 (a stopped
+  unit, or one a socket with `Accept=no` has not started yet) compares nothing: the next start takes the command line
+  read. (c) **Sockets** (decided by the orchestrator, 2026-11-17): `ssh.socket` or `sshd.socket` with `Accept=yes`
+  starts one `sshd -i` per connection through the template, with no daemon to compare, so it stops the run (exit 9)
+  unless it is inactive and disabled or masked, as Debian 12 ships `ssh.socket`. (d) **Names without regard to
+  case** (decided by the coordinator, the source rule by the orchestrator, 2026-11-17): sshd compares `Match User`
+  and `Match Group` with the name as the client sent it, while sssd with `case_sensitive = false` or `preserving`
+  resolves `ALICE` to `alice`; `sshd -T -C user=alice` then gives values that do not hold for a login as `ALICE`.
+  The reporter reads `passwd` and `group` in `/etc/nsswitch.conf` (without the file glibc reads files only): a
+  source other than `files`, `compat`, `systemd` and `sss` counts as folding case, as the reporter cannot tell how it
+  compares, and so does `sss` when `/etc/sssd/sssd.conf` or a file of `/etc/sssd/conf.d/` sets `case_sensitive` to
+  anything but `true`. Then `SSHD_PL` stops at any `Match` line with a `User` or `Group` criterion (exit 9, the
+  message names the source), whatever the block sets. **Residuals** (decided by the orchestrator, 2026-11-17): root
+  can make sshd load a configuration (SIGHUP, `systemctl reload`) and change the files back before the next run;
+  the report then shows files and values other than the running daemon's until it is restarted or reloaded again,
+  a residual of root like every other in 16.16, and the comparison of the command line does not cover it, since a
+  reload keeps the command line. Accounts that NSS does not enumerate (sssd without `enumerate = true`, the default)
+  stand in no `getent passwd`, so the report lists neither them nor their key files; a global keys or principals
+  command or a CA without a principals file, which open such accounts, stays visible in `accounts.sshd`. The title
+  joins the words by blanks, so it cannot tell `-o A=b` from one word `-o A=b`; the check of `argv[]` above refuses
+  every such word in the unit. Tests: `test/deploy/integrity-reporter.test.ts` (the groups "the command line of
+  sshd" and "names without regard to case": the options of `/etc/default/ssh` and `/etc/sysconfig/sshd` passed to
+  `sshd -T` and per account, the listener's title and a raw command line, an alias read once, every refusal of (b),
+  (c) and (d) with exit 9 and the old report kept, and sssd keeping case, a folding sssd without a block on `User` or
+  `Group` and files only written).
 - **Release hardening of 4f-1d-3** (decided by the coordinator, 2026-11-16): (a) immutable releases are a required
   repository setting before the first release (`docs/releasing.md` step 2), so `image-digest.txt` cannot be replaced
   after publication and the tag stays on its commit; the release notes stay editable, so the attached file, not the
