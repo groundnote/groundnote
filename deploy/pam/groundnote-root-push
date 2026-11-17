@@ -12,8 +12,8 @@
 # holds, oldest first.
 #
 # It never holds up or fails a login: the PAM line is optional and bounded to 5 s by timeout, every path of a PAM run
-# ends with exit 0, the push itself takes at most 3 s, the spool is written before the push, so a killed run leaves its
-# finding. Without the config, curl, network or room in the spool (100 findings) the session goes on; a finding that
+# ends with exit 0, the push itself takes at most 3 s, the spool is written before the push, so a run killed after the
+# spool write leaves its finding. Without the config, curl, network or room in the spool (100 findings) the session goes on; a finding that
 # found no room is still pushed once and named in the system log.
 #
 # --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname and <dir>/spool instead of the host's paths and <dir>/bin
