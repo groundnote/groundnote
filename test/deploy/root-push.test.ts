@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ import { sshKey } from "../helpers/sealed-keys.js";
  */
 
 const SCRIPT = join(import.meta.dirname, "../../deploy/pam/groundnote-root-push");
-const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat", "sleep", "find"];
+const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat", "sleep", "find", "chmod", "ln"];
 const URL_TOKEN = "invented-check-token";
 const COMMAND = "/bin/cat /etc/invented-secret-file";
 const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via"];
@@ -82,10 +83,10 @@ function fixture(input: { curl: "shim" | "real" | "none"; url?: string | null; c
   if (input.config !== undefined) writeFileSync(join(dir, "root-push.conf"), input.config, { mode: 0o600 });
   else if (url !== null) writeFileSync(join(dir, "root-push.conf"), `# invented\nFAIL_URL=${url}\n`, { mode: 0o600 });
   procFixture(dir);
-  if (input.sessions === true) mkdirSync(join(dir, "sessions"));
+  if (input.sessions === true) mkdirSync(join(dir, "sessions"), { mode: 0o755 });
   const list = (sub: string): string[] => (existsSync(join(dir, sub)) ? readdirSync(join(dir, sub)).sort() : []);
   return {
-    markers: () => Object.fromEntries(list("sessions").map((name) => [name, readFileSync(join(dir, "sessions", name), "utf8")])),
+    markers: () => Object.fromEntries(list("sessions").filter((name) => statSync(join(dir, "sessions", name)).isFile()).map((name) => [name, readFileSync(join(dir, "sessions", name), "utf8")])),
     dir,
     spool: () => list("spool").filter((name) => name.startsWith("f-")).map((name) => readFileSync(join(dir, "spool", name), "utf8")),
     sent: () =>
@@ -128,6 +129,20 @@ function runUnder(fx: Fixture, limits: string, env: Record<string, string> = PAM
     const child = spawn("/bin/bash", ["-c", `${limits} && exec "$0" "$@"`, SCRIPT, "--fixture", fx.dir], { env, stdio: "ignore" });
     child.on("close", (code) => { resolveRun({ code, ms: Date.now() - started }); });
     child.on("error", () => { resolveRun({ code: null, ms: Date.now() - started }); });
+  });
+}
+
+/** The hook bounded to `ms` by a SIGKILL of its process group (a run that blocks shows as code null). */
+function runBounded(fx: Fixture, ms: number): Promise<{ code: number | null }> {
+  return new Promise((resolveRun) => {
+    const child = spawn(SCRIPT, ["--fixture", fx.dir], { env: PAM_ENV, stdio: "ignore", detached: true });
+    const timer = setTimeout(() => {
+      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    }, ms);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolveRun({ code });
+    });
   });
 }
 
@@ -330,15 +345,38 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     const markers = fx.markers();
     expect(Object.keys(markers).sort()).toEqual([`${SESSION_KEY}.hook`, `${SESSION_KEY}.sent`]);
     for (const content of Object.values(markers)) expect(content).toMatch(/^service=sshd at=\d+\n$/);
+    for (const name of Object.keys(markers)) expect(statSync(join(fx.dir, "sessions", name)).mode & 0o777).toBe(0o644);
+    expect(readdirSync(join(fx.dir, "sessions")).filter((name) => name.startsWith(".m-"))).toEqual([]);
   });
 
-  it("ends without a push or a finding where the journal service had the 2xx first", async () => {
+  it("never leaves out its push for a marker that is there: a K.sent another account wrote stops nothing", async () => {
     const fx = fixture({ curl: "shim", sessions: true });
     writeFileSync(join(fx.dir, "sessions", `${SESSION_KEY}.sent`), "service=sshd at=1\n");
     expect((await run(fx)).code).toBe(0);
-    expect(fx.sent()).toEqual([]);
+    expect(fx.sent()).toHaveLength(1);
     expect(fx.spool()).toEqual([]);
-    expect(Object.keys(fx.markers())).toEqual([`${SESSION_KEY}.sent`]);
+    expect(fx.markers()[`${SESSION_KEY}.sent`]).toBe("service=sshd at=1\n");
+    expect(Object.keys(fx.markers())).toContain(`${SESSION_KEY}.hook`);
+  });
+
+  it("never writes through a symlink or into a FIFO planted under a marker's name, and still pushes", { timeout: 20_000 }, async () => {
+    const fx = fixture({ curl: "shim", sessions: true });
+    const elsewhere = mkdtempSync(join(tmpdir(), "groundnote-root-push-fifo-"));
+    expect(spawnSync(realPath("mkfifo"), [join(elsewhere, "fifo"), join(fx.dir, "sessions", `${SESSION_KEY}.sent`)]).status).toBe(0);
+    symlinkSync(join(elsewhere, "fifo"), join(fx.dir, "sessions", `${SESSION_KEY}.hook`));
+    const { code } = await runBounded(fx, 10_000);
+    expect(code).toBe(0);
+    expect(fx.sent()).toHaveLength(1);
+    expect(statSync(join(elsewhere, "fifo")).isFIFO()).toBe(true);
+    expect(statSync(join(fx.dir, "sessions", `${SESSION_KEY}.sent`)).isFIFO()).toBe(true);
+  });
+
+  it("writes no marker into a directory another account may write, and still pushes", async () => {
+    const fx = fixture({ curl: "shim", sessions: true });
+    chmodSync(join(fx.dir, "sessions"), 0o775);
+    expect((await run(fx)).code).toBe(0);
+    expect(fx.sent()).toHaveLength(1);
+    expect(fx.markers()).toEqual({});
   });
 
   it("leaves the claim alone when the push fails, so the journal service pushes", async () => {

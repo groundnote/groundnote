@@ -167,7 +167,7 @@ function fixture(input: { cursor?: string | null; journald?: string; sessions?: 
   writeFileSync(join(dir, "journald.conf"), input.journald ?? "# /etc/systemd/journald.conf\n[Journal]\n#Storage=auto\n\n# /etc/systemd/journald.conf.d/groundnote-root-watch.conf\n[Journal]\nRateLimitIntervalSec=0\nSplitMode=none\n");
   writeFileSync(join(dir, "root-push.conf"), `FAIL_URL=https://deadman.invalid/${FAIL_TOKEN}/fail\n`, { mode: 0o600 });
   writeFileSync(join(dir, "root-watch.conf"), `# invented\nHEARTBEAT_URL=https://deadman.invalid/${BEAT_TOKEN}\n`, { mode: 0o600 });
-  if (input.sessions === true) mkdirSync(join(dir, "sessions"));
+  if (input.sessions === true) mkdirSync(join(dir, "sessions"), { mode: 0o755 });
   if (input.status === true) writeFileSync(join(dir, "status", "status.json"), "{}\n");
   writeFileSync(join(dir, "now-us"), String(nowUs()));
   const first = nowUs() - 60_000_000;
@@ -312,7 +312,7 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       fx.append({ i: 2, pid, exe: svc === "sshd" ? "/usr/sbin/sshd-real" : "/usr/bin/sudo", message: opened(svc, "root", "0", "", 0) });
       return { fx, key: keyOf(pid, start) };
     };
-    const mark = (fx: Fixture, name: string, svc = "sshd"): void => { writeFileSync(join(fx.dir, "sessions", name), `service=${svc} at=1\n`, { mode: 0o640 }); };
+    const mark = (fx: Fixture, name: string, svc = "sshd"): void => { writeFileSync(join(fx.dir, "sessions", name), `service=${svc} at=1\n`, { mode: 0o644 }); };
 
     it("skips a session whose K.sent the hook wrote after its K.hook, while the session opened", { timeout: T }, async () => {
       const { fx, key } = setup(4100);
@@ -323,13 +323,12 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       expect(fx.cursor()).toBe(fx.lastCursor());
     });
 
-    it("pushes after 1 s without a marker and writes K.sent itself", { timeout: T }, async () => {
-      const { fx, key } = setup(4101);
+    it("pushes after 1 s without a marker and writes none itself (the directory is root's alone)", { timeout: T }, async () => {
+      const { fx } = setup(4101);
       const { ms } = await run(fx);
       expect(fx.sessions()).toHaveLength(1);
       expect(ms).toBeGreaterThanOrEqual(1000);
-      expect(readFileSync(join(fx.dir, "sessions", `${key}.sent`), "utf8")).toMatch(/^service=sshd at=\d+\n$/);
-      expect(statSync(join(fx.dir, "sessions", `${key}.sent`)).mode & 0o777).toBe(0o640);
+      expect(readdirSync(join(fx.dir, "sessions"))).toEqual([]);
     });
 
     it("waits for K.sent until 3.5 s after K.hook, then pushes", { timeout: T }, async () => {
@@ -353,6 +352,9 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       ["the process started after the entry", (fx: Fixture) => { fx.proc(4104, Math.floor(Date.now() / 1000) + 30); }],
       ["K.sent names another service", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); mark(fx, `${key}.sent`, "su"); }],
       ["K.sent stands without K.hook (R12)", (fx: Fixture, key: string) => { mark(fx, `${key}.sent`); }],
+      ["K.sent is a symlink", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); mark(fx, "elsewhere"); symlinkSync("elsewhere", join(fx.dir, "sessions", `${key}.sent`)); }],
+      ["K.sent is a FIFO", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); spawnSync("mkfifo", [join(fx.dir, "sessions", `${key}.sent`)]); }],
+      ["the directory is open to the group", (fx: Fixture, key: string) => { mark(fx, `${key}.hook`); mark(fx, `${key}.sent`); chmodSync(join(fx.dir, "sessions"), 0o775); }],
     ])("pushes when %s", { timeout: T }, async (_, arrange) => {
       const { fx, key } = setup(4104);
       arrange(fx, key);

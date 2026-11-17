@@ -34,7 +34,8 @@ RuntimeDirectory=groundnote-root-watch
 RuntimeDirectoryMode=0755
 StateDirectory=groundnote-root-watch
 StateDirectoryMode=0700
-ReadWritePaths=/run/groundnote-root-push/sessions /var/lib/groundnote-integrity/root-watch
+# The hook's markers under /run/groundnote-root-push/sessions it only reads: that directory is root's alone.
+ReadWritePaths=/var/lib/groundnote-integrity/root-watch
 
 CapabilityBoundingSet=
 AmbientCapabilities=

@@ -17,9 +17,10 @@
 # on; a finding that found no room is still pushed once and named in the system log.
 #
 # Beside it the journal service groundnote-root-watch reads the same session from the journal (§16.16 "Cut of 4f-2b").
-# Both share one marker directory under /run, keyed by boot id, PID and start time of the PAM process: the hook writes
-# <key>.hook before its push and <key>.sent after a 2xx, and ends at once where <key>.sent is there already. Without
-# the directory it pushes as before.
+# The hook writes markers keyed by boot id, PID and start time of the PAM process to a directory under /run that only
+# root writes: <key>.hook before its push and <key>.sent after a 2xx. The service reads them and skips its own push only
+# on a <key>.sent that proves the hook's 2xx. The hook never reads a marker and never leaves out its push: the fast way
+# stays independent of the service's account. Without the directory it pushes as before.
 #
 # --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname, <dir>/spool, <dir>/proc and <dir>/sessions instead of the
 # host's paths and <dir>/bin as PATH (test/deploy/root-push.test.ts); it is refused for uid 0, so no root run ever
@@ -136,19 +137,24 @@ session_key() {
   printf '%s-%s-%s' "$boot" "$pam" "$start"
 }
 
-# The marker directory when it is a plain directory, else nothing: then the hook pushes without dedup.
+# The marker directory when it is a plain directory of this uid that no group or other account writes, else nothing:
+# then the hook pushes without markers.
 sessions_dir() {
-  [ -d "$SESSIONS" ] && [ ! -L "$SESSIONS" ]
+  [ -d "$SESSIONS" ] && [ ! -L "$SESSIONS" ] &&
+    [ -n "$(find "$SESSIONS" -maxdepth 0 -type d -user "$(id -u)" ! -perm -g=w ! -perm -o=w 2>/dev/null)" ]
 }
 
-# Creates the marker `$1` exclusively, never over one that is there; group-readable, so the journal service reads it
-# (the directory is setgid to its group).
+# Creates the marker `$1`, readable to the service: written to a fresh file of mktemp, then hard-linked into place.
+# `ln` follows no symlink at the target and fails on any name that is there (a file, a symlink, a FIFO), so nothing
+# is ever written through or over a planted name.
 mark() {
-  (
-    set -C
-    umask 027
-    printf 'service=%s at=%s\n' "$(clean "${PAM_SERVICE:-}")" "$(date -u +%s)" >"$SESSIONS/$1"
-  ) 2>/dev/null
+  local tmp
+  tmp=$(mktemp "$SESSIONS/.m-XXXXXXXX" 2>/dev/null) || return 1
+  if printf 'service=%s at=%s\n' "$(clean "${PAM_SERVICE:-}")" "$(date -u +%s)" >"$tmp" 2>/dev/null &&
+    chmod 0644 "$tmp" 2>/dev/null; then
+    ln -- "$tmp" "$SESSIONS/$1" 2>/dev/null
+  fi
+  rm -f -- "$tmp"
 }
 
 # The one key FAIL_URL, an https URL without blank, quote or backslash; anything else leaves FAIL_URL empty.
@@ -279,8 +285,6 @@ main() {
   root_session || return 0
   key=
   if sessions_dir && key=$(session_key); then
-    # The journal service had the 2xx for this session first.
-    [ ! -e "$SESSIONS/$key.sent" ] || return 0
     mark "$key.hook" || true
   else
     key=

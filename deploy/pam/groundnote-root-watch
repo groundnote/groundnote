@@ -5,8 +5,9 @@
 # The PAM hook groundnote-root-push runs in the caller's process, so a starved CPU can kill it before it writes
 # anything. This service, with a cgroup, priority and limits of its own, follows the journal from a persistent cursor,
 # takes the line pam_unix writes before the shell (`session opened for user …(uid=0)`) only from fields journald sets
-# itself, and pushes the session to the same fail URL. One push per session: the hook and this service share markers
-# under /run/groundnote-root-push/sessions; in doubt it pushes twice rather than not at all.
+# itself, and pushes the session to the same fail URL. One push per session where it can: it reads the markers the
+# hook writes to /run/groundnote-root-push/sessions (root's alone) and skips only a session the hook proved it sent;
+# in doubt it pushes twice rather than not at all.
 #
 # A gap in what it read (cursor missing, broken, rotated past, another journal), a dropped message, a forged line, a
 # canary that does not come back and a journald that rate-limits or splits its files are each a finding at the fail
@@ -41,12 +42,13 @@ readonly CURSOR_RE='^s=([0-9a-f]{32});i=([0-9a-f]{1,16});b=[0-9a-f]{32};m=[0-9a-
 readonly EXE_LIST=(/usr/bin/su /usr/bin/sudo /usr/bin/login /usr/bin/pkexec /usr/sbin/sshd /usr/lib/openssh/sshd-session
   /usr/libexec/openssh/sshd-session /usr/lib/systemd/systemd-executor)
 readonly CANARY_EVERY=300 CANARY_WAIT=30 PING_EVERY=300 PENDING_MAX=300 STATUS_EVERY=60 FORGED_EVERY=60
-readonly CLAIM_WAIT_US=1000000 SENT_WAIT_US=3500000 HOOK_BOUND=5 ACCEPTED_AGE=60 MARKER_AGE_MIN=60
+readonly CLAIM_WAIT_US=1000000 SENT_WAIT_US=3500000 HOOK_BOUND=5 ACCEPTED_AGE=60
 
 ROOT=''
 CONF_FAIL=/etc/groundnote/root-push.conf
 CONF_HEARTBEAT=/etc/groundnote/root-watch.conf
 CONF_OWNER=0
+MARKER_OWNER=0
 RUNTIME=/run/groundnote-root-watch
 CREDS=${CREDENTIALS_DIRECTORY:-}
 STATE=/var/lib/groundnote-root-watch
@@ -64,12 +66,12 @@ BOOT=''
 BTIME=0
 TICKS=100
 declare -A TRUSTED=() ACCEPTED=()
-# The queue of pushes, in order: body, cursor to commit after the 2xx, marker key and PAM service.
-Q_BODY=() Q_CURSOR=() Q_KEY=() Q_SVC=()
+# The queue of pushes, in order: body and the cursor to commit after the 2xx.
+Q_BODY=() Q_CURSOR=()
 FINDINGS=()
 CONFIG_REFUSED=false JOURNALD_BAD=false JOURNAL_DEAD=false CANARY_MISSING=false PUSH_FAILING=false PING_FAILING=false
 STORAGE=volatile
-NONCE='' CANARY_SENT=0 CANARY_AT=0 PING_AT=0 PENDING_SINCE=0 STATUS_AT=0 MARKERS_AT=0
+NONCE='' CANARY_SENT=0 CANARY_AT=0 PING_AT=0 PENDING_SINCE=0 STATUS_AT=0
 FORGED_COUNT=0 FORGED_FIRST=0 FORGED_FROM=0 FORGED_TO=0
 NEXT_TRY=0 BACKOFF=5
 FROM_BOOT=false
@@ -223,8 +225,6 @@ record_finding() {
 enqueue() {
   Q_BODY+=("$1")
   Q_CURSOR+=("$2")
-  Q_KEY+=("$3")
-  Q_SVC+=("$4")
   [ "$PENDING_SINCE" != 0 ] || PENDING_SINCE=$EPOCHSECONDS
 }
 
@@ -236,7 +236,7 @@ queue_finding() {
   [ -z "$4" ] || count=$4
   record_finding "$1"
   enqueue "$(printf '{"v":1,"kind":"root-watch-gap","host":%s,"reason":"%s","from":%s,"to":%s,"count":%s,"at":"%s"}' \
-    "$(field "$HOST")" "$1" "$from" "$to" "$count" "$(iso "$EPOCHSECONDS")")" '' '' ''
+    "$(field "$HOST")" "$1" "$from" "$to" "$count" "$(iso "$EPOCHSECONDS")")" ''
 }
 
 # The URL `$1` goes to curl as a config on a file descriptor, never as an argument; -q keeps a .curlrc out.
@@ -261,15 +261,7 @@ commit_cursor() {
   CURSOR=$1
 }
 
-mark_sent() {
-  (
-    set -C
-    umask 027
-    printf 'service=%s at=%s\n' "$2" "$EPOCHSECONDS" >"$SESSIONS/$1.sent"
-  ) 2>/dev/null
-}
-
-# The head of the queue, once its time has come; on a 2xx its cursor and marker, else the next try after 5–60 s.
+# The head of the queue, once its time has come; on a 2xx its cursor, else the next try after 5–60 s.
 push_head() {
   [ "${#Q_BODY[@]}" -gt 0 ] && [ "$EPOCHSECONDS" -ge "$NEXT_TRY" ] || return 0
   if ! post "${Q_BODY[0]}"; then
@@ -278,9 +270,8 @@ push_head() {
     BACKOFF=$((BACKOFF * 2 > 60 ? 60 : BACKOFF * 2))
     return 0
   fi
-  [ -z "${Q_KEY[0]}" ] || mark_sent "${Q_KEY[0]}" "${Q_SVC[0]}" || true
   commit_cursor "${Q_CURSOR[0]}"
-  Q_BODY=("${Q_BODY[@]:1}") Q_CURSOR=("${Q_CURSOR[@]:1}") Q_KEY=("${Q_KEY[@]:1}") Q_SVC=("${Q_SVC[@]:1}")
+  Q_BODY=("${Q_BODY[@]:1}") Q_CURSOR=("${Q_CURSOR[@]:1}")
   PUSH_FAILING=false BACKOFF=5 NEXT_TRY=0
   if [ "${#Q_BODY[@]}" -eq 0 ]; then PENDING_SINCE=0; else PENDING_SINCE=$EPOCHSECONDS; fi
 }
@@ -345,10 +336,6 @@ tick() {
   if [ "$FORGED_COUNT" -gt 0 ] && [ $((EPOCHSECONDS - FORGED_FIRST)) -ge "$FORGED_EVERY" ]; then flush_forged; fi
   push_head
   maybe_ping
-  if [ $((EPOCHSECONDS - MARKERS_AT)) -ge 300 ]; then
-    find "$SESSIONS" -maxdepth 1 -type f -mmin +"$MARKER_AGE_MIN" -delete 2>/dev/null
-    MARKERS_AT=$EPOCHSECONDS
-  fi
   [ $((EPOCHSECONDS - STATUS_AT)) -lt "$STATUS_EVERY" ] || write_status
 }
 
@@ -368,29 +355,33 @@ ctime() {
   stat -c %Z -- "$1" 2>/dev/null
 }
 
+# `$1` when it is a regular file, not a symlink, of root (the hook's uid), whose ctime it prints.
+root_marker() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u -- "$1" 2>/dev/null)" = "$MARKER_OWNER" ] && ctime "$1"
+}
+
 # K.sent counts only as the hook's own, written while the session still opened (R12): the hook killed at the latest
 # 5 s after the pam_unix line, so a K.sent whose ctime lies later, or without a K.hook that came before it, is no proof
 # (a new root writes one as easily), and the service pushes. The ctime, never the mtime, which `touch -d` sets.
 sent_counts() {
   local key=$1 svc=$2 entry_s=$3 content sent_c hook_c
-  [ -f "$SESSIONS/$key.sent" ] && [ ! -L "$SESSIONS/$key.sent" ] && [ -f "$SESSIONS/$key.hook" ] || return 1
+  sent_c=$(root_marker "$SESSIONS/$key.sent") && hook_c=$(root_marker "$SESSIONS/$key.hook") || return 1
   content=$(head -c 128 "$SESSIONS/$key.sent" 2>/dev/null)
   [[ $content == "service=$svc at="* ]] || return 1
-  sent_c=$(ctime "$SESSIONS/$key.sent") && hook_c=$(ctime "$SESSIONS/$key.hook") || return 1
   [ "$hook_c" -le "$sent_c" ] && [ "$sent_c" -le $((entry_s + HOOK_BOUND)) ]
 }
 
-# Whether the hook pushed this session already (exit 0: skip). Fail-closed: no directory, another boot, a process
-# gone or started after the entry, a marker of another service, a removed marker → push. Prints the key to mark.
+# Whether the hook pushed this session already (exit 0: skip). Fail-closed: no directory of root's alone, another boot,
+# a process gone or started after the entry, a marker of another service or owner, a removed marker → push.
 dedup() {
   local pid=$1 boot=$2 svc=$3 entry_us=$4 entry_s key deadline hook_c
   local -a p
   entry_s=$((entry_us / 1000000))
   [ -d "$SESSIONS" ] && [ ! -L "$SESSIONS" ] && [ -n "$BOOT" ] && [ "$boot" = "$BOOT" ] || return 1
+  [ -n "$(find "$SESSIONS" -maxdepth 0 -type d -user "$MARKER_OWNER" ! -perm -g=w ! -perm -o=w 2>/dev/null)" ] || return 1
   read -r -a p <<<"$(proc_start "$pid")"
   [ "${#p[@]}" -eq 2 ] && [ "${p[1]}" -le $((entry_s + 1)) ] || return 1
   key=$boot-$pid-${p[0]}
-  printf '%s' "$key"
   deadline=$(($(now_us) + CLAIM_WAIT_US))
   while [ ! -e "$SESSIONS/$key.hook" ] && [ ! -e "$SESSIONS/$key.sent" ] && [ "$(now_us)" -lt "$deadline" ]; do sleep 0.1; done
   if [ -e "$SESSIONS/$key.hook" ] && [ ! -e "$SESSIONS/$key.sent" ]; then
@@ -420,7 +411,7 @@ remember_accepted() {
 # One entry: cursor, realtime, transport, exe, pid, boot, unit, message id, identifier, message.
 handle() {
   local cursor=$1 rt=$2 transport=$3 exe=$4 pid=$5 boot=$6 unit=$7 mid=$8 ident=$9 message=${10}
-  local trusted=false entry_s svc user uid by source='' fp='' key body seen
+  local trusted=false entry_s svc user uid by source='' fp='' body seen
   [[ $rt =~ ^[0-9]{7,}$ ]] || rt=$(now_us)
   entry_s=$((rt / 1000000))
   [ "$transport" = syslog ] && [ -n "$exe" ] && [ -n "${TRUSTED[$exe]:-}" ] && [[ $pid =~ ^[0-9]+$ ]] && trusted=true
@@ -446,14 +437,14 @@ handle() {
         read -r seen source fp <<<"${ACCEPTED[$boot-$pid]}"
         if [ $((entry_s - seen)) -gt "$ACCEPTED_AGE" ]; then source='' fp=''; fi
       fi
-      if key=$(dedup "$pid" "$boot" "$svc" "$rt"); then
+      if dedup "$pid" "$boot" "$svc" "$rt"; then
         commit_cursor "$cursor"
         return 0
       fi
       body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":"%s","source":%s,"key":%s,"at":"%s","via":"journal"}' \
         "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "$svc" "$(field "$source")" "$(field "$fp")" \
         "$(iso "$entry_s")")
-      enqueue "$body" "$cursor" "$key" "$svc"
+      enqueue "$body" "$cursor"
       return 0
     fi
   fi
@@ -573,7 +564,7 @@ main() {
   done
   if [ -n "$fixture" ]; then
     [ "$(id -u)" != 0 ] || { echo "$TAG: --fixture is refused for uid 0" >&2; return 2; }
-    ROOT=$fixture/root CONF_FAIL=$fixture/root-push.conf CONF_HEARTBEAT=$fixture/root-watch.conf CONF_OWNER=$(id -u)
+    ROOT=$fixture/root CONF_FAIL=$fixture/root-push.conf CONF_HEARTBEAT=$fixture/root-watch.conf CONF_OWNER=$(id -u) MARKER_OWNER=$(id -u)
     RUNTIME=$fixture/run CREDS=$fixture/credentials STATE=$fixture/state STATUS_DIR=$fixture/status
     SESSIONS=$fixture/sessions PROC=$fixture/proc HOSTNAME_FILE=$fixture/hostname JOURNAL_DIR=$fixture/journal
     MACHINE_ID_FILE=$fixture/machine-id PATH=$fixture/bin
