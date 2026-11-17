@@ -7028,9 +7028,13 @@ hook changes).
      Not "every PAM session that becomes root" (S2): only the PAM services the line is added to; `doas` and every
      other way to root without PAM, and a PAM service left out (`runuser`, `cron`), fire no push.
   4. **Never locked out**: first of all the hook sets every inheritable resource limit, soft and hard, as root may
-     (`v`, `d`, `f`, `t`, `m`, `u` unlimited, `n` 1024, `s` 8192), so `ulimit -S -f 0` or a small `-v` before `su -`
-     cannot stop the spool or curl; a value it cannot set stops nothing (S1 of the security review, blocker, decided by
-     the coordinator, 2026-11-17). **Residual**: limits of a cgroup the caller set up (`systemd-run --user --scope -p
+     (`v`, `d`, `f`, `t`, `m`, `u` unlimited, `n` 1024, `s` 8192), then its nice value to 0 and its class to
+     SCHED_OTHER (`renice 0`, `chrt -o -p 0`, where present); a value it cannot set stops nothing (S1 of the security
+     review, blocker, decided by the coordinator, 2026-11-17). The way in, as the verifier confirmed: `sudo`'s
+     `restore_limits()` gives the PAM session the caller's limits back, so on a stack whose `pam_limits` runs without
+     `set_all` (upstream Linux-PAM, RHEL) `ulimit -S -f 0`, a small `-v`, `nice -n 19` or SCHED_IDLE before `sudo`
+     would stop or starve the spool write and curl. `su` is closed (util-linux resets FSIZE and AS itself, Debian's
+     `pam_limits` sets all), `sshd` and `login` hand on no caller's limits; the hook resets them for every service. **Residual**, the only one of this kind: limits of a cgroup the caller set up (`systemd-run --user --scope -p
      MemoryMax=…|TasksMax=…`) cannot be lifted from inside; then the push may fail, the finding stays in the spool and
      the retry timer, outside that cgroup, sends it. The shebang is `#!/bin/bash -p`, so the caller's `BASH_ENV`,
      `ENV` and exported functions stay out (R4); `pam_exec` starts the program by `execve()`, so the kernel reads the
@@ -7062,7 +7066,8 @@ hook changes).
     and never answers ends the run within 5 s with exit 0 and one spooled finding; no config, another key, http, no
     curl, a refusing check, a full spool and a spool that is a file each end with exit 0; `--retry` and the next push
     send oldest first; another account and `close_session` push nothing; PAM values cleaned; a caller's `ulimit -S -f 0`
-    and (Linux) `-v 18000` lifted, the push sent with no limit; a config open to the group refused with the finding
+    and (Linux) `-v 18000` lifted, the push sent with no limit; `renice 0` and `chrt -o -p 0` called for its own pid
+    (under `nice -n 19` on Linux), a refusing tool stopping nothing; a config open to the group refused with the finding
     spooled; no config read for a session not pushed; an account that cannot be resolved pushed; a run killed during
     the push leaves exactly one finding; a spool that is a symlink is never written through. `shellcheck` clean.
   - Open (the operator's): the manual proof in the disposable VM (F5): a test root session over SSH, `sudo` and the

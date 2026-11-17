@@ -13,9 +13,12 @@ command. A push that does not get through is spooled on the host and sent later
 **The limit, stated plainly: the push covers PAM logins only, and only through the services you add it to.** `doas`
 and every other way to root without PAM fire no push, nor does a PAM service you leave out (`runuser`, `cron`).
 Root gained through a service exploit, a container escape or membership in the `docker` group opens no PAM session
-and fires no push, and a root who is in removes the hook after the push has gone out. Limits the caller hands down
-(`ulimit`) the hook lifts first; limits of a cgroup the caller set up (`systemd-run --user --scope -p MemoryMax=…` or
-`TasksMax=…`) it cannot lift: then the push may fail, the finding stays in the spool and the retry timer sends it. The integrity manifest ([Report the host's integrity](host-integrity.md)) binds the
+and fires no push, and a root who is in removes the hook after the push has gone out. Resource limits, nice value and
+scheduling class the caller hands down (`sudo` gives the session the caller's limits back where `pam_limits` runs
+without `set_all`, as upstream and on RHEL) the hook resets first; the only residual is a cgroup: limits of a cgroup the
+caller set up (`systemd-run --user --scope -p MemoryMax=…` or `TasksMax=…`) it cannot lift: then the push may fail,
+the finding stays in the spool and the retry timer sends it. The integrity manifest
+([Report the host's integrity](host-integrity.md)) binds the
 PAM files and keeps those paths small; a silent exploit root stays a carried risk.
 
 The hook can never lock you out: its PAM line is `optional`, `timeout` ends it after 5 seconds, every run ends with
