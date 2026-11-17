@@ -6460,8 +6460,12 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `LoadState`, `ActiveState`, `MainPID`, `ExecStart`, `Environment`, `UnsetEnvironment` and `EnvironmentFiles` from
   `systemctl show`, that is after every drop-in, as systemd loaded the unit; an alias (Debian's `sshd.service`, whose
   `Id` is `ssh.service`) counts once, in the command line and in `units`, where every unit stands under its `Id` (R7
-  of the review of the gaps); a unit not found is skipped, and a masked or broken unit whose `MainPID` is not 0
-  stops the run. A loaded unit with a `MainPID` of 0 passes only when it is `inactive` or `failed`; an active,
+  of the review of the gaps); a unit not found, masked or broken stops the run while its sshd still runs, a
+  `MainPID` other than 0 or an `ActiveState` of active, activating, reloading or deactivating (S10, decided by the
+  orchestrator, 2026-11-17), and is skipped otherwise. `Environment=` of an sshd unit must be empty, since it could
+  set `LD_PRELOAD` or any other variable for sshd (S9, decided by the orchestrator, 2026-11-17), and every
+  `EnvironmentFile=` of the unit is read exactly once, whether `ExecStart` names a variable or not (R8/S8, decided by
+  the orchestrator, 2026-11-17). A loaded unit with a `MainPID` of 0 passes only when it is `inactive` or `failed`; an active,
   activating or reloading one stops the run (S4 of the review of the gaps). Every `sshd -T` runs the program of the
   unit by its path, never one `PATH` finds, or, without an sshd unit, the first of `/usr/sbin/sshd`,
   `/usr/bin/sshd` and `/sbin/sshd` there is (S6); two units with different programs stop the run. It stops with exit 9 and no report when the unit has not exactly one `ExecStart=`; its program is
@@ -6469,8 +6473,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   anything but letters, digits and `_.,:/@+^%=$-`, or an empty word, since `systemctl show` joins the words by blanks
   and a quote, a blank inside a word or a brace would read otherwise than systemd ran it; a variable other than
   `$SSHD_OPTS` (Debian, `/etc/default/ssh`), `$OPTIONS` (RHEL, `/etc/sysconfig/sshd`) or `$CRYPTO_POLICY` (RHEL 8,
-  see (e)) stands in it, or one of them in braces; such a variable is set by `Environment=`, unset by
-  `UnsetEnvironment=` or set in the environment of the service manager (`systemctl show-environment`); an
+  see (e)) stands in it, or one of them in braces; such a variable is unset by `UnsetEnvironment=` or set in the
+  environment of the service manager (`systemctl show-environment`); an
   `EnvironmentFiles=` path holds a glob (`*`, `?`, `[`), a blank or a dot level, or anything else the parse of the
   show output would cut (R3 and S3 of the review of the gaps); an environment file of the unit, read through the walk
   of `SSHD_PL` (every level and a symlink's target root's alone, not writable by group or others, a regular file; S5),
@@ -6505,7 +6509,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   trusted subdomains, so the second name is not a matter of case alone. The reporter reads the `passwd` lines of
   `/etc/nsswitch.conf`, each one where it stands twice, through the walk of `SSHD_PL` (on RHEL authselect makes the
   file a symlink; R1 of the review of the gaps): `files` and `systemd` count as safe, `compat` only when the
-  `passwd_compat` line is missing or names only these (`compat` itself counting as unsafe there), and every other
+  `passwd_compat` line names only these (`compat` itself counting as unsafe there; without that line glibc reads the
+  `+` and `-` entries from nis, so `compat` alone counts as unsafe, R10, decided by the orchestrator, 2026-11-17), and every other
   source, `sss` included whatever `sssd.conf` sets, counts as one that may resolve another name; so does a file
   without a `passwd` line, or no `/etc/nsswitch.conf` at all (fail closed). Then `SSHD_PL` stops at any `Match` line
   with a `User` criterion (exit 9, the message names the source), whatever the block sets. `Match Group` stays
@@ -6518,7 +6523,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   stand in no `getent passwd`, so the report lists neither them nor their key files; a global keys or principals
   command or a CA without a principals file, which open such accounts, stays visible in `accounts.sshd`. The title
   joins the words by blanks, so it cannot tell `-o A=b` from one word `-o A=b`; the check of `argv[]` above refuses
-  every such word in the unit. The source `systemd` also asks further userdb services below `/run/systemd/userdb/`,
+  every such word in the unit. The environment of the service manager (`systemctl show-environment`, `systemctl
+  set-environment`, `DefaultEnvironment=`) reaches sshd beyond the three names the reporter checks there; a fixed list
+  of names would be too brittle, so it stays a residual (S9, decided by the orchestrator, 2026-11-17). The source `systemd` also asks further userdb services below `/run/systemd/userdb/`,
   whose resolution of names the reporter does not check. A second sshd started by `ExecStartPost=`, `ExecReload=`,
   another unit or the `Service=` of a socket with `Accept=no` is not read by the reporter (each decided by the
   orchestrator, 2026-11-17). (e) **RHEL's crypto policy and the `ExecStart` block** (the formats checked by the
@@ -6546,6 +6553,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   Group` under sss, files and systemd, compat without or with a `passwd_compat` of files and authselect's symlink
   written, a symlink to a file group may write stopping; "the environment files and command line of the sshd unit":
   an earlier value kept, every refusal of S5, R3 and R4; "the state and program of the sshd unit": S4 and S6;
+  "every environment file, Environment= and a unit that is gone": R8, S9, S10, R9 with exit 9 and exit 5, R10;
   "RHEL's crypto policy and the ExecStart block":
   RHEL 8's `$CRYPTO_POLICY` passed on and pinned, RHEL 9's Include read and pinned, every refusal of (e) with exit 9),
   `test/deploy/sshd-match-scan.test.ts` (RHEL 9's Include of the crypto policy passes the reader).
