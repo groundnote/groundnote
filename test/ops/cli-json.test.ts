@@ -391,6 +391,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-op.ts": { count: 9, source: "the operation rendered through visible(); alarm details after visible(); pinned fingerprints; holder ids of the pinned chains" },
   "cli-sealed-pin.ts": { count: 24, source: "statements checked by the statement schemas, fingerprints computed here, the draft through printable(); a stop after visible(); holder ids of pinned epochs" },
   "cli-sealed-revocations.ts": { count: 6, source: "holder ids of the pinned chains, state ids checked by StateId, the CLI's own counts, reasons and list hashes" },
+  "cli-sealed-setup-check.ts": { count: 1, source: "the CLI's own lines; the forwardagent value, account and path through shown(), the host argument checked to hold no blank, control or format character" },
   "cli-sealed.ts": { count: 18, source: "instance, fingerprints, times and holders of the host after visible(); statements checked by the statement schemas" },
   "cli-vector-index.ts": { count: 3, source: "scope, model and last_error of the host after visible()" },
   "doctor/run.ts": { count: 4, source: "message and remedy of each finding after visible(); the CLI's own counts" },

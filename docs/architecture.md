@@ -3771,7 +3771,8 @@ below (F4 and F5 by the operator).
 
 **Order and dependencies.** 4a first. Then two lines that may run in parallel: the operations line 4b → 4c and the
 holder line 4d-1 → 4d-2 → 4e-1 → 4e-1b → 4e-2 → 4e-3; 4e-1b also needs 4c (its signing path). The holder stop and the notifier events come with 4d-2, before the manifest (R2). 4f-1
-(manifest) needs 4c (signing) and 4d-2 (stop, events, report path); 4f-2 (root-session push, setup check) needs 4c;
+(manifest) needs 4c (signing) and 4d-2 (stop, events, report path); 4f-2 (root-session push, setup check) needs 4c,
+and its journal service 4f-2b needs 4f-2 and 4f-1b (the report directory), 4f-2b-3 also 4f-1d (a newly signed manifest);
 4g (release on the host) needs 4b, 4d-1 and 4e-1b (its message carries `dates`, and scope 0048 must land before its
 0051); 4h (direct path, receipts) needs 4c and 4d-2 and comes before the holder
 releases anything (S3); 4i (release on the holder) needs 4e-2, 4f-1, 4g and 4h, and its
@@ -3795,6 +3796,7 @@ never touch the same files at the same time.
 | 4e-4 reader's check of the days | 4c, 4e-1b, after 4e-2; before PR 5 | – | – | with the MacBook proof of 4c |
 | 4f-1 integrity manifest (cut into 4f-1a–4f-1e, 16.16) | 4c, 4d-2 | ops 0044 | `sealed.integrity.report_dir` (proposed, 4f-1b) | MacBook, Touch ID; the reporter as root in the disposable VM (16.16) |
 | 4f-2 root-session push | 4c | – | – | disposable VM on the operator's machine |
+| 4f-2b journal service for root sessions (4f-2b-1 to 4f-2b-3; 4f-2 is done only after 4f-2b-3) | 4f-2, 4f-1b; 4f-2b-3 also 4f-1d | – | none of `groundnote.json`; host file `/etc/groundnote/root-watch.conf` (`HEARTBEAT_URL`) | disposable VM on the operator's machine (F5), Debian 12 and RHEL 9 |
 | 4g release on the host | 4b, 4d-1, 4e-1b | scope 0051 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | – | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
@@ -4792,20 +4794,71 @@ values, the order of the holder's checks and its stop are those of 16.16.
 - Security review: the honest limit and the residual above stated in the guide; per-scope signatures and `seq` against
   replay; the reporter's file not writable by the container.
 
-**4f-2 Root-session push and setup check** (proposal §3.1 item 1; R5).
+**4f-2 Root-session push and setup check** (proposal §3.1 item 1; R5). Built 2026-11-17 (16.16, "As built, 4f-2"); done
+only after 4f-2b-3 (below; decided by the coordinator, 2026-11-17).
 
 - Files: `deploy/pam/` hook (`pam_exec` for `sshd`, `sudo`, `su`, `login`; `optional`, 5 s timeout, a failed push
   spooled and retried; payload host, account, source address, key fingerprint, time in UTC, never a command); an
   operator guide under `docs/guide/`; the setup check on the operator's machine (`groundnote sealed setup-check`)
   refuses `ForwardAgent yes` for the host (`ssh -G`) and a signer key of the pinned chains that is also in
   `authorized_keys`.
-- Migrations: none. Codes (proposed): `sealed-forward-agent`, `sealed-signer-in-authorized-keys`.
+- Migrations: none. Codes (built 2026-11-17): `sealed-forward-agent`, `sealed-signer-in-authorized-keys`.
 - Tests: the setup check refuses both cases; the hook's payload holds no command; a hook that cannot reach the
   notifier ends within its timeout with a spooled finding.
 - Proof: manual in a disposable VM on the operator's machine (F5), never the production host: a test root session over SSH, `sudo` and the
-  console reaches the notifier's "fail" endpoint before the shell prompt; with the notifier unreachable the login works
-  and a spooled finding remains.
+  console reaches the notifier's "fail" endpoint before the shell prompt when the caller gets CPU (the hook); otherwise,
+  independent of the caller, within seconds (the journal service of 4f-2b); with the notifier unreachable the login
+  works and a spooled finding remains.
 - Security review: the hook can never lock the operator out; the limit "PAM logins only" stated (§3.1 item 1).
+
+**4f-2b Journal service for root sessions** (R10 of the review of 4f-2, S5 of its security review; planned, decided by
+the coordinator, 2026-11-17; the cut in 16.16, "Cut of 4f-2b"). The hook runs in the caller's process, so a starved CPU
+can kill it before it writes anything. The reliable way beside it: a systemd service with a cgroup, priority and limits
+of its own reads the line `pam_unix` writes before the shell (`session opened for user …(uid=0)`) from the journal and
+pushes to the same fail endpoint; the hook stays the fast way. Dead-man ping and manifest binding make a stopped or
+changed service visible; **no `IntegrityReport` v2** (c1, decided by the coordinator, 2026-11-17): `report.json` is
+strict with `v: 1` (`src/sealed/statements.ts:611`), a field there would break host and holder of different versions,
+and the holder's gate does not stop for a service that is down, since the ping outside the host and the binding of
+4f-2b-3 already show it. `doas` stays a limit, named as not covered (c3).
+
+- **4f-2b-1 Service and dedup.** Files: `deploy/pam/groundnote-root-watch` (bash), `groundnote-root-watch.service`, its
+  sysusers.d and tmpfiles.d files, `root-watch.conf.example`; in the hook the dedup markers and `via`; the guide
+  `docs/guide/root-session-push.md` with a step for the service, and as a prerequisite a dead-man check of its own for
+  the ping (c2), described without naming one: "a hosted service with a free plan or one you run yourself; any service
+  with a ping URL and a grace period will do". Migrations and keys of `groundnote.json`: none.
+  - Tests: `test/deploy/root-watch.test.ts` and `test/deploy/root-push.test.ts` with `--fixture` (refused for uid 0),
+    in `node:22-bookworm` as uid 1000 with `--network none`; stubs for `journalctl` (replays JSON lines, takes
+    `--after-cursor`, `--cursor` and `-n`, ends at the last line instead of following) and `curl`, a `/proc` fixture. Every
+    service line in its Debian and RHEL form; a non-root session, `cron` and `systemd-user` push nothing; the form
+    without `(uid=…)` through `getent`; a `logger` line, a missing `_EXE` and `_TRANSPORT=journal` give one `forged` per
+    minute and no marker; dedup: `K.sent` present → no push, no marker → push after 1 s, `K.hook` without `K.sent` →
+    push after 3.5 s, a process gone, younger than the entry or of another service and a removed marker → push; the
+    cursor written atomically, a restart without gap or duplicate, a missing, broken or rotated cursor and another
+    seqnum_id → finding; a failing push holds cursor and order; `JOURNAL_DROPPED` → finding at once; a missing canary
+    withholds the ping; a config open to the group → `config-refused`; the payload's keys exactly, `via` included;
+    `shellcheck` clean.
+  - Proof (F5, Debian 12 and RHEL 9): the real `_EXE` and `_UID` of `su` and `pkexec`; `Accepted` and session line of
+    an SSH login share the `_PID`; S5 replayed (CPU load and `chrt -i 0 su -`) with the time to the finding measured; a
+    `logger` flood gives `JOURNAL_DROPPED` and a finding; `journalctl --rotate` with `--vacuum-time` gives a finding;
+    `kill -9` restarts and pushes, `systemctl stop` is refused; a reboot goes on at the cursor; `systemd-analyze
+    security` of the unit.
+- **4f-2b-2 Status and doctor.** Files: `src/sealed/root-watch-status.ts` (`RootWatchStatus`, reader), the doctor rows
+  `sealed-root-watch` and `sealed-doas` in `src/ops/doctor/`, the doctor table of `docs/cli.md`. `sealed-doas` reads
+  `values.special` of the report that is already there, so the reporter does not change for it.
+  - Tests: each state of `sealed-root-watch`, a writable mount, a file too large, a time in the future, a stale status;
+    `sealed-doas` with and without a setuid `doas` in `special`, and without a report.
+  - Proof: with 4f-2b-1 in the VM, `groundnote doctor` in the container shows `sealed-root-watch` `ok`, and `fail` once
+    the service is held by `kill -STOP` for more than 3 minutes.
+- **4f-2b-3 Manifest binding.** Files: `deploy/integrity-reporter/groundnote-integrity-report` lists
+  `groundnote-root-watch.service` in `units` and the script, its sysusers.d and tmpfiles.d files in `files`, and does
+  not hash `<REPORT_DIR>/root-watch/`; doctor turns an absent status from `warn` into `fail` once the report names the
+  unit (b3). The guide's step for a newly signed manifest names these files.
+  - Tests: `test/deploy/integrity-reporter.test.ts` for the new entries; doctor `fail` with the unit in the report and
+    no status.
+  - Proof (F5): `systemctl mask` of the service gives a manifest mismatch and the holder's gate stops at its next
+    check; a newly signed manifest passes again.
+- Security review: per sub-PR; the trust in journal fields, every fail-closed path of the dedup, the unit's hardening,
+  and the limit (`doas`, root without PAM) stated in the guide.
 
 **4g Release on the host.**
 
@@ -5547,7 +5600,7 @@ opened for these two read operations only. **Current state until the answer: clo
 **Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1, 4f-1e-2a, 4f-1e-2b-1 and 4f-1e-2b-2 built** (2026-11-15, 4f-1e-2b-1 and 4f-1e-2b-2 2026-11-17; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
 visibility (2026-11-17, "4f-1e-2b cut" below); 4f-1e-2b-1 built (2026-11-17, decided by the orchestrator, 2026-11-17),
 4f-1e-2b-2 built (2026-11-17, readings (a) decided by the orchestrator, 2026-11-17, readings (b) decided by the
-coordinator, 2026-11-17). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+coordinator, 2026-11-17). 4f-2 of 16.14 built here as well (2026-11-17, "As built, 4f-2" below). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -7293,12 +7346,217 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `test/holder/resume-visibility.test.ts`, `test/sealed/channel.test.ts`, `test/ops/doctor-channel.test.ts`). Security review for both:
   6–8 change when the gate stops, 1 and 4 touch the channel's key and message.
 
+**4f-2 Root-session push and setup check** (16.14 4f-2; proposal §3.1 item 1; needs 4c; shares `src/ops/cli-sealed.ts`
+and `src/ops/cli-help.ts` with 4f-1d and 4h, and with 4f-1 `files.pam` of the manifest, which a host that installs the
+hook changes).
+
+- **As built, 4f-2** (2026-11-17; readings decided by the orchestrator, 2026-11-17, unless a point says otherwise):
+  `deploy/pam/groundnote-root-push` (bash, shipped, installed nowhere), its PAM line `groundnote-root-push.pam`
+  (`session optional pam_exec.so quiet seteuid /usr/bin/timeout -s KILL 5 /usr/local/sbin/groundnote-root-push`, for
+  `sshd`, `sudo`, `su`, `login`, on RHEL also `su-l` and `sudo-i`, where present `polkit-1` and `systemd-run0`, S2 of
+  the security review), `root-push.conf.example`, the retry units
+  `groundnote-root-push-retry.service|timer`, the guide `docs/guide/root-session-push.md` and `groundnote sealed
+  setup-check` in `src/ops/cli-sealed-setup-check.ts`. No migration, no config key of `groundnote.json`, no endpoint and
+  no credential of Groundnote.
+  1. **Target and its token**: the hook POSTs to the fail endpoint of a dead-man check of the operator's own, as
+     proposal §3.1 item 1 names it ("a check of its own at a dead-man service … called on its fail endpoint"), the one
+     key `FAIL_URL` of `/etc/groundnote/root-push.conf` (root, 0600, https only), read only after `PAM_TYPE` and the
+     account showed a session to push (S3) and taken only from a regular file of root closed to group and others,
+     found by `find -type f -user 0 ! -perm -g=r …` without following a symlink; else a log line without content, no
+     push and the finding in the spool (S4). The URL is that check's token as
+     `backup.deadman_url` is the backup's; Groundnote neither serves nor authenticates anything here, so it touches no
+     authentication of Groundnote (decided by the orchestrator, 2026-11-17). curl gets the URL
+     as a config on a file descriptor, never as an argument (the process list shows argv to every account), and `-q`
+     keeps root's `.curlrc` out. The holder's `notifier_url` is not used: its target and format are the holder's
+     (F4 leaves it open).
+  2. **Payload**: `{v: 1, kind: "root-session", host, account, from_account, service, source, key, at}`; `account`
+     is `PAM_USER`, `from_account` `PAM_RUSER` (who asked `sudo` or `su`), `service` `PAM_SERVICE`, `source`
+     `PAM_RHOST`, `key` the SHA-256 fingerprint of the first `publickey` line of `SSH_AUTH_INFO_0`, which sshd hands to
+     PAM, `at` UTC to the second. Every PAM value is cut at 64 bytes and every byte outside `[A-Za-z0-9._:@-]` becomes
+     `?`, so no quote or backslash reaches the JSON; empty is `null`. `from_account` and `service` go beyond the list of
+     16.14 (they tell `sudo` from `ssh`) and are no command. Never read: `SUDO_COMMAND`, `SSH_ORIGINAL_COMMAND`, the
+     terminal, any other environment value. `SSH_AUTH_INFO_0` reaches the session hook without `ExposeAuthInfo`
+     (checked in openssh-portable V_9_2_P1 and V_10_0_P2, decided by the orchestrator, 2026-11-17): `do_pam_session()`
+     of `auth-pam.c` calls `expose_authinfo()`, which `pam_putenv`s `SSH_AUTH_INFO_0` from `session_info`, before
+     `pam_open_session()`; `auth2.c` `auth2_update_session_info()` fills `session_info` after every method that
+     succeeds, a public key as `publickey <type> <base64>`; `ExposeAuthInfo` gates only the file `SSH_USER_AUTH` of
+     `session.c` `prepare_auth_info_file()`; Linux-PAM 1.5.2 `pam_exec.c` hands the child `pam_getenvlist()`. So
+     `sshd_config` and `files.sshd` stay as they are. Without the line (an older sshd, `UsePAM no`) `key` is `null`
+     and the push still goes out.
+  3. **Which sessions**: `PAM_TYPE` `open_session` only, and only when `PAM_USER` has uid 0 or cannot be resolved (a
+     push too many rather than one too few; R3 of the review, decided by the orchestrator, 2026-11-17, with a test).
+     Not "every PAM session that becomes root" (S2): only the PAM services the line is added to; `doas` and every
+     other way to root without PAM, and a PAM service left out (`runuser`, `cron`), fire no push.
+  4. **Never locked out**: first of all the hook sets every inheritable resource limit, soft and hard, as root may
+     (`v`, `d`, `f`, `t`, `m`, `u` unlimited, `n` 1024, `s` 8192), then its nice value to 0, its class to
+     SCHED_OTHER and its IO class to best-effort 4 (`renice 0`, `chrt -o -p 0`, `ionice -c 2 -n 4`, where present); a value it cannot set stops nothing (S1 of the security
+     review, blocker, decided by the coordinator, 2026-11-17). The way in, as the verifier confirmed: `sudo`'s
+     `restore_limits()` gives the PAM session the caller's limits back, so on a stack whose `pam_limits` runs without
+     `set_all` (upstream Linux-PAM, RHEL) `ulimit -S -f 0`, a small `-v`, `nice -n 19` or SCHED_IDLE before `sudo`
+     would stop or starve the spool write and curl. For FSIZE and AS `su` is closed (util-linux resets them itself,
+     Debian's `pam_limits` sets all), but `su` hands on the caller's nice value and SCHED_IDLE (no `setpriority` in
+     `su-common.c`), so the starved CPU reaches the hook through `su` as through `sudo`; `sshd` and `login` hand on
+     no caller's limits; the hook resets them for every service. **Residual** (S5, S6 of the security review, decided by the coordinator, 2026-11-17): the hook
+     is the fast way, not a reliable one. Limits of a cgroup the caller set up (`CPUQuota`, `TasksMax`, `MemoryMax` of
+     a scope it started) cannot be lifted from inside, and under a starved CPU or disk (nice 19, SCHED_IDLE or the idle IO class, with
+     load) the `timeout -s KILL 5` can kill the hook before its `renice`, `chrt` and `ionice` and before it writes anything: then no finding
+     is spooled and nothing is pushed. A finding that was written, the new root can remove before the retry timer
+     sends it. The reliable way, a systemd service that reads `session opened for user root` from the journal, follows
+     in 4f-2b, a PR of its own directly after 4f-2. The shebang is `#!/bin/bash -p`, so the caller's `BASH_ENV`,
+     `ENV` and exported functions stay out (R4); `pam_exec` starts the program by `execve()`, so the kernel reads the
+     shebang and its `-p`. The line is `optional`; `timeout -s KILL 5` bounds the hook; the push takes at most 3 s
+     (`--connect-timeout 2 --max-time 3`), spooled findings follow only while the run is below 4 s, one second each;
+     every path of a PAM run ends with exit 0 (only a wrong command line exits 2); no `set -e`. A missing or broken
+     config, a URL that is not https, no curl, a spool that is no directory or full: the session goes on, and the system
+     log (`logger -t groundnote-root-push`) names it without the URL.
+  5. **Spool**: `/var/spool/groundnote-root-push` (made 0700 by root if missing; refused as a symlink), written
+     **before** the push by `mktemp` and `mv`, so a run killed by `timeout` leaves its finding; removed only after the
+     check answered 2xx. Bound 100 findings: a finding past it is not spooled, pushed once and logged. Names
+     `f-<UTC second>-<count before it>-<random>`, so a glob sorts them oldest first.
+  6. **Retry**: at the next root session after a push that got through, and by `groundnote-root-push-retry.timer`
+     every 5 minutes (`--retry`, ten findings per run, 5 s each, stopping at the first failure). A finding sent again
+     after a run killed between the answer and its removal is a duplicate, never a loss.
+  7. **Setup check, source of `authorized_keys`**: the key files of every login account of the own last signed
+     manifest in the pin store (`<pin-dir>/<instance>/manifest.json`, 4f-1d-2), never the host over ssh: the person
+     signed those values after seeing them, and the holder stops on any later change of a key file (4f-1e), so the
+     signed ones are those in force. Signers: every signer of every pinned strict epoch of every scope pinned there,
+     an older epoch's too (a retired signer that opens a login is as exposed). `TrustedUserCAKeys` is not compared
+     (no login uses a CA key itself). Without an own last signed manifest or a pinned strict chain the key check does
+     not run and says so (exit 1); a refusal is exit 3; both checks always run.
+  8. **Setup check, agent forwarding**: `/usr/bin/ssh -G -- <host>` (no connection; an option-like or blank host is a
+     usage error); any `forwardagent` value other than `no` (OpenSSH also takes a socket path or a variable, both
+     forward) and an output without one single such line are `sealed-forward-agent`.
+  - Tests: `test/ops/sealed-setup-check.test.ts` (both refusals, each alone and together, the three forwarding forms,
+    no value, the unchecked cases, a signer only an older epoch names, `--host` blank or option-like), `test/deploy/root-push.test.ts` with `--fixture` (refused for uid 0), on macOS
+    and Linux alike: the payload's keys exactly, no command, terminal or token in body or argv; a notifier that accepts
+    and never answers ends the run within 5 s with exit 0 and one spooled finding; no config, another key, http, no
+    curl, a refusing check, a full spool and a spool that is a file each end with exit 0; `--retry` and the next push
+    send oldest first; another account and `close_session` push nothing; PAM values cleaned; a caller's `ulimit -S -f 0`
+    and (Linux) `-v 18000` lifted, the push sent with no limit; `renice 0`, `chrt -o -p 0` and `ionice -c 2 -n 4` called for its own pid
+    (under `nice -n 19` on Linux), a refusing tool stopping nothing; a config open to the group refused with the finding
+    spooled; no config read for a session not pushed; an account that cannot be resolved pushed; a run killed during
+    the push leaves exactly one finding; a spool that is a symlink is never written through. `shellcheck` clean.
+  - Open (the operator's): the manual proof in the disposable VM (F5): a test root session over SSH, `sudo` and the
+    console reaches the fail endpoint before the prompt, with the notifier unreachable the login works and a finding
+    stays in the spool, and the key in the finding of an SSH login; installing it on any other host, which changes
+    `files.pam` and so needs a newly signed manifest (guide step 5).
+- **Cut of 4f-2b** (2026-11-17; R10 of the review, S5 of the security review; readings a1–a4 decided by the
+  orchestrator, b1–b4 and c1–c3 by the coordinator, 2026-11-17; planned, not built; sub-PRs in 16.14 4f-2b). A service
+  `groundnote-root-watch.service` (bash with `journalctl`, `jq` and `curl`, as hook and reporter) follows the journal
+  from a persistent cursor, takes a root session only from fields journald sets itself, and pushes to the same `FAIL_URL`.
+  1. **Detection**: `journalctl --follow --output=json --output-fields=… --after-cursor=<c>` (systemd 236 and later;
+     Debian 12 and RHEL 9 ship 252), prefilter `SYSLOG_FACILITY=10` (authpriv, as `pam_syslog` writes)
+     `+ MESSAGE_ID=a596d6fe7bfa4994828e72dfac0ffb6c` (`JOURNAL_DROPPED`, checked against `sd-messages.h` when built)
+     `+ SYSLOG_IDENTIFIER=groundnote-root-watch` (the canary); the prefilter saves work and is trusted for nothing.
+     MESSAGE, anchored: `^pam_unix\((sshd|sudo|sudo-i|su|su-l|login|polkit-1|systemd-run0):session\): session opened
+     for user ([^ (]{1,64})(\(uid=([0-9]+)\))? by ([^ (]{0,64})\(uid=([0-9]+)\)$`; it counts at `uid=0`, and without
+     `(uid=…)` (older Linux-PAM) when `getent passwd` gives uid 0 or nothing, as `root_session()` of the hook. The
+     services are the hook's; `cron`, `systemd-user` and `runuser` stay out. Trusted are only fields journald sets and
+     refuses from a client: `_TRANSPORT=syslog`; `_EXE` from a fixed list resolved by `realpath` at start
+     (`/usr/bin/su`, `/usr/bin/sudo`, `/usr/bin/login`, `/usr/bin/pkexec`, `/usr/sbin/sshd`,
+     `/usr/lib/openssh/sshd-session`, `/usr/libexec/openssh/sshd-session` for OpenSSH 9.8 and later,
+     `/usr/lib/systemd/systemd-executor` for `run0` from systemd 256); `_PID`, `_BOOT_ID`, `__REALTIME_TIMESTAMP`.
+     `SYSLOG_IDENTIFIER` and `SYSLOG_PID` are the client's. `_UID` is no criterion: `pam_unix` writes
+     `by …(uid=getuid())` and `SO_PASSCRED` passes the real uid, for `su` and `pkexec` the caller's (VM proof). A line
+     of the pattern that fails the trust check (`logger`, also with `--journald`, has `_EXE=/usr/bin/logger`; a missing
+     `_EXE` because the sender is gone; another `_TRANSPORT`) is never a session and never a marker; such lines go out
+     as one finding `forged` per minute with their count, a false alarm being cheaper than a lost session. `source` and
+     `key` of an SSH login come from the line `Accepted <method> for <account> from <address> port <n> ssh2[: <type>
+     SHA256:<fp>]` of the same `_PID` and `_BOOT_ID` at most 60 s before, else `null`; `at` is `__REALTIME_TIMESTAMP`
+     in UTC. Not `sd-journal` (C or `python3-systemd`, neither standard), not Node (not on every host), not
+     `--cursor-file` (written at exit only, so `SIGKILL` loses it).
+  2. **Dedup** (one push per session, condition 1 of the coordinator): key `K = <boot_id>-<pam_pid>-<starttime>`.
+     `pam_pid` is the process that calls `pam_open_session`: it logs the `pam_unix` line (`_PID`) and forks `pam_exec`.
+     The hook takes it as the parent of `timeout` (its `$PPID`), `starttime` as field 22 of `/proc/<pid>/stat` and the
+     boot id from `/proc/sys/kernel/random/boot_id`; the service takes `_BOOT_ID`, `_PID` and the `starttime` of
+     `/proc/<_PID>/stat`, valid only when that process started before the entry. Markers in
+     `/run/groundnote-root-push/sessions/` (tmpfiles.d, `0770 root:groundnote-root-watch`, empty at each boot):
+     `K.hook`, the claim, written by the hook only, and `K.sent`, written by whoever has the 2xx first; each created
+     exclusively (`noclobber`), never overwritten, holding `service=<svc> at=<epoch>`; the service removes markers older
+     than one hour. Hook: `K.sent` present → end; else `K.hook`, spool, push, `K.sent` on 2xx; without the directory it
+     pushes as today. Service: `K.sent` of the same PAM service → skip; else it waits at most 1 s for `K.hook`, and with
+     one until its mtime + 3.5 s (the hook's push takes at most 3 s) for `K.sent`, then pushes and writes `K.sent`; so
+     its push lies before the hook's kill (start + 5 s) while the service has CPU. Fail-closed: a process gone, started
+     after the entry or of another service, a removed marker (by root as well) or an entry read again after a restart
+     → push. Residual duplicate: a hook that starts after the 1 s.
+  3. **Cursor** (condition 3): `/var/lib/groundnote-root-watch/cursor` (`StateDirectory`, 0700), written after each entry
+     handled (pushed with 2xx, skipped by dedup or no session) by `cursor.tmp`, `sync --data` and `mv -f`; a failing
+     push holds the cursor and is repeated every 5–60 s in order. At start the form
+     `s=<32 hex>;i=<hex>;b=<32 hex>;m=<hex>;t=<hex>;x=<hex>`, then `s` (seqnum_id) and `i` (seqnum) against the oldest
+     entry. A gap is a finding `root-watch-gap` with `reason` and span, never a silent go-on: `cursor-missing` (no
+     cursor beside a `status.json`), `cursor-invalid`, `rotated` (the oldest seqnum above the cursor's),
+     `journal-reset` (another seqnum_id); then from the start of the current boot (`-b`), where `/run` catches the
+     duplicates of this boot. The first start (neither cursor nor status) reads from the start of the boot and pushes
+     what it finds, with `first-start` (b4: loud). Without a persistent journal each reboot is `journal-reset`, and the
+     status says `storage: "volatile"`.
+  4. **Visibility** (condition 2): a canary every 5 minutes (`logger -p authpriv.info -t groundnote-root-watch -- canary
+     <nonce>`, the facility and level of `pam_unix`, so `Storage=none`, a `MaxLevelStore` below info and a dead read
+     path show), counted only with `_SYSTEMD_UNIT=groundnote-root-watch.service`; not read within 30 s →
+     `state: "canary-missing"` and a finding. The ping, as `src/holder/heartbeat.ts` sends one: a GET to `HEARTBEAT_URL`
+     of a dead-man check of its own every 5 minutes, only when the last canary came back and no finding has waited
+     longer than 5 minutes, else withheld; the operator's service alerts after its grace for a crash, `SIGSTOP`, a
+     stopped unit or a dead host. `FAIL_URL` comes by `LoadCredential=` from `/etc/groundnote/root-push.conf` (one
+     source; the hook's file stays as it is), `HEARTBEAT_URL` from `/etc/groundnote/root-watch.conf` (root, 0600, one
+     key), each checked as `read_config()` of the hook checks; never derived from `FAIL_URL`. `status.json` every
+     minute, written atomically to `<REPORT_DIR>/root-watch/` (b1: a subdirectory of the reporter's directory, owned
+     by the service's account, mode 0644, no secret), read by doctor through the mount `sealed.integrity.report_dir`
+     with the checks of `readIntegrityReport` (read-only mount, regular file, size, clock skew). doctor
+     `sealed-root-watch`, only with `sealed.integrity`: `fail` for `at` older than 3 minutes or `state` other than
+     `ok`, and for an absent status once the report names the unit (4f-2b-3; `warn` before, b3); `warn` for a finding in
+     the last 24 hours and for `storage: "volatile"`; `ok` otherwise. doctor `sealed-doas` (c3, 4f-2b-2): `warn`
+     naming the path where `values.special` of the report holds a setuid file named `doas`, `ok` otherwise, skipped
+     without a report; a hint, a renamed copy is not caught. The holder process sees the service through the manifest
+     (4f-2b-3): script, unit, sysusers.d and tmpfiles.d files bound, so a swap or `systemctl mask` (`FragmentPath`
+     `/dev/null`) stops its gate at the next report.
+  5. **Unit**: `Type=simple`, `User=groundnote-root-watch` (sysusers.d, no login), `SupplementaryGroups=systemd-journal`
+     (reads every journal file on Debian 12 and RHEL 9), `CapabilityBoundingSet=` and `AmbientCapabilities=` empty,
+     `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`,
+     `ProtectKernelTunables=yes`, `ProtectKernelModules=yes`, `ProtectKernelLogs=yes`, `ProtectControlGroups=yes`,
+     `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `RestrictNamespaces=yes`, `SystemCallFilter=@system-service`,
+     `ReadWritePaths=/run/groundnote-root-push/sessions <REPORT_DIR>/root-watch`, `StateDirectory=groundnote-root-watch`;
+     `Nice=-10`, `CPUSchedulingPolicy=other`, `CPUWeight=1000`, `IOWeight=1000`, `OOMScoreAdjust=-900`,
+     `MemoryMin=32M`, `MemoryMax=128M`, `TasksMax=32` (cgroup v2 on both); `Restart=always`, `RestartSec=2`,
+     `StartLimitIntervalSec=0`, `RefuseManualStop=yes` (b2: removal by `systemctl disable` and a reboot, as the guide
+     says). No `WatchdogSec`: under systemd 252 a `systemd-notify` from bash is not reliably matched to the unit; a
+     hanging run falls silent in ping and status.
+  6. **Race and residuals** (condition 4): the window runs from the end of a failed hook (at the latest its start + 5 s)
+     to the service's 2xx; it is open when journald lags under a flood, the network is slow or the whole host is
+     overloaded; the VM proof names the time. Root that stops the service: `systemctl stop` is refused; `kill -9`
+     restarts it after 2 s at the cursor and it pushes; `mask` or a changed unit gives a manifest mismatch and the
+     holder's gate stops; `SIGSTOP` withholds the ping and the dead-man alerts after its grace. Root that reads
+     `root-watch.conf` and pings by hand is the limit of the guide ("a root who is in removes the hook after the push
+     has gone out"), with a window of seconds. A journal removed after the push changes nothing; before it, the next
+     read finds `rotated` or `journal-reset` (whether `journalctl --follow` keeps reading a removed open file: VM).
+     journald's rate limit per unit can drop the `pam_unix` line when the caller floods from its own scope; journald
+     then writes `JOURNAL_DROPPED` (`_TRANSPORT=driver`, the unit named) → finding `dropped` at once, without the
+     session's fields. A full `/dev/log` queue blocks `syslog()` rather than dropping (VM). Unchanged: only the PAM
+     services of the list; `doas` (c3) and every other way to root without PAM are not covered.
+  7. **Contracts**, none breaking: the payload `root-session` v1 gains `via: "hook" | "journal"` on both ways (a2; its
+     receiver is the operator's service, the hook's test of the exact keys changes with it); the payload
+     `{v: 1, kind: "root-watch-gap", host, reason, from, to, count, at}` (the service); the markers `K.hook` (the hook)
+     and `K.sent` (the first 2xx); `root-watch.conf` (the operator) and the cursor file (the service);
+     `RootWatchStatus` (single writer the service, read by doctor only) with the rows `sealed-root-watch` and
+     `sealed-doas` in the doctor table of `docs/cli.md`. `root-push.conf`, `report.json` and the hello stay as they are.
+     Names, the bounds 1 s, 3.5 s, canary 5 minutes and status 3 minutes, and `forged` per minute: a1–a4.
+
+     ```ts
+     const RootWatchReason = z.enum(["cursor-missing", "cursor-invalid", "rotated", "journal-reset", "first-start", "dropped", "forged", "canary-missing"]);
+     const RootWatchStatus = z.object({
+       v: z.literal(1), at: Instant,
+       state: z.enum(["ok", "starting", "journal-unreadable", "canary-missing", "push-failing", "config-refused", "no-heartbeat"]),
+       storage: z.enum(["persistent", "volatile"]),
+       canary_at: Instant.nullable(), heartbeat_at: Instant.nullable(), pending_since: Instant.nullable(),
+       findings: z.array(z.object({ at: Instant, reason: RootWatchReason }).strict()).max(10),
+     }).strict();
+     ```
+
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as
 4f-1d-1 → 4f-1d-2 → 4f-1d-3 (`--expect` of `verify` and `sign`, `release.yml` and `release-notes.sh` with
 `image-digest.txt`; it shares `src/ops/cli-sealed-manifest.ts`, `src/ops/cli-help.ts` and `docs/cli.md` with 4f-1d-2
 and 4f-1e, R8 of the review of 4f-1d-2). 4f-1e follows 4f-1d because both change `docs/cli.md` and `STDERR_ALLOWLIST` of `test/ops/cli-json.test.ts` (R2), its code may be
 written beside 4f-1d. 4f-2 needs nothing of 4f-1; it shares `src/ops/cli-sealed.ts`, `src/ops/cli-help.ts`,
-`deploy/` and the guide index with 4f-1b and 4f-1d. 4g shares `src/http/keyholder-channel.ts` and `src/config/sealed.ts`
+`deploy/` and the guide index with 4f-1b and 4f-1d. 4f-2b-1 shares `deploy/pam/` and the guide with 4f-2, 4f-2b-2
+`src/ops/doctor/` and `docs/cli.md`, 4f-2b-3 the reporter of 4f-1b; they run in that order. 4g shares `src/http/keyholder-channel.ts` and `src/config/sealed.ts`
 with 4f-1b and 4f-1c; its scope 0051 and the ops 0044 count apart. 4h shares `src/holder/run.ts`,
 `src/http/keyholder-channel.ts`, `src/ops/cli-sealed.ts` and `src/ops/cli-help.ts`. 4i needs 4f-1e (the gate) and takes
 the layout as 4e-2 left it, which 4f-1e-2 does not raise; its manual proof needs (c1)–(c3). 4j needs nothing of 4f-1: a stop halts a re-seal already
@@ -7318,6 +7576,8 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default, decided by the orchestrator, 2026-11-15) | with 4i on the always-on holder's machine (c3) |
 | 4f-1e-2b-1 robustness: b8 at the start, one queue, keygen timeout, order of `reset-state` (built 2026-11-17) | 4f-1e-2a | – | – | – |
 | 4f-1e-2b-2 visibility: own `auth_key`, event fields, `resume`, `reset-state` text, hello and doctor (built 2026-11-17) | 4f-1e-2b-1, 4f-1d (shared files) | – | – | – |
+| 4f-2 root-session push and setup check (built 2026-11-17, "As built, 4f-2") | 4c | – | – | disposable VM on the operator's machine (F5) |
+| 4f-2b journal service: 4f-2b-1 service and dedup, 4f-2b-2 status and doctor, 4f-2b-3 manifest binding (planned, "Cut of 4f-2b"; 4f-2 is done only after 4f-2b-3) | 4f-2; 4f-2b-2 after 4f-2b-1; 4f-2b-3 after 4f-2b-2 and 4f-1d | – | none of `groundnote.json`; host file `/etc/groundnote/root-watch.conf` | disposable VM on the operator's machine (F5), Debian 12 and RHEL 9 |
 
 **Residuals after 4f-1** (for the guide):
 
