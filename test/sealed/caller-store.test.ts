@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { zeroWhenSent } from "../../src/http/routes/sealed-releases.js";
 import { CALLER_HELD_PER_GRANT, CALLER_HELD_PER_INSTANCE, CALLER_PART_MAX_BYTES, callerKey, CallerStore } from "../../src/sealed/caller-store.js";
 import { VALUE_BUCKET } from "../../src/sealed/envelope.js";
 
@@ -76,5 +79,31 @@ describe("CallerStore", () => {
     callers.clear();
     expect(observed.every(zeroed)).toBe(true);
     expect(callers.take("acme/rel-aaaaaaaaaaaa", "person:1", NOW)).toBeUndefined();
+  });
+});
+
+describe("zeroWhenSent (S3 of the 4g-4 review)", () => {
+  const response = (): ServerResponse => new ServerResponse(new IncomingMessage(new Socket()));
+
+  it("zeroes the answer's copy at finish or close of the server response, and leaves it without one", () => {
+    for (const event of ["finish", "close"]) {
+      const bytes = new Uint8Array(VALUE);
+      const outgoing = response();
+      zeroWhenSent({ outgoing }, bytes);
+      expect(zeroed(Buffer.from(bytes)), event).toBe(false);
+      outgoing.emit(event);
+      expect(zeroed(Buffer.from(bytes)), event).toBe(true);
+    }
+    const kept = new Uint8Array(VALUE);
+    zeroWhenSent(undefined, kept);
+    expect(Buffer.from(kept).equals(VALUE)).toBe(true);
+  });
+
+  it("zeroes at once when the connection is already gone", () => {
+    const outgoing = response();
+    outgoing.destroy();
+    const bytes = new Uint8Array(VALUE);
+    zeroWhenSent({ outgoing }, bytes);
+    expect(zeroed(Buffer.from(bytes))).toBe(true);
   });
 });

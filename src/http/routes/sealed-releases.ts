@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import type { Context } from "hono";
 import { z } from "zod";
 import { checkAccess, logAccess, type Caller, type Operation } from "../../auth/scope-check.js";
@@ -97,12 +98,17 @@ function answerOf(release: ReleaseView): { status: 200 | 202; body: Record<strin
  * that copy is the answer's until it is sent and collected (spike S6). `content-length` keeps `holdAnswers` from reading
  * the body into another copy.
  */
-function handedOut(s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
+function handedOut(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
+  // Hono runs a GET route for HEAD too, which would take the value and send no byte (S1 of the 4g-4 review).
+  if (c.req.method !== "GET" && c.req.method !== "POST") throw new ApiError(405, "method-not-allowed");
+  // A caller that went away gets nothing and takes nothing: the value stays for its next fetch (S2).
+  if (c.req.raw.signal.aborted) return c.json(answerOf(release).body, 200);
   const taken = takeCallerValue(s.db, deps.callerStore, s.scope, release, deps.now());
   if (!taken.ok) throw new ApiError(410, taken.code);
   try {
     // `new Uint8Array` copies into memory of its own; `Buffer.from` could take a slice of the shared pool.
     const sent = new Uint8Array(taken.value);
+    zeroWhenSent(c.env, sent);
     return new Response(sent, {
       status: 200,
       headers: {
@@ -118,9 +124,28 @@ function handedOut(s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
   }
 }
 
+/**
+ * Zeroes the answer's own copy once Node has handed it to the socket or the connection closed (S3 of the 4g-4 review).
+ * Without a server response (a test's `app.request`) the copy stays until it is collected: residual of spike S6.
+ */
+export function zeroWhenSent(env: unknown, bytes: Uint8Array): void {
+  const outgoing = (env as { outgoing?: ServerResponse } | undefined)?.outgoing;
+  if (outgoing === undefined) return;
+  const zero = (): void => {
+    bytes.fill(0);
+  };
+  // A connection already gone sends nothing more.
+  if (outgoing.destroyed || outgoing.writableFinished) {
+    zero();
+    return;
+  }
+  outgoing.once("finish", zero);
+  outgoing.once("close", zero);
+}
+
 /** The answer of a request or status call: the value itself for a request released to `caller`, JSON otherwise. */
 function answered(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
-  if (release.sink === "caller" && release.outcome?.outcome === "released") return handedOut(s, release, deps);
+  if (release.sink === "caller" && release.outcome?.outcome === "released") return handedOut(c, s, release, deps);
   const answer = answerOf(release);
   return c.json(answer.body, answer.status);
 }

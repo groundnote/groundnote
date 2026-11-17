@@ -234,15 +234,7 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     }
   });
 
-  const signedPost = (kind: "outcome" | "report") => async (c: Context<KeyholderChannelEnv>): Promise<Response> => {
-    const body = c.get("body");
-    try {
-      return await signedAnswer(c, kind, frameOf(body));
-    } finally {
-      // The frame may hold a `caller` value; the store keeps its own copy, so the body's bytes go now.
-      body.fill(0);
-    }
-  };
+  const signedPost = (kind: "outcome" | "report") => (c: Context<KeyholderChannelEnv>): Promise<Response> => signedAnswer(c, kind, frameOf(c.get("body")));
 
   async function signedAnswer(c: Context<KeyholderChannelEnv>, kind: "outcome" | "report", frame: { head: Uint8Array; part: Uint8Array | undefined }): Promise<Response> {
     const { head, part } = frame;
@@ -283,22 +275,27 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     // so `/keyholder/v1/%6Futcomes` would reach the outcomes without keeping its spawn place (S1 of the 4g-3 review).
     if (url.pathname !== c.req.path) return Response.json({ error: "validation-failed" }, { status: 400 });
     const body = new Uint8Array(await c.req.arrayBuffer());
-    const auth = await authenticateChannel(
-      deps.gate,
-      { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
-      keepsPlace(c.req.method, url.pathname),
-    );
-    if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
-    // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
+    // The body may carry a `caller` value (4g-4): its bytes go once the request is answered or refused (S4 of the 4g-4 review).
     try {
-      c.set("holder", auth.message.holder);
-      c.set("body", body);
-      deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
-      await next();
+      const auth = await authenticateChannel(
+        deps.gate,
+        { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
+        keepsPlace(c.req.method, url.pathname),
+      );
+      if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
+      // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
+      try {
+        c.set("holder", auth.message.holder);
+        c.set("body", body);
+        deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
+        await next();
+      } finally {
+        auth.place?.();
+      }
+      return undefined;
     } finally {
-      auth.place?.();
+      body.fill(0);
     }
-    return undefined;
   });
 
   app.post("/keyholder/v1/hello", (c) => {

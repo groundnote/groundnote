@@ -66,10 +66,11 @@ interface Ready extends AppFixture {
   op: string;
 }
 
-async function api(f: AppFixture & { clock: { now: Date } }, method: string, path: string, payload?: unknown, email = ANNA): Promise<Response> {
+async function api(f: AppFixture & { clock: { now: Date } }, method: string, path: string, payload?: unknown, email = ANNA, signal?: AbortSignal): Promise<Response> {
   const moved = Math.floor((f.clock.now.getTime() - NOW.getTime()) / 1000);
   const jwt = await f.sign({ email }, { aud: AUD.api, issuedAtInS: moved, expiresInS: moved + 300 });
   const init: RequestInit = { method, headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/json" } };
+  if (signal !== undefined) init.signal = signal;
   if (payload !== undefined) init.body = JSON.stringify(payload);
   return f.app.request(path, init);
 }
@@ -420,7 +421,10 @@ describe("the sink caller", () => {
     const observed: Buffer[] = [];
     const logs: string[] = [];
     const callers = new CallerStore(30_000, { observe: (value) => observed.push(value), ...(options.perGrant === undefined ? {} : { perGrant: options.perGrant }) });
-    const f = await ready({ sinks: ["caller", SINK], callerStore: callers, ...(options.autoWait === undefined ? {} : { autoWait: options.autoWait }) });
+    const f = await ready({
+      sinks: ["caller", SINK], callerStore: callers,
+      ...(options.autoWait === undefined ? {} : { autoWait: options.autoWait }),
+    });
     return { f, channel: createKeyholderChannelApp(deps(f, gate(f), { callers, logs })), observed, logs };
   }
 
@@ -564,6 +568,35 @@ describe("the sink caller", () => {
     }
     const exported = buildExport(scope, { zone: "Europe/Berlin", now: NOW });
     for (const file of exported.files) expect(file.content.includes(marker), file.name).toBe(false);
+  });
+
+  /** A request of the grant released to `caller` with the invented value held for it. */
+  async function released(): Promise<{ f: Ready; id: string; observed: Buffer[] }> {
+    const { f, channel, observed } = await callerReady();
+    const id = await requestCaller(f);
+    const task = await fetchTask(f, channel);
+    expect((await call(f, channel, alwaysOn, "POST", OUTCOMES, frame(alwaysOn.signing, outcomeOf(f, task, alwaysOn.id), Buffer.from(MARKER, "utf8")))).status).toBe(201);
+    return { f, id, observed };
+  }
+
+  it("S1: HEAD answers 405 and takes nothing, so the GET after it gets the value", async () => {
+    const { f, id, observed } = await released();
+    const head = await api(f, "HEAD", `/v1/sealed/releases/${id}?scope=acme`);
+    expect(head.status).toBe(405);
+    expect(zeroed(observed[0])).toBe(false);
+    expect(fetchRow(f, id)).toBeUndefined();
+    expect(Buffer.from(await (await status(f, id)).arrayBuffer()).toString("hex")).toBe(HEX);
+  });
+
+  it("S2: a caller that went away takes nothing, and the value stays for its next fetch", async () => {
+    const { f, id, observed } = await released();
+    const gone = new AbortController();
+    gone.abort();
+    const answer = await api(f, "GET", `/v1/sealed/releases/${id}?scope=acme`, undefined, ANNA, gone.signal);
+    expect(answer.headers.get("content-type")).toContain("application/json");
+    expect(zeroed(observed[0])).toBe(false);
+    expect(fetchRow(f, id)).toBeUndefined();
+    expect(Buffer.from(await (await status(f, id)).arrayBuffer()).toString("hex")).toBe(HEX);
   });
 
   it("the locks stay: without the block nothing is asked, and without a holder a request only expires", async () => {
