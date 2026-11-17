@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ScopeName } from "../../config/scope-name.js";
@@ -69,6 +69,8 @@ export class UseSetError extends Error {
 }
 
 export const USE_DIR = "nutzen";
+/** 500 cases of a few kilobytes fit many times; a larger file is refused before it is read into memory. */
+export const MAX_CASE_FILE_BYTES = 4 * 1024 * 1024;
 export const CASES_FILE = "cases.json";
 
 export interface LoadedUseCases {
@@ -123,6 +125,7 @@ export function loadUseCases(evalDir: string, scope: string): LoadedUseCases {
   checkPrivateDir(join(useDirOf(evalDir), scope), `${USE_DIR}/${scope}/`);
   const path = join(useDirOf(evalDir), scope, CASES_FILE);
   checkPrivateFile(path, name);
+  if (statSync(path).size > MAX_CASE_FILE_BYTES) throw new UseSetError("use-set-invalid", `${name} is larger than ${String(MAX_CASE_FILE_BYTES / 1024 / 1024)} MiB`);
   const bytes = readFileSync(path);
   let raw: unknown;
   try {

@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { loadUseCases, UseCaseFile, UseSetError, useScopes } from "../../../src/quality/nutzen/cases.js";
+import { loadUseCases, MAX_CASE_FILE_BYTES, UseCaseFile, UseSetError, useScopes } from "../../../src/quality/nutzen/cases.js";
 import { tempDir } from "../../support/db.js";
 
 const QUOTE = "Bei den schwarzen Haken erst die Lieferzeit abfragen";
@@ -74,6 +74,12 @@ describe("the case file of the use watch (SCHNITT §1)", () => {
     expect(error.message).toMatch(/^nutzen\/acme\/cases\.json/);
     expect(error.message).not.toContain(QUOTE);
     expect(error.message).not.toContain("gu-");
+  });
+
+  it("refuses a file above MAX_CASE_FILE_BYTES before reading it, naming no value", () => {
+    const content = JSON.stringify({ ...validFile(), padding: SECRET_TEXT.repeat(Math.ceil(MAX_CASE_FILE_BYTES / SECRET_TEXT.length)) });
+    const error = refusal(evalDirWith(content));
+    expect(error).toMatchObject({ code: "use-set-invalid", message: "nutzen/acme/cases.json is larger than 4 MiB" });
   });
 
   it("refuses a file whose scope is not its directory", () => {
