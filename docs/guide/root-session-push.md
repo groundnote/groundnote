@@ -4,15 +4,18 @@
 > until it is complete ([architecture.md §16.14](../architecture.md)). This guide is for a test host or a disposable
 > VM with invented values. Nothing in the repository installs the hook: every step below is yours, run by hand.
 
-Every PAM session that becomes root on the host (SSH as root, `sudo`, `su`, a console login) runs a small hook before
-the shell starts. It sends one finding to the "fail" endpoint of a dead-man check of your own, which alerts you at once:
+Every root session that opens through a PAM service you add the hook to (SSH as root, `sudo`, `su`, a console login,
+`pkexec`, `run0`) runs a small hook before the shell starts. It sends one finding to the "fail" endpoint of a dead-man check of your own, which alerts you at once:
 host, account, the account that asked, the PAM service, source address, key fingerprint and time in UTC, never a
 command. A push that does not get through is spooled on the host and sent later
 ([architecture.md §16.14 4f-2, §16.16 "As built, 4f-2"](../architecture.md)).
 
-**The limit, stated plainly: the push covers PAM logins only.** Root gained through a service exploit, a container
-escape or membership in the `docker` group opens no PAM session and fires no push, and a root who is in removes the
-hook after the push has gone out. The integrity manifest ([Report the host's integrity](host-integrity.md)) binds the
+**The limit, stated plainly: the push covers PAM logins only, and only through the services you add it to.** `doas`
+and every other way to root without PAM fire no push, nor does a PAM service you leave out (`runuser`, `cron`).
+Root gained through a service exploit, a container escape or membership in the `docker` group opens no PAM session
+and fires no push, and a root who is in removes the hook after the push has gone out. Limits the caller hands down
+(`ulimit`) the hook lifts first; limits of a cgroup the caller set up (`systemd-run --user --scope -p MemoryMax=…` or
+`TasksMax=…`) it cannot lift: then the push may fail, the finding stays in the spool and the retry timer sends it. The integrity manifest ([Report the host's integrity](host-integrity.md)) binds the
 PAM files and keeps those paths small; a silent exploit root stays a carried risk.
 
 The hook can never lock you out: its PAM line is `optional`, `timeout` ends it after 5 seconds, every run ends with
@@ -23,8 +26,8 @@ exit 0, and without a configuration, `curl`, network or room in the spool the se
 - A Linux host with systemd, `pam_exec` (part of Linux-PAM on Debian, Ubuntu and RHEL), `curl`, `ssh-keygen` and
   `timeout` (coreutils). On Debian and Ubuntu: `sudo apt-get install curl`.
 - A dead-man service of the kind `backup.deadman_url` uses ([backup.md](../backup.md)) with a **check of its own** for
-  this hook, whose "fail" endpoint alerts at once and accepts a POST body (healthchecks.io-style services do: the URL
-  of the check with `/fail` appended). Not the backup's check and not the holder's.
+  this hook, whose "fail" endpoint alerts at once and accepts a POST body (many such services take the URL of the
+  check with `/fail` appended). Not the backup's check and not the holder's.
 - A second root shell open on the host for the whole of steps 3 and 4, so a mistake in a PAM file never shuts you
   out. Test first in a disposable VM (F5 of architecture.md §16.14).
 - On your own machine: Groundnote's CLI with your pinned chains and your own last signed manifest
@@ -39,7 +42,9 @@ sudo install -o root -g root -m 0600 deploy/pam/root-push.conf.example /etc/grou
 sudoedit /etc/groundnote/root-push.conf
 ```
 
-Put the fail URL of your check after `FAIL_URL=`. The file holds the check's token, so it stays root's with mode 0600.
+Put the fail URL of your check after `FAIL_URL=`. The file holds the check's token, so it stays root's with mode 0600:
+a file of another owner, open to group or others, or a symlink is refused ("no file of its owner alone" in the log),
+and every finding then stays in the spool.
 
 **Expected:** `sudo ls -l /etc/groundnote/root-push.conf` shows `-rw------- 1 root root`.
 
@@ -55,7 +60,9 @@ Your notifier alerts with a body like
 and the spool is empty. A finding left in the spool means the push failed: `sudo journalctl -t groundnote-root-push`
 names why (no readable configuration, no https URL, push failed). It never prints the URL.
 
-**Way back:** `sudo rm /usr/local/sbin/groundnote-root-push /etc/groundnote/root-push.conf`.
+**Way back:** `sudo rm /usr/local/sbin/groundnote-root-push /etc/groundnote/root-push.conf`, then the spool:
+`sudo find /var/spool/groundnote-root-push -maxdepth 1 -type f -delete` and
+`sudo rmdir /var/spool/groundnote-root-push`.
 
 ## 2. Turn on the retry timer
 
@@ -99,7 +106,8 @@ finding stays in the spool.
 ## 4. Add it to `sshd`, `su` and `login`
 
 Add the same line at the end of `/etc/pam.d/sshd`, `/etc/pam.d/su` and `/etc/pam.d/login`. On RHEL-like systems
-also `/etc/pam.d/su-l` and `/etc/pam.d/sudo-i`. `sshd` needs `UsePAM yes` (the default on Debian, Ubuntu and RHEL).
+also `/etc/pam.d/su-l` and `/etc/pam.d/sudo-i`, and where they exist `/etc/pam.d/polkit-1` (`pkexec`) and `/etc/pam.d/systemd-run0` (`run0`,
+systemd 256 and later). `sshd` needs `UsePAM yes` (the default on Debian, Ubuntu and RHEL).
 
 **Expected:** an SSH login as root (where you allow it), `su -` and a console login each open a shell as before.
 
@@ -151,5 +159,10 @@ the check again. `NOT CHECKED` (exit 1): pin a chain or sign a manifest first.
 ## Remove the push
 
 Remove the PAM line from every file of steps 3 and 4 (second root shell open), disable the timer as in step 2, remove
-the hook and its configuration as in step 1, and sign a manifest with the old PAM hashes. A finding left in
-`/var/spool/groundnote-root-push` can be read with `sudo cat` and removed file by file.
+the hook, its configuration and the spool as in step 1 (read a finding left there with `sudo cat` first), and sign a
+manifest with the old PAM hashes.
+
+**Check:** `sudo grep -rl groundnote-root-push /etc/pam.d /etc/systemd/system` prints nothing,
+`ls /usr/local/sbin/groundnote-root-push /etc/groundnote/root-push.conf /var/spool/groundnote-root-push` names each as
+missing, `sudo true` alerts nothing, and `groundnote sealed manifest verify` of the next draft shows only the PAM
+files changed back.

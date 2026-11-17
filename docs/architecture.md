@@ -4798,7 +4798,7 @@ values, the order of the holder's checks and its stop are those of 16.16.
   operator guide under `docs/guide/`; the setup check on the operator's machine (`groundnote sealed setup-check`)
   refuses `ForwardAgent yes` for the host (`ssh -G`) and a signer key of the pinned chains that is also in
   `authorized_keys`.
-- Migrations: none. Codes (proposed): `sealed-forward-agent`, `sealed-signer-in-authorized-keys`.
+- Migrations: none. Codes (built 2026-11-17): `sealed-forward-agent`, `sealed-signer-in-authorized-keys`.
 - Tests: the setup check refuses both cases; the hook's payload holds no command; a hook that cannot reach the
   notifier ends within its timeout with a spooled finding.
 - Proof: manual in a disposable VM on the operator's machine (F5), never the production host: a test root session over SSH, `sudo` and the
@@ -6993,13 +6993,17 @@ hook changes).
 - **As built, 4f-2** (2026-11-17; readings decided by the orchestrator, 2026-11-17, unless a point says otherwise):
   `deploy/pam/groundnote-root-push` (bash, shipped, installed nowhere), its PAM line `groundnote-root-push.pam`
   (`session optional pam_exec.so quiet seteuid /usr/bin/timeout -s KILL 5 /usr/local/sbin/groundnote-root-push`, for
-  `sshd`, `sudo`, `su`, `login`, on RHEL also `su-l` and `sudo-i`), `root-push.conf.example`, the retry units
+  `sshd`, `sudo`, `su`, `login`, on RHEL also `su-l` and `sudo-i`, where present `polkit-1` and `systemd-run0`, S2 of
+  the security review), `root-push.conf.example`, the retry units
   `groundnote-root-push-retry.service|timer`, the guide `docs/guide/root-session-push.md` and `groundnote sealed
   setup-check` in `src/ops/cli-sealed-setup-check.ts`. No migration, no config key of `groundnote.json`, no endpoint and
   no credential of Groundnote.
   1. **Target and its token**: the hook POSTs to the fail endpoint of a dead-man check of the operator's own, as
      proposal §3.1 item 1 names it ("a check of its own at a dead-man service … called on its fail endpoint"), the one
-     key `FAIL_URL` of `/etc/groundnote/root-push.conf` (root, 0600, https only). The URL is that check's token as
+     key `FAIL_URL` of `/etc/groundnote/root-push.conf` (root, 0600, https only), read only after `PAM_TYPE` and the
+     account showed a session to push (S3) and taken only from a regular file of root closed to group and others,
+     found by `find -type f -user 0 ! -perm -g=r …` without following a symlink; else a log line without content, no
+     push and the finding in the spool (S4). The URL is that check's token as
      `backup.deadman_url` is the backup's; Groundnote neither serves nor authenticates anything here, so it touches no
      authentication of Groundnote (decided by the orchestrator, 2026-11-17). curl gets the URL
      as a config on a file descriptor, never as an argument (the process list shows argv to every account), and `-q`
@@ -7020,8 +7024,17 @@ hook changes).
      `sshd_config` and `files.sshd` stay as they are. Without the line (an older sshd, `UsePAM no`) `key` is `null`
      and the push still goes out.
   3. **Which sessions**: `PAM_TYPE` `open_session` only, and only when `PAM_USER` has uid 0 or cannot be resolved (a
-     push too many rather than one too few).
-  4. **Never locked out**: the line is `optional`; `timeout -s KILL 5` bounds the hook; the push takes at most 3 s
+     push too many rather than one too few; R3 of the review, decided by the orchestrator, 2026-11-17, with a test).
+     Not "every PAM session that becomes root" (S2): only the PAM services the line is added to; `doas` and every
+     other way to root without PAM, and a PAM service left out (`runuser`, `cron`), fire no push.
+  4. **Never locked out**: first of all the hook sets every inheritable resource limit, soft and hard, as root may
+     (`v`, `d`, `f`, `t`, `m`, `u` unlimited, `n` 1024, `s` 8192), so `ulimit -S -f 0` or a small `-v` before `su -`
+     cannot stop the spool or curl; a value it cannot set stops nothing (S1 of the security review, blocker, decided by
+     the coordinator, 2026-11-17). **Residual**: limits of a cgroup the caller set up (`systemd-run --user --scope -p
+     MemoryMax=…|TasksMax=…`) cannot be lifted from inside; then the push may fail, the finding stays in the spool and
+     the retry timer, outside that cgroup, sends it. The shebang is `#!/bin/bash -p`, so the caller's `BASH_ENV`,
+     `ENV` and exported functions stay out (R4); `pam_exec` starts the program by `execve()`, so the kernel reads the
+     shebang and its `-p`. The line is `optional`; `timeout -s KILL 5` bounds the hook; the push takes at most 3 s
      (`--connect-timeout 2 --max-time 3`), spooled findings follow only while the run is below 4 s, one second each;
      every path of a PAM run ends with exit 0 (only a wrong command line exits 2); no `set -e`. A missing or broken
      config, a URL that is not https, no curl, a spool that is no directory or full: the session goes on, and the system
@@ -7044,11 +7057,14 @@ hook changes).
      usage error); any `forwardagent` value other than `no` (OpenSSH also takes a socket path or a variable, both
      forward) and an output without one single such line are `sealed-forward-agent`.
   - Tests: `test/ops/sealed-setup-check.test.ts` (both refusals, each alone and together, the three forwarding forms,
-    no value, the unchecked cases), `test/deploy/root-push.test.ts` with `--fixture` (refused for uid 0), on macOS
+    no value, the unchecked cases, a signer only an older epoch names, `--host` blank or option-like), `test/deploy/root-push.test.ts` with `--fixture` (refused for uid 0), on macOS
     and Linux alike: the payload's keys exactly, no command, terminal or token in body or argv; a notifier that accepts
     and never answers ends the run within 5 s with exit 0 and one spooled finding; no config, another key, http, no
     curl, a refusing check, a full spool and a spool that is a file each end with exit 0; `--retry` and the next push
-    send oldest first; another account and `close_session` push nothing; PAM values cleaned. `shellcheck` clean.
+    send oldest first; another account and `close_session` push nothing; PAM values cleaned; a caller's `ulimit -S -f 0`
+    and (Linux) `-v 18000` lifted, the push sent with no limit; a config open to the group refused with the finding
+    spooled; no config read for a session not pushed; an account that cannot be resolved pushed; a run killed during
+    the push leaves exactly one finding; a spool that is a symlink is never written through. `shellcheck` clean.
   - Open (the operator's): the manual proof in the disposable VM (F5): a test root session over SSH, `sudo` and the
     console reaches the fail endpoint before the prompt, with the notifier unreachable the login works and a finding
     stays in the spool, and the key in the finding of an SSH login; installing it on any other host, which changes

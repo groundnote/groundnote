@@ -2,7 +2,8 @@
 # groundnote-root-push: the PAM session hook of the root-session push (docs/architecture.md §16.14 4f-2, §16.16
 # "As built, 4f-2"; docs/guide/root-session-push.md).
 #
-# pam_exec starts it when a session of sshd, sudo, su or login opens, before the shell:
+# pam_exec starts it when a session of a PAM service it is added to opens (sshd, sudo, su, login, polkit-1,
+# systemd-run0), before the shell; doas and every way to root without PAM never start it:
 #   session optional pam_exec.so quiet seteuid /usr/bin/timeout -s KILL 5 /usr/local/sbin/groundnote-root-push
 # For a session whose account has uid 0 it first writes one finding to the spool, then POSTs it to the fail URL of the
 # operator's dead-man check and removes it once the check took it. The finding holds host, account, the account that

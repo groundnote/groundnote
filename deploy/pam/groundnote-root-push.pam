@@ -1,3 +1,4 @@
-# The line the guide adds at the end of /etc/pam.d/sshd, /etc/pam.d/sudo, /etc/pam.d/su and /etc/pam.d/login
-# (docs/guide/root-session-push.md). `optional`: its result never decides a login. timeout ends the hook after 5 s.
+# The line the guide adds at the end of /etc/pam.d/sshd, /etc/pam.d/sudo, /etc/pam.d/su and /etc/pam.d/login, on RHEL
+# also su-l and sudo-i, and where they exist polkit-1 (pkexec) and systemd-run0 (run0)
+# (docs/guide/root-session-push.md). Only these services push: doas and every way to root without PAM do not. `optional`: its result never decides a login. timeout ends the hook after 5 s.
 session optional pam_exec.so quiet seteuid /usr/bin/timeout -s KILL 5 /usr/local/sbin/groundnote-root-push
