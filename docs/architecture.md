@@ -4806,7 +4806,9 @@ only after 4f-2b-3 (below; decided by the coordinator, 2026-11-17).
   notifier ends within its timeout with a spooled finding.
 - Proof: manual in a disposable VM on the operator's machine (F5), never the production host: a test root session over SSH, `sudo` and the
   console reaches the notifier's "fail" endpoint before the shell prompt when the caller gets CPU (the hook); otherwise,
-  independent of the caller, within seconds (the journal service of 4f-2b); with the notifier unreachable the login
+  independent of the caller, within seconds (the journal service of 4f-2b; a rare second finding of the same session
+  is expected: the hook always pushes and only the service dedups, so where the service has its 2xx before the hook
+  pushes, both arrive, decided by the coordinator, 2026-11-17); with the notifier unreachable the login
   works and a spooled finding remains.
 - Security review: the hook can never lock the operator out; the limit "PAM logins only" stated (§3.1 item 1).
 
