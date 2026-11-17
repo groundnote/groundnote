@@ -14,7 +14,7 @@ import { sshKey } from "../helpers/sealed-keys.js";
  */
 
 const SCRIPT = join(import.meta.dirname, "../../deploy/pam/groundnote-root-push");
-const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat"];
+const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat", "sleep"];
 const URL_TOKEN = "invented-check-token";
 const COMMAND = "/bin/cat /etc/invented-secret-file";
 const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at"];
@@ -33,6 +33,8 @@ mkdir -p "$dir/sent"
 n=1
 while [ -e "$dir/sent/$n.argv" ]; do n=$((n + 1)); done
 printf '%s\\n' "$@" > "$dir/sent/$n.argv"
+printf '%s %s\\n' "$(ulimit -S -v)" "$(ulimit -S -f)" > "$dir/sent/$n.limits"
+[ -e "$dir/curl-sleep" ] && sleep "$(cat "$dir/curl-sleep")"
 while [ "$#" -gt 0 ]; do
   case $1 in
     -K) cat "$2" > "$dir/sent/$n.config"; shift ;;
@@ -46,7 +48,7 @@ exit "$(cat "$dir/curl-exit" 2>/dev/null || echo 0)"
 interface Fixture {
   dir: string;
   spool: () => string[];
-  sent: () => { argv: string; config: string; body: string }[];
+  sent: () => { argv: string; config: string; body: string; limits: string }[];
   logged: () => string;
 }
 
@@ -72,7 +74,7 @@ function fixture(input: { curl: "shim" | "real" | "none"; url?: string | null; c
         .sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10))
         .map((name) => {
           const at = (ext: string): string => (existsSync(join(dir, "sent", name.replace(".argv", ext))) ? readFileSync(join(dir, "sent", name.replace(".argv", ext)), "utf8") : "");
-          return { argv: at(".argv"), config: at(".config"), body: at(".body") };
+          return { argv: at(".argv"), config: at(".config"), body: at(".body"), limits: at(".limits") };
         }),
     logged: () => (existsSync(join(dir, "logged")) ? readFileSync(join(dir, "logged"), "utf8") : ""),
   };
@@ -99,6 +101,16 @@ function run(fx: Fixture, env: Record<string, string> = PAM_ENV, args: string[] 
     child.on("error", () => { resolveRun({ code: null, ms: Date.now() - started }); });
   });
 }
+/** The hook started by a shell that first sets `limits` (such as `ulimit -S -f 0`), as a caller of `su` may (S1). */
+function runUnder(fx: Fixture, limits: string, env: Record<string, string> = PAM_ENV): Promise<{ code: number | null; ms: number }> {
+  const started = Date.now();
+  return new Promise((resolveRun) => {
+    const child = spawn("/bin/bash", ["-c", `${limits} && exec "$0" "$@"`, SCRIPT, "--fixture", fx.dir], { env, stdio: "ignore" });
+    child.on("close", (code) => { resolveRun({ code, ms: Date.now() - started }); });
+    child.on("error", () => { resolveRun({ code: null, ms: Date.now() - started }); });
+  });
+}
+
 
 const servers: Server[] = [];
 afterEach(() => {
@@ -201,5 +213,25 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     const body = JSON.parse(fx.sent()[0]?.body ?? "") as Record<string, unknown>;
     expect(Object.keys(body)).toEqual(KEYS);
     expect(body).toMatchObject({ service: "login", source: "x????command?:?y?", key: null, from_account: null });
+  });
+  it("lifts a file size limit of 0 from the caller: the finding is spooled and the push goes out with no limit", async () => {
+    const fx = fixture({ curl: "shim" });
+    expect((await runUnder(fx, "ulimit -S -f 0")).code).toBe(0);
+    const sent = fx.sent();
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]?.body ?? "")).toMatchObject({ kind: "root-session", account: "root" });
+    expect(sent[0]?.limits.trim().split(" ")[1]).toBe("unlimited");
+    const refused = fixture({ curl: "shim", curlExit: 7 });
+    expect((await runUnder(refused, "ulimit -S -f 0")).code).toBe(0);
+    expect(refused.spool()).toHaveLength(1);
+  });
+
+  it.skipIf(process.platform !== "linux")("lifts a small address space limit from the caller, so curl starts", async () => {
+    const fx = fixture({ curl: "shim" });
+    expect((await runUnder(fx, "ulimit -S -v 18000")).code).toBe(0);
+    const sent = fx.sent();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.limits.trim().split(" ")[0]).toBe("unlimited");
+    expect(JSON.parse(sent[0]?.body ?? "")).toMatchObject({ kind: "root-session" });
   });
 });

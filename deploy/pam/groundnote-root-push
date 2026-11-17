@@ -17,6 +17,17 @@
 #
 # --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname and <dir>/spool instead of the host's paths and <dir>/bin
 # as PATH (test/deploy/root-push.test.ts); it is refused for uid 0, so no root run ever takes a fixture.
+
+# First of all, the resource limits the caller handed down (S1 of the security review of 4f-2): `ulimit -S -f 0` or a
+# small `-v` before `su -` would stop the spool write or curl. Soft and hard are set as root may; where a value cannot
+# be set (a run that is not root), the soft limit rises to the hard one, and a failure stops nothing. Limits of a cgroup
+# the caller set up stay: then the push may fail and the finding waits in the spool for the timer.
+lift() {
+  ulimit -S -H "-$1" "$2" 2>/dev/null || ulimit -S "-$1" "$(ulimit -H "-$1" 2>/dev/null)" 2>/dev/null || true
+}
+for flag in v d f t m u; do lift "$flag" unlimited; done
+lift n 1024
+lift s 8192
 set -u
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
