@@ -39,6 +39,8 @@ const ARMOR = /^-----BEGIN SSH SIGNATURE-----\n([A-Za-z0-9+/=\n]+)\n-----END SSH
 const MAGIC = Buffer.from("SSHSIG", "ascii");
 /** `ssh-keygen -Y verify` answers in milliseconds; a hang is a broken tool, not a slow signature. */
 const VERIFY_TIMEOUT_MS = 10_000;
+/** After SIGTERM at the timeout, SIGKILL for a child that does not end within this span (S3 of the review of 4f-1e-2b-1). */
+const VERIFY_KILL_GRACE_MS = 2_000;
 
 /** The fingerprint `ssh-keygen -lf` prints for `key`. */
 export function sshFingerprint(key: SshPublicKey): SshFingerprint {
@@ -83,19 +85,31 @@ export function resolveSshKeygen(configured: string): string {
 function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<{ code: number; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
     const child = spawn(keygen, args, { shell: false, stdio: ["pipe", "ignore", "ignore"] });
-    // An own timer rather than spawn's `timeout`, so the kill is known to be ours and not a signal from elsewhere.
-    let timedOut = false;
+    // Own timers rather than spawn's `timeout`: a timeout is only an end by a signal these timers sent (R5/S2), never an
+    // exit code after it nor a signal from elsewhere.
+    const sent = new Set<NodeJS.Signals>();
+    const kill = (signal: NodeJS.Signals): void => {
+      sent.add(signal);
+      child.kill(signal);
+    };
+    let hard: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
+      kill("SIGTERM");
+      hard = setTimeout(() => {
+        kill("SIGKILL");
+      }, VERIFY_KILL_GRACE_MS);
     }, VERIFY_TIMEOUT_MS);
-    child.on("error", (error) => {
+    const clear = (): void => {
       clearTimeout(timer);
+      clearTimeout(hard);
+    };
+    child.on("error", (error) => {
+      clear();
       reject(error);
     });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code: code ?? -1, timedOut });
+    child.on("close", (code, signal) => {
+      clear();
+      resolve({ code: code ?? -1, timedOut: code === null && signal !== null && sent.has(signal) });
     });
     // ssh-keygen may exit before it read the whole message (a malformed signature file), which closes the pipe: that is
     // EPIPE and the exit code says why. Any other write error is a broken spawn and must not pass as an answer.
