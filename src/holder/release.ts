@@ -19,6 +19,13 @@ import { readStops } from "./stop.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 
+/**
+ * The most revocations of one request checked by `ssh-keygen` in one decision. A request carries the revocations of
+ * its own operation only (a8 of 16.17; from PR 8 also those of its sid), which are a few; 16 is a quarter of
+ * `RELAY_VERIFY_PER_ROUND`, so a decision spawns at most what a quarter of a relay round does, and more denies.
+ */
+export const REQUEST_VERIFY_LIMIT = 16;
+
 export type Reason = z.infer<typeof ReleaseReason>;
 
 export interface DecisionDeps {
@@ -72,7 +79,7 @@ export function decideRelease<T>(deps: DecisionDeps, task: ReleaseTask, after: (
 
 /** The steps of 4i-2 in their order; call it only inside the queue (`decideRelease`). */
 export async function decideUpToFloor(deps: DecisionDeps, task: ReleaseTask): Promise<Decision> {
-  const early = await beforeOperation(deps, task);
+  const early = beforeOperation(deps, task);
   if (early !== null) return early;
   const verified = await verifiedOperation(deps, task);
   if (verified.verdict === "denied") return verified;
@@ -95,18 +102,20 @@ export async function decideUpToFloor(deps: DecisionDeps, task: ReleaseTask): Pr
   return journaled ? later : deny("replay", "sealed-release-replay");
 }
 
-/** Tier, replay, the request's lifetime and the revocations (P14): nothing here is journaled. */
-async function beforeOperation(deps: DecisionDeps, task: ReleaseTask): Promise<Denied | null> {
+/** Tier, replay, the request's lifetime and the held revocations (P14), none of which costs a process: nothing here is journaled. */
+function beforeOperation(deps: DecisionDeps, task: ReleaseTask): Denied | null {
   // `strict` blobs wait for the interactive holder (PR 6), as in `verifyTask`: refused before any check (a4).
   if (task.tier !== "standard") return deny("blob-mismatch", "sealed-release-tier");
   if (deps.state.journal().has(task.release_id)) return deny("replay", "sealed-release-replay");
   if (deps.now().getTime() > Date.parse(task.expires_at)) return deny("operation", "sealed-release-expired");
-  const revocations = await revocationsOf(deps, task);
-  if (revocations === "unverified") return deny("operation", "sealed-release-revocation-unverified");
+  return revocationDenial(deps.held.statementsOf(task.scope), task);
+}
+
+/** A `revoke-op` of the request's operation, or a locked or deleted sid (P14). */
+function revocationDenial(revocations: readonly SealedStatementOf<typeof REVOKE_NAMESPACE>[], task: ReleaseTask): Denied | null {
   if (revocations.some((revocation) => revocation.action === "revoke-op" && revocation.target === task.op)) return deny("operation", "sealed-release-revoked");
   const state = revocationState(revocations, SealedScopeName.parse(task.scope), SealedSid.parse(sidOf(task)));
-  if (state !== "open") return deny("operation", `sealed-release-${state}`);
-  return null;
+  return state === "open" ? null : deny("operation", `sealed-release-${state}`);
 }
 
 /** The sid of the request's versioned ref (`SealedVersionRef`, so it always parses); the host's word until 4i-2's ref step. */
@@ -115,22 +124,26 @@ function sidOf(task: ReleaseTask): string {
 }
 
 /**
- * The held revocations of the scope and those of the request this holder does not hold yet, each checked against the
- * pinned strict epoch (S4): one whose signature fails is the host's and left out, one whose check ran out of time makes
- * the decision fail closed.
+ * The revocations of the request this holder does not hold yet, run only after the operation verified, so a host
+ * without a signed operation starts no process. Every one passes the pre-checks of 4h first, at no cost; more than
+ * `REQUEST_VERIFY_LIMIT` left to check denies before any `ssh-keygen`. Each is checked against the pinned strict epoch
+ * (S4): one refused is the host's and left out (a forged `unlock` opens nothing), one whose check ran out of time denies.
  */
-async function revocationsOf(deps: DecisionDeps, task: ReleaseTask): Promise<SealedStatementOf<typeof REVOKE_NAMESPACE>[] | "unverified"> {
-  const out = deps.held.statementsOf(task.scope);
+async function requestRevocationDenial(deps: DecisionDeps, task: ReleaseTask): Promise<Denied | null> {
   const gate = { instance: deps.instance, now: deps.now, strictOf: servedStrict(deps.state) };
-  for (const line of task.revocations) {
-    if (deps.held.has(signedSha256(line.statement))) continue;
+  const pending = task.revocations.flatMap((line) => {
+    if (deps.held.has(signedSha256(line.statement))) return [];
     const checked = precheck(gate, REVOKE_NAMESPACE, { statement: line.statement, signature: line.signature });
-    if (!checked.ok || checked.statement.scope !== task.scope) continue;
-    const verdict = await deps.verifyRevocation({ keygen: deps.keygen, instance: deps.instance, scope: task.scope }, checked.strict, REVOKE_NAMESPACE, { bytes: checked.bytes, signature: line.signature });
-    if (verdict === "timeout") return "unverified";
-    if (verdict === "ok") out.push(checked.statement);
+    return checked.ok && checked.statement.scope === task.scope ? [{ checked, signature: line.signature }] : [];
+  });
+  if (pending.length > REQUEST_VERIFY_LIMIT) return deny("operation", "sealed-release-revocations-bound");
+  const verified: SealedStatementOf<typeof REVOKE_NAMESPACE>[] = [];
+  for (const { checked, signature } of pending) {
+    const verdict = await deps.verifyRevocation({ keygen: deps.keygen, instance: deps.instance, scope: task.scope }, checked.strict, REVOKE_NAMESPACE, { bytes: checked.bytes, signature });
+    if (verdict === "timeout") return deny("operation", "sealed-release-revocation-unverified");
+    if (verdict === "ok") verified.push(checked.statement);
   }
-  return out;
+  return revocationDenial([...deps.held.statementsOf(task.scope), ...verified], task);
 }
 
 interface Verified {
@@ -171,6 +184,8 @@ function refEntry(operation: SealedOperation, task: ReleaseTask): OperationRef |
 /** Every step after the operation verified, in the order of 4i-2; a denial here is journaled. */
 async function afterOperation(deps: DecisionDeps, task: ReleaseTask, verified: Verified): Promise<Decision> {
   const { operation, strict } = verified;
+  const revoked = await requestRevocationDenial(deps, task);
+  if (revoked !== null) return revoked;
   const now = deps.now();
   if (!operationLifetime(operation, now).ok) return deny("operation", "sealed-operation-lifetime");
   if (now.getTime() > Date.parse(operation.not_after)) return deny("operation", "sealed-operation-expired");

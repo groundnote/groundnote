@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { decideRelease, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { decideRelease, REQUEST_VERIFY_LIMIT, type DecisionDeps, type Passed } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, SerialWriter, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -304,6 +304,28 @@ describe("revocations (P14, B2)", () => {
     expect(await decide(r, task(op, { revocations: [foreign] }))).toMatchObject({ verdict: "pass" });
     const revokeOp = { ...revocation(r.b.keys.online, { action: "revoke-op", target: "op-aaaaaaaaaaa1" }), received_at: AT };
     expect(await decide(r, task(op, { revocations: [revokeOp] }))).toMatchObject({ reason: "operation", code: "sealed-release-revoked" });
+    await r.close();
+  });
+
+  it("the request's revocations are checked only after the operation verified: a host without one starts no process", async () => {
+    let spawned = 0;
+    const r = await rig({ verifyRevocation: (...args) => ((spawned += 1), verifyBySshKeygen(...args)) });
+    const others = Array.from({ length: 3 }, () => ({ ...revocation(r.b.keys.online), received_at: AT }));
+    expect(await decide(r, task(operationOf(r.b, {}, r.b.other.online), { revocations: others }))).toMatchObject({ reason: "operation", code: "sealed-operation-signer" });
+    expect(spawned).toBe(0);
+    expect(await decide(r, task(operationOf(r.b), { revocations: others }))).toMatchObject({ verdict: "pass" });
+    expect(spawned).toBe(3);
+    await r.close();
+  });
+
+  it(`more than ${String(REQUEST_VERIFY_LIMIT)} revocations left to check deny before any process; exactly that many are checked`, async () => {
+    let spawned = 0;
+    const r = await rig({ verifyRevocation: (...args) => ((spawned += 1), verifyBySshKeygen(...args)) });
+    const many = Array.from({ length: REQUEST_VERIFY_LIMIT + 1 }, () => ({ ...revocation(r.b.keys.online), received_at: AT }));
+    expect(await decide(r, task(operationOf(r.b), { revocations: many }))).toMatchObject({ reason: "operation", code: "sealed-release-revocations-bound" });
+    expect(spawned).toBe(0);
+    expect(await decide(r, task(operationOf(r.b), { revocations: many.slice(1) }))).toMatchObject({ verdict: "pass" });
+    expect(spawned).toBe(REQUEST_VERIFY_LIMIT);
     await r.close();
   });
 
