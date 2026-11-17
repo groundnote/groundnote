@@ -195,7 +195,7 @@ sub read_link_target {
 my $text;
 if (defined $real) { $text = read_link_target(); } else { binmode STDIN; $text = do { local $/; <STDIN> } // ""; }
 # `raw` hands the bytes of a file read along levels of root alone on unchanged, for ENV_PL (RHEL 8 crypto policy).
-if ($want eq "raw") { binmode STDOUT; print $text; exit 0; }
+if ($want eq "raw") { $text =~ /\0/ and stop(": a NUL byte"); binmode STDOUT; print $text; exit 0; }
 # RHEL 9 names its crypto policy by this one Include; that file may hold only the crypto keywords (decided by the
 # coordinator, 2026-11-17).
 my $crypto = "/etc/crypto-policies/back-ends/opensshserver.config";
@@ -235,11 +235,12 @@ for my $line (split /\n/, $text) {
   }
   my @words = split /[ \t]+/, $rest;
   if ($key eq "match") {
-    # GN_NAMES_FOLD names an NSS source that may resolve a name without regard to case: sshd compares the name of the
-    # login as the client spelled it, so a block on User or Group would hold for one spelling of an account only.
+    # GN_NAMES_FOLD names an NSS source of passwd beyond files: sshd compares Match User with the name as the client
+    # sent it, which such a source may resolve under another spelling or as name@domain, so the block would hold for
+    # one spelling of an account only. Match Group compares the names of the groups of the account and stays.
     my $fold = $ENV{GN_NAMES_FOLD} // "";
-    $fold ne "" && grep({ /^(user|group)(=|\z)/i } @words)
-      and stop(" line $n: a Match on User or Group, while $fold may resolve names without regard to case, so a login under another spelling of the name would pass the block");
+    $fold ne "" && grep({ /^user(=|\z)/i } @words)
+      and stop(" line $n: a Match on User, while $fold may resolve a login under another name than the one the block names; use Match Group or set the value for every account");
     $block = account_only(@words) ? "" : "$shown line $n";
   } elsif ($key eq "include") {
     $block eq "" or stop(" line $n: an Include in the Match block of $block$connection");
@@ -510,7 +511,7 @@ UNIT_OPTIONS=()
 # How the crypto policy of RHEL comes in, `include` (9) or `env` (8), empty for none; its temporary copy; the value of a
 # variable of ExecStart.
 SSHD_CRYPTO=""
-TMP_CRYPTO=""
+TMP_READ=""
 VAR_VALUE=""
 MANAGER_ENV=""
 MOUNTS=""
@@ -524,7 +525,7 @@ die() {
 
 cleanup() {
   if [[ -n $TMP_REPORT && -e $TMP_REPORT ]]; then rm -f -- "$TMP_REPORT"; fi
-  if [[ -n $TMP_CRYPTO && -e $TMP_CRYPTO ]]; then rm -f -- "$TMP_CRYPTO"; fi
+  if [[ -n $TMP_READ && -e $TMP_READ ]]; then rm -f -- "$TMP_READ"; fi
 }
 trap cleanup EXIT
 
@@ -1058,65 +1059,31 @@ check_sshd_match() {
 
 # --- names without regard to case ----------------------------------------------------------------------------------------
 
-# One root file as text through OPEN_PL (no symlink followed, never blocking, a regular file only) into ROOT_TEXT;
-# status 1 when it is not there, any other failure stops the run (exit 5).
-ROOT_TEXT=""
-root_text() {
-  local rc=0
-  ROOT_TEXT=$(perl -e "$OPEN_PL" -- nofollow "$ROOT$1" - - cat) || rc=$?
-  ((rc != 66)) || return 1
-  ((rc == 0)) || die 5 "$1: cannot read it"
+# One root file read through the walk of SSHD_PL, like a file of the sshd configuration: every level and a symlink's
+# target root's alone, not writable by group or others, a regular file, no NUL (R1 and S5 of the review of the gaps,
+# decided by the orchestrator, 2026-11-17). Its bytes land in TMP_READ, a temporary file in the report directory;
+# status 1 when the path is not there. A refusal stops the run (exit 9).
+walk_read() {
+  local path=$1 rc=0 owners=- reason=""
+  [[ -e $ROOT$path || -L $ROOT$path ]] || return 1
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  if [[ -z $TMP_READ ]]; then TMP_READ=$(mktemp); fi
+  perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT" raw >"$TMP_READ" || rc=$?
+  if ((rc == 9)); then
+    IFS= read -r reason <"$TMP_READ" || true
+    die 9 "$(printf '%q' "$path")$reason; no report written"
+  fi
+  ((rc == 0)) || die 5 "$(printf '%q' "$path"): cannot read it"
 }
 
-# Why NSS may resolve names without regard to case, set by sssd_folds and nss_folds.
+# Why NSS may resolve a login under another name, set by nss_folds.
 FOLD_REASON=""
 
-# Whether sssd resolves names without regard to case (decided by the orchestrator, 2026-11-17, on the automatic security
-# check): every [domain/<name>] section of /etc/sssd/sssd.conf and of the files of /etc/sssd/conf.d/, read in that
-# order with a later value winning as sssd merges them, must set `case_sensitive = true`; a domain without it counts as
-# folding case (with id_provider = ad that is sssd's default), as do false and preserving. Lines outside a domain do not
-# count. An sssd.conf that is missing or cannot be read counts as folding case too, since sss stands in nsswitch.conf
-# and the report cannot tell what it resolves.
-sssd_folds() {
-  local file line value section="" rc section_re='^[[:space:]]*\[([^]]*)\][[:space:]]*$'
-  local -A domains=()
-  local -a confs=()
-  shopt -s nullglob
-  confs=("$ROOT"/etc/sssd/conf.d/*.conf)
-  shopt -u nullglob
-  confs=("$ROOT/etc/sssd/sssd.conf" "${confs[@]}")
-  for file in "${confs[@]}"; do
-    rc=0
-    ROOT_TEXT=$(perl -e "$OPEN_PL" -- nofollow "$file" - - cat 2>/dev/null) || rc=$?
-    if ((rc == 66)) && [[ $file != "$ROOT/etc/sssd/sssd.conf" ]]; then continue; fi
-    if ((rc != 0)); then
-      FOLD_REASON="sssd, whose $(printf '%q' "${file#"$ROOT"}") the report cannot read,"
-      return 0
-    fi
-    section=""
-    while IFS= read -r line; do
-      line=${line%%[#;]*}
-      if [[ $line =~ $section_re ]]; then
-        section=${BASH_REMATCH[1]}
-        if [[ $section == domain/* ]]; then domains[$section]=${domains[$section]-}; fi
-        continue
-      fi
-      [[ $section == domain/* && ${line,,} =~ ^[[:space:]]*case_sensitive[[:space:]]*=(.*)$ ]] || continue
-      value=${BASH_REMATCH[1]}
-      domains[$section]=${value//[[:space:]]/}
-    done <<<"$ROOT_TEXT"
-  done
-  for section in "${!domains[@]}"; do
-    [[ ${domains[$section],,} == true ]] && continue
-    FOLD_REASON="sssd, whose [$(printf '%q' "$section")] does not set case_sensitive = true,"
-    return 0
-  done
-  return 1
-}
-
-# Whether one database of nsswitch.conf may fold case, its first such source named in FOLD_REASON: files and systemd
-# keep case, sss as sssd_folds tells, compat as the sources of the matching *_compat line (none: files), given as the
-# second argument, or `-` inside such a line, where compat is no source; any other source the report cannot judge.
+# Whether the sources of passwd may resolve a login under another name than its own, the first such source named in
+# FOLD_REASON: files and systemd do not; compat only through the sources of the passwd_compat line (none: files),
+# given as the second argument, or `-` inside that line, where compat is no source; every other source does, sss
+# included whatever sssd.conf sets, since sssd ignores case_sensitive for AD and trusted domains and resolves
+# name@domain in any case (decided by the orchestrator, 2026-11-17).
 nss_folds() {
   local sources=$1 compat=$2 source
   local -a nss_list=()
@@ -1124,10 +1091,9 @@ nss_folds() {
   for source in "${nss_list[@]}"; do
     case $source in
       files | systemd) ;;
-      sss) if sssd_folds; then return 0; fi ;;
       compat)
         if [[ $compat == - ]]; then
-          FOLD_REASON="compat in a *_compat line of /etc/nsswitch.conf"
+          FOLD_REASON="compat in the passwd_compat line of /etc/nsswitch.conf"
           return 0
         fi
         if nss_folds "$compat" -; then return 0; fi
@@ -1141,32 +1107,35 @@ nss_folds() {
   return 1
 }
 
-# NSS may resolve the name of a login without regard to case, while sshd compares `Match User` and `Match Group` with
-# the name as the client spelled it: `sshd -T -C user=<account>` then gives values that do not hold for another
-# spelling of the same account (decided by the orchestrator, 2026-11-17). The lines passwd, group and initgroups of
-# /etc/nsswitch.conf, every one of them where a database stands twice, with passwd_compat and group_compat for compat
-# (as amended on the automatic security check, 2026-11-17), go through nss_folds; GN_NAMES_FOLD then names the source,
-# and SSHD_PL stops at any Match on User or Group (exit 9). Without /etc/nsswitch.conf glibc reads files only.
+# sshd compares Match User with the name of the login as the client sent it, while `sshd -T -C user=<account>` gives
+# the values for the account's own name; a source of passwd that resolves another spelling or name@domain to the
+# account lets a login pass the block (decided by the orchestrator, 2026-11-17, replacing the reading of sssd.conf).
+# The passwd lines of /etc/nsswitch.conf, each where it stands twice, with passwd_compat for compat, go through
+# nss_folds; a file without a passwd line, or no file, counts as such a source too (fail closed). group and initgroups
+# do not count: Match Group compares the names of the account's groups, which come by its own name (pw_name), not by
+# the name the client sent. GN_NAMES_FOLD then names the source, and SSHD_PL stops at any Match on User (exit 9).
 check_nss_case() {
-  local line db sources action_re='\[[^]]*\]' db_re
+  local line db sources seen="" action_re='\[[^]]*\]' db_re='^[[:space:]]*(passwd|passwd_compat)[[:space:]]*:(.*)$'
   local -A lines=()
-  db_re='^[[:space:]]*(passwd|group|initgroups|passwd_compat|group_compat)[[:space:]]*:(.*)$'
   export GN_NAMES_FOLD=""
   FOLD_REASON=""
-  root_text /etc/nsswitch.conf || return 0
-  while IFS= read -r line; do
+  if ! walk_read /etc/nsswitch.conf; then
+    GN_NAMES_FOLD="a host without /etc/nsswitch.conf"
+    return 0
+  fi
+  while IFS= read -r line || [[ -n $line ]]; do
     line=${line%%#*}
     [[ $line =~ $db_re ]] || continue
     db=${BASH_REMATCH[1]} sources=${BASH_REMATCH[2]}
     while [[ $sources =~ $action_re ]]; do sources=${sources/"${BASH_REMATCH[0]}"/ }; done
     lines[$db]+=" $sources"
-  done <<<"$ROOT_TEXT"
-  for db in passwd group initgroups; do
-    if nss_folds "${lines[$db]-}" "${lines[${db/initgroups/group}_compat]-}"; then
-      GN_NAMES_FOLD=$FOLD_REASON
-      return 0
-    fi
-  done
+    if [[ $db == passwd ]]; then seen=1; fi
+  done <"$TMP_READ"
+  if [[ -z $seen ]]; then
+    GN_NAMES_FOLD="an /etc/nsswitch.conf without a passwd line"
+  elif nss_folds "${lines[passwd]}" "${lines[passwd_compat]-}"; then
+    GN_NAMES_FOLD=$FOLD_REASON
+  fi
 }
 
 # --- the running sshd ----------------------------------------------------------------------------------------------------
@@ -1238,18 +1207,18 @@ crypto_read() {
   VAR_VALUE=""
   [[ -e $ROOT$CRYPTO_CONFIG || -L $ROOT$CRYPTO_CONFIG ]] || return 0
   if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
-  TMP_CRYPTO=$(mktemp)
-  perl -e "$SSHD_PL" -- "$CRYPTO_CONFIG" "$ROOT$CRYPTO_CONFIG" "${FIXTURE_UID:-0}" "$owners" "$ROOT" raw >"$TMP_CRYPTO" || rc=$?
+  TMP_READ=$(mktemp)
+  perl -e "$SSHD_PL" -- "$CRYPTO_CONFIG" "$ROOT$CRYPTO_CONFIG" "${FIXTURE_UID:-0}" "$owners" "$ROOT" raw >"$TMP_READ" || rc=$?
   if ((rc == 9)); then
-    IFS= read -r out <"$TMP_CRYPTO" || true
+    IFS= read -r out <"$TMP_READ" || true
     die 9 "$CRYPTO_CONFIG$out; no report written"
   fi
   ((rc == 0)) || die 5 "$CRYPTO_CONFIG: cannot read it"
-  SSHD_CONTENT[$CRYPTO_CONFIG]=$(sha256_stdin <"$TMP_CRYPTO")
+  SSHD_CONTENT[$CRYPTO_CONFIG]=$(sha256_stdin <"$TMP_READ")
   SSHD_CRYPTO="env"
-  out=$(perl -e "$ENV_PL" -- "$TMP_CRYPTO" "$name") || rc=$?
-  rm -f -- "$TMP_CRYPTO"
-  TMP_CRYPTO=""
+  out=$(perl -e "$ENV_PL" -- "$TMP_READ" "$name") || rc=$?
+  rm -f -- "$TMP_READ"
+  TMP_READ=""
   ((rc != 9)) || die 9 "$CRYPTO_CONFIG$out; no report written"
   ((rc == 0)) || die 5 "$CRYPTO_CONFIG: cannot read it"
   VAR_VALUE=${out#set }

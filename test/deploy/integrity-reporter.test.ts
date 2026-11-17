@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished, type TestContext } from "vitest";
@@ -364,6 +364,8 @@ function tree(root: string, options: FixtureOptions): void {
     symlinkSync(text, join(root, main ? "etc/ssh/sshd_config" : join(confDir, "30-invented.conf")));
   }
   for (const [path, mode] of Object.entries(options.sshdModes ?? {})) chmodSync(join(root, path), mode);
+  // Debian's own nsswitch.conf: passwd from files and systemd, so a Match User block holds as written (as built, gaps).
+  put(root, "/etc/nsswitch.conf", "passwd: files systemd\ngroup: files systemd\n");
   put(root, "/etc/pam.d/sshd", "@include common-auth\n");
   put(root, "/etc/shadow-fake", "invented-shadow-content\n", 0o600);
   symlinkSync("/etc/shadow-fake", join(root, "etc/pam.d/evil"));
@@ -448,6 +450,7 @@ function makeFixture(options: FixtureOptions = {}): string {
   for (const [path, text] of Object.entries(options.hostFiles ?? {})) put(root, path, text);
   for (const [path, target] of Object.entries(options.hostLinks ?? {})) {
     mkdirSync(dirname(join(root, path)), { recursive: true, mode: 0o755 });
+    rmSync(join(root, path), { force: true });
     symlinkSync(target, join(root, path));
   }
   answers(fixture, options);
@@ -1694,59 +1697,43 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the comma
 });
 
 const MATCH_USER = "Match User alice\n  PasswordAuthentication no\n";
-const SSS = { "/etc/nsswitch.conf": "# invented\npasswd: files sss [NOTFOUND=return]\ngroup: files sss\nhosts: files dns\n" };
+const MATCH_GROUP = "Match Group staff\n  X11Forwarding no\n";
+const nss = (text: string): Record<string, string> => ({ "/etc/nsswitch.conf": text });
 
-describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: names without regard to case (as built, gaps)", () => {
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: Match User while passwd has a source beyond files (as built, gaps, review)", () => {
   it.each([
-    ["sssd has case_sensitive = false and a Match User block", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[domain/invented.example]\ncase_sensitive = false\n" }, sshdConf: MATCH_USER }, "sssd, whose [domain/invented.example] does not set case_sensitive = true,"],
-    ["sssd has case_sensitive = preserving in conf.d and a Match Group block", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[sssd]\ndomains = invented\n", "/etc/sssd/conf.d/50-invented.conf": "[domain/invented]\ncase_sensitive = Preserving\n" }, sshdConf: "Match Group staff\n  X11Forwarding no\n" }, "sssd, whose [domain/invented] does not set case_sensitive = true,"],
-    ["an NSS source the report cannot tell and a Match user= block", { hostFiles: { "/etc/nsswitch.conf": "passwd: files ldap\ngroup: files\n" }, sshdConf: "Match user=alice\n  PasswordAuthentication no\n" }, "the NSS source ldap"],
+    ["sss stands in passwd, sssd.conf keeping case", { hostFiles: { ...nss("passwd: files sss [NOTFOUND=return]\ngroup: files sss\n"), "/etc/sssd/sssd.conf": "[domain/corp.invalid]\ncase_sensitive = true\n" }, sshdConf: MATCH_USER }, "while the NSS source sss may resolve"],
+    ["passwd names ldap and the block is user=", { hostFiles: nss("passwd: files ldap\ngroup: files\n"), sshdConf: "Match user=alice\n  PasswordAuthentication no\n" }, "while the NSS source ldap may resolve"],
+    ["passwd_compat names a source beyond files", { hostFiles: nss("passwd: compat\ngroup: files\npasswd_compat: winbind\n"), sshdConf: MATCH_USER }, "while the NSS source winbind may resolve"],
+    ["passwd_compat names compat", { hostFiles: nss("passwd: compat\npasswd_compat: compat\n"), sshdConf: MATCH_USER }, "while compat in the passwd_compat line of /etc/nsswitch.conf may resolve"],
+    ["nsswitch.conf has no passwd line", { hostFiles: nss("group: files\nhosts: files dns\n"), sshdConf: MATCH_USER }, "while an /etc/nsswitch.conf without a passwd line may resolve"],
   ] as const)("stops without a report when %s", (_name, options, message) => {
     const result = run(makeFixture({ ...options, oldReport: "old\n" }));
-    expect(result.stderr).toContain("a Match on User or Group, while " + message);
+    expect(result.stderr).toContain("a Match on User, " + message);
     expect(result.status).toBe(9);
     expect(result.report).toBe("old\n");
   });
 
   it.each([
-    ["sssd keeps case", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[domain/invented]\ncase_sensitive = true\n" }, sshdConf: MATCH_USER }],
-    ["sssd folds case but no block is on User or Group", { hostFiles: { ...SSS, "/etc/sssd/sssd.conf": "[domain/invented]\ncase_sensitive = false\n" }, sshdConf: "Match Address 198.51.100.0/24\n  PasswordAuthentication no\n" }],
-    ["files only", { hostFiles: { "/etc/nsswitch.conf": "passwd: files systemd\ngroup: files systemd\n" }, sshdConf: MATCH_USER }],
-  ] as const)("writes the report when %s", (_name, options) => {
-    parsed(run(makeFixture(options)));
-  });
-});
-
-describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: compat lines and sssd domains (as built, gaps, security check)", () => {
-  const SSS_ONLY = { "/etc/nsswitch.conf": "passwd: files sss\ngroup: files sss\n" };
-  it.each([
-    ["passwd_compat names a source the report cannot judge", { hostFiles: { "/etc/nsswitch.conf": "passwd: compat\ngroup: files\npasswd_compat: ldap\n" }, sshdConf: MATCH_USER }, "the NSS source ldap"],
-    ["initgroups names a source the report cannot judge", { hostFiles: { "/etc/nsswitch.conf": "passwd: files\ngroup: files\ninitgroups: winbind\n" }, sshdConf: "Match Group staff\n  X11Forwarding no\n" }, "the NSS source winbind"],
-    ["group_compat names sss with a domain of id_provider ad", { hostFiles: { "/etc/nsswitch.conf": "passwd: files\ngroup: compat\ngroup_compat: sss\n", "/etc/sssd/sssd.conf": "[sssd]\ndomains = corp.invalid\n[domain/corp.invalid]\nid_provider = ad\n" }, sshdConf: "Match Group staff\n  X11Forwarding no\n" }, "sssd, whose [domain/corp.invalid] does not set case_sensitive = true,"],
-    ["case_sensitive = true stands outside every domain", { hostFiles: { ...SSS_ONLY, "/etc/sssd/sssd.conf": "[nss]\ncase_sensitive = true\n[domain/corp.invalid]\nid_provider = ldap\n" }, sshdConf: MATCH_USER }, "sssd, whose [domain/corp.invalid] does not set"],
-    ["one of two domains keeps case", { hostFiles: { ...SSS_ONLY, "/etc/sssd/sssd.conf": "[domain/a.invalid]\ncase_sensitive = true\n[domain/b.invalid]\nid_provider = ldap\n" }, sshdConf: MATCH_USER }, "sssd, whose [domain/b.invalid] does not set"],
-    ["sss stands in nsswitch.conf without sssd.conf", { hostFiles: SSS_ONLY, sshdConf: MATCH_USER }, "sssd, whose /etc/sssd/sssd.conf the report cannot read,"],
-  ] as const)("stops without a report when %s", (_name, options, message) => {
-    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
-    expect(result.stderr).toContain("a Match on User or Group, while " + message);
-    expect(result.status).toBe(9);
-    expect(result.report).toBe("old\n");
+    ["Match Group while passwd names sss", { hostFiles: nss("passwd: files sss\ngroup: files sss\ninitgroups: files sss\n"), sshdConf: MATCH_GROUP }],
+    ["Match User with files and systemd", { hostFiles: nss("passwd: files systemd\ngroup: files systemd\n"), sshdConf: MATCH_USER }],
+    ["Match User with compat and no passwd_compat line", { hostFiles: nss("passwd: compat\ngroup: compat\n"), sshdConf: MATCH_USER }],
+    ["Match User with compat whose passwd_compat names files", { hostFiles: nss("passwd: compat\npasswd_compat: files systemd\n"), sshdConf: MATCH_USER }],
+    ["a folding source and a block on Address only", { hostFiles: nss("passwd: files sss\n"), sshdConf: "Match Address 198.51.100.0/24\n  PasswordAuthentication no\n" }],
+    ["RHEL's nsswitch.conf as authselect's symlink (R1)", { hostFiles: { "/etc/authselect/nsswitch.conf": "passwd: files systemd\n" }, hostLinks: { "/etc/nsswitch.conf": "authselect/nsswitch.conf" }, sshdConf: MATCH_USER }],
+  ] as const)("writes the report with %s", (_name, options) => {
+    // The default fixture's nsswitch.conf stands beside it; a symlink of hostLinks takes its place.
+    const fixture = makeFixture(options);
+    parsed(run(fixture));
   });
 
-  it("stops without a report when sssd.conf cannot be read", () => {
-    const fixture = makeFixture({ hostFiles: { ...SSS_ONLY, "/etc/sssd/sssd.conf": "[domain/corp.invalid]\ncase_sensitive = true\n" }, sshdConf: MATCH_USER, oldReport: "old\n" });
-    chmodSync(join(fixture, "root/etc/sssd/sssd.conf"), 0o000);
+  it("stops without a report when nsswitch.conf leads to a file group may write (R1)", () => {
+    const fixture = makeFixture({ hostFiles: { "/etc/authselect/nsswitch.conf": "passwd: files\n" }, hostLinks: { "/etc/nsswitch.conf": "authselect/nsswitch.conf" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/authselect/nsswitch.conf"), 0o664);
     const result = run(fixture);
-    expect(result.stderr).toContain("sssd, whose /etc/sssd/sssd.conf the report cannot read,");
+    expect(result.stderr).toContain("/etc/nsswitch.conf: a file that root does not own or that group or others may write");
     expect(result.status).toBe(9);
     expect(result.report).toBe("old\n");
-  });
-
-  it.each([
-    ["compat has no passwd_compat line", "passwd: compat\ngroup: compat\n"],
-    ["passwd_compat and group_compat name files", "passwd: compat\ngroup: compat\npasswd_compat: files\ngroup_compat: files systemd\n"],
-  ])("writes the report with a Match User block when %s", (_name, nsswitch) => {
-    parsed(run(makeFixture({ hostFiles: { "/etc/nsswitch.conf": nsswitch }, sshdConf: MATCH_USER })));
   });
 });
 
