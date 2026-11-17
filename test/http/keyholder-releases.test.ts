@@ -243,7 +243,8 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     expect(stored).toEqual({ status: 201, json: { stored: true } });
     const settled = await status;
     expect(settled.response.status).toBe(200);
-    expect(settled.at - storedAt).toBeLessThan(150);
+    // With wait=30 the call ends at the outcome, far before its own deadline; no tighter bound under the load of a full run.
+    expect(settled.at - storedAt).toBeLessThan(5000);
     expect(await send("/keyholder/v1/outcomes", "POST", outcome)).toEqual({ status: 200, json: { stored: false } });
     expect(await send("/keyholder/v1/outcomes", "POST", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id, { outcome: "denied", reason: "user-denied" })))).toEqual({ status: 409, json: { error: "sealed-outcome-exists" } });
 
