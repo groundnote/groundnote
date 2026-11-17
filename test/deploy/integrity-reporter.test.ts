@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished, type TestContext } from "vitest";
@@ -154,6 +154,14 @@ interface FixtureOptions {
   hostFiles?: Record<string, string>;
   /** Further host paths as symlinks to these (relative) targets, made after `hostFiles`. */
   hostLinks?: Record<string, string>;
+  /** Further entries of the mount table of PID 1 (findmnt), `vfs` by default `rw,nosuid,nodev,relatime` as FUSE has it. */
+  mounts?: readonly { target: string; fstype: string; options: string; vfs?: string }[];
+  /**
+   * The sshd of this MainPID in a mount namespace of its own (`same`: in PID 1's), whose table holds these further
+   * mounts; `swap` moves it into another namespace right after findmnt read the table, `gone` ends it before findmnt
+   * reads it.
+   */
+  sshdNamespace?: { pid: number; mounts: readonly { target: string; fstype: string; options: string }[]; same?: boolean; swap?: boolean; gone?: boolean };
 }
 
 /** The global commands and their users, none set. */
@@ -331,7 +339,16 @@ function fakes(fixture: string, bin: string, log: string): void {
     `exec ${real("cat")} '${answers}/busctl'/"$5"`,
   ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
-  shim(bin, log, "findmnt", `exec ${real("cat")} '${answers}/findmnt.json'`);
+  // `findmnt --task <pid>` answers findmnt-<pid>.json where a test gave one (sshd's own namespace), else PID 1's table.
+  // ns-swap: the process moves into another mount namespace right after its table was read; ns-gone: it ended before,
+  // and findmnt fails as util-linux 2.38 does.
+  shim(bin, log, "findmnt", [
+    `if [[ ! -f '${answers}'/findmnt-"$2".json ]]; then exec ${real("cat")} '${answers}/findmnt.json'; fi`,
+    `if [[ -f '${fixture}/ns-gone' ]]; then printf 'findmnt: can%st read /proc/%s/mountinfo: No such file or directory\\n' "'" "$2" >&2; exit 1; fi`,
+    `${real("cat")} '${answers}'/findmnt-"$2".json; rc=$?`,
+    `if [[ -f '${fixture}/ns-swap' ]]; then ${real("ln")} -sfn 'mnt:[4026533000]' '${fixture}/root/proc/'"$2"/ns/mnt; fi`,
+    "exit $rc",
+  ].join("\n"));
   shim(bin, log, "id", `exec ${real("cat")} '${answers}'/id-G-"$3"`);
   shim(bin, log, "getfacl", `f=\${!#}\nwhile IFS=$'\\t' read -r p a; do [[ "${fixture}/root$p" == "$f" ]] && printf '%s\\n' "$a"; done <'${answers}/acl'; exit 0`);
 }
@@ -447,16 +464,31 @@ function answers(fixture: string, options: FixtureOptions): void {
   writeFileSync(join(a, "acl"), ["/opt/acl\tuser:alice:r-x", ...(options.acl ?? []), ""].join("\n"));
   const fs = (target: string, fstype: string, vfs: string, source = "/dev/invented", fsOptions = "rw") => ({ target, source, fstype, "vfs-options": vfs, "fs-options": fsOptions });
   const overlays = (options.overlays ?? DEFAULT_OVERLAYS).map((o) => fs(o.target, "overlay", "rw,relatime", "overlay", ["rw", ...(o.lower === undefined ? [] : [`lowerdir=${o.lower}`]), ...(o.upper === undefined ? [] : [`upperdir=${o.upper}`])].join(",")));
-  writeFileSync(join(a, "findmnt.json"), JSON.stringify({
-    filesystems: [
-      fs("/", "ext4", "rw,relatime"),
-      fs("/mnt/nosuidfs", "ext4", "rw,nosuid,nodev"),
-      fs("/snap/core/12", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/core_12.snap"),
-      fs("/snap/tool/x5", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/tool_x5.snap"),
-      fs("/snap/other", "ext4", "rw,relatime"),
-      ...overlays,
-    ],
-  }));
+  const table = [
+    fs("/", "ext4", "rw,relatime"),
+    fs("/mnt/nosuidfs", "ext4", "rw,nosuid,nodev"),
+    fs("/snap/core/12", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/core_12.snap"),
+    fs("/snap/tool/x5", "squashfs", "ro,nodev,relatime", "/var/lib/snapd/snaps/tool_x5.snap"),
+    fs("/snap/other", "ext4", "rw,relatime"),
+    ...overlays,
+    ...(options.mounts ?? []).map((m) => fs(m.target, m.fstype, m.vfs ?? "rw,nosuid,nodev,relatime", "invented-fuse", m.options)),
+  ];
+  writeFileSync(join(a, "findmnt.json"), JSON.stringify({ filesystems: table }));
+  const ns = options.sshdNamespace;
+  if (ns !== undefined) {
+    const own = ns.mounts.map((m) => fs(m.target, m.fstype, "rw,nosuid,nodev,relatime", "invented-fuse", m.options));
+    writeFileSync(join(a, `findmnt-${String(ns.pid)}.json`), JSON.stringify({ filesystems: [...table, ...own] }));
+  }
+}
+
+/** /proc/<pid>/ns/mnt of PID 1 and of every process with a command line, the same namespace unless `sshdNamespace`. */
+function namespaces(root: string, options: FixtureOptions): void {
+  const pids = ["1", ...Object.keys(options.hostFiles ?? {}).flatMap((path) => /^\/proc\/([0-9]+)\/cmdline$/.exec(path)?.[1] ?? [])];
+  for (const pid of pids) {
+    mkdirSync(join(root, "proc", pid, "ns"), { recursive: true, mode: 0o755 });
+    const own = options.sshdNamespace !== undefined && options.sshdNamespace.same !== true && String(options.sshdNamespace.pid) === pid;
+    symlinkSync(own ? "mnt:[4026532999]" : "mnt:[4026531841]", join(root, "proc", pid, "ns", "mnt"));
+  }
 }
 
 function makeFixture(options: FixtureOptions = {}): string {
@@ -472,6 +504,7 @@ function makeFixture(options: FixtureOptions = {}): string {
     rmSync(join(root, path), { force: true });
     symlinkSync(target, join(root, path));
   }
+  namespaces(root, options);
   answers(fixture, options);
   fakes(fixture, join(fixture, "bin"), join(fixture, "argv.log"));
   writeFileSync(join(fixture, "argv.log"), "");
@@ -495,6 +528,8 @@ function makeFixture(options: FixtureOptions = {}): string {
   if (options.killJq !== undefined) writeFileSync(join(fixture, "kill-jq"), `${options.killJq}\n`);
   if (options.walkMemoryMib !== undefined) writeFileSync(join(fixture, "walk-memory-mib"), `${String(options.walkMemoryMib)}\n`);
   if (options.swapAfterWalk !== undefined) writeFileSync(join(fixture, "swap"), `${options.swapAfterWalk.join(" ")}\n`);
+  if (options.sshdNamespace?.swap === true) writeFileSync(join(fixture, "ns-swap"), "");
+  if (options.sshdNamespace?.gone === true) writeFileSync(join(fixture, "ns-gone"), "");
   writeFileSync(join(fixture, "xattrs"), [`/usr/bin/ping-fake\t${CAPS_V2_NET_RAW}`, ...(options.xattrs ?? []), ""].join("\n"));
   if (options.vanishOnStat !== undefined) writeFileSync(join(fixture, "vanish-on-stat"), `${options.vanishOnStat}\n`);
   if (options.vanishAfterStat !== undefined) writeFileSync(join(fixture, "vanish-after-stat"), `${options.vanishAfterStat}\n`);
@@ -2008,5 +2043,240 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the names
 
   it("writes the report for a masked, failed unit without a MainPID (S12)", () => {
     parsed(run(makeFixture({ units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=failed\nMainPID=0\n" } })));
+  });
+});
+
+const FUSE_CONF_SET = "/etc/fuse.conf sets user_allow_other, so an account's FUSE mount could show sshd other files than the report; remove the line (docs/guide/host-integrity.md); no report written";
+const FUSE_SYS_ADMIN = "/sys/module/fuse/parameters/allow_sys_admin_access";
+const fuseMount = (target: string, fstype: string, options: string): FixtureOptions => ({ mounts: [{ target, fstype, options }] });
+const fuseOpen = (shown: string, uid: string): string =>
+  `${shown} is a FUSE mount of uid ${uid} with allow_other, which could show sshd other files than the report; unmount it (sudo umount ${shown}) and keep user_allow_other out of /etc/fuse.conf; no report written`;
+
+/** Exit 10 with the message, the old report whole, nothing left, and nothing of sshd or an account read before. */
+function refusedFuse(fixture: string, message: string): void {
+  const result = run(fixture);
+  expect(result.stderr).toContain(`groundnote-integrity-report: ${message}`);
+  expect(result.status).toBe(10);
+  expect(result.report).toBe("old\n");
+  expect(leftovers(result)).toEqual([]);
+  expect(result.argv).not.toMatch(/sshd\0-T/);
+  expect(result.argv).not.toContain("ssh-keygen\0");
+  expect(result.argv).not.toContain("root/etc/ssh/sshd_config");
+  expect(result.argv).not.toContain("root/etc/nsswitch.conf");
+}
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of an account (exit 10)", () => {
+  it.each([
+    ["the plain line", "user_allow_other\n"],
+    ["blanks and a comment around it", "  user_allow_other # x\n"],
+    ["tab, VT, FF and a comment without a blank", "\t\u000buser_allow_other\u000c#x\n"],
+    ["CRLF line ends", "# invented\r\nmount_max = 1000\r\nuser_allow_other\r\n"],
+    ["a last line without a line feed", "# invented\nuser_allow_other"],
+  ] as const)("stops when /etc/fuse.conf sets user_allow_other: %s", (_name, text) => {
+    refusedFuse(makeFixture({ hostFiles: { "/etc/fuse.conf": text }, oldReport: "old\n" }), FUSE_CONF_SET);
+  });
+
+  it.each([
+    ["a commented line", "#user_allow_other\n"],
+    ["a comment after blanks", "  # user_allow_other\n"],
+    ["a longer word", "user_allow_other_x\n"],
+    ["the word with a value", "user_allow_other x\n"],
+    ["mount_max alone", "mount_max = 1000\n"],
+  ] as const)("writes its report when /etc/fuse.conf holds %s", (_name, text) => {
+    const values = parsed(run(makeFixture({ hostFiles: { "/etc/fuse.conf": text } }))).values;
+    expect(values.files.fuse).toEqual([{ path: "/etc/fuse.conf", sha256: sha(text) }]);
+  });
+
+  it.each([
+    ["a symlink to a file", { hostFiles: { "/etc/fuse.conf.real": "# invented\n" }, hostLinks: { "/etc/fuse.conf": "fuse.conf.real" } }, "(cannot open: "],
+    ["a symlink to nothing", { hostLinks: { "/etc/fuse.conf": "invented-nowhere" } }, "(cannot open: "],
+    ["a directory", { hostFiles: { "/etc/fuse.conf/invented": "" } }, "(not a regular file)"],
+  ] as const)("stops when /etc/fuse.conf is %s", (_name, options: FixtureOptions, reason) => {
+    refusedFuse(makeFixture({ ...options, oldReport: "old\n" }), `/etc/fuse.conf is no regular file or cannot be read ${reason}`);
+  });
+
+  it("stops when /etc/fuse.conf cannot be read", () => {
+    const fixture = makeFixture({ hostFiles: { "/etc/fuse.conf": "# invented\n" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/fuse.conf"), 0o000);
+    refusedFuse(fixture, "/etc/fuse.conf is no regular file or cannot be read (cannot open: Permission denied)");
+  });
+
+  it("stops when the fuse module's allow_sys_admin_access is Y", () => {
+    const fixture = makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "Y\n" }, oldReport: "old\n" });
+    refusedFuse(fixture, "the fuse module's allow_sys_admin_access is Y, so root looks into an account's FUSE mount; set it to N (docs/guide/host-integrity.md); no report written");
+  });
+
+  it("stops when allow_sys_admin_access is there but cannot be read", () => {
+    const fixture = makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n" }, oldReport: "old\n" });
+    chmodSync(join(fixture, "root", FUSE_SYS_ADMIN), 0o000);
+    refusedFuse(fixture, `cannot read ${FUSE_SYS_ADMIN}, so the report cannot tell whether root looks into an account's FUSE mount; no report written`);
+  });
+
+  it("writes its report when allow_sys_admin_access is N", () => {
+    parsed(run(makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n" } })));
+  });
+
+  it.each([
+    ["sshfs of uid 1001", fuseMount("/home/bob/remote", "fuse.sshfs", "rw,user_id=1001,group_id=1001,allow_other"), fuseOpen("/home/bob/remote", "1001")],
+    ["plain fuse", fuseMount("/mnt/invented", "fuse", "rw,user_id=1000,group_id=1000,allow_other"), fuseOpen("/mnt/invented", "1000")],
+    ["fuseblk", fuseMount("/media/alice/usb", "fuseblk", "rw,user_id=1000,group_id=1000,default_permissions,allow_other,blksize=4096"), fuseOpen("/media/alice/usb", "1000")],
+    ["fuseblk with a subtype", fuseMount("/media/alice/disk", "fuseblk.x", "rw,allow_other,user_id=10,group_id=10"), fuseOpen("/media/alice/disk", "10")],
+    ["allow_other without user_id", fuseMount("/mnt/other", "fuse.invented", "rw,allow_other"), fuseOpen("/mnt/other", "none")],
+    ["a target with a blank, shown by %q", fuseMount("/home/bob/my share", "fuse.sshfs", "rw,user_id=1001,group_id=1001,allow_other"), fuseOpen("/home/bob/my\\ share", "1001")],
+  ] as const)("stops at an account's FUSE mount with allow_other: %s", (_name, options, message) => {
+    refusedFuse(makeFixture({ ...options, oldReport: "old\n" }), message);
+  });
+
+  it("writes its report over root's FUSE mounts, an account's mount without allow_other and fusectl", () => {
+    const mounts = [
+      { target: "/var/lib/lxcfs", fstype: "fuse.lxcfs", options: "rw,user_id=0,group_id=0,allow_other" },
+      { target: "/proc/cpuinfo", fstype: "fuse.lxcfs", options: "rw,user_id=0,group_id=0,allow_other" },
+      { target: "/snap/invented/7", fstype: "fuse.snapfuse", options: "ro,user_id=0,group_id=0,allow_other" },
+      { target: "/run/user/1000/gvfs", fstype: "fuse.gvfsd-fuse", options: "rw,user_id=1000,group_id=1000" },
+      { target: "/sys/fs/fuse/connections", fstype: "fusectl", options: "rw,allow_other" },
+    ];
+    parsed(run(makeFixture({ mounts })));
+  });
+
+  it("does not take user_id=10 for user_id=0", () => {
+    refusedFuse(makeFixture({ ...fuseMount("/mnt/ten", "fuse.sshfs", "rw,user_id=10,group_id=10,allow_other"), oldReport: "old\n" }), fuseOpen("/mnt/ten", "10"));
+  });
+});
+
+const MODPROBE_NAMED = (shown: string): string =>
+  `${shown} names allow_sys_admin_access while the fuse module is not loaded, so the report cannot tell whether root would look into an account's FUSE mount once it loads; remove it, or load the module (sudo modprobe fuse), whose value /sys then shows, but not on a kernel before 6.0, which has no such value and where only removing the mention helps (docs/guide/host-integrity.md); no report written`;
+const MODPROBE_UNTRUSTED = ", so the report cannot trust what the fuse module would load with";
+const SSHD_4242 = { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0" } };
+const SSHFS_BOB = { target: "/tmp/invented-sshfs", fstype: "fuse.sshfs", options: "rw,user_id=1001,group_id=1001,allow_other" };
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: FUSE of an account, security review (exit 10)", () => {
+  it("stops before the FUSE check when /etc is group-writable, so fuse.conf's levels are root's alone (S1)", () => {
+    const result = run(makeFixture({ groupWritable: "/etc", hostFiles: { "/etc/fuse.conf": "# invented\n" }, oldReport: "old\n" }));
+    expect(result.stderr).toBe("groundnote-integrity-report: config directory: /etc is writable by group or others\n");
+    expect(result.status).toBe(3);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["group-writable", { hostFiles: { "/etc/fuse.conf": "# invented\n" } }, 0o664, "belongs to root with mode 0664"],
+    ["an account's", { hostFiles: { "/etc/fuse.conf": "# invented\n" }, owners: ["/etc/fuse.conf\t1000\t1000\talice\talice"] }, 0o644, "belongs to alice with mode 0644"],
+  ] as const)("stops when /etc/fuse.conf is %s (S1)", (_name, options: FixtureOptions, mode, message) => {
+    const fixture = makeFixture({ ...options, oldReport: "old\n" });
+    chmodSync(join(fixture, "root/etc/fuse.conf"), mode);
+    refusedFuse(fixture, `/etc/fuse.conf ${message}, not to root alone, so an account could put user_allow_other into it after this check`);
+  });
+
+  it.each([
+    ["/etc/modprobe.d", "/etc/modprobe.d/fuse.conf", "options fuse allow_sys_admin_access=Y\n"],
+    ["/usr/lib/modprobe.d with dashes and 1", "/usr/lib/modprobe.d/invented.conf", "# invented\noptions fuse allow-sys-admin-access=1\n"],
+    ["/run/modprobe.d, a bare name on a continued line", "/run/modprobe.d/invented.conf", "options fuse max_user_bgreq=10 \\\n  allow_sys_admin_access\n"],
+    ["/lib/modprobe.d with a quoted on", "/lib/modprobe.d/invented.conf", 'options fuse allow_sys_admin_access="on"\n'],
+    ["/usr/local/lib/modprobe.d with t", "/usr/local/lib/modprobe.d/invented.conf", "options fuse allow_sys_admin_access=t\n"],
+    ["the kernel command line", "/proc/cmdline", "BOOT_IMAGE=/vmlinuz root=/dev/invented fuse.allow_sys_admin_access=y quiet\n"],
+    ["a quoted token", "/etc/modprobe.d/fuse.conf", 'options fuse "allow_sys_admin_access=1 x"\n'],
+    ["a comment that a backslash continues", "/etc/modprobe.d/fuse.conf", "# invented \\\nallow_sys_\\\nadmin_access=1\n"],
+    ["an alias in a file without .conf", "/etc/modprobe.d/invented", "alias fs-fuse fuse\noptions fs-fuse ALLOW_SYS_ADMIN_ACCESS=1\n"],
+    ["the value N", "/etc/modprobe.d/fuse.conf", "options fuse allow_sys_admin_access=N\n"],
+    ["a commented line", "/etc/modprobe.d/fuse.conf", "#options fuse allow_sys_admin_access=Y\n"],
+    ["the place itself as a regular file", "/run/modprobe.d", "options fuse allow_sys_admin_access=Y\n"],
+    ["a kernel command line with a leading quote", "/proc/cmdline", 'BOOT_IMAGE=/vmlinuz "fuse.allow_sys_admin_access=Y" quiet\n'],
+  ] as const)("stops when the fuse module is not loaded and %s names allow_sys_admin_access (S2, round 2)", (_name, path, text) => {
+    refusedFuse(makeFixture({ hostFiles: { [path]: text }, oldReport: "old\n" }), MODPROBE_NAMED(path));
+  });
+
+  it("shows the path of a file of modprobe.d by %q (round 2)", () => {
+    refusedFuse(makeFixture({ hostFiles: { "/etc/modprobe.d/my fuse.conf": "options fuse allow_sys_admin_access=Y\n" }, oldReport: "old\n" }), MODPROBE_NAMED("/etc/modprobe.d/my\\ fuse.conf"));
+  });
+
+  it("writes its report when nothing in modprobe.d or the kernel command line names allow_sys_admin_access (S2)", () => {
+    const hostFiles = {
+      "/etc/modprobe.d/fuse.conf": "options fuse max_user_bgreq=10\nalias fs-fuse fuse\n",
+      "/usr/lib/modprobe.d/invented.conf": "# invented\n",
+      "/proc/cmdline": "BOOT_IMAGE=/vmlinuz quiet\n",
+    };
+    parsed(run(makeFixture({ hostFiles })));
+  });
+
+  it.each([
+    ["a group-writable place", "/etc/modprobe.d", 0o775, {}, "/etc/modprobe.d: a directory that root does not own or that group or others may write, sticky bit or not"],
+    ["a group-writable file", "/etc/modprobe.d/fuse.conf", 0o664, {}, "/etc/modprobe.d/fuse.conf: a file that root does not own or that group or others may write"],
+    ["a file that cannot be read", "/etc/modprobe.d/fuse.conf", 0o000, {}, "/etc/modprobe.d/fuse.conf: cannot open the file it leads to: Permission denied"],
+    ["a symlink to an account's file", "/etc/modprobe.d/fuse.conf", 0o644, { hostFiles: { "/home/alice/invented.conf": "options fuse allow_sys_admin_access=Y\n" }, hostLinks: { "/etc/modprobe.d/fuse.conf": "../../home/alice/invented.conf" }, owners: ["/home/alice/\t1000\t1000\talice\talice"] }, "/etc/modprobe.d/fuse.conf: a file that root does not own or that group or others may write"],
+    ["a symlink through an account's directory", "/etc/modprobe.d/fuse.conf", 0o644, { hostFiles: { "/home/alice/conf/invented.conf": "# invented\n" }, hostLinks: { "/etc/modprobe.d/fuse.conf": "../../home/alice/conf/invented.conf" }, owners: ["/home/alice/conf\t1000\t1000\talice\talice"] }, "/etc/modprobe.d/fuse.conf: a directory on its way that root does not own"],
+  ] as const)("stops when modprobe.d holds %s (round 2)", (_name, path, mode, options: FixtureOptions, message) => {
+    const fixture = makeFixture({ hostFiles: { "/etc/modprobe.d/fuse.conf": "# invented\n" }, ...options, oldReport: "old\n" });
+    if (options.hostLinks === undefined) chmodSync(join(fixture, "root", path), mode);
+    refusedFuse(fixture, `${message}${MODPROBE_UNTRUSTED}`);
+  });
+
+  it("passes over a symlink to exactly /dev/null and a subdirectory of root, as kmod does (round 3)", () => {
+    const fixture = makeFixture({
+      hostFiles: { "/etc/modprobe.d/sub/invented.conf": "options fuse allow_sys_admin_access=Y\n", "/usr/lib/modprobe.d/fuse.conf": "# invented\n" },
+      hostLinks: { "/etc/modprobe.d/fuse.conf": "/dev/null" },
+    });
+    parsed(run(fixture));
+  });
+
+  it.each([
+    ["a symlink to another file below /dev", { hostLinks: { "/etc/modprobe.d/fuse.conf": "/dev/zero" } }, "", "/etc/modprobe.d/fuse.conf: it leads below /proc, /sys or /dev"],
+    ["a group-writable subdirectory", { hostFiles: { "/etc/modprobe.d/sub/invented.conf": "# invented\n" } }, "/etc/modprobe.d/sub", "/etc/modprobe.d/sub: a directory that root does not own or that group or others may write, sticky bit or not"],
+  ] as const)("stops when modprobe.d holds %s (round 3)", (_name, options: FixtureOptions, writable, message) => {
+    const fixture = makeFixture({ ...options, oldReport: "old\n" });
+    if (writable !== "") chmodSync(join(fixture, "root", writable), 0o775);
+    refusedFuse(fixture, `${message}${MODPROBE_UNTRUSTED}`);
+  });
+
+  it("stops with exit 5 when sshd's mount namespace changes while its table is read (round 2)", () => {
+    const result = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB], swap: true }, oldReport: "old\n" }));
+    expect(result.stderr).toContain("groundnote-integrity-report: ssh.service: the mount namespace of its sshd (MainPID 4242) changed while the report read its mount table; no report written");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("stops with exit 5 when sshd ends just before findmnt reads its table (round 3)", () => {
+    const result = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB], gone: true }, oldReport: "old\n" }));
+    expect(result.stderr).toContain("groundnote-integrity-report: ssh.service: its sshd (MainPID 4242) ended while the report read its mount table; no report written");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["a backslash inside the name", "options fuse allow\\_sys_admin_access=Y\n"],
+    ["a backslash before a letter", "options fuse allow_sys_admin_acces\\s=Y\n"],
+  ] as const)("stops when modprobe.d names allow_sys_admin_access with %s, which kmod drops (round 3)", (_name, text) => {
+    refusedFuse(makeFixture({ hostFiles: { "/etc/modprobe.d/fuse.conf": text }, oldReport: "old\n" }), MODPROBE_NAMED("/etc/modprobe.d/fuse.conf"));
+  });
+
+  it("counts a read error of FUSE_NAMES_PL as exit 70, never as an empty file (review R4)", () => {
+    // A directory as stdin: every read fails with EISDIR.
+    const fd = openSync(tmpdir(), "r");
+    onTestFinished(() => {
+      closeSync(fd);
+    });
+    const result = spawnSync(real("perl"), ["-e", helper("FUSE_NAMES_PL")], { stdio: [fd, "pipe", "pipe"], encoding: "utf8" });
+    expect(result.stderr).toContain("cannot read: Is a directory");
+    expect(result.status).toBe(70);
+  });
+
+  it("follows the loaded module, not modprobe.d, once allow_sys_admin_access is in /sys (S2)", () => {
+    parsed(run(makeFixture({ hostFiles: { [FUSE_SYS_ADMIN]: "N\n", "/etc/modprobe.d/fuse.conf": "options fuse allow_sys_admin_access=Y\n" } })));
+  });
+
+  it("stops at an account's FUSE mount in the mount namespace of a running sshd (S3)", () => {
+    const result = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB] }, oldReport: "old\n" }));
+    expect(result.stderr).toContain("groundnote-integrity-report: /tmp/invented-sshfs is a FUSE mount of uid 1001 with allow_other in the mount namespace of the sshd of ssh.service (MainPID 4242), which could show sshd other files than the report; restart sshd, whose new namespace leaves the mount behind (sudo systemctl restart ssh.service), and keep user_allow_other out of /etc/fuse.conf; no report written");
+    expect(result.status).toBe(10);
+    expect(result.report).toBe("old\n");
+    expect(result.argv).toContain("findmnt\0--task\u00004242\0");
+    expect(result.argv).not.toContain("-C\0user=");
+    expect(result.argv).not.toContain("ssh-keygen\0");
+  });
+
+  it("writes its report over sshd's own namespace with root's mounts alone, and reads no table while sshd shares PID 1's (S3)", () => {
+    const lxcfs = { target: "/var/lib/lxcfs", fstype: "fuse.lxcfs", options: "rw,user_id=0,group_id=0,allow_other" };
+    parsed(run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [lxcfs] } })));
+    const same = run(makeFixture({ ...SSHD_4242, sshdNamespace: { pid: 4242, mounts: [SSHFS_BOB], same: true } }));
+    parsed(same);
+    expect(same.argv).not.toContain("findmnt\0--task\u00004242\0");
   });
 });
