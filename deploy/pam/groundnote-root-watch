@@ -46,7 +46,8 @@ readonly EXE_LIST=(/usr/bin/su:su /usr/bin/sudo:sudo /usr/bin/login:login /usr/b
 declare -A PROGRAM=([sshd]=sshd [sudo]=sudo [sudo-i]=sudo [su]=su [su-l]=su [login]=login [polkit-1]=pkexec
   [systemd-run0]=run0)
 declare -A UID0=([sshd]=1 [login]=1 [run0]=1)
-readonly CANARY_EVERY=300 CANARY_WAIT=30 PING_EVERY=300 PENDING_MAX=300 STATUS_EVERY=60 BUNDLE_EVERY=60
+readonly CANARY_EVERY=300 CANARY_WAIT=30 PING_EVERY=300 PENDING_MAX=300 STATUS_EVERY=60
+BUNDLE_EVERY=60
 readonly ACCEPTED_AGE=60
 
 ROOT=''
@@ -76,6 +77,9 @@ NONCE='' CANARY_SENT=0 CANARY_AT=0 PING_AT=0 PENDING_SINCE=0 STATUS_AT=0
 # cannot hide a line of another. While a bundle is open, the cursor is held: it goes out with the bundle's finding.
 declare -A B_COUNT=() B_FIRST=() B_FROM=() B_TO=() B_PAIRS=() B_MORE=()
 HELD_CURSOR=''
+# Per bundle the cursor before its first line and the order it opened in; the cursor of the last entry handled.
+declare -A B_START=() B_ORDER=()
+B_OPENED=0 LAST_HANDLED='' POST_MAX=5
 NEXT_TRY=0 BACKOFF=5
 FROM_BOOT=false
 RESTART_PENDING=false
@@ -248,7 +252,7 @@ queue_finding() {
 post() {
   [ -n "$FAIL_URL" ] || return 1
   curl -q -K <(printf 'url = "%s"\n' "$FAIL_URL") --proto =https --fail --silent --output /dev/null \
-    --connect-timeout 2 --max-time 5 -H 'Content-Type: application/json' --data-binary @- <<<"$1" 2>/dev/null
+    --connect-timeout 2 --max-time "$POST_MAX" -H 'Content-Type: application/json' --data-binary @- <<<"$1" 2>/dev/null
 }
 
 ping_heartbeat() {
@@ -344,9 +348,10 @@ flush_bundles() {
     done <<<"${B_PAIRS[$reason]:-}"
     B_COUNT_DONE=${B_COUNT[$reason]}
     B_COUNT[$reason]=0
-    # The held cursor goes with the last bundle that closes, so no line behind an open bundle is passed over.
-    cursor=''
-    if ! bundles_open; then cursor=$HELD_CURSOR HELD_CURSOR=''; fi
+    # The cursor this finding may commit: nothing past a bundle still open that opened before it, the start of one still
+    # open that opened after it, else every line handled so far (S24); so no line behind an open bundle is passed over.
+    cursor=$(safe_cursor "$reason")
+    bundles_open || HELD_CURSOR=''
     queue_finding "$reason" "${B_FROM[$reason]}" "${B_TO[$reason]}" "${B_COUNT_DONE:-}" \
       ",\"pairs\":[$pairs],\"more\":${B_MORE[$reason]:-0}" "$cursor"
     B_PAIRS[$reason]='' B_MORE[$reason]=0
@@ -355,6 +360,17 @@ flush_bundles() {
 
 bundles_open() {
   [ "${B_COUNT[forged]:-0}" -gt 0 ] || [ "${B_COUNT[unverified]:-0}" -gt 0 ]
+}
+
+# The cursor up to which every line is handled once the bundle `$1` (just closed) is out.
+safe_cursor() {
+  local other=forged
+  [ "$1" != forged ] || other=unverified
+  if [ "${B_COUNT[$other]:-0}" -eq 0 ]; then
+    printf '%s' "$HELD_CURSOR"
+  elif [ "${B_ORDER[$other]}" -gt "${B_ORDER[$1]}" ]; then
+    printf '%s' "${B_START[$other]}"
+  fi
 }
 
 tick() {
@@ -405,6 +421,8 @@ trusted_for() {
   fi
   if [ -z "$exe" ]; then
     [ -n "${UID0[$program]:-}" ] && return 0
+    # S23: _UID is the kernel's at sending, so a forger fills `unverified` only with their own account.
+    [ -n "$by_uid" ] && [ "$uid" = "$by_uid" ] || return 1
     return 2
   fi
   [ "${TRUSTED[$exe]:-}" = "$program" ]
@@ -412,6 +430,11 @@ trusted_for() {
 
 # One entry: cursor, realtime, transport, exe, pid, boot, unit, message id, identifier, message, uid.
 handle() {
+  handle_entry "$@"
+  LAST_HANDLED=$1
+}
+
+handle_entry() {
   local cursor=$1 rt=$2 transport=$3 exe=$4 pid=$5 boot=$6 unit=$7 mid=$8 ident=$9 message=${10} juid=${11}
   local entry_s svc user uid by by_uid source='' fp='' body seen trust
   [[ $rt =~ ^[0-9]{7,}$ ]] || rt=$(now_us)
@@ -436,6 +459,8 @@ handle() {
     [ -z "$exe" ] || ! trusted_for sshd "$transport" "$exe" "$juid" "$pid" || remember_accepted "$boot-$pid" "$entry_s" "$source" "$fp"
   elif [[ $message =~ $SESSION_RE ]]; then
     svc=${BASH_REMATCH[1]} user=${BASH_REMATCH[2]} uid=${BASH_REMATCH[4]:-} by=${BASH_REMATCH[5]} by_uid=${BASH_REMATCH[6]}
+    # A decimal of at most 10 digits without a leading zero, else none (S22); printed as it stands.
+    [[ $by_uid =~ ^(0|[1-9][0-9]{0,9})$ ]] || by_uid=''
     trusted_for "$svc" "$transport" "$exe" "$juid" "$pid" "$by_uid"
     trust=$?
     if [ "$trust" = 1 ]; then
@@ -450,7 +475,7 @@ handle() {
         if [ $((entry_s - seen)) -gt "$ACCEPTED_AGE" ]; then source='' fp=''; fi
       fi
       body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"from_uid":%s,"service":"%s","source":%s,"key":%s,%s}' \
-        "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "$by_uid" "$svc" "$(field "$source")" \
+        "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "${by_uid:-null}" "$svc" "$(field "$source")" \
         "$(field "$fp")" "\"at\":\"$(iso "$entry_s")\",\"via\":\"journal\"")
       if bundles_open; then
         enqueue "$body" ''
@@ -469,7 +494,11 @@ handle() {
 # so a flood of such lines from processes that end at once cannot queue up before a real session; one finding per minute.
 bundle() {
   local pair="${3:-}|${4:-}|${5:-}"
-  if [ "${B_COUNT[$1]:-0}" -eq 0 ]; then B_FIRST[$1]=$EPOCHSECONDS B_FROM[$1]=$2 B_PAIRS[$1]='' B_MORE[$1]=0; fi
+  if [ "${B_COUNT[$1]:-0}" -eq 0 ]; then
+    B_FIRST[$1]=$EPOCHSECONDS B_FROM[$1]=$2 B_PAIRS[$1]='' B_MORE[$1]=0 B_START[$1]=$LAST_HANDLED
+    B_OPENED=$((B_OPENED + 1))
+    B_ORDER[$1]=$B_OPENED
+  fi
   B_COUNT[$1]=$((${B_COUNT[$1]:-0} + 1))
   B_TO[$1]=$2
   if [ -n "${3:-}" ] && [[ $'\n'${B_PAIRS[$1]}$'\n' != *$'\n'"$pair"$'\n'* ]]; then
@@ -559,8 +588,6 @@ open_journal() {
   )
 }
 
-# The journal ended (in the service only when journalctl or jq failed): the rest of the queue once, the status, exit 1
-# so systemd starts it again at the cursor.
 # Open bundles into the queue and the queue tried once, in order, before an exit.
 drain() {
   local tries
@@ -572,13 +599,17 @@ drain() {
   done
 }
 
-# SIGTERM or SIGINT (a shutdown): what is open goes out once, the rest stays behind the cursor.
+# SIGTERM or SIGINT (a shutdown): entered once, each entry tried once within 2 s, the rest stays behind the cursor.
 on_term() {
+  trap '' TERM INT
+  POST_MAX=2
   drain
   write_status
   exit 0
 }
 
+# The journal ended (in the service only when journalctl or jq failed): the rest of the queue once, the status, exit 1
+# so systemd starts it again at the cursor.
 finish() {
   JOURNAL_DEAD=true
   if [ "$CANARY_AT" -lt "$CANARY_SENT" ] && [ "$CANARY_MISSING" = false ]; then
@@ -641,6 +672,11 @@ main() {
     ROOT=$fixture/root CONF_FAIL=$fixture/root-push.conf CONF_HEARTBEAT=$fixture/root-watch.conf CONF_OWNER=$(id -u)
     CHECK_DIR=$fixture/check CREDS=$fixture/credentials STATE=$fixture/state STATUS_DIR=$fixture/status
     HOSTNAME_FILE=$fixture/hostname JOURNAL_DIR=$fixture/journal MACHINE_ID_FILE=$fixture/machine-id PATH=$fixture/bin
+    # The minute of a bundle, shorter in a fixture only, so a test of two bundles open at once needs no minute.
+    if [ -f "$fixture/bundle-every" ]; then
+      BUNDLE_EVERY=$(head -c 8 "$fixture/bundle-every")
+      [[ $BUNDLE_EVERY =~ ^[1-9][0-9]{0,3}$ ]] || BUNDLE_EVERY=60
+    fi
   fi
   # --status-dir wins over the fixture's default, so the option itself is under test.
   [ -z "$status_dir" ] || STATUS_DIR=$status_dir

@@ -73,6 +73,7 @@ started=0
 [ -n "$after" ] || started=1
 while IFS= read -r line; do
   if [ "$started" = 1 ]; then
+    case $line in *'"SYSLOG_IDENTIFIER":"PAUSE"'*) sleep 1.5 ;; esac
     printf '%s\\n' "$line"
     continue
   fi
@@ -224,8 +225,14 @@ async function run(fx: Fixture, input: { until?: () => boolean; ms?: number; cre
   const started = Date.now();
   return new Promise((resolveRun) => {
     const child = spawn(SCRIPT, ["--fixture", fx.dir, ...(input.args ?? [])], { stdio: "ignore" });
+    // The signal goes once, as systemd sends it; the service then has its own bounded drain.
+    let signalled = false;
     const timer = setInterval(() => {
-      if ((input.until?.() ?? false) || Date.now() - started > (input.ms ?? 20_000)) child.kill(input.signal ?? "SIGTERM");
+      if (signalled) return;
+      if ((input.until?.() ?? false) || Date.now() - started > (input.ms ?? 20_000)) {
+        signalled = true;
+        child.kill(input.signal ?? "SIGTERM");
+      }
     }, 50);
     child.on("close", (code) => {
       clearInterval(timer);
@@ -345,11 +352,56 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     fx.append(...Array.from({ length: 5 }, (_, n) => ({ i: n + 2, exe: null, message: opened("sudo", "root", "0", "admin", 1000) })));
     fx.append({ i: 7, exe: null, message: opened("sudo", "root", "0", "other", 1001) });
     fx.append(...Array.from({ length: 11 }, (_, n) => ({ i: n + 8, exe: "/usr/bin/logger", message: opened("su", "root", "0", `acct${String(n)}`, 2000 + n) })));
+    // Two more lines of the eleventh account and one of the first: `more` counts the lines of accounts not named.
+    fx.append(
+      { i: 19, exe: "/usr/bin/logger", message: opened("su", "root", "0", "acct10", 2010) },
+      { i: 20, exe: "/usr/bin/logger", message: opened("su", "root", "0", "acct10", 2010) },
+      { i: 21, exe: "/usr/bin/logger", message: opened("su", "root", "0", "acct0", 2000) },
+      // S23: a line without _EXE whose _UID is not the uid after `by` fills no foreign pair into `unverified`.
+      { i: 22, exe: null, uid: "1000", message: opened("sudo", "root", "0", "victim", 1002) },
+    );
     await run(fx);
     const [forged, unverified] = fx.gaps();
     expect(unverified).toMatchObject({ reason: "unverified", count: 6, more: 0, pairs: [{ service: "sudo", from_account: "admin", from_uid: 1000 }, { service: "sudo", from_account: "other", from_uid: 1001 }] });
-    expect(forged).toMatchObject({ reason: "forged", count: 11, more: 1 });
+    // The 11th account's three lines and the forged line of S23 (the victim's pair) are the lines of pairs not named.
+    expect(forged).toMatchObject({ reason: "forged", count: 15, more: 4 });
+    expect(JSON.stringify(unverified)).not.toContain("victim");
     expect(forged?.pairs).toHaveLength(10);
+  });
+
+  it("takes from_uid only as a plain decimal of at most 10 digits (S22)", { timeout: T }, async () => {
+    const fx = fixture();
+    const by = (uid: string): string => `pam_unix(sshd:session): session opened for user root(uid=0) by (uid=${uid})`;
+    fx.append({ i: 2, exe: "/usr/sbin/sshd-real", uid: "0", message: by("0") }, { i: 3, exe: "/usr/sbin/sshd-real", uid: "0", message: by("00") }, { i: 4, exe: "/usr/sbin/sshd-real", uid: "0", message: by("1".repeat(30)) });
+    await run(fx);
+    expect(fx.pushed().map((body) => body.from_uid)).toEqual([0, null, null]);
+    for (const s of fx.sent().filter((sent) => sent.body?.kind === "root-session")) expect(s.body).not.toBeNull();
+  });
+
+  it("moves the cursor past a bundle that closed while a later one is open, and loses no line (S24)", { timeout: T }, async () => {
+    const fx = fixture();
+    writeFileSync(join(fx.dir, "bundle-every"), "3");
+    const before = fx.cursor();
+    fx.append(
+      { i: 2, exe: "/usr/bin/logger", message: opened("sudo") },
+      { i: 3, exe: null, ident: "PAUSE", message: opened("su") },
+    );
+    const afterForged = (JSON.parse(readFileSync(join(fx.dir, "journal.jsonl"), "utf8").trim().split("\n")[1] ?? "{}") as { __CURSOR: string }).__CURSOR;
+    writeFileSync(join(fx.dir, "hold"), "30");
+    // Killed half a second after the forged finding went out, so its cursor is written, before the later bundle closes.
+    let sentAt = 0;
+    const settled = (): boolean => {
+      if (sentAt === 0 && fx.gaps().some((body) => body.reason === "forged")) sentAt = Date.now();
+      return sentAt !== 0 && Date.now() - sentAt > 500;
+    };
+    await run(fx, { until: settled, signal: "SIGKILL", ms: 20_000 });
+    expect(fx.gaps().map((body) => body.reason)).toContain("forged");
+    expect(fx.cursor()).not.toBe(before);
+    if (!fx.gaps().some((body) => body.reason === "unverified")) expect(fx.cursor()).toBe(afterForged);
+    rmSync(join(fx.dir, "hold"));
+    await run(fx);
+    expect(fx.gaps().filter((body) => body.reason === "unverified").reduce((sum, body) => sum + Number(body.count), 0)).toBeGreaterThanOrEqual(1);
+    expect(fx.cursor()).toBe(fx.lastCursor());
   });
 
   it("holds the cursor behind an open bundle, so a kill before its finding loses no line", { timeout: T }, async () => {
