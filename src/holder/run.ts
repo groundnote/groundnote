@@ -119,7 +119,7 @@ function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventIn
 async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
   const { runtime } = loop;
   try {
-    const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id, verify: loop.verify === null ? "off" : "on" }, signal);
+    const hello = await loop.client.request("POST", "/keyholder/v1/hello", { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id, verify: loop.verify === null ? "off" : "on", integrity: loop.integrity === null ? "off" : "on" }, signal);
     if (hello.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(hello.status)}`);
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });

@@ -105,7 +105,7 @@ afterAll(async () => {
 
 describe("the holder's channel client (16.14 4d-2)", () => {
   it("with the pinned SPKI it says hello and the host's channel authenticates it", async () => {
-    const answer = await client(tls.spki_sha256).request("POST", "/keyholder/v1/hello", { machine: "invented-machine", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on" });
+    const answer = await client(tls.spki_sha256).request("POST", "/keyholder/v1/hello", { machine: "invented-machine", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off" });
     expect(answer.status).toBe(204);
     expect(presence.list()).toMatchObject([{ holder: HOLDER, machine: "invented-machine", state_id: "b".repeat(32) }]);
     const chains = await client(tls.spki_sha256).request("GET", "/keyholder/v1/chains");
@@ -115,7 +115,7 @@ describe("the holder's channel client (16.14 4d-2)", () => {
   it("with another pin the socket closes before a byte of the request is sent (fail-closed)", async () => {
     const before = reached;
     const failure = await client(other.spki_sha256)
-      .request("POST", "/keyholder/v1/hello", { machine: "m", process: "c".repeat(32), state_id: "d".repeat(32), verify: "on" })
+      .request("POST", "/keyholder/v1/hello", { machine: "m", process: "c".repeat(32), state_id: "d".repeat(32), verify: "on", integrity: "off" })
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(HolderError);
     expect((failure as HolderError).code).toBe("sealed-channel-key-mismatch");

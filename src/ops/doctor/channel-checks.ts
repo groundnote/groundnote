@@ -58,8 +58,26 @@ function verifyOffFinding(list: KeyholderList): Finding {
   return fail("sealed-holder-verify-off", `key holder ${seen.map((holder) => holder.id).join(", ")} runs without verification and attests nothing`, "on the holder's machine fix `identity` and `age` of the holder's file (its log names the code, `holder-verify-off`), then restart `keyholder run`");
 }
 
+/**
+ * The holder's `integrity_gate` as its last hello said it, against `sealed.integrity` of groundnote.json (16.16
+ * 4f-1e-2b-2 point 4, decided by the coordinator, 2026-11-17): a holder with the gate and no report stops at its first
+ * check (`fail`); a report no holder checks is a hint (`warn`). The holder's word as the host saw it, no proof.
+ */
+function integrityFinding(facts: ChannelFacts, list: KeyholderList): Finding {
+  const report = facts.config?.sealed?.integrity !== undefined;
+  const on = list.holders.filter((holder) => holder.channel?.integrity === "on").map((holder) => holder.id);
+  const off = list.holders.filter((holder) => holder.channel?.integrity === "off").map((holder) => holder.id);
+  if (!report && on.length > 0) {
+    return fail("sealed-holder-integrity", `key holder ${on.join(", ")} runs the integrity gate but groundnote.json has no sealed.integrity, so it stops at its first check`, "set up the reporter and sealed.integrity on the host (guide host-integrity.md), or set integrity_gate to false in the holder's file and restart `keyholder run`");
+  }
+  if (report && off.length > 0) {
+    return warn("sealed-holder-integrity", `groundnote.json sets sealed.integrity but key holder ${off.join(", ")} runs without the integrity gate`, "set integrity_gate to true in the holder's file and restart `keyholder run` (guide host-integrity.md)");
+  }
+  return ok("sealed-holder-integrity", report ? "every key holder seen runs the integrity gate" : "no key holder runs the integrity gate and groundnote.json sets no sealed.integrity");
+}
+
 export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
-  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off"] as const;
+  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity"] as const;
   if (!facts.host) return ids.map((id) => skip(id, NO_HOST));
   if (facts.config?.sealed === undefined) return ids.map((id) => skip(id, facts.config === undefined ? "groundnote.json unreadable (see config-file)" : "no sealed block in groundnote.json"));
   if (facts.list === null) return ids.map((id) => skip(id, "the service did not answer (see ops-socket)"));
@@ -67,5 +85,5 @@ export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
     const code = shownCode(facts.list.code);
     return ids.map((id) => warn(id, `the service gave no key holder list: ${code}`, "see `groundnote keyholder list`"));
   }
-  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list)];
+  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list)];
 }
