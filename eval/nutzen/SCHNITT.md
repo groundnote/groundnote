@@ -181,11 +181,13 @@ are (`vectors_missing` says how many are absent).
 
 `pnpm eval:nutzen -- freeze --scope <s> --from <scope file>`:
 
-1. refuse when `<file>-wal` exists with a size above 0: `immutable=1` ignores the WAL, the copy would
+1. refuse when `<file>-wal` exists with a size above 0 or a `<file>-journal` exists: the main file alone would
    miss committed rows (code `wal-pending`);
-2. open `file:<abs>?immutable=1` read-only (the practice copies are WAL files in directories the run
-   must not write to), check `meta.scope === <s>`, copy with the SQLite online backup API to
-   `frozen.sqlite.tmp` (600), rename; never open the source in write mode.
+2. SQLite never opens the source (better-sqlite3 has no URI filenames, so no `immutable=1`, and a read-only open
+   of a WAL file writes its `-shm` next to it): copy its bytes to `frozen.sqlite.tmp` (600, a stale one removed
+   first, created exclusively); size and change time of the source must be the same before and after the copy
+   (`wal-pending`); open the copy, `quick_check` (`copy-invalid`), check `meta.scope === <s>`
+   (`scope-mismatch`), rename.
 
 `pnpm eval:nutzen -- run [--scope s]`, per scope with `cases.json`:
 
@@ -268,7 +270,7 @@ const HistoryLine = z.object({
 export const EvalUseAnswer = z.object({
   scopes: z.array(z.object({
     scope: ScopeName,
-    error: z.enum(["use-set-invalid", "run-failed"]).nullable(),
+    error: z.enum(["use-set-invalid", "too-many-cases", "time-budget", "run-failed"]).nullable(),
     cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
     metrics: z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict(),
     by_art: z.object({ question: z.object({ top1: Fraction, top5: Fraction }).strict(), mail: z.object({ top1: Fraction, top5: Fraction }).strict() }).strict(),
@@ -293,7 +295,11 @@ Root step (hq, operator): install the new `lesen.js` to `/usr/local/lib/groundno
 area (`groundnote-lesen nutzen privat` …); `GROUNDNOTE_EVAL_DIR` set for the service with the eval
 directory (700, owned by the service user) inside the container and `nutzen/<scope>/cases.json` (600)
 copied there. The in-container `timeout 100` must cover a snapshot plus about 60 searches; the route
-logs `duration_ms` so that can be watched.
+logs `duration_ms` so that can be watched. The route holds the lock that backups and redactions share, and a
+client that gives up does not end it, so the server ends the run itself: after `USE_TIME_BUDGET_MS` (60 s,
+checked between cases) a scope ends `time-budget`, later scopes too, and the lock is free; a scope with more
+than `MAX_SERVER_CASES` (100) cases ends `too-many-cases` without a snapshot. A case file above 4 MiB is refused
+before it is read.
 
 ## 5. Tests (Vitest, invented data only)
 
@@ -329,7 +335,9 @@ logs `duration_ms` so that can be watched.
 - No external model on real data: config with `reranker` off and `providers_allowed: ["local"]`, the
   runner asserts `stages.c === null` before the first search; the only network use is `model fetch`,
   which carries no data.
-- The source of a freeze is opened `immutable=1`, read-only; the copy is the only file the run writes.
+- SQLite never opens the source of a freeze: its bytes are copied and only the copy is opened and checked; the
+  copy is the only file a freeze writes. Files of stage 1 are written by an exclusive temporary file and a
+  rename; `verlauf.jsonl` is checked (regular file, 600, own user) and opened with `O_NOFOLLOW`.
 
 ## 7. Decisions (2026-11-17)
 
