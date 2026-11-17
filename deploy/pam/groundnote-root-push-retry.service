@@ -1,0 +1,16 @@
+# Sends the findings the root-session push spooled (docs/guide/root-session-push.md), started by
+# groundnote-root-push-retry.timer. Ten findings per run, five seconds each.
+[Unit]
+Description=Groundnote root-session push: send spooled findings
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/groundnote-root-push --retry
+TimeoutStartSec=90
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/spool/groundnote-root-push

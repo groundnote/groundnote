@@ -1,0 +1,204 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
+import { sshKey } from "../helpers/sealed-keys.js";
+
+/**
+ * The PAM session hook of 4f-2 (`deploy/pam/groundnote-root-push`, architecture.md §16.16 "As built, 4f-2") with
+ * `--fixture <dir>`: config, hostname and spool under the fixture, `bin/` its whole PATH of real tools, and a `curl`
+ * that is either the real one or a shim recording what it was given. Every value is invented; never as root.
+ */
+
+const SCRIPT = join(import.meta.dirname, "../../deploy/pam/groundnote-root-push");
+const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat"];
+const URL_TOKEN = "invented-check-token";
+const COMMAND = "/bin/cat /etc/invented-secret-file";
+const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at"];
+
+function realPath(tool: string): string {
+  for (const dir of ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin"]) {
+    if (existsSync(join(dir, tool))) return join(dir, tool);
+  }
+  throw new Error(`${tool} is missing`);
+}
+
+// Records argv, the config it read from -K and the body of --data-binary, then answers as `CURL_SHIM_EXIT` says.
+const CURL_SHIM = `#!/bin/bash
+dir=\${0%/bin/curl}
+mkdir -p "$dir/sent"
+n=1
+while [ -e "$dir/sent/$n.argv" ]; do n=$((n + 1)); done
+printf '%s\\n' "$@" > "$dir/sent/$n.argv"
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -K) cat "$2" > "$dir/sent/$n.config"; shift ;;
+    --data-binary) if [ "$2" = @- ]; then cat > "$dir/sent/$n.body"; else cat "\${2#@}" > "$dir/sent/$n.body"; fi; shift ;;
+  esac
+  shift
+done
+exit "$(cat "$dir/curl-exit" 2>/dev/null || echo 0)"
+`;
+
+interface Fixture {
+  dir: string;
+  spool: () => string[];
+  sent: () => { argv: string; config: string; body: string }[];
+  logged: () => string;
+}
+
+function fixture(input: { curl: "shim" | "real" | "none"; url?: string | null; config?: string; curlExit?: number }): Fixture {
+  const dir = mkdtempSync(join(tmpdir(), "groundnote-root-push-"));
+  mkdirSync(join(dir, "bin"));
+  for (const tool of TOOLS) symlinkSync(realPath(tool), join(dir, "bin", tool));
+  writeFileSync(join(dir, "bin", "logger"), `#!/bin/bash\nprintf '%s\\n' "$*" >> "${join(dir, "logged")}"\n`, { mode: 0o755 });
+  if (input.curl === "real") symlinkSync(realPath("curl"), join(dir, "bin", "curl"));
+  if (input.curl === "shim") writeFileSync(join(dir, "bin", "curl"), CURL_SHIM, { mode: 0o755 });
+  if (input.curlExit !== undefined) writeFileSync(join(dir, "curl-exit"), String(input.curlExit));
+  writeFileSync(join(dir, "hostname"), "invented-host\n");
+  const url = input.url === undefined ? `https://deadman.invalid/${URL_TOKEN}/fail` : input.url;
+  if (input.config !== undefined) writeFileSync(join(dir, "root-push.conf"), input.config);
+  else if (url !== null) writeFileSync(join(dir, "root-push.conf"), `# invented\nFAIL_URL=${url}\n`);
+  const list = (sub: string): string[] => (existsSync(join(dir, sub)) ? readdirSync(join(dir, sub)).sort() : []);
+  return {
+    dir,
+    spool: () => list("spool").filter((name) => name.startsWith("f-")).map((name) => readFileSync(join(dir, "spool", name), "utf8")),
+    sent: () =>
+      list("sent")
+        .filter((name) => name.endsWith(".argv"))
+        .sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10))
+        .map((name) => {
+          const at = (ext: string): string => (existsSync(join(dir, "sent", name.replace(".argv", ext))) ? readFileSync(join(dir, "sent", name.replace(".argv", ext)), "utf8") : "");
+          return { argv: at(".argv"), config: at(".config"), body: at(".body") };
+        }),
+    logged: () => (existsSync(join(dir, "logged")) ? readFileSync(join(dir, "logged"), "utf8") : ""),
+  };
+}
+
+const KEY = sshKey("ed25519");
+const PAM_ENV = {
+  PAM_TYPE: "open_session",
+  PAM_USER: "root",
+  PAM_RUSER: "admin",
+  PAM_SERVICE: "sshd",
+  PAM_RHOST: "192.0.2.7",
+  PAM_TTY: "/dev/pts/3",
+  SSH_AUTH_INFO_0: `publickey ${KEY.publicKey}\n`,
+  SUDO_COMMAND: COMMAND,
+  SSH_ORIGINAL_COMMAND: COMMAND,
+};
+
+function run(fx: Fixture, env: Record<string, string> = PAM_ENV, args: string[] = []): Promise<{ code: number | null; ms: number }> {
+  const started = Date.now();
+  return new Promise((resolveRun) => {
+    const child = spawn(SCRIPT, ["--fixture", fx.dir, ...args], { env, stdio: "ignore" });
+    child.on("close", (code) => { resolveRun({ code, ms: Date.now() - started }); });
+  });
+}
+
+const servers: Server[] = [];
+afterEach(() => {
+  for (const server of servers.splice(0)) server.close();
+});
+
+/** A TCP port that accepts and never answers, as a notifier behind a broken link does. */
+function silentPort(): Promise<number> {
+  const sockets: Socket[] = [];
+  const server = createServer((socket) => sockets.push(socket));
+  server.on("close", () => { sockets.forEach((socket) => socket.destroy()); });
+  servers.push(server);
+  return new Promise((resolvePort) => server.listen(0, "127.0.0.1", () => { resolvePort((server.address() as { port: number }).port); }));
+}
+
+describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", () => {
+  it("pushes host, account, source, key fingerprint and time in UTC, never a command, and keeps the token out of argv", async () => {
+    const fx = fixture({ curl: "shim" });
+    expect((await run(fx)).code).toBe(0);
+    const sent = fx.sent();
+    expect(sent).toHaveLength(1);
+    const body = JSON.parse(sent[0]?.body ?? "") as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(KEYS);
+    expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", from_account: "admin", service: "sshd", source: "192.0.2.7", key: sshFingerprint(KEY.publicKey) });
+    expect(body.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    for (const text of [sent[0]?.body ?? "", sent[0]?.argv ?? ""]) {
+      expect(text).not.toContain("invented-secret-file");
+      expect(text).not.toContain("/bin/cat");
+      expect(text).not.toContain("pts");
+    }
+    expect(sent[0]?.argv).not.toContain(URL_TOKEN);
+    expect(sent[0]?.config).toContain(URL_TOKEN);
+    expect(fx.spool()).toEqual([]);
+  });
+
+  it("ends within its 5 s with a spooled finding when the notifier never answers", async () => {
+    const port = await silentPort();
+    const fx = fixture({ curl: "real", url: `https://127.0.0.1:${String(port)}/${URL_TOKEN}/fail` });
+    const { code, ms } = await run(fx);
+    expect(code).toBe(0);
+    expect(ms).toBeLessThan(5000);
+    const spooled = fx.spool();
+    expect(spooled).toHaveLength(1);
+    expect(JSON.parse(spooled[0] ?? "")).toMatchObject({ kind: "root-session", account: "root" });
+    expect(spooled[0]).not.toContain("invented-secret-file");
+    expect(fx.logged()).toContain("push failed: finding spooled");
+  }, 15_000);
+
+  it.each([
+    ["no config", { curl: "shim" as const, url: null }],
+    ["a config with another key", { curl: "shim" as const, config: "NOTIFY=https://deadman.invalid/x\n" }],
+    ["a URL that is not https", { curl: "shim" as const, url: "http://deadman.invalid/x/fail" }],
+    ["no curl", { curl: "none" as const }],
+    ["a check that refuses", { curl: "shim" as const, curlExit: 22 }],
+  ])("never fails the login with %s, and keeps the finding", async (_, input) => {
+    const fx = fixture(input);
+    const { code, ms } = await run(fx);
+    expect(code).toBe(0);
+    expect(ms).toBeLessThan(5000);
+    expect(fx.spool()).toHaveLength(1);
+  });
+
+  it("never fails the login with a full spool or a spool that is a file, and still pushes once", async () => {
+    const full = fixture({ curl: "shim" });
+    mkdirSync(join(full.dir, "spool"));
+    for (let i = 0; i < 100; i += 1) writeFileSync(join(full.dir, "spool", `f-20261117T000000Z-${String(i).padStart(8, "0")}`), "{}");
+    const blocked = fixture({ curl: "shim", curlExit: 7 });
+    writeFileSync(join(blocked.dir, "spool"), "");
+    expect((await run(full)).code).toBe(0);
+    expect(full.spool()).toHaveLength(100);
+    expect(full.logged()).toContain("spool full");
+    expect(JSON.parse(full.sent()[0]?.body ?? "")).toMatchObject({ kind: "root-session" });
+    expect((await run(blocked)).code).toBe(0);
+    expect(blocked.logged()).toContain("finding not spooled");
+  });
+
+  it("sends spooled findings at the next push and with --retry, oldest first", async () => {
+    const fx = fixture({ curl: "shim", curlExit: 7 });
+    await run(fx, { ...PAM_ENV, PAM_SERVICE: "sudo" });
+    await run(fx, { ...PAM_ENV, PAM_SERVICE: "su" });
+    expect(fx.spool()).toHaveLength(2);
+    writeFileSync(join(fx.dir, "curl-exit"), "0");
+    expect((await run(fx, {}, ["--retry"])).code).toBe(0);
+    expect(fx.spool()).toEqual([]);
+    const services = fx.sent().slice(-2).map((entry) => (JSON.parse(entry.body) as { service: string }).service);
+    expect(services).toEqual(["sudo", "su"]);
+  });
+
+  it("pushes nothing for a session of another account or at its close", async () => {
+    const fx = fixture({ curl: "shim" });
+    await run(fx, { ...PAM_ENV, PAM_USER: "nobody" });
+    await run(fx, { ...PAM_ENV, PAM_TYPE: "close_session" });
+    expect(fx.sent()).toEqual([]);
+    expect(fx.spool()).toEqual([]);
+  });
+
+  it("cleans PAM values and leaves the key empty without a public key", async () => {
+    const fx = fixture({ curl: "shim" });
+    await run(fx, { PAM_TYPE: "open_session", PAM_USER: "root", PAM_SERVICE: "login", PAM_RHOST: 'x"},"command":"y\\' });
+    const body = JSON.parse(fx.sent()[0]?.body ?? "") as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(KEYS);
+    expect(body).toMatchObject({ service: "login", source: "x????command?:?y?", key: null, from_account: null });
+  });
+});

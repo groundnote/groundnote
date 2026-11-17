@@ -1,0 +1,3 @@
+# The line the guide adds at the end of /etc/pam.d/sshd, /etc/pam.d/sudo, /etc/pam.d/su and /etc/pam.d/login
+# (docs/guide/root-session-push.md). `optional`: its result never decides a login. timeout ends the hook after 5 s.
+session optional pam_exec.so quiet seteuid /usr/bin/timeout -s KILL 5 /usr/local/sbin/groundnote-root-push
