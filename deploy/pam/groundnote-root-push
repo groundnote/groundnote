@@ -19,10 +19,13 @@
 # --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname and <dir>/spool instead of the host's paths and <dir>/bin
 # as PATH (test/deploy/root-push.test.ts); it is refused for uid 0, so no root run ever takes a fixture.
 
-# First of all, the resource limits the caller handed down (S1 of the security review of 4f-2): `ulimit -S -f 0` or a
-# small `-v` before `su -` would stop the spool write or curl. Soft and hard are set as root may; where a value cannot
-# be set (a run that is not root), the soft limit rises to the hard one, and a failure stops nothing. Limits of a cgroup
-# the caller set up stay: then the push may fail and the finding waits in the spool for the timer.
+# First of all, the resource limits the caller handed down (S1 of the security review of 4f-2): sudo's
+# restore_limits() gives the PAM session the caller's limits back, so on a stack whose pam_limits runs without
+# set_all (upstream Linux-PAM, RHEL) `ulimit -S -f 0` or a small `-v` before `sudo` would stop the spool write or
+# curl. su (util-linux resets FSIZE and AS itself) and sshd and login (no caller's limits) do not hand them on; the
+# hook lifts them for every service anyway. Soft and hard are set as root may; where a value cannot be set (a run that
+# is not root), the soft limit rises to the hard one, and a failure stops nothing. Limits of a cgroup the caller set
+# up stay: then the push may fail and the finding waits in the spool for the timer.
 lift() {
   ulimit -S -H "-$1" "$2" 2>/dev/null || ulimit -S "-$1" "$(ulimit -H "-$1" 2>/dev/null)" 2>/dev/null || true
 }
@@ -183,6 +186,13 @@ retry_spool() {
   done
 }
 
+# The caller's nice value and scheduling class are inherited as well: `nice -n 19` or SCHED_IDLE before `sudo` would
+# starve the push past its 5 s. Root may set priority 0 and SCHED_OTHER; a tool that is missing or refuses stops nothing.
+reset_priority() {
+  renice 0 -p "$$" >/dev/null 2>&1 || true
+  if command -v chrt >/dev/null 2>&1; then chrt -o -p 0 "$$" >/dev/null 2>&1 || true; fi
+}
+
 main() {
   local retry=false fixture='' finding file
   while [ "$#" -gt 0 ]; do
@@ -205,6 +215,7 @@ main() {
     CONFIG_OWNER=$(id -u)
     PATH=$fixture/bin
   fi
+  reset_priority
   if [ "$retry" = true ]; then
     read_config
     retry_spool "$RETRY_BATCH" 5 600

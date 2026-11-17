@@ -285,4 +285,16 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     expect(readdirSync(elsewhere)).toEqual([]);
     expect(fx.sent()).toHaveLength(1);
   });
+  it("sets priority 0 and SCHED_OTHER for itself, and a tool that refuses stops nothing", async () => {
+    const fx = fixture({ curl: "shim" });
+    for (const tool of ["renice", "chrt"]) writeFileSync(join(fx.dir, "bin", tool), `#!/bin/bash\nprintf '%s %s\\n' "${tool}" "$*" >> "${join(fx.dir, "priority")}"\nexit 1\n`, { mode: 0o755 });
+    const nice = process.platform === "linux" ? "renice -n 19 -p $$ >/dev/null" : "true";
+    expect((await runUnder(fx, nice)).code).toBe(0);
+    const lines = readFileSync(join(fx.dir, "priority"), "utf8").trim().split("\n");
+    expect(lines).toHaveLength(2);
+    const pid = /^renice 0 -p (\d+)$/.exec(lines[0] ?? "")?.[1];
+    expect(pid).toBeDefined();
+    expect(lines[1]).toBe(`chrt -o -p 0 ${pid ?? ""}`);
+    expect(fx.sent()).toHaveLength(1);
+  });
 });
