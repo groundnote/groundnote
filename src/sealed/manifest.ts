@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Failure, PinnedEpoch } from "./chain.js";
 import { canonicalJson, parseSignedStatement } from "./chain.js";
 import { notInFuture } from "./operation.js";
-import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
+import type { SignatureTimeout, SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
 import type { IntegrityReport, IntegrityValues, ManifestEpoch, SealedManifest, SealedSigner, SignerRole, SshFingerprint, SshPublicKey, StrictRecipientSet } from "./statements.js";
 import { IntegrityField, MAX_MANIFEST_BYTES, sshKeyBlob } from "./statements.js";
 
@@ -228,7 +228,7 @@ export async function verifyManifestScope(
   holderKeys: readonly SshPublicKey[],
   statement: Uint8Array,
   signature: string,
-): Promise<({ ok: true } & VerifiedManifestScope) | Failure<ManifestScopeCode>> {
+): Promise<({ ok: true } & VerifiedManifestScope) | Failure<ManifestScopeCode> | SignatureTimeout> {
   const strict = named.set;
   if (strict.instance !== ctx.instance) throw new Error("sealed: strict chain of another instance passed to verifyManifestScope");
   if (statement.byteLength > MAX_MANIFEST_BYTES) return { ok: false, code: "sealed-statement-invalid" };

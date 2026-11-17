@@ -146,7 +146,8 @@ export async function resume(input: ResumeInput): Promise<ResumeResult> {
 
 /**
  * `keyholder reset-state` after a restore of `state_dir` (U4): keeps the files, writes a new `state_id` and `fresh: true`,
- * and empties `manifest.json` where it is there (16.16 4f-1e-2).
+ * then empties `manifest.json` where it is there (16.16 4f-1e-2). The state first (4f-1e-2b-1 point 5): a crash between
+ * the two leaves a fresh state with the old lower bound, which is stricter, and a second `reset-state` empties it.
  */
 export async function resetState(input: ResumeInput): Promise<{ state_id: string }> {
   const state = openState(input);
@@ -155,8 +156,8 @@ export async function resetState(input: ResumeInput): Promise<{ state_id: string
     await state.writer.run(() => {
       spoolFresh(input.dir, input);
     });
-    await state.emptyIntegrity();
     await state.setState(next);
+    await state.emptyIntegrity();
     return { state_id: next.state_id };
   } finally {
     state.release();

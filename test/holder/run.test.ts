@@ -31,6 +31,19 @@ describe("the pause between two polls (R1)", () => {
   });
 });
 
+describe("the heartbeat with the integrity gate (4f-1e-2b-1 point 6, decided by the orchestrator, 2026-11-17)", () => {
+  it("withholds the ping at the start, so a poll that throws at every start leaves the dead-man check silent", async () => {
+    const { config } = holderFile(undefined, { integrity_gate: true });
+    const child = spawn(process.execPath, [...CLI, "keyholder", "run", "--config", config], { cwd: ROOT, env: ENV, stdio: ["pipe", "pipe", "pipe"] });
+    running = child;
+    // The invented `age` turns verification off, which withholds every ping with the reason verify-off; the gate's
+    // withholding comes first and names no reason.
+    const withheld = await waitForLine(child, "holder-heartbeat-withheld");
+    expect(withheld).not.toContain("verify-off");
+    await waitForLine(child, "holder-started");
+  }, 60_000);
+});
+
 describe("keyholder run, stop and resume as processes (T1)", () => {
   it("a second process sets the stop while run holds the lock, and run sees it without a restart", async () => {
     const { config, stateDir } = holderFile();

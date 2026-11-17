@@ -12,7 +12,16 @@ import { sshKeyBlob } from "./statements.js";
  */
 
 export type SshSignatureCode = "sealed-signature-malformed" | "sealed-not-a-signer" | "sealed-signature-invalid";
-export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: SshPublicKey } | { ok: false; code: SshSignatureCode };
+/**
+ * `timeout`: `ssh-keygen` was killed after `VERIFY_TIMEOUT_MS` and gave no verdict. Every caller refuses it as the invalid
+ * signature it was before; the holder's integrity check alone answers it as a transport error (16.16, 4f-1e-2b-1 point 8).
+ */
+export interface SignatureTimeout {
+  ok: false;
+  code: "sealed-signature-invalid";
+  timeout: true;
+}
+export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: SshPublicKey } | { ok: false; code: SshSignatureCode } | SignatureTimeout;
 
 /**
  * The holder's proof of possession of its `auth_key` at enrollment (D425). Not a statement of `SEALED_STATEMENTS`: it is
@@ -30,6 +39,8 @@ const ARMOR = /^-----BEGIN SSH SIGNATURE-----\n([A-Za-z0-9+/=\n]+)\n-----END SSH
 const MAGIC = Buffer.from("SSHSIG", "ascii");
 /** `ssh-keygen -Y verify` answers in milliseconds; a hang is a broken tool, not a slow signature. */
 const VERIFY_TIMEOUT_MS = 10_000;
+/** After SIGTERM at the timeout, SIGKILL for a child that does not end within this span (S3 of the review of 4f-1e-2b-1). */
+const VERIFY_KILL_GRACE_MS = 2_000;
 
 /** The fingerprint `ssh-keygen -lf` prints for `key`. */
 export function sshFingerprint(key: SshPublicKey): SshFingerprint {
@@ -71,12 +82,34 @@ export function resolveSshKeygen(configured: string): string {
   throw new Error("sealed-ssh-keygen-missing: no executable ssh-keygen at the configured path");
 }
 
-function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<number> {
+function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<{ code: number; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(keygen, args, { shell: false, stdio: ["pipe", "ignore", "ignore"], timeout: VERIFY_TIMEOUT_MS });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve(code ?? -1);
+    const child = spawn(keygen, args, { shell: false, stdio: ["pipe", "ignore", "ignore"] });
+    // Own timers rather than spawn's `timeout`: a timeout is only an end by a signal these timers sent (R5/S2), never an
+    // exit code after it nor a signal from elsewhere.
+    const sent = new Set<NodeJS.Signals>();
+    const kill = (signal: NodeJS.Signals): void => {
+      sent.add(signal);
+      child.kill(signal);
+    };
+    let hard: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => {
+      kill("SIGTERM");
+      hard = setTimeout(() => {
+        kill("SIGKILL");
+      }, VERIFY_KILL_GRACE_MS);
+    }, VERIFY_TIMEOUT_MS);
+    const clear = (): void => {
+      clearTimeout(timer);
+      clearTimeout(hard);
+    };
+    child.on("error", (error) => {
+      clear();
+      reject(error);
+    });
+    child.on("close", (code, signal) => {
+      clear();
+      resolve({ code: code ?? -1, timedOut: code === null && signal !== null && sent.has(signal) });
     });
     // ssh-keygen may exit before it read the whole message (a malformed signature file), which closes the pipe: that is
     // EPIPE and the exit code says why. Any other write error is a broken spawn and must not pass as an answer.
@@ -108,8 +141,8 @@ export async function verifySshSignature(input: {
     const sig = join(dir, "message.sig");
     writeFileSync(allowed, `signer namespaces="${input.namespace}" ${key}\n`, { mode: 0o600, flag: "wx" });
     writeFileSync(sig, input.signature, { mode: 0o600, flag: "wx" });
-    const code = await runVerify(input.keygen, ["-Y", "verify", "-f", allowed, "-I", "signer", "-n", input.namespace, "-s", sig], input.message);
-    if (code !== 0) return { ok: false, code: "sealed-signature-invalid" };
+    const { code, timedOut } = await runVerify(input.keygen, ["-Y", "verify", "-f", allowed, "-I", "signer", "-n", input.namespace, "-s", sig], input.message);
+    if (code !== 0) return timedOut ? { ok: false, code: "sealed-signature-invalid", timeout: true } : { ok: false, code: "sealed-signature-invalid" };
     return { ok: true, fingerprint: sshFingerprint(key), key };
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -61,7 +61,8 @@ export type IntegrityOutcome =
    * was checked before the deviation; a `seq` or `values` deviation of an unverified manifest stops all the same.
    */
   | { result: "deviation"; code: IntegrityCode; reason: IntegrityReason; fields: IntegrityField[]; verified: boolean }
-  | { result: "failed" };
+  /** No verdict: a transport error, or `timeout` where `ssh-keygen` was killed before it answered (4f-1e-2b-1 point 8). */
+  | { result: "failed"; cause?: "timeout" };
 
 /** The strict tier decides stop or wait at the signature; a standard tier `behind` or `ahead` only adds a wait (R1). */
 interface ScopeState {
@@ -132,7 +133,7 @@ async function scopeSignature(input: IntegrityInput, manifest: SealedManifest, b
   if (signature === undefined) return state === "equal" ? deviation("sealed-manifest-scope-signature", "missing") : "wait";
   const holderKeys = [...input.holderKeys, ...pinnedHolderKeys(input.served)];
   const verified = await verifyManifestScope(input.ctx, named, named.set.signers, holderKeys, bytes, signature.signature);
-  if (!verified.ok) return deviation("sealed-manifest-scope-signature", verified.code);
+  if (!verified.ok) return "timeout" in verified ? { result: "failed", cause: "timeout" } : deviation("sealed-manifest-scope-signature", verified.code);
   const counts = top.set.signers.some((signer) => sshFingerprint(signer.key) === verified.signer.fingerprint);
   return counts ? "counted" : "wait";
 }
@@ -153,6 +154,8 @@ export async function checkIntegrity(input: IntegrityInput): Promise<IntegrityOu
   }
   const waits = new Set<string>();
   let checked = 0;
+  // A timeout is no verdict: the other scopes and the values go on, and a deviation found there stops (S1 of the review).
+  let timedOut = false;
   for (const [pins, state] of states) {
     if (state.standardWaits || state.strict === "behind") waits.add(pins.scope);
     if (state.strict !== "equal" && state.strict !== "behind") {
@@ -160,12 +163,17 @@ export async function checkIntegrity(input: IntegrityInput): Promise<IntegrityOu
       continue;
     }
     const answer = await scopeSignature(input, manifest, bytes, signatures, pins, state.strict);
+    if (typeof answer !== "string" && answer.result === "failed") {
+      timedOut = true;
+      continue;
+    }
     if (typeof answer !== "string") return checked > 0 && answer.result === "deviation" ? { ...answer, verified: true } : answer;
     if (answer === "counted") checked += 1;
     if (answer === "wait") waits.add(pins.scope);
   }
   const values = compareIntegrity(report, manifest);
   if (!values.ok) return deviation(values.code, "values", values.fields, checked > 0);
+  if (timedOut) return { result: "failed", cause: "timeout" };
   if (waits.size > 0 || checked === 0) return { result: "wait", scopes: [...waits].sort() };
   return { result: "ok", manifest: { seq: manifest.seq, at: manifest.at, sha256 }, repeat: seq.repeat };
 }
