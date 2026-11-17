@@ -1,14 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
-import { canonicalJson } from "../../src/sealed/chain.js";
+import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import {
-  EXPIRY_GRACE_MS, grantReleaseCount, markExpired, openRelease, operationReleaseCount, readRelease, releaseOfGrant, releasesBetween, submitReport,
+  EXPIRY_GRACE_MS, grantReleaseCount, markExpired, openRelease, operationReleaseCount, readRelease, releaseOfGrant, releasesBetween, servedBy, submitReport,
   submitOutcome, type ReleaseContext,
 } from "../../src/sealed/releases.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { addEntity, emptyScope } from "../support/redaction.js";
-import { ageBlob, blob, entry, recipientSet, sealedInsert, sealedVersion, SIGNATURE, FINGERPRINT, SEALED_AT, seedOperations, sha256, subject } from "../support/sealed.js";
+import { ageBlob, blob, entry, sealedInsert, sealedVersion, SIGNATURE, FINGERPRINT, SEALED_AT, seedOperations, sha256, subject } from "../support/sealed.js";
 
 // The only writer of the release tables (architecture.md §16.14 4g, §16.17 4g-1). Keys are made by ssh-keygen in a tmpdir;
 // holders, grants and values are invented.
@@ -42,7 +42,13 @@ function scope(): Db {
     v: 1, instance: "inst-a", scope: "acme", tier: "standard", epoch: 1, strict_epoch: 1, created_at: SEALED_AT,
     recipients: [recipientEntry("always-on", tagRecipient(), keyA.publicKey, A), recipientEntry("interactive", tagRecipient(), keyB.publicKey, B), recipientEntry("recovery", recovery)],
   };
-  sealedInsert(db, "sealed_recipient_set", recipientSet("strict", 1));
+  // A parseable strict epoch: `openRelease` reads the stored chain to refuse a blob of a voided epoch (4g-2).
+  const strict = {
+    v: 1, instance: "inst-a", scope: "acme", tier: "strict", epoch: 1, created_at: SEALED_AT, kind_floors: {},
+    recipients: [recipientEntry("interactive", tagRecipient(), keyB.publicKey, B), recipientEntry("recovery", recovery)],
+    signers: [{ key: keyA.publicKey, role: "online" }, { key: keyB.publicKey, role: "recovery" }],
+  };
+  sealedInsert(db, "sealed_recipient_set", { tier: "strict", epoch: 1, statement: canonicalJson(strict), signature: SIGNATURE, signer_fingerprint: FINGERPRINT, received_at: SEALED_AT });
   sealedInsert(db, "sealed_recipient_set", { tier: "standard", epoch: 1, statement: canonicalJson(set), signature: SIGNATURE, signer_fingerprint: FINGERPRINT, received_at: SEALED_AT });
   sealedInsert(db, "sealed_entry", entry(1));
   sealedInsert(db, "sealed_version", sealedVersion("acme-s0001", 1));
@@ -91,6 +97,16 @@ describe("releases: requests and readers", () => {
     expect(grantReleaseCount(db, "service:3", NOW)).toBe(3);
     expect(grantReleaseCount(db, "service:4", NOW)).toBe(0);
     expect(releasesBetween(db, new Date("2026-11-10T00:00:00Z"), new Date("2026-11-11T00:00:00Z")).map((r) => r.outcome?.outcome ?? null).sort()).toEqual(["denied", "released", null].sort());
+  });
+
+  it("refuses to open a request for a blob of an epoch a stored rebase voided (condition of 4g-1 for 4g-2)", () => {
+    const db = scope();
+    const one = (db.prepare("SELECT statement FROM sealed_recipient_set WHERE tier = 'standard' AND epoch = 1").get() as { statement: string }).statement;
+    const rebase = { ...(JSON.parse(one) as Record<string, unknown>), epoch: 2, created_at: "2026-11-10T09:30:00Z", supersedes: { base: 0, base_sha256: null, voided: [epochSha256(one)] } };
+    sealedInsert(db, "sealed_recipient_set", { tier: "standard", epoch: 2, statement: canonicalJson(rebase), signature: SIGNATURE, signer_fingerprint: FINGERPRINT, received_at: SEALED_AT });
+    expect(servedBy(db, "acme-s0001", 1)).toEqual({ voided: true, alwaysOn: false });
+    expect(() => open(db)).toThrow("voided epoch");
+    expect(db.prepare("SELECT count(*) AS n FROM sealed_release").get()).toEqual({ n: 0 });
   });
 
   it("marks expired unsigned only after the grace, and once", () => {

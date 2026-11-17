@@ -608,10 +608,10 @@ describe("architecture", () => {
     expect(dynamic).toEqual(["src/ops/cli.ts → ../main.js"]);
   });
 
-  it("AT6: the CLI route table holds no decision, review, archive or approval route; export is its only approval-channel route", () => {
+  it("AT6: the CLI route table holds no decision, review, archive or approval route; the export and the release audit are its only approval-channel routes", () => {
     const routes = Object.values(CLI_ROUTES);
     expect(routes.filter((r) => CLI_FORBIDDEN_ROUTE.test(r.path)).map((r) => r.path)).toEqual([]);
-    expect(routes.filter((r) => r.channel === "approval").map((r) => `${r.method} ${r.path}`)).toEqual(["GET /v1/export/:scope"]);
+    expect(routes.filter((r) => r.channel === "approval").map((r) => `${r.method} ${r.path}`)).toEqual(["GET /v1/export/:scope", "GET /v1/sealed/releases"]);
     // `GET /health` (for doctor) is the one route outside /v1/ and /ops/, and it carries no credential.
     expect(routes.filter((r) => !r.path.startsWith(r.channel === "ops" ? "/ops/" : "/v1/")).map((r) => `${r.method} ${r.path} ${r.channel}`)).toEqual(["GET /health public"]);
   });

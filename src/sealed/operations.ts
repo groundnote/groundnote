@@ -14,7 +14,7 @@ import { notInFuture, operationLifetime, verifyOperation } from "./operation.js"
 import { SEALED_REF } from "./ref.js";
 import type { SealedOperation, SshFingerprint } from "./statements.js";
 import { GrantId, SealedRef, Sink } from "./statements.js";
-import { labelNamed, currentSubject, sealedSubject, type SubjectRow } from "./subjects.js";
+import { entityArchived, labelNamed, currentSubject, sealedSubject, type SubjectRow } from "./subjects.js";
 
 /**
  * Operations on the host (architecture.md §16.8, §16.14 4b, D434): the only writer of `sealed_operation`,
@@ -116,9 +116,7 @@ function refEntry(db: Db, scope: string, ref: string): { ok: true; entry: RefEnt
   const subject = subjectOf(current);
   if (subject.type !== "entity" || current.label === null) return { ok: true, entry: { ref, kind: entry.kind, subject } };
   const entityId = subject.ref.slice("entity/".length);
-  // A merge archives the given-up entity (16.4), so one status check refuses both (P12).
-  const status = db.prepare("SELECT status FROM entity_current WHERE id = ?").get(entityId) as { status: string } | undefined;
-  if (status === undefined || status.status === "archived") return failure("sealed-subject-archived");
+  if (entityArchived(db, entityId)) return failure("sealed-subject-archived");
   const named = labelNamed(db, entityId, current.label);
   return {
     ok: true,
