@@ -13,8 +13,11 @@
 #
 # It never holds up or fails a login: the PAM line is optional and bounded to 5 s by timeout, every path of a PAM run
 # ends with exit 0, the push itself takes at most 3 s, the spool is written before the push, so a run killed after the
-# spool write leaves its finding. Without the config, curl, network or room in the spool (100 findings) the session goes on; a finding that
-# found no room is still pushed once and named in the system log.
+# spool write leaves its finding. Without the config, curl, network or room in the spool (100 findings) the session goes
+# on; a finding that found no room is still pushed once and named in the system log.
+#
+# Beside it the journal service groundnote-root-watch reads the same session from the journal and pushes it too
+# (§16.16 "As built, 4f-2b-1"); the finding says which way it came, "via":"hook" here. No dedup between the two (S12).
 #
 # --fixture <dir> takes <dir>/root-push.conf, <dir>/hostname and <dir>/spool instead of the host's paths and <dir>/bin
 # as PATH (test/deploy/root-push.test.ts); it is refused for uid 0, so no root run ever takes a fixture.
@@ -96,9 +99,10 @@ root_session() {
 payload() {
   local at
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":%s,"source":%s,"key":%s,"at":"%s"}\n' \
+  printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":%s,"source":%s,"key":%s,%s}\n' \
     "$(field "$(host_name)")" "$(field "$(clean "${PAM_USER:-}")")" "$(field "$(clean "${PAM_RUSER:-}")")" \
-    "$(field "$(clean "${PAM_SERVICE:-}")")" "$(field "$(clean "${PAM_RHOST:-}")")" "$(field "$(fingerprint)")" "$at"
+    "$(field "$(clean "${PAM_SERVICE:-}")")" "$(field "$(clean "${PAM_RHOST:-}")")" "$(field "$(fingerprint)")" \
+    "\"at\":\"$at\",\"via\":\"hook\""
 }
 
 # The one key FAIL_URL, an https URL without blank, quote or backslash; anything else leaves FAIL_URL empty.

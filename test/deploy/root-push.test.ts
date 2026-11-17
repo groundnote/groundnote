@@ -17,7 +17,7 @@ const SCRIPT = join(import.meta.dirname, "../../deploy/pam/groundnote-root-push"
 const TOOLS = ["id", "date", "mktemp", "mv", "rm", "tr", "sed", "head", "awk", "ssh-keygen", "uname", "mkdir", "cat", "sleep", "find"];
 const URL_TOKEN = "invented-check-token";
 const COMMAND = "/bin/cat /etc/invented-secret-file";
-const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at"];
+const KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via"];
 
 function realPath(tool: string): string {
   for (const dir of ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin"]) {
@@ -34,7 +34,7 @@ n=1
 while [ -e "$dir/sent/$n.argv" ]; do n=$((n + 1)); done
 printf '%s\\n' "$@" > "$dir/sent/$n.argv"
 printf '%s %s\\n' "$(ulimit -S -v)" "$(ulimit -S -f)" > "$dir/sent/$n.limits"
-[ -e "$dir/curl-sleep" ] && sleep "$(cat "$dir/curl-sleep")"
+if [ -e "$dir/curl-sleep" ]; then : > "$dir/curl-started"; sleep "$(cat "$dir/curl-sleep")"; fi
 while [ "$#" -gt 0 ]; do
   case $1 in
     -K) cat "$2" > "$dir/sent/$n.config"; shift ;;
@@ -111,15 +111,18 @@ function runUnder(fx: Fixture, limits: string, env: Record<string, string> = PAM
   });
 }
 
-/** The hook's whole process group killed by SIGKILL after `ms`, as `timeout -s KILL` does, curl included (R1, R9). */
-function runKilled(fx: Fixture, ms: number): Promise<void> {
+/**
+ * The hook's whole process group killed by SIGKILL, as `timeout -s KILL` does, curl included (R1, R9), once the curl
+ * shim shows the push has started, so the kill lands during the push however slow the host is.
+ */
+function runKilledDuringPush(fx: Fixture): Promise<void> {
   return new Promise((resolveRun) => {
     const child = spawn(SCRIPT, ["--fixture", fx.dir], { env: PAM_ENV, stdio: "ignore", detached: true });
-    const timer = setTimeout(() => {
-      if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-    }, ms);
+    const timer = setInterval(() => {
+      if (existsSync(join(fx.dir, "curl-started")) && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    }, 20);
     child.on("close", () => {
-      clearTimeout(timer);
+      clearInterval(timer);
       resolveRun();
     });
   });
@@ -148,7 +151,7 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     expect(sent).toHaveLength(1);
     const body = JSON.parse(sent[0]?.body ?? "") as Record<string, unknown>;
     expect(Object.keys(body)).toEqual(KEYS);
-    expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", from_account: "admin", service: "sshd", source: "192.0.2.7", key: sshFingerprint(KEY.publicKey) });
+    expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", from_account: "admin", service: "sshd", source: "192.0.2.7", key: sshFingerprint(KEY.publicKey), via: "hook" });
     expect(body.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     for (const text of [sent[0]?.body ?? "", sent[0]?.argv ?? ""]) {
       expect(text).not.toContain("invented-secret-file");
@@ -270,10 +273,10 @@ describe.skipIf(process.getuid?.() === 0)("root-session push hook (fixture)", ()
     expect(JSON.parse(fx.sent()[0]?.body ?? "")).toMatchObject({ account: "gn-invented-none" });
   });
 
-  it("leaves exactly one finding in the spool when killed during the push (R1)", async () => {
+  it("leaves exactly one finding in the spool when killed during the push (R1)", { timeout: 30_000 }, async () => {
     const fx = fixture({ curl: "shim" });
-    writeFileSync(join(fx.dir, "curl-sleep"), "10");
-    await runKilled(fx, 1000);
+    writeFileSync(join(fx.dir, "curl-sleep"), "30");
+    await runKilledDuringPush(fx);
     const spooled = fx.spool();
     expect(spooled).toHaveLength(1);
     expect(JSON.parse(spooled[0] ?? "")).toMatchObject({ kind: "root-session", account: "root" });
