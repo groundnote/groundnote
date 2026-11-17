@@ -149,6 +149,8 @@ interface FixtureOptions {
   managerEnv?: string;
   /** Further host files (an EnvironmentFile, /proc/<pid>/cmdline, nsswitch.conf, sssd.conf) with this content. */
   hostFiles?: Record<string, string>;
+  /** Further host paths as symlinks to these (relative) targets, made after `hostFiles`. */
+  hostLinks?: Record<string, string>;
 }
 
 /** The global commands and their users, none set. */
@@ -444,6 +446,10 @@ function makeFixture(options: FixtureOptions = {}): string {
   mkdirSync(join(fixture, "bin"));
   tree(root, options);
   for (const [path, text] of Object.entries(options.hostFiles ?? {})) put(root, path, text);
+  for (const [path, target] of Object.entries(options.hostLinks ?? {})) {
+    mkdirSync(dirname(join(root, path)), { recursive: true, mode: 0o755 });
+    symlinkSync(target, join(root, path));
+  }
   answers(fixture, options);
   fakes(fixture, join(fixture, "bin"), join(fixture, "argv.log"));
   writeFileSync(join(fixture, "argv.log"), "");
@@ -1741,5 +1747,71 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: compat li
     ["passwd_compat and group_compat name files", "passwd: compat\ngroup: compat\npasswd_compat: files\ngroup_compat: files systemd\n"],
   ])("writes the report with a Match User block when %s", (_name, nsswitch) => {
     parsed(run(makeFixture({ hostFiles: { "/etc/nsswitch.conf": nsswitch }, sshdConf: MATCH_USER })));
+  });
+});
+
+/*
+ * RHEL's crypto policy for sshd, decided by the coordinator, 2026-11-17. The unit files of RHEL 8 and 9 follow the
+ * spec files of c8s and c9s; the content of opensshserver.config, of /etc/sysconfig/sshd and of 50-redhat.conf is
+ * built from what is known, not proven on a real host. A fixture's symlink is relative, since an absolute target
+ * would leave the fixture's root.
+ */
+const CRYPTO = "/etc/crypto-policies/back-ends/opensshserver.config";
+const CRYPTO_TARGET = "/usr/share/crypto-policies/DEFAULT/opensshserver.txt";
+const CRYPTO_LINK = { [CRYPTO]: "../../../usr/share/crypto-policies/DEFAULT/opensshserver.txt" };
+const RHEL8_POLICY = "CRYPTO_POLICY='-oCiphers=aes256-gcm@openssh.com,aes128-ctr -oMACs=hmac-sha2-256-etm@openssh.com -oGSSAPIKexAlgorithms=gss-curve25519-sha256- -o KexAlgorithms=curve25519-sha256 -oHostKeyAlgorithms=ssh-ed25519 -oPubkeyAcceptedKeyTypes=ssh-ed25519 -oCASignatureAlgorithms=ssh-ed25519'\n";
+const RHEL9_POLICY = "Ciphers aes256-gcm@openssh.com,aes128-ctr\nMACs hmac-sha2-256-etm@openssh.com\nKexAlgorithms curve25519-sha256\nRequiredRSASize 2048\n";
+const rhel8 = (policy: string, sysconfig = "# invented\n") => ({
+  units: { "sshd.service": sshdUnit({ id: "sshd.service", exec: ["/usr/sbin/sshd -D $OPTIONS $CRYPTO_POLICY"], files: [CRYPTO, "/etc/sysconfig/sshd"] }) },
+  hostFiles: { [CRYPTO_TARGET]: policy, "/etc/sysconfig/sshd": sysconfig },
+  hostLinks: CRYPTO_LINK,
+});
+const rhel9 = (policy: string, include = CRYPTO) => ({
+  sshdConf: `# invented\nInclude ${include}\n`,
+  sshdConfName: "50-redhat.conf",
+  hostFiles: { [CRYPTO_TARGET]: policy },
+  hostLinks: CRYPTO_LINK,
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: RHEL's crypto policy and the ExecStart block (as built, gaps)", () => {
+  it("passes RHEL 8's $CRYPTO_POLICY to sshd -T and pins opensshserver.config in files.sshd", () => {
+    const result = run(makeFixture(rhel8(RHEL8_POLICY)));
+    const report = parsed(result);
+    expect(result.argv).toContain("sshd\0-T\0-o\0Ciphers=aes256-gcm@openssh.com,aes128-ctr\0-o\0MACs=hmac-sha2-256-etm@openssh.com\0");
+    expect(result.argv).toContain("-o\0KexAlgorithms=curve25519-sha256\0");
+    expect(report.values.files.sshd).toContainEqual({ path: CRYPTO, sha256: sha(CRYPTO_LINK[CRYPTO]), content_sha256: sha(RHEL8_POLICY) });
+  });
+
+  it("reads RHEL 9's Include of opensshserver.config through the walk and pins it in files.sshd", () => {
+    const report = parsed(run(makeFixture(rhel9(RHEL9_POLICY))));
+    expect(report.values.files.sshd).toContainEqual({ path: CRYPTO, sha256: sha(CRYPTO_LINK[CRYPTO]), content_sha256: sha(RHEL9_POLICY) });
+  });
+
+  it.each([
+    ["RHEL 8's policy sets another keyword", rhel8("CRYPTO_POLICY='-oCiphers=aes128-ctr -oPermitRootLogin=yes'\n"), "-oPermitRootLogin=yes in CRYPTO_POLICY, which may hold only"],
+    ["RHEL 8's policy sets a value of the report", rhel8("CRYPTO_POLICY='-oAuthorizedKeysCommand=/usr/local/bin/keys'\n"), "in CRYPTO_POLICY, which may hold only"],
+    ["RHEL 8's policy holds a word without -o", rhel8("CRYPTO_POLICY='Ciphers=aes128-ctr'\n"), "Ciphers=aes128-ctr in CRYPTO_POLICY"],
+    ["/etc/sysconfig/sshd sets CRYPTO_POLICY too", rhel8(RHEL8_POLICY, "CRYPTO_POLICY=-oCiphers=aes128-ctr\n"), "sets CRYPTO_POLICY, which the report takes only from"],
+    ["RHEL 9's policy sets another keyword", rhel9("Ciphers aes128-ctr\nPermitRootLogin yes\n"), "line 2: PermitRootLogin, while the crypto policy may set only"],
+    ["RHEL 9's policy holds a Match block", rhel9("Match All\n  Ciphers aes128-ctr\n"), "line 1: Match, while the crypto policy may set only"],
+    ["an Include names another file of crypto-policies", rhel9(RHEL9_POLICY, "/etc/crypto-policies/back-ends/openssh.config"), "an Include of files outside /etc/ssh/sshd_config.d/"],
+    ["ExecStart= shows no full block", { units: { "ssh.service": "Id=ssh.service\nLoadState=loaded\nMainPID=0\nExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D ; ignore_errors=no ; start_time=[n/a] }\n" } }, "an ExecStart= the report cannot read"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it.each([
+    ["RHEL 8", rhel8(RHEL8_POLICY)],
+    ["RHEL 9", rhel9(RHEL9_POLICY)],
+  ] as const)("stops without a report when %s's policy file is open to the group", (_name, options) => {
+    const fixture = makeFixture({ ...options, oldReport: "old\n" });
+    chmodSync(join(fixture, "root", CRYPTO_TARGET), 0o664);
+    const result = run(fixture);
+    expect(result.stderr).toContain("a file that root does not own or that group or others may write");
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
   });
 });

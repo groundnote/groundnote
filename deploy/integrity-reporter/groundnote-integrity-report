@@ -11,7 +11,8 @@
 # 5 a host value could not be read, 6 the walk failed or passed its timeout, 7 a list past its bound,
 # 8 fs.protected_hardlinks is not 1, 9 an sshd configuration the report cannot vouch for: one of its seven sshd values,
 # HostbasedAuthentication, IgnoreRhosts, IgnoreUserKnownHosts, GSSAPIAuthentication, PubkeyAuthentication or an Include
-# in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/, a symlinked sshd_config.d
+# in a Match block on a connection's criterion, an Include outside /etc/ssh/sshd_config.d/ (but RHEL's crypto policy,
+# which may set only crypto keywords, as RHEL 8's $CRYPTO_POLICY may), a symlinked sshd_config.d
 # or one holding a FIFO or device, a file of the configuration (or a symlink's target) that is no regular file or not
 # root's alone, or along a level or symlink not root's alone, no openat2, a line outside the grammar of SSHD_PL, a
 # keyword sshd -T lacks, a command line of the sshd unit the report cannot read or that sets one of the seven values,
@@ -43,7 +44,12 @@ readonly SSHD_UNITS=(ssh.service sshd.service)
 readonly SSHD_SOCKETS=(ssh.socket sshd.socket)
 readonly SSHD_BINARIES=(/usr/sbin/sshd /usr/bin/sshd /sbin/sshd)
 # The variables an sshd unit may name in its ExecStart: Debian's from /etc/default/ssh, RHEL's from /etc/sysconfig/sshd.
-readonly SSHD_VARIABLES=(SSHD_OPTS OPTIONS)
+readonly SSHD_VARIABLES=(SSHD_OPTS OPTIONS CRYPTO_POLICY)
+# RHEL's crypto policy for sshd: RHEL 8 hands it to ExecStart as $CRYPTO_POLICY, RHEL 9 names it in an Include. Only
+# these keywords may stand in it (decided by the coordinator, 2026-11-17).
+readonly CRYPTO_CONFIG=/etc/crypto-policies/back-ends/opensshserver.config
+readonly CRYPTO_KEYWORDS=(ciphers macs kexalgorithms gssapikexalgorithms hostkeyalgorithms pubkeyacceptedkeytypes
+  pubkeyacceptedalgorithms casignaturealgorithms hostbasedacceptedalgorithms requiredrsasize)
 # The keywords an `-o` of the running sshd must not set: the seven values of the report, the old name of the first,
 # and Match and Include, which sshd refuses on its command line anyway.
 readonly SSHD_OPTION_REFUSED=(match include authorizedkeysfile authorizedkeysfile2 authorizedkeyscommand
@@ -188,6 +194,14 @@ sub read_link_target {
 }
 my $text;
 if (defined $real) { $text = read_link_target(); } else { binmode STDIN; $text = do { local $/; <STDIN> } // ""; }
+# `raw` hands the bytes of a file read along levels of root alone on unchanged, for ENV_PL (RHEL 8 crypto policy).
+if ($want eq "raw") { binmode STDOUT; print $text; exit 0; }
+# RHEL 9 names its crypto policy by this one Include; that file may hold only the crypto keywords (decided by the
+# coordinator, 2026-11-17).
+my $crypto = "/etc/crypto-policies/back-ends/opensshserver.config";
+my %crypto_keys = map { $_ => 1 } qw(ciphers macs kexalgorithms gssapikexalgorithms hostkeyalgorithms
+  pubkeyacceptedkeytypes pubkeyacceptedalgorithms casignaturealgorithms hostbasedacceptedalgorithms requiredrsasize);
+my $included = 0;
 my $connection = ", on another criterion than User, Group or All; sshd -T -C user=<account> cannot resolve it";
 $text =~ /[\0\r]/ and stop(": a NUL or CR byte, where sshd and the report could split the lines apart");
 my %watched = map { $_ => 1 } qw(authorizedkeysfile authorizedkeyscommand authorizedkeyscommanduser trustedusercakeys
@@ -215,6 +229,7 @@ for my $line (split /\n/, $text) {
     or stop(" line $n: a keyword that is not a letter, then letters or digits, followed by blanks or one =");
   my ($keyword, $rest) = ($1, $2);
   my $key = lc $keyword;
+  $path eq $crypto && !$crypto_keys{$key} and stop(" line $n: $keyword, while the crypto policy may set only Ciphers, MACs, KexAlgorithms, GSSAPIKexAlgorithms, HostKeyAlgorithms, PubkeyAcceptedKeyTypes, PubkeyAcceptedAlgorithms, CASignatureAlgorithms, HostbasedAcceptedAlgorithms and RequiredRSASize");
   if ($key eq "match" || $key eq "include") {
     $rest =~ /[\x27"\\#]/ and stop(" line $n: a quote, backslash or # in the $keyword line, whose words only sshd splits");
   }
@@ -230,6 +245,7 @@ for my $line (split /\n/, $text) {
     $block eq "" or stop(" line $n: an Include in the Match block of $block$connection");
     @words or stop(" line $n: an Include without a file");
     for my $word (@words) {
+      if ($word eq $crypto) { $included = 1; next; }
       $word =~ m{^(?:/etc/ssh/)?sshd_config\.d/([^/]+)\z} && $1 ne "." && $1 ne ".."
         or stop(" line $n: an Include of files outside /etc/ssh/sshd_config.d/ the report does not read");
     }
@@ -238,6 +254,8 @@ for my $line (split /\n/, $text) {
   }
 }
 if (defined $real) {
+  $| = 1;
+  print "include $crypto\n" if $included;
   open(my $h, "|-", "sha256sum", "-b") or die "cannot run sha256sum: $!\n";
   binmode $h;
   print $h $text;
@@ -489,6 +507,11 @@ SSHD_OPTIONS=()
 SSHD_FROM=""
 SSHD_SEEN=()
 UNIT_OPTIONS=()
+# How the crypto policy of RHEL comes in, `include` (9) or `env` (8), empty for none; its temporary copy; the value of a
+# variable of ExecStart.
+SSHD_CRYPTO=""
+TMP_CRYPTO=""
+VAR_VALUE=""
 MANAGER_ENV=""
 MOUNTS=""
 DOCKER_ROOT=""
@@ -501,6 +524,7 @@ die() {
 
 cleanup() {
   if [[ -n $TMP_REPORT && -e $TMP_REPORT ]]; then rm -f -- "$TMP_REPORT"; fi
+  if [[ -n $TMP_CRYPTO && -e $TMP_CRYPTO ]]; then rm -f -- "$TMP_CRYPTO"; fi
 }
 trap cleanup EXIT
 
@@ -822,7 +846,9 @@ collect_files() {
     printf '{"groundnote_json":'
     files_value "${gj[@]}"
     printf ',"sshd":'
-    files_value sshd:/etc/ssh/sshd_config sshd:/etc/ssh/sshd_config.d/
+    local -a crypto=()
+    if [[ -n $SSHD_CRYPTO ]]; then crypto=("sshd:$CRYPTO_CONFIG"); fi
+    files_value sshd:/etc/ssh/sshd_config sshd:/etc/ssh/sshd_config.d/ "${crypto[@]}"
     printf ',"pam":'
     files_value /etc/pam.d/
     printf ',"sudoers":'
@@ -979,8 +1005,10 @@ scan_sshd_file() {
   if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
   out=$(perl -e "$SSHD_PL" -- "$path" "$ROOT$path" "${FIXTURE_UID:-0}" "$owners" "$ROOT") || rc=$?
   ((rc != 9)) || die 9 "$(printf '%q' "$path")$out; no report written"
-  [[ $rc == 0 && $out =~ ^([0-9a-f]{64})\ \*-$ ]] || die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
-  SSHD_CONTENT[$path]=${BASH_REMATCH[1]}
+  [[ $rc == 0 && $out =~ ^(include\ /etc/crypto-policies/back-ends/opensshserver\.config$'\n')?([0-9a-f]{64})\ \*-$ ]] ||
+    die 5 "$(printf '%q' "$path"): cannot read the sshd configuration"
+  SSHD_CONTENT[$path]=${BASH_REMATCH[2]}
+  if [[ -n ${BASH_REMATCH[1]} ]]; then SSHD_CRYPTO=include; fi
 }
 
 # S5 of the security review of the Match blocks (decided by the orchestrator, 2026-11-16): sshd loads whatever its
@@ -1167,10 +1195,11 @@ check_sshd_sockets() {
   done
 }
 
-# The value an sshd unit's ExecStart gets for $<name>: from its EnvironmentFiles in their order, each read by ENV_PL,
-# the last one setting it winning. A value from anywhere else, the unit's Environment= or UnsetEnvironment= or the
-# service manager's environment (which PassEnvironment= draws on), stops the run (exit 9): the report would have to
-# rank sources as systemd does (decided by the orchestrator, 2026-11-17).
+# The value an sshd unit's ExecStart gets for $<name>, into VAR_VALUE: from its EnvironmentFiles in their order, each
+# read by ENV_PL, the last one setting it winning. A value from anywhere else, the unit's Environment= or
+# UnsetEnvironment= or the service manager's environment (which PassEnvironment= draws on), stops the run (exit 9): the
+# report would have to rank sources as systemd does (decided by the orchestrator, 2026-11-17). $CRYPTO_POLICY comes
+# from RHEL 8's crypto policy alone (crypto_policy).
 sshd_variable() {
   local unit=$1 name=$2 environment=$3 unset_list=$4 file out rc value="" re
   shift 4
@@ -1180,14 +1209,68 @@ sshd_variable() {
   re="(^|"$'\n'")$name="
   [[ ! $MANAGER_ENV =~ $re ]] || die 9 "the environment of the service manager sets $name; no report written"
   for file in "$@"; do
+    if [[ $file == "$CRYPTO_CONFIG" ]]; then
+      crypto_read "$name"
+      [[ -z $VAR_VALUE || $name == CRYPTO_POLICY ]] ||
+        die 9 "$CRYPTO_CONFIG sets $name, while it may set only CRYPTO_POLICY; no report written"
+      if [[ $name == CRYPTO_POLICY ]]; then crypto_policy; fi
+      value=$VAR_VALUE
+      continue
+    fi
     rc=0
     out=$(perl -e "$ENV_PL" -- "$ROOT$file" "$name") || rc=$?
     ((rc != 66)) || continue
     ((rc != 9)) || die 9 "$(printf '%q' "$file")$out; no report written"
     ((rc == 0)) || die 5 "$(printf '%q' "$file"): cannot read this environment file of $unit"
+    [[ -z $out ]] || [[ $name != CRYPTO_POLICY ]] ||
+      die 9 "$(printf '%q' "$file") sets CRYPTO_POLICY, which the report takes only from $CRYPTO_CONFIG; no report written"
     if [[ -n $out ]]; then value=${out#set }; fi
   done
-  printf '%s' "$value"
+  VAR_VALUE=$value
+}
+
+# RHEL 8's crypto policy, CRYPTO_CONFIG as an EnvironmentFile (decided by the coordinator, 2026-11-17): it goes through
+# the walk of SSHD_PL like a file of the configuration (levels and target root's alone, usually a symlink into
+# /usr/share/crypto-policies/), its bytes, copied to a temporary file in the report directory, through ENV_PL for the
+# variable named, into VAR_VALUE (empty when unset or when the file is not there); its hash stands in `files.sshd`.
+crypto_read() {
+  local name=$1 rc=0 out owners=-
+  VAR_VALUE=""
+  [[ -e $ROOT$CRYPTO_CONFIG || -L $ROOT$CRYPTO_CONFIG ]] || return 0
+  if [[ -n $FIXTURE ]]; then owners=$FIXTURE/owners; fi
+  TMP_CRYPTO=$(mktemp)
+  perl -e "$SSHD_PL" -- "$CRYPTO_CONFIG" "$ROOT$CRYPTO_CONFIG" "${FIXTURE_UID:-0}" "$owners" "$ROOT" raw >"$TMP_CRYPTO" || rc=$?
+  if ((rc == 9)); then
+    IFS= read -r out <"$TMP_CRYPTO" || true
+    die 9 "$CRYPTO_CONFIG$out; no report written"
+  fi
+  ((rc == 0)) || die 5 "$CRYPTO_CONFIG: cannot read it"
+  SSHD_CONTENT[$CRYPTO_CONFIG]=$(sha256_stdin <"$TMP_CRYPTO")
+  SSHD_CRYPTO="env"
+  out=$(perl -e "$ENV_PL" -- "$TMP_CRYPTO" "$name") || rc=$?
+  rm -f -- "$TMP_CRYPTO"
+  TMP_CRYPTO=""
+  ((rc != 9)) || die 9 "$CRYPTO_CONFIG$out; no report written"
+  ((rc == 0)) || die 5 "$CRYPTO_CONFIG: cannot read it"
+  VAR_VALUE=${out#set }
+}
+
+# The value of $CRYPTO_POLICY in VAR_VALUE may hold only `-o<Keyword>=<value>` or `-o <Keyword>=<value>` with a keyword
+# of CRYPTO_KEYWORDS; anything else stops the run (exit 9).
+crypto_policy() {
+  local word i=0
+  local -a words=()
+  read -r -a words <<<"$VAR_VALUE"
+  while ((i < ${#words[@]})); do
+    word=${words[i]}
+    i=$((i + 1))
+    if [[ $word == -o && i -lt ${#words[@]} ]]; then
+      word=-o${words[i]}
+      i=$((i + 1))
+    fi
+    if [[ $word =~ ^-o([A-Za-z]+)= ]] && in_list "${BASH_REMATCH[1],,}" "${CRYPTO_KEYWORDS[@]}"; then continue; fi
+    die 9 "$CRYPTO_CONFIG: $(printf '%q' "$word") in CRYPTO_POLICY, which may hold only -o with a keyword of the crypto policy; no report written"
+  done
 }
 
 # One argument of sshd that takes a value: -f only with the file the report reads, -o only as Keyword=value of plain
@@ -1226,8 +1309,8 @@ sshd_running() {
 # -4, -6, -f with /etc/ssh/sshd_config and -o Keyword=value; anything else stops the run (exit 9). The -o options go to
 # every `sshd -T`, so the report shows what the running daemon applies; two units with different ones stop the run.
 check_sshd_unit() {
-  local unit=$1 show line id="" load="" pid="" exec="" environment="" unset_list="" path argv token value arg i=0 count=0
-  local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; '
+  local unit=$1 show line id="" load="" pid="" exec="" environment="" unset_list="" path argv token arg i=0 count=0
+  local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; start_time=\[[^]]*\] ; stop_time=\[[^]]*\] ; pid=[0-9]+ ; code=[^ ;]+ ; status=[^ ;]+ \}$'
   local -a files=() tokens=() args=() words=()
   show=$(systemctl show --property=Id,LoadState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles -- "$unit")
   while IFS= read -r line; do
@@ -1269,8 +1352,8 @@ check_sshd_unit() {
     if [[ $token != \$* ]] || ! in_list "${token#\$}" "${SSHD_VARIABLES[@]}"; then
       die 9 "$unit: $token in ExecStart=, a variable the report does not read; no report written"
     fi
-    value=$(sshd_variable "$unit" "${token#\$}" "$environment" "$unset_list" "${files[@]}")
-    read -r -a words <<<"$value"
+    sshd_variable "$unit" "${token#\$}" "$environment" "$unset_list" "${files[@]}"
+    read -r -a words <<<"$VAR_VALUE"
     args+=("${words[@]}")
   done
   UNIT_OPTIONS=()
@@ -2025,6 +2108,8 @@ main() {
   read_key
   check_nss_case
   check_sshd_match
+  # RHEL 9: the crypto policy an Include names goes through the same walk and grammar, its keywords restricted.
+  if [[ $SSHD_CRYPTO == include ]]; then scan_sshd_file "$CRYPTO_CONFIG"; fi
   check_sshd_units
   docker=$(collect_docker)
   accounts=$(collect_accounts)

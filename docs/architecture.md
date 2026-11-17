@@ -6361,7 +6361,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      but the reader stops first with exit 9, since `check_sshd_match` runs before any `sshd -T` (R8 of the review,
      2026-11-17);
   7. an `Include` names anything but entries directly in `/etc/ssh/sshd_config.d/` (relative ones below `/etc/ssh`,
-     as sshd takes them; no `..`, no subdirectory);
+     as sshd takes them; no `..`, no subdirectory), with one named exception since "As built, gaps" (e): exactly
+     `/etc/crypto-policies/back-ends/opensshserver.config`;
   8. `sshd_config.d` is a symlink: those files would stand neither in `files.sshd` nor in the check; or an entry
      directly in it is neither a regular file, a symlink nor a directory, such as a FIFO or a device, which sshd's glob
      would load and the report could neither hash nor read without blocking (S5 of the security review of the Match
@@ -6505,11 +6506,30 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   stand in no `getent passwd`, so the report lists neither them nor their key files; a global keys or principals
   command or a CA without a principals file, which open such accounts, stays visible in `accounts.sshd`. The title
   joins the words by blanks, so it cannot tell `-o A=b` from one word `-o A=b`; the check of `argv[]` above refuses
-  every such word in the unit. Tests: `test/deploy/integrity-reporter.test.ts` (the groups "the command line of
+  every such word in the unit. (e) **RHEL's crypto policy and the `ExecStart` block** (the formats checked by the
+  coordinator's reading of the sources on 2026-11-17, decided by the coordinator): `systemctl show` prints each entry
+  as `{ path=… ; argv[]=… ; ignore_errors=… ; start_time=[…] ; stop_time=[…] ; pid=… ; code=… ; status=… }` with the
+  words of `argv[]` joined by blanks and not expanded; the reporter takes exactly this block, `path=` equal to
+  `argv[0]`, and stops on any other form or on more than one entry. RHEL 8 starts `sshd -D $OPTIONS
+  $CRYPTO_POLICY` with `EnvironmentFile=-/etc/crypto-policies/back-ends/opensshserver.config`: `$CRYPTO_POLICY` is
+  taken only from that file, which goes through the walk of `SSHD_PL` (levels and target root's alone, usually a
+  symlink into `/usr/share/crypto-policies/`), is read by `ENV_PL` from the bytes the walk read and stands with
+  `content_sha256` in `files.sshd`; its value may hold only `-o<Keyword>=<value>` or `-o <Keyword>=<value>` with
+  `Ciphers`, `MACs`, `KexAlgorithms`, `GSSAPIKexAlgorithms`, `HostKeyAlgorithms`, `PubkeyAcceptedKeyTypes`,
+  `PubkeyAcceptedAlgorithms`, `CASignatureAlgorithms`, `HostbasedAcceptedAlgorithms` or `RequiredRSASize`, and these
+  `-o` go to `sshd -T` like every other; another environment file setting it stops the run. RHEL 9 names the same
+  file by an `Include` in `sshd_config.d/50-redhat.conf`: that exact path is the one exception of rule 7, the file
+  goes through the same walk and grammar, may set only these keywords (no `Match`, no `Include`) and stands with
+  `content_sha256` in `files.sshd`. Each departure stops the run with exit 9. Proof on Debian 12 and on RHEL 8 and 9
+  is open: the fixtures follow the unit files of the distributions, while the content of `/etc/sysconfig/sshd`,
+  `50-redhat.conf`, `opensshserver.config`, `ssh.socket` and `ssh@.service` and `systemctl show` of a template are
+  built from what is known, not from a real host. Tests: `test/deploy/integrity-reporter.test.ts` (the groups "the command line of
   sshd" and "names without regard to case": the options of `/etc/default/ssh` and `/etc/sysconfig/sshd` passed to
   `sshd -T` and per account, the listener's title and a raw command line, an alias read once, every refusal of (b),
   (c) and (d) with exit 9 and the old report kept, and sssd keeping case, a folding sssd without a block on `User` or
-  `Group` and files only written).
+  `Group` and files only written; "compat lines and sssd domains"; "RHEL's crypto policy and the ExecStart block":
+  RHEL 8's `$CRYPTO_POLICY` passed on and pinned, RHEL 9's Include read and pinned, every refusal of (e) with exit 9),
+  `test/deploy/sshd-match-scan.test.ts` (RHEL 9's Include of the crypto policy passes the reader).
 - **Release hardening of 4f-1d-3** (decided by the coordinator, 2026-11-16): (a) immutable releases are a required
   repository setting before the first release (`docs/releasing.md` step 2), so `image-digest.txt` cannot be replaced
   after publication and the tag stays on its commit; the release notes stay editable, so the attached file, not the

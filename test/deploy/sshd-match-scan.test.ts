@@ -106,6 +106,9 @@ const CORPUS: Record<string, Case> = {
   "a # comment behind Match": { main: `Match User ${USER} # invented\n  ${KEYS_COMMAND}`, scanner: 9, sshd: false },
   "an Include relative to /etc/ssh": { main: "Include sshd_config.d/*.conf\n", scanner: 0, sshd: "either" },
   "an Include with ..": { main: "Include sshd_config.d/../invented-none.conf\n", scanner: 9, sshd: false },
+  // RHEL 9 (decided by the coordinator, 2026-11-17): the one Include outside sshd_config.d the reader takes; the reporter
+  // reads that file itself through the walk, under the crypto keywords alone.
+  "RHEL 9's Include of the crypto policy": { main: "Include /etc/crypto-policies/back-ends/opensshserver.config\n", scanner: 0, sshd: "either" },
   "an Include into a subdirectory": { main: "Include /etc/ssh/sshd_config.d/invented-sub/*.conf\n", scanner: 9, sshd: false },
   "the end of an included file ends its Match block (R1)": {
     main: `Include %DIR%/end.conf\n${KEYS_COMMAND}`,
