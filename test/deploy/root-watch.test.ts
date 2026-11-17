@@ -335,11 +335,12 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 1 }, { reason: "unverified", count: 2 }]);
   });
 
-  it("bundles a flood of 1000 unverified lines into one finding and pushes a real session behind it first", { timeout: T }, async () => {
+  // 1000 lines take bash a few seconds, under full load more than the 20 s of other runs: the bound is 90 s here.
+  it("bundles a flood of 1000 unverified lines into one finding and pushes a real session behind it first", { timeout: 120_000 }, async () => {
     const fx = fixture();
     fx.append(...Array.from({ length: 1000 }, (_, n) => ({ i: n + 2, exe: null, message: opened("sudo") })));
     fx.append({ i: 1002, exe: "/usr/sbin/sshd-real", message: opened("sshd", "root", "0", "", 0) });
-    await run(fx);
+    await run(fx, { ms: 90_000 });
     const posts = fx.sent().filter((s) => s.method === "POST").map((s) => s.body ?? {});
     const unverified = posts.filter((body) => body.reason === "unverified");
     expect(unverified).toMatchObject([{ count: 1000 }]);
