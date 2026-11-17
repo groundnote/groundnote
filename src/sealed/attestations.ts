@@ -75,7 +75,8 @@ const CHECK_CURRENT_GEN = "c.gen = (SELECT max(gen) FROM sealed_blob WHERE entry
  * The oldest current `standard` blob of the holder's chains in this scope without a `full` attestation of that holder, ok
  * or not, with the fields of P6; undefined when there is none. `created_at` orders it against the other scopes. `strict`
  * blobs wait for the interactive holder (PR 6). The blob is read only for the row chosen by the keys. `skip` are the
- * versions of this scope the holder deferred (16.14 4e-2); they are passed over and nothing else changes.
+ * versions of this scope the holder deferred (16.14 4e-2), also one whose answer it cannot read (5g); they are passed
+ * over by the query itself, before `LIMIT 1`, so a skipped oldest blob never hides the next one, and nothing else changes.
  */
 export function nextVerifyTask(db: Db, scope: string, holder: string, skip: readonly { sid: string; n: number }[] = []): { task: VerifyTask; createdAt: string } | undefined {
   const chains = [...holderKeys(db, holder).keys()];

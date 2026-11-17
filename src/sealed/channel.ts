@@ -3,6 +3,7 @@ import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { Day, Instant } from "../domain/schemas.js";
+import { clientBlobLimit } from "./blob-structure.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
 import { MediaType } from "./envelope.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
@@ -224,11 +225,43 @@ export type VerifyTask = z.infer<typeof VerifyTask>;
 const SKIP_REF = /^([a-z][a-z0-9-]{1,39})\/(s\d{4,12})@([1-9]\d{0,8})$/;
 export const MAX_SKIP_REFS = 16;
 export const VERIFY_PATH = "/keyholder/v1/verify";
+/**
+ * The header of a `200` of `verify` naming its task in the form of a `skip` ref, so a holder that cannot read the answer
+ * still knows which ref to pass over (5g, decided by the coordinator, 2026-11-17).
+ */
+export const VERIFY_REF_HEADER = "x-groundnote-verify-ref";
+
+/**
+ * Room in a `verify` answer beside the blob's base64 (5g): `dates` holds two strings of at most 4096 characters, each
+ * character at most 6 bytes as a JSON escape (`\uXXXX`), so 48 KiB; the other fields are bounded names, ids and days
+ * the host writes, together under 1 KiB. 64 KiB covers both.
+ */
+export const VERIFY_TASK_OVERHEAD = 64 * 1024;
+
+/**
+ * The longest `verify` answer a host of `max_document_bytes` = `maxDocument` serves: the largest client blob
+ * (`clientBlobLimit`) as base64, 4 × ⌈bytes / 3⌉, plus `VERIFY_TASK_OVERHEAD`. A host's own blob of such a document has
+ * fewer stanzas than the header allowance and stays below it.
+ */
+export function verifyAnswerLimit(maxDocument: number): number {
+  return 4 * Math.ceil(clientBlobLimit(maxDocument) / 3) + VERIFY_TASK_OVERHEAD;
+}
 
 export interface SkipRef {
   scope: string;
   sid: string;
   n: number;
+}
+
+/** A ref in the form of `skip`, `<scope>/<sid>@<n>`. */
+export function skipRefText(ref: SkipRef): string {
+  return `${ref.scope}/${ref.sid}@${String(ref.n)}`;
+}
+
+/** One ref of `skip` or of `VERIFY_REF_HEADER`; undefined out of form. */
+export function parseSkipRef(text: string): SkipRef | undefined {
+  const [, scope, sid, n] = SKIP_REF.exec(text) ?? [];
+  return scope === undefined || sid === undefined || n === undefined ? undefined : { scope, sid, n: Number(n) };
 }
 
 /**
@@ -244,16 +277,16 @@ export function parseVerifySkip(search: string): { ok: true; refs: SkipRef[] } |
   if (parts.length > MAX_SKIP_REFS) return { ok: false };
   const refs: SkipRef[] = [];
   for (const part of parts) {
-    const [, scope, sid, n] = SKIP_REF.exec(part) ?? [];
-    if (scope === undefined || sid === undefined || n === undefined) return { ok: false };
-    refs.push({ scope, sid, n: Number(n) });
+    const ref = parseSkipRef(part);
+    if (ref === undefined) return { ok: false };
+    refs.push(ref);
   }
   return { ok: true, refs };
 }
 
 /** The path the holder signs and requests: `skip` only when it defers a blob. */
 export function verifyPath(refs: readonly SkipRef[]): string {
-  return refs.length === 0 ? VERIFY_PATH : `${VERIFY_PATH}?skip=${refs.map((ref) => `${ref.scope}/${ref.sid}@${String(ref.n)}`).join(",")}`;
+  return refs.length === 0 ? VERIFY_PATH : `${VERIFY_PATH}?skip=${refs.map(skipRefText).join(",")}`;
 }
 
 /** The body of `POST /keyholder/v1/attestations` (proposed): a `SealedAttest` as signed and the holder's armored signature. */

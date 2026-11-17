@@ -23,6 +23,8 @@ import {
   CHANNEL_SIGNATURE_HEADER,
   ChannelHello,
   parseVerifySkip,
+  skipRefText,
+  VERIFY_REF_HEADER,
   type ChannelGate,
   type ChannelHolder,
   type ChannelPresence,
@@ -205,7 +207,10 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       const found = db === undefined || db === "scope-locked" ? undefined : nextVerifyTask(db, scope, c.get("holder"), own);
       if (found !== undefined && (next === undefined || found.createdAt < next.createdAt)) next = found;
     }
-    return next === undefined ? c.body(null, 204) : c.json(next.task, 200);
+    if (next === undefined) return c.body(null, 204);
+    // Before the body: a holder that cannot take the blob names this ref in `skip`, so it holds no blob behind it (5g).
+    c.header(VERIFY_REF_HEADER, skipRefText(next.task));
+    return c.json(next.task, 200);
   });
 
   app.post("/keyholder/v1/attestations", async (c) => {

@@ -4490,14 +4490,17 @@ missing plugin differs gives `ok: false` instead of a wait, which a new seal of 
   refs in memory with the strict epoch each waits for, sends them as `skip`, and drops a ref once its pin reached that
   epoch, so `verify` serves it again; a restart forgets the list and defers anew. With 16 deferred it asks no further
   until its pin moved. A deferred blob stays without attestation, so doctor `sealed-unverified` keeps counting it: warn
-  after 24 h, fail after 7 days (R11).
+  after 24 h, fail after 7 days (R11). A `200` of `verify` names its task in the header `x-groundnote-verify-ref` in
+  the form of a `skip` ref; a holder that cannot read the answer (above `MAX_ANSWER_BYTES`) defers that ref for the
+  rest of its process and raises `sealed-blob-too-large` (5g, decided by the coordinator, 2026-11-17).
 - Codes: holder alarms `envelope-mismatch`, `sealed-blob-floor`, `sealed-blob-unwrap`, and proposed
   `sealed-blob-decrypt-bound`, `sealed-blob-fields-changed` and `sealed-dates-mismatch` (4e-1b); the event
   `sealed-dates-pin-behind` without alarm for a deferred blob (4e-1b); `400 validation-failed` for a `skip` out of form;
   `sealed-holder-config-invalid` for `identity` and `age`; `sealed-age-missing` and `sealed-age-untrusted` (proposed) for the binaries.
   Added by the coordinator's decisions of 2026-11-13: the alarm and doctor finding `sealed-holder-verify-off`, the alarms
   `sealed-verify-transient` (the third passing failure of one blob hash, signed `ok: false`) and
-  `sealed-blob-set-pin-overdue`, `sealed-blob-set-unpinned`, the structure codes of `checkBlobStructure` as alarms, and the
+  `sealed-blob-set-pin-overdue`, `sealed-blob-set-unpinned`, the structure codes of `checkBlobStructure` as alarms
+  (and `sealed-blob-too-large`, once per ref and process, 5g, decided by the coordinator, 2026-11-17), and the
   holder's passing code `sealed-blob-decrypt-transient` (no alarm, no signature). Of `ssh-keygen` only a failure to start
   it or to write its files before the start is passing; a failure after the start is a finding, and so is its time limit,
   which `verifySshSignature` reports as an invalid signature (residual: a holder under heavy load may sign
@@ -5491,7 +5494,7 @@ built.**
 - Security review: of (1) in 5e, the order (the form only at the entry step of 16.8, told only to a grant with `read` or
   to the grant of its own `caller` release; nothing consumed, counted or requested before the refusal; the parameter
   without a default); of (2), none beyond the description.
-- **Found on the way, outside 5g** (for 4g and 4i, computed from the code's bounds in part E of the spike, not
+- **Found on the way, outside 5g** (settled for verification on 2026-11-17, below; for 4g and 4i, computed from the code's bounds in part E of the spike, not
   measured): a channel answer carries a blob as base64 (`VerifyTask.blob`, the blob of a release request), and the
   holder reads at most 8 MiB of an answer (`MAX_ANSWER_BYTES`, `src/holder/client.ts`). With the blob bound of
   `clientBlobLimit` the largest document that fits is about 4 620 288 bytes (4.4 MiB), while `max_document_bytes`
@@ -5499,11 +5502,35 @@ built.**
   the security review of this spike: the host hands the oldest unchecked blob first (`LIMIT 1` in
   `src/sealed/attestations.ts`), the holder drops the long answer before it could name the ref in `skip`
   (`src/holder/verify.ts`), logs a channel warning and asks for the same blob every round, so one such document, sent
-  by any `sealed-write` grant over `POST /v1/sealed`, stops the full check of every blob behind it. Open for the
-  coordinator: raise the holder's bound to the blob bound of `max_document_bytes` (about 35.7 MiB as base64 at 20
-  MiB), lower the ceiling of `max_document_bytes`, or carry the blob outside the JSON answer; and an event to the
-  operator for a blob the holder cannot take. 4g also still has to name the form of a `caller` document on its api
-  route (bytes or JSON, and the place of D432 from 1 MiB on).
+  by any `sealed-write` grant over `POST /v1/sealed`, stops the full check of every blob behind it. 4g also still has
+  to name the form of a `caller` document on its api route (bytes or JSON, and the place of D432 from 1 MiB on).
+  - **Settled** (decided by the coordinator, 2026-11-17: "MAX_ANSWER_BYTES in src/holder/client.ts aus
+    max_document_bytes ableiten (Base64-Aufschlag eingerechnet, nicht hart kodiert); ein Blob, den der Halter trotzdem
+    nicht annehmen kann, darf die Vollprüfung nie blockieren: Halter meldet die Ref in skip, Host überspringt sie bei
+    LIMIT 1 in src/sealed/attestations.ts, Ereignis an den Betreiber."; built 2026-11-17):
+    - **Bound.** `MAX_ANSWER_BYTES` = `verifyAnswerLimit(MAX_DOCUMENT_BYTES)` (`src/sealed/channel.ts`): the largest
+      client blob `clientBlobLimit(max_document_bytes)` (16.13 3e, moved to `src/sealed/blob-structure.ts` so the
+      holder needs no import of the route) as base64, 4 × ⌈bytes / 3⌉, plus `VERIFY_TASK_OVERHEAD` of 64 KiB (the two
+      strings of `dates`, at most 4096 characters of up to 6 bytes as JSON escapes each, and the bounded other fields).
+      At the ceiling of 20 MiB that is 37 495 744 bytes (about 35.8 MiB). The holder takes the ceiling, not the host's
+      value: every host's `max_document_bytes` stays at or below it, so the holder needs no config key and no field in
+      the protocol, at the price of reading up to the ceiling's answer from a host configured lower.
+    - **Skip.** A `200` of `verify` names its task in the header `x-groundnote-verify-ref` (`<scope>/<sid>@<n>`, the form
+      of a `skip` ref), set before the body. An answer longer than the bound is not read further; with the header the
+      client returns `tooLarge` with the ref, without it the request fails as before (`chains`, `integrity`). The round
+      (`src/holder/verify.ts`) defers the ref for the rest of the process (unlike a passing failure, not asked again the
+      next round), so `nextVerifyTask` passes it over in its query before `LIMIT 1` and serves the next blob; a header out
+      of form fails the round as an unreadable answer. It counts against the 16 refs of `skip` (residual: 16 such refs
+      in one process stop the asking as 16 deferred pins do; a client document cannot exceed the bound, so only a host
+      sealing beyond the holder's ceiling, a version skew, gets there).
+    - **Event.** `sealed-blob-too-large` with `scope` and `ref`, once per ref and process, through the holder's
+      notifier like the other alarms of 4e-2; the log line `holder-verify-too-large` carries no field. The blob stays
+      unattested, so doctor `sealed-unverified` keeps counting it.
+    - Tests: `test/holder/answer-limit.test.ts` (the bound from the formula, the largest task of a `max_document_bytes`
+      within it, an answer of exactly the bound read, one byte more with the header `tooLarge`, without it refused),
+      `test/holder/verify.test.ts` (a too-large blob at the head of the queue with two behind it: both attested, one
+      event, not fetched again the next round; a header out of form fails the round), `test/sealed/attestations.test.ts`
+      (the header on every `200`, the oldest named in `skip` hiding nothing behind it, round after round).
 
 **Security review of the cut** (2026-11-14): safe, with seven conditions, three required (S1 scope from the ref, S2 no
 label through MCP, S3 the `sealed-value` answer under invariant 11) and four optional (S4 `@n` beside `version` and the
@@ -5578,7 +5605,8 @@ each marked where it stands; every choice without such a mark is proposed.
   until it is listed.
 - **Holder stop.** `addStop(stateDir, {reason, by, now})` of `src/holder/stop.ts` already takes `by: "holder"` (a reason
   of up to 500 characters), and `run.ts` turns every new stop file into the event `sealed-holder-stop`; 4f-1e adds no stop
-  mechanism. The holder bounds every answer at 8 MiB (`MAX_ANSWER_BYTES`, `src/holder/client.ts`).
+  mechanism. The holder bounds every answer at `MAX_ANSWER_BYTES` (`src/holder/client.ts`; 8 MiB until 5g raised it to
+  the `verify` answer of the ceiling of `max_document_bytes`, decided by the coordinator, 2026-11-17).
 - **Channel and ops routes.** `src/http/keyholder-channel.ts` serves `hello`, `chains`, `verify` and `attestations`;
   `integrity` is new. The sealed ops routes are in `src/ops/sealed-app.ts` and `src/ops/cli-routes.ts`
   (`sealedChain…`, `sealedVerification`).

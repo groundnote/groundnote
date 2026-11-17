@@ -202,7 +202,10 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    `sealed-verify-transient`. Any other failure of `age` counts as a finding about the blob. A
    statement that names a strict epoch the holder has not pinned yet only defers its blob (event
    `sealed-dates-pin-behind`, no alarm) until the pin moved; a blob whose set the holder has not pinned waits as well
-   and raises `sealed-blob-set-pin-overdue` after 24 hours. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file
+   and raises `sealed-blob-set-pin-overdue` after 24 hours. A blob whose answer is longer than the holder reads (only
+   a host sealing beyond the 20 MiB ceiling of `max_document_bytes`, such as a newer host than the holder) is passed
+   over until the holder restarts, with the alarm `sealed-blob-too-large` once per blob; update the holder to the
+   host's version. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file
    existed does not start (`sealed-holder-state-corrupt`) until `keyholder reset-state`.
 
    The first start in an empty `state_dir` is a **fresh state**: a new state id, every core file written, and the

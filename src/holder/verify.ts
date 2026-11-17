@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { LogFields } from "../log.js";
 import { checkBlobStructure } from "../sealed/blob-structure.js";
 import { blobTierAllowed, canonicalJson, parseSignedStatement, verifyScopeStatement } from "../sealed/chain.js";
-import { MAX_SKIP_REFS, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
+import { MAX_SKIP_REFS, parseSkipRef, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
 import { blobStrictEpoch, DATES_NAMESPACE, datesEpochCovers, datesMatch } from "../sealed/dates.js";
 import { parseEnvelope, type SealedEnvelope } from "../sealed/envelope.js";
 import { sealedRef } from "../sealed/ref.js";
@@ -289,15 +289,23 @@ const refKey = (ref: SkipRef): string => `${ref.scope}/${ref.sid}@${String(ref.n
 const SKIPPABLE = /^s\d{4,12}$/;
 export const skippable = (ref: SkipRef): boolean => SKIPPABLE.test(ref.sid) && ref.n <= 999_999_999;
 
-type Entry = { ref: SkipRef; since: number } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" });
+type Entry = { ref: SkipRef; since: number } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" } | { kind: "too-large" });
 
 /**
  * The blobs this process deferred, sent as `skip`: those that wait for a pin go once the pin of their scope reached the
- * epoch; those that failed passingly go at the start of the next round. In memory only: a restart forgets them. At
- * `MAX_SKIP_REFS` the holder asks no further.
+ * epoch; those that failed passingly go at the start of the next round; those whose answer is longer than the holder
+ * reads stay (5g). In memory only: a restart forgets them. At `MAX_SKIP_REFS` the holder asks no further.
  */
 export class DeferredBlobs {
   private readonly waiting = new Map<string, Entry>();
+
+  /** Defers a blob whose answer the holder cannot read for the rest of the process; true when it was not deferred so. */
+  tooLarge(ref: SkipRef, now: number): boolean {
+    const key = refKey(ref);
+    const known = this.waiting.get(key)?.kind === "too-large";
+    this.waiting.set(key, { ref, kind: "too-large", since: now });
+    return !known;
+  }
 
   /** True when the ref was not deferred before. */
   add(ref: SkipRef, waiting: PinWait, now: number): boolean {
@@ -379,6 +387,10 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
       const answer = await round.request("GET", verifyPath(round.deferred.refs()), undefined, cut);
       if (answer.status === 204) return;
       if (answer.status !== 200) throw new HolderError("sealed-holder-channel-failed", `verify answered ${String(answer.status)}`);
+      if (answer.tooLarge !== undefined) {
+        await passOver(round, answer.tooLarge.verifyRef);
+        continue;
+      }
       const parsed = VerifyTask.safeParse(answer.body);
       if (!parsed.success) throw new HolderError("sealed-holder-channel-failed", "the host's verify answer has another form");
       if (!(await take(round, parsed.data, cut))) return;
@@ -388,6 +400,19 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
     if (cut.aborted && !round.signal.aborted && error instanceof HolderError) return;
     throw error;
   }
+}
+
+/**
+ * A task longer than the holder reads (5g): its ref, as the host named it before the body, goes into `skip` for the rest
+ * of the process, so the oldest such blob holds up no blob behind it, and the operator hears of it once per process. A
+ * header out of form leaves nothing to pass over: the round fails as for any answer it cannot read.
+ */
+async function passOver(round: VerifyRound, header: string): Promise<void> {
+  const ref = parseSkipRef(header);
+  if (ref === undefined) throw new HolderError("sealed-holder-channel-failed", "the host's verify answer is too long and names no ref");
+  round.deferred.tooLarge(ref, round.deps.now().getTime());
+  round.log("holder-verify-too-large", {});
+  await alarm(round, "sealed-blob-too-large", ref);
 }
 
 /** Verifies and attests one task; false when the round must end there. */

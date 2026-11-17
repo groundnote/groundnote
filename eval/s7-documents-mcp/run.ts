@@ -25,7 +25,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { BODY_LIMIT } from "../../src/http/app.js";
-import { clientBlobLimit } from "../../src/http/routes/sealed.js";
+import { clientBlobLimit } from "../../src/sealed/blob-structure.js";
 
 const KiB = 1024;
 const MiB = 1024 * KiB;

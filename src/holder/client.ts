@@ -3,7 +3,8 @@ import { request } from "node:http";
 import { isIP } from "node:net";
 import { connect, type TLSSocket } from "node:tls";
 import { canonicalJson } from "../sealed/chain.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, sha256Hex, type ChannelMessage } from "../sealed/channel.js";
+import { MAX_DOCUMENT_BYTES } from "../config/sealed.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, sha256Hex, VERIFY_REF_HEADER, verifyAnswerLimit, type ChannelMessage } from "../sealed/channel.js";
 import { SEALED_CHANNEL_NAMESPACE, sshSign } from "../sealed/ssh-signature.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 
@@ -23,8 +24,12 @@ const SIGN_TIMEOUT_MS = 15_000;
  * sends one byte at a time would hold the poll as long as it likes.
  */
 export const REQUEST_DEADLINE_MS = 45_000;
-/** The answer of `chains` for every scope of a holder stays far below this. */
-const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
+/**
+ * The longest answer the holder reads: a `verify` answer for a document of the ceiling of `max_document_bytes`, which
+ * every host's `max_document_bytes` stays at or below, so the holder needs no value of the host's config (5g, decided by
+ * the coordinator, 2026-11-17). The answer of `chains` for every scope of a holder stays far below this.
+ */
+export const MAX_ANSWER_BYTES = verifyAnswerLimit(MAX_DOCUMENT_BYTES);
 
 function deadlineError(ms: number): HolderError {
   return new HolderError("sealed-holder-channel-failed", `no complete answer from the host within ${String(ms)} ms`);
@@ -63,6 +68,11 @@ export function pinnedConnect(input: { host: string; port: number; pin: string; 
 export interface ChannelAnswer {
   status: number;
   body: unknown;
+  /**
+   * Set when the answer passed `MAX_ANSWER_BYTES` and named its task in `VERIFY_REF_HEADER` (5g): the body was not read
+   * (`body` is null) and `verifyRef` is the header as sent. Without the header such an answer fails the request.
+   */
+  tooLarge?: { verifyRef: string };
 }
 
 export interface HolderClientDeps {
@@ -74,6 +84,8 @@ export interface HolderClientDeps {
   now: () => Date;
   /** `REQUEST_DEADLINE_MS`; a test shortens it. */
   deadlineMs?: number;
+  /** `MAX_ANSWER_BYTES`; a test shortens it. */
+  maxAnswerBytes?: number;
 }
 
 function bodyOf(raw: Buffer): unknown {
@@ -137,15 +149,31 @@ export class HolderClient {
         "content-length": String(bytes.length),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       };
+      const limit = this.deps.maxAnswerBytes ?? MAX_ANSWER_BYTES;
       const req = request({ host: address.host, port: address.port, method, path, headers, createConnection: () => socket, timeout: CONNECT_TIMEOUT_MS }, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
+        const verifyRef = res.headers[VERIFY_REF_HEADER];
         res.on("data", (chunk: Buffer) => {
+          if (size > limit) return;
           size += chunk.length;
-          if (size > MAX_ANSWER_BYTES) req.destroy(new HolderError("sealed-holder-channel-failed", "the host's answer is too long"));
-          else chunks.push(chunk);
+          if (size <= limit) {
+            chunks.push(chunk);
+            return;
+          }
+          chunks.length = 0;
+          // The task is named before its body: the round passes it over in `skip` instead of asking for it again (5g).
+          if (typeof verifyRef === "string") done({ status: res.statusCode ?? 0, body: null, tooLarge: { verifyRef } });
+          else fail(new HolderError("sealed-holder-channel-failed", "the host's answer is too long"));
+          req.destroy();
+        });
+        // A response cut by `req.destroy` ends in `aborted`; once settled above this changes nothing.
+        res.on("error", (error) => {
+          fail(error instanceof HolderError ? error : new HolderError("sealed-holder-channel-failed", "the host's answer was cut"));
         });
         res.on("end", () => {
+          // An answer over the bound was settled when it passed it; what arrived is not read.
+          if (size > limit) return;
           socket.end();
           done({ status: res.statusCode ?? 0, body: bodyOf(Buffer.concat(chunks)) });
         });
