@@ -4848,7 +4848,9 @@ and the holder's gate does not stop for a service that is down, since the ping o
     without `(uid=…)` through `getent`; a `logger` line, a missing `_EXE` and `_TRANSPORT=journal` give one `forged` per
     minute; a line whose `_EXE` is not the program of its PAM service, or whose `_UID` is not 0 for `sshd`, `login`
     and `run0` → `forged`, no push (S13, S16), a real `sudo` line (`by admin(uid=1000)`, `_UID=1000`) pushed; without
-    `_EXE` sshd, login and run0 on `_UID=0` pushed, sudo, su and pkexec pushed with `"unverified":true`; every start
+    `_EXE` sshd, login and run0 on `_UID=0` pushed, sudo, su and pkexec one finding `unverified` per minute with the
+    count, a flood of 1000 such lines one finding and a real session behind it pushed first; a sudo line whose `_UID`
+    is not the uid after `by` → `forged`; every start
     after the first one finding `restart`, also at a cursor set past a session, and no ping before its 2xx (S17); every session pushed with `"via":"journal"` and by the hook with
     `"via":"hook"`, no dedup (S12); a line a read cut off joined with its rest, a line without a cursor of journald's
     form skipped (S15); the cursor written atomically, a restart without gap or duplicate, a missing, broken or rotated cursor and another
@@ -7243,8 +7245,7 @@ hook changes).
      that still comes is a finding `dropped`, without the session's fields. A full `/dev/log` queue blocks `syslog()` rather than dropping (VM). Unchanged: only the PAM
      services of the list; `doas` (c3) and every other way to root without PAM are not covered.
   7. **Contracts**, none breaking: the payload `root-session` v1 gains `via: "hook" | "journal"` on both ways (a2; its
-     receiver is the operator's service, the hook's test of the exact keys changes with it), and from the service also
-     `unverified: boolean` (as built, a line without `_EXE`); the payload
+     receiver is the operator's service, the hook's test of the exact keys changes with it); the payload
      `{v: 1, kind: "root-watch-gap", host, reason, from, to, count, at}` (the service; for `reason: "restart"` `from` is
      the time of the cursor read at the start, `to` the `at` of the last status, `count` null); `root-watch.conf` (the operator) and the cursor file (the service);
      `RootWatchStatus` (single writer the service, read by doctor only) with the rows `sealed-root-watch` and
@@ -7253,7 +7254,7 @@ hook changes).
 
      ```ts
      const RootWatchReason = z.enum(["cursor-missing", "cursor-invalid", "rotated", "journal-reset", "first-start", "dropped", "forged", "canary-missing",
-       "journald-ratelimit", "journald-split", "restart"]);                        // S8, S10, S17, as built in 4f-2b-1
+       "journald-ratelimit", "journald-split", "restart", "unverified"]);          // S8, S10, S17, as built in 4f-2b-1
      const RootWatchStatus = z.object({
        v: z.literal(1), at: Instant,
        state: z.enum(["ok", "starting", "journal-unreadable", "canary-missing", "push-failing", "config-refused", "no-heartbeat",
@@ -7301,10 +7302,14 @@ hook changes).
      sshd-session; `systemd-run0` → systemd-executor) and `_UID=0` for sshd, login and run0, which write as root.
      `sudo`, `su` and `pkexec` write as their caller (`getuid()`, and the kernel passes that uid; S16: built first with
      `_UID=0` for sudo too, which made every real sudo session `forged`), so for them the exec race stays a residual
-     (VM point). `_UID` is not compared with the uid after `by`: both come from the same sender, so a forger sets both
-     alike, and it would add no proof. Without `_EXE` (the sender gone before journald looked into `/proc`): sshd,
-     login and run0 count on `_UID=0`; a line of sudo, su or pkexec is pushed as a session with `"unverified": true`,
-     never `forged`, a loud report rather than a lost one. The `Accepted` line takes the check of an sshd line and
+     (VM point). For them `_UID` must equal the uid after `by` in the line, else `forged`: the forger then lends
+     sudo's `_EXE` only to a line of their own account, and the residual is that line. The start time of the sending
+     PID is not checked against the line's time: `execve` keeps PID and start time, so the borrowing of S13 passes such
+     a check, and a sender already gone has no `/proc` entry to read. Without `_EXE` (the sender gone before journald
+     looked into `/proc`): sshd, login and run0 count on `_UID=0`; root sessions of sudo, su or pkexec are bundled like
+     `forged` into one finding `unverified` per minute with their count, never a push per line, so a flood of such
+     lines from short-lived processes queues nothing before a real session; loud rather than lost.
+     `pending_since` is the time the oldest entry still queued was queued, so a growing backlog never looks fresh. The `Accepted` line takes the check of an sshd line and
      needs its `_EXE`. A `MESSAGE_ID` of `JOURNAL_DROPPED` from another transport than `driver` counts as forged. `forged`
      goes out 60 s after the first such line of a window, or when the reader ends, with the count and span; a count not
      yet sent is lost at a crash (no session hides behind it). `journalctl` runs with `--lines=all` (`--follow` alone
