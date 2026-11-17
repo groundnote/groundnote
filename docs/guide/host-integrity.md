@@ -19,6 +19,10 @@ HMAC-SHA-256 with the reporter's own key.
 - A Linux host with systemd, Docker and the Groundnote container from [Install with Docker](install-docker.md),
   started by the release's image digest (`ghcr.io/groundnote/groundnote@sha256:<digest>`), not by a tag: the report
   needs the digest, and a run without one writes no report.
+- On your own machine, for step 7: the [GitHub CLI](https://cli.github.com/) `gh` with the command
+  `gh attestation verify` and its flags `--cert-identity`, `--source-ref` and `--deny-self-hosted-runners`
+  (`gh attestation verify --help` lists them), logged in (`gh auth status`), to
+  check the release's image digest.
 - `jq` and `getfacl`. On Debian and Ubuntu:
 
   ```sh
@@ -133,8 +137,8 @@ HMAC-SHA-256 with the reporter's own key.
    ([CLI reference](../cli.md)). The first manifest otherwise signs whatever the host reports. Every value comes from
    outside the host:
 
-   - `image_digest`: the line of `image-digest.txt` attached to the release you installed. The same digest stands in
-     the release notes under "Image digest".
+   - `image_digest`: the line of `image-digest.txt` attached to the release you installed. The file is authoritative;
+     the same digest in the release notes under "Image digest" is only a reading aid, since notes can be edited.
    - `keys`: per login account, the fingerprint of every SSH key you put into that account's `authorized_keys` when
      you set the host up. Take each from your own record of that setup, or with `ssh-keygen -lf` of the public key on
      the machine that holds the private key. Never take one from the host, the report or a draft. List every account
@@ -152,6 +156,47 @@ HMAC-SHA-256 with the reporter's own key.
    cat image-digest.txt
    ssh-keygen -lf ~/.ssh/<admin-key>.pub
    ```
+
+   Before you take the digest, check it against the release workflow
+   ([releasing.md](../releasing.md#releases-with-and-without-attestation)). The repository's visibility decides
+   whether that check is required, not the files of the release: anyone who may write to the repository can attach
+   files of their own to a release made by hand.
+
+   ```sh
+   gh repo view groundnote/groundnote --json visibility --jq .visibility
+   gh release download v<version> --repo groundnote/groundnote --pattern attestation.txt --output -
+   ```
+
+   - `PUBLIC` (or any answer other than `PRIVATE`, or a failed command): the check is required. The second command
+     must fail with `no assets match the file pattern`. If it prints a line instead, stop: do not take the digest,
+     and report the release to the maintainers ([SECURITY.md](../../SECURITY.md)). Then check the digest, with the
+     line `cat` printed:
+
+     ```sh
+     gh attestation verify oci://ghcr.io/groundnote/groundnote@sha256:<64 hex> -R groundnote/groundnote \
+       --cert-identity https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/v<version> \
+       --source-ref refs/tags/v<version> --deny-self-hosted-runners
+     ```
+
+     It prints `✓ Verification succeeded!` and exits 0. A line with `✗` or another exit code: do not take the
+     digest, and report the release as above. A missing `attestation.txt` alone proves nothing; this check decides.
+   - `PRIVATE`: releases are not attested, and `gh attestation verify` finds nothing. The second command prints one
+     line `not attested: <reason>`. If it fails instead, stop and report the release as above. `attestation.txt`
+     counts only while the repository is private; the digest then rests on `image-digest.txt` alone, an asset that
+     cannot change after publication, so take it only from a release you trust.
+
+   The check proves where the digest comes from, not that it is current. Compare `<version>` with the newest release:
+
+   ```sh
+   gh release view --repo groundnote/groundnote --json tagName --jq .tagName
+   ```
+
+   It prints the tag of the newest release, for example `v<version>`. If it differs from yours, stop, unless you
+   choose an older release on purpose; then the residual risk is yours, since only the latest release receives
+   security fixes ([SECURITY.md](../../SECURITY.md)).
+
+   These commands only read; there is no way back to take. If you stopped, write no expectation file and sign no
+   manifest until the maintainers have answered.
 
    Run `ssh-keygen -lf` for each further key and CA key. Then write the file, closed to group and others:
 
