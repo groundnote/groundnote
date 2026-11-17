@@ -5296,6 +5296,8 @@ never touch the same files at the same time.
 | 5f contract test per error code | 5b–5e | – | – | – |
 | 5g documents through MCP | spike S7 (measured 2026-11-17), 5d, 5e (which builds the refusal, see 5g) | – | – | – (option A proposed by S7) |
 
+5b, 5c, 5e, 5f and 5g come before the first release (E-009, decided by the operator through the coordinator, 2026-11-17).
+
 **5a The `--json` line escaped** (the follow-up of 4e-4, S1 of its security review; the coordinator asked to record the
 follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
 
