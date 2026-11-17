@@ -4833,7 +4833,8 @@ and the holder's gate does not stop for a service that is down, since the ping o
     service line in its Debian and RHEL form; a non-root session, `cron` and `systemd-user` push nothing; the form
     without `(uid=…)` through `getent`; a `logger` line, a missing `_EXE` and `_TRANSPORT=journal` give one `forged` per
     minute and no marker; dedup: `K.sent` after `K.hook` and within 5 s of the line → no push, `K.sent` without
-    `K.hook` or later than that → push (R12), no marker → push after 1 s, `K.hook` without `K.sent` →
+    `K.hook`, later than that, a symlink, a FIFO or in a directory open to the group → push (R12, as built), the hook
+    pushing beside any marker and never writing through a planted name, no marker → push after 1 s, `K.hook` without `K.sent` →
     push after 3.5 s, a process gone, younger than the entry or of another service and a removed marker → push; the
     cursor written atomically, a restart without gap or duplicate, a missing, broken or rotated cursor and another
     seqnum_id → finding; a failing push holds cursor and order; `JOURNAL_DROPPED` → finding at once; a missing canary
@@ -7266,6 +7267,18 @@ hook changes).
   `groundnote-root-watch.sysusers.conf`, `groundnote-root-watch.tmpfiles.conf`, `root-watch.conf.example`, the journald
   drop-in `journald-groundnote-root-watch.conf`, the markers and `via` in `deploy/pam/groundnote-root-push`, the guide's
   step 6. Shipped, installed nowhere; no migration, no key of `groundnote.json`, no doctor row (4f-2b-2).
+  0. **Markers, as built after the security check of the commits** (decided by the orchestrator, 2026-11-17): the
+     directory `/run/groundnote-root-push/sessions` is root's alone (`0755 root:root`, tmpfiles age 1 h), not
+     `0770 root:groundnote-root-watch`, and only the hook writes it. Two findings of that check ruled the shared
+     directory out: root's hook writing with `noclobber` and `>` opens a FIFO or device that the service's account
+     planted under a marker's name (bash's `noclobber` refuses only an existing regular file), so the account could
+     reach root; and a `K.sent` the account (or a new root) wrote would stop the hook's push. So the hook writes each
+     marker to a fresh `mktemp` file and hard-links it into place (`ln` follows no symlink at the target and fails on any
+     name that is there), only in a directory of its own uid closed to group and others; and it **never reads a marker
+     and never leaves out its push**: the fast way stays independent of the service's account, and only the service
+     dedups, against markers of root. The service writes no marker; a session both ways pushed (the hook late, or the
+     service first) is a duplicate, never a loss. This replaces "Hook: `K.sent` present → end" and the service's own
+     `K.sent` of point 2 of the cut.
   1. **Dedup, R12**: a new root can write `K.sent` itself (boot id, PID and start time are readable to root), so a
      starved hook and a service that lags would push nothing. `K.sent` therefore skips the journal's push only as proof
      of the hook while the session still opened: `K.hook` there, `ctime(K.hook) ≤ ctime(K.sent) ≤ entry + 5 s` (entry:
@@ -7275,8 +7288,8 @@ hook changes).
      writing `K.sent` makes a ctime that passes, within the window in which the service has not yet read the line; the
      fixture cannot set a clock, so the test covers a `K.sent` written late with its mtime set back, and the clock is a
      point of the VM proof. A `K.sent` the service wrote itself and reads again after a restart can fail the bound and
-     gives a duplicate, never a loss. The markers are 0640 in the setgid directory (`2770 root:groundnote-root-watch`
-     instead of `0770`, so the service reads the hook's `service=`). The wait for `K.sent` runs to the ctime of `K.hook`
+     gives a duplicate, never a loss. Both markers count only as regular files of uid 0, not symlinks, in a directory of
+     uid 0 closed to group and others; the markers are 0644. The wait for `K.sent` runs to the ctime of `K.hook`
      + 3.5 s.
   2. **Configuration, R13**: both URLs by `LoadCredential=` (`root-push.conf`, `root-watch.conf`); owner 0 and mode
      closed to group and others are checked at the source by `ExecStartPre=+/usr/local/sbin/groundnote-root-watch
@@ -7312,7 +7325,8 @@ hook changes).
      `canary-missing`, the status says `journal-unreadable`, and exit 1 lets systemd start it again at the cursor.
      `--status-dir` names the status directory (`/var/lib/groundnote-integrity/root-watch`, the default `REPORT_DIR`;
      unit, tmpfiles file and option change together where it differs).
-  7. **Unit**: as point 5 of the cut, with `RuntimeDirectory=`, the two credentials and `ExecStartPre=+`;
+  7. **Unit**: as point 5 of the cut, with `RuntimeDirectory=`, the two credentials and `ExecStartPre=+`, and
+     `ReadWritePaths=` naming only the status directory (the marker directory is read, point 0);
      `StartLimitIntervalSec=0` and `RefuseManualStop=yes` stand in `[Unit]`, where systemd reads them. Removal (b2): the
      guide's `systemctl disable` and a reboot.
   8. **Open, the operator's VM proof (F5)** beside 16.14 4f-2b-1: the real `_EXE` and `_UID` of `su` and `pkexec`;

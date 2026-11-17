@@ -141,8 +141,9 @@ unreachable still works and leaves a finding in the spool.
 
 The hook runs in the caller's process; the journal service does not. It follows the journal from a cursor of its own,
 takes a root session only from fields journald sets itself (never from what a program claims about itself), and
-pushes to the same fail URL. Hook and service share markers in `/run/groundnote-root-push/sessions`, so each session
-is pushed once; in doubt it is pushed twice. A gap in what it read (a journal rotated past its cursor, another journal
+pushes to the same fail URL. The hook leaves markers in `/run/groundnote-root-push/sessions`, a directory only root
+writes; the service skips a session the hook has pushed and pushes every other, so each session is pushed once, and
+in doubt twice. The hook always pushes, whatever the directory holds. A gap in what it read (a journal rotated past its cursor, another journal
 after a reboot without a persistent journal, a missing or broken cursor), a message journald dropped, a line that
 claims to be a session without coming from one of the programs that open sessions, and journald settings that could
 lose a line, are each a finding at the fail URL (`"kind":"root-watch-gap"` with a `reason`). Every 5 minutes it writes
