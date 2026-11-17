@@ -473,3 +473,77 @@ describe("one spawn per manifest hash, scope and process", () => {
     expect(verify).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("robustness (4f-1e-2b-1, decided by the orchestrator, 2026-11-17)", () => {
+  it("6: a poll that throws at every start adds the stop overdue at the first start after 2 hours", async () => {
+    const dir = stateDir();
+    for (const t of [START, START + INTEGRITY_OVERDUE_MS - 1]) {
+      const h = harness({ dir, t });
+      await h.gate.prepare();
+      expect(holderStops(dir)).toEqual([]);
+      h.state.release();
+    }
+    const h = harness({ dir, t: START + INTEGRITY_OVERDUE_MS });
+    await h.gate.prepare();
+    expect(holderStops(dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    expect(h.events).toEqual([{ code: "sealed-manifest-report-missing", reason: "overdue" }]);
+    expect(h.fetches()).toBe(0);
+    h.state.release();
+  });
+
+  it("7: round and integrityGate() at once raise one sealed-manifest-accepted, after-fresh once", async () => {
+    const state = openState(stateInput(stateDir()));
+    const events: EventInput[] = [];
+    let checks = 0;
+    const gate = new IntegrityGate({
+      state,
+      instance: "inst-a",
+      keygen: "/invented/ssh-keygen",
+      now: () => new Date(START),
+      log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      fetch: () => Promise.resolve({ status: 200, body: {} }),
+      send: (sent) => {
+        events.push(...sent);
+        return Promise.resolve();
+      },
+      first: () => true,
+      holderKeys: [],
+      check: async (input) => {
+        checks += 1;
+        await new Promise((done) => setTimeout(done, 5));
+        return { ...OK, repeat: input.last?.sha256 === MANIFEST.sha256 };
+      },
+    });
+    const [round, gated] = await Promise.all([gate.round(signal), integrityGate(gate, signal), gate.checkNow(signal)]);
+    expect(round.result).toBe("ok");
+    expect(gated).toBe("ok");
+    expect(checks).toBe(3);
+    expect(accepted(events)).toEqual([{ code: "sealed-manifest-accepted", reason: "after-fresh" }]);
+    state.release();
+  });
+
+  it("7: a check whose signal aborts while it waits in the queue answers error without a request", async () => {
+    const h = harness();
+    h.next(OK);
+    const cut = new AbortController();
+    const first = h.gate.round(signal);
+    const waiting = integrityGate(h.gate, cut.signal);
+    cut.abort();
+    await first;
+    expect(await waiting).toBe("refused");
+    expect(h.fetches()).toBe(1);
+    h.state.release();
+  });
+
+  it("8: a verification that timed out adds no stop, the gate refusing meanwhile, and is asked again at the next round", async () => {
+    const h = harness();
+    h.next({ result: "failed", cause: "timeout" });
+    expect((await h.gate.round(signal)).result).toBe("failed");
+    expect(await integrityGate(h.gate, signal)).toBe("refused");
+    expect(holderStops(h.state.dir)).toEqual([]);
+    h.next(OK);
+    expect((await h.gate.round(signal)).result).toBe("ok");
+    expect(h.fetches()).toBe(3);
+    h.state.release();
+  });
+});

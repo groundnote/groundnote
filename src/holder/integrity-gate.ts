@@ -27,8 +27,7 @@ type Verify = typeof verifySshSignature;
 /**
  * One spawn of `ssh-keygen -Y verify` per manifest, signature and signer set in this process (16.16 4f-1e: one per
  * manifest hash, scope and process); at most `limit` results are kept, the oldest go first. Only a valid signature is
- * kept: a refusal, a timeout (exit null, which `verifySshSignature` cannot tell from an invalid one) or a rejection is
- * asked again (R7/S3 of the review of 4f-1e-2a).
+ * kept: a refusal, a timeout (`timeout: true`) or a rejection is asked again (R7/S3 of the review of 4f-1e-2a).
  */
 export function cachedVerify(verify: Verify, limit: number = MAX_ALARM_KEYS): Verify {
   const seen = new Map<string, ReturnType<Verify>>();
@@ -78,6 +77,8 @@ export class IntegrityGate {
   /** The time of the last `ok`, or of the start that turned the gate on, from `manifest.json`: b8 counts from here. */
   private okAt: number | null = null;
   private dueAt: number;
+  /** `prepare`, `round` and `checkNow` one after the other (4f-1e-2b-1 point 7), so two checks never read the same `last`. */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: IntegrityGateDeps) {
     this.verify = cachedVerify(deps.verify ?? verifySshSignature);
@@ -111,11 +112,25 @@ export class IntegrityGate {
     await this.deps.state.writeIntegrity({ ...stored, seen_at: this.deps.now().toISOString() });
   }
 
+  /**
+   * A queue, not a join of calls at once: 4i needs a check begun after its release was asked for, so a second caller
+   * waits and checks anew, and sees the first one's manifest as `repeat`. The queue never rejects; each caller gets its own.
+   */
+  private serial<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(task);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
   /** One round of `run`: the check when it is due, then the 2 hours of b8, which are looked at every poll. */
-  async round(signal: AbortSignal): Promise<GateRound> {
+  round(signal: AbortSignal): Promise<GateRound> {
+    return this.serial(() => this.roundOnce(signal));
+  }
+
+  private async roundOnce(signal: AbortSignal): Promise<GateRound> {
     await this.since();
     const now = this.deps.now().getTime();
-    const outcome = now >= this.dueAt ? await this.checkNow(signal) : { result: "skipped" as const };
+    const outcome = now >= this.dueAt ? await this.checkOnce(signal) : { result: "skipped" as const };
     if (signal.aborted) return outcome;
     if (outcome.result !== "skipped") this.dueAt = outcome.result === "failed" || outcome.result === "error" ? now : now + INTEGRITY_CHECK_MS;
     try {
@@ -130,18 +145,29 @@ export class IntegrityGate {
   /**
    * Reads or writes the start of b8: at the run's start before the first poll, so a host that holds up that poll cannot
    * make a gap of `seen_at` (S2 of the review of 4f-1e-2a), and before a check outside `round`, as `integrityGate` runs
-   * one. A failure is logged; `round` tries again.
+   * one. Then b8 itself, so a poll that throws at every start still reaches the stop after 2 hours (4f-1e-2b-1 point 6).
+   * A failure is logged; `round` tries again.
    */
-  async prepare(): Promise<void> {
-    try {
-      await this.since();
-    } catch (error) {
-      this.deps.log.error("holder-integrity-error", { name: error instanceof Error ? error.name : "unknown" });
-    }
+  prepare(): Promise<void> {
+    return this.serial(async () => {
+      try {
+        await this.since();
+        await this.overdue();
+      } catch (error) {
+        this.deps.log.error("holder-integrity-error", { name: error instanceof Error ? error.name : "unknown" });
+      }
+    });
   }
 
-  /** A check anew, with its consequences; never throws while the run goes on, an exception closes the gate. */
-  async checkNow(signal: AbortSignal): Promise<IntegrityOutcome | { result: "error" }> {
+  /**
+   * A check anew, with its consequences; never throws while the run goes on, an exception closes the gate. One whose
+   * signal aborts while it waits in the queue answers `error` without a request.
+   */
+  checkNow(signal: AbortSignal): Promise<IntegrityOutcome | { result: "error" }> {
+    return this.serial(() => (signal.aborted ? Promise.resolve({ result: "error" as const }) : this.checkOnce(signal)));
+  }
+
+  private async checkOnce(signal: AbortSignal): Promise<IntegrityOutcome | { result: "error" }> {
     try {
       const outcome = await this.check(this.input(await this.fetched(signal)));
       // Cut before `apply`: an `ok` whose manifest.json is not written never opens the gate (S1 of the review of 4f-1e-2a).
@@ -185,7 +211,7 @@ export class IntegrityGate {
     const { log } = this.deps;
     switch (outcome.result) {
       case "failed":
-        log.warn("holder-integrity-failed", {});
+        log.warn("holder-integrity-failed", outcome.cause === undefined ? {} : { cause: outcome.cause });
         return;
       case "wait":
         log.info("holder-integrity-wait", { scopes: outcome.scopes.length });
