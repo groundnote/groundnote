@@ -8115,6 +8115,10 @@ no migration, no config key. Choices beyond the cut, proposed for the review:
   epoch's set through one function that admits only a counting epoch, so once a stored rebase voids the epoch after
   the request its holder is handed nothing and its outcome or report is `sealed-outcome-holder` or
   `sealed-report-holder`. No migration was admitted for 4g-3, so the hand-over is not stored in the scope file.
+  Decided by the orchestrator, 2026-11-17: the hand-over stays in memory until 4i; after a restart only the always-on
+  holder may answer, which fails closed. Condition for 4i: the hand-over is stored once an interactive holder can be
+  handed requests. Decided by the orchestrator, 2026-11-17: exactly one hand-over per request; a lost answer lets it
+  expire.
 - `POST /keyholder/v1/outcomes` and `/deliveries` take `{statement, signature}` (strict: a part beside it, or a frame of
   JSON, newline and bytes, is `400 validation-failed` until 4g-4). The scope comes from the parsed statement; one outside
   `sealed.scopes` is `sealed-wrong-scope`, a locked one `503 scope-locked`. Stored `201 {stored: true}`, the same bytes
