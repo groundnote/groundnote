@@ -3918,8 +3918,10 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 four per instance, `ChannelPresence` with `duplicate`, `sameMachineSignal`), the namespace `SEALED_CHANNEL_NAMESPACE` beside
 the enroll namespace, the routes and the listener in `src/http/keyholder-channel.ts` (TLS 1.3 only), the TLS key in
 `src/keys/channel-tls.ts`, the wiring in `src/main.ts`, `keyholder list` with the channel and doctor. Confirmed by the
-coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, state_id, verify}` (strict; `process` 32 hex
-characters; `verify` `on` or `off`, added by 4e-2 and decided by the coordinator on 2026-11-13); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
+coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, state_id, verify, integrity}` (strict; `process` 32 hex
+characters; `verify` `on` or `off`, added by 4e-2 and decided by the coordinator on 2026-11-13; `integrity` `on` or `off`,
+the holder's `integrity_gate`, required, host and holder updated together, added by 16.16 4f-1e-2b-2 and decided by the
+coordinator, 2026-11-17); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
 `x-groundnote-channel-signature`; `since` keeps an epoch received after it or with a pin confirmation received after it.
 Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 
@@ -5385,9 +5387,10 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1, 4f-1e-2a and 4f-1e-2b-1 built** (2026-11-15, 4f-1e-2b-1 2026-11-17; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1, 4f-1e-2a, 4f-1e-2b-1 and 4f-1e-2b-2 built** (2026-11-15, 4f-1e-2b-1 and 4f-1e-2b-2 2026-11-17; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
 visibility (2026-11-17, "4f-1e-2b cut" below); 4f-1e-2b-1 built (2026-11-17, decided by the orchestrator, 2026-11-17),
-4f-1e-2b-2 proposed, not decided. 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
+4f-1e-2b-2 built (2026-11-17, readings (a) decided by the orchestrator, 2026-11-17, readings (b) decided by the
+coordinator, 2026-11-17). 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
 /keyholder/v1/integrity`, and the always-on holder's check, hourly and as the integrity gate of 4i. Checked against the
 code on 2026-11-15 (`main` at `83965f6`). Cut into five sub-PRs 4f-1a–4f-1e; each ends like a sub-PR of 16.14: `pnpm
@@ -6572,8 +6575,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   one of `integrityGate()` at the same time must not raise `sealed-manifest-accepted` or `after-fresh` twice, so they
   are serialised before 4i.
 - **4f-1e-2b cut** (2026-11-17; the cut and 4f-1e-2b-1 (points 5 order, 6, 7, 8) decided by the orchestrator,
-  2026-11-17, and built; each reading of 4f-1e-2b-2 below proposed, not decided, (a) for the orchestrator, (b) for the
-  coordinator). 4f-1e-2b is cut into two sub-PRs, one after the other, since both change
+  2026-11-17, and built; the readings (a) of 4f-1e-2b-2 decided by the orchestrator, 2026-11-17, the readings (b)
+  decided by the coordinator, 2026-11-17, and built, each named "As built (4f-1e-2b-2)" below; points 1 to 5 in one
+  sub-PR, so no 4f-1e-2b-3). 4f-1e-2b is cut into two sub-PRs, one after the other, since both change
   `src/holder/run.ts`: **4f-1e-2b-1 robustness** (points 5 order, 6, 7, 8) changes no contract, touches neither
   authentication nor scope isolation, waits for no answer of the coordinator and holds what 4i needs (7) and what the
   switch on the test instance's holder needs at (c3) (6, 8); **4f-1e-2b-2 visibility** (points 1, 2, 3, 4, 5 text)
@@ -6592,6 +6596,12 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      pinned recipients' `signing_key`s are excluded already (reading 7 of 4f-1e-1). **Authentication:** this reads the
      key file of the channel's authentication and changes no check of it; whether the issue AGENTS.md asks for applies
      is for the orchestrator (proposed: yes, since the path may name a private key).
+     **As built (4f-1e-2b-2)**, reading (a) decided by the orchestrator, 2026-11-17: `ownAuthKey`
+     (`src/holder/own-key.ts`) reads the `.pub` path with `readBounded` (`src/sealed/bounded-read.ts`, moved there from
+     `src/ops/cli-sealed-manifest.ts`, at most 4096 bytes), takes exactly one line and checks its key with `SshPublicKey`,
+     the comment dropped; `runHolder` calls it before the lock only with `integrity_gate` and passes the key as
+     `holderKeys`. A missing, unreadable, oversized or malformed file refuses the start with
+     `sealed-holder-config-invalid`, the detail naming the path only. The authentication issue is groundnote/groundnote#233.
   2. **Event fields** (4f-1e-2b-2). As built: `HolderEvent` (`src/holder/event-schema.ts:15-28`) and `EventInput`
      (`:31-38`) have neither key; the gate sends code, scope and reason (`src/holder/integrity-gate.ts:251`, `:279`)
      and logs only the number of `fields` (`:224`). Proposed: `fields`, names of `IntegrityField`
@@ -6601,6 +6611,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      today; this breaks only a receiver that refuses unknown keys, and the spool sends its lines as written
      (`src/holder/events.ts:103-106`), so lines spooled before the update go out in the old form. Not taken: `v: 2`
      (every receiver would then know two forms for two keys).
+     **As built (4f-1e-2b-2)**, reading (b) decided by the coordinator, 2026-11-17: `HolderEvent` gains `fields`
+     (`z.array(IntegrityField).nullable()`) and `manifest` (`{seq, at}` strict, nullable), `v` stays 1; the gate sends
+     `fields` with the stop's alarm where `reason` is `values` and `manifest` with every `sealed-manifest-accepted`.
   3. **What `keyholder resume` shows** (4f-1e-2b-2). As built: the result `{removed, fresh_lifted}`
      (`src/holder/stop.ts:116-119`) and one line (`src/ops/cli-holder.ts:109`); `docs/cli.md:98` names no manifest;
      `STDERR_ALLOWLIST` counts 6 for `cli-holder.ts` (`test/ops/cli-json.test.ts:377`). Proposed (S8): the result gains
@@ -6610,6 +6623,10 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      `--json` of `resume`**, additive (5a). Reading (a): `resume` shows the state at its moment, so after `reset-state`
      none; the manifest that binds then is named by `sealed-manifest-accepted` with `manifest` and `after-fresh` (2), so
      2 and 3 together meet S8.
+     **As built (4f-1e-2b-2)**, reading (a) decided by the orchestrator, 2026-11-17: `resume` returns `manifest` from
+     `manifest.json`, the command adds `integrity_gate` from the holder's file; the second line reads `integrity gate
+     off`, `integrity gate on; no manifest accepted` or `integrity gate on; manifest seq <n> at <at>`, the time after
+     `visible()`; `STDERR_ALLOWLIST` counts 7 for `cli-holder.ts`.
   4. **A doctor line for the switch** (4f-1e-2b-2). As built: doctor runs at the host and never sees the holder's
      file; the hello `{machine, process, state_id, verify}` is strict (`src/sealed/channel.ts:171-179`), sent at
      `src/holder/run.ts:121`, kept by `ChannelPresence.hello` (`src/sealed/channel.ts:290-291`), listed by `GET
@@ -6625,6 +6642,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      `absent`), `warn` where it has one and a holder says `off`, `ok` otherwise, before the first hello as the other
      rows of the channel. The row repeats the holder's word as the host saw it, proves nothing and stays a hint. Neither
      authentication nor scope isolation changes: the hello stays the signed message it is, with one field more.
+     **As built (4f-1e-2b-2)**, readings (b) (i) required and (ii) as proposed, decided by the coordinator, 2026-11-17:
+     `ChannelHello` requires `integrity` and stays strict, `HolderPresence` and `GET /ops/keyholders` carry it (null
+     before a hello), and doctor's `sealed-holder-integrity` (`src/ops/doctor/channel-checks.ts`) answers `fail`, `warn`
+     or `ok` as in (ii); without a holder's hello it is `ok`, as `sealed-holder-verify-off`, and it skips or warns with the
+     other rows of the channel. The guide `host-integrity.md` names it as the check after turning the gate on.
   5. **`reset-state`** (order 4f-1e-2b-1, text 4f-1e-2b-2). As built: `resetState` spools the fresh event, empties
      `manifest.json`, then writes the state (`src/holder/stop.ts:155-159` at `f97b4da`); a crash between the last two leaves the
      lower bound gone while the state is neither fresh nor new, so the next run accepts the store's newest manifest
@@ -6632,7 +6654,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      do not say that `manifest.json` was emptied. Proposed: the state first, then `manifest.json`; a crash between them
      leaves a fresh state with the old bound, which is stricter, and a second `reset-state` empties it (4f-1e-2b-1,
      decided by the orchestrator, 2026-11-17, built in `resetState`); the result gains `manifest_emptied`, and the line and `docs/cli.md` say it (4f-1e-2b-2; **contract: `--json` of
-     `reset-state`**, additive).
+     `reset-state`**, additive). **As built (4f-1e-2b-2)**, decided by the orchestrator, 2026-11-17: `manifest_emptied`
+     is true where `manifest.json` was there and now holds no manifest, false without the file; the line adds
+     `manifest.json emptied, the next accepted manifest has no lower bound`.
   6. **A poll error that is no `HolderError`** (4f-1e-2b-1). As built: `poll` throws it on (`src/holder/run.ts:140`),
      `runHolder` ends and the service manager starts it anew; b8's `overdue` is looked at only in `round`
      (`src/holder/integrity-gate.ts:123`, `:226-229` at `f97b4da`), which runs after a poll (`run.ts:255`), while `prepare` at the
@@ -6694,7 +6718,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   after the state leaves `manifest.json` as it was. Tests of 4f-1e-2b-2: `holderKeys` holds the own key from the
   `.pub`, a private key path never opened, none there refusing the start with the switch only; `fields` and `manifest`
   in the events, never a value; `resume` and `reset-state` as text and `--json`, `STDERR_ALLOWLIST` raised; the hello's
-  field, the list and the doctor row in each state, and a hello of the other form refused. Security review for both:
+  field, the list and the doctor row in each state, and a hello of the other form refused (built in
+  `test/holder/own-key.test.ts`, `test/holder/events.test.ts`, `test/holder/integrity-gate.test.ts`,
+  `test/holder/resume-visibility.test.ts`, `test/sealed/channel.test.ts`, `test/ops/doctor-channel.test.ts`). Security review for both:
   6–8 change when the gate stops, 1 and 4 touch the channel's key and message.
 
 **Dependencies and order.** 4f-1 needs 4c and 4d-2, both built. 4f-1a → 4f-1b → 4f-1c → 4f-1d → 4f-1e; 4f-1d runs as
@@ -6721,7 +6747,7 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1e-1 holder check as a function | 4f-1a | – | – | – |
 | 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default, decided by the orchestrator, 2026-11-15) | with 4i on the always-on holder's machine (c3) |
 | 4f-1e-2b-1 robustness: b8 at the start, one queue, keygen timeout, order of `reset-state` (built 2026-11-17) | 4f-1e-2a | – | – | – |
-| 4f-1e-2b-2 visibility: own `auth_key`, event fields, `resume`, `reset-state` text, hello and doctor (proposed) | 4f-1e-2b-1, 4f-1d (shared files) | – | – | – |
+| 4f-1e-2b-2 visibility: own `auth_key`, event fields, `resume`, `reset-state` text, hello and doctor (built 2026-11-17) | 4f-1e-2b-1, 4f-1d (shared files) | – | – | – |
 
 **Residuals after 4f-1** (for the guide):
 
