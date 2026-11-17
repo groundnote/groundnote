@@ -237,7 +237,8 @@ HMAC-SHA-256 with the reporter's own key.
    from the last accepted check, or from the start that turned the gate on, and a restart of the holder does not set them
    back; a gate that was off, or a holder that did not run, for more than 2 hours starts them anew at its next start
 with the gate on. The holder notes every round (each minute) in `seen_at`, so a stop of the holder of less than 2
-hours keeps them. A `since` in
+hours keeps them. While the stop stands for this reason, the alarm comes again at most once an hour, also when the
+holder restarts. A `since` in
    `manifest.json` ahead of the holder's clock counts as overdue: set the clock right and let a check be accepted.
 
 ## Expected output

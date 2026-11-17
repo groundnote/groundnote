@@ -5385,7 +5385,7 @@ opened for these two read operations only. **Current state until the answer: clo
 
 ### 16.16 Cut of 4f-1 (D441)
 
-**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1 and 4f-1e-2a built** (2026-11-15; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
+**Status: 4f-1a, 4f-1b, 4f-1c, 4f-1c-2, 4f-1d-1, 4f-1d-2, 4f-1d-3, 4f-1e-1, 4f-1e-2a and 4f-1e-2b-1 built** (2026-11-15, 4f-1e-2b-1 2026-11-17; 4f-1c without doctor `sealed-manifest`, built as 4f-1c-2; 4f-1d cut into 4f-1d-1 `draft`, `show`, `submit`, `verify`, 4f-1d-2 `sign` and 4f-1d-3 `--expect` with the release's image digest file; 4f-1e cut into 4f-1e-1 the check as a function and 4f-1e-2 the gate and its wiring, proposed, and 4f-1e-2 into 4f-1e-2a built and 4f-1e-2b open); 4f-1e-2b proposed, not built (2026-11-15, for the coordinator), cut into 4f-1e-2b-1 robustness and 4f-1e-2b-2
 visibility (2026-11-17, "4f-1e-2b cut" below); 4f-1e-2b-1 built (2026-11-17, decided by the orchestrator, 2026-11-17),
 4f-1e-2b-2 proposed, not decided. 4f-1 of 16.14 (proposal §3.1 item 2, §17 PR 4, P19):
 the signed integrity manifest `SealedManifest`, the root-owned reporter on the host (F6), the report on `GET
@@ -6528,7 +6528,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      4i decides what `off` means for a release.
   2. Without the switch no file, no empty `manifest.json` either: `manifest.json` is no core file and the layout stays
      as 4e-2 left it, which replaces the core file and the raised layout of 4f-1e above. The first start with the switch
-     makes it (`{"v":1,"seq":null,"sha256":null,"at":null,"since":<now>,"seen_at":<now>,"after_fresh":true}`). One that
+     makes it (`{"v":1,"seq":null,"sha256":null,"at":null,"since":<now>,"seen_at":<now>,"after_fresh":true,"overdue_alarm_at":null}`;
+     `overdue_alarm_at` since 4f-1e-2b-1). One that
      is no file or does not parse is `sealed-holder-state-corrupt`.
   3. The 2 hours of b8 count from `since` in `manifest.json`, the last `ok` or the start that turned the gate on, so a
      restart or a crash loop with the switch on never sets them back (security check of 4f-1e-2). A gate that was off
@@ -6579,7 +6580,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   changes the hello, the event form, `GET /ops/keyholders` and two `--json` prints and waits for the readings (b). 2
   and 3 stay together, since S8 is met by both. Should 4f-1e-2b-2 exceed the budget of one sub-PR, point 4 (hello and
   doctor) goes apart as 4f-1e-2b-3.
-  1. **The holder's own `auth_key`** (4f-1e-2b-2). As built: `holderKeys: []` (`src/holder/run.ts:229`); `auth_key`
+  1. **The holder's own `auth_key`** (4f-1e-2b-2). As built: `holderKeys: []` (`src/holder/run.ts:231`); `auth_key`
      (`src/holder/config.ts:75`) is the path `ssh-keygen -Y sign -f` takes (`src/holder/client.ts:105`), a private key
      file or the `.pub` of a key in the agent. Proposed: with the switch, the start reads the key's public half and
      passes it as `holderKeys`. Reading (a): a path ending in `.pub` is read as it is, any other as `<auth_key>.pub`
@@ -6592,8 +6593,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      key file of the channel's authentication and changes no check of it; whether the issue AGENTS.md asks for applies
      is for the orchestrator (proposed: yes, since the path may name a private key).
   2. **Event fields** (4f-1e-2b-2). As built: `HolderEvent` (`src/holder/event-schema.ts:15-28`) and `EventInput`
-     (`:31-38`) have neither key; the gate sends code, scope and reason (`src/holder/integrity-gate.ts:222`, `:239`)
-     and logs only the number of `fields` (`:195`). Proposed: `fields`, names of `IntegrityField`
+     (`:31-38`) have neither key; the gate sends code, scope and reason (`src/holder/integrity-gate.ts:251`, `:279`)
+     and logs only the number of `fields` (`:224`). Proposed: `fields`, names of `IntegrityField`
      (`src/sealed/statements.ts:576`), never a value (R8), on `sealed-manifest-mismatch` with `reason` `values`, and
      `manifest: {seq, at}` on `sealed-manifest-accepted`. **Contract: the event form** (proposal §5.7, 16.14 4d-2).
      Reading (b): `v` stays 1, both keys on every event and null where they do not apply, as every key of the form
@@ -6625,7 +6626,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      rows of the channel. The row repeats the holder's word as the host saw it, proves nothing and stays a hint. Neither
      authentication nor scope isolation changes: the hello stays the signed message it is, with one field more.
   5. **`reset-state`** (order 4f-1e-2b-1, text 4f-1e-2b-2). As built: `resetState` spools the fresh event, empties
-     `manifest.json`, then writes the state (`src/holder/stop.ts:155-159`); a crash between the last two leaves the
+     `manifest.json`, then writes the state (`src/holder/stop.ts:155-159` at `f97b4da`); a crash between the last two leaves the
      lower bound gone while the state is neither fresh nor new, so the next run accepts the store's newest manifest
      without the fresh state's barrier (with `after-fresh`). Its line (`src/ops/cli-holder.ts:119`) and `docs/cli.md:98`
      do not say that `manifest.json` was emptied. Proposed: the state first, then `manifest.json`; a crash between them
@@ -6634,7 +6635,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      `reset-state`**, additive).
   6. **A poll error that is no `HolderError`** (4f-1e-2b-1). As built: `poll` throws it on (`src/holder/run.ts:140`),
      `runHolder` ends and the service manager starts it anew; b8's `overdue` is looked at only in `round`
-     (`src/holder/integrity-gate.ts:123`, `:226-229`), which runs after a poll (`run.ts:255`), while `prepare` at the
+     (`src/holder/integrity-gate.ts:123`, `:226-229` at `f97b4da`), which runs after a poll (`run.ts:255`), while `prepare` at the
      start reads `since` only (`run.ts:243`, `integrity-gate.ts:135-141`). A poll that throws at every start never
      reaches b8, and `since` is kept over the restarts, so the 2 hours pass without the stop. Further: the heartbeat
      pings at its own start (`src/holder/heartbeat.ts:37`), and the run counts its start as its last round
@@ -6646,11 +6647,11 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      Decided by the orchestrator, 2026-11-17, and built: `prepare` adds the stop `overdue` and raises its alarm at
      every start after 2 hours without `ok`, before the first poll (`src/holder/integrity-gate.ts`); with the switch
      the run's last round starts unset (`src/holder/run.ts`), so the ping at the start is withheld and logged as
-     `holder-heartbeat-withheld`, and the first ping goes out at the first interval after the first finished round. Reading of
-     the implementer, for the orchestrator: (ii) only with `integrity_gate`; without the switch the start still counts
+     `holder-heartbeat-withheld`, and the first ping goes out at the first interval after the first finished round. (ii) only
+     with `integrity_gate` (decided by the orchestrator, 2026-11-17); without the switch the start still counts
      as the last round, since a holder without it would otherwise change what its dead-man check sees (a crash loop
      raising the alarm where it stayed quiet), and 4f-1e-2b-1 changes no holder without the switch. 4d-2 above says so.
-  7. **`checkNow` twice at once** (4f-1e-2b-1). As built: `checkNow` takes no lock (`integrity-gate.ts:144-156`);
+  7. **`checkNow` twice at once** (4f-1e-2b-1). As built: `checkNow` takes no lock (`integrity-gate.ts:144-156` at `f97b4da`);
      `accept` reads `after_fresh` before it writes (`:213-218`), and the first `since()` writes (`:94-105`). `round` and
      `integrityGate()` (`:247-252`, called by 4i, by tests only today) can overlap, both reach `ok` against the same
      `last` and both raise `sealed-manifest-accepted`, `after-fresh` included. Proposed: one queue in `IntegrityGate`
@@ -6675,6 +6676,18 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
      of `runVerify` itself rather than spawn's `timeout`, so a signal from elsewhere stays an invalid signature;
      `checkIntegrity` answers `{result: "failed", cause: "timeout"}`, the gate logs the cause, adds no stop and checks
      again at the next poll; the errors of 16.10 unchanged.
+  **After the review of 4f-1e-2b-1** (decided by the orchestrator, 2026-11-17, built): a timeout in one scope no longer
+  ends `checkIntegrity`; the other scopes and the values are checked, a deviation found there stops, and `failed` with
+  `cause` `timeout` comes only where nothing else does (S1). A timeout is an end by a signal of the verification's own
+  timers only (`code` null and that signal), an exit code after the timer stays the exit code (R5/S2), and SIGKILL
+  follows 2 seconds after SIGTERM (S3). The alarm `overdue` goes out at most once per `since` and hour, over restarts:
+  `manifest.json` keeps `overdue_alarm_at`, cleared at `ok` and where `since` starts anew; the stop is added at every
+  start where none stands. Measured restart rate: the repository ships no launchd plist or systemd unit for the holder
+  (the guide `keyholder-channel.md` runs it under launchd as a job that is started anew, without a `ThrottleInterval`), and launchd's
+  default `ThrottleInterval` is 10 seconds, well under a minute, so a poll that throws at every start would otherwise
+  raise the alarm every 10 seconds. The alarm is sent before its time is written: a crash between them repeats it.
+  **Follow-up for 4i:** `integrityGate()` answers `ok` also while a stop `integrity …` stands (the stop is the run's,
+  the gate only checks anew); 4i binds each release to `readStops` as well and releases nothing while any stop stands.
   Tests of 4f-1e-2b-1: a poll that throws at every start adds the stop `overdue` at the first start after 2 hours; with
   6 (ii) no ping before the first finished round; `round` and `integrityGate()` at once raise one
   `sealed-manifest-accepted`; a verification that times out adds no stop, the gate refusing meanwhile; `reset-state` cut
@@ -6707,7 +6720,7 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1d-3 `--expect`, image digest file | 4f-1d-2 | – | – | a release with `image-digest.txt` |
 | 4f-1e-1 holder check as a function | 4f-1a | – | – | – |
 | 4f-1e-2a gate and wiring | 4f-1e-1, 4f-1c, 4d-2 | – | `integrity_gate` in `groundnote-holder.json` (off by default, decided by the orchestrator, 2026-11-15) | with 4i on the always-on holder's machine (c3) |
-| 4f-1e-2b-1 robustness: b8 at the start, one queue, keygen timeout, order of `reset-state` (proposed) | 4f-1e-2a | – | – | – |
+| 4f-1e-2b-1 robustness: b8 at the start, one queue, keygen timeout, order of `reset-state` (built 2026-11-17) | 4f-1e-2a | – | – | – |
 | 4f-1e-2b-2 visibility: own `auth_key`, event fields, `resume`, `reset-state` text, hello and doctor (proposed) | 4f-1e-2b-1, 4f-1d (shared files) | – | – | – |
 
 **Residuals after 4f-1** (for the guide):
