@@ -111,9 +111,10 @@ describe("the end of a verification after its timer (R5/S2, S3 of the review of 
   });
 
   it("a child that ignores SIGTERM gets SIGKILL 2 s later, and that is a timeout", async () => {
-    // The child ignores SIGTERM and would exit 0 only after 30 s, so `timeout: true` is the SIGKILL of the 2 000 ms step.
-    const { result, runningBeforeLast } = await afterTimer(`trap '' TERM\n: > "$0.ready"\nexec sleep 30`, [10_000, 2_000]);
-    expect(runningBeforeLast).toEqual([true]);
+    // The child ignores SIGTERM and would exit 0 only after 30 s, so `timeout: true` is a SIGKILL within the last step,
+    // and the verification still running 1 999 ms after SIGTERM puts that SIGKILL at 2 000 ms, not earlier.
+    const { result, runningBeforeLast } = await afterTimer(`trap '' TERM\n: > "$0.ready"\nexec sleep 30`, [10_000, 1_999, 1]);
+    expect(runningBeforeLast).toEqual([true, true]);
     expect(result).toEqual({ ok: false, code: "sealed-signature-invalid", timeout: true });
   });
 });
