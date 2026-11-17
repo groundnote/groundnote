@@ -5,6 +5,8 @@ import type { Failure, SignedBytes, StatementCode, Tier } from "./chain.js";
 import { parseSignedStatement } from "./chain.js";
 import { notInFuture } from "./operation.js";
 import { countingEpoch } from "./chain-store.js";
+import { callerKey, type CallerStore } from "./caller-store.js";
+import type { ReleaseRefusal } from "./release-requests.js";
 import type { ReleaseTask } from "./channel.js";
 import { signerConfirm } from "./events.js";
 import { storedDates } from "./meta.js";
@@ -39,6 +41,8 @@ export interface ReleaseContext {
   verify: typeof verifySshSignature;
   /** The holder the channel handed the request to in this process; undefined when it handed it to none (4g-3). */
   handedTo(releaseId: string): string | undefined;
+  /** Where a value released to `caller` waits for its grant's one fetch (4g-4). */
+  callers: CallerStore;
 }
 
 /**
@@ -86,7 +90,11 @@ export type OutcomeCode =
   | "sealed-outcome-holder"
   | "sealed-outcome-unknown"
   | "sealed-outcome-mismatch"
-  | "sealed-outcome-exists";
+  | "sealed-outcome-exists"
+  /** A `released` outcome for `caller` without its plaintext part, or a part beside any other outcome (4g-4). */
+  | "sealed-outcome-part"
+  /** No place left in the `CallerStore` for the requesting grant or the instance (4g-4). */
+  | "caller-store-full";
 
 export type ReportCode =
   | StatementCode
@@ -369,7 +377,7 @@ const storedOutcome = (db: Db, id: string): Stored | undefined =>
  * needs no process comes before `ssh-keygen` is spawned: canonical bytes, instance and scope, the holder named, a known
  * request, its operation, version, blob and sink, no other outcome, the clock, the holder's key in the blob's epoch.
  */
-export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string, signed: SignedBytes, now: Date): Promise<{ ok: true; stored: boolean } | Failure<OutcomeCode>> {
+export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string, signed: SignedBytes, now: Date, part?: Uint8Array): Promise<{ ok: true; stored: boolean } | Failure<OutcomeCode>> {
   const parsed = parseSignedStatement(OUTCOME_NAMESPACE, signed.bytes);
   if (!parsed.ok) return parsed;
   const outcome = parsed.statement;
@@ -382,6 +390,8 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
   if (!handedOver(set, ctx, release, holder)) return failure("sealed-outcome-holder");
   const version = sealedRef(ctx.scope, release.entryId.slice(ctx.scope.length + 1), release.n);
   if (outcome.op !== release.op || outcome.ref !== version || outcome.blob_sha256 !== release.blobSha256 || outcome.sink !== release.sink) return failure("sealed-outcome-mismatch");
+  // The plaintext comes beside exactly the outcome that releases to `caller`, never inside the signed bytes (T4).
+  if ((release.sink === "caller" && outcome.outcome === "released") !== (part !== undefined)) return failure("sealed-outcome-part");
   const before = storedOutcome(db, release.id);
   if (before !== undefined) return sameAs(before, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-outcome-exists");
   // Past the grace the request is `expired` whether or not anybody asked its status (S2 of the 4g-3 review): marked here,
@@ -400,12 +410,51 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
   const stored = db.transaction((): { ok: true; stored: boolean } | Failure<OutcomeCode> => {
     const meanwhile = storedOutcome(db, release.id);
     if (meanwhile !== undefined) return sameAs(meanwhile, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-outcome-exists");
+    // Checked with the insert, so a `released` row for `caller` is stored only when its value can be held.
+    if (part !== undefined && !ctx.callers.admits(release.requesterGrant, now)) return failure("caller-store-full");
     db.prepare("INSERT INTO sealed_release_outcome (release_id, outcome, reason_code, holder_id, statement, holder_sig, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(release.id, outcome.outcome, outcome.reason, holder, parsed.text, signed.signature, outcome.decided_at);
     return { ok: true, stored: true };
   }).immediate();
-  if (stored.ok && stored.stored) releaseSignals.wake(outcomeKey(release.id));
+  if (stored.ok && stored.stored) {
+    // In the same turn as the commit, after `admits`: nothing ran between them that could take the place.
+    if (part !== undefined && !ctx.callers.hold(callerKey(ctx.scope, release.id), release.requesterGrant, part, now)) throw new Error("sealed: a caller value without its place");
+    releaseSignals.wake(outcomeKey(release.id));
+  }
   return stored;
+}
+
+/**
+ * The one fetch of a `caller` value by its grant (16.14 4g, 16.17 4g-4): takes the value out of the store and writes the
+ * unsigned `sealed_release_delivery` row in one turn, so of two fetches at once exactly one gets it. `release-consumed`
+ * once the row exists, `release-expired` when the value is gone without one (`delivery_ttl_s`, a restart). `withdrawn`
+ * names what changed since the outcome (`withdrawnSince`); then the value is taken out, zeroed and dropped, and its code
+ * answers. The caller builds its answer from the returned buffer and zeroes it.
+ */
+export function takeCallerValue(
+  db: Db,
+  callers: CallerStore,
+  scope: string,
+  release: ReleaseView,
+  now: Date,
+  withdrawn: (db: Db, release: ReleaseView) => ReleaseRefusal | undefined,
+): { ok: true; value: Buffer } | Failure<"release-consumed" | "release-expired" | ReleaseRefusal> {
+  if (release.sink !== "caller" || release.outcome?.outcome !== "released") throw new Error("sealed: a caller fetch of a request not released to caller");
+  if (storedReport(db, release.id) !== undefined) return failure("release-consumed");
+  const refusal = withdrawn(db, release);
+  const value = callers.take(callerKey(scope, release.id), release.requesterGrant, now);
+  if (refusal !== undefined) {
+    value?.fill(0);
+    return failure(refusal);
+  }
+  if (value === undefined) return failure("release-expired");
+  try {
+    db.prepare("INSERT INTO sealed_release_delivery (release_id, holder_id, statement, signature, delivered_at) VALUES (?, NULL, NULL, NULL, ?)").run(release.id, now.toISOString());
+  } catch (error) {
+    value.fill(0);
+    throw error;
+  }
+  return { ok: true, value };
 }
 
 const storedReport = (db: Db, id: string): Stored | undefined =>

@@ -10,6 +10,7 @@ import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import { Instant } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import { nextVerifyTask, submitAttestation } from "../sealed/attestations.js";
+import { CALLER_PART_MAX_BYTES, callerKey, type CallerStore } from "../sealed/caller-store.js";
 import { listEpochs, type EpochOut } from "../sealed/chain-store.js";
 import type { ReportRead } from "../sealed/integrity-report.js";
 import { RELAY_PAGE, RELAY_PATH, type RelayAnswer } from "../sealed/direct.js";
@@ -65,6 +66,10 @@ export interface KeyholderChannelDeps {
   log: Logger;
   /** The peer address of the connection from the server's bindings (`c.env`), or null where none is known. */
   peer(bindings: unknown): string | null;
+  /** The values released to `caller`, shared with the release routes of the public app (4g-4). */
+  callers: CallerStore;
+  /** Test seam: sees each request body once it is read, so a test can check that it is zeroed after the answer. */
+  observeBody?: (body: Uint8Array) => void;
 }
 
 export interface KeyholderChannelEnv {
@@ -176,17 +181,28 @@ function handOver(deps: KeyholderChannelDeps, handovers: Handovers, holder: stri
     // A locked scope is passed over, so it holds up no other scope; its epochs are read only from an open scope file.
     const db = namingScope(deps, scope, holder);
     if (db === undefined || db === "scope-locked") continue;
-    const found = openReleases(db, now).find((release) => !handovers.has(`${scope}/${release.id}`) && servesTo(db, release, holder));
+    const found = openReleases(db, now).find((release) => !handovers.has(callerKey(scope, release.id)) && servesTo(db, release, holder));
     if (found !== undefined && (next === undefined || found.requestedAt < next.release.requestedAt)) next = { scope, db, release: found };
   }
   if (next === undefined) return undefined;
-  handovers.set(`${next.scope}/${next.release.id}`, { holder, until: Date.parse(next.release.expiresAt) + EXPIRY_GRACE_MS });
+  handovers.set(callerKey(next.scope, next.release.id), { holder, until: Date.parse(next.release.expiresAt) + EXPIRY_GRACE_MS });
   return releaseTask(next.db, next.scope, next.release);
 }
 
-/** The answer to a refused outcome or report: `exists` as 409, every other code as the reason of one 400. */
+/**
+ * A signed body as one frame (16.17 4g-4, a7): the JSON head up to the first newline and, after it, the raw bytes of a
+ * `caller` value. A compact JSON head holds no raw newline, so a body without one is the head alone. The part stays bytes
+ * and is never decoded.
+ */
+function frameOf(body: Uint8Array): { head: Uint8Array; part: Uint8Array | undefined } {
+  const cut = body.indexOf(0x0a);
+  return cut === -1 ? { head: body, part: undefined } : { head: body.subarray(0, cut), part: body.subarray(cut + 1) };
+}
+
+/** The answer to a refused outcome or report: `exists` as 409, a full store as 503, every other code as the reason of one 400. */
 function refusedSigned(kind: "outcome" | "report", code: OutcomeCode | ReportCode): Response {
   if (code === `sealed-${kind}-exists`) return Response.json({ error: code }, { status: 409 });
+  if (code === "caller-store-full") return Response.json({ error: code }, { status: 503 });
   return Response.json({ error: `sealed-${kind}-invalid`, reason: code }, { status: 400 });
 }
 
@@ -222,8 +238,14 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     }
   });
 
-  const signedPost = (kind: "outcome" | "report", submit: typeof submitOutcome | typeof submitReport) => async (c: Context<KeyholderChannelEnv>): Promise<Response> => {
-    const parsed = SignedBody.safeParse(jsonOf(c.get("body")));
+  const signedPost = (kind: "outcome" | "report") => (c: Context<KeyholderChannelEnv>): Promise<Response> => signedAnswer(c, kind, frameOf(c.get("body")));
+
+  async function signedAnswer(c: Context<KeyholderChannelEnv>, kind: "outcome" | "report", frame: { head: Uint8Array; part: Uint8Array | undefined }): Promise<Response> {
+    const { head, part } = frame;
+    // Only an outcome carries a part, of 1 to `CALLER_PART_MAX_BYTES` bytes; `releases.ts` decides whether it belongs.
+    if (part !== undefined && (kind === "report" || part.length === 0)) return Response.json({ error: "validation-failed" }, { status: 400 });
+    if (part !== undefined && part.length > CALLER_PART_MAX_BYTES) return Response.json({ error: "payload-too-large" }, { status: 413 });
+    const parsed = SignedBody.safeParse(jsonOf(head));
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
     // Parsed here only to pick the scope file; `releases.ts` parses the same bytes again and checks the rest.
     const named = parseSignedStatement(kind === "outcome" ? OUTCOME_NAMESPACE : REPORT_NAMESPACE, Buffer.from(parsed.data.statement, "utf8"));
@@ -235,15 +257,17 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     if (db === "scope-locked") return Response.json({ error: "scope-locked" }, { status: 503 });
     const ctx: ReleaseContext = {
       instance: deps.gate.instance, scope, keygen: deps.gate.keygen, verify: deps.gate.verify,
-      handedTo: (id) => handovers.get(`${scope}/${id}`)?.holder,
+      handedTo: (id) => handovers.get(callerKey(scope, id))?.holder,
+      callers: deps.callers,
     };
     const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };
-    const result = await submit(db, ctx, c.get("holder"), signed, deps.gate.now());
+    const now = deps.gate.now();
+    const result = kind === "outcome" ? await submitOutcome(db, ctx, c.get("holder"), signed, now, part) : await submitReport(db, ctx, c.get("holder"), signed, now);
     if (!result.ok) return refusedSigned(kind, result.code);
     return c.json({ stored: result.stored }, result.stored ? 201 : 200);
-  };
-  app.post(OUTCOMES_PATH, signedPost("outcome", submitOutcome));
-  app.post(REPORTS_PATH, signedPost("report", submitReport));
+  }
+  app.post(OUTCOMES_PATH, signedPost("outcome"));
+  app.post(REPORTS_PATH, signedPost("report"));
 }
 
 export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<KeyholderChannelEnv> {
@@ -255,22 +279,28 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     // so `/keyholder/v1/%6Futcomes` would reach the outcomes without keeping its spawn place (S1 of the 4g-3 review).
     if (url.pathname !== c.req.path) return Response.json({ error: "validation-failed" }, { status: 400 });
     const body = new Uint8Array(await c.req.arrayBuffer());
-    const auth = await authenticateChannel(
-      deps.gate,
-      { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
-      keepsPlace(c.req.method, url.pathname),
-    );
-    if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
-    // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
+    // The body may carry a `caller` value (4g-4): its bytes go once the request is answered or refused (S4 of the 4g-4 review).
     try {
-      c.set("holder", auth.message.holder);
-      c.set("body", body);
-      deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
-      await next();
+      deps.observeBody?.(body);
+      const auth = await authenticateChannel(
+        deps.gate,
+        { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
+        keepsPlace(c.req.method, url.pathname),
+      );
+      if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
+      // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
+      try {
+        c.set("holder", auth.message.holder);
+        c.set("body", body);
+        deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
+        await next();
+      } finally {
+        auth.place?.();
+      }
+      return undefined;
     } finally {
-      auth.place?.();
+      body.fill(0);
     }
-    return undefined;
   });
 
   app.post("/keyholder/v1/hello", (c) => {

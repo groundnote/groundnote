@@ -12,6 +12,7 @@ import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, Nonc
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, sshSign } from "../helpers/sealed-keys.js";
 import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
 
 // The channel listener (16.14 4d-1, D439) on loopback with an invented TLS key and invented holders.
 afterEach(closeOpened);
@@ -21,6 +22,7 @@ function input(listen: OpenChannelInput["listen"], tls: () => ChannelTlsLoad, pr
     listen,
     tls,
     deps: {
+      callers: new CallerStore(30_000),
       gate: {
         instance: "inst-a",
         keygen: KEYGEN,

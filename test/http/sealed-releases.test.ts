@@ -10,6 +10,7 @@ import { insert, NOW } from "../support/db.js";
 import { ageBlob, FINGERPRINT, sealedInsert, sha256, SIGNATURE } from "../support/sealed.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
 
 // The release routes of the host (architecture.md §16.10, §16.17 4g-2). Names, grants, holders and values are invented.
 
@@ -165,7 +166,7 @@ async function ready(options: OpOptions & { sealed?: unknown } = {}): Promise<Fi
   return Object.assign(f, { sid, op });
 }
 
-const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined };
+const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined, callers: new CallerStore(30_000) };
 
 /** The always-on holder's signed outcome for a stored request, through the writer of 4g-1. */
 async function outcome(f: Fixture, id: string, change: Record<string, unknown> = {}): Promise<void> {
@@ -323,9 +324,9 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     expect(rows(f)).toBe(1);
   });
 
-  it("503 holder-unavailable for display, restore and caller, and for a strict blob after the entry state, before any row", async () => {
+  it("503 holder-unavailable for display and restore, and for a strict blob after the entry state, before any row", async () => {
     const f = await ready();
-    for (const sink of ["display", "restore", "caller"]) {
+    for (const sink of ["display", "restore"]) {
       expect(await both(f, f.sid, { operation: f.op, sink }), sink).toEqual([[503, "holder-unavailable"], [503, "holder-unavailable"]]);
     }
     const strict = await seal(f, "tax-id");
@@ -386,7 +387,7 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     const pending = await seal(f);
     const op = await operation(f, pending);
     const unserved = [[503, "holder-unavailable"], [503, "holder-unavailable"]];
-    for (const sink of ["display", "restore", "caller"]) {
+    for (const sink of ["display", "restore"]) {
       expect(await both(f, f.sid, { operation: f.op, sink }), `good ${sink}`).toEqual(unserved);
       expect(await both(f, pending, { operation: op, sink, version: 1 }), `pending ${sink}`).toEqual(unserved);
     }
@@ -491,9 +492,11 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     const sid = await seal(f);
     const op = await operation(f, sid);
     expect(await both(f, sid, { operation: op, sink: SINK, version: 1 })).toEqual([[409, "sealed-pending"], [403, "release-denied"]]);
-    for (const sink of ["display", "caller", "restore"]) {
+    for (const sink of ["display", "restore"]) {
       expect(await both(f, sid, { operation: op, sink, version: 1 }), sink).toEqual([[503, "holder-unavailable"], [503, "holder-unavailable"]]);
     }
+    // `caller` is served since 4g-4, so it meets the entry state like an endpoint (lock 2 of the invariant).
+    expect(await both(f, sid, { operation: op, sink: "caller", version: 1 })).toEqual([[409, "sealed-pending"], [403, "release-denied"]]);
     expect(await both(f, sid, { operation: op, sink: SINK })).toEqual([[403, "ref-not-in-operation"], [403, "release-denied"]]);
     expect(rows(f)).toBe(0);
   });

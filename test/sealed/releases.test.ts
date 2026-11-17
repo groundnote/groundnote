@@ -9,6 +9,7 @@ import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, tagRecipient, x25519Recipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { addEntity, emptyScope } from "../support/redaction.js";
 import { ageBlob, blob, entry, sealedInsert, sealedVersion, SIGNATURE, FINGERPRINT, SEALED_AT, seedOperations, sha256, subject } from "../support/sealed.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
 
 // The only writer of the release tables (architecture.md §16.14 4g, §16.17 4g-1). Keys are made by ssh-keygen in a tmpdir;
 // holders, grants and values are invented.
@@ -19,7 +20,7 @@ const OP = "op-abcdef123456";
 const A = "h-aaaaaaaa";
 const B = "h-bbbbbbbb";
 const NOW = new Date("2026-11-10T10:01:00Z");
-const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined };
+const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined, callers: new CallerStore(30_000) };
 const CONTENT = ageBlob("erfundener Wert");
 const BLOB = sha256(CONTENT);
 
@@ -219,7 +220,7 @@ describe("releases: the holder's report", () => {
     expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(denied, { outcome: "denied", reason: "pre-check" })), NOW)).ok).toBe(true);
     expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(denied)), NOW)).toEqual({ ok: false, code: "sealed-report-not-released" });
     const caller = open(db, "caller");
-    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(caller, { sink: "caller" })), NOW)).ok).toBe(true);
+    expect((await submitOutcome(db, CTX, A, signStatement(keyA, OUTCOME, outcome(caller, { sink: "caller" })), NOW, Buffer.from("ERFUNDEN-5", "utf8"))).ok).toBe(true);
     expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { sink: "caller" })), NOW)).toEqual({ ok: false, code: "sealed-report-sink" });
     expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { holder: B })), NOW)).toEqual({ ok: false, code: "sealed-report-holder" });
     expect(await submitReport(db, CTX, A, signStatement(keyA, REPORT, report(caller, { op: "op-zzzzzzzzzzzz" })), NOW)).toEqual({ ok: false, code: "sealed-report-mismatch" });

@@ -113,6 +113,7 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
    WorkingDirectory=/opt/groundnote
    ExecStart=/usr/bin/node /opt/groundnote/dist/ops/cli.js serve
    Restart=on-failure
+   LimitCORE=0
 
    [Install]
    WantedBy=multi-user.target
@@ -121,6 +122,10 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
    ```sh
    sudo systemctl daemon-reload && sudo systemctl enable --now groundnote.service
    ```
+
+   `LimitCORE=0` keeps a crash from writing the process memory to a core file: a value released to the sink
+   `caller` waits there in memory for its one fetch. For the same reason run the host without swap
+   (`swapon --show` prints nothing), or with encrypted swap only. Node cannot lock its memory against either.
 
    On macOS, run the same command under launchd (`KeepAlive`, the same environment variables) in a
    plist modelled on [`examples/launchd/local.groundnote.nightly.plist`](../../examples/launchd/local.groundnote.nightly.plist).

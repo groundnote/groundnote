@@ -82,7 +82,7 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
 5. Start the container. Do not set any `GROUNDNOTE_DEV_*` variable: in this mode they refuse the start.
 
    ```sh
-   docker run -d --name groundnote --restart unless-stopped \
+   docker run -d --name groundnote --restart unless-stopped --ulimit core=0 \
      -p 127.0.0.1:8794:8794 \
      -v groundnote-data:/data -v groundnote-backups:/backups -v groundnote-keys:/keys \
      -v /srv/groundnote/groundnote.json:/app/groundnote.json:ro \
@@ -91,6 +91,10 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
      -e GROUNDNOTE_AUTH_MODE=cloudflare-access \
      groundnote
    ```
+
+   `--ulimit core=0` keeps a crash from writing the process memory to a core file: a value released to the sink
+   `caller` waits there in memory for its one fetch. In a compose file the same is `ulimits: { core: 0 }` under the
+   service. Run the host without swap, or with encrypted swap only; Node cannot lock its memory against either.
 
    Point your Cloudflare route (for example a Cloudflare Tunnel) at `http://127.0.0.1:8794`. The tunnel
    setup itself is Cloudflare's and is not described here.

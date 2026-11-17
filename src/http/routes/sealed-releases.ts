@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import type { Context } from "hono";
 import { z } from "zod";
 import { checkAccess, logAccess, type Caller, type Operation } from "../../auth/scope-check.js";
@@ -7,8 +8,8 @@ import type { Db } from "../../db/connection.js";
 import { Instant } from "../../domain/schemas.js";
 import { sealedRef } from "../../sealed/ref.js";
 import { answeredReleaseCode } from "../../sealed/refusals.js";
-import { checkRelease, WaitPlaces, type ReleaseRefusal } from "../../sealed/release-requests.js";
-import { EXPIRY_GRACE_MS, markExpired, openRelease, outcomeKey, releaseOfGrant, releasesBetween, releaseSignals, REQUEST_TTL_MS, type ReleaseView } from "../../sealed/releases.js";
+import { checkRelease, WaitPlaces, withdrawnSince, type ReleaseRefusal } from "../../sealed/release-requests.js";
+import { EXPIRY_GRACE_MS, markExpired, openRelease, outcomeKey, releaseOfGrant, releasesBetween, releaseSignals, REQUEST_TTL_MS, takeCallerValue, type ReleaseView } from "../../sealed/releases.js";
 import { N, OpId, Sid, Sink } from "../../sealed/statements.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, rateLimited } from "../errors.js";
@@ -90,6 +91,67 @@ function answerOf(release: ReleaseView): { status: 200 | 202; body: Record<strin
   return { status: 202, body: { status: "release-pending", release_id: release.id, sink: release.sink, expires_at: release.expiresAt } };
 }
 
+/**
+ * The one answer that carries a `caller` value (16.14 4g, 16.17 4g-4): the raw bytes with `no-store` and
+ * `do-not-store`, never JSON. Take, row and zeroing happen here. A `Response` may keep the very bytes it is given until
+ * it is sent (the one of `@hono/node-server` does), so it gets a copy of its own and the store's buffer is zeroed at once;
+ * that copy is the answer's until it is sent and collected (spike S6). `content-length` keeps `holdAnswers` from reading
+ * the body into another copy.
+ */
+function handedOut(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
+  // Hono runs a GET route for HEAD too, which would take the value and send no byte (S1 of the 4g-4 review).
+  if (c.req.method !== "GET" && c.req.method !== "POST") throw new ApiError(405, "method-not-allowed");
+  // A caller that went away gets nothing and takes nothing: the value stays for its next fetch (S2).
+  if (c.req.raw.signal.aborted) return c.json(answerOf(release).body, 200);
+  const taken = takeCallerValue(s.db, deps.callerStore, s.scope, release, deps.now(), withdrawnSince);
+  if (!taken.ok) {
+    if (taken.code === "release-consumed" || taken.code === "release-expired") throw new ApiError(410, taken.code);
+    throw refusal(taken.code, s.caller.grant.rights.includes("read"));
+  }
+  try {
+    const sent = deps.callerStore.answerCopy(taken.value);
+    zeroWhenSent(c.env, sent);
+    return new Response(sent, {
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(sent.byteLength),
+        "cache-control": "no-store",
+        "groundnote-handling": "do-not-store",
+        "groundnote-release-id": release.id,
+      },
+    });
+  } finally {
+    taken.value.fill(0);
+  }
+}
+
+/**
+ * Zeroes the answer's own copy once Node has handed it to the socket or the connection closed (S3 of the 4g-4 review).
+ * Without a server response (a test's `app.request`) the copy stays until it is collected: residual of spike S6.
+ */
+export function zeroWhenSent(env: unknown, bytes: Uint8Array): void {
+  const outgoing = (env as { outgoing?: ServerResponse } | undefined)?.outgoing;
+  if (outgoing === undefined) return;
+  const zero = (): void => {
+    bytes.fill(0);
+  };
+  // A connection already gone sends nothing more.
+  if (outgoing.destroyed || outgoing.writableFinished) {
+    zero();
+    return;
+  }
+  outgoing.once("finish", zero);
+  outgoing.once("close", zero);
+}
+
+/** The answer of a request or status call: the value itself for a request released to `caller`, JSON otherwise. */
+function answered(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
+  if (release.sink === "caller" && release.outcome?.outcome === "released") return handedOut(c, s, release, deps);
+  const answer = answerOf(release);
+  return c.json(answer.body, answer.status);
+}
+
 function statusOf(error: unknown): number {
   return error instanceof ApiError ? error.status : 500;
 }
@@ -98,7 +160,8 @@ function statusOf(error: unknown): number {
  * The release routes of the host (architecture.md §16.10, §16.14 4g, §16.17 4g-2): a request under a signed operation
  * (`sealed-release`), its status for the same grant (`sealed-release`), and the audit of a scope (`decide` on `approval`).
  * Off without the `sealed` block, `sealed-scope-off` outside `sealed.scopes`, both before any row is read. The always-on
- * holder fetches a request over the channel (4g-3); no holder runs before 4i; `caller` stops before the row until 4g-4.
+ * holder fetches a request over the channel (4g-3); no holder runs before 4i. A value released to `caller` goes out once,
+ * in the first of these answers after the outcome (4g-4).
  */
 export function registerSealedReleases(app: App, deps: RouteDeps): void {
   const waiting = new WaitPlaces();
@@ -131,9 +194,9 @@ export function registerSealedReleases(app: App, deps: RouteDeps): void {
       }).immediate();
       // The places bound waiting, never storing: without a free one the stored request answers 202 at once.
       const release = wait > 0 && waiting.take(grant) ? await waited(s, opened, wait, c.req.raw.signal) : opened;
-      const answer = answerOf(release);
+      const answer = answered(c, s, release, deps);
       logged(s, "request_release", answer.status, deps);
-      return c.json(answer.body, answer.status);
+      return answer;
     } catch (error) {
       logged(s, "request_release", statusOf(error), deps);
       throw error;
@@ -157,9 +220,9 @@ export function registerSealedReleases(app: App, deps: RouteDeps): void {
         if (!waiting.take(grant)) throw rateLimited(1, "Fetch the status of the open requests first.");
         release = settled(s.db, await waited(s, release, wait, c.req.raw.signal), deps.now());
       }
-      const answer = answerOf(release);
+      const answer = answered(c, s, release, deps);
       logged(s, "read_release", answer.status, deps);
-      return c.json(answer.body, answer.status);
+      return answer;
     } catch (error) {
       logged(s, "read_release", statusOf(error), deps);
       throw error;
