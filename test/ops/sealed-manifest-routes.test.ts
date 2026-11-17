@@ -38,7 +38,7 @@ function sealed(file: ReportFile = GOOD, integrity = true): SealedOps {
       subject_types: ["person", "organisation"],
       max_document_bytes: 20_971_520,
       purposes: {},
-      release: { operation_max_days: 7 },
+      release: { operation_max_days: 7, auto_wait_s: 20 },
       ...(integrity ? { integrity: { report_dir: REPORT_DIR } } : {}),
     },
   };

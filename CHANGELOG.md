@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Release routes on the host (architecture.md §16.17 4g-2, D442): `POST /v1/sealed/:scope/:sid/releases` (api, right
+  `sealed-release`) checks a request in the host order of §16.8 (operation of the scope, signed, open, not revoked or
+  exhausted; the ref and the version asked against the signed ref entry; requester; sink; a host cap of 20 requests per
+  grant and scope in 24 hours; the entry and version state, only with `read`; a locked entry and a blob of a voided
+  epoch; `503 holder-unavailable` for `display`, `restore`, `caller` and a blob whose epoch names no always-on holder),
+  stores it and waits up to `sealed.release.auto_wait_s` (new, default 20 s, at most 30) for the key holder's outcome.
+  `GET /v1/sealed/releases/:rid?scope=&wait=` answers the status to the same grant only (`404 release-unknown` otherwise,
+  before any wait); `GET /v1/sealed/releases?scope=&from=&to=` is the audit for `decide` on the approval channel. At
+  most 4 requests of a grant wait at once. No key holder fetches a request yet, so every request ends `expired`.
+  `remaining_releases` of `GET /v1/sealed/operations/:op` now subtracts released and open requests.
+
 - Storage, reader and single writer of release on the host (architecture.md §16.17 4g-1, D442): scope migration 0051
   adds `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery` and `sealed_event`, append-only by trigger,
   one outcome and one report per release. `src/sealed/events.ts` reads a version's status, its signer confirmation with

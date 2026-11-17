@@ -34,6 +34,7 @@ import { registerDecision } from "./routes/decision.js";
 import { registerRetract } from "./routes/retract.js";
 import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
 import { isOperationsPath, registerSealedOperations } from "./routes/sealed-operations.js";
+import { isReleaseRequestPath, registerSealedReleases, RELEASES_PATH } from "./routes/sealed-releases.js";
 import type { SpawnBudget } from "../sealed/channel.js";
 import type { verifySshSignature } from "../sealed/ssh-signature.js";
 import type { SealDeps } from "../sealed/store.js";
@@ -132,6 +133,8 @@ export function channelOf(path: string): Channel | undefined {
   if (EVENT_PATH.test(path) || CLICKUP_EVENT_PATH.test(path)) return undefined;
   if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || EXPORT_PATH.test(path)) return "approval";
   if (STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path)) return "approval";
+  // The release audit only (16.17 4g-2): a person with `decide` reads it; a release's status below it stays `api`.
+  if (path === RELEASES_PATH) return "approval";
   if (path === "/approval/login" || path === "/approval/style.css") return undefined;
   if (path === "/approval" || path.startsWith("/approval/")) return "approval";
   if (path.startsWith("/v1/")) return "api";
@@ -204,10 +207,10 @@ function limitBodies(): MiddlewareHandler<AppEnv> {
   };
   const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
   return (c, next) => {
-    // The event routes, `POST /v1/sealed`, the operation routes and `POST /v1/sources` read their own limit, after the checks that come first
+    // The event routes, `POST /v1/sealed`, the operation and release request routes and `POST /v1/sources` read their own limit, after the checks that come first
     // (docs/feeders.md §8.1, §8.2; architecture.md §16.13 3d: right and sealed scope decide the limit before a byte is
     // read; 6.2, D429: the right and a place in the budget before a byte is read).
-    const own = EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path) || c.req.path === SEALED_PATH || isOperationsPath(c.req.path) || c.req.path === SOURCES_PATH;
+    const own = EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path) || c.req.path === SEALED_PATH || isOperationsPath(c.req.path) || isReleaseRequestPath(c.req.path) || c.req.path === SOURCES_PATH;
     return own ? next() : other(c, next);
   };
 }
@@ -256,6 +259,7 @@ export function createApp(deps: AppDeps): App {
   registerRetract(app, routeDeps);
   registerSealedRoutes(app, routeDeps);
   registerSealedOperations(app, routeDeps);
+  registerSealedReleases(app, routeDeps);
   registerStructure(app, routeDeps);
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);

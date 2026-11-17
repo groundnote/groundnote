@@ -10,6 +10,7 @@ import type { QuoteDiagnosis } from "../domain/quote-check.js";
 import { capIssues } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import type { ExtractionError } from "../contracts/extraction.js";
+import type { ReleaseReason } from "../sealed/statements.js";
 import type { SealCode } from "../sealed/store.js";
 
 /** Stable error codes of the public API (section 6.6). */
@@ -87,6 +88,21 @@ export type ErrorCode =
   | "sealed-signature-malformed"
   | "sealed-signature-invalid"
   | "sealed-operation-signer"
+  | "sealed-unconfirmed"
+  | "sealed-locked"
+  | "sealed-epoch-voided"
+  | "operation-required"
+  | "operation-unsigned"
+  | "operation-expired"
+  | "operation-exhausted"
+  | "operation-revoked"
+  | "ref-not-in-operation"
+  | "requester-not-in-operation"
+  | "sink-not-in-operation"
+  | "release-denied"
+  | "release-unknown"
+  | "release-expired"
+  | "holder-unavailable"
   | SealCode
   | ExtractionError
   | "internal";
@@ -110,6 +126,8 @@ export interface ErrorExtra {
   truncated?: true;
   /** Whole seconds until the next try; the `Retry-After` header of the same 429. */
   retry_after_s?: number;
+  /** Why a release was denied (16.10): a code of the closed list, never a value. */
+  reason?: z.infer<typeof ReleaseReason>;
   /** Why a quote was not found (D133): enums and numbers. */
   diagnosis?: QuoteDiagnosis;
 }

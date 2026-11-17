@@ -7,6 +7,7 @@ import { jsonLogger } from "../../src/log.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { submitEpoch, submitPinConfirm } from "../../src/sealed/chain-store.js";
 import { submitSignature } from "../../src/sealed/operations.js";
+import { EXPIRY_GRACE_MS, markExpired, openRelease } from "../../src/sealed/releases.js";
 import { sshFingerprint } from "../../src/sealed/ssh-signature.js";
 import { mergeEntities } from "../../src/structure/merge.js";
 import { seedEntity } from "../graph/support.js";
@@ -285,6 +286,21 @@ describe("GET /v1/sealed/operations/:op", () => {
     const read = await body(await request(f, "GET", `/v1/sealed/operations/${op}?scope=acme`));
     expect(read).toEqual({ op, scope: "acme", statement: text, remaining_releases: 2, signed: null, revoked: null });
     expect(f.stores.scopes.open("acme").prepare("SELECT statement FROM sealed_operation WHERE op = ?").get(op)).toEqual({ statement: text });
+  });
+
+  it("counts released and open requests against remaining_releases, an expired one not (a3)", async () => {
+    const f = await app();
+    const { op } = await drafted(f, { max_releases: 3 });
+    const db = f.stores.scopes.open("acme");
+    const opened = (): string => openRelease(db, { op, ref: f.ref, entryId: "acme-s0001", n: 1, sink: "endpoint:tax-office", requesterGrant: "service:3", now: NOW, expiresAt: new Date(NOW.getTime() + 60_000) }).id;
+    const remaining = async (): Promise<unknown> => (await body(await request(f, "GET", `/v1/sealed/operations/${op}?scope=acme`))).remaining_releases;
+    opened();
+    expect(await remaining()).toBe(2);
+    expect(markExpired(db, opened(), new Date(NOW.getTime() + 60_000 + EXPIRY_GRACE_MS)).ok).toBe(true);
+    expect(await remaining()).toBe(2);
+    opened();
+    opened();
+    expect(await remaining()).toBe(0);
   });
 });
 
