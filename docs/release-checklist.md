@@ -125,11 +125,12 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
 
   On 2026-11-17: MIT, BSD-3-Clause, ISC, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, `(MIT OR
   EUPL-1.1+)`, `(MIT OR CC0-1.0)` and one **LGPL-3.0-or-later**: the prebuilt `libvips` of `sharp`
-  (`@img/sharp-libvips-*`), pulled in by `@huggingface/transformers`. The image ships it. Before the
-  release: name it in `NOTICE` with its license and where its source is. It cannot be left out:
-  `@huggingface/transformers` lists `sharp` among its dependencies and imports it at load, so the
-  embedder of stages b and c needs it. Each licence of the list is then one the maintainers accept,
-  recorded in the pull request.
+  (`@img/sharp-libvips-*`), pulled in by `@huggingface/transformers`. The image ships it, and it
+  cannot be left out: `@huggingface/transformers` lists `sharp` among its dependencies and imports it
+  at load, so the embedder of stages b and c needs it. Fixed in #254: `NOTICE` names it with its
+  bundled libraries, their source and the offer of it, and the image carries
+  `licenses/LGPL-3.0-or-later.txt`. Check: `rg -n libvips NOTICE` finds that section. Each licence
+  of the list is then one the maintainers accept, recorded in the pull request.
 - [ ] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
   the image: Alpine's base (busybox and apk-tools, GPL-2.0), Node, Litestream, `sqlite3` and the
   native libraries of the image's own platforms. Check them from the image's SBOM, per platform:
