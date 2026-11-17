@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Context } from "hono";
 import { z } from "zod";
 import { checkAccess, logAccess, type Caller, type Operation } from "../../auth/scope-check.js";
@@ -9,7 +8,7 @@ import { Instant } from "../../domain/schemas.js";
 import { sealedRef } from "../../sealed/ref.js";
 import { answeredReleaseCode } from "../../sealed/refusals.js";
 import { checkRelease, WaitPlaces, type ReleaseRefusal } from "../../sealed/release-requests.js";
-import { EXPIRY_GRACE_MS, markExpired, openRelease, releaseOfGrant, releasesBetween, REQUEST_TTL_MS, type ReleaseView } from "../../sealed/releases.js";
+import { EXPIRY_GRACE_MS, markExpired, openRelease, outcomeKey, releaseOfGrant, releasesBetween, releaseSignals, REQUEST_TTL_MS, type ReleaseView } from "../../sealed/releases.js";
 import { N, OpId, Sid, Sink } from "../../sealed/statements.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, rateLimited } from "../errors.js";
@@ -24,9 +23,6 @@ const REQUEST_PATH = /^\/v1\/sealed\/[^/]+\/[^/]+\/releases$/;
 export function isReleaseRequestPath(path: string): boolean {
   return REQUEST_PATH.test(path);
 }
-
-/** How often a waiting request reads its row again; an outcome comes through `releases.ts`, never as an event. */
-const POLL_MS = 200;
 
 const ReleaseBody = z.object({ operation: OpId.optional(), sink: Sink, version: N.optional() }).strict();
 const StatusQuery = z.object({ scope: ScopeName, wait: z.coerce.number().int().min(0).max(AUTO_WAIT_S_CEILING).optional() }).strict();
@@ -64,14 +60,17 @@ function refusal(code: ReleaseRefusal, canRead: boolean): ApiError {
   return new ApiError(answer.status, answer.code, answer.reason === undefined ? {} : { reason: answer.reason });
 }
 
-/** Reads the row again until it has an outcome, `seconds` passed or the caller went away. */
+/**
+ * Waits until the request has an outcome, `seconds` passed or the caller went away. Every writer of an outcome wakes it
+ * at once (`releaseSignals`, 4g-3), so an outcome over the channel ends the wait without a poll interval.
+ */
 async function waitForOutcome(db: Db, id: string, grant: string, seconds: number, signal: AbortSignal): Promise<ReleaseView | undefined> {
   const deadline = Date.now() + seconds * 1000;
   for (;;) {
     const release = releaseOfGrant(db, id, grant);
     const left = deadline - Date.now();
     if (release?.outcome !== null || left <= 0 || signal.aborted) return release;
-    await sleep(Math.min(POLL_MS, left));
+    await releaseSignals.wait(outcomeKey(id), left, signal);
   }
 }
 
@@ -98,8 +97,8 @@ function statusOf(error: unknown): number {
 /**
  * The release routes of the host (architecture.md §16.10, §16.14 4g, §16.17 4g-2): a request under a signed operation
  * (`sealed-release`), its status for the same grant (`sealed-release`), and the audit of a scope (`decide` on `approval`).
- * Off without the `sealed` block, `sealed-scope-off` outside `sealed.scopes`, both before any row is read. No holder fetches
- * a request before 4g-3, so every request ends `expired`; `caller` stops before the row until 4g-4.
+ * Off without the `sealed` block, `sealed-scope-off` outside `sealed.scopes`, both before any row is read. The always-on
+ * holder fetches a request over the channel (4g-3); no holder runs before 4i; `caller` stops before the row until 4g-4.
  */
 export function registerSealedReleases(app: App, deps: RouteDeps): void {
   const waiting = new WaitPlaces();

@@ -7,7 +7,7 @@ import { clientBlobLimit } from "./blob-structure.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
 import { MediaType } from "./envelope.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
-import { HolderId, N, Nonce, SealedKind, Sha256, Sid, sshKeyBlob, StateId, Subject, type SshPublicKey } from "./statements.js";
+import { GrantId, HolderId, N, Nonce, OpId, ReleaseId, SealedKind, SealedRef, SealedVersionRef, Sha256, Sid, Sink, sshKeyBlob, StateId, Subject, type SshPublicKey } from "./statements.js";
 
 /**
  * The key-holder channel on the host (docs/architecture.md §16.9, §16.14 4d-1): every message signs the canonical
@@ -106,7 +106,8 @@ export interface ChannelRequest {
   signature: string | undefined;
 }
 
-export type ChannelAuth = { ok: true; message: ChannelMessage } | { ok: false; status: 401 | 503; code: "keyholder-auth" | "keyholder-busy" };
+/** `place` is the spawn place the check took, still held when the caller asked to keep it, otherwise null. */
+export type ChannelAuth = { ok: true; message: ChannelMessage; place: (() => void) | null } | { ok: false; status: 401 | 503; code: "keyholder-auth" | "keyholder-busy" };
 
 const REFUSED = { ok: false, status: 401, code: "keyholder-auth" } as const;
 
@@ -139,9 +140,11 @@ function precheck(gate: ChannelGate, request: ChannelRequest, bytes: Buffer): { 
 
 /**
  * Authenticates one channel request. An unknown, revoked, stale, replayed or wrongly signed holder gets the same
- * `keyholder-auth`; only a message that passed every other check takes a place of the spawn budget.
+ * `keyholder-auth`; only a message that passed every other check takes a place of the spawn budget. With `keep` an
+ * authenticated request keeps that place for the `ssh-keygen` of its own body (an outcome or a report, 4g-3) and gives
+ * it back through `place`; otherwise it is given back here.
  */
-export async function authenticateChannel(gate: ChannelGate, request: ChannelRequest): Promise<ChannelAuth> {
+export async function authenticateChannel(gate: ChannelGate, request: ChannelRequest, keep = false): Promise<ChannelAuth> {
   const bytes = decodeHeader(request.message);
   const signature = decodeHeader(request.signature);
   if (bytes === null || signature === null) return REFUSED;
@@ -149,6 +152,7 @@ export async function authenticateChannel(gate: ChannelGate, request: ChannelReq
   if (checked === null) return REFUSED;
   const release = gate.budget.acquire(checked.message.holder);
   if (release === null) return { ok: false, status: 503, code: "keyholder-busy" };
+  let kept = false;
   try {
     // Reading every chain costs more than the checks before it, so it comes last, still before any process.
     if (gate.chainKeys().has(sshKeyBlob(checked.authKey).toString("base64"))) return REFUSED;
@@ -162,10 +166,11 @@ export async function authenticateChannel(gate: ChannelGate, request: ChannelReq
     if (!verified.ok) return REFUSED;
     // Taken while the holder's only place is held: an equal message checked `has` before and was refused a place.
     gate.nonces.take(checked.message.nonce, new Date(checked.message.at), gate.now());
+    kept = keep;
   } finally {
-    release();
+    if (!kept) release();
   }
-  return { ok: true, message: checked.message };
+  return { ok: true, message: checked.message, place: kept ? release : null };
 }
 
 /** The body of `POST /keyholder/v1/hello` (proposed): the holder's machine id, a random value per process, its `state_id`. */
@@ -298,6 +303,55 @@ export const AttestationAnswer = z
   .object({ scope: ScopeName, sid: Sid, n: N, verify_kind: z.enum(["structural", "full"]), ok: z.boolean(), stored: z.boolean() })
   .strict();
 export type AttestationAnswer = z.infer<typeof AttestationAnswer>;
+
+/** A signed statement as the host stored it: its bytes and the armored signature, never re-encoded. */
+const Verbatim = z.object({ statement: z.string().min(1).max(65_536), signature: z.string().min(1).max(4096) }).strict();
+
+/** The longest `wait` of `GET /keyholder/v1/requests`, in seconds; well inside the idle time of 60 s (16.14 4d-1, D430). */
+export const REQUEST_WAIT_CEILING_S = 30;
+export const REQUESTS_PATH = "/keyholder/v1/requests";
+export const OUTCOMES_PATH = "/keyholder/v1/outcomes";
+export const REPORTS_PATH = "/keyholder/v1/deliveries";
+
+/**
+ * The answer of `GET /keyholder/v1/requests` (16.14 4g, 16.17 4g-3): one request, handed to the always-on holder of the
+ * served blob's epoch. `asked` is the ref as stored (R9), `ref` the version the outcome names; the host's `n` is never the
+ * holder's word: it checks `n` against the signed operation it gets verbatim (condition for 4i). `requester` is what the
+ * host asserts, `expires_at` the earlier of `not_after` and the request plus 5 minutes (b3), after which the holder
+ * refuses (a6, condition for 4i). `confirmation` is the signer's `SealedConfirm` with the greatest `at`, `revocations`
+ * those of the operation, both verbatim; `dates` the version's `SealedDates` verbatim or null, beside its two columns.
+ */
+export const ReleaseTask = z
+  .object({
+    scope: ScopeName,
+    release_id: ReleaseId,
+    asked: SealedRef,
+    ref: SealedVersionRef,
+    n: N,
+    op: OpId,
+    sink: Sink,
+    requester: z.object({ grant: GrantId, asserted_by: z.literal("host") }).strict(),
+    requested_at: Instant,
+    expires_at: Instant,
+    tier: z.enum(["standard", "strict"]),
+    epoch: z.number().int().min(1),
+    blob_sha256: Sha256,
+    blob: z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    operation: Verbatim,
+    revocations: z.array(Verbatim.extend({ received_at: Instant })),
+    confirmation: Verbatim.nullable(),
+    valid_until: Day.nullable(),
+    document_date: Day.nullable(),
+    dates: Verbatim.nullable(),
+  })
+  .strict();
+export type ReleaseTask = z.infer<typeof ReleaseTask>;
+
+/**
+ * The body of `POST /keyholder/v1/outcomes` and `/deliveries`: a `SealedReleaseOutcome` or `SealedDelivery` as signed and
+ * the holder's armored signature. Strict, so a plaintext part beside it is refused until 4g-4 brings its frame.
+ */
+export const SignedBody = AttestationBody;
 
 /** What the host knows of a holder from the channel, in memory only; `keyholder list` shows it. */
 export interface HolderPresence {

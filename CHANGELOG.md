@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Release paths of the key-holder channel (architecture.md §16.17 4g-3, D442): `GET /keyholder/v1/requests?wait=` hands
+  one open request at a time to the always-on holder of the served blob's epoch, with the signed operation, its
+  revocations, the signer's newest confirmation and the version's dates as stored, and its `expires_at`; one open poll
+  per holder. `POST /keyholder/v1/outcomes` and `/keyholder/v1/deliveries` take the holder's signed outcome and report
+  only from the holder the request was handed to, signed with its `signing_key`, under the channel's spawn budget. An
+  outcome ends a waiting `POST` or `GET /v1/sealed/releases/:rid?wait=` at once. No holder serves requests before 4i.
+
 - Release routes on the host (architecture.md §16.17 4g-2, D442): `POST /v1/sealed/:scope/:sid/releases` (api, right
   `sealed-release`) checks a request in the host order of §16.8 (operation of the scope, signed, open, not revoked or
   exhausted; the ref and the version asked against the signed ref entry; requester; sink; a host cap of 20 requests per
@@ -16,7 +23,7 @@ All notable changes to this project are documented here. The format follows
   stores it and waits up to `sealed.release.auto_wait_s` (new, default 20 s, at most 30) for the key holder's outcome.
   `GET /v1/sealed/releases/:rid?scope=&wait=` answers the status to the same grant only (`404 release-unknown` otherwise,
   before any wait); `GET /v1/sealed/releases?scope=&from=&to=` is the audit for `decide` on the approval channel. At
-  most 4 requests of a grant wait at once. No key holder fetches a request yet, so every request ends `expired`.
+  most 4 requests of a grant wait at once.
   `remaining_releases` of `GET /v1/sealed/operations/:op` now subtracts released and open requests.
 
 - Storage, reader and single writer of release on the host (architecture.md §16.17 4g-1, D442): scope migration 0051
