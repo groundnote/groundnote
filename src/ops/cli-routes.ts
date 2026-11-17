@@ -62,6 +62,7 @@ export const CLI_ROUTES = {
   extractionBackfill: { method: "POST", path: "/ops/extraction/:scope/backfill", channel: "ops" },
   evalRun: { method: "POST", path: "/ops/eval/run", channel: "ops" },
   evalStatus: { method: "GET", path: "/ops/eval/status", channel: "ops" },
+  evalUse: { method: "POST", path: "/ops/eval/nutzen", channel: "ops" },
   evalCheck: { method: "POST", path: "/ops/eval/check", channel: "ops" },
   notionVerification: { method: "GET", path: "/ops/notion/verification", channel: "ops" },
   sealedChain: { method: "GET", path: "/ops/sealed/:scope/chain", channel: "ops" },

@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import type { LogFields } from "../log.js";
 import { checkBlobStructure } from "../sealed/blob-structure.js";
 import { blobTierAllowed, canonicalJson, parseSignedStatement, verifyScopeStatement } from "../sealed/chain.js";
-import { MAX_SKIP_REFS, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
+import { MAX_SKIP_REFS, parseSkipRef, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
 import { blobStrictEpoch, DATES_NAMESPACE, datesEpochCovers, datesMatch } from "../sealed/dates.js";
 import { parseEnvelope, type SealedEnvelope } from "../sealed/envelope.js";
 import { sealedRef } from "../sealed/ref.js";
 import { sshSign } from "../sealed/ssh-signature.js";
 import type { RecipientSet, SealedDates } from "../sealed/statements.js";
-import type { ChannelAnswer } from "./client.js";
+import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer } from "./client.js";
 import { HolderError } from "./config.js";
 import type { DecryptPort } from "./decrypt.js";
 import type { EventInput } from "./event-schema.js";
@@ -40,6 +40,12 @@ export const PIN_OVERDUE_MS = 24 * 60 * 60_000;
 export const TRANSIENT_SIGN_AFTER = 3;
 /** Hashes remembered per process; the oldest go first and may be decrypted again. */
 export const MAX_CHECKED = 4096;
+/**
+ * Slow answers in a row (cut by the deadline or the idle timeout after the head named the task) after which a blob is
+ * deferred for the process like one too large (5g, S1 of its security review): as `TRANSIENT_SIGN_AFTER`, three give a
+ * passing cause two more rounds.
+ */
+export const SLOW_SKIP_AFTER = 3;
 
 export type VerifyAlarm =
   | "envelope-mismatch"
@@ -289,15 +295,45 @@ const refKey = (ref: SkipRef): string => `${ref.scope}/${ref.sid}@${String(ref.n
 const SKIPPABLE = /^s\d{4,12}$/;
 export const skippable = (ref: SkipRef): boolean => SKIPPABLE.test(ref.sid) && ref.n <= 999_999_999;
 
-type Entry = { ref: SkipRef; since: number } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" });
+type Entry = { ref: SkipRef; since: number } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" } | { kind: "too-large" });
 
 /**
  * The blobs this process deferred, sent as `skip`: those that wait for a pin go once the pin of their scope reached the
- * epoch; those that failed passingly go at the start of the next round. In memory only: a restart forgets them. At
- * `MAX_SKIP_REFS` the holder asks no further.
+ * epoch; those that failed passingly go at the start of the next round; those whose answer is longer than the holder
+ * reads stay (5g). In memory only: a restart forgets them. At `MAX_SKIP_REFS` the holder asks no further.
  */
 export class DeferredBlobs {
   private readonly waiting = new Map<string, Entry>();
+  /** Slow answers in a row per ref; a ref read to its end starts again at 0. At most `MAX_CHECKED` refs, the oldest going first. */
+  private readonly slow = new Map<string, number>();
+
+  /** Defers a blob whose answer the holder cannot read for the rest of the process. */
+  tooLarge(ref: SkipRef, now: number): void {
+    const key = refKey(ref);
+    this.slow.delete(key);
+    this.waiting.set(key, { ref, kind: "too-large", since: now });
+  }
+
+  /** Counts a slow answer of `ref` and defers it to the next round; the number of slow answers in a row so far. */
+  slowAnswer(ref: SkipRef, now: number): number {
+    const key = refKey(ref);
+    const count = (this.slow.get(key) ?? 0) + 1;
+    this.slow.delete(key);
+    if (this.slow.size >= MAX_CHECKED) this.slow.delete(this.slow.keys().next().value ?? "");
+    this.slow.set(key, count);
+    this.retry(ref, now);
+    return count;
+  }
+
+  /** The answer of `ref` was read to its end: its slow answers no longer count. */
+  answered(ref: SkipRef): void {
+    this.slow.delete(refKey(ref));
+  }
+
+  /** True when the refs deferred for the rest of the process alone fill `skip`: only a restart lets the holder ask again. */
+  get stalled(): boolean {
+    return [...this.waiting.values()].filter((entry) => entry.kind === "too-large").length >= MAX_SKIP_REFS;
+  }
 
   /** True when the ref was not deferred before. */
   add(ref: SkipRef, waiting: PinWait, now: number): boolean {
@@ -339,7 +375,7 @@ export class DeferredBlobs {
 
 export interface VerifyRound {
   deps: VerifyDeps;
-  request: (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal) => Promise<ChannelAnswer>;
+  request: (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, answer?: AnswerRead) => Promise<ChannelAnswer>;
   deferred: DeferredBlobs;
   /** Sends events at once (an alarm, the event of a deferred statement); content-free by their schema. */
   send: (events: readonly EventInput[]) => Promise<void>;
@@ -360,8 +396,8 @@ function hostCode(body: unknown): string | null {
   return typeof code === "string" && HOST_CODE.test(code) ? code : null;
 }
 
-async function alarm(round: VerifyRound, code: string, ref: SkipRef): Promise<void> {
-  if (round.first(`${code} ${refKey(ref)}`)) await round.send([{ code, scope: ref.scope, ref: sealedRef(ref.scope, ref.sid, ref.n) }]);
+async function alarm(round: VerifyRound, code: string, ref: SkipRef, reason?: string): Promise<void> {
+  if (round.first(`${code} ${refKey(ref)}`)) await round.send([{ code, scope: ref.scope, ref: sealedRef(ref.scope, ref.sid, ref.n), ...(reason === undefined ? {} : { reason }) }]);
 }
 
 /**
@@ -375,10 +411,18 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
   try {
     for (let taken = 0; taken < MAX_VERIFY_PER_ROUND && !cut.aborted; taken += 1) {
       for (const ref of round.deferred.release(round.deps.state, round.deps.now().getTime())) await alarm(round, "sealed-blob-set-pin-overdue", ref);
-      if (round.deferred.full) return;
-      const answer = await round.request("GET", verifyPath(round.deferred.refs()), undefined, cut);
+      if (round.deferred.full) {
+        // Once per process (S2 of the 5g security review): the full check stands until a restart.
+        if (round.deferred.stalled && round.first("sealed-verify-stalled")) await round.send([{ code: "sealed-verify-stalled", count: MAX_SKIP_REFS }]);
+        return;
+      }
+      const answer = await round.request("GET", verifyPath(round.deferred.refs()), undefined, cut, VERIFY_ANSWER);
       if (answer.status === 204) return;
       if (answer.status !== 200) throw new HolderError("sealed-holder-channel-failed", `verify answered ${String(answer.status)}`);
+      if (answer.unread !== undefined) {
+        await passOver(round, answer.unread);
+        continue;
+      }
       const parsed = VerifyTask.safeParse(answer.body);
       if (!parsed.success) throw new HolderError("sealed-holder-channel-failed", "the host's verify answer has another form");
       if (!(await take(round, parsed.data, cut))) return;
@@ -390,9 +434,38 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
   }
 }
 
+/**
+ * A task the holder did not read to its end (5g): its ref, as the host named it before the body, is passed over in `skip`
+ * so the oldest such blob holds up no blob behind it. Longer than the bound, it is deferred for the rest of the process;
+ * cut by the deadline or the idle timeout, it is asked for again next round, and at the `SLOW_SKIP_AFTER`th slow answer
+ * in a row deferred as one too large. Either way the operator hears of it once per process, with the reason. A ref of a
+ * scope the holder does not serve yet waits for its strict pin as a read task of that scope does (`beforeDecryption`: an
+ * honest host may run ahead), without event (point 1 of the second security review, decided by the coordinator,
+ * 2026-11-17). A header out of form leaves nothing to pass over: the round fails.
+ */
+async function passOver(round: VerifyRound, unread: NonNullable<ChannelAnswer["unread"]>): Promise<void> {
+  const ref = parseSkipRef(unread.verifyRef);
+  if (ref === undefined) throw new HolderError("sealed-holder-channel-failed", "the host's unread verify answer names no ref");
+  const now = round.deps.now().getTime();
+  if (!round.deps.state.servedScopes().includes(ref.scope)) {
+    const waiting = { tier: "strict", epoch: 1, dates: false } as const;
+    round.deferred.add(ref, waiting, now);
+    round.log("holder-verify-deferred", { tier: waiting.tier, epoch: waiting.epoch, dates: waiting.dates });
+    return;
+  }
+  if (unread.reason === "slow" && round.deferred.slowAnswer(ref, now) < SLOW_SKIP_AFTER) {
+    round.log("holder-verify-slow", {});
+    return;
+  }
+  round.deferred.tooLarge(ref, now);
+  round.log("holder-verify-too-large", { reason: unread.reason });
+  await alarm(round, "sealed-blob-too-large", ref, unread.reason);
+}
+
 /** Verifies and attests one task; false when the round must end there. */
 async function take(round: VerifyRound, task: VerifyTask, cut: AbortSignal): Promise<boolean> {
   const ref = { scope: task.scope, sid: task.sid, n: task.n };
+  round.deferred.answered(ref);
   const outcome = await verifyTask(round.deps, task, cut);
   if (outcome.action !== "attest") {
     if (!skippable(ref)) {

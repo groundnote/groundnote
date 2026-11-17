@@ -26,6 +26,7 @@ const FP = "c".repeat(64);
 function calls(answers: Partial<Record<keyof EvalCalls, unknown>>, seen: unknown[] = []): EvalCalls {
   return {
     run: (body) => (seen.push(body), Promise.resolve(answers.run)),
+    use: (body) => (seen.push(body), Promise.resolve(answers.use)),
     status: () => Promise.resolve(answers.status),
     check: (body) => (seen.push(body), Promise.resolve(answers.check)),
   };

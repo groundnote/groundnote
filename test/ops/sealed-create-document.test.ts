@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { clientBlobLimit } from "../../src/http/routes/sealed.js";
+import { clientBlobLimit } from "../../src/sealed/blob-structure.js";
 import { decryptBuffer } from "../../src/keys/age.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { DOCUMENT_BUCKET, parseEnvelope } from "../../src/sealed/envelope.js";

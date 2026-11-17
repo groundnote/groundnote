@@ -24,7 +24,7 @@ import { keyIdOf } from "../keys/age.js";
 import { INSTANCE_KEY, type KeyDirectory } from "../keys/directory.js";
 import type { Logger } from "../log.js";
 import { BackfillAnswer, BackfillRequest, ExtractionStatus } from "../extraction/ops-schemas.js";
-import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer } from "./cli-eval.js";
+import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer, EvalUseAnswer } from "./cli-eval.js";
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
 import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
@@ -58,6 +58,8 @@ export interface MemoryOps {
   extractionBackfill(scope: string, requeue: BackfillRequest): BackfillAnswer;
   /** null when the service has no `GROUNDNOTE_EVAL_DIR`; a request never names a directory. */
   evalRun(scope: string | undefined): Promise<EvalRunAnswer | null>;
+  /** The use watch (eval/nutzen/SCHNITT.md §4); null without `GROUNDNOTE_EVAL_DIR`. */
+  evalUse(scope: string | undefined): Promise<EvalUseAnswer | null>;
   evalStatus(): EvalStatusAnswer;
   evalCheck(scope: string, fingerprint: string): EvalCheckAnswer;
   /** `status()` of every memory runner, for `/ops/feeders` and `doctor`. */
@@ -656,6 +658,19 @@ function registerMemoryOps(app: Hono, deps: OpsDeps): void {
       if (answer === null) return fail(409, "eval-dir-unset", { message: "set GROUNDNOTE_EVAL_DIR for the service" });
       for (const s of answer.scopes) deps.log[s.outcome === "green" ? "info" : "warn"]("quality-run", { scope: s.scope, outcome: s.outcome, cases: s.cases });
       return c.json(EvalRunAnswer.parse(answer), 200);
+    });
+  });
+  app.post("/ops/eval/nutzen", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? EvalRunBody.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const named = parsed.data.scope;
+    if (named !== undefined && !deps.scopes.exists(named)) return fail(400, "scope-unknown");
+    return exclusive(deps.lock, "eval", async () => {
+      const answer = await deps.memory.evalUse(named);
+      if (answer === null) return fail(409, "eval-dir-unset", { message: "set GROUNDNOTE_EVAL_DIR for the service" });
+      for (const s of answer.scopes) deps.log[s.error === null ? "info" : "warn"]("use-watch-run", { scope: s.scope, error: s.error, duration_ms: s.reported.duration_ms });
+      return c.json(EvalUseAnswer.parse(answer), 200);
     });
   });
   app.get("/ops/notion/verification", (c) => c.json(NotionVerification.parse(deps.memory.notionVerification()), 200));

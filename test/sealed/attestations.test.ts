@@ -17,6 +17,7 @@ import {
   NonceWindow,
   sha256Hex,
   SpawnBudget,
+  VERIFY_REF_HEADER,
   VerifyTask,
   type ChannelGate,
 } from "../../src/sealed/channel.js";
@@ -371,6 +372,21 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
       expect([path, answer.status]).toEqual([path, 400]);
       expect(await answer.json()).toEqual({ error: "validation-failed" });
     }
+  });
+
+  it("names each task in x-groundnote-verify-ref before its body; the oldest blob named in skip hides no blob behind it (5g)", async () => {
+    const s = await scope();
+    const channel = app(s.db);
+    const get = async (path: string): Promise<Response> => channel.request(path, { headers: headers("GET", path) });
+    const head = await get("/keyholder/v1/verify");
+    expect(head.headers.get(VERIFY_REF_HEADER)).toBe(`acme/${s.standard.sid}@1`);
+    // The holder could not read the oldest: named in skip, the same LIMIT 1 query serves the next one, every round alike.
+    for (let round = 0; round < 2; round += 1) {
+      const next = await get(`/keyholder/v1/verify?skip=${head.headers.get(VERIFY_REF_HEADER) ?? ""}`);
+      expect(next.headers.get(VERIFY_REF_HEADER)).toBe(`acme/${s.later.sid}@1`);
+      expect(VerifyTask.parse(await next.json()).sid).toBe(s.later.sid);
+    }
+    expect((await get(`/keyholder/v1/verify?skip=acme/${s.standard.sid}@1,acme/${s.later.sid}@1`)).headers.get(VERIFY_REF_HEADER)).toBeNull();
   });
 
   it("passes over a locked scope in verify and answers its attestation as an unknown blob, never 500", async () => {

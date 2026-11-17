@@ -16,7 +16,8 @@ import { IdentityService } from "../identity/service.js";
 import { KnowledgeService } from "../knowledge/service.js";
 import type { Logger } from "../log.js";
 import type { MemoryOps } from "../ops/app.js";
-import type { EvalRunAnswer, EvalStatusAnswer } from "../ops/cli-eval.js";
+import type { EvalRunAnswer, EvalStatusAnswer, EvalUseAnswer } from "../ops/cli-eval.js";
+import { evalUse } from "../quality/nutzen/server.js";
 import { scopeFacts } from "../quality/facts.js";
 import { QualityGate } from "../quality/gate.js";
 import { runNight, type NightDeps, type OpenedSuites } from "../quality/night.js";
@@ -138,6 +139,12 @@ export function memoryOps(deps: MemoryOpsDeps): MemoryOps {
       if (deps.evalDir === undefined) return null;
       const reports = await runNight(nightDeps(deps.evalDir), scope);
       return { scopes: reports.map((r) => ({ scope: r.scope, outcome: r.outcome, error: r.error, cause: r.cause, cases: r.cases, metrics: r.metrics.map((m) => ({ metric: m.metric, status: m.status, numerator: m.numerator, denominator: m.denominator })) })) };
+    },
+    async evalUse(scope): Promise<EvalUseAnswer | null> {
+      if (deps.evalDir === undefined) return null;
+      const scopes = configured.filter((s) => deps.scopes.exists(s));
+      const reports = await evalUse({ config: deps.config, evalDir: deps.evalDir, dataDir: deps.dataDir, snapshot: deps.snapshot, scopeFile: (s) => deps.scopes.path(s), scopes, b: deps.stages.b, now: deps.now, log: deps.log }, scope);
+      return { scopes: reports };
     },
     evalStatus(): EvalStatusAnswer {
       return {

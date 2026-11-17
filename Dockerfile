@@ -37,6 +37,14 @@ RUN set -eu; \
     test -f "$bsq/prebuilds/$keep"; \
     find "$bsq/prebuilds" -type f ! -name "$keep" -delete; \
     rm -rf "$bsq/build" "$bsq/deps" "$bsq/src" "$bsq/binding.gyp"
+# onnxruntime-node ships its binaries for every OS; only linux/<arch> can load here. The others
+# (132 MB) include Microsoft's DirectML.dll under its own redistribution terms, never used on Linux.
+RUN set -eu; \
+    ort="$(echo node_modules/.pnpm/onnxruntime-node@*/node_modules/onnxruntime-node)/bin/napi-v3"; \
+    arch="$(node -p "process.arch")"; \
+    test -f "$ort/linux/$arch/onnxruntime_binding.node"; \
+    find "$ort" -mindepth 1 -maxdepth 1 -type d ! -name linux -exec rm -rf {} +; \
+    find "$ort/linux" -mindepth 1 -maxdepth 1 -type d ! -name "$arch" -exec rm -rf {} +
 
 # ---------------------------------------------------------------------------
 # Litestream: pinned release, checksum-verified, one source stage per arch.
@@ -85,7 +93,7 @@ COPY --from=litestream /usr/local/bin/litestream /usr/local/bin/litestream
 
 WORKDIR /app
 COPY package.json LICENSE NOTICE ./
-# The licence texts NOTICE refers to (the LGPL of the prebuilt libvips that sharp brings).
+# The licence texts NOTICE refers to; .github/scripts/check-image-licenses.sh checks them against the SBOM.
 COPY licenses ./licenses
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
