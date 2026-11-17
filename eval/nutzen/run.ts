@@ -42,12 +42,12 @@ export class CountingLogger implements Logger {
     return undefined;
   }
   warn(event: string): void {
-    this.add(`warn:${event}`);
+    this.#add(`warn:${event}`);
   }
   error(event: string): void {
-    this.add(`error:${event}`);
+    this.#add(`error:${event}`);
   }
-  private add(key: string): void {
+  #add(key: string): void {
     this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
   }
 }
@@ -115,7 +115,7 @@ interface ScopeResult {
   summary: string;
 }
 
-/** `privat ok top1 24/28 top5 28/28 zitat 159/159 falsch 7/8 standard 0/28` */
+/** `acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10` (invented numbers) */
 export function summaryOf(scope: string, verdict: string, metrics: UseNumbers["metrics"], defaultTop5: Fraction): string {
   return `${scope} ${verdict} top1 ${frac(metrics.top1)} top5 ${frac(metrics.top5)} zitat ${frac(metrics.quote_fidelity)} falsch ${frac(metrics.false_hits)} standard ${frac(defaultTop5)}`;
 }

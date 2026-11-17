@@ -25,7 +25,7 @@ const LINE: HistoryLine = {
   top5_hits: ["gu-fixture-one"],
 };
 
-function privateDir(): string {
+function ownDir(): string {
   const dir = tempDir("groundnote-nutzen-hist-");
   chmodSync(dir, 0o700);
   return dir;
@@ -33,8 +33,8 @@ function privateDir(): string {
 
 describe("the files of stage 1 (SCHNITT §3.1, security review S3, S4)", () => {
   it("appendHistory refuses a history that is a link, and never writes through it", () => {
-    const dir = privateDir();
-    const target = join(privateDir(), "elsewhere");
+    const dir = ownDir();
+    const target = join(ownDir(), "elsewhere");
     writeFileSync(target, "", { mode: 0o600 });
     symlinkSync(target, join(dir, "verlauf.jsonl"));
     expect(() => {
@@ -43,8 +43,8 @@ describe("the files of stage 1 (SCHNITT §3.1, security review S3, S4)", () => {
     expect(readFileSync(target, "utf8")).toBe("");
   });
 
-  it("appendHistory refuses a history of another mode and appends to a private one", () => {
-    const dir = privateDir();
+  it("appendHistory refuses a history of another mode and appends to one of mode 600", () => {
+    const dir = ownDir();
     appendHistory(dir, LINE);
     appendHistory(dir, LINE);
     expect(readFileSync(join(dir, "verlauf.jsonl"), "utf8").trim().split("\n")).toHaveLength(2);
@@ -55,8 +55,8 @@ describe("the files of stage 1 (SCHNITT §3.1, security review S3, S4)", () => {
   });
 
   it("writePrivate replaces a stale temporary file or link instead of writing through it", () => {
-    const dir = privateDir();
-    const target = join(privateDir(), "elsewhere");
+    const dir = ownDir();
+    const target = join(ownDir(), "elsewhere");
     writeFileSync(target, "untouched", { mode: 0o600 });
     symlinkSync(target, join(dir, "baseline.json.tmp"));
     writePrivate(join(dir, "baseline.json"), "{}\n");
@@ -66,7 +66,7 @@ describe("the files of stage 1 (SCHNITT §3.1, security review S3, S4)", () => {
   });
 
   it("baseline set checks the directories like run and freeze", async () => {
-    const dir = privateDir();
+    const dir = ownDir();
     mkdirSync(join(dir, "nutzen", "acme"), { recursive: true, mode: 0o755 });
     chmodSync(join(dir, "nutzen"), 0o700);
     const err: string[] = [];

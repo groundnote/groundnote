@@ -45,7 +45,7 @@ The models of a comparison run come from `<evalDir>/models` (`groundnote model f
 
 stdout carries one line per scope: verdict, stages, case counts and every number as `numerator/denominator`;
 at the end one summary line per scope for an Orca comment
-(`privat ok top1 24/28 top5 28/28 zitat 153/153 falsch 7/8 standard 0/28`, or `privat fehler <code>`).
+(`acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10`, or `acme fehler <code>`).
 stderr carries errors as a code with a file name or a JSON path, and the count of warn/error events by
 name. Neither ever holds a case text, a quote, a source id or a ref.
 
