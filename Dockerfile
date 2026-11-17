@@ -85,6 +85,8 @@ COPY --from=litestream /usr/local/bin/litestream /usr/local/bin/litestream
 
 WORKDIR /app
 COPY package.json LICENSE NOTICE ./
+# The licence texts NOTICE refers to (the LGPL of the prebuilt libvips that sharp brings).
+COPY licenses ./licenses
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 RUN ln -s /app/dist/ops/cli.js /usr/local/bin/groundnote \
