@@ -1040,53 +1040,105 @@ root_text() {
   ((rc == 0)) || die 5 "$1: cannot read it"
 }
 
-# Whether sssd resolves names without regard to case: `case_sensitive` with any other value than `true` (false or
-# preserving) in /etc/sssd/sssd.conf or a file of /etc/sssd/conf.d/.
+# Why NSS may resolve names without regard to case, set by sssd_folds and nss_folds.
+FOLD_REASON=""
+
+# Whether sssd resolves names without regard to case (decided by the orchestrator, 2026-11-17, on the automatic security
+# check): every [domain/<name>] section of /etc/sssd/sssd.conf and of the files of /etc/sssd/conf.d/, read in that
+# order with a later value winning as sssd merges them, must set `case_sensitive = true`; a domain without it counts as
+# folding case (with id_provider = ad that is sssd's default), as do false and preserving. Lines outside a domain do not
+# count. An sssd.conf that is missing or cannot be read counts as folding case too, since sss stands in nsswitch.conf
+# and the report cannot tell what it resolves.
 sssd_folds() {
-  local file line value
-  local -a confs=("$ROOT/etc/sssd/sssd.conf")
+  local file line value section="" rc section_re='^[[:space:]]*\[([^]]*)\][[:space:]]*$'
+  local -A domains=()
+  local -a confs=()
   shopt -s nullglob
-  confs+=("$ROOT"/etc/sssd/conf.d/*.conf)
+  confs=("$ROOT"/etc/sssd/conf.d/*.conf)
   shopt -u nullglob
+  confs=("$ROOT/etc/sssd/sssd.conf" "${confs[@]}")
   for file in "${confs[@]}"; do
-    root_text "${file#"$ROOT"}" || continue
+    rc=0
+    ROOT_TEXT=$(perl -e "$OPEN_PL" -- nofollow "$file" - - cat 2>/dev/null) || rc=$?
+    if ((rc == 66)) && [[ $file != "$ROOT/etc/sssd/sssd.conf" ]]; then continue; fi
+    if ((rc != 0)); then
+      FOLD_REASON="sssd, whose $(printf '%q' "${file#"$ROOT"}") the report cannot read,"
+      return 0
+    fi
+    section=""
     while IFS= read -r line; do
       line=${line%%[#;]*}
-      [[ ${line,,} =~ ^[[:space:]]*case_sensitive[[:space:]]*=(.*)$ ]] || continue
+      if [[ $line =~ $section_re ]]; then
+        section=${BASH_REMATCH[1]}
+        if [[ $section == domain/* ]]; then domains[$section]=${domains[$section]-}; fi
+        continue
+      fi
+      [[ $section == domain/* && ${line,,} =~ ^[[:space:]]*case_sensitive[[:space:]]*=(.*)$ ]] || continue
       value=${BASH_REMATCH[1]}
-      [[ ${value//[[:space:]]/} == true ]] || return 0
+      domains[$section]=${value//[[:space:]]/}
     done <<<"$ROOT_TEXT"
+  done
+  for section in "${!domains[@]}"; do
+    [[ ${domains[$section],,} == true ]] && continue
+    FOLD_REASON="sssd, whose [$(printf '%q' "$section")] does not set case_sensitive = true,"
+    return 0
+  done
+  return 1
+}
+
+# Whether one database of nsswitch.conf may fold case, its first such source named in FOLD_REASON: files and systemd
+# keep case, sss as sssd_folds tells, compat as the sources of the matching *_compat line (none: files), given as the
+# second argument, or `-` inside such a line, where compat is no source; any other source the report cannot judge.
+nss_folds() {
+  local sources=$1 compat=$2 source
+  local -a nss_list=()
+  read -r -a nss_list <<<"$sources"
+  for source in "${nss_list[@]}"; do
+    case $source in
+      files | systemd) ;;
+      sss) if sssd_folds; then return 0; fi ;;
+      compat)
+        if [[ $compat == - ]]; then
+          FOLD_REASON="compat in a *_compat line of /etc/nsswitch.conf"
+          return 0
+        fi
+        if nss_folds "$compat" -; then return 0; fi
+        ;;
+      *)
+        FOLD_REASON="the NSS source $(printf '%q' "$source")"
+        return 0
+        ;;
+    esac
   done
   return 1
 }
 
 # NSS may resolve the name of a login without regard to case, while sshd compares `Match User` and `Match Group` with
 # the name as the client spelled it: `sshd -T -C user=<account>` then gives values that do not hold for another
-# spelling of the same account (decided by the orchestrator, 2026-11-17). A source of passwd or group in
-# /etc/nsswitch.conf other than files, compat and systemd counts as such, unless it is sss and sssd keeps case
-# (`case_sensitive = true`, its default); GN_NAMES_FOLD then names it, and SSHD_PL stops at any Match on User or Group
-# (exit 9). Without /etc/nsswitch.conf glibc reads files only.
+# spelling of the same account (decided by the orchestrator, 2026-11-17). The lines passwd, group and initgroups of
+# /etc/nsswitch.conf, every one of them where a database stands twice, with passwd_compat and group_compat for compat
+# (as amended on the automatic security check, 2026-11-17), go through nss_folds; GN_NAMES_FOLD then names the source,
+# and SSHD_PL stops at any Match on User or Group (exit 9). Without /etc/nsswitch.conf glibc reads files only.
 check_nss_case() {
-  local line sources source fold="" action_re='\[[^]]*\]'
-  local -a nss_sources=()
+  local line db sources action_re='\[[^]]*\]' db_re
+  local -A lines=()
+  db_re='^[[:space:]]*(passwd|group|initgroups|passwd_compat|group_compat)[[:space:]]*:(.*)$'
   export GN_NAMES_FOLD=""
+  FOLD_REASON=""
   root_text /etc/nsswitch.conf || return 0
   while IFS= read -r line; do
     line=${line%%#*}
-    [[ $line =~ ^[[:space:]]*(passwd|group)[[:space:]]*:(.*)$ ]] || continue
-    sources=${BASH_REMATCH[2]}
+    [[ $line =~ $db_re ]] || continue
+    db=${BASH_REMATCH[1]} sources=${BASH_REMATCH[2]}
     while [[ $sources =~ $action_re ]]; do sources=${sources/"${BASH_REMATCH[0]}"/ }; done
-    read -r -a nss_sources <<<"$sources"
-    for source in "${nss_sources[@]}"; do
-      [[ -z $fold ]] || break
-      case $source in
-        files | compat | systemd) ;;
-        sss) if sssd_folds; then fold="sssd (case_sensitive false or preserving)"; fi ;;
-        *) fold="the NSS source $(printf '%q' "$source")" ;;
-      esac
-    done
+    lines[$db]+=" $sources"
   done <<<"$ROOT_TEXT"
-  GN_NAMES_FOLD=$fold
+  for db in passwd group initgroups; do
+    if nss_folds "${lines[$db]-}" "${lines[${db/initgroups/group}_compat]-}"; then
+      GN_NAMES_FOLD=$FOLD_REASON
+      return 0
+    fi
+  done
 }
 
 # --- the running sshd ----------------------------------------------------------------------------------------------------

@@ -6488,10 +6488,15 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   case** (decided by the coordinator, the source rule by the orchestrator, 2026-11-17): sshd compares `Match User`
   and `Match Group` with the name as the client sent it, while sssd with `case_sensitive = false` or `preserving`
   resolves `ALICE` to `alice`; `sshd -T -C user=alice` then gives values that do not hold for a login as `ALICE`.
-  The reporter reads `passwd` and `group` in `/etc/nsswitch.conf` (without the file glibc reads files only): a
-  source other than `files`, `compat`, `systemd` and `sss` counts as folding case, as the reporter cannot tell how it
-  compares, and so does `sss` when `/etc/sssd/sssd.conf` or a file of `/etc/sssd/conf.d/` sets `case_sensitive` to
-  anything but `true`. Then `SSHD_PL` stops at any `Match` line with a `User` or `Group` criterion (exit 9, the
+  The reporter reads `passwd`, `group` and `initgroups` in `/etc/nsswitch.conf`, each line where a database stands
+  twice (without the file glibc reads files only): `files` and `systemd` keep case; `compat` keeps it only when the
+  matching `passwd_compat` or `group_compat` line (`group_compat` for `initgroups`) is missing or names only sources
+  that keep case, `compat` itself counting as folding there; `sss` keeps it only when every `[domain/<name>]` section
+  of `/etc/sssd/sssd.conf` and of the files of `/etc/sssd/conf.d/`, read in that order with a later value winning,
+  sets `case_sensitive = true`, lines outside a domain not counting, so a domain without the value folds case (with
+  `id_provider = ad` that is sssd's default), and an `sssd.conf` that is missing or cannot be read counts as folding
+  case as well; any other source counts as folding case, as the reporter cannot tell how it compares (amended on the
+  automatic security check, decided by the orchestrator, 2026-11-17). Then `SSHD_PL` stops at any `Match` line with a `User` or `Group` criterion (exit 9, the
   message names the source), whatever the block sets. **Residuals** (decided by the orchestrator, 2026-11-17): root
   can make sshd load a configuration (SIGHUP, `systemctl reload`) and change the files back before the next run;
   the report then shows files and values other than the running daemon's until it is restarted or reloaded again,
