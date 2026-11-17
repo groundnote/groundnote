@@ -334,7 +334,7 @@ describe("key-holder channel (16.14 4d-1)", () => {
 });
 
 describe("doctor signals of the channel (16.14 4d-1)", () => {
-  const seen = (fields: Partial<HolderPresence>): HolderPresence => ({ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: null, state_id: null, verify: null, ...fields });
+  const seen = (fields: Partial<HolderPresence>): HolderPresence => ({ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: null, state_id: null, verify: null, integrity: null, ...fields });
   const host = { addresses: ["10.0.0.2", "fd00::2"], machine: "machine-host-1" };
 
   it("names the signal that host and holder share a machine, and none otherwise", () => {
