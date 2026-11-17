@@ -117,6 +117,7 @@ jobs:
           docker run --rm --entrypoint test groundnote:ci -x /usr/bin/ssh-keygen
           # NOTICE points to these for the copyleft texts of the Debian packages.
           docker run --rm --entrypoint test groundnote:ci -f /usr/share/common-licenses/GPL-2
+          test -z "$(docker run --rm --entrypoint find groundnote:ci / -xdev -perm /6000 -type f)"
           docker run --rm --entrypoint test groundnote:ci -f /usr/share/doc/libc6/copyright
       # The same build from the cache, with the SBOM release.yml attaches, so a license the image
       # would bring shows in the pull request that brings it (docs/release-checklist.md, section 4).

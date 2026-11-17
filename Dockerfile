@@ -91,7 +91,10 @@ RUN apt-get update \
  && useradd --system -u 10001 -g groundnote -M -d /nonexistent -s /usr/sbin/nologin groundnote \
  && mkdir -p /data /backups /keys \
  && chown 10001:10001 /data /backups /keys \
- && chmod 0700 /data /backups /keys
+ && chmod 0700 /data /backups /keys \
+ # Debian's base brings setuid/setgid programs (su, mount, passwd, ssh-keysign …) the service never
+ # needs; without the bits, code running as 10001 cannot use one of them to become root.
+ && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=litestream /usr/local/bin/litestream /usr/local/bin/litestream
