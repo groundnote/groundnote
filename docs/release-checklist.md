@@ -33,7 +33,8 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
 
 - [ ] Every row above is merged, and §16.14 and §16.15 say "built" for it. Check:
   `gh pr list -R groundnote/groundnote --state open` names none of them, and
-  `rg -n "^\*\*(4[fgij]|5[bcefg])" docs/architecture.md` shows "built" on each.
+  `rg -n "^(- )?\*\*(4[fgij]|5[bcefg])" docs/architecture.md` lists each, and the status sentence
+  under each heading says "built" with its date.
 - [ ] **Open for the operator:** whether PR 6–12 of §16 (the interactive holder's window and socket,
   `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release. This list assumes
   they do. Then the release says so: the README's status, the guide and the changelog name the
@@ -67,7 +68,8 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 | Spike S3 reboot of the always-on holder | always-on holder | `zsh ~/.groundnote-spike/s3-neustart.sh vorher`, reboot, `… nachher` | §16.12 "Open spike points" |
 
 - [ ] Every row passed and is recorded: each script's result file says passed, and
-  `rg -n "proof .{0,40}is open" docs/architecture.md` finds none of these rows. The 4h proof checks the always-on holder's entry of
+  `rg -n -i "proof[^.]*is open|open manual proof" docs/architecture.md` finds none of these rows
+  (on 2026-11-17 it finds 4c with 4e-1b, 4d-2 and 4h). The 4h proof checks the always-on holder's entry of
   `status --json`; interactive holders stay named until PR 6 (§16.14 4h).
 - [ ] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
@@ -128,7 +130,9 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
     | jq -r '.. | .licenseDeclared? // empty' | sort | uniq -c
   ```
 
-  For a release candidate built locally, `docker buildx build --sbom=true` writes the same SBOM. Every
+  For a release candidate built locally,
+  `docker buildx build --sbom=true --output type=local,dest=<dir> .` writes the same SBOM as
+  `<dir>/sbom.spdx.json` (run it per platform with `--platform`). Every
   copyleft licence in it (GPL, LGPL) gets its notice and the offer of its source in `NOTICE` or a
   `THIRD-PARTY` file shipped in the image.
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
