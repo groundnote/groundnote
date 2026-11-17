@@ -276,7 +276,7 @@ exit 0;
 readonly ENV_PL='
 use strict; use warnings; use Fcntl;
 $SIG{__DIE__} = sub { return if $^S; print STDERR $_[0]; exit 70; };
-my ($path, $name, $allowed) = @ARGV;
+my ($path, $allowed) = @ARGV;
 # Each allowed name, `NAME` or `NAME:digits` for a value of digits alone.
 my %allowed = map { my ($k, $f) = split /:/; ($k => $f // "any") } split /,/, $allowed // "";
 (my $names = join(", ", sort keys %allowed)) ||= "nothing";
@@ -291,7 +291,7 @@ my @st = stat($fh);
 binmode $fh;
 my $text = do { local $/; <$fh> } // "";
 $text =~ /[\0\r\\]/ and stop(": a NUL, CR or backslash, where systemd and the report could read it apart");
-my ($n, $value) = (0, undef);
+my ($n, %values) = (0);
 for my $line (split /\n/, $text) {
   $n++;
   next if $line =~ /^[ \t]*([#;]|\z)/;
@@ -303,9 +303,9 @@ for my $line (split /\n/, $text) {
   elsif ($raw =~ /^[^"\x27\$`]*\z/) { $v = $raw; }
   else { stop(" line $n: a quote that does not enclose the whole value, a \$ or a backtick"); }
   $allowed{$key} ne "digits" || $v =~ /^[0-9]+\z/ or stop(" line $n: $key takes digits only");
-  $value = $v if $key eq $name;
+  $values{$key} = $v;
 }
-print "set $value\n" if defined $value;
+print "set $_ $values{$_}\n" for sort keys %values;
 exit 0;
 '
 
@@ -514,12 +514,13 @@ SSHD_FROM=""
 SSHD_SEEN=()
 UNIT_OPTIONS=()
 # How the crypto policy of RHEL comes in, `include` (9) or `env` (8), empty for none; the temporary copy of a file
-# walk_read read; the value of a variable of ExecStart and whether a file set it; the program of the sshd unit, which
+# walk_read read; the value of a variable of ExecStart; the program of the sshd unit, which
 # every `sshd -T` runs (S6 of the review of the gaps).
 SSHD_CRYPTO=""
 TMP_READ=""
 VAR_VALUE=""
-VAR_SET=0
+# The values the environment files of the sshd unit set, by `<file>|<name>` (env_file_read).
+declare -A ENV_VALUES=()
 SSHD_BIN=""
 MANAGER_ENV=""
 MOUNTS=""
@@ -1172,36 +1173,33 @@ check_sshd_sockets() {
   done
 }
 
-# The value an sshd unit's ExecStart gets for $<name>, into VAR_VALUE: from its EnvironmentFiles in their order, a
-# file that sets it replacing the value before and one that does not leaving it, as in systemd (R2 of the review of the
-# gaps). A value from anywhere else, the unit's Environment= or UnsetEnvironment= or the service manager's environment
-# (which PassEnvironment= draws on), stops the run (exit 9): the report would have to rank sources as systemd does
-# (decided by the orchestrator, 2026-11-17). $CRYPTO_POLICY must hold crypto keywords alone (crypto_policy).
+# The value an sshd unit's ExecStart gets for $<name>, into VAR_VALUE: from its EnvironmentFiles in their order as
+# env_file_read found them, a file that sets it replacing the value before and one that does not leaving it, as in
+# systemd (R2 of the review of the gaps). UnsetEnvironment= naming it or the service manager's environment setting it
+# stops the run (exit 9); Environment= is empty already (S9). $CRYPTO_POLICY must hold crypto keywords alone.
 sshd_variable() {
-  local unit=$1 name=$2 environment=$3 unset_list=$4 file value="" re
-  shift 4
+  local unit=$1 name=$2 unset_list=$3 file value="" re
+  shift 3
   re="(^|[^A-Za-z0-9_])$name(=|\$| )"
-  [[ ! $environment =~ $re ]] || die 9 "$unit sets $name by Environment=, which the report does not read; no report written"
   [[ ! $unset_list =~ $re ]] || die 9 "$unit unsets $name by UnsetEnvironment=; no report written"
   re="(^|"$'\n'")$name="
   [[ ! $MANAGER_ENV =~ $re ]] || die 9 "the environment of the service manager sets $name; no report written"
   for file in "$@"; do
-    env_file_value "$unit" "$file" "$name"
-    if ((VAR_SET)); then value=$VAR_VALUE; fi
+    if [[ -n ${ENV_VALUES["$file|$name"]+set} ]]; then value=${ENV_VALUES["$file|$name"]}; fi
   done
   VAR_VALUE=$value
   if [[ $name == CRYPTO_POLICY ]]; then crypto_policy; fi
 }
 
-# One EnvironmentFile of an sshd unit (S5 of the review of the gaps, decided by the orchestrator, 2026-11-17): read
-# through walk_read, so it and every level and a symlink's target are root's alone, then by ENV_PL, which allows one
-# name per file, SSHD_OPTS in /etc/default/ssh, OPTIONS in /etc/sysconfig/sshd and CRYPTO_POLICY in RHEL 8's crypto
-# policy, and none in any other file: another variable, LD_PRELOAD or OPENSSL_CONF, would change sshd unseen. VAR_SET
-# is 1 and VAR_VALUE the value when the file sets <name>; a file that is not there sets nothing. The crypto policy
-# stands with the hash of the bytes read in `files.sshd`.
-env_file_value() {
-  local unit=$1 file=$2 name=$3 allowed="" rc=0 out
-  VAR_SET=0 VAR_VALUE=""
+# One EnvironmentFile of an sshd unit, read exactly once whether ExecStart names a variable or not (S5 and R8/S8 of the
+# review of the gaps, decided by the orchestrator, 2026-11-17): through walk_read, so it and every level and a
+# symlink's target are root's alone, then by ENV_PL, which allows SSHD_OPTS in /etc/default/ssh, OPTIONS and RHEL's
+# SSH_USE_STRONG_RNG (digits only) in /etc/sysconfig/sshd and CRYPTO_POLICY in RHEL 8's crypto policy, and no name in
+# any other file: another variable, LD_PRELOAD or OPENSSL_CONF, would change sshd unseen. The values it sets go to
+# ENV_VALUES; a file that is not there sets nothing. The crypto policy stands with the hash of the bytes read in
+# `files.sshd`.
+env_file_read() {
+  local unit=$1 file=$2 allowed="" rc=0 out line rest
   case $file in
     /etc/default/ssh) allowed=SSHD_OPTS ;;
     # RHEL's own SSH_USE_STRONG_RNG, digits only, opens no way in (decided by the orchestrator, 2026-11-17).
@@ -1213,11 +1211,14 @@ env_file_value() {
     SSHD_CONTENT[$file]=$(sha256_stdin <"$TMP_READ")
     SSHD_CRYPTO="env"
   fi
-  out=$(perl -e "$ENV_PL" -- "$TMP_READ" "$name" "$allowed") || rc=$?
+  out=$(perl -e "$ENV_PL" -- "$TMP_READ" "$allowed") || rc=$?
   ((rc != 9)) || die 9 "$(printf '%q' "$file")$out; no report written"
   ((rc == 0)) || die 5 "$(printf '%q' "$file"): cannot read this environment file of $unit"
-  [[ -n $out ]] || return 0
-  VAR_SET=1 VAR_VALUE=${out#set }
+  while IFS= read -r line; do
+    [[ $line == "set "* ]] || continue
+    rest=${line#set }
+    ENV_VALUES["$file|${rest%% *}"]=${rest#* }
+  done <<<"$out"
 }
 
 # The value of $CRYPTO_POLICY in VAR_VALUE may hold only `-o<Keyword>=<value>` or `-o <Keyword>=<value>` with a keyword
@@ -1300,14 +1301,23 @@ check_sshd_unit() {
     esac
   done <<<"$show"
   [[ -n $load ]] || die 5 "$unit: systemctl show gives no LoadState"
-  [[ $load != not-found ]] || return 0
   [[ $pid =~ ^[0-9]+$ ]] || die 5 "$unit: systemctl show gives no MainPID"
+  # S10 of the review of the gaps (decided by the orchestrator, 2026-11-17): a unit not found or masked may still run
+  # an sshd started before; then the report cannot read its command line.
   if [[ $load != loaded ]]; then
-    ((pid == 0)) || die 9 "$unit is $load while its sshd runs (MainPID $pid); no report written"
+    if ((pid != 0)) || [[ $active == active || $active == activating || $active == reloading || $active == deactivating ]]; then
+      die 9 "$unit is $load while its sshd runs (${active:-in no state}, MainPID $pid); no report written"
+    fi
     return 0
   fi
   ! in_list "$id" "${SSHD_SEEN[@]}" || return 0
   SSHD_SEEN+=("$id")
+  # S9 of the review of the gaps (decided by the orchestrator, 2026-11-17): Environment= could set LD_PRELOAD or any
+  # other variable for sshd, so it must be empty.
+  [[ -z $environment ]] ||
+    die 9 "$unit sets Environment=, which an sshd unit must not, since a variable such as LD_PRELOAD would change sshd; set options in its environment file; no report written"
+  ENV_VALUES=()
+  for path in "${files[@]}"; do env_file_read "$unit" "$path"; done
   # S4 of the review of the gaps (decided by the orchestrator, 2026-11-17): only a unit that is inactive or failed may
   # have no MainPID; an active, activating or reloading one without it runs sshd in a way the report cannot compare.
   if ((pid == 0)) && [[ $active != inactive && $active != failed ]]; then
@@ -1329,7 +1339,7 @@ check_sshd_unit() {
     if [[ $token != \$* ]] || ! in_list "${token#\$}" "${SSHD_VARIABLES[@]}"; then
       die 9 "$unit: $token in ExecStart=, a variable the report does not read; no report written"
     fi
-    sshd_variable "$unit" "${token#\$}" "$environment" "$unset_list" "${files[@]}"
+    sshd_variable "$unit" "${token#\$}" "$unset_list" "${files[@]}"
     read -r -a words <<<"$VAR_VALUE"
     args+=("${words[@]}")
   done

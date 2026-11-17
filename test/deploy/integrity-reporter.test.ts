@@ -318,7 +318,7 @@ function fakes(fixture: string, bin: string, log: string): void {
     `A='${answers}/units'`,
     `if [[ $1 == show-environment ]]; then if [[ -f '${answers}/manager-env' ]]; then exec ${real("cat")} '${answers}/manager-env'; fi; exit 0; fi`,
     `if [[ -f "$A/$4" ]]; then exec ${real("cat")} "$A/$4"; fi`,
-    "printf 'FragmentPath=\\nDropInPaths=\\nLoadState=not-found\\n'",
+    "printf 'FragmentPath=\\nActiveState=inactive\\nMainPID=0\\nDropInPaths=\\nLoadState=not-found\\n'",
   ].join("\n"));
   shim(bin, log, "getent", `exec ${real("cat")} '${answers}'/"$1"`);
   shim(bin, log, "findmnt", `exec ${real("cat")} '${answers}/findmnt.json'`);
@@ -1679,7 +1679,7 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the comma
     ["a command substitution stands in the value", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"$(cat /srv/invented)"') }, "a quote that does not enclose the whole value, a $ or a backtick"],
     ["a comment carries a backslash onto the next line", { units: DEBIAN, hostFiles: { "/etc/default/ssh": "# invented \\\nSSHD_OPTS=-oPort=1\n" } }, "a NUL, CR or backslash"],
     ["an argument the report does not read", { units: DEBIAN, hostFiles: DEBIAN_OPTS('"-p 2222"') }, "the sshd argument -p"],
-    ["Environment= sets the variable", { units: { "ssh.service": sshdUnit({ env: "SSHD_OPTS=-oPort=1" }) } }, "sets SSHD_OPTS by Environment="],
+    ["Environment= sets the variable", { units: { "ssh.service": sshdUnit({ env: "SSHD_OPTS=-oPort=1" }) } }, "ssh.service sets Environment=, which an sshd unit must not"],
     ["the service manager's environment sets it", { units: DEBIAN, managerEnv: "LANG=C.UTF-8\nSSHD_OPTS=-oPort=1\n" }, "the environment of the service manager sets SSHD_OPTS"],
     ["the running sshd has other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS(""), "/proc/4242/cmdline": "/usr/sbin/sshd\0-D\0-o\0AuthorizedKeysFile=/srv/keys/%u\0" } }, "(MainPID 4242) runs with another command line"],
     ["the listener's title shows other options", { units: { "ssh.service": sshdUnit({ pid: 4242 }) }, hostFiles: { ...DEBIAN_OPTS("-oPort=2222"), "/proc/4242/cmdline": TITLE("-D -oPort=22") } }, "runs with another command line"],
@@ -1887,5 +1887,29 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: the state
     expect(result.argv).toContain("/usr/bin/sshd\0-T\0-C\0user=alice\0");
     expect(result.argv).not.toMatch(/(^|\n)sshd\0-T/);
     expect(result.argv).not.toContain("/usr/sbin/sshd\0-T");
+  });
+});
+
+describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture: every environment file, Environment= and a unit that is gone (as built, gaps, review 3)", () => {
+  it.each([
+    ["/etc/default/ssh sets LD_PRELOAD while ExecStart names no variable (R8)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D"] }) }, hostFiles: { "/etc/default/ssh": "LD_PRELOAD=/srv/invented.so\n" } }, "line 1: LD_PRELOAD, while this file may set only SSHD_OPTS"],
+    ["Environment= sets LD_PRELOAD (S9)", { units: { "ssh.service": sshdUnit({ env: "LD_PRELOAD=/srv/invented.so" }) } }, "ssh.service sets Environment=, which an sshd unit must not"],
+    ["a unit not found still runs its sshd (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=not-found\nActiveState=active\nMainPID=4242\n" } }, "ssh.service is not-found while its sshd runs (active, MainPID 4242)"],
+    ["a masked unit is still active (S10)", { units: { "ssh.service": "Id=ssh.service\nLoadState=masked\nActiveState=deactivating\nMainPID=0\n" } }, "ssh.service is masked while its sshd runs (deactivating, MainPID 0)"],
+    ["ssh.service and sshd.service start different programs (R9)", { units: { "ssh.service": sshdUnit({ exec: ["/usr/sbin/sshd -D"] }), "sshd.service": sshdUnit({ id: "sshd.service", path: "/usr/bin/sshd", exec: ["/usr/bin/sshd -D"], files: [] }) } }, "sshd.service and ssh.service start different programs as sshd"],
+  ] as const)("stops without a report when %s", (_name, options, message) => {
+    const result = run(makeFixture({ ...options, oldReport: "old\n" }));
+    expect(result.stderr).toContain(message);
+    expect(result.status).toBe(9);
+    expect(result.report).toBe("old\n");
+  });
+
+  it("stops with exit 5 and no report when there is no sshd and no sshd unit (R9)", () => {
+    const fixture = makeFixture({ oldReport: "old\n" });
+    for (const path of ["usr/sbin/sshd", "usr/bin/sshd"]) rmSync(join(fixture, "root", path));
+    const result = run(fixture);
+    expect(result.stderr).toContain("no sshd in /usr/sbin/sshd /usr/bin/sshd /sbin/sshd");
+    expect(result.status).toBe(5);
+    expect(result.report).toBe("old\n");
   });
 });
