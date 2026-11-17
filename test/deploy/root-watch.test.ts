@@ -20,7 +20,7 @@ const BOOT = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const MACHINE = "1234567890abcdef1234567890abcdef";
 const FAIL_TOKEN = "invented-fail-token";
 const BEAT_TOKEN = "invented-beat-token";
-const SESSION_KEYS = ["v", "kind", "host", "account", "from_account", "service", "source", "key", "at", "via"];
+const SESSION_KEYS = ["v", "kind", "host", "account", "from_account", "from_uid", "service", "source", "key", "at", "via"];
 const GAP_KEYS = ["v", "kind", "host", "reason", "from", "to", "count", "at"];
 const FP = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg";
 
@@ -216,7 +216,7 @@ function fixture(input: { cursor?: string | null; journald?: string; status?: bo
 }
 
 /** `--check-config` as ExecStartPre= runs it, then the service; stopped by SIGTERM once `until` holds or after `ms`. */
-async function run(fx: Fixture, input: { until?: () => boolean; ms?: number; credentials?: boolean; args?: string[] } = {}): Promise<{ code: number | null; ms: number }> {
+async function run(fx: Fixture, input: { until?: () => boolean; ms?: number; credentials?: boolean; args?: string[]; signal?: NodeJS.Signals } = {}): Promise<{ code: number | null; ms: number }> {
   spawnSync(SCRIPT, ["--check-config", "--fixture", fx.dir], { stdio: "ignore" });
   if (input.credentials !== false) {
     for (const name of ["root-push.conf", "root-watch.conf"]) if (existsSync(join(fx.dir, name))) writeFileSync(join(fx.dir, "credentials", name), readFileSync(join(fx.dir, name)));
@@ -225,7 +225,7 @@ async function run(fx: Fixture, input: { until?: () => boolean; ms?: number; cre
   return new Promise((resolveRun) => {
     const child = spawn(SCRIPT, ["--fixture", fx.dir, ...(input.args ?? [])], { stdio: "ignore" });
     const timer = setInterval(() => {
-      if ((input.until?.() ?? false) || Date.now() - started > (input.ms ?? 20_000)) child.kill("SIGTERM");
+      if ((input.until?.() ?? false) || Date.now() - started > (input.ms ?? 20_000)) child.kill(input.signal ?? "SIGTERM");
     }, 50);
     child.on("close", (code) => {
       clearInterval(timer);
@@ -249,7 +249,8 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
       expect(body).toMatchObject({ v: 1, kind: "root-session", host: "invented-host", account: "root", via: "journal" });
       expect(body.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     }
-    expect(pushed[0]).toMatchObject({ from_account: null });
+    expect(pushed[0]).toMatchObject({ from_account: null, from_uid: 0 });
+    expect(pushed[1]).toMatchObject({ from_account: "admin", from_uid: 1000 });
     expect(pushed[5]).toMatchObject({ from_account: null, service: "login" });
     expect(pushed[1]).toMatchObject({ from_account: "admin" });
     for (const s of fx.sent()) expect(s.argv).not.toMatch(/invented-(fail|beat)-token/);
@@ -299,8 +300,11 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
     expect(fx.pushed()).toEqual([]);
     const gaps = fx.gaps();
     expect(gaps).toHaveLength(2);
-    expect(Object.keys(gaps[0] ?? {})).toEqual(GAP_KEYS);
-    expect(gaps).toMatchObject([{ reason: "forged", count: 3, host: "invented-host" }, { reason: "unverified", count: 1 }]);
+    expect(Object.keys(gaps[0] ?? {})).toEqual([...GAP_KEYS, "pairs", "more"]);
+    expect(gaps).toMatchObject([
+      { reason: "forged", count: 3, host: "invented-host", pairs: [{ service: "sudo", from_account: "admin", from_uid: 1000 }, { service: "sshd", from_account: "admin", from_uid: 1000 }], more: 0 },
+      { reason: "unverified", count: 1, pairs: [{ service: "su", from_account: "admin", from_uid: 1000 }], more: 0 },
+    ]);
   });
 
   it("binds a line to the program of its PAM service and to uid 0 where that program writes as root (S13)", { timeout: T }, async () => {
@@ -336,6 +340,32 @@ describe.skipIf(SKIP !== null)(`groundnote-root-watch --fixture${SKIP === null ?
   });
 
   // 1000 lines take bash a few seconds, under full load more than the 20 s of other runs: the bound is 90 s here.
+  it("names the accounts of a bundle, so a flood of one account hides no line of another, at most 10 and the rest counted", { timeout: T }, async () => {
+    const fx = fixture();
+    fx.append(...Array.from({ length: 5 }, (_, n) => ({ i: n + 2, exe: null, message: opened("sudo", "root", "0", "admin", 1000) })));
+    fx.append({ i: 7, exe: null, message: opened("sudo", "root", "0", "other", 1001) });
+    fx.append(...Array.from({ length: 11 }, (_, n) => ({ i: n + 8, exe: "/usr/bin/logger", message: opened("su", "root", "0", `acct${String(n)}`, 2000 + n) })));
+    await run(fx);
+    const [forged, unverified] = fx.gaps();
+    expect(unverified).toMatchObject({ reason: "unverified", count: 6, more: 0, pairs: [{ service: "sudo", from_account: "admin", from_uid: 1000 }, { service: "sudo", from_account: "other", from_uid: 1001 }] });
+    expect(forged).toMatchObject({ reason: "forged", count: 11, more: 1 });
+    expect(forged?.pairs).toHaveLength(10);
+  });
+
+  it("holds the cursor behind an open bundle, so a kill before its finding loses no line", { timeout: T }, async () => {
+    const fx = fixture();
+    const before = fx.cursor();
+    fx.append({ i: 2, exe: "/usr/bin/logger", message: opened("sudo") }, { i: 3, exe: "/usr/bin/su", message: opened("su") });
+    writeFileSync(join(fx.dir, "hold"), "30");
+    await run(fx, { until: () => fx.pushed().length > 0, signal: "SIGKILL", ms: 15_000 });
+    expect(fx.gaps()).toEqual([]);
+    expect(fx.cursor()).toBe(before);
+    rmSync(join(fx.dir, "hold"));
+    await run(fx);
+    expect(fx.gaps()).toMatchObject([{ reason: "forged", count: 1 }]);
+    expect(fx.cursor()).toBe(fx.lastCursor());
+  });
+
   it("bundles a flood of 1000 unverified lines into one finding and pushes a real session behind it first", { timeout: 120_000 }, async () => {
     const fx = fixture();
     fx.append(...Array.from({ length: 1000 }, (_, n) => ({ i: n + 2, exe: null, message: opened("sudo") })));

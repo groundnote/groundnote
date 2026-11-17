@@ -72,7 +72,10 @@ CONFIG_REFUSED=false JOURNALD_BAD=false JOURNAL_DEAD=false CANARY_MISSING=false 
 STORAGE=volatile
 NONCE='' CANARY_SENT=0 CANARY_AT=0 PING_AT=0 PENDING_SINCE=0 STATUS_AT=0
 # Lines bundled into one finding per minute, by reason (forged, unverified): count, first read, span of their times.
-declare -A B_COUNT=() B_FIRST=() B_FROM=() B_TO=()
+# Each bundle names up to 10 distinct (service, from_account, from_uid) and counts the rest, so a flood of one account
+# cannot hide a line of another. While a bundle is open, the cursor is held: it goes out with the bundle's finding.
+declare -A B_COUNT=() B_FIRST=() B_FROM=() B_TO=() B_PAIRS=() B_MORE=()
+HELD_CURSOR=''
 NEXT_TRY=0 BACKOFF=5
 FROM_BOOT=false
 RESTART_PENDING=false
@@ -229,15 +232,16 @@ enqueue() {
   PENDING_SINCE=${Q_AT[0]}
 }
 
-# A finding root-watch-gap with `reason` `$1`, the span `$2`–`$3` (epoch seconds or empty) and the count `$4`.
+# A finding root-watch-gap with `reason` `$1`, the span `$2`–`$3` (epoch seconds or empty), the count `$4`, more
+# JSON members `$5` and the cursor `$6` to commit after its 2xx.
 queue_finding() {
   local from=null to=null count=null
   [ -z "$2" ] || from="\"$(iso "$2")\""
   [ -z "$3" ] || to="\"$(iso "$3")\""
   [ -z "$4" ] || count=$4
   record_finding "$1"
-  enqueue "$(printf '{"v":1,"kind":"root-watch-gap","host":%s,"reason":"%s","from":%s,"to":%s,"count":%s,"at":"%s"}' \
-    "$(field "$HOST")" "$1" "$from" "$to" "$count" "$(iso "$EPOCHSECONDS")")" ''
+  enqueue "$(printf '{"v":1,"kind":"root-watch-gap","host":%s,"reason":"%s","from":%s,"to":%s,"count":%s,"at":"%s"%s}' \
+    "$(field "$HOST")" "$1" "$from" "$to" "$count" "$(iso "$EPOCHSECONDS")" "${5:-}")" "${6:-}"
 }
 
 # The URL `$1` goes to curl as a config on a file descriptor, never as an argument; -q keeps a .curlrc out.
@@ -328,13 +332,29 @@ maybe_ping() {
 
 # One finding per reason with the count of its lines; `$1` all to flush every bundle, else only those a minute old.
 flush_bundles() {
-  local reason
+  local reason pairs pair svc acct uid cursor B_COUNT_DONE
   for reason in forged unverified; do
     [ "${B_COUNT[$reason]:-0}" -gt 0 ] || continue
     [ "$1" = all ] || [ $((EPOCHSECONDS - B_FIRST[$reason])) -ge "$BUNDLE_EVERY" ] || continue
-    queue_finding "$reason" "${B_FROM[$reason]}" "${B_TO[$reason]}" "${B_COUNT[$reason]}"
+    pairs=''
+    while IFS='|' read -r svc acct uid; do
+      [ -n "$svc" ] || continue
+      pair="{\"service\":\"$svc\",\"from_account\":$(field "$acct"),\"from_uid\":${uid:-null}}"
+      pairs+="${pairs:+,}$pair"
+    done <<<"${B_PAIRS[$reason]:-}"
+    B_COUNT_DONE=${B_COUNT[$reason]}
     B_COUNT[$reason]=0
+    # The held cursor goes with the last bundle that closes, so no line behind an open bundle is passed over.
+    cursor=''
+    if ! bundles_open; then cursor=$HELD_CURSOR HELD_CURSOR=''; fi
+    queue_finding "$reason" "${B_FROM[$reason]}" "${B_TO[$reason]}" "${B_COUNT_DONE:-}" \
+      ",\"pairs\":[$pairs],\"more\":${B_MORE[$reason]:-0}" "$cursor"
+    B_PAIRS[$reason]='' B_MORE[$reason]=0
   done
+}
+
+bundles_open() {
+  [ "${B_COUNT[forged]:-0}" -gt 0 ] || [ "${B_COUNT[unverified]:-0}" -gt 0 ]
 }
 
 tick() {
@@ -399,8 +419,12 @@ handle() {
   if [ "$mid" = "$DROPPED_ID" ]; then
     if [ "$transport" = driver ]; then
       [[ $message =~ ^Suppressed\ ([0-9]{1,12})\  ]] && seen=${BASH_REMATCH[1]} || seen=''
-      queue_finding dropped "$entry_s" "$entry_s" "$seen"
-      Q_CURSOR[-1]=$cursor
+      if bundles_open; then
+        queue_finding dropped "$entry_s" "$entry_s" "$seen"
+        HELD_CURSOR=$cursor
+      else
+        queue_finding dropped "$entry_s" "$entry_s" "$seen" '' "$cursor"
+      fi
       return 0
     fi
     bundle forged "$entry_s"
@@ -415,33 +439,58 @@ handle() {
     trusted_for "$svc" "$transport" "$exe" "$juid" "$pid" "$by_uid"
     trust=$?
     if [ "$trust" = 1 ]; then
-      bundle forged "$entry_s"
+      bundle forged "$entry_s" "$svc" "$(clean "$by")" "$by_uid"
     elif ! is_root "$user" "$uid"; then
       :
     elif [ "$trust" = 2 ]; then
-      bundle unverified "$entry_s"
+      bundle unverified "$entry_s" "$svc" "$(clean "$by")" "$by_uid"
     else
       if [ "$svc" = sshd ] && [ -n "${ACCEPTED[$boot-$pid]:-}" ]; then
         read -r seen source fp <<<"${ACCEPTED[$boot-$pid]}"
         if [ $((entry_s - seen)) -gt "$ACCEPTED_AGE" ]; then source='' fp=''; fi
       fi
-      body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"service":"%s","source":%s,"key":%s,%s}' \
-        "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "$svc" "$(field "$source")" "$(field "$fp")" \
-        "\"at\":\"$(iso "$entry_s")\",\"via\":\"journal\"")
-      enqueue "$body" "$cursor"
+      body=$(printf '{"v":1,"kind":"root-session","host":%s,"account":%s,"from_account":%s,"from_uid":%s,"service":"%s","source":%s,"key":%s,%s}' \
+        "$(field "$HOST")" "$(field "$(clean "$user")")" "$(field "$(clean "$by")")" "$by_uid" "$svc" "$(field "$source")" \
+        "$(field "$fp")" "\"at\":\"$(iso "$entry_s")\",\"via\":\"journal\"")
+      if bundles_open; then
+        enqueue "$body" ''
+        HELD_CURSOR=$cursor
+      else
+        enqueue "$body" "$cursor"
+      fi
       return 0
     fi
   fi
-  if [ "${#Q_BODY[@]}" -eq 0 ]; then commit_cursor "$cursor"; else Q_CURSOR[-1]=$cursor; fi
+  advance "$cursor"
 }
 
 # A line bundled under reason `$1` at entry time `$2`: `forged` for a line of the session's or the dropped pattern that
 # fails the trust check, `unverified` for a root session of sudo, su or pkexec without `_EXE`. Never a push per line,
 # so a flood of such lines from processes that end at once cannot queue up before a real session; one finding per minute.
 bundle() {
-  if [ "${B_COUNT[$1]:-0}" -eq 0 ]; then B_FIRST[$1]=$EPOCHSECONDS B_FROM[$1]=$2; fi
+  local pair="${3:-}|${4:-}|${5:-}"
+  if [ "${B_COUNT[$1]:-0}" -eq 0 ]; then B_FIRST[$1]=$EPOCHSECONDS B_FROM[$1]=$2 B_PAIRS[$1]='' B_MORE[$1]=0; fi
   B_COUNT[$1]=$((${B_COUNT[$1]:-0} + 1))
   B_TO[$1]=$2
+  if [ -n "${3:-}" ] && [[ $'\n'${B_PAIRS[$1]}$'\n' != *$'\n'"$pair"$'\n'* ]]; then
+    if [ "$(grep -c . <<<"${B_PAIRS[$1]}")" -lt 10 ]; then
+      B_PAIRS[$1]+="${B_PAIRS[$1]:+$'\n'}$pair"
+    else
+      B_MORE[$1]=$((${B_MORE[$1]:-0} + 1))
+    fi
+  fi
+}
+
+# The cursor of an entry handled without a push of its own: held while a bundle is open, else committed (or carried by
+# the last entry queued).
+advance() {
+  if bundles_open; then
+    HELD_CURSOR=$1
+  elif [ "${#Q_BODY[@]}" -eq 0 ]; then
+    commit_cursor "$1"
+  else
+    Q_CURSOR[-1]=$1
+  fi
 }
 
 # Every start but the first is itself a finding `restart` (S17): root who freezes the unit, sets the cursor past a
@@ -512,19 +561,31 @@ open_journal() {
 
 # The journal ended (in the service only when journalctl or jq failed): the rest of the queue once, the status, exit 1
 # so systemd starts it again at the cursor.
-finish() {
+# Open bundles into the queue and the queue tried once, in order, before an exit.
+drain() {
   local tries
-  JOURNAL_DEAD=true
   flush_bundles all
-  if [ "$CANARY_AT" -lt "$CANARY_SENT" ] && [ "$CANARY_MISSING" = false ]; then
-    CANARY_MISSING=true
-    queue_finding canary-missing "$CANARY_SENT" '' ''
-  fi
   for ((tries = ${#Q_BODY[@]}; tries > 0; tries--)); do
     NEXT_TRY=0
     push_head
     [ "$PUSH_FAILING" = false ] || break
   done
+}
+
+# SIGTERM or SIGINT (a shutdown): what is open goes out once, the rest stays behind the cursor.
+on_term() {
+  drain
+  write_status
+  exit 0
+}
+
+finish() {
+  JOURNAL_DEAD=true
+  if [ "$CANARY_AT" -lt "$CANARY_SENT" ] && [ "$CANARY_MISSING" = false ]; then
+    CANARY_MISSING=true
+    queue_finding canary-missing "$CANARY_SENT" '' ''
+  fi
+  drain
   write_status
   log "the journal reader ended; systemd starts the service again"
   exit 1
@@ -588,7 +649,7 @@ main() {
     return 0
   fi
   [ "${BASH_VERSINFO[0]}" -ge 5 ] || { echo "$TAG: needs bash 5 or later" >&2; return 2; }
-  trap 'write_status; exit 0' TERM INT
+  trap on_term TERM INT
   setup
   load_config
   check_journald
