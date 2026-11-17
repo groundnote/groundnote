@@ -6668,8 +6668,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   prints `BindPaths`, `BindReadOnlyPaths`, `TemporaryFileSystem`, `MountImages` and `ExtensionImages` as their
   entries joined by blanks; 239 prints every array of structures as `Name=[unprintable]`, empty or not. Such a line
   is read once more by `busctl get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/<escaped Id>
-  org.freedesktop.systemd1.Service <Name>` (the `Id` with every byte other than a letter or digit written as `_` and
-  two lowercase hex digits, `ssh_2eservice`), whose answer must be an empty array: a signature beginning with `a`
+  org.freedesktop.systemd1.Service <Name>` (the `Id` with every byte other than a letter or digit, and a leading digit,
+  written as `_` and two lowercase hex digits, `ssh_2eservice`), whose answer must be an empty array: a signature beginning with `a`
   and the count 0 (`a(ssbt) 0`); a failing `busctl` stops the run with exit 5. The reporter unsets
   `DBUS_SYSTEM_BUS_ADDRESS`, as it unsets Docker's variables, so `busctl` asks the system bus at its own path, never
   one the service manager's environment names (S2 of the security review of S11 and S12, decided by the coordinator,
@@ -6701,7 +6701,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   2026-11-17, replacing the list of states of S10): an sshd unit whose `LoadState` is not `loaded` passes only with
   an `ActiveState` of `inactive` or `failed` and a `MainPID` of 0, as a loaded unit without a `MainPID` passes (S4);
   any other state, also an empty value, a missing line or a state a later systemd adds (such as `maintenance`), stops
-  the run with exit 9 and no report: `<unit> is <LoadState> while <ActiveState, or "in no state"> with MainPID <pid>;
+  the run with exit 9 and no report: `<unit> is <LoadState> while in state <ActiveState> (or "in no state") with MainPID <pid>;
   only an inactive or failed unit without a MainPID may be <LoadState>, since its sshd may still run; no report
   written`. A missing `LoadState` stays exit 5. A unit not loaded is skipped after that check, its properties of (f)
   unread. Proof on Debian 12 and on RHEL 8 and 9

@@ -1316,7 +1316,7 @@ sshd_unit_bus_empty() {
 check_sshd_unit() {
   local unit=$1 show line id="" load="" active="" pid="" exec="" environment="" unset_list="" path argv token arg i=0 count=0
   local w='[A-Za-z0-9_.,:/@+^%=$-]+' exec_re='^\{ path=([^ ]+) ; argv\[\]=(.*) ; ignore_errors=(yes|no) ; start_time=\[[^]]*\] ; stop_time=\[[^]]*\] ; pid=[0-9]+ ; code=[^ ;]+ ; status=[^ ;]+ \}$'
-  local env_re='^(/[^ ]+) \(ignore_errors=(yes|no)\)$' namespace name set_name=""
+  local env_re='^(/[^ ]+) \(ignore_errors=(yes|no)\)$' namespace name set_name="" state
   local -a files=() tokens=() args=() words=() protect=() unprintable=()
   printf -v namespace ',%s' "${SSHD_UNIT_EMPTY[@]}"
   show=$(systemctl show --property="Id,LoadState,ActiveState,MainPID,ExecStart,Environment,UnsetEnvironment,EnvironmentFiles,ProtectHome$namespace" -- "$unit")
@@ -1358,7 +1358,9 @@ check_sshd_unit() {
   # empty state or one a later systemd adds stops the run. Its properties of S11 stay unread.
   if [[ $load != loaded ]]; then
     if ((pid != 0)) || [[ $active != inactive && $active != failed ]]; then
-      die 9 "$unit is $load while ${active:-in no state} with MainPID $pid; only an inactive or failed unit without a MainPID may be $load, since its sshd may still run; no report written"
+      state="in state $active"
+      [[ -n $active ]] || state="in no state"
+      die 9 "$unit is $load while $state with MainPID $pid; only an inactive or failed unit without a MainPID may be $load, since its sshd may still run; no report written"
     fi
     return 0
   fi
