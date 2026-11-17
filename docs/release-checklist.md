@@ -19,6 +19,9 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
 | Sub-PR | Needs | Check |
 |---|---|---|
 | 4f-2 root-session push (#239 open) | 4c | merged; its manual proof in the disposable VM recorded in §16.14 4f-2 |
+| 4f-2b-1 journal service: service and dedup | 4f-2, 4f-1b | merged; proof in the disposable VM |
+| 4f-2b-2 journal service: status and doctor | 4f-2b-1 | merged; `groundnote doctor` shows `sealed-root-watch` in the VM |
+| 4f-2b-3 journal service: manifest binding | 4f-2b-2, 4f-1d | merged; 4f-2 counts as done only now (decided by the coordinator, 2026-11-17) |
 | 4g release on the host | 4b, 4d-1, 4e-1b | merged |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | merged; manual proof on the always-on holder's machine |
 | 4j re-seal of `standard` | 4i | merged; manual proof on the always-on holder's machine |
@@ -28,33 +31,43 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
 | 5f contract test per error code | 5b–5e | merged |
 | 5g documents through MCP | spike S7, 5d, 5e | merged |
 
-- [ ] Every row above is merged, and §16.14 and §16.15 say "built" for it.
+- [ ] Every row above is merged, and §16.14 and §16.15 say "built" for it. Check:
+  `gh pr list -R groundnote/groundnote --state open` names none of them, and
+  `rg -n "^\*\*(4[fgij]|5[bcefg])" docs/architecture.md` shows "built" on each.
 - [ ] **Open for the operator:** whether PR 6–12 of §16 (the interactive holder's window and socket,
   `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release. This list assumes
   they do. Then the release says so: the README's status, the guide and the changelog name the
   sealed store as without the interactive holder, and, until PR 6 brings its local socket,
   `sealed revocations status` names every interactive holder as without a receipt (§16.14 4h).
-- [ ] `4f-2b-2` and `4f-2b-3` after the release, as proposed on 2026-11-17: confirmed by the operator
-  or cut back into this list.
-- [ ] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release.
+- [ ] **Open for the operator:** on 2026-11-17 the coordinator proposed to move 4f-2b-2 and 4f-2b-3
+  after the release, while the decision on #239 says 4f-2 is done only after 4f-2b-3. Until the
+  operator changes that decision, both rows stay above. If they move, section 3 names as residual
+  that a root session's push is not shown by `doctor` and not bound by the manifest (S5 of 4f-2
+  stays open until 4f-2b).
+- [ ] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release
+  (`gh issue view 82 -R groundnote/groundnote --json state` → `CLOSED`, or its text names only
+  PR 6–12).
 
 ## 2. Manual proofs on the real system
 
-Each is a script in hq (`docs/konzepte/2026-11-10-tresor-bau/`) that ends with "passed" or the step
-that failed, and writes a result file without paths, names or keys. Run against `main` at the release
-candidate's commit, then record the result in architecture.md where the row says.
+Each is a script in the maintainers' private repository hq (`docs/konzepte/2026-11-10-tresor-bau/`,
+not public) that ends with "passed" or the step that failed, and writes a result file without paths,
+names or keys. Run from the root of hq against a Groundnote checkout at the release candidate's
+commit (`<gn>`, unchanged, the same commit on both machines), then record the result in
+architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 
 | Proof | Where | Command (hq root) | Records in |
 |---|---|---|---|
-| 4c and 4e-1b: `sealed op` and `sealed create` with Secretive and Touch ID | MacBook | `tresor-nachweis.sh --signer` | §16.12 "Open manual proof 4c and 4e-1b" |
-| 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder | `mini-nachweis.sh`, then `tresor-nachweis.sh --nach-neustart` after the next due reboot | §16.14 4e-3 |
-| 4h: revocation past the host, receipts, `reset-state` until `resend` | MacBook and always-on holder | `tresor-nachweis.sh --direkt --mini <ssh target>` | §16.14 4h "Proof" |
+| 4c and 4e-1b: `sealed op` and `sealed create` with Secretive and Touch ID | MacBook | `bash $S/tresor-nachweis.sh --signer --groundnote <gn>` | §16.12 "Open manual proof 4c and 4e-1b" |
+| 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder | `bash $S/mini-nachweis.sh` (clones `origin/main`, so run it once the candidate is on `main`), then `bash $S/tresor-nachweis.sh --nach-neustart --groundnote <gn>` after the next due reboot | §16.14 4e-3 |
+| 4h: revocation past the host, receipts, `reset-state` until `resend` | MacBook, controlling the always-on holder over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof" |
 | 4f-1: manifest signed with Touch ID; the reporter as root | MacBook; disposable VM | as §16.16 names it | §16.16 |
 | 4f-2: root-session push | disposable VM | as §16.14 4f-2 names it | §16.14 4f-2 |
 | 4i, 4j, 5e | always-on holder, test instance | the scripts these PRs bring | their rows of §16.14 and §16.15 |
 | Spike S3 reboot of the always-on holder | always-on holder | `zsh ~/.groundnote-spike/s3-neustart.sh vorher`, reboot, `… nachher` | §16.12 "Open spike points" |
 
-- [ ] Every row passed and is recorded. The 4h proof checks the always-on holder's entry of
+- [ ] Every row passed and is recorded: each script's result file says passed, and
+  `rg -n "proof .{0,40}is open" docs/architecture.md` finds none of these rows. The 4h proof checks the always-on holder's entry of
   `status --json`; interactive holders stay named until PR 6 (§16.14 4h).
 - [ ] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
@@ -66,7 +79,8 @@ candidate's commit, then record the result in architecture.md where the row says
 
 The contract accepts these residuals; each must stand in the operator's guide and, where it bears
 on the threat model, in [SECURITY.md](../SECURITY.md), which today does not mention the sealed
-store at all.
+store at all. Check per item: the guide named beside it holds a paragraph on it
+(`rg -n -i "<keyword>" docs/guide/`), and the pull request that ticks it quotes the line.
 
 - [ ] **Host and always-on holder on one machine** (§16.8): root there reads every `standard` blob
   and can withhold a revocation and sign its receipt. The guide says they must run on separate
@@ -82,7 +96,7 @@ store at all.
   misleading name twice is not caught.
 - [ ] **Fresh holder state** (§16.14 4d-2, V7): until the holder sees them anew, an older blob with an
   older confirmation passes rollback and hash pin for a new operation.
-- [ ] **Integrity manifest** (§16.16, "Residuals after 4f-1", items 1–7).
+- [ ] **Integrity manifest** (§16.16, "Residuals after 4f-1", items 1–11).
 - [ ] **No hardening against root on the host beyond the contract** (decided 2026-11-17): the guide
   says what the host's root can do and that the holder stop is the answer.
 - [ ] SECURITY.md gains a section on the sealed store: what it protects (S1–S3 of §16.1), the
@@ -101,17 +115,33 @@ store at all.
   On 2026-11-17: MIT, BSD-3-Clause, ISC, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, `(MIT OR
   EUPL-1.1+)`, `(MIT OR CC0-1.0)` and one **LGPL-3.0-or-later**: the prebuilt `libvips` of `sharp`
   (`@img/sharp-libvips-*`), pulled in by `@huggingface/transformers`. The image ships it. Before the
-  release: name it in `NOTICE` with its license and where its source is, or keep it out of the
-  image if nothing at runtime needs `sharp` (an optional dependency of the embedding model). Each
-  licence of the list is then one the maintainers accept, recorded in the pull request.
+  release: name it in `NOTICE` with its license and where its source is. It cannot be left out:
+  `@huggingface/transformers` lists `sharp` among its dependencies and imports it at load, so the
+  embedder of stages b and c needs it. Each licence of the list is then one the maintainers accept,
+  recorded in the pull request.
+- [ ] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
+  the image: Alpine's base (busybox and apk-tools, GPL-2.0), Node, Litestream, `sqlite3` and the
+  native libraries of the image's own platforms. Check them from the image's SBOM, per platform:
+
+  ```sh
+  docker buildx imagetools inspect ghcr.io/groundnote/groundnote:<candidate> --format '{{json .SBOM}}' \
+    | jq -r '.. | .licenseDeclared? // empty' | sort | uniq -c
+  ```
+
+  For a release candidate built locally, `docker buildx build --sbom=true` writes the same SBOM. Every
+  copyleft licence in it (GPL, LGPL) gets its notice and the offer of its source in `NOTICE` or a
+  `THIRD-PARTY` file shipped in the image.
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.
+  Check: `rg -n -i "unreleased|unveröffentlicht|noch nicht veröffentlicht" README.md README.de.md site/src/content`
+  finds nothing, and `rg -n -i "sealed" README.md` finds the Status section.
 - [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
   older heading `## [0.1.0] - Unreleased` is merged into it, so `release-notes.sh` finds one dated
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
 - [ ] **Versions.** `package.json` and `server.json` (`version`, the tag of
-  `packages[0].identifier`) say `0.1.0`.
+  `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
+  `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`.
 - [ ] **SECURITY.md**: the private reporting route works once public: `security@groundnote.dev`
   receives (send one test mail), and private vulnerability reporting is on
   (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`).
@@ -130,10 +160,12 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
    tag rule `v*`, private vulnerability reporting and secret scanning with push protection are on.
 3. [ ] GitHub Actions enabled. The first run of `ci`, `dco` and `analyze` on a pull request is green;
    then the three are required checks in `.github/rulesets/main.json` and the script runs again.
-4. [ ] Pull request #106 (CI on the self-hosted notebook runners) is closed: it was made for a
+4. [ ] Pull request #106 (CI on the self-hosted notebook runners) is closed
+   (`gh pr view 106 -R groundnote/groundnote --json state` → `CLOSED`): it was made for a
    private repository's billed minutes; a public repository runs on GitHub-hosted runners free, and
    a self-hosted runner must never take a public repository's pull requests.
-5. [ ] The open Dependabot pull requests are merged or closed once CI runs.
+5. [ ] The open Dependabot pull requests are merged or closed once CI runs
+   (`gh pr list -R groundnote/groundnote --author app/dependabot` prints nothing).
 6. [ ] Immutable releases on: `gh api repos/groundnote/groundnote/immutable-releases --jq .enabled` →
    `true` ([releasing.md](releasing.md#steps) step 2).
 7. [ ] Visibility is `PUBLIC` when the tag is pushed, so the release is attested and carries no
@@ -158,5 +190,6 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
 - **Not checkable by the workflow, so a step of this list:** immutable releases (the API needs the
   admin role, which `GITHUB_TOKEN` never has; 5.6), the visibility at the time of the tag (5.7), and
   that the package is public (releasing.md step 6).
-- **Stale:** [github-setup.md](github-setup.md#checklist) still starts with "Merge
-  `integrate/phase1` into `main`", a branch that no longer exists; removed in this pull request.
+- **Stale:** [github-setup.md](github-setup.md#checklist) started its checklist with "Merge
+  `integrate/phase1` into `main`", a branch that no longer exists, and listed it as open point 1;
+  both updated in this pull request (its table of settings stays a record of the dates it names).
