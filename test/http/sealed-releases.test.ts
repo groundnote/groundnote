@@ -292,7 +292,7 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     const pending = await seal(f);
     const op = await operation(f, pending);
     expect(await both(f, pending, { operation: op, sink: SINK, version: 1 })).toEqual([[409, "sealed-pending"], [403, "release-denied"]]);
-    expect(await both(f, pending, { operation: op, sink: "display", version: 1 })).toEqual([[409, "sealed-pending"], [403, "release-denied"]]);
+    expect(await both(f, pending, { operation: op, sink: "display", version: 1 })).toEqual([[503, "holder-unavailable"], [503, "holder-unavailable"]]);
     confirm(f, pending, 1, "Erika Muster");
     expect(await both(f, pending, { operation: op, sink: SINK, version: 1 })).toEqual([[409, "sealed-unconfirmed"], [403, "release-denied"]]);
     insert(f.stores.scopes.open("acme"), "entity_version", {
@@ -379,14 +379,22 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     expect(await both(f, f.sid, { operation: f.op, sink: SINK })).toEqual([[403, "operation-exhausted"], [403, "operation-exhausted"]]);
   });
 
-  it("logs the outcome only: the access line holds neither ref, sink, operation nor body", async () => {
+  it("logs the outcome only: the access lines of request, status and audit hold neither ref, sink, operation nor body", async () => {
     const f = await ready();
     expect((await release(f, f.sid, { operation: f.op, sink: SINK })).status).toBe(202);
     expect((await release(f, f.sid, { operation: f.op, sink: "display" })).status).toBe(503);
-    const lines = f.stores.scopes.open("acme").prepare("SELECT operation, outcome, refs FROM search_log WHERE operation = 'request_release'").all();
-    expect(lines).toEqual(expect.arrayContaining([{ operation: "request_release", outcome: 202, refs: "[]" }, { operation: "request_release", outcome: 503, refs: "[]" }]));
-    expect(lines).toHaveLength(2);
-    const text = JSON.stringify([f.logs, f.stores.scopes.open("acme").prepare("SELECT * FROM search_log WHERE operation = 'request_release'").all()]);
+    const id = ((await body(await release(f, f.sid, { operation: f.op, sink: SINK }))) as { release_id: string }).release_id;
+    expect((await request(f, "GET", `/v1/sealed/releases/${id}?scope=acme`)).status).toBe(202);
+    const audit = `/v1/sealed/releases?scope=acme&from=${new Date(NOW.getTime() - DAY).toISOString()}&to=${new Date(NOW.getTime() + DAY).toISOString()}`;
+    expect((await request(f, "GET", audit, undefined, { aud: AUD.approval })).status).toBe(200);
+    const RELEASE_LINES = "operation IN ('request_release', 'read_release', 'audit_releases')";
+    const lines = f.stores.scopes.open("acme").prepare(`SELECT operation, outcome, refs FROM search_log WHERE ${RELEASE_LINES}`).all();
+    expect(lines).toEqual(expect.arrayContaining([
+      { operation: "request_release", outcome: 202, refs: "[]" }, { operation: "request_release", outcome: 503, refs: "[]" },
+      { operation: "read_release", outcome: 202, refs: "[]" }, { operation: "audit_releases", outcome: 200, refs: "[]" },
+    ]));
+    expect(lines).toHaveLength(5);
+    const text = JSON.stringify([f.logs, f.stores.scopes.open("acme").prepare(`SELECT * FROM search_log WHERE ${RELEASE_LINES}`).all()]);
     for (const secret of [`/${f.sid}`, "tax-office", f.op, VALUE, NOTE]) expect(text).not.toContain(secret);
   });
 
@@ -394,10 +402,11 @@ describe("POST /v1/sealed/:scope/:sid/releases", () => {
     const f = await app();
     const sid = await seal(f);
     const op = await operation(f, sid);
-    for (const sink of [SINK, "display", "caller", "restore"]) {
-      expect(await both(f, sid, { operation: op, sink, version: 1 }), sink).toEqual([[409, "sealed-pending"], [403, "release-denied"]]);
+    expect(await both(f, sid, { operation: op, sink: SINK, version: 1 })).toEqual([[409, "sealed-pending"], [403, "release-denied"]]);
+    for (const sink of ["display", "caller", "restore"]) {
+      expect(await both(f, sid, { operation: op, sink, version: 1 }), sink).toEqual([[503, "holder-unavailable"], [503, "holder-unavailable"]]);
     }
-    expect(await both(f, sid, { operation: op, sink: SINK })).toEqual([[403, "ref-not-in-operation"], [403, "ref-not-in-operation"]]);
+    expect(await both(f, sid, { operation: op, sink: SINK })).toEqual([[403, "ref-not-in-operation"], [403, "release-denied"]]);
     expect(rows(f)).toBe(0);
   });
 });

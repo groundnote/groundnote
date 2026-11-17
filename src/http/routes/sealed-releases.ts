@@ -2,19 +2,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Context } from "hono";
 import { z } from "zod";
 import { checkAccess, logAccess, type Caller, type Operation } from "../../auth/scope-check.js";
-import type { SealedConfig } from "../../config/sealed.js";
+import { AUTO_WAIT_S_CEILING, type SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import type { Db } from "../../db/connection.js";
 import { Instant } from "../../domain/schemas.js";
-import { entryLocked, lastSignerConfirmedVersion, releasable, versionStatus } from "../../sealed/events.js";
-import { readOperation } from "../../sealed/operations.js";
-import { sealedRef, SEALED_REF } from "../../sealed/ref.js";
-import {
-  EXPIRY_GRACE_MS, grantReleaseCount, HOST_CAP, markExpired, openRelease, operationReleaseCount, releaseOfGrant, releasesBetween, REQUEST_TTL_MS, servedBy,
-  type ReleaseView,
-} from "../../sealed/releases.js";
+import { sealedRef } from "../../sealed/ref.js";
+import { answeredReleaseCode } from "../../sealed/refusals.js";
+import { checkRelease, WaitPlaces, type ReleaseRefusal } from "../../sealed/release-requests.js";
+import { EXPIRY_GRACE_MS, markExpired, openRelease, releaseOfGrant, releasesBetween, REQUEST_TTL_MS, type ReleaseView } from "../../sealed/releases.js";
 import { N, OpId, Sid, Sink } from "../../sealed/statements.js";
-import { currentSubject } from "../../sealed/subjects.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, rateLimited } from "../errors.js";
 import { jsonBody, parse, rightFirst } from "./sealed-operations.js";
@@ -29,77 +25,13 @@ export function isReleaseRequestPath(path: string): boolean {
   return REQUEST_PATH.test(path);
 }
 
-/**
- * At most this many requests of one grant wait at once, `POST` and `GET` together (4g-2). A `POST` without a free place is
- * stored and answers `202` at once; only a `GET` with `wait` answers `429 rate-limited`.
- */
-export const WAITING_PER_GRANT = 4;
 /** How often a waiting request reads its row again; an outcome comes through `releases.ts`, never as an event. */
 const POLL_MS = 200;
-const MAX_WAIT_S = 30;
 
 const ReleaseBody = z.object({ operation: OpId.optional(), sink: Sink, version: N.optional() }).strict();
-const StatusQuery = z.object({ scope: ScopeName, wait: z.coerce.number().int().min(0).max(MAX_WAIT_S).optional() }).strict();
+const StatusQuery = z.object({ scope: ScopeName, wait: z.coerce.number().int().min(0).max(AUTO_WAIT_S_CEILING).optional() }).strict();
 const AuditQuery = z.object({ scope: ScopeName, from: Instant, to: Instant }).strict();
 const ReleaseId = z.string().regex(/^rel-[a-z0-9]{12}$/);
-
-type EntryCode = "version-unknown" | "sealed-pending" | "sealed-unconfirmed" | "sealed-subject-archived" | "sealed-locked" | "sealed-epoch-voided";
-type ReleaseRefusal =
-  | "operation-required"
-  | "operation-unsigned"
-  | "operation-expired"
-  | "operation-revoked"
-  | "operation-exhausted"
-  | "ref-not-in-operation"
-  | "requester-not-in-operation"
-  | "sink-not-in-operation"
-  | "cap"
-  | EntryCode
-  | "holder-unavailable";
-
-const RELEASE_STATUS: Readonly<Record<Exclude<ReleaseRefusal, "cap">, 403 | 404 | 409 | 423 | 503>> = {
-  "operation-required": 403,
-  "operation-unsigned": 403,
-  "operation-expired": 403,
-  "operation-revoked": 403,
-  "operation-exhausted": 403,
-  "ref-not-in-operation": 403,
-  "requester-not-in-operation": 403,
-  "sink-not-in-operation": 403,
-  "version-unknown": 404,
-  "sealed-pending": 409,
-  "sealed-unconfirmed": 409,
-  "sealed-subject-archived": 409,
-  "sealed-locked": 423,
-  "sealed-epoch-voided": 409,
-  "holder-unavailable": 503,
-};
-
-/** 16.8: entry-level codes only to a grant with `read`; without it each is the same `403 release-denied`, without a reason. */
-const ENTRY_LEVEL: ReadonlySet<ReleaseRefusal> = new Set<ReleaseRefusal>([
-  "version-unknown", "sealed-pending", "sealed-unconfirmed", "sealed-subject-archived", "sealed-locked", "sealed-epoch-voided",
-]);
-
-/** The sinks no holder of PR 4 serves: `display` and `restore` need the interactive holder of PR 6 and 10, `caller` comes with 4g-4. */
-const UNSERVED_SINKS: ReadonlySet<string> = new Set(["display", "restore", "caller"]);
-
-/** The places of waiting requests per grant. */
-class Waiting {
-  private readonly counts = new Map<string, number>();
-
-  take(grant: string): boolean {
-    const count = this.counts.get(grant) ?? 0;
-    if (count >= WAITING_PER_GRANT) return false;
-    this.counts.set(grant, count + 1);
-    return true;
-  }
-
-  release(grant: string): void {
-    const count = (this.counts.get(grant) ?? 1) - 1;
-    if (count <= 0) this.counts.delete(grant);
-    else this.counts.set(grant, count);
-  }
-}
 
 interface Scoped {
   caller: Caller;
@@ -128,81 +60,8 @@ function logged(s: Scoped, operation: Operation, outcome: number, deps: RouteDep
 }
 
 function refusal(code: ReleaseRefusal, canRead: boolean): ApiError {
-  if (code === "cap") return new ApiError(403, "release-denied", { reason: "cap" });
-  if (!canRead && ENTRY_LEVEL.has(code)) return new ApiError(403, "release-denied");
-  return new ApiError(RELEASE_STATUS[code], code);
-}
-
-/**
- * S4: the version asked (the body's, or the entry's last signer-confirmed one) against the signed ref entries of this sid.
- * A signed `@n` admits only that `n`, an unversioned ref only the last signer-confirmed version (a2); the request alone
- * never decides it. Undefined when no entry admits it.
- */
-function admittedVersion(db: Db, refs: readonly { ref: string }[], scope: string, sid: string, version: number | undefined): number | undefined {
-  const signed = refs.map((entry) => SEALED_REF.exec(entry.ref)).filter((match) => match?.[1] === scope && match[2] === sid);
-  if (signed.length === 0) return undefined;
-  const lastSigner = lastSignerConfirmedVersion(db, `${scope}-${sid}`);
-  const asked = version ?? lastSigner;
-  if (asked === null) return undefined;
-  const admits = signed.some((match) => (match?.[3] === undefined ? asked === lastSigner : asked === Number(match[3])));
-  return admits ? asked : undefined;
-}
-
-/** P12: the version's current subject is an entity that is archived, by a person or by a merge (16.4). */
-function subjectArchived(db: Db, entryId: string, n: number): boolean {
-  const subject = currentSubject(db, entryId, n);
-  if (subject?.type !== "entity" || subject.ref === null) return false;
-  const row = db.prepare("SELECT status FROM entity_current WHERE id = ?").get(subject.ref.slice("entity/".length)) as { status: string } | undefined;
-  return row === undefined || row.status === "archived";
-}
-
-/**
- * Entry and version state (16.17 4g-2, steps 8 to 10): the version, its confirmation (outside `display` a matching signer
- * one, `releasable`), P12, then the conditions of the 4g-1 reviews (`locked`, a blob of a voided epoch), then whether any
- * holder could serve the blob, from sink and epoch alone (a4).
- */
-function entryState(db: Db, entryId: string, n: number, sink: string): ReleaseRefusal | null {
-  if (db.prepare("SELECT 1 FROM sealed_version WHERE entry_id = ? AND n = ?").get(entryId, n) === undefined) return "version-unknown";
-  if (sink === "display") {
-    if (versionStatus(db, entryId, n).status === "pending") return "sealed-pending";
-  } else {
-    const state = releasable(db, entryId, n);
-    if (!state.ok) return state.code;
-  }
-  if (subjectArchived(db, entryId, n)) return "sealed-subject-archived";
-  if (entryLocked(db, entryId)) return "sealed-locked";
-  const served = servedBy(db, entryId, n);
-  if (served === undefined) return "version-unknown";
-  if (served.voided) return "sealed-epoch-voided";
-  if (UNSERVED_SINKS.has(sink) || !served.alwaysOn) return "holder-unavailable";
-  return null;
-}
-
-type Asked = z.infer<typeof ReleaseBody>;
-
-/**
- * The host order of 16.8 and 16.17 4g-2 after right and body; the first failure answers. Run in one write transaction with
- * the insert, so neither `max_releases` nor the host cap can be passed by requests at once.
- */
-function checkRequest(db: Db, scope: string, sid: string, asked: Asked, grant: string, now: Date): { ok: true; op: string; n: number; notAfter: number } | { ok: false; code: ReleaseRefusal } {
-  const fail = (code: ReleaseRefusal): { ok: false; code: ReleaseRefusal } => ({ ok: false, code });
-  const stored = asked.operation === undefined ? undefined : readOperation(db, asked.operation);
-  // a1: missing, unknown and another scope's operation alike, since this scope's file holds only its own.
-  if (stored === undefined) return fail("operation-required");
-  if (stored.signature === null) return fail("operation-unsigned");
-  const op = stored.statement;
-  const notAfter = Date.parse(op.not_after);
-  if (!(notAfter > now.getTime())) return fail("operation-expired");
-  if (stored.revoke !== null) return fail("operation-revoked");
-  if (operationReleaseCount(db, stored.op) >= op.max_releases) return fail("operation-exhausted");
-  const n = admittedVersion(db, op.refs, scope, sid, asked.version);
-  if (n === undefined) return fail("ref-not-in-operation");
-  if (!op.requesters.includes(grant)) return fail("requester-not-in-operation");
-  if (!op.sinks.includes(asked.sink)) return fail("sink-not-in-operation");
-  if (grantReleaseCount(db, grant, now) >= HOST_CAP) return fail("cap");
-  const state = entryState(db, `${scope}-${sid}`, n, asked.sink);
-  if (state !== null) return fail(state);
-  return { ok: true, op: stored.op, n, notAfter };
+  const answer = answeredReleaseCode(code, canRead);
+  return new ApiError(answer.status, answer.code, answer.reason === undefined ? {} : { reason: answer.reason });
 }
 
 /** Reads the row again until it has an outcome, `seconds` passed or the caller went away. */
@@ -243,7 +102,7 @@ function statusOf(error: unknown): number {
  * a request before 4g-3, so every request ends `expired`; `caller` stops before the row until 4g-4.
  */
 export function registerSealedReleases(app: App, deps: RouteDeps): void {
-  const waiting = new Waiting();
+  const waiting = new WaitPlaces();
 
   async function waited(s: Scoped, release: ReleaseView, seconds: number, signal: AbortSignal): Promise<ReleaseView> {
     try {
@@ -265,7 +124,7 @@ export function registerSealedReleases(app: App, deps: RouteDeps): void {
     const now = deps.now();
     try {
       const opened = s.db.transaction((): ReleaseView => {
-        const checked = checkRequest(s.db, scope, sid, asked, grant, now);
+        const checked = checkRelease(s.db, { scope, sid, operation: asked.operation, sink: asked.sink, version: asked.version, grant }, now);
         if (!checked.ok) throw refusal(checked.code, s.caller.grant.rights.includes("read"));
         const ref = asked.version === undefined ? `groundnote:sealed/${scope}/${sid}` : sealedRef(scope, sid, checked.n);
         const expiresAt = new Date(Math.min(checked.notAfter, now.getTime() + REQUEST_TTL_MS));

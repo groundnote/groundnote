@@ -608,7 +608,7 @@ describe("architecture", () => {
     expect(dynamic).toEqual(["src/ops/cli.ts → ../main.js"]);
   });
 
-  it("AT6: the CLI route table holds no decision, review, archive or approval route; export is its only approval-channel route", () => {
+  it("AT6: the CLI route table holds no decision, review, archive or approval route; the export and the release audit are its only approval-channel routes", () => {
     const routes = Object.values(CLI_ROUTES);
     expect(routes.filter((r) => CLI_FORBIDDEN_ROUTE.test(r.path)).map((r) => r.path)).toEqual([]);
     expect(routes.filter((r) => r.channel === "approval").map((r) => `${r.method} ${r.path}`)).toEqual(["GET /v1/export/:scope", "GET /v1/sealed/releases"]);

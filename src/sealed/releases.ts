@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { z } from "zod";
 import type { Db } from "../db/connection.js";
 import type { Failure, SignedBytes, StatementCode, Tier } from "./chain.js";
 import { parseSignedStatement } from "./chain.js";
@@ -6,7 +7,7 @@ import { notInFuture } from "./operation.js";
 import { countingEpoch } from "./chain-store.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
-import { RecipientSet, type SshPublicKey } from "./statements.js";
+import { RecipientSet, type ReleaseReason, type SshPublicKey } from "./statements.js";
 
 /**
  * Releases on the host (architecture.md §16.4, §16.14 4g, §16.17 4g-1): the only writer of `sealed_release`,
@@ -68,7 +69,7 @@ export interface ReleaseView {
   expiresAt: string;
   blobSha256: string;
   epoch: number;
-  outcome: { outcome: "released" | "denied" | "expired"; reason: string | null; holder: string | null; decidedAt: string } | null;
+  outcome: { outcome: "released" | "denied" | "expired"; reason: z.infer<typeof ReleaseReason> | null; holder: string | null; decidedAt: string } | null;
   report: { holder: string | null; at: string } | null;
 }
 
@@ -106,7 +107,8 @@ interface ViewRow {
   blob_sha256: string;
   epoch: number;
   outcome: "released" | "denied" | "expired" | null;
-  reason_code: string | null;
+  /** The CHECK of migration 0051 admits only the closed list of `ReleaseReason`. */
+  reason_code: z.infer<typeof ReleaseReason> | null;
   outcome_holder: string | null;
   decided_at: string | null;
   reported: string | null;
