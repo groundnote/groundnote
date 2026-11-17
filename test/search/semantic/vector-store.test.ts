@@ -19,8 +19,8 @@ import { reindexRule } from "../../../src/db/fts.js";
 import { closeStores, insert, NOW, ruleRow, seededScope, version, type Stores } from "../../support/db.js";
 import { SETTINGS } from "../support.js";
 
-const BGE: ModelSpec = { ...MODELS["bge-m3"], dims: 3 };
-const QWEN: ModelSpec = { ...MODELS["qwen3-embedding-0.6b"], dims: 3 };
+const GRANITE: ModelSpec = { ...MODELS["granite-embedding-311m-multilingual-r2"], dims: 3 };
+const SMALL: ModelSpec = { ...MODELS["granite-embedding-97m-multilingual-r2"], dims: 3 };
 
 const id = (seq: number): string => `acme-${String(seq).padStart(4, "0")}`;
 const statementOf = (seq: number, v = 1): string => `Rule number ${String(seq)} in version ${String(v)} applies.`;
@@ -47,7 +47,7 @@ function textOf(db: Db, seq: number): string {
   return embeddingText(row);
 }
 
-function row(db: Db, seq: number, values: number[], spec: ModelSpec = BGE, v = 1): VectorRow {
+function row(db: Db, seq: number, values: number[], spec: ModelSpec = GRANITE, v = 1): VectorRow {
   return { seq, version: v, model: spec.id, dims: spec.dims, textSha256: textSha256(textOf(db, seq)), vector: normalize(Float32Array.from(values)) };
 }
 
@@ -82,7 +82,7 @@ describe("rejected rules (stages-b-c.md §5.3)", () => {
     reindexRule(db, id(2), SETTINGS.lexical);
     const left = db.prepare("SELECT seq FROM vec_rule ORDER BY seq").all() as { seq: number }[];
     expect(seqs(left)).toEqual([1]);
-    expect(seqs(nearest(db, BGE, normalize(Float32Array.from([0, 1, 0])), 5, true))).toEqual([1]);
+    expect(seqs(nearest(db, GRANITE, normalize(Float32Array.from([0, 1, 0])), 5, true))).toEqual([1]);
     closeStores(stores);
   });
 });
@@ -90,23 +90,23 @@ describe("rejected rules (stages-b-c.md §5.3)", () => {
 describe("vector store", () => {
   it("writes rows that match the current text and lists what is missing", () => {
     const { stores, db } = scope(3);
-    expect(seqs(missingVectors(db, BGE))).toEqual([1, 2, 3]);
-    expect(missingVectors(db, BGE)[0]?.text).toBe(textOf(db, 1));
+    expect(seqs(missingVectors(db, GRANITE))).toEqual([1, 2, 3]);
+    expect(missingVectors(db, GRANITE)[0]?.text).toBe(textOf(db, 1));
     expect(writeVectors(db, [row(db, 1, [1, 0, 0]), row(db, 2, [0, 1, 0])], NOW)).toEqual({ written: 2, discarded: 0 });
-    expect(seqs(missingVectors(db, BGE))).toEqual([3]);
-    expect(seqs(missingVectors(db, BGE, { force: true }))).toEqual([1, 2, 3]);
-    expect(indexStats(db, BGE)).toEqual({ total: 3, embedded: 2, otherModel: 0 });
+    expect(seqs(missingVectors(db, GRANITE))).toEqual([3]);
+    expect(seqs(missingVectors(db, GRANITE, { force: true }))).toEqual([1, 2, 3]);
+    expect(indexStats(db, GRANITE)).toEqual({ total: 3, embedded: 2, otherModel: 0 });
     const stored = db.prepare("SELECT model, dims, embedded_at, length(vector) AS bytes FROM vec_rule WHERE seq = 1").get();
-    expect(stored).toEqual({ model: "bge-m3", dims: 3, embedded_at: NOW.toISOString(), bytes: 12 });
+    expect(stored).toEqual({ model: "granite-embedding-311m-multilingual-r2", dims: 3, embedded_at: NOW.toISOString(), bytes: 12 });
     closeStores(stores);
   });
 
   it("counts rows of another model or dimension as missing", () => {
     const { stores, db } = scope(2);
-    writeVectors(db, [row(db, 1, [1, 0, 0], QWEN), row(db, 2, [0, 1, 0])], NOW);
-    expect(seqs(missingVectors(db, BGE))).toEqual([1]);
-    expect(indexStats(db, BGE)).toEqual({ total: 2, embedded: 1, otherModel: 1 });
-    const wider: ModelSpec = { ...BGE, dims: 4 };
+    writeVectors(db, [row(db, 1, [1, 0, 0], SMALL), row(db, 2, [0, 1, 0])], NOW);
+    expect(seqs(missingVectors(db, GRANITE))).toEqual([1]);
+    expect(indexStats(db, GRANITE)).toEqual({ total: 2, embedded: 1, otherModel: 1 });
+    const wider: ModelSpec = { ...GRANITE, dims: 4 };
     expect(seqs(missingVectors(db, wider))).toEqual([1, 2]);
     expect(indexStats(db, wider)).toEqual({ total: 2, embedded: 0, otherModel: 2 });
     closeStores(stores);
@@ -119,12 +119,12 @@ describe("vector store", () => {
     addVersion(db, 2, 2, "confirmed");
     addVersion(db, 3, 2, "rejected");
     // Rule 1: new version, same text → missing (the row belongs to version 1). Rule 2: new text. Rule 3: rejected.
-    expect(missingVectors(db, BGE).map((m) => [m.seq, m.version])).toEqual([
+    expect(missingVectors(db, GRANITE).map((m) => [m.seq, m.version])).toEqual([
       [1, 2],
       [2, 2],
     ]);
-    expect(indexStats(db, BGE)).toEqual({ total: 2, embedded: 0, otherModel: 0 });
-    expect(nearest(db, BGE, normalize(Float32Array.from([0, 0, 1])), 10, true)).toEqual([]);
+    expect(indexStats(db, GRANITE)).toEqual({ total: 2, embedded: 0, otherModel: 0 });
+    expect(nearest(db, GRANITE, normalize(Float32Array.from([0, 0, 1])), 10, true)).toEqual([]);
     closeStores(stores);
   });
 
@@ -136,8 +136,8 @@ describe("vector store", () => {
     addVersion(db, 1, 2, "confirmed");
     addVersion(db, 2, 2, "confirmed");
     addVersion(db, 3, 2, "rejected");
-    const wrongHash = { ...row(db, 1, [1, 0, 0], BGE, 2), textSha256: "0".repeat(64) };
-    expect(writeVectors(db, [staleText, inFlight, { ...staleText, version: 2 }, wrongHash, { ...row(db, 1, [1, 1, 0], BGE, 2) }], NOW)).toEqual({ written: 1, discarded: 4 });
+    const wrongHash = { ...row(db, 1, [1, 0, 0], GRANITE, 2), textSha256: "0".repeat(64) };
+    expect(writeVectors(db, [staleText, inFlight, { ...staleText, version: 2 }, wrongHash, { ...row(db, 1, [1, 1, 0], GRANITE, 2) }], NOW)).toEqual({ written: 1, discarded: 4 });
     expect(db.prepare("SELECT seq, version FROM vec_rule ORDER BY seq").all()).toEqual([{ seq: 1, version: 2 }]);
     closeStores(stores);
   });
@@ -152,12 +152,12 @@ describe("vector store", () => {
     const { stores, db } = scope(2);
     writeVectors(db, [row(db, 1, [1, 0, 0]), row(db, 2, [0, 1, 0])], NOW);
     const query = normalize(Float32Array.from([1, 0, 0]));
-    expect(seqs(nearest(db, BGE, query, 5, true))).toEqual([1, 2]);
+    expect(seqs(nearest(db, GRANITE, query, 5, true))).toEqual([1, 2]);
     expect(deleteVersionVectors(db, id(1), 2)).toBe(0);
     expect(deleteVersionVectors(db, id(1), 1)).toBe(1);
-    expect(seqs(nearest(db, BGE, query, 5, true))).toEqual([2]);
+    expect(seqs(nearest(db, GRANITE, query, 5, true))).toEqual([2]);
     expect(deleteRuleVectors(db, id(2))).toBe(1);
-    expect(nearest(db, BGE, query, 5, true)).toEqual([]);
+    expect(nearest(db, GRANITE, query, 5, true)).toEqual([]);
     expect(deleteRuleVectors(db, "acme-9999")).toBe(0);
     closeStores(stores);
   });
@@ -168,12 +168,12 @@ describe("nearest", () => {
     const { stores, db } = scope(4);
     writeVectors(db, [row(db, 4, [1, 0, 0]), row(db, 2, [1, 0, 0]), row(db, 3, [1, 1, 0]), row(db, 1, [0, 0, 1])], NOW);
     const query = normalize(Float32Array.from([1, 0, 0]));
-    const hits = nearest(db, BGE, query, 10, true);
+    const hits = nearest(db, GRANITE, query, 10, true);
     expect(seqs(hits)).toEqual([2, 4, 3, 1]);
     expect(hits[0]).toEqual({ seq: 2, version: 1, ruleId: id(2), cosine: expect.closeTo(1, 6) as unknown });
     expect(hits[2]?.cosine).toBeCloseTo(Math.SQRT1_2, 6);
-    expect(seqs(nearest(db, BGE, query, 2, true))).toEqual([2, 4]);
-    expect(nearest(db, BGE, query, 0, true)).toEqual([]);
+    expect(seqs(nearest(db, GRANITE, query, 2, true))).toEqual([2, 4]);
+    expect(nearest(db, GRANITE, query, 0, true)).toEqual([]);
     closeStores(stores);
   });
 
@@ -182,23 +182,23 @@ describe("nearest", () => {
     addVersion(db, 1, 2, "confirmed");
     addVersion(db, 3, 2, "confirmed");
     addVersion(db, 3, 3, "superseded");
-    writeVectors(db, [row(db, 1, [1, 0, 0], BGE, 2), row(db, 2, [1, 0, 0])], NOW);
+    writeVectors(db, [row(db, 1, [1, 0, 0], GRANITE, 2), row(db, 2, [1, 0, 0])], NOW);
     const query = normalize(Float32Array.from([1, 0, 0]));
-    expect(seqs(nearest(db, BGE, query, 10, false))).toEqual([1]);
-    expect(seqs(nearest(db, BGE, query, 10, true))).toEqual([1, 2]);
+    expect(seqs(nearest(db, GRANITE, query, 10, false))).toEqual([1]);
+    expect(seqs(nearest(db, GRANITE, query, 10, true))).toEqual([1, 2]);
     addVersion(db, 1, 3, "superseded");
     invalidateVectors(db);
-    expect(seqs(nearest(db, BGE, query, 10, true))).toEqual([2]);
+    expect(seqs(nearest(db, GRANITE, query, 10, true))).toEqual([2]);
     closeStores(stores);
   });
 
   it("uses only rows of the requested model and refuses a query of another length", () => {
     const { stores, db } = scope(2);
-    writeVectors(db, [row(db, 1, [1, 0, 0], QWEN), row(db, 2, [1, 0, 0])], NOW);
+    writeVectors(db, [row(db, 1, [1, 0, 0], SMALL), row(db, 2, [1, 0, 0])], NOW);
     const query = normalize(Float32Array.from([1, 0, 0]));
-    expect(seqs(nearest(db, BGE, query, 10, true))).toEqual([2]);
-    expect(seqs(nearest(db, QWEN, query, 10, true))).toEqual([1]);
-    expect(() => nearest(db, BGE, Float32Array.from([1, 0]), 10, true)).toThrow(/dims/);
+    expect(seqs(nearest(db, GRANITE, query, 10, true))).toEqual([2]);
+    expect(seqs(nearest(db, SMALL, query, 10, true))).toEqual([1]);
+    expect(() => nearest(db, GRANITE, Float32Array.from([1, 0]), 10, true)).toThrow(/dims/);
     closeStores(stores);
   });
 });

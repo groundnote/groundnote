@@ -491,7 +491,7 @@ describe("groundnote doctor", () => {
   });
 
   describe("stage checks (wired with search-stages)", () => {
-    const bge = MODELS["bge-m3"];
+    const granite = MODELS["granite-embedding-311m-multilingual-r2"];
     const withStages = (h: { base: string }, search: Record<string, unknown>, scopes?: unknown): Record<string, unknown> => ({
       ...validConfig(),
       ...(scopes === undefined ? {} : { scopes }),
@@ -502,33 +502,33 @@ describe("groundnote doctor", () => {
 
     it("stage-b-model hashes every file of the configured model under <model_dir>/<repo>/", async () => {
       const h = await host();
-      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "bge-m3", model_dir: "models" } })));
+      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "granite-embedding-311m-multilingual-r2", model_dir: "models" } })));
       const missing = await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) });
-      expect(finding(missing, "stage-b-model")).toMatchObject({ status: "fail", message: `no bge-m3 files in model_dir ${join(h.data, "models")}` });
-      expect(finding(missing, "stage-b-model")?.remedy).toContain("groundnote model fetch --model bge-m3");
+      expect(finding(missing, "stage-b-model")).toMatchObject({ status: "fail", message: `no granite-embedding-311m-multilingual-r2 files in model_dir ${join(h.data, "models")}` });
+      expect(finding(missing, "stage-b-model")?.remedy).toContain("groundnote model fetch --model granite-embedding-311m-multilingual-r2");
 
-      for (const f of bge.files) {
-        mkdirSync(join(h.data, "models", bge.repo, f.path, ".."), { recursive: true, mode: 0o700 });
-        writeFileSync(join(h.data, "models", bge.repo, f.path), "", { mode: 0o600 });
+      for (const f of granite.files) {
+        mkdirSync(join(h.data, "models", granite.repo, f.path, ".."), { recursive: true, mode: 0o700 });
+        writeFileSync(join(h.data, "models", granite.repo, f.path), "", { mode: 0o600 });
       }
       const hashed: string[] = [];
-      const good: DoctorSystem = { ...system, sha256: (path) => (hashed.push(path), bge.files.find((f) => path.endsWith(`/${f.path}`))?.sha256 ?? null) };
+      const good: DoctorSystem = { ...system, sha256: (path) => (hashed.push(path), granite.files.find((f) => path.endsWith(`/${f.path}`))?.sha256 ?? null) };
       const ok = await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) }, good);
       expect(finding(ok, "stage-b-model")?.status).toBe("ok");
-      expect(hashed).toEqual(bge.files.map((f) => join(realpathSync(join(h.data, "models")), bge.repo, f.path)));
+      expect(hashed).toEqual(granite.files.map((f) => join(realpathSync(join(h.data, "models")), granite.repo, f.path)));
 
-      const [first] = bge.files;
+      const [first] = granite.files;
       const changed: DoctorSystem = { ...good, sha256: (path) => (path.endsWith(`/${first?.path ?? ""}`) ? "0".repeat(64) : good.sha256(path)) };
       const bad = await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) }, changed);
-      expect(finding(bad, "stage-b-model")).toMatchObject({ status: "fail", message: `bge-m3: ${first?.path ?? ""} has another checksum` });
+      expect(finding(bad, "stage-b-model")).toMatchObject({ status: "fail", message: `granite-embedding-311m-multilingual-r2: ${first?.path ?? ""} has another checksum` });
       expect(bad.code).toBe(3);
     });
 
     it("checks a model_dir outside the data directory for the service's user when run as root", async () => {
       const h = await host();
       const outside = join(h.base, "outside-models");
-      mkdirSync(join(outside, bge.repo), { recursive: true, mode: 0o700 });
-      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "bge-m3", model_dir: outside } })));
+      mkdirSync(join(outside, granite.repo), { recursive: true, mode: 0o700 });
+      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "granite-embedding-311m-multilingual-r2", model_dir: outside } })));
       const asRoot: DoctorSystem = { ...system, euid: 0 };
       const ownerless = await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) }, asRoot);
       expect(finding(ownerless, "stage-b-model")?.message).not.toContain("model-dir-owner");
@@ -549,25 +549,25 @@ describe("groundnote doctor", () => {
 
     it("stage-b-model applies the service's model-dir check: a symlinked model_dir or model file is no ok", async () => {
       const h = await host();
-      const trusting: DoctorSystem = { ...system, sha256: (path) => bge.files.find((f) => path.endsWith(`/${f.path}`))?.sha256 ?? null };
+      const trusting: DoctorSystem = { ...system, sha256: (path) => granite.files.find((f) => path.endsWith(`/${f.path}`))?.sha256 ?? null };
       const outside = join(h.base, "outside-models");
-      mkdirSync(join(outside, bge.repo), { recursive: true, mode: 0o700 });
+      mkdirSync(join(outside, granite.repo), { recursive: true, mode: 0o700 });
       const secret = join(h.base, "secret.bin");
       writeFileSync(secret, "x", { mode: 0o600 });
-      symlinkSync(secret, join(outside, bge.repo, "planted"));
-      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "bge-m3", model_dir: outside } })));
+      symlinkSync(secret, join(outside, granite.repo, "planted"));
+      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "granite-embedding-311m-multilingual-r2", model_dir: outside } })));
       const refused = await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) }, trusting);
       expect(finding(refused, "stage-b-model")?.status).toBe("fail");
       expect(finding(refused, "stage-b-model")?.message).toContain("model-dir-symlink");
 
-      const inData = join(h.data, "models", bge.repo);
+      const inData = join(h.data, "models", granite.repo);
       mkdirSync(inData, { recursive: true, mode: 0o700 });
-      const [first] = bge.files;
+      const [first] = granite.files;
       const target = join(h.base, "elsewhere.bin");
       writeFileSync(target, "x", { mode: 0o600 });
       mkdirSync(join(inData, first?.path ?? "", ".."), { recursive: true, mode: 0o700 });
       symlinkSync(target, join(inData, first?.path ?? ""));
-      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "bge-m3", model_dir: "models" } })));
+      writeFileSync(join(h.base, "groundnote.json"), JSON.stringify(withStages(h, { semantic: { enabled: true, model: "granite-embedding-311m-multilingual-r2", model_dir: "models" } })));
       const linkedFile = await doctor(["--json"], h.env, h.base, { opsStatus: () => Promise.resolve(opsStatus(h)) }, trusting);
       expect(finding(linkedFile, "stage-b-model")?.status).toBe("fail");
       expect(finding(linkedFile, "stage-b-model")?.message).toContain(`${first?.path ?? ""} missing`);

@@ -23,7 +23,7 @@ export function canaryWord(): string {
   return `qzxv${Array.from(hex, (c) => SAFE[Number.parseInt(c, 16) % SAFE.length] ?? "q").join("")}`;
 }
 
-export const SPEC = { ...MODELS["bge-m3"], dims: 4 };
+export const SPEC = { ...MODELS["granite-embedding-311m-multilingual-r2"], dims: 4 };
 export const AT = "2026-03-12T10:00:00Z";
 export const MAIL = "mail:<canary-source@example.org>";
 export const MEETING = "jamie:canary";

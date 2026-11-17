@@ -134,14 +134,25 @@ const Keys = z
   })
   .strict();
 
+/** Default of `search.semantic.model`, also the model `groundnote model fetch` takes while stage b is off. */
+export const DEFAULT_SEMANTIC_MODEL = "granite-embedding-311m-multilingual-r2";
+
+/** Models of Chinese origin, removed without transition (docs/abweichungen.md D443); refused with the replacement named. */
+const REMOVED_SEMANTIC_MODELS: ReadonlySet<unknown> = new Set(["bge-m3", "qwen3-embedding-0.6b"]);
+
 /** Stage b (docs/search/stages-b-c.md §8); the model id is stored with every rule vector. */
-const SemanticModel = z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]);
+const SemanticModel = z.enum([DEFAULT_SEMANTIC_MODEL, "granite-embedding-97m-multilingual-r2"], {
+  error: (issue) =>
+    REMOVED_SEMANTIC_MODELS.has(issue.input)
+      ? `"${String(issue.input)}" is no longer supported (model of Chinese origin); use "${DEFAULT_SEMANTIC_MODEL}"`
+      : undefined,
+});
 const Semantic = z.discriminatedUnion("enabled", [
   Off,
   z
     .object({
       enabled: z.literal(true).meta({ description: "`true` switches stage b on for every scope whose `providers_allowed` names `local`." }),
-      model: SemanticModel.default("bge-m3").meta({ description: "Local embedding model of stage b; fetch it with `groundnote model fetch`." }),
+      model: SemanticModel.default(DEFAULT_SEMANTIC_MODEL).meta({ description: "Local embedding model of stage b; fetch it with `groundnote model fetch`." }),
       model_dir: z.string().min(1).optional().meta({
         description: "Directory of the model files, absolute or relative to `GROUNDNOTE_DATA_DIR`; default `<data dir>/models`.",
       }),

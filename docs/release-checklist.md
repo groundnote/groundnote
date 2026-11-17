@@ -132,13 +132,19 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
   `licenses/LGPL-3.0-or-later.txt`. Check: `rg -n libvips NOTICE` finds that section. Each licence
   of the list is then one the maintainers accept, recorded in the pull request.
 - [x] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
-  the image: Alpine's base, Node, Litestream, `age`, `sqlite3` and the native libraries of the
+  the image: Debian's base, Node, Litestream, `age`, `sqlite3` and the native libraries of the
   image's own platforms. Checked from the image's SBOM for amd64 and arm64 and fixed in the pull
-  request #257:
-  - Copyleft in the Alpine layer (busybox, apk-tools, alpine-baselayout, scanelf: GPL-2.0-only;
-    readline: GPL-3.0-or-later; libgcc, libstdc++: GPL-2.0-or-later and LGPL-2.1-or-later;
-    ca-certificates: MPL-2.0) and in `@napi-rs/canvas` (four Rust crates under MPL-2.0): `NOTICE`
-    names them with their source and the offer of it; the texts are in `licenses/`.
+  request #257, again after the move from Alpine to `debian:trixie-slim` (glibc):
+  - Copyleft in the Debian layer (glibc, coreutils, bash, util-linux, readline, libstdc++6,
+    perl-base and others under GPL and LGPL; ca-certificates: MPL-2.0; libdb5.3: Sleepycat):
+    `NOTICE` names them with their source and the offer of it. The image ships each package's
+    terms in `/usr/share/doc/<pkg>/copyright` and Debian's texts in `/usr/share/common-licenses`
+    (the `docker` job checks both). The SBOM joins every license a copyright file names with AND,
+    also those of single files, so Debian packages are checked against
+    `.github/scripts/image-licenses-deb.txt`: the ids that occur, each with its reason.
+  - Copyleft in `@napi-rs/canvas` (four Rust crates under MPL-2.0) and in
+    `@img/sharp-libvips-linux-*` (LGPL-3.0-or-later): `NOTICE` names them with their source and
+    the offer of it; the texts are in `licenses/`.
   - Node's and ONNX Runtime's license files were missing from the image (`onnxruntime-node` ships
     none): now in `licenses/`. Litestream (Apache-2.0) and the Go modules in it and in `age` are
     all permissive.
@@ -147,7 +153,8 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
 
   `.github/scripts/check-image-licenses.sh` keeps it so: the `docker` job of CI runs it on the SBOM
   of every pull request's build, and `release.yml` on the SBOM of each platform of the pushed image
-  before attesting it. A licence outside its list, or a copyleft one without its text in
+  before attesting it. A licence outside its list (for a Debian package: outside its list and
+  `image-licenses-deb.txt`), or a copyleft one of another package without its text in
   `licenses/`, fails the run. Locally:
 
   ```sh

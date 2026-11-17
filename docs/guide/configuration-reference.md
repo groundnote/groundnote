@@ -101,7 +101,7 @@ keys you choose (a scope name, a status name).
 | Key | Type | Required | Default | Allowed values / limits | Description |
 |---|---|---|---|---|---|
 | `search.semantic.enabled` | boolean | yes |  | `true` | `true` switches stage b on for every scope whose `providers_allowed` names `local`. |
-| `search.semantic.model` | string | no | `"bge-m3"` | one of `"bge-m3"`, `"qwen3-embedding-0.6b"`, `"granite-embedding-311m-multilingual-r2"`, `"granite-embedding-97m-multilingual-r2"` | Local embedding model of stage b; fetch it with `groundnote model fetch`. |
+| `search.semantic.model` | string | no | `"granite-embedding-311m-multilingual-r2"` | one of `"granite-embedding-311m-multilingual-r2"`, `"granite-embedding-97m-multilingual-r2"` | Local embedding model of stage b; fetch it with `groundnote model fetch`. |
 | `search.semantic.model_dir` | string | no |  | at least 1 character | Directory of the model files, absolute or relative to `GROUNDNOTE_DATA_DIR`; default `<data dir>/models`. |
 
 ### `search.reranker` with `enabled: false`
