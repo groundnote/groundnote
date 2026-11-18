@@ -206,7 +206,7 @@ export default {
       "API-Anbieter für Stufe b",
       "Sammelbericht und Modell-Klassifikator der Freigabemodi",
       "Überwachung von Litestream durch den Dienst",
-      `Der interaktive Schlüsselhalter versiegelter Einträge, mit <code>lock</code>, <code>delete</code>, <code>intake</code>, <code>display</code> und <code>restore</code>`,
+      `Der interaktive Schlüsselhalter versiegelter Einträge, mit <code>lock</code>, <code>delete</code>, intake, <code>display</code> und <code>restore</code>`,
     ],
     after: `Was als Nächstes kommt, steht im <a href="/de/docs/architecture/#15-next-slices">Architekturdokument</a>, an echten Daten gemessene Vorschläge im <a href="/de/docs/roadmap/">Fahrplan</a>, Änderungen im <a href="${GH}/blob/main/CHANGELOG.md">Änderungsprotokoll</a>. Die Dokumentation ist auf Englisch.`,
   },

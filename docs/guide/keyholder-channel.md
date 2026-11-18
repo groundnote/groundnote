@@ -295,8 +295,8 @@ never be lifted by `resume`, since the lists arrive on this path.
    Exit 0 means every holder receipted every revocation. A holder that is down, unknown in `direct.json` or has
    a new state is named with `WARNING sealed-revoke-unreceipted` and exit 1: until it is receipted, set the holder stop
    on its machine if an operation must not release, then run `resend`. In the first release the interactive holder
-   of every chain is named that way on every run (`no-address`, or `unreachable` where `direct.json` gives it an
-   address), so `status` exits 1 there; read the lines of the always-on holders.
+   of every chain is named that way on every run (`no-address`, or `unreachable` or `mismatch` where `direct.json`
+   gives it an address), so `status` exits 1 there; read the lines of the always-on holders.
 
 4. After `sealed chain pin` adds a holder, and after `keyholder reset-state` or a restore, the holder lacks the
    revocations and the list for its new state. `pin` names the holder and the command; the list needs Touch ID,

@@ -42,7 +42,7 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   [Open the key-holder channel](guide/keyholder-channel.md) with its step 3, and an entry under `[Unreleased]` of the
   changelog. `status` names the interactive holder of every chain as without a receipt and exits 1, because no
   software answers for it before PR 6 (`no-address` while `direct.json` has no address for it, otherwise
-  `unreachable`), as [Security for operators](guide/security.md) says. Check (each file prints 1, on `0f79475c` 0):
+  `unreachable` or `mismatch`), as [Security for operators](guide/security.md) says. Check (each file prints 1, on `0f79475c` 0):
   `rg -c "without the interactive holder" README.md CHANGELOG.md docs/guide/keyholder-channel.md`.
   The site's line "release on the holder in progress" goes when 4i and 4j are merged.
 
