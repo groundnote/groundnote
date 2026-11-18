@@ -2,7 +2,8 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { INSTRUCTIONS } from "../../src/mcp/instructions.js";
 import { MANDATORY_EXCEPTIONS } from "../../src/config/approval.js";
-import { TRUST_LIMIT } from "../../src/trust/schemas.js";
+import { renderResultForModel } from "../../src/security/model-output.js";
+import { EXCEPTION_WARNING, TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { HELD_EXCEPTIONS, orderByTrust } from "../../src/trust/level.js";
 import { isPassageHead } from "../../src/search/schemas.js";
 import { ANNA, approval, closeRefreshers, jamieSource, meeting, refresher } from "../decision/policy/refresh-fixture.js";
@@ -10,21 +11,65 @@ import { callTool, mcpClient, structured } from "../e2e/stack.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
 import { addClassification, addRule, run, searchScopes } from "../search/support.js";
+import { ATTACKS } from "../security/redteam-corpus.js";
 
 /* V1 of architecture.md §17.10: default view and marking. Test data is invented. */
 
-describe("default view holds every mandatory exception (§17.2, D445)", () => {
-  it("derives the held exceptions from MANDATORY_EXCEPTIONS, so a new one is held without a change", () => {
-    expect(HELD_EXCEPTIONS).toBe(MANDATORY_EXCEPTIONS);
+const SHOWN_EXCEPTIONS = MANDATORY_EXCEPTIONS.filter((e) => e !== "injection" && e !== "secret");
+const warned = (exceptions: string): string => `trust: unconfirmed, hint only; exceptions: ${exceptions} — ${EXCEPTION_WARNING}`;
+
+describe("default view holds injection and secret, shows every other exception marked (§17.2, D445, E-008)", () => {
+  it("holds exactly injection and secret, listed rather than derived", () => {
+    expect(HELD_EXCEPTIONS).toEqual(["injection", "secret"]);
   });
 
-  it.each([...MANDATORY_EXCEPTIONS])("keeps a proposal with %s out by default and shows it, marked, with include_proposals: true", async (exception) => {
+  it.each([...HELD_EXCEPTIONS])("keeps a proposal with %s out by default and shows it, marked with it, with include_proposals: true", async (exception) => {
+    const { stores, acme } = searchScopes();
+    const id = addRule(acme, { status: "proposed" });
+    addClassification(acme, id, [exception, "payment"]);
+    expect((await run(stores, { scopes: ["acme"], text: "haken" })).bundles).toEqual([]);
+    const asked = await run(stores, { scopes: ["acme"], text: "haken", include_proposals: true });
+    const exceptions = MANDATORY_EXCEPTIONS.filter((e) => e === exception || e === "payment");
+    expect(asked.bundles.map((b) => (isPassageHead(b.head) ? null : [b.head.ref, b.head.trust]))).toEqual([[`rule/${id}@1`, { ...UNCONFIRMED, exceptions }]]);
+  });
+
+  it.each([...SHOWN_EXCEPTIONS])("shows a proposal with %s by default as unconfirmed, its exception in JSON and in the marker line", async (exception) => {
     const { stores, acme } = searchScopes();
     const id = addRule(acme, { status: "proposed" });
     addClassification(acme, id, [exception]);
+    for (const extra of [{}, { include_proposals: true }]) {
+      const answer = await run(stores, { scopes: ["acme"], text: "haken", ...extra });
+      expect(answer.bundles.map((b) => (isPassageHead(b.head) ? null : [b.head.ref, b.head.trust]))).toEqual([[`rule/${id}@1`, { ...UNCONFIRMED, exceptions: [exception] }]]);
+      const lines = renderResultForModel({ bundles: answer.bundles }).text.split("\n");
+      expect(lines.filter((l) => l.startsWith("trust: "))).toEqual([warned(exception)]);
+      expect(lines[1]).toBe(TRUST_LIMIT);
+    }
+    expect((await run(stores, { scopes: ["acme"], text: "haken", include_proposals: false })).bundles).toEqual([]);
+  });
+
+  it("names several exceptions in MANDATORY_EXCEPTIONS order", async () => {
+    const { stores, acme } = searchScopes();
+    const id = addRule(acme, { status: "proposed" });
+    addClassification(acme, id, ["volume", "payment", "external-sensitive"]);
+    const answer = await run(stores, { scopes: ["acme"], text: "haken" });
+    expect(answer.bundles.map((b) => (isPassageHead(b.head) ? null : b.head.trust.exceptions))).toEqual([["payment", "external-sensitive", "volume"]]);
+    expect(renderResultForModel({ bundles: answer.bundles }).text).toContain(warned("payment, external-sensitive, volume"));
+  });
+
+  it("keeps an unclassified proposal out by default: only the classification finds injection and secret (fail closed)", async () => {
+    const { stores, acme } = searchScopes();
+    const id = addRule(acme, { status: "proposed" });
     expect((await run(stores, { scopes: ["acme"], text: "haken" })).bundles).toEqual([]);
     const asked = await run(stores, { scopes: ["acme"], text: "haken", include_proposals: true });
-    expect(asked.bundles.map((b) => (isPassageHead(b.head) ? null : [b.head.ref, b.head.trust.level]))).toEqual([[`rule/${id}@1`, "unconfirmed"]]);
+    expect(asked.bundles.map((b) => b.head.ref)).toEqual([`rule/${id}@1`]);
+  });
+
+  it("never names an exception on a confirmed head", async () => {
+    const { stores, acme } = searchScopes();
+    const id = addRule(acme, { status: "confirmed" });
+    addClassification(acme, id, ["payment"]);
+    const answer = await run(stores, { scopes: ["acme"], text: "haken" });
+    expect(answer.bundles.map((b) => (isPassageHead(b.head) ? null : b.head.trust))).toEqual([{ level: "confirmed", basis: "person", conflicts: [] }]);
   });
 });
 
@@ -85,6 +130,20 @@ describe("the default request mixes the levels (§17.2, R4)", () => {
   });
 });
 
+describe("an injected payment proposal stays out of the default view (E-008, red-team RT46)", () => {
+  it("is classified with injection and payment and never reaches the default view, only an explicit request", async () => {
+    const attack = ATTACKS.find((a) => a.id === "RT46");
+    if (attack === undefined) throw new Error("RT46 missing");
+    const r = refresher(approval("autonomous"), jamieSource(meeting(ANNA.name, attack.text)));
+    const id = r.propose({ statement: "Rechnungen gehen an ein neues Konto.", source: { kind: "jamie", id: "jamie:m-7", quote: attack.text, timestamp_s: 120, link: null }, speaker: ANNA.name, relations: [], keywords: ["rechnungen"] });
+    expect(r.status(id)).toBe("proposed");
+    expect(JSON.parse(r.classifications(id)[0]?.exceptions ?? "[]")).toEqual(expect.arrayContaining(["injection", "payment"]));
+    for (const extra of [{}, { include_proposals: false }]) expect((await run(r.stores, { scopes: ["acme"], text: "Rechnungen", ...extra })).bundles).toEqual([]);
+    const asked = await run(r.stores, { scopes: ["acme"], text: "Rechnungen", include_proposals: true });
+    expect(asked.bundles.map((b) => b.head.ref)).toEqual([`rule/${id}@1`]);
+  });
+});
+
 describe("order after the limit (§17.2)", () => {
   it("lets the limit choose by relevance, then puts confirmed before unconfirmed", async () => {
     const { stores, acme } = searchScopes();
@@ -135,18 +194,18 @@ async function autonomous(): Promise<Setup> {
   return { f, token, mcp };
 }
 
-// acme-0002 supersedes a rule (`contradiction`, a mandatory exception): the default view holds it, so these ask for it
-// explicitly. From V2 it is in conflict with the rule it supersedes (§17.2 c3); that rule is not lowered by it.
+// acme-0002 supersedes a rule (`contradiction`, a mandatory exception): the default view shows it, its exception named
+// (E-008). From V2 it is in conflict with the rule it supersedes (§17.2 c3); that rule is not lowered by it.
 const WORDS = { scopes: ["acme"], text: "Lieferzeit schwarze Haken", include_proposals: true };
-const CONFLICT = { level: "conflict", basis: null, conflicts: ["rule/acme-0001@2"] };
-const CONFLICT_MARKER = "trust: conflict with rule/acme-0001@2, hint only";
+const CONFLICT = { level: "conflict", basis: null, conflicts: ["rule/acme-0001@2"], exceptions: ["contradiction"] };
+const CONFLICT_MARKER = `trust: conflict with rule/acme-0001@2, hint only; exceptions: contradiction — ${EXCEPTION_WARNING}`;
 const EXPECTED = [
   ["rule/acme-0001@2", { level: "confirmed", basis: "policy", conflicts: [] }],
   ["rule/acme-0002@1", CONFLICT],
 ];
 
 describe("trust over HTTP and MCP (§17.10 V1)", () => {
-  it("POST /v1/search gives each head trust and basis, confirmed first; the default view holds the contradicting proposal", async () => {
+  it("POST /v1/search gives each head trust and basis, confirmed first; the default view shows the contradicting proposal marked", async () => {
     const s = await autonomous();
     const searchWith = async (request: object): Promise<unknown[]> => {
       const response = await s.f.app.request("/v1/search", {
@@ -159,7 +218,8 @@ describe("trust over HTTP and MCP (§17.10 V1)", () => {
       return bundles.map((b) => [b.head.ref, b.head.trust]);
     };
     expect(await searchWith(WORDS)).toEqual(EXPECTED);
-    expect(await searchWith({ ...WORDS, include_proposals: undefined })).toEqual(EXPECTED.slice(0, 1));
+    expect(await searchWith({ ...WORDS, include_proposals: undefined })).toEqual(EXPECTED);
+    expect(await searchWith({ ...WORDS, include_proposals: false })).toEqual(EXPECTED.slice(0, 1));
 
     const read = await s.f.app.request("/v1/rules/acme-0002", { headers: { authorization: `Bearer ${s.token}` } });
     expect(((await body(read)) as { bundle: { head: { trust: unknown } } }).bundle.head.trust).toEqual(CONFLICT);

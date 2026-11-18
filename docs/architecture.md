@@ -9535,16 +9535,22 @@ same (S1); what was not read may disagree, so `more_conflicts` alone makes the l
 confirmed the head (fail closed, R10).
 
 **Default view (D445).** Without `include_proposals` a search shows proposals, except those held for a person: a
-proposal whose newest classification up to its version raised any mandatory exception (`MANDATORY_EXCEPTIONS`, derived,
-so a new one is held at once; `contradiction` stays held, and shown with `include_proposals: true` such a head reads as
-`conflict` where c2 or c3 holds, V2), a proposal without any classification up to
-its version (fail closed: one waiting for `settle`, D414, or replaced while it waited), a replaced proposal
+proposal whose newest classification up to its version raised `injection` or `secret` (`HELD_EXCEPTIONS`, a list, not
+derived: text that tries to steer the reader and credentials never reach a model; E-008 item 1, 2026-11-18), a proposal
+without any classification up to its version (fail closed: only the classification finds `injection` and `secret`, so
+one waiting for `settle`, D414, or replaced while it waited stays held until it is classified), a replaced proposal
 (`proposal_replaced`, D393, D410: it left the queues for its successor, as `open_proposal` says), and a head whose newest
 source check up to its version lost the quote (back to
 `proposed`, feeders.md §13) or held a suspect speaker label back (`speaker-suspect`, feeders.md §13.3: a proposal never
-confirmed gets no new version and no classification there, so the check is what holds it). Such a statement is never the basis for money or an action with effect outside, and an
-unconfirmed one is always cited with its quote. `include_proposals: true` shows them too, marked `unconfirmed` like
-every proposal; `false` shows none. Held is read like `trust` (`heldFromDefaultView`, `src/trust/level.ts`), never stored.
+confirmed gets no new version and no classification there, so the check is what holds it). Every other mandatory
+exception (`payment`, `external-sensitive`, `uncertain`, `contradiction`, `volume`, `unchecked-quote`, `access`,
+`large-subtree`, `quality-gate`, `quote-support`, `one-off`) is shown: the head reads `unconfirmed`, or `conflict` where
+c1–c3 hold (V2), and names its exceptions in `trust.exceptions` (MANDATORY_EXCEPTIONS order, absent when none; on a
+proposal only). Before E-008 every mandatory exception was held, and 17 of 25 mail proposals of the live check carried
+one, so a search found nothing. Such a statement is never the basis for money or an action with effect outside, and an
+unconfirmed one is always cited with its quote. `include_proposals: true` shows the held ones too, marked like every
+proposal, with all their exceptions; `false` shows none. `rule_attest` (17.6 check 6) still refuses every mandatory
+exception, not only the held ones (`needsApprovalPage`). Held is read like `trust` (`heldFromDefaultView`, `src/trust/level.ts`), never stored.
 A proposal is shown only as a head, where it carries `trust` and its marker line: group entries and `related` name
 decided rules only, whatever `include_proposals` says.
 
@@ -9558,7 +9564,9 @@ The limit chooses by relevance and trust orders, so a weak confirmed hit never p
 **Marking.** `trust.level`, `trust.basis` and the refs in `trust.conflicts` are server fields (`SERVER_FIELDS`,
 `src/security/model-output.ts:105`). The model text puts the server line `trust: unconfirmed, hint only` or
 `trust: conflict with <refs>, hint only` before every such bundle, and `TRUST_LIMIT` once at the top of an answer that
-has one. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation and renders `human-confirmed`;
+has one. With `trust.exceptions` (a server field too, only `MANDATORY_EXCEPTIONS` names) the line goes on
+`; exceptions: <names> — never on its own the basis for money, a deadline or an action with effect outside`
+(`EXCEPTION_WARNING`, `src/trust/schemas.ts`); a contradiction stays visible as `conflict with <refs>` before it. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation and renders `human-confirmed`;
 `operator_self` and `two_sources` render like an auto-adopted statement (framed, marked `auto-adopted`). `Head.status`
 and `Head.unconfirmed` stay. `POST /v1/search`, `search_rules` (both forms), `read_rule` and `GET /v1/rules/:id` carry
 `trust`; `entity_knowledge`, `timeline` and `open_items` carry it on every statement they return (`EntryLine.trust`,
@@ -9739,7 +9747,7 @@ after the MCP rate limiter (6.6, `rate-limited`):
 | 3 | `@n` is the current version | `version-outdated` (409) |
 | 4 | status `proposed`, or confirmed by `policy`, `operator_self`, `two_sources` (then a person's `review` without change, as the page writes it); not rejected | `already-confirmed` (409), `not-found` (404) |
 | 5 | `quote` equals the stored quote of `@n` (normalised), and `checkQuote` still finds it in the current source version | `quote-mismatch` (409), `quote-not-found` (422) |
-| 6 | no mandatory exception in the newest classification up to `@n` (as `heldFromDefaultView`) and no open conflict: those need the page with its full context, as bulk confirm refuses them | `mandatory-exception` (409), `conflict` (409), each with the `approval_url` |
+| 6 | no mandatory exception in the newest classification up to `@n` (`needsApprovalPage`: what `heldFromDefaultView` holds and every other mandatory exception) and no open conflict: those need the page with its full context, as bulk confirm refuses them | `mandatory-exception` (409), `conflict` (409), each with the `approval_url` |
 | 7 | neither rule nor source redacted | `redacted` (409) |
 | 8 | at most 20 attests of the grant per zone day, MCP and CLI together | `attest-limit` (429, `retry_after_s`) |
 

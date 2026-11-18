@@ -17,7 +17,7 @@ import { EntryKind, Instant, RuleId, RuleRef } from "./schemas.js";
 import { parseProposedDetails, storedDetails, unknownEntities } from "./kinds/details.js";
 import { storedReading } from "./kinds/reading.js";
 import type { ReadingOrigin } from "../contracts/kinds.js";
-import { conflictsOf, trustOf } from "../trust/level.js";
+import { conflictsOf, exceptionsOf, trustOf } from "../trust/level.js";
 import { Trust } from "../trust/schemas.js";
 
 /** Outward reasons of a classification (docs/approval-modes.md §5.5), in their order. */
@@ -365,6 +365,6 @@ export function listProposals(db: Db, publicUrl: string): ProposalSummary[] {
     created_at: row.created_at,
     approval_url: approvalUrl(publicUrl, row.rule_id),
     reasons: row.reasons === null ? null : z.array(Reason).parse(JSON.parse(row.reasons)),
-    trust: trustOf("proposed", null, conflictsOf(db, row.rule_id, "all", keyed)),
+    trust: trustOf("proposed", null, conflictsOf(db, row.rule_id, "all", keyed), exceptionsOf(db, { ...row, status: "proposed" })),
   }));
 }
