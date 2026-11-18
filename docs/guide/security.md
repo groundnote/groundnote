@@ -181,4 +181,36 @@ contain no content, but check them before posting.
 - **Single maintainer.** Fixes can take days. Read [security policy](../../SECURITY.md) to report a problem
   privately.
 
+## Sealed store: what stays risky on the host
+
+The sealed store keeps values such as tax ids out of the host's reach: the host holds no private key and no value,
+and nothing is released without an operation a signer signed ([SECURITY.md](../../SECURITY.md#sealed-store),
+[architecture.md §16.1](../architecture.md)). These limits stay, by design. The ones that concern the always-on
+holder's machine follow with the holder's release guide.
+
+- **Revocations can be withheld.** A revocation (`revoke-op`, `lock`, `delete`) reaches the holder through the host and
+  over the direct path of the signer tool ([Open the key-holder channel](keyholder-channel.md#the-direct-path-for-revocations)).
+  A `revoke-op` the host withholds and the direct path does not deliver binds at the latest when its operation
+  expires, at most 7 days after signing. A `lock` or `delete` a holder never got does not bind operations signed
+  before it until they expire. Against an active root on the host only two things work: the **holder stop** on the
+  holder's own machine ([Stop and resume](keyholder-channel.md#stop-and-resume)) and switching the host off at the
+  provider. Watch the signer tool's warning `sealed-revoke-unreceipted`: it names a holder that has not confirmed a
+  revocation.
+- **Renames and labels.** Whoever may call `entity_update` (an agent with `propose` included), or a host under active
+  root, can rename the subject a sealed value belongs to. A new name binds only after two acts of a person: a single
+  confirmation of the name and a confirmation in `display`. A person who accepts a misleading name twice is not
+  caught, so read the name and the sealed label the signer tool shows before you confirm
+  ([architecture.md §16.6, §16.8](../architecture.md)).
+- **The integrity manifest sees only what it covers.** The served report is the service's word, a change made and
+  taken back between two runs is never reported, and binaries, PAM modules and `/etc/shadow` are not in it. The full
+  list is in [Report the host's integrity](host-integrity.md#what-the-report-does-not-show).
+- **Root-session push without status and binding.** In the first release `groundnote doctor` does not show whether the
+  journal service of the root-session push runs, and the manifest does not bind its files. A root who stops or swaps
+  the service is noticed only by the missing heartbeat at your dead-man check
+  ([Push every root session to your notifier](root-session-push.md#6-turn-on-the-journal-service)).
+- **No hardening against root on the host beyond the contract.** Root on the host can change what the host serves:
+  the reports, the labels, which revocations it relays and which requests it hands on. As long as no holder runs on
+  the same machine, it cannot decrypt a value, and it cannot make a holder release without an operation a signer
+  signed. Groundnote adds no defence against such a root beyond that (decided 2026-11-17). When the host looks changed, set the holder stop first and look second.
+
 Related: [Threat model](../security/threat-model.md), [FAQ](faq.md), [Operations](operations.md).
