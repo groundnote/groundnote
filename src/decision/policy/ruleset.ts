@@ -1,5 +1,5 @@
 /**
- * Ruleset `r14` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
+ * Ruleset `r15` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
  * the classification uses, the keyword normalizer and the version hash. A change to any table
  * changes `rulesetCanonicalJson()`; the hash test then fails until `RULESET` is bumped and
  * `RULESET_SHA256` updated. Imports only the folding tables of src/text/skeleton.ts, which it
@@ -13,10 +13,10 @@ export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LE
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
-export const RULESET = "r14";
+export const RULESET = "r15";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "8653758b3e765b1071691405c0e15a21677ba0cb80db15b3781b4891e3cf5ed1";
+export const RULESET_SHA256 = "fee38c4d9166c5ee67a5018cc24e58b108a4d7e200a44cb6de1b37eb68409bd0";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -388,6 +388,14 @@ export const PAY_KEYWORDS = [
 export const SENDER_IGNORED_PATTERNS: readonly ClassPatternId[] = ["pd-email"];
 
 /**
+ * Patterns that make neither P nor the window N sensitive for `external-sensitive` (r15): an address names a contact,
+ * and every mail is external, so an address held almost every mail proposal: on the r3 runs `external-sensitive`
+ * fell from 186 to 95 of 196 mail proposals without it (D448, issue #335). The class `personal-data` and its other
+ * patterns still count.
+ */
+export const SENSITIVE_IGNORED_PATTERNS: readonly ClassPatternId[] = ["pd-email"];
+
+/**
  * `pd-email` (`[A-Za-z0-9._%+-]+@<domain>`) anchored at each `@`: the character before it is a
  * `PD_EMAIL_LOCAL_CHAR` and `PD_EMAIL_DOMAIN` matches right after it. A domain stops at the next
  * `@`, so the scan is linear however long the local part is.
@@ -595,6 +603,7 @@ export function rulesetCanonicalJson(): string {
       space_run: sourceOf(SPACE_RUN),
     },
     sender_ignored: SENDER_IGNORED_PATTERNS,
+    sensitive_ignored: SENSITIVE_IGNORED_PATTERNS,
     pay_bic: sourceOf(PAY_BIC),
     pay_account: sourceOf(PAY_ACCOUNT),
     pay_net: sourceOf(PAY_NET),

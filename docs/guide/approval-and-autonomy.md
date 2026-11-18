@@ -34,7 +34,8 @@ The class `access` is a mandatory exception, so it cannot be set.
 **Mandatory exceptions** cannot be configured. A config that names one in `classes` is refused at start
 (`mandatory-exception-not-configurable`). They include: `payment` (IBAN and payment words, amounts at or above
 `amount_threshold_eur`), `secret`, `contradiction` (the proposal replaces or overlaps a confirmed rule),
-`external-sensitive` (an external sender and a sensitive class), `injection` (signs of prompt injection),
+`external-sensitive` (an external sender and a sensitive class; an e-mail address alone does not count since ruleset
+`r15`, so in `autonomous` an external "your contact is now …" is adopted unless something else holds it), `injection` (signs of prompt injection),
 `unchecked-quote` (manual sources), `uncertain` (the scan could not decide), `access`, `large-subtree`, `volume`
 (too many entries from one source), `quality-gate`, `quote-support` and `one-off` (a rule that names a near date).
 The full list and triggers: [Approval modes](../approval-modes.md) section 5.4.
