@@ -82,7 +82,8 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 | 4f-1: manifest signed with Touch ID; the reporter as root | MacBook; disposable VM | as §16.16 names it | §16.16 |
 | 4f-2: root-session push | disposable VM | as §16.14 4f-2 names it | §16.14 4f-2 |
 | 4i (4i-7): release into a local test endpoint with the hardware key, a stop refusing the next request, the `release` block gone again | always-on holder, controlling the test instance's host over ssh | `bash $S/tresor-nachweis.sh --freigabe --groundnote <gn> --host <ssh target> --host-groundnote <gn on the host>` (guide [holder-release.md](guide/holder-release.md)) | §16.18 4i-7 |
-| 4j, 5e | always-on holder, test instance | the scripts these PRs bring | their rows of §16.14 and §16.15 |
+| 4j (4j-5): a value sealed to standard epoch k re-sealed to a newly pinned epoch, generation 2 verified and released through the map, a stop halting a run, the chain the host serves after `reset-state` | always-on holder, controlling the test instance's host over ssh | `bash $S/tresor-nachweis.sh --neu-versiegeln --groundnote <gn> --host <ssh target> --host-groundnote <gn on the host>` (mode name proposed; guide [holder-release.md](guide/holder-release.md#re-seal)) | §16.19 4j-5 |
+| 5e | always-on holder, test instance | the script this PR brings | its row of §16.15 |
 | Spike S3 reboot of the always-on holder | always-on holder | `zsh ~/.groundnote-spike/s3-neustart.sh vorher`, reboot, `… nachher` | §16.12 "Open spike points" |
 
 - [ ] Every row passed and is recorded: each script's result file says passed, and
@@ -104,14 +105,16 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 The contract accepts these residuals; each must stand in the operator's guide and, where it bears
 on the threat model, in [SECURITY.md](../SECURITY.md) (section "Sealed store"). The host's
 residuals stand in [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host)
-since 2026-11-18; the holder's three follow with 4j. Check per item: the guide named beside it holds a paragraph on it
+since 2026-11-18; the holder's three in the holder's guide ([holder-release.md](guide/holder-release.md#what-stays-risky-on-the-always-on-holders-machine),
+in the repository only) since 4j-4. Check per item: the guide named beside it holds a paragraph on it
 (`rg -n -i "<keyword>" docs/guide/`), and the pull request that ticks it quotes the line.
 
-- [ ] **Host and always-on holder on one machine** (§16.8): root there reads every `standard` blob
+- [x] **Host and always-on holder on one machine** (§16.8): root there reads every `standard` blob
   and can withhold a revocation and sign its receipt. The guide says they must run on separate
-  machines, and `doctor` warns where it can tell.
-- [ ] **Root on the always-on holder's own machine** reads `standard` there; `strict` stays with the
-  interactive holder (§16.8).
+  machines, and `doctor` warns where it can tell. Guide: holder-release.md, "What stays risky on the always-on
+  holder's machine" (4j-4).
+- [x] **Root on the always-on holder's own machine** reads `standard` there; `strict` stays with the
+  interactive holder (§16.8). Guide: the same section (4j-4).
 - [x] **Revocations** (§16.8): a `revoke-op` the host withholds and the direct path does not deliver
   binds at the latest when its operation expires (7 days); against an active root only the holder
   stop and switching the host off work; a `lock` or `delete` a holder never got does not bind
@@ -119,8 +122,8 @@ since 2026-11-18; the holder's three follow with 4j. Check per item: the guide n
 - [x] **Renames and labels** (§16.6, §16.8): a rename by whoever may call `entity_update`, or by a
   host under active root, binds only through two acts of a person, and a person who accepts a
   misleading name twice is not caught.
-- [ ] **Fresh holder state** (§16.14 4d-2, V7): until the holder sees them anew, an older blob with an
-  older confirmation passes rollback and hash pin for a new operation.
+- [x] **Fresh holder state** (§16.14 4d-2, V7): until the holder sees them anew, an older blob with an
+  older confirmation passes rollback and hash pin for a new operation. Guide: the same section (4j-4).
 - [x] **Integrity manifest** (§16.16, "Residuals after 4f-1", items 1–11).
 - [x] **Root-session push without status and binding** (only while 4f-2b-2 and 4f-2b-3 come after the
   release, section 1): `doctor` does not show whether the journal service runs, and the manifest
@@ -134,11 +137,11 @@ since 2026-11-18; the holder's three follow with 4j. Check per item: the guide n
   hardening against root.
 - [x] **No hardening against root on the host beyond the contract** (decided 2026-11-17): the guide
   says what the host's root can do and that the holder stop is the answer.
-- [ ] SECURITY.md gains a section on the sealed store: what it protects (S1–S3 of §16.1), the
+- [x] SECURITY.md gains a section on the sealed store: what it protects (S1–S3 of §16.1), the
   residuals above in one sentence each with a link to the guide, and that a vulnerability report
   of the sealed store goes the same private way. The section stands with the host's residuals
-  ("Sealed store" in SECURITY.md, 2026-11-18); the holder's three (one machine, root on the
-  holder's machine, fresh holder state) follow with 4j, and this box with them.
+  ("Sealed store" in SECURITY.md, 2026-11-18) and the holder's three (one machine, root on the
+  holder's machine, fresh holder state) since 4j-4.
 
 ## 4. Repository and legal
 

@@ -10,8 +10,9 @@ import { directListenParts } from "../sealed/direct.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
 import { signingKeyPort, startDirect, type DirectListener } from "./direct.js";
+import { ageEncrypter, type EncryptPort } from "./encrypt.js";
 import type { EventInput } from "./event-schema.js";
-import { alarmEvents, BoundedOnce, heldEvents, Notifier, refusedEvents, releaseEvents, spoolBrokenEvents, type ReleaseAnswer } from "./events.js";
+import { alarmEvents, BoundedOnce, heldEvents, Notifier, OTHER_CODE, refusedEvents, releaseEvents, resealEvents, resealFailedEvents, spoolBrokenEvents, type ReleaseAnswer } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
 import { IntegrityGate, integrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
 import { holderHost, readMachineId } from "./lock.js";
@@ -20,6 +21,7 @@ import { ownAuthKey } from "./own-key.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
 import { ReleaseDecisions } from "./release.js";
+import { resealScope, resealSigner, type ResealDeps, type ResealReport } from "./reseal.js";
 import { HeldRevocations, relayRound, rewindAfterPins, servedStrict, unlistedScopes, verifyBySshKeygen } from "./revocations.js";
 import { CallerSink, deliverySigner, EndpointSink, releaseToCaller, releaseToEndpoint, type CallerRelease, type EndpointRelease } from "./sinks.js";
 import { openState, type OpenedState } from "./state.js";
@@ -32,8 +34,9 @@ import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./ver
  * timer of its own, sends events and its heartbeat, and verifies the `standard` blobs the host serves (4e-2), also
  * while a stop stands; with `integrity_gate` set it runs the integrity gate (16.16 4f-1e-2). It takes revocations from
  * the host's relay in every poll and, with `direct` set, over the direct path (4h), in a fresh state and under a stop
- * too. Only with the `release` block it asks the host for requests and releases them (16.18 4i-6c); it re-seals
- * nothing yet (4j). While `fresh` is true or a stop stands no release passes.
+ * too. Only with the `release` block and the own unwrap it asks the host for requests and releases them (16.18 4i-6c)
+ * and re-seals the `standard` blobs of its scopes to its newest pinned standard epoch, at the start and after each pin of
+ * one (16.19 4j-4). While `fresh` is true or a stop stands no release and no re-seal passes.
  */
 
 export const POLL_MS = 60_000;
@@ -55,6 +58,8 @@ export interface HolderRuntime {
   uid: number;
   /** The own unwrap; absent in production, where `age` of the holder's file is checked and started (4e-2). */
   decrypt?: DecryptPort;
+  /** The encryption of the re-seal; absent in production, where it is the same checked `age` (16.19 4j-3). */
+  encrypt?: EncryptPort;
 }
 
 /** `/etc/machine-id`, or on macOS the platform UUID; the value `sealed-holder-same-machine` compares on the host (P17). */
@@ -118,6 +123,8 @@ interface Loop {
   channel: ChannelQueue;
   /** Null without the `release` block: then nothing of release is made. */
   release: ReleaseWiring | null;
+  /** Null where release is not wired (j9): then nothing is re-sealed. */
+  reseal: ResealRuns | null;
 }
 
 /** What a hello says besides the journal's head. */
@@ -338,6 +345,99 @@ export async function requestLoop(input: RequestLoopInput): Promise<void> {
   }
 }
 
+/** What the re-seal loop takes (16.19 4j-4): the deps of `resealScope` with the run's end as their signal. */
+export interface ResealLoopInput {
+  deps: ResealDeps & { signal: AbortSignal };
+  /** The scopes a run is asked for at the start: those the holder serves. */
+  served: () => string[];
+  /** Spools and sends events; never rejects (`send` of the run). */
+  send: (events: readonly EventInput[]) => Promise<void>;
+  once: Pick<BoundedOnce, "first">;
+  log: Pick<Logger, "info" | "warn">;
+}
+
+/**
+ * The re-seal under `run` (16.19 4j-4, j6): a run of each served scope at the start and one after each pin of a standard
+ * epoch, one run at a time, beside the poll loop so a run never holds the round the heartbeat reads. The runs due start
+ * once a poll round ended, the first one included: the host verifies one message of a holder at a time and answers
+ * another `503 keyholder-busy`, and the round's requests go through the plain client too. A run cut by a stop, a failure
+ * or the run's end is not resumed; the next pin, or the next start, takes what is left. `resealScope` decides per scope
+ * whether anything is due (the own head, the block, stop, `fresh` and the gate). An error it throws that is a
+ * `HolderError` ends that run with `sealed-reseal-halted` and its code, the loop goes on; any other ends the loop and the
+ * run, as in the request loop.
+ */
+export class ResealRuns {
+  private readonly due = new Set<string>();
+  private wake: (() => void) | null = null;
+
+  constructor(private readonly input: ResealLoopInput) {}
+
+  /** In a poll: a run of each scope that pinned a standard epoch (j6), started when the round ended. */
+  pinned(pins: readonly Pick<PinReport["pinned"][number], "scope" | "tier">[]): void {
+    for (const pin of pins) if (pin.tier === "standard") this.due.add(pin.scope);
+  }
+
+  /** A poll round ended: the runs due start now, unless runs are going already. */
+  roundEnded(): void {
+    this.wake?.();
+  }
+
+  /** Until the run's signal; never resolves early while it stands. */
+  async loop(): Promise<void> {
+    const { signal } = this.input.deps;
+    // A call, not the property: the run may end while a run of a scope is going, and each check must read it anew.
+    const ended = (): boolean => signal.aborted;
+    for (const scope of this.input.served()) this.due.add(scope);
+    while (!ended()) {
+      await this.idle(signal);
+      // What was due when the round ended; a scope pinned during these runs waits for the end of a later round.
+      const taken = [...this.due];
+      this.due.clear();
+      for (const scope of taken) {
+        if (ended()) break;
+        await this.runOnce(scope);
+      }
+    }
+  }
+
+  /** Waits for the end of a round or of the run. */
+  private idle(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((done) => {
+      const finish = (): void => {
+        signal.removeEventListener("abort", finish);
+        this.wake = null;
+        done();
+      };
+      this.wake = finish;
+      signal.addEventListener("abort", finish, { once: true });
+    });
+  }
+
+  private async runOnce(scope: string): Promise<void> {
+    const { deps, send, once, log } = this.input;
+    let report: ResealReport;
+    try {
+      report = await resealScope(deps, scope);
+    } catch (error) {
+      if (deps.signal.aborted) {
+        // A failure of its own after the run's end is still logged; the run's end itself is not.
+        if (!(error instanceof HolderError && error.code === "sealed-holder-run-ended")) log.warn("holder-reseal-failed", { code: error instanceof HolderError ? error.code : OTHER_CODE });
+        return;
+      }
+      if (!(error instanceof HolderError)) throw error;
+      log.warn("holder-reseal-failed", { code: error.code });
+      await send(resealFailedEvents(scope, error.code));
+      return;
+    }
+    if (report.verdict === "refused") log.warn("holder-reseal-refused", { status: report.status });
+    if (report.verdict === "ended" || report.verdict === "halted") {
+      log.info("holder-reseal", { verdict: report.verdict, resealed: report.resealed, skipped: report.skipped.length, ...(report.verdict === "halted" ? { reason: report.reason } : {}) });
+    }
+    await send(resealEvents(scope, report, once));
+  }
+}
+
 /**
  * The run's end as one controller whose reason is always a `HolderError` (S3 of the 4i-6a security review): an outcome's
  * POST or a report cut by it fails as a channel failure does and keeps the outcome, instead of throwing a bare
@@ -395,6 +495,7 @@ async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
     await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
     rewindAfterPins(loop.relay, report.pinned);
+    loop.reseal?.pinned(report.pinned);
     await relay(loop, signal);
     if (loop.verify !== null) {
       await verifyRound({
@@ -480,6 +581,35 @@ export function releaseOf(input: Omit<ReleaseWiringInput, "config" | "signEnv" |
   return releaseWiring({ ...rest, config: runtime.config, signEnv: runtime.signEnv, now: runtime.now, log: runtime.log, decrypt });
 }
 
+/** The encryption of the re-seal: the runtime's, or `age` of the holder's file once it passed its check. */
+function encryptOf(runtime: HolderRuntime): EncryptPort | { code: "sealed-age-missing" | "sealed-age-untrusted" } {
+  if (runtime.encrypt !== undefined) return runtime.encrypt;
+  const age = trustedAge(runtime.config, { uid: runtime.uid });
+  return age.ok ? ageEncrypter(age.age) : { code: age.code };
+}
+
+/**
+ * The re-seal under `run` (16.19 4j-4), made only where the wiring of release was made (the `release` block and the own
+ * unwrap, j9): the decisions' queue of that wiring, the run's gate, the own unwrap, the encryption, the `signing_key` and
+ * the plain client (4j-3). Without an encryption, which in production is the same checked `age` as the unwrap, the run
+ * logs why and re-seals nothing.
+ */
+function resealOf(
+  input: Omit<ResealLoopInput, "deps" | "log"> & { runtime: HolderRuntime; release: Pick<ReleaseWiring, "decisions"> | null; decrypt: ReturnType<typeof decryptOf> } & Pick<ResealDeps, "keygen" | "state" | "gate" | "channel"> & { signal: AbortSignal },
+): ResealRuns | null {
+  const { runtime, release, decrypt } = input;
+  if (release === null || typeof decrypt !== "function") return null;
+  const encrypt = encryptOf(runtime);
+  if (typeof encrypt !== "function") {
+    runtime.log.warn("holder-reseal-off", { code: encrypt.code });
+    return null;
+  }
+  const { config } = runtime;
+  const sign = resealSigner({ keygen: input.keygen, signingKey: config.signing_key, signEnv: runtime.signEnv });
+  const deps = { config, keygen: input.keygen, state: input.state, decisions: release.decisions, gate: input.gate, decrypt, encrypt, sign, channel: input.channel, now: runtime.now, signal: input.signal };
+  return new ResealRuns({ deps, served: input.served, send: input.send, once: input.once, log: runtime.log });
+}
+
 /** Whether the alarm `sealed-holder-verify-off` is due again: once per heartbeat period while verification is off. */
 export function verifyOffDue(lastAt: number | null, now: number): boolean {
   return lastAt === null || now - lastAt >= HEARTBEAT_INTERVAL_MS;
@@ -523,14 +653,22 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
       : null;
   const held = new HeldRevocations(state);
   const channel = new ChannelQueue({ client, signal: ending });
-  const release = releaseOf({ runtime, state, held, channel, decrypt, keygen: ctx.keygen, gate: () => integrityGate(integrity, ending), signal: ending, send: sendTo, once: alarmed });
-  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client, held, relay: { since: null }, channel, release };
+  const gate = (): Promise<"ok" | "off" | "refused"> => integrityGate(integrity, ending);
+  const release = releaseOf({ runtime, state, held, channel, decrypt, keygen: ctx.keygen, gate, signal: ending, send: sendTo, once: alarmed });
+  const reseal = resealOf({ runtime, release, decrypt, keygen: ctx.keygen, state, gate, channel: client, signal: ending, served: () => state.servedScopes(), send: sendTo, once: alarmed });
+  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client, held, relay: { since: null }, channel, release, reseal };
   const stopWatching = watchStops(loop, () => {
     stopCheckAt = Date.now();
   });
   let direct: DirectListener | null = null;
-  // The request loop's failure, if it ended by one; it never rejects, so `endRun` can wait for it before the lock goes.
+  // The failure of the request loop and of the re-seal loop, if one ended by one; neither rejects, so `endRun` can wait
+  // for both before the lock goes.
   let releasing: Promise<{ error: unknown } | null> = Promise.resolve(null);
+  let resealing: Promise<{ error: unknown } | null> = Promise.resolve(null);
+  const failing = (error: unknown): { error: unknown } => {
+    end.abort(runEnded());
+    return { error };
+  };
   try {
     runtime.log.info("holder-started", { state_id: state.current().state_id, fresh: state.current().fresh, start: state.started });
     if (config.direct !== undefined) {
@@ -545,15 +683,9 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
     if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
     if (integrity !== null) await integrity.prepare();
-    if (release !== null) {
-      releasing = requestLoop({ release, channel, signal: ending, log: runtime.log }).then(
-        () => null,
-        (error: unknown) => {
-          end.abort(runEnded());
-          return { error };
-        },
-      );
-    }
+    if (release !== null) releasing = requestLoop({ release, channel, signal: ending, log: runtime.log }).then(() => null, failing);
+    // After the gate's start, as release; its runs start once the first round ended (j6, j9).
+    if (reseal !== null) resealing = reseal.loop().then(() => null, failing);
     let offAlarmAt: number | null = null;
     // A call, not the property: SIGTERM may come during the poll, and the check after it must read it anew.
     const ended = (): boolean => ending.aborted;
@@ -567,6 +699,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
       // After the poll, so the pins the check reads are the newest; the check runs while a stop stands, as verification does.
       if (loop.integrity !== null) await loop.integrity.round(ending);
       if (ended()) break;
+      reseal?.roundEnded();
       await notifier.flush();
       await notifier.digestIfDue();
       roundAt = Date.now();
@@ -578,10 +711,10 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     heartbeat.stop();
     // Before the lock goes: no message is taken that the state could no longer hold.
     await direct?.close();
-    await endRun({ end, notifier, state, loop: releasing });
+    await endRun({ end, notifier, state, loop: Promise.all([releasing, resealing]) });
     runtime.log.info("holder-stopped", {});
   }
-  const failed = await releasing;
+  const failed = (await releasing) ?? (await resealing);
   if (failed !== null) throw failed.error;
 }
 
