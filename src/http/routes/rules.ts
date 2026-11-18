@@ -3,7 +3,8 @@ import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ruleRef, scopeOfRuleId } from "../../domain/ids.js";
 import { listRules, readRule, searchSettings } from "../../domain/rules.js";
 import { RelationKind, RuleId, ScopeName } from "../../domain/schemas.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError, validationFailed } from "../errors.js";
 
 const PositiveInt = z

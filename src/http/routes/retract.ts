@@ -2,7 +2,8 @@ import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { parseRetract, retract, type RetractError } from "../../decision/policy/retract.js";
 import { RULE_ID, ruleRef, scopeOfRuleId } from "../../domain/ids.js";
 import { searchSettings } from "../../domain/rules.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError, readJson, type ErrorExtra } from "../errors.js";
 
 function apiError(error: RetractError): ApiError {
