@@ -22,7 +22,7 @@ const SECRETS: ImapSecrets = { kind: "imap", password: "bridge-pass-not-real" };
 const OWNER = "feeder:proton";
 const HOUR_MS = 3_600_000;
 
-function feederOf(folders: ImapFeederConfig["folders"] = [{ path: "INBOX", scope: "acme" }, { path: "Sent", scope: "acme" }]): ImapFeederConfig {
+function feederOf(folders: ImapFeederConfig["folders"] = [{ path: "INBOX", scope: "acme", role: "received" }, { path: "Sent", scope: "acme", role: "sent" }]): ImapFeederConfig {
   return { id: "proton", kind: "imap", mailbox: "anna@example.org", host: "127.0.0.1", port: 1143, tls: "starttls", username: "anna@example.org", folders, poll_minutes: 5 };
 }
 
@@ -156,6 +156,18 @@ describe("imapRunner: one mail, one source", () => {
     expect(sources()).toEqual(["mail:<both@example.org>"]);
     expect(listener.jobs).toHaveLength(1);
     expect(acme.prepare("SELECT count(*) AS n FROM source_version").get()).toEqual({ n: 0 });
+    // Each folder's role is the folder of its sighting (architecture.md §17.3).
+    expect(acme.prepare("SELECT feeder, mailbox, folder FROM source_sighting ORDER BY folder").all()).toEqual([
+      { feeder: OWNER, mailbox: "anna@example.org", folder: "received" },
+      { feeder: OWNER, mailbox: "anna@example.org", folder: "sent" },
+    ]);
+  });
+
+  it("a login other than the mailbox stores the mail but sights it nowhere (architecture.md §17.3)", async () => {
+    imap.deliver("Sent", rawMail({ id: "assist@example.org" }));
+    await imapRunner({ ...feederOf(), username: "assistenz@example.org" }, SECRETS, deps(), imap.open).tick();
+    expect(sources()).toEqual(["mail:<assist@example.org>"]);
+    expect(acme.prepare("SELECT count(*) AS n FROM source_sighting").get()).toEqual({ n: 0 });
   });
 
   it("a new UIDVALIDITY re-reads the folder without a duplicate, a job or a deletion note", async () => {
@@ -223,7 +235,7 @@ describe("imapRunner: deleted upstream", () => {
 describe("imapRunner: wrong or missing scope", () => {
   it("does not move the cursor of a folder whose scope has no file, and reads it once the scope exists", async () => {
     imap.deliver("INBOX", rawMail({ id: "m1@example.org" }));
-    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "beta" }]), SECRETS, deps(), imap.open);
+    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "beta", role: "received" }]), SECRETS, deps(), imap.open);
     await runner.tick();
     expect(cursorOf(ops, OWNER, "folder:INBOX")).toBeNull();
     expect(imap.commands).not.toContain("EXAMINE INBOX");
@@ -240,7 +252,7 @@ describe("imapRunner: wrong or missing scope", () => {
   it("passes over a scope the instance does not know, and still reads the other folders", async () => {
     imap.deliver("INBOX", rawMail({ id: "m1@example.org" }));
     imap.deliver("Sent", rawMail({ id: "m2@example.org" }));
-    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "gamma" }, { path: "Sent", scope: "acme" }]), SECRETS, deps(), imap.open);
+    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "gamma", role: "received" }, { path: "Sent", scope: "acme", role: "sent" }]), SECRETS, deps(), imap.open);
     await runner.tick();
     expect(cursorOf(ops, OWNER, "folder:INBOX")).toBeNull();
     expect(sources()).toEqual(["mail:<m2@example.org>"]);
@@ -269,7 +281,7 @@ describe("imapRunner: what a message becomes", () => {
     imap.deliver("INBOX", rawMail({ id: "gross@example.org" }));
     imap.deliver("INBOX", rawMail({ id: "ok@example.org" }));
     imap.sizes.set(1, MAX_RAW_MAIL_BYTES + 1);
-    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "acme" }]), SECRETS, deps(), imap.open);
+    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "acme", role: "received" }]), SECRETS, deps(), imap.open);
     await runner.tick();
     expect(sources()).toEqual(["mail:<ok@example.org>"]);
     expect(runner.status().counters["refused:mail-too-large"]).toBe(1);
@@ -284,7 +296,7 @@ describe("imapRunner: what a message becomes", () => {
     const config = parseConfig(validConfig());
     storeNotified(acme, built.request, { feeder: "feeder:gmail-one", now: clock, search: searchSettings(config), approval: config.approval, release: undefined, log: deps().log }, { listener, extract: true });
     imap.deliver("INBOX", bytes);
-    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "acme" }]), SECRETS, deps(), imap.open);
+    const runner = imapRunner(feederOf([{ path: "INBOX", scope: "acme", role: "received" }]), SECRETS, deps(), imap.open);
     await runner.tick();
     expect(runner.status().counters.foreign_copy).toBe(1);
     expect(itemsWithPrefix(ops, OWNER, "imap:INBOX:").map((i) => [i.source_id, i.state])).toEqual([["mail:<beide@example.org>", "present"]]);

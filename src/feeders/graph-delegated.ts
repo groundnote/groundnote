@@ -146,7 +146,7 @@ export function graphDelegatedRunner(feeder: GraphDelegatedFeederConfig, deps: D
     return OK;
   }
 
-  async function takeMail(db: Db, id: string): Promise<Step> {
+  async function takeMail(db: Db, id: string, folder: "inbox" | "sentitems"): Promise<Step> {
     const externalId = `graph:${id}`;
     if (itemOf(deps.ops, owner, externalId)?.state === "present") {
       counters.count("message_known");
@@ -184,7 +184,7 @@ export function graphDelegatedRunner(feeder: GraphDelegatedFeederConfig, deps: D
       case "request": {
         pendingAttachments.delete(id);
         const request = fetched.request;
-        const outcome = storeRequest(ingest, feeder.id, db, request);
+        const outcome = storeRequest(ingest, feeder.id, db, request, { sighting: { mailbox: feeder.mailbox, folder: folder === "sentitems" ? "sent" : "received" } });
         if (outcome.kind === "conflict") return refused(`conflict-${outcome.reason}`);
         counters.count(outcome.kind === "foreign-copy" ? "foreign_copy" : outcome.stored.created ? "stored" : "unchanged");
         saveItem(deps.ops, owner, { external_id: externalId, scope: feeder.scope, source_id: request.source.id, state: "present" }, deps.now());
@@ -205,7 +205,7 @@ export function graphDelegatedRunner(feeder: GraphDelegatedFeederConfig, deps: D
     }
     if (!listed.ok) return listed.kind === "not-found" ? { ok: false, code: "folder-not-found", retryAtMs: null } : failureStep(listed, deps.now().getTime());
     for (const id of listed.value.ids) {
-      const step = await takeMail(db, id);
+      const step = await takeMail(db, id, folder);
       if (!step.ok) return step;
     }
     // A run stopped at its limit is not a success: a restart must still read from before the unread rest.

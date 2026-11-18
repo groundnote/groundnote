@@ -39,7 +39,10 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   rule: ["id", "created_at", "created_by"],
   entity: ["id", "scope", "created_at", "created_by"],
   entity_closure: ["ancestor_id", "descendant_id"],
-  classification: ["rule_id", "ruleset", "mode", "classes", "exceptions", "patterns", "detector", "sender", "sender_basis", "model", "outcome", "reasons", "basis", "classified_at"],
+  classification: ["rule_id", "ruleset", "mode", "classes", "exceptions", "patterns", "detector", "sender", "sender_basis", "model", "outcome", "reasons", "basis", "classified_at", "trust", "trust_bases"],
+  // §17.3 (E-008 V6): where a feeder found a mail; ids, the operator's own mailbox address, an enum and a time, no text
+  // of the source, so a source's tombstone leaves it.
+  source_sighting: ["source_id", "feeder", "mailbox", "folder", "first_seen_at"],
   secret_finding: ["source_id", "ruleset", "patterns", "grant_id", "channel", "found_at"],
   redaction: ["id", "target", "category", "decided_by", "decided_by_identity", "redacted_at"],
   redaction_seal: [],

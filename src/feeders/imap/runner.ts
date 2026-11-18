@@ -127,7 +127,9 @@ export function imapRunner(feeder: ImapFeederConfig, secrets: ImapSecrets, deps:
       return;
     }
     noteReplaced(ingest, feeder.id, "imap-mail", built.replaced);
-    const outcome = storeRequest(ingest, feeder.id, db, built.request);
+    // The login names the account read; only when it is the mailbox itself is the folder a fact of that mailbox (§17.3).
+    const sighting = feeder.username.toLowerCase() === feeder.mailbox ? { sighting: { mailbox: feeder.mailbox, folder: folder.role } } : {};
+    const outcome = storeRequest(ingest, feeder.id, db, built.request, sighting);
     if (outcome.kind === "conflict") {
       refuse("source-conflict");
       return;

@@ -193,6 +193,46 @@ describe("delta sync", () => {
     expect(graph.to("GET", mailPath())).toHaveLength(1);
   });
 
+  it("sights the mail in each folder: a repeat store from sentitems adds the sent sighting (architecture.md §17.3)", async () => {
+    stores.scopes.create("acme");
+    const sentId = "AAMkAGraphMessage-sent=";
+    const sentDelta = `/users/${encodeURIComponent(MAILBOX)}/mailFolders/sentitems/messages/delta`;
+    answerMail();
+    graph.on("GET", mailPath(sentId), () => json(mailAnswer()));
+    graph.on("GET", `${mailPath(sentId)}/attachments`, () => json(JSON.stringify({ value: [{ id: "att-1", name: "a.txt", contentType: "text/plain", size: 3, isInline: false }] })));
+    graph.on("POST", TOKEN_PATH, () => tokenAnswer("refresh-two"));
+    graph.on("GET", DELTA_PATH, () => json(JSON.stringify({ value: [{ id: MESSAGE_ID }], "@odata.deltaLink": DELTA_LINK })));
+    graph.on("GET", sentDelta, () => json(JSON.stringify({ value: [{ id: sentId }], "@odata.deltaLink": `https://graph.microsoft.com/v1.0${sentDelta}?$deltatoken=s` })));
+    const { runner } = setup({ folders: ["inbox", "sentitems"] });
+    await runner.tick();
+    const db = stores.scopes.open("acme");
+    expect(db.prepare("SELECT count(*) FROM source_version").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT source_id, source_version, feeder, mailbox, folder FROM source_sighting ORDER BY folder").all()).toEqual([
+      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "received" },
+      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "sent" },
+    ]);
+  });
+
+  it("a Sent copy with other content is a new version, and only that version is sighted as sent", async () => {
+    stores.scopes.create("acme");
+    const sentId = "AAMkAGraphMessage-sent=";
+    const sentDelta = `/users/${encodeURIComponent(MAILBOX)}/mailFolders/sentitems/messages/delta`;
+    answerMail();
+    graph.on("GET", mailPath(sentId), () => json(mailAnswer({ body: { contentType: "text", content: "Die echte Fassung aus dem Gesendet-Ordner." } })));
+    graph.on("GET", `${mailPath(sentId)}/attachments`, () => json(JSON.stringify({ value: [{ id: "att-1", name: "a.txt", contentType: "text/plain", size: 3, isInline: false }] })));
+    graph.on("POST", TOKEN_PATH, () => tokenAnswer("refresh-two"));
+    graph.on("GET", DELTA_PATH, () => json(JSON.stringify({ value: [{ id: MESSAGE_ID }], "@odata.deltaLink": DELTA_LINK })));
+    graph.on("GET", sentDelta, () => json(JSON.stringify({ value: [{ id: sentId }], "@odata.deltaLink": `https://graph.microsoft.com/v1.0${sentDelta}?$deltatoken=s` })));
+    const { runner } = setup({ folders: ["inbox", "sentitems"] });
+    await runner.tick();
+    const db = stores.scopes.open("acme");
+    expect(db.prepare("SELECT max(version) FROM source_version").pluck().get()).toBe(2);
+    expect(db.prepare("SELECT source_version, folder FROM source_sighting ORDER BY source_version").all()).toEqual([
+      { source_version: 1, folder: "received" },
+      { source_version: 2, folder: "sent" },
+    ]);
+  });
+
   it("an expired refresh token is token-expired: no mailbox is read and the code says to sign in", async () => {
     stores.scopes.create("acme");
     graph.on("POST", TOKEN_PATH, () => tokenError("invalid_grant", [70008]));

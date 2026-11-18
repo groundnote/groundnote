@@ -6,7 +6,7 @@ import { addPending, cursorOf, itemOf } from "../../../src/connectors/runtime/st
 import { FakeSourceVersionListener } from "../../../src/contracts/fakes/index.js";
 import type { Db } from "../../../src/db/connection.js";
 import { buildRawMailRequest, storeRequest, trustedAuthOf } from "../../../src/feeders/ingest.js";
-import { gmailRunner, GMAIL_PENDING_REF } from "../../../src/feeders/gmail/runner.js";
+import { gmailFolderOf, gmailRunner, GMAIL_PENDING_REF } from "../../../src/feeders/gmail/runner.js";
 import { parseRawMail } from "../../../src/feeders/mail-parse.js";
 import { FeederCounters } from "../../../src/feeders/ops-tables.js";
 import { jsonLogger } from "../../../src/log.js";
@@ -89,6 +89,18 @@ describe("first sync", () => {
     expect(acme.prepare("SELECT link FROM source WHERE id = 'mail:<a1@example.org>'").get()).toEqual({ link: "https://mail.google.com/mail/u/0/#all/m1" });
     expect(itemOf(ops, OWNER, "gmail:m1")).toMatchObject({ scope: "acme", source_id: "mail:<a1@example.org>", state: "present" });
     expect(runner.status()).toMatchObject({ owner: OWNER, kind: "gmail", failing: null, items: { present: 2, gone: 0 }, last_success_at: NOW.toISOString() });
+    expect(acme.prepare("SELECT source_id, folder FROM source_sighting ORDER BY source_id").all()).toEqual([
+      { source_id: "mail:<a1@example.org>", folder: "received" },
+      { source_id: "mail:<a2@example.org>", folder: "sent" },
+    ]);
+  });
+
+  it("sights by label: SENT is sent, a draft nowhere (architecture.md §17.3)", () => {
+    expect(gmailFolderOf(["INBOX"])).toBe("received");
+    expect(gmailFolderOf(["SENT"])).toBe("sent");
+    expect(gmailFolderOf(["SENT", "INBOX"])).toBe("sent");
+    expect(gmailFolderOf(["DRAFT"])).toBeNull();
+    expect(gmailFolderOf(["SENT", "DRAFT"])).toBeNull();
   });
 
   it("renews the watch with the topic and labels, then not again within 24 h", async () => {
