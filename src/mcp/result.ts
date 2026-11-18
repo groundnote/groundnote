@@ -26,6 +26,7 @@ export type ToolErrorCode =
   | "answer-too-large"
   | "sealed-off"
   | "sealed-scope-off"
+  | "ref-invalid"
   | SealCode
   | DraftCode
   | "internal";

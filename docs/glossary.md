@@ -307,7 +307,7 @@ both readable by the service.
 | Metadaten (versiegelt) · Liste über Zusammenführungen | sealed metadata (`SealedMeta`; `GET /v1/sealed`, `resolve`, `sealed_list`, `sealed_resolve`) · `merged_from` | what `read` sees of a version: kind, form, subject, status, origin, confirmation, tier, verification, the two days as stated by the host, a document's media type and size bucket; never value, label or blob hash. A list for an entity also shows the entries of entities merged into it, their subject unchanged, and names those entities' ids in `merged_from` (architecture.md §16.15 5b, proposed) |
 | Siegel (des Grabsteins) | tombstone seal (`redaction_seal`) | **not** a sealed entry; closes a redaction tombstone (redaction.md §1). Deleting a sealed entry writes such a tombstone; prose says "tombstone seal" versus "sealed entry" |
 
-## Trust levels ([architecture.md](architecture.md) §17, status: V1 built, rest proposed, D444)
+## Trust levels ([architecture.md](architecture.md) §17, status: V1 built, rest proposed, D445)
 
 | German | English | Notes |
 |---|---|---|

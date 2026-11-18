@@ -6,7 +6,7 @@ This guide runs Groundnote as a normal service on Linux or macOS. Docker is the 
 ## Prerequisites
 
 - Linux or macOS, on an encrypted disk (see [Encrypt the disk](#encrypt-the-disk)).
-- Node.js 22 or newer (`engines.node` is `>=22`), `git`, `openssl`.
+- Node.js 22.13 or newer (`engines.node` is `>=22.13`; the PDF reader needs Node's `--permission`), `git`, `openssl`.
 - `corepack`, which ships with Node. It installs the exact pnpm version the project pins
   (`pnpm@11.10.0` in `package.json`).
 - The `age` or `rage` command line tool. The service encrypts backups with its own library and does not need it. You need it to open a backup by

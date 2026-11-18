@@ -22,6 +22,8 @@ export type HolderCode =
   | "sealed-holder-state-corrupt"
   | "sealed-holder-state-permissions"
   | "sealed-holder-state-released"
+  | "sealed-holder-journal-broken"
+  | "sealed-hash-pin-conflict"
   | "sealed-holder-fresh-unlisted"
   | "sealed-first-use-mismatch"
   | "sealed-first-use-no-bootstrap"

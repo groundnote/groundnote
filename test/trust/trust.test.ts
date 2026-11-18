@@ -13,7 +13,7 @@ import { addClassification, addRule, run, searchScopes } from "../search/support
 
 /* V1 of architecture.md §17.10: default view and marking. Test data is invented. */
 
-describe("default view holds every mandatory exception (§17.2, D444)", () => {
+describe("default view holds every mandatory exception (§17.2, D445)", () => {
   it("derives the held exceptions from MANDATORY_EXCEPTIONS, so a new one is held without a change", () => {
     expect(HELD_EXCEPTIONS).toBe(MANDATORY_EXCEPTIONS);
   });

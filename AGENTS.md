@@ -16,7 +16,7 @@ commands, the expected output, a check and a way back for every step.
 
 ## If you are changing the code
 
-Requirements: Node.js 22 or newer and pnpm (the version in `package.json` → `packageManager`).
+Requirements: Node.js 22.13 or newer and pnpm (the version in `package.json` → `packageManager`).
 
 ```sh
 pnpm install
