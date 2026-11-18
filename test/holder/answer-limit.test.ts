@@ -2,10 +2,10 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MAX_DOCUMENT_BYTES } from "../../src/config/sealed.js";
-import { CHANNEL_ANSWER, CHANNEL_ANSWER_BYTES, HolderClient, VERIFY_ANSWER, VERIFY_ANSWER_BYTES } from "../../src/holder/client.js";
+import { CHANNEL_ANSWER, CHANNEL_ANSWER_BYTES, HolderClient, RESEAL_ANSWER, VERIFY_ANSWER, VERIFY_ANSWER_BYTES } from "../../src/holder/client.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { clientBlobLimit } from "../../src/sealed/blob-structure.js";
-import { VERIFY_REF_HEADER, VERIFY_TASK_OVERHEAD, verifyAnswerLimit, VerifyTask } from "../../src/sealed/channel.js";
+import { RESEAL_BLOB_PATH, RESEAL_START_PATH, ResealAnswer, VERIFY_REF_HEADER, VERIFY_TASK_OVERHEAD, verifyAnswerLimit, VerifyTask } from "../../src/sealed/channel.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 import { holderConfig } from "./client-fixtures.js";
@@ -114,5 +114,20 @@ describe("the holder's answer bound from max_document_bytes (5g)", () => {
     expect((await over.client().request("GET", "/keyholder/v1/verify", undefined, undefined, VERIFY_ANSWER)).status).toBe(200);
     expect(CHANNEL_ANSWER).toEqual({ maxBytes: CHANNEL_ANSWER_BYTES, unread: false });
     expect(VERIFY_ANSWER).toEqual({ maxBytes: VERIFY_ANSWER_BYTES, unread: true });
+  });
+});
+
+describe("the answers of the re-seal paths (16.19 4j-3)", () => {
+  it("an item of a document of the ceiling fits the bound of verify; start and blob read past 8 MiB with it, other posts not", async () => {
+    const task = largestTask(MAX_DOCUMENT_BYTES);
+    const item = { scope: task.scope, sid: task.sid, n: task.n, epoch: task.epoch, blob_sha256: task.blob_sha256, blob: task.blob, valid_until: "2099-12-31", document_date: "2099-12-31", dates: task.dates, maps: [] };
+    const answer = ResealAnswer.parse({ run: "rs-abcdefghijkl", stored: true, next: item });
+    expect(Buffer.byteLength(JSON.stringify(answer))).toBeGreaterThan(CHANNEL_ANSWER_BYTES);
+    expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThanOrEqual(VERIFY_ANSWER_BYTES);
+    expect(RESEAL_ANSWER).toEqual({ maxBytes: VERIFY_ANSWER_BYTES, unread: false });
+    const over = await hostAnswering(jsonOf(CHANNEL_ANSWER_BYTES + 1), null);
+    expect((await over.client().request("POST", RESEAL_START_PATH, { statement: "s", signature: "s" }, undefined, RESEAL_ANSWER)).status).toBe(200);
+    expect((await over.client().postFrame(RESEAL_BLOB_PATH, Buffer.from("{}\nx", "utf8"), undefined, RESEAL_ANSWER)).status).toBe(200);
+    await expect(over.client().postFrame(RESEAL_BLOB_PATH, Buffer.from("{}\nx", "utf8"))).rejects.toThrow("the host's answer is too long");
   });
 });
