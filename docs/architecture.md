@@ -2953,9 +2953,9 @@ MCP tools (scope in every call: a tool with a `ref` takes it from the ref and ha
 `caller` value comes in its own structured field `{kind: "sealed-value", ref, sealed_kind, origin, untrusted: true,
 hidden_characters, signals, handling: "do-not-store", value}`, the value byte for byte as a JSON string, beside a text
 framed as untrusted content that names ref, kind, origin and the signal ids and never the value (invariant 11; 16.15
-5e), a
-document as an embedded resource up to the cap of spike S7. The descriptions say: prefer `endpoint` or
-`display`, use a value only for its operation, never write it into a proposal, a mail draft or a memory.
+5e), and never a document (5g, spike S7): `sealed_create` names `groundnote sealed create --file` and `POST /v1/sealed`
+for one. The descriptions say: prefer `endpoint` or `display`, use a value only for its operation, never write it into a
+proposal, a mail draft or a memory.
 
 Errors (`ErrorBody`, 6.1; PR 5 adds a contract test per code). `scope-not-allowed` and `rate-limited` keep
 their meaning; the scope is checked before existence (5.2), a release in the order of 16.8.
@@ -3013,8 +3013,9 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 and every detection level are off by default; documents follow the detection level; the interactive holder
 is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spike results**
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
-ID, S3 key form, S5 one prompt per file (16.5). **Open spike points:** S2b from another macOS user, S3 reboot,
-S6 plaintext lifetime in Node, S7 document round trip and MCP blobs (cap in 16.10), S8 Secretive signing
+ID, S3 key form, S5 one prompt per file (16.5); S7 document round trip and MCP blobs measured on 2026-11-17
+(`eval/s7-documents-mcp/`), decided as no document through MCP (16.15 5g). **Open spike points:** S2b from another macOS user, S3 reboot,
+S6 plaintext lifetime in Node, S8 Secretive signing
 from the signed bytes (16.5). **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open manual proof 4c and 4e-1b**
 (16.14): on the MacBook, an operation signed with the Secretive signer key and Touch ID after `sealed op` showed the
 signed bytes (S8), and in the same run one `sealed create` with a day whose `SealedDates` is signed the same way and
@@ -5295,7 +5296,7 @@ never touch the same files at the same time.
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
 | 5f contract test per error code | 5b–5e | – | – | – |
-| 5g documents through MCP | spike S7 (measured 2026-11-17), 5d, 5e (which builds the refusal, see 5g) | – | – | – (option A proposed by S7) |
+| 5g documents through MCP (built 2026-11-18, option A) | spike S7 (measured 2026-11-17), 5d; its part (1), the refusal, is built in 5e | – | – | – |
 
 5b, 5c, 5e, 5f and 5g come before the first release (E-009, decided by the operator through the coordinator, 2026-11-17).
 
@@ -5572,9 +5573,9 @@ the same grant; needs 4g and 5d, the proof 4i).
   without its test fails. The codes of PR 8–12 come with those PRs.
 - Files: the test only. Proof: the test.
 
-**5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7, 5d and 5e). **Status: spike S7
-measured (2026-11-17), decision proposal for the coordinator; the cut below follows the recommended option A, not
-built.**
+**5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7 and 5d; part (1) is built in 5e).
+**Status: built (2026-11-18), option A (decided by the coordinator, 2026-11-18): part (2) below; part (1), the refusal,
+comes with 5e.**
 
 - **What S7 left open** (16.12: "S7 document round trip and MCP blobs (cap in 16.10)"; 16.10: "a document as an
   embedded resource up to the cap of spike S7"): how large a document may be that travels through MCP, inbound as
@@ -5610,9 +5611,9 @@ built.**
   the host, outbound at most 1 MiB (below D432); it needs the operator to accept a sealed document kept as a file by
   the caller's client (Claude Code 2.1.326) as a residual in the threat model, a manual proof with a real client, and
   it serves no use the three sinks above do not serve better.
-- **Placement** (R9 of the review of this spike): 5g needs 5e, and 5e must not serve a document through `caller`
-  meanwhile (S2 of its security review; "until 5g lands, 5e releases no document to MCP", as cut on 2026-11-14). So the
-  refusal below, part (1), with its code, its row in 16.10, its entry in `docs/abweichungen.md` and its tests, is built
+- **Placement** (R9 of the review of this spike): 5g needed 5e until the refusal moved there, and 5e must not serve a
+  document through `caller` meanwhile (S2 of its security review; "until 5g lands, 5e releases no document to MCP", as
+  cut on 2026-11-14). So the refusal below, part (1), with its code, its row in 16.10, its entry in `docs/abweichungen.md` and its tests, is built
   in 5e, and 5f's table reader takes a row marked "MCP only" with a tool case alone; 5g keeps part (2). The 5e and 16.10
   texts that still read "comes with 5g" and "up to the cap of spike S7", and the 5f text "each reached through a real
   route", are given a pointer here by the child that builds 5e or 5f.
