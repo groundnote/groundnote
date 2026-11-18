@@ -389,8 +389,9 @@ export const SENDER_IGNORED_PATTERNS: readonly ClassPatternId[] = ["pd-email"];
 
 /**
  * Patterns that make neither P nor the window N sensitive for `external-sensitive` (r15): an address names a contact,
- * and every mail is external, so the address alone raised the exception on 126 of 186 mail proposals that carried
- * it (r3 runs, D448, issue #335). The class `personal-data` and its other patterns still count.
+ * and every mail is external, so an address held almost every mail proposal: on the r3 runs `external-sensitive`
+ * fell from 186 to 95 of 196 mail proposals without it (D448, issue #335). The class `personal-data` and its other
+ * patterns still count.
  */
 export const SENSITIVE_IGNORED_PATTERNS: readonly ClassPatternId[] = ["pd-email"];
 
