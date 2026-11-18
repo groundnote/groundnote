@@ -152,9 +152,9 @@ two loud. That judgement is the history line's `wrong_verdict` (`ok`, `drift`, `
 from `verdict`: the first run on a new copy, the one with judged heads, stays `no-baseline` (exit 2), and a loud
 `wrong_verdict` ends the run with exit 1 beside it. The numbers line prints `wrong_verdict=`, the summary line adds
 `unbestätigt_falsch <verdict>` when it had a basis. `report` marks a `standard` value of a line before V5 with `*`
-(confirmed heads only then). Two passes must rank the default request alike too, else the run is `unstable`. Stage 2 answers in the shape hq reads (§4): the four case metrics and `default_top5`, now from the default
-request; the other numbers stay with stage 1 until hq reads them, and the verdicts need the previous run's refs,
-which never leave the server.
+(confirmed heads only then). Two passes must rank the default request alike too, else the run is `unstable`. Stage 2 answers in the shape hq reads (§4): the four case metrics and, from the default request,
+`default_top5`, `default_top1`, `default_confirmed_share` and `unconfirmed_off_target`; the verdicts stay with stage 1,
+since they need the previous run's refs, which never leave the server.
 
 Stage 1 measures stage a by default (§7.8); a comparison run with `--stages ab --model <id>` needs stage b
 on every search, and a search without it ends the scope with `stage-b-missing`, never with stage-a numbers.
@@ -297,7 +297,7 @@ export const EvalUseAnswer = z.object({
     cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
     metrics: z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict(),
     by_art: z.object({ question: z.object({ top1: Fraction, top5: Fraction }).strict(), mail: z.object({ top1: Fraction, top5: Fraction }).strict() }).strict(),
-    reported: z.object({ recall_at_5: Fraction, default_top5: Fraction, wrong_top1_message: Fraction, fidelity_source_unknown: Int, stage_b_ran: Int, vectors_missing: Int, duration_ms: Int }).strict(),
+    reported: z.object({ recall_at_5: Fraction, default_top5: Fraction, default_top1: Fraction, default_confirmed_share: Fraction, unconfirmed_off_target: Fraction, wrong_top1_message: Fraction, fidelity_source_unknown: Int, stage_b_ran: Int, vectors_missing: Int, duration_ms: Int }).strict(),
   }).strict()),
 }).strict();
 ```
@@ -310,8 +310,12 @@ prints `nutzen.<key>=<zahl>`; any other key or a non-number ends with 65. Keys:
 `nutzen.faelle.{frage,mail,negativ}`, `nutzen.{top1,top5,zitattreue,falsch}.{zaehler,nenner}`,
 `nutzen.frage.{top1,top5}.{zaehler,nenner}`, `nutzen.mail.{top1,top5}.{zaehler,nenner}`,
 `nutzen.recall5.{zaehler,nenner}`, `nutzen.standard_top5.{zaehler,nenner}` (`default_top5`),
+`nutzen.standard_top1.{zaehler,nenner}` (`default_top1`), `nutzen.standard_bestaetigt.{zaehler,nenner}`
+(`default_confirmed_share`), `nutzen.unbestaetigt_daneben.{zaehler,nenner}` (`unconfirmed_off_target`),
 `nutzen.falsch_top1_mail.{zaehler,nenner}`, `nutzen.quelle_unbekannt`, `nutzen.stufe_b_lief`,
-`nutzen.vektoren_fehlen`, `nutzen.dauer_ms`, `nutzen.fehler.<code>=1`: 29 lines per scope. All match the
+`nutzen.vektoren_fehlen`, `nutzen.dauer_ms`, `nutzen.fehler.<code>=1`: 35 lines per scope (29 before V5). Reader and
+server change together: an answer with a key the reader does not admit, or without one it expects, ends with 65, so
+hq's deploy bundle installs the reader of its own state (G1) in the same run as the image. All match the
 wrapper's line gate (`^[a-z][a-z0-9_.:-]{0,120}=…`). Codes of a scope (`error` in the answer):
 `use-set-invalid`, `too-many-cases`, `time-budget`, `run-failed`. Codes of the whole call (HTTP error, no
 answer): `eval-dir-unset` (409, no `GROUNDNOTE_EVAL_DIR`), `scope-unknown` (400), `backup-running` (409, the

@@ -10510,10 +10510,10 @@ is unjudged. The alarm compares the run's wrong heads with what the baseline's s
 one head more drift, two loud, read across frozen copies, as `wrong_verdict` beside the case verdict, which stays
 `no-baseline` on a new copy (a loud one ends the run with exit 1). History and baseline are `v: 2` (`eval/nutzen/history.ts`);
 lines and baselines of `v: 1` stay readable, and `default_top1`/`default_top5` alarm only against a baseline of
-`v: 2`. Stage 2 is not as written: its answer keeps the shape hq's reader checks key by key (`groundnote-lesen
-nutzen`), with `default_top5` now from the default request; the other numbers of this table are stage 1's until hq
-reads them (a change in hq with its root step), and stage 2 reads no verdicts, since the previous run's refs never
-leave the server.
+`v: 2`. Stage 2 is not as written: it answers `default_top5`, `default_top1`, `default_confirmed_share` and
+`unconfirmed_off_target` from the default request, the keys hq's reader admits since hq changed `groundnote-lesen
+nutzen` (installed by the deploy bundle's G1 together with this image); it reads no verdicts, since the previous
+run's refs never leave the server.
 
 ### 17.9 Security answers (for the security review of V1, V3a–V3c, V4, V6–V9)
 
