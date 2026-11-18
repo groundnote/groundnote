@@ -10376,7 +10376,8 @@ request of positive cases (what an agent sees); `default_confirmed_share` and `u
 verdict is a person's newest decision (`origin = 'grant'`, `person:*`, `confirm`/`review` right, `reject`/`revoke`
 wrong) on the statement at or after the version shown (`src/quality/nutzen/verdicts.ts`); a ref whose version is gone
 is unjudged. The alarm compares the run's wrong heads with what the baseline's share predicts for its judged heads,
-one head more drift, two loud, read across frozen copies. History and baseline are `v: 2` (`eval/nutzen/history.ts`);
+one head more drift, two loud, read across frozen copies, as `wrong_verdict` beside the case verdict, which stays
+`no-baseline` on a new copy (a loud one ends the run with exit 1). History and baseline are `v: 2` (`eval/nutzen/history.ts`);
 lines and baselines of `v: 1` stay readable, and `default_top1`/`default_top5` alarm only against a baseline of
 `v: 2`. Stage 2 is not as written: its answer keeps the shape hq's reader checks key by key (`groundnote-lesen
 nutzen`), with `default_top5` now from the default request; the other numbers of this table are stage 1's until hq

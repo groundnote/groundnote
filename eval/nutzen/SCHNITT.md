@@ -148,7 +148,11 @@ verdict on each at or after the version shown (`src/quality/nutzen/verdicts.ts`)
 rejected or revoked wrong (`unconfirmed_wrong`), none or a ref gone is `unconfirmed_unjudged`. `unconfirmed_wrong`
 alarms only from 20 judged heads, in the run and in the baseline, and is compared with the baseline's share across
 frozen copies (the verdicts come from a later copy than the heads): one head more than the share predicts is drift,
-two loud. Stage 2 answers in the shape hq reads (§4): the four case metrics and `default_top5`, now from the default
+two loud. That judgement is the history line's `wrong_verdict` (`ok`, `drift`, `loud`, `none` without a basis), apart
+from `verdict`: the first run on a new copy, the one with judged heads, stays `no-baseline` (exit 2), and a loud
+`wrong_verdict` ends the run with exit 1 beside it. The numbers line prints `wrong_verdict=`, the summary line adds
+`unbestätigt_falsch <verdict>` when it had a basis. `report` marks a `standard` value of a line before V5 with `*`
+(confirmed heads only then). Two passes must rank the default request alike too, else the run is `unstable`. Stage 2 answers in the shape hq reads (§4): the four case metrics and `default_top5`, now from the default
 request; the other numbers stay with stage 1 until hq reads them, and the verdicts need the previous run's refs,
 which never leave the server.
 

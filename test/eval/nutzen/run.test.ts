@@ -150,7 +150,7 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     const w = world();
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
-    expect(w.out[1]).toMatch(/^acme verdict=no-baseline stages=a cases\.question=1 cases\.mail=0 cases\.negative=1 top1=1\/1 top5=1\/1 quote_fidelity=\d+\/\d+ false_hits=\d\/1 /);
+    expect(w.out[1]).toMatch(/^acme verdict=no-baseline wrong_verdict=none stages=a cases\.question=1 cases\.mail=0 cases\.negative=1 top1=1\/1 top5=1\/1 quote_fidelity=\d+\/\d+ false_hits=\d\/1 /);
     expect(w.out[2]).toMatch(/^acme no-baseline top1 1\/1 top5 1\/1 zitat \d+\/\d+ falsch \d\/1 standard 1\/1$/);
     expect(w.runDirModes).toEqual([]);
     expect(mode(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(0o600);
@@ -179,10 +179,11 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     const lines = history(w.dir)
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as { v: number; unconfirmed_refs: string[]; reported: { unconfirmed_wrong: unknown } });
-    expect(lines.map((line) => [line.v, line.unconfirmed_refs, line.reported.unconfirmed_wrong])).toEqual([
-      [2, ["rule/acme-0002@1"], { numerator: 0, denominator: 0 }],
-      [2, [], { numerator: 1, denominator: 1 }],
+      .map((line) => JSON.parse(line) as { v: number; unconfirmed_refs: string[]; reported: { unconfirmed_wrong: unknown }; verdict: string; wrong_verdict: string });
+    // without a baseline both runs stay no-baseline, and one judged head is no basis for an alarm
+    expect(lines.map((line) => [line.v, line.unconfirmed_refs, line.reported.unconfirmed_wrong, line.verdict, line.wrong_verdict])).toEqual([
+      [2, ["rule/acme-0002@1"], { numerator: 0, denominator: 0 }, "no-baseline", "none"],
+      [2, [], { numerator: 1, denominator: 1 }, "no-baseline", "none"],
     ]);
   });
 
@@ -192,7 +193,7 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(await main(["run"], w.deps)).toBe(2);
     expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
     expect(await main(["run", ...AB], w.deps)).toBe(2);
-    expect(w.out.at(-2)).toMatch(new RegExp(`^acme verdict=no-baseline stages=ab model=${GRANITE.id} .* stage_b_ran=3 vectors_missing=0 `));
+    expect(w.out.at(-2)).toMatch(new RegExp(`^acme verdict=no-baseline wrong_verdict=none stages=ab model=${GRANITE.id} .* stage_b_ran=3 vectors_missing=0 `));
     expect(w.runDirModes).toEqual([0o700]);
     expect(runDirs(w.dir)).toEqual([]);
   });
@@ -227,14 +228,20 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(await main(["report", "--last", "0"], w.deps)).toBe(64);
   });
 
-  it("no case text, quote, source id or ref reaches stdout, stderr or the history", async () => {
+  it("no case text, quote, source id or ref reaches stdout or stderr; the history holds refs only as unconfirmed_refs", async () => {
     const w = world();
-    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(true)], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
     expect(await main(["run", ...AB], w.deps)).toBe(2);
     expect(await main(["report"], w.deps)).toBe(0);
-    const seen = [...w.out, ...w.err, ...writes, history(w.dir)].join("\n");
-    for (const secret of [QUOTE, QUESTION, NEGATIVE, MAIL, "gu-fixture-run", "Haken", "rule/acme-", "acme-0001"]) expect(seen).not.toContain(secret);
+    const lines = history(w.dir)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.map((line) => line.unconfirmed_refs)).toEqual([["rule/acme-0002@1"], ["rule/acme-0002@1"]]);
+    const withoutRefs = lines.map((line) => JSON.stringify({ ...line, unconfirmed_refs: [] })).join("\n");
+    const seen = [...w.out, ...w.err, ...writes, withoutRefs].join("\n");
+    for (const secret of [QUOTE, PROPOSED_QUOTE, QUESTION, NEGATIVE, MAIL, "gu-fixture-run", "Haken", "Hamburg", "rule/", "acme-000"]) expect(seen).not.toContain(secret);
     expect(writes).toEqual([]);
   });
 

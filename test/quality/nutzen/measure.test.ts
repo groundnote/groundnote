@@ -185,4 +185,14 @@ describe("measureUse (SCHNITT §2)", () => {
     expect(sameRanking(one.numbers, two.numbers)).toBe(false);
     expect(two.numbers.metrics.top1).toEqual({ numerator: 0, denominator: 1 });
   });
+
+  it("two passes whose default request ranked other refs are not the same either (R5 of the V5 review)", async () => {
+    const cases = [positive("gu-fixture-q1", "question", [A])];
+    const answers = { "gu-fixture-q1 text": [A, B] };
+    const one = await measureUse("acme", cases, ports(answers, {}, () => "ran", { "gu-fixture-q1 text": [A, B] }).ports, AT, true);
+    const two = await measureUse("acme", cases, ports(answers, {}, () => "ran", { "gu-fixture-q1 text": [B, A] }).ports, AT, true);
+    if (!one.ok || !two.ok) throw new Error("stage b");
+    expect(one.numbers.ranked).toEqual(two.numbers.ranked);
+    expect(sameRanking(one.numbers, two.numbers)).toBe(false);
+  });
 });

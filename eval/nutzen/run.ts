@@ -13,7 +13,7 @@ import { ScopeName } from "../../src/config/scope-name.js";
 import type { Logger } from "../../src/log.js";
 import { evalDirOf } from "../../src/quality/eval-set.js";
 import { loadUseCases, useDirOf, UseSetError, useScopes, checkPrivateDir } from "../../src/quality/nutzen/cases.js";
-import { compareUse, type Measured } from "../../src/quality/nutzen/compare.js";
+import { compareUse, type Measured, type WrongVerdict } from "../../src/quality/nutzen/compare.js";
 import { measureUse, sameRanking, type UseNumbers } from "../../src/quality/nutzen/measure.js";
 import { useQuotePort, useSearchPort } from "../../src/quality/nutzen/probe.js";
 import { judgeShown, type UseVerdicts } from "../../src/quality/nutzen/verdicts.js";
@@ -55,11 +55,12 @@ export class CountingLogger implements Logger {
 
 const frac = (f: Fraction): string => `${String(f.numerator)}/${String(f.denominator)}`;
 
-function numbersLine(scope: string, verdict: string, what: UseStages, n: UseNumbers, judged: UseVerdicts, durationMs: number): string {
+function numbersLine(scope: string, verdict: string, wrong: WrongVerdict, what: UseStages, n: UseNumbers, judged: UseVerdicts, durationMs: number): string {
   const r = n.reported;
   return [
     scope,
     `verdict=${verdict}`,
+    `wrong_verdict=${wrong}`,
     `stages=${what.stages}`,
     ...(what.model === null ? [] : [`model=${what.model}`]),
     `cases.question=${String(n.cases.question)}`,
@@ -132,9 +133,13 @@ interface ScopeResult {
   summary: string;
 }
 
-/** `acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10` (invented numbers) */
-export function summaryOf(scope: string, verdict: string, metrics: UseNumbers["metrics"], defaultTop5: Fraction): string {
-  return `${scope} ${verdict} top1 ${frac(metrics.top1)} top5 ${frac(metrics.top5)} zitat ${frac(metrics.quote_fidelity)} falsch ${frac(metrics.false_hits)} standard ${frac(defaultTop5)}`;
+/**
+ * `acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10` (invented numbers), and `unbestätigt_falsch
+ * <verdict>` when `unconfirmed_wrong` had a basis (§17.8).
+ */
+export function summaryOf(scope: string, verdict: string, metrics: UseNumbers["metrics"], defaultTop5: Fraction, wrong: WrongVerdict): string {
+  const line = `${scope} ${verdict} top1 ${frac(metrics.top1)} top5 ${frac(metrics.top5)} zitat ${frac(metrics.quote_fidelity)} falsch ${frac(metrics.false_hits)} standard ${frac(defaultTop5)}`;
+  return wrong === "none" ? line : `${line} unbestätigt_falsch ${wrong}`;
 }
 
 async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logger): Promise<ScopeResult> {
@@ -177,11 +182,14 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     changed: comparison.changed,
     top5_hits: first.top5_hits,
     unconfirmed_refs: first.unconfirmed_refs,
+    wrong_verdict: comparison.wrong,
   };
   appendHistory(useDir, line);
-  deps.out(numbersLine(scope, verdict, what, first, judged, durationMs));
+  deps.out(numbersLine(scope, verdict, comparison.wrong, what, first, judged, durationMs));
   const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
-  return { code, summary: summaryOf(scope, verdict, first.metrics, first.metrics.default_top5) };
+  // a loud unconfirmed_wrong is an alarm of its own, also beside no-baseline (§17.8)
+  const wrongCode = comparison.wrong === "loud" ? EXIT.loud : EXIT.ok;
+  return { code: worst([code, wrongCode]), summary: summaryOf(scope, verdict, first.metrics, first.metrics.default_top5, comparison.wrong) };
 }
 
 /** The unconfirmed heads the scope's previous run showed; a line before V5 kept none (§17.8: the verdicts lag one run). */
@@ -195,8 +203,12 @@ function measuredOf(baseline: Baseline | null): Measured | null {
   return { ...baseline, unconfirmed_wrong: baseline.v === 2 ? baseline.unconfirmed_wrong : null };
 }
 
-/** `default_top5` of a line: a metric from V5 on, before it reported over `include_proposals: false`. */
-const defaultTop5Of = (entry: HistoryLine): Fraction => (entry.v === 2 ? entry.metrics.default_top5 : entry.reported.default_top5);
+/**
+ * The `standard` cell of `report`: `default_top5`, a metric from V5 on; before it counted confirmed heads only
+ * (`include_proposals: false`), marked `*` so the step at V5 does not read as a change of quality (R6 of the V5 review).
+ */
+const standardCell = (entry: HistoryLine): string => (entry.v === 2 ? frac(entry.metrics.default_top5) : `${frac(entry.reported.default_top5)}*`);
+const STANDARD_BEFORE_V5 = "* standard before V5: top 5 over confirmed heads only";
 
 /** The exit code of an error; the message is printed only for our own errors, which never carry a value. */
 function failure(deps: RunDeps, scope: string, error: unknown): number {
@@ -257,9 +269,8 @@ function report(deps: RunDeps, only: string | undefined, last: number): number {
   checkPrivateDir(useDir, "nutzen/");
   const scopes = only === undefined ? useScopes(deps.evalDir) : [only];
   for (const scope of scopes) {
-    const rows = historyOf(useDir, scope)
-      .slice(-last)
-      .map(({ entry }) => [
+    const entries = historyOf(useDir, scope).slice(-last);
+    const rows = entries.map(({ entry }) => [
         `${entry.at.slice(0, 16).replace("T", " ")}Z`,
         entry.commit.slice(0, 7) + (entry.dirty ? "+" : ""),
         entry.stages === "a" ? "a" : `ab:${entry.model ?? ""}`,
@@ -267,13 +278,14 @@ function report(deps: RunDeps, only: string | undefined, last: number): number {
         frac(entry.metrics.top5),
         frac(entry.metrics.quote_fidelity),
         frac(entry.metrics.false_hits),
-        frac(defaultTop5Of(entry)),
+        standardCell(entry),
         entry.verdict,
       ]);
     const table = [REPORT_HEADER, ...rows];
     const widths = REPORT_HEADER.map((_, i) => Math.max(...table.map((row) => (row[i] ?? "").length)));
     deps.out(`${scope} (${String(rows.length)} of the last ${String(last)} runs)`);
     for (const row of table) deps.out(`  ${row.map((cell, i) => cell.padEnd(widths[i] ?? 0)).join("  ").trimEnd()}`);
+    if (entries.some(({ entry }) => entry.v === 1)) deps.out(`  ${STANDARD_BEFORE_V5}`);
   }
   return EXIT.ok;
 }

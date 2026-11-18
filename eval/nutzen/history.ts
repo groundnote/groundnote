@@ -77,6 +77,8 @@ export const HistoryLineV2 = z
       .strict(),
     /** The unconfirmed or disputed top-5 heads of the default request: ids only, never text (SCHNITT §1). */
     unconfirmed_refs: z.array(RuleRef),
+    /** `unconfirmed_wrong` against the baseline, apart from `verdict` (compare.ts); `none` without a basis. */
+    wrong_verdict: z.enum(["ok", "drift", "loud", "none"]),
   })
   .strict();
 export type HistoryLineV2 = z.infer<typeof HistoryLineV2>;

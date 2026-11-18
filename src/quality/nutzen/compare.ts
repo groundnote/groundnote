@@ -23,14 +23,21 @@ export interface Measured {
 }
 
 export type Verdict = "ok" | "drift" | "loud" | "no-baseline";
-export type AlarmKey = UseMetric | "unconfirmed_wrong";
+/** `none`: below {@link MIN_JUDGED} judged heads in the run or the baseline, or a baseline without verdicts. */
+export type WrongVerdict = "ok" | "drift" | "loud" | "none";
 
 export interface Comparison {
+  /** Of the case metrics against a valid baseline (SCHNITT §3.2). */
   verdict: Verdict;
-  loud: AlarmKey[];
-  drift: AlarmKey[];
+  loud: UseMetric[];
+  drift: UseMetric[];
   /** Case ids that lost or won a top-5 hit against the baseline. */
   changed: { lost: string[]; won: string[] };
+  /**
+   * Of `unconfirmed_wrong` (§17.8), apart from `verdict`: its heads are judged in a later copy than the one they were
+   * shown in, so it is read when the case metrics have no baseline, and never turns `no-baseline` into another verdict.
+   */
+  wrong: WrongVerdict;
 }
 
 /** How many cases a metric moved the bad way: hits fewer for top1/top5, hits more for false_hits, unfaithful heads more for quote_fidelity. */
@@ -54,16 +61,17 @@ export function validFor(baseline: Measured, run: Measured): boolean {
  * Wrong heads beyond what the baseline's share predicts for this run's judged heads, in heads. Read across frozen copies:
  * the verdicts come from a later copy than the heads, so the case keys of {@link validFor} cannot hold here.
  */
-function wrongExcess(baseline: Measured, run: Measured): number {
-  const base = baseline.unconfirmed_wrong;
+function wrongVerdict(baseline: Measured | null, run: Measured): WrongVerdict {
+  const base = baseline?.unconfirmed_wrong ?? null;
   const now = run.unconfirmed_wrong;
-  if (base === null || now === null || base.denominator < MIN_JUDGED || now.denominator < MIN_JUDGED) return 0;
-  return now.numerator - (base.numerator / base.denominator) * now.denominator;
+  if (base === null || now === null || base.denominator < MIN_JUDGED || now.denominator < MIN_JUDGED) return "none";
+  const excess = now.numerator - (base.numerator / base.denominator) * now.denominator;
+  return excess >= 2 ? "loud" : excess >= 1 ? "drift" : "ok";
 }
 
 export function compareUse(baseline: Measured | null, run: Measured): Comparison {
-  const loud: AlarmKey[] = [];
-  const drift: AlarmKey[] = [];
+  const loud: UseMetric[] = [];
+  const drift: UseMetric[] = [];
   const valid = baseline !== null && validFor(baseline, run);
   if (valid) {
     for (const metric of Object.keys(LOUD_AT) as UseMetric[]) {
@@ -75,12 +83,9 @@ export function compareUse(baseline: Measured | null, run: Measured): Comparison
       else if (by >= 1) drift.push(metric);
     }
   }
-  const excess = baseline === null ? 0 : wrongExcess(baseline, run);
-  if (excess >= 2) loud.push("unconfirmed_wrong");
-  else if (excess >= 1) drift.push("unconfirmed_wrong");
   const changed = valid ? changedCases(baseline.top5_hits, run.top5_hits) : { lost: [], won: [] };
-  const verdict: Verdict = loud.length > 0 ? "loud" : drift.length > 0 ? "drift" : valid ? "ok" : "no-baseline";
-  return { verdict, loud, drift, changed };
+  const verdict: Verdict = !valid ? "no-baseline" : loud.length > 0 ? "loud" : drift.length > 0 ? "drift" : "ok";
+  return { verdict, loud, drift, changed, wrong: wrongVerdict(baseline, run) };
 }
 
 function changedCases(baseline: readonly string[], run: readonly string[]): Comparison["changed"] {

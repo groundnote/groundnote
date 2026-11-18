@@ -17,7 +17,7 @@ const run = (metrics: Partial<Measured["metrics"]>, top5_hits = BASE.top5_hits):
 
 describe("compareUse (SCHNITT §3.2)", () => {
   it("equal numbers are ok, and nothing changed", () => {
-    expect(compareUse(BASE, run({}))).toEqual({ verdict: "ok", loud: [], drift: [], changed: { lost: [], won: [] } });
+    expect(compareUse(BASE, run({}))).toEqual({ verdict: "ok", loud: [], drift: [], changed: { lost: [], won: [] }, wrong: "none" });
   });
 
   it.each([
@@ -55,7 +55,7 @@ describe("compareUse (SCHNITT §3.2)", () => {
     ["another model", { ...BASE, model: "granite-embedding-311m-multilingual-r2" }],
     ["other stages", { ...BASE, stages: "a" as const, model: null }],
   ])("%s: no-baseline, never adopted", (_name, baseline) => {
-    expect(compareUse(baseline, run({ top1: f(5, 30) }))).toEqual({ verdict: "no-baseline", loud: [], drift: [], changed: { lost: [], won: [] } });
+    expect(compareUse(baseline, run({ top1: f(5, 30) }))).toEqual({ verdict: "no-baseline", loud: [], drift: [], changed: { lost: [], won: [] }, wrong: "none" });
   });
 
   it("a baseline set before V5 has no default request: its drop alarms nothing until a new baseline set (§17.8)", () => {
@@ -68,22 +68,24 @@ describe("compareUse (SCHNITT §3.2)", () => {
   describe("unconfirmed_wrong (§17.8)", () => {
     const judged = (numerator: number, denominator: number): Measured => ({ ...BASE, unconfirmed_wrong: f(numerator, denominator) });
 
-    it("alarms nothing below 20 judged heads, in the run or in the baseline", () => {
-      expect(compareUse(judged(0, 25), judged(19, 19)).verdict).toBe("ok");
-      expect(compareUse(judged(0, 19), judged(20, 20)).verdict).toBe("ok");
+    it("has no basis below 20 judged heads, in the run or in the baseline, nor without a baseline", () => {
+      expect(compareUse(judged(0, 25), judged(19, 19))).toMatchObject({ verdict: "ok", wrong: "none" });
+      expect(compareUse(judged(0, 19), judged(20, 20))).toMatchObject({ verdict: "ok", wrong: "none" });
+      expect(compareUse(null, judged(20, 20))).toMatchObject({ verdict: "no-baseline", wrong: "none" });
     });
 
-    it("compares the share with the baseline's, in heads: one more wrong is drift, two loud", () => {
-      expect(compareUse(judged(5, 20), judged(5, 20)).verdict).toBe("ok");
-      expect(compareUse(judged(5, 20), judged(11, 40))).toMatchObject({ verdict: "drift", drift: ["unconfirmed_wrong"] });
-      expect(compareUse(judged(5, 20), judged(12, 40))).toMatchObject({ verdict: "loud", loud: ["unconfirmed_wrong"] });
-      expect(compareUse(judged(5, 20), judged(3, 40)).verdict).toBe("ok");
+    it("compares the share with the baseline's, in heads: one more wrong is drift, two loud, apart from the case verdict", () => {
+      expect(compareUse(judged(5, 20), judged(5, 20))).toMatchObject({ verdict: "ok", wrong: "ok" });
+      expect(compareUse(judged(5, 20), judged(11, 40))).toMatchObject({ verdict: "ok", wrong: "drift", drift: [] });
+      expect(compareUse(judged(5, 20), judged(12, 40))).toMatchObject({ verdict: "ok", wrong: "loud", loud: [] });
+      expect(compareUse(judged(5, 20), judged(3, 40))).toMatchObject({ verdict: "ok", wrong: "ok" });
     });
 
-    it("reads across frozen copies, since the verdicts come from a later copy; the case metrics stay without a baseline", () => {
+    it("reads across frozen copies, since the verdicts come from a later copy; the case verdict stays no-baseline (R1 of the V5 review)", () => {
       const later = { ...judged(20, 20), frozen_sha256: "c".repeat(64), metrics: { ...BASE.metrics, top1: f(0, 30) } };
-      expect(compareUse(judged(0, 20), later)).toEqual({ verdict: "loud", loud: ["unconfirmed_wrong"], drift: [], changed: { lost: [], won: [] } });
-      expect(compareUse(judged(0, 20), { ...later, unconfirmed_wrong: f(0, 20) }).verdict).toBe("no-baseline");
+      expect(compareUse(judged(0, 20), later)).toEqual({ verdict: "no-baseline", loud: [], drift: [], changed: { lost: [], won: [] }, wrong: "loud" });
+      expect(compareUse(judged(0, 20), { ...later, unconfirmed_wrong: f(1, 20) })).toMatchObject({ verdict: "no-baseline", wrong: "drift" });
+      expect(compareUse(judged(0, 20), { ...later, unconfirmed_wrong: f(0, 20) })).toMatchObject({ verdict: "no-baseline", wrong: "ok" });
     });
   });
 

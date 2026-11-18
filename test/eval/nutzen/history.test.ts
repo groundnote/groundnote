@@ -36,6 +36,7 @@ const LINE: HistoryLineV2 = {
   changed: { lost: [], won: [] },
   top5_hits: ["gu-fixture-one"],
   unconfirmed_refs: ["rule/acme-0001@1"],
+  wrong_verdict: "none",
 };
 
 /** A line as written before V5: `default_top5` reported, no refs. */
@@ -45,6 +46,7 @@ const LINE_V1 = {
   metrics: { top1: f(1, 1), top5: f(1, 1), quote_fidelity: f(1, 1), false_hits: f(0, 0) },
   reported: { by_art: LINE.reported.by_art, recall_at_5: f(1, 1), default_top5: f(0, 1), wrong_top1_message: f(0, 0), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: 1 },
   unconfirmed_refs: undefined,
+  wrong_verdict: undefined,
 };
 
 function ownDir(): string {

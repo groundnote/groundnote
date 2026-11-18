@@ -78,6 +78,8 @@ export interface UseNumbers {
   top5_hits: string[];
   /** Top-5 entry refs per case: two passes must agree on them. */
   ranked: Record<string, string[]>;
+  /** Top-5 entry refs of the default request per positive case: `default_*` alarm too, so two passes must agree here as well. */
+  ranked_default: Record<string, string[]>;
   /** Refs of the unconfirmed or disputed top-5 heads of the default request, sorted and once: the next run reads their verdicts. */
   unconfirmed_refs: string[];
 }
@@ -114,6 +116,7 @@ function emptyNumbers(): UseNumbers {
     },
     top5_hits: [],
     ranked: {},
+    ranked_default: {},
     unconfirmed_refs: [],
   };
 }
@@ -175,7 +178,9 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
       const plain = await ports.search.search(scope, item.text, purposeOf(item), now, false);
       if (requireB && plain.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
       if (plain.stageB === "ran") out.reported.stage_b_ran += 1;
-      countDefault(out, item, topOf(plain), unconfirmed);
+      const plainTop = topOf(plain);
+      out.ranked_default[item.id] = plainTop.map((head) => head.ref);
+      countDefault(out, item, plainTop, unconfirmed);
     }
     for (const head of top) {
       if (!QUOTED_SOURCES.has(head.source.kind) || head.source.redacted) continue;
@@ -191,9 +196,13 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
   return { ok: true, numbers: out };
 }
 
-/** Whether two passes ranked the same refs for every case. */
+function sameRefs(a: Record<string, string[]>, b: Record<string, string[]>): boolean {
+  const ids = Object.keys(a);
+  if (ids.length !== Object.keys(b).length) return false;
+  return ids.every((id) => JSON.stringify(a[id]) === JSON.stringify(b[id]));
+}
+
+/** Whether two passes ranked the same refs for every case, with proposals and with the default request. */
 export function sameRanking(a: UseNumbers, b: UseNumbers): boolean {
-  const ids = Object.keys(a.ranked);
-  if (ids.length !== Object.keys(b.ranked).length) return false;
-  return ids.every((id) => JSON.stringify(a.ranked[id]) === JSON.stringify(b.ranked[id]));
+  return sameRefs(a.ranked, b.ranked) && sameRefs(a.ranked_default, b.ranked_default);
 }
