@@ -17,8 +17,9 @@ Stand: `main` bei `1f27730c`, alle Refs des Klons (`--all`).
   Skript nicht als solche erkennen kann, 2 allgemeine Rollenadressen bei einem Mailanbieter und 2 IBANs
   mit gültiger Prüfsumme. Personendaten einer echten Person habe ich nicht gefunden.
 - Alles, was nur noch in der Historie steht (17 Funde), ist am Wert als erfunden erkennbar.
-- Offen bleibt der Blick der Maintainer auf `eval/` und `test/`, den die Checkliste verlangt, und eine
-  Entscheidung zu zwei IBANs mit gültiger Prüfsumme (unten).
+- Die zwei IBANs und die zwei Rollenadressen sind in HEAD ersetzt (Nachtrag unten); die Historie behält
+  sie.
+- Offen bleibt der Blick der Maintainer auf `eval/` und `test/`, den die Checkliste verlangt.
 
 ## 1. gitleaks
 
@@ -118,11 +119,28 @@ Zusammen: 3 Fehlalarme des Musters, 24 erfundene Werte, 2 Rollenadressen und 2 I
 - Gelesen werden Textdateien bis 4 MiB; Binärdateien (Bilder, PDFs, Datenbanken) liest es nicht.
 - Die Historie ist die des Klons mit allen Refs. Was nur auf einem anderen Klon liegt, fehlt.
 
-## Was der Betreiber entscheidet
+## Entschieden
 
-1. Die zwei IBANs in `test/approval/exceptions.test.ts` (Zeilen 198 und 200): lassen, weil verbreitete
-   Beispielwerte, oder durch Werte mit falscher Prüfsumme ersetzen. Ein Ersatz betrifft nur HEAD; die
-   Historie behält sie.
-2. Ob die beiden Rollenadressen in `test/identity/candidates.test.ts` auf eine reservierte Domain wechseln.
-3. Ob ein Umschreiben der Historie nötig ist. Nach diesem Scan: nicht, denn nichts nur in der Historie ist
-   echt.
+Vom Koordinator am 2026-11-18, technisch; der Betreiber kann jederzeit widersprechen.
+
+1. Die zwei IBANs in `test/approval/exceptions.test.ts` sind durch die Beispiele des SWIFT-IBAN-Registers
+   für GB und AT ersetzt; das Skript kennt beide als Beispiel.
+2. Die zwei Rollenadressen in `test/identity/candidates.test.ts` liegen jetzt auf einer reservierten Domain
+   (RFC 2606), die der Test als Freemail einträgt. Die eingebaute Liste prüft
+   `test/memory/contracts/config.test.ts` Domain für Domain.
+3. Die Historie wird nicht umgeschrieben: Nichts in ihr gehört einer echten Person.
+
+## Nachtrag: Scan nach dem Ersatz
+
+`node scripts/scan-test-data.mjs` auf dem Stand des Ersatzes (3043 Dateiversionen aus 993 Commits):
+
+| Art | erfunden (HEAD) | erfunden (nur Historie) | technisch | prüfen (HEAD) | prüfen (nur Historie) |
+|---|---|---|---|---|---|
+| Mailadresse | 675 | 19 | 8 | 6 | 2 |
+| Telefonnummer | 9 | 0 | 0 | 3 | 0 |
+| IBAN | 15 | 0 | 0 | 0 | 2 |
+| Anschrift | 4 | 0 | 0 | 1 | 0 |
+| Name | 107 | 2 | 0 | 17 | 0 |
+
+Die vier ersetzten Werte stehen nur noch in der Historie (`2102d049` und `739e8255`, Klasse „prüfen“, nur
+Historie). Die übrigen Funde der Klasse „prüfen“ in HEAD sind die der Sichtung oben.
