@@ -8503,7 +8503,12 @@ envelope against the signed ref entry and `op.scope` (`envelope-mismatch`). Cond
 answering false (the id is journaled already) is `replay` and the blob is never decrypted. Condition from 4i-2 (decided
 by the orchestrator, 2026-11-18): the `release` line names the sid of `task.ref`, the same sid the cap per entry counts
 by; stops and revocations are checked again in the writing turn, under the decision queue, before the journal line
-(condition from the review of the 4i-2 fix round, decided by the orchestrator, 2026-11-18). Tests: the date pin cases
+(condition from the review of the 4i-2 fix round, decided by the orchestrator, 2026-11-18). Further condition from the
+third fix round of 4i-2 (decided by the orchestrator, 2026-11-18): once 4i-3 releases, the host steers cap and
+`max_releases` denials through the releases it asks for, and they must never take the room of a stop line. Checked on
+4i-2: they share the holder pot with the stop, so 33 `cap-entry` and 31 `cap-scope` lines in the window leave a stop
+only the pot summary line; `test/holder/release-order.test.ts` holds this as an expected failure that turns red once
+4i-3 gives the stop room of its own. Tests: the date pin cases
 of 16.14 4i
 without a decryption; S11; the confirmation cases; T3; the journal line stands when the decryption fails; no value in
 logs, `state_dir` or the temp directory; the tests of `verify` unchanged.

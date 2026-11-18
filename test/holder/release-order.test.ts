@@ -1,4 +1,4 @@
-import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
@@ -580,11 +580,12 @@ describe("the kind floor (R1)", () => {
 });
 
 describe("the host pot (decision a of the orchestrator, 2026-11-18)", () => {
-  it("eight host-caused codes fill the host pot: one pot summary line and never a second, and a stop after it is still journaled", async () => {
+  it("the nine host-caused codes fill the host pot: one pot summary line and never a second, and a stop after it is still journaled", async () => {
     const r = await rig({ verifyRevocation: () => Promise.resolve("timeout") });
     const op = operationOf(r.b, { sinks: ["endpoint:tax-office", "restore", "display"] });
     const tooLong = operationOf(r.b, { not_after: new Date(CLOCK.getTime() + 8 * DAY).toISOString() });
     const early = operationOf(r.b, { created_at: new Date(NOW.getTime() + 5 * 60_000 - 1).toISOString() });
+    const expired = operationOf(r.b, { not_after: new Date(CLOCK.getTime() - 60_000).toISOString() });
     const kinds: [() => ReleaseTask, string][] = [
       [() => task(op, { sink: "endpoint:other-office" }), "sealed-release-sink"],
       [() => task(op, { requester: { grant: "service:4", asserted_by: "host" } }), "sealed-release-requester"],
@@ -597,12 +598,15 @@ describe("the host pot (decision a of the orchestrator, 2026-11-18)", () => {
     for (const [make, code] of kinds) for (let i = 0; i < DENIED_LINES_PER_OP + 1; i += 1) expect(await decide(r, make())).toMatchObject({ code });
     const journal = r.state.journal();
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1" })).toBe(7 * 9);
-    const unverified = Array.from({ length: 4 }, () => task(op, { revocations: [{ ...revocation(r.b.keys.online), received_at: AT }] }));
-    for (const t of unverified) expect(await decide(r, t)).toMatchObject({ code: "sealed-release-revocation-unverified" });
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-revocation-unverified"]) })).toBe(1);
+    const unverified = task(op, { revocations: [{ ...revocation(r.b.keys.online), received_at: AT }] });
+    expect(await decide(r, unverified)).toMatchObject({ code: "sealed-release-revocation-unverified" });
+    expect(journal.has(unverified.release_id)).toBe(true);
+    const late = Array.from({ length: 4 }, () => task(expired));
+    for (const t of late) expect(await decide(r, t)).toMatchObject({ code: "sealed-operation-expired" });
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-operation-expired"]) })).toBe(0);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOST_POT_SUPPRESSED]) })).toBe(1);
-    expect(journal.has(unverified[1]?.release_id ?? "")).toBe(true);
-    expect(unverified.slice(2).filter((t) => journal.has(t.release_id))).toHaveLength(0);
+    expect(journal.has(late[0]?.release_id ?? "")).toBe(true);
+    expect(late.slice(1).filter((t) => journal.has(t.release_id))).toHaveLength(0);
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
     const stopped = task(op);
     expect(await decide(r, stopped)).toMatchObject({ code: "sealed-holder-stop" });
@@ -632,9 +636,14 @@ describe("what the bounds count (R10 of the review of the fix round)", () => {
     await r.close();
   });
 
-  it("lines of the alarmed codes take no room in the holder pot", async () => {
+  it("lines of the alarmed codes, their summary lines and a pot summary line take no room in the holder pot", async () => {
     const r = await rig();
-    for (const code of ALARMED_CODES) for (let i = 0; i < ALARMED_LINES_PER_OP + 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", code, CLOCK);
+    for (let i = 0; i < POT_LINES_PER_OP - 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", i % 2 === 0 ? "sealed-holder-fresh" : "sealed-holder-fresh-unlisted", CLOCK);
+    for (const code of ALARMED_CODES) {
+      for (let i = 0; i < ALARMED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", code, CLOCK);
+      await journalDenied(r, "op-aaaaaaaaaaa1", suppressedCode(code), CLOCK);
+    }
+    await journalDenied(r, "op-aaaaaaaaaaa1", HOST_POT_SUPPRESSED, CLOCK);
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
     expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ code: "sealed-holder-stop" });
     const journal = r.state.journal();
@@ -649,6 +658,31 @@ describe("what the bounds count (R10 of the review of the fix round)", () => {
     expect(2 * (POT_LINES_PER_OP + 1) + (ALARMED_LINES_PER_OP + 1) * ALARMED_CODES.size).toBe(196);
     expect([DENIAL_MEMORY, VERIFIED_OPERATIONS]).toEqual([1024, 64]);
   });
+
+  it("every code a denial carries an alarm with is one of the alarmed codes (S1 of the security review of the fix round)", () => {
+    const source = readFileSync(new URL("../../src/holder/release.ts", import.meta.url), "utf8");
+    const alarmed = [...source.matchAll(/deny\("[a-z-]+", "([a-z-]+)", "[a-z-]+"\)/g)].map((match) => match[1] ?? "");
+    expect(alarmed).toEqual(["sealed-blob-floor"]);
+    for (const code of alarmed) expect(ALARMED_CODES.has(code)).toBe(true);
+  });
+});
+
+describe("a condition for 4i-3 (review of the third fix round of 4i-2)", () => {
+  // Expected to fail until 4i-3: cap and max denials share the holder pot with the stop, and once 4i-3 releases, the
+  // host steers them by the releases it asks for. vitest turns this red the day the stop line survives.
+  it.fails("cap denials the host steers through released releases never take the room of a stop line", async () => {
+    const r = await rig();
+    for (let i = 0; i < HOLDER_DENIED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", "sealed-release-cap-entry", CLOCK);
+    await journalDenied(r, "op-aaaaaaaaaaa1", suppressedCode("sealed-release-cap-entry"), CLOCK);
+    for (let i = 0; i < POT_LINES_PER_OP - HOLDER_DENIED_LINES_PER_OP - 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", "sealed-release-cap-scope", CLOCK);
+    addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
+    try {
+      expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ code: "sealed-holder-stop" });
+      expect(r.state.journal().deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(1);
+    } finally {
+      await r.close();
+    }
+  });
 });
 
 describe("the memories of a process (R11 of the review of the fix round)", () => {
@@ -659,9 +693,26 @@ describe("the memories of a process (R11 of the review of the fix round)", () =>
     const tasks = Array.from({ length: DENIAL_MEMORY + 1 }, () => task(op));
     for (const t of tasks) await decide(r, t);
     expect(operations).toBe(DENIAL_MEMORY + 1);
+    await decide(r, { ...tasks[1] } as ReleaseTask);
     await decide(r, { ...tasks[DENIAL_MEMORY] } as ReleaseTask);
     expect(operations).toBe(DENIAL_MEMORY + 1);
     await decide(r, { ...tasks[0] } as ReleaseTask);
+    expect(operations).toBe(DENIAL_MEMORY + 2);
+    await r.close();
+  });
+
+  it("a release id read from the denial memory outlasts the next eviction; the least recently used goes instead (R19)", async () => {
+    let operations = 0;
+    const r = await rig({ verifyOperation: () => ((operations += 1), Promise.resolve({ ok: false, code: "sealed-operation-signer" })) });
+    const op = operationOf(r.b);
+    const tasks = Array.from({ length: DENIAL_MEMORY + 1 }, () => task(op));
+    for (const t of tasks.slice(0, DENIAL_MEMORY)) await decide(r, t);
+    await decide(r, { ...tasks[0] } as ReleaseTask);
+    expect(operations).toBe(DENIAL_MEMORY);
+    await decide(r, { ...tasks[DENIAL_MEMORY] } as ReleaseTask);
+    await decide(r, { ...tasks[0] } as ReleaseTask);
+    expect(operations).toBe(DENIAL_MEMORY + 1);
+    await decide(r, { ...tasks[1] } as ReleaseTask);
     expect(operations).toBe(DENIAL_MEMORY + 2);
     await r.close();
   });
@@ -673,6 +724,7 @@ describe("the memories of a process (R11 of the review of the fix round)", () =>
     const tasks = ops.map((op) => task(op, { sink: "endpoint:other-office" }));
     for (const t of tasks) await decide(r, t);
     expect(operations).toBe(VERIFIED_OPERATIONS + 1);
+    await decide(r, { ...tasks[1], release_id: releaseId() } as ReleaseTask);
     await decide(r, { ...tasks[VERIFIED_OPERATIONS], release_id: releaseId() } as ReleaseTask);
     expect(operations).toBe(VERIFIED_OPERATIONS + 1);
     await decide(r, { ...tasks[0], release_id: releaseId() } as ReleaseTask);
