@@ -41,7 +41,7 @@ The `imap` feeder reads mail from a local IMAP server and stores each message as
          "username": "anna@example.org",
          "folders": [
            { "path": "INBOX", "scope": "acme" },
-           { "path": "Sent", "scope": "acme" }
+           { "path": "Sent", "scope": "acme", "role": "sent" }
          ],
          "poll_minutes": 5
        }
@@ -49,7 +49,7 @@ The `imap` feeder reads mail from a local IMAP server and stores each message as
    }
    ```
 
-   `mailbox` is the account address in lower case. `username` is the Bridge's IMAP username. `path` is the folder name exactly as the Bridge lists it; check it in a mail client. `scope` is `<scope>` from above. `tls: "none"` exists only for a loopback test server.
+   `mailbox` is the account address in lower case. `username` is the Bridge's IMAP username. `path` is the folder name exactly as the Bridge lists it; check it in a mail client. `scope` is `<scope>` from above. `role: "sent"` marks the folder of the mail you sent (default `received`; never `INBOX`): Groundnote notes it for the trust ground `operator-self` ([architecture.md](../../architecture.md) §17.3), and only when `username` is `mailbox`. `tls: "none"` exists only for a loopback test server.
 
 4. Put the Bridge password into the environment as `GROUNDNOTE_FEEDER_PROTON_MAIN_PASSWORD`. Docker: recreate the container with your quick-start options plus this one:
 

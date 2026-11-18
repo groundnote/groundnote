@@ -227,6 +227,7 @@ keys you choose (a scope name, a status name).
 | `approval.scopes.<key>.mode` | string | yes |  | one of `"autonomous"`, `"classified"`, `"manual"` | Approval mode of this scope; overrides `approval.mode`. |
 | `approval.scopes.<key>.classes` | map of string | no |  | values: one of `"auto"`, `"review"` | Verdict per sensitive class (`personal-data`, `legal`, `pricing`, `access`); unset classes are `auto` in `autonomous`, else `review`. Not allowed in `manual`. |
 | `approval.scopes.<key>.internal_participants` | array of string | no | `[]` | at most 200 items, each: at most 320 characters, pattern ``^[a-z0-9.!#$%&'*+/=?^_`{\|}~-]{1,64}@[^@\s]+$`` | Exact addresses, no domains, of people whose meeting speech counts as internal (docs/feeders.md §14). |
+| `approval.scopes.<key>.trust` | array of string | no | `[]` | at most 2 items, each: one of `"operator-self"`, `"two-sources"` | Grounds that may confirm a proposal of this scope without a person (architecture.md §17.3, §17.4): `operator-self`, `two-sources`; empty adopts nothing by a ground, in any mode. |
 | `approval.max_auto_per_day` | integer | no | `20` | 0 to 10000 | Rules adopted automatically per scope and day in the instance zone; beyond it proposals wait for a person (`daily-limit`); `0` never adopts. |
 | `approval.max_auto_structure_per_day` | integer | no | `200` | 0 to 100000 | Entities and links adopted automatically per scope and day in modes A and B. |
 | `approval.max_auto_structure_per_grant_per_day` | integer | no | `50` | 0 to 100000 | Entities and links adopted automatically per grant, scope and day in modes A and B. |
@@ -234,6 +235,7 @@ keys you choose (a scope name, a status name).
 | `approval.subtree_max_nodes` | integer | no | `25` | 1 to 100000 | Entities a move may carry before it waits for a person (`large-subtree`); applies without the block too. |
 | `approval.internal_senders` | array of string | no | `[]` | at most 200 items, each: pattern `^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`; or at most 320 characters, pattern ``^[a-z0-9.!#$%&'*+/=?^_`{\|}~-]{1,64}@[^@\s]+$`` | Lower-case domains or addresses whose authenticated mail counts as internal; empty makes every mail external. Needs `authserv_ids`. |
 | `approval.authserv_ids` | array of string | no | `[]` | at most 10 items, each: pattern `^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$` | authserv-ids of your mail servers whose topmost `Authentication-Results` header is trusted for `internal_senders`. |
+| `approval.operator_mailboxes` | array of string | no | `[]` | at most 10 items, each: at most 320 characters, pattern ``^[a-z0-9.!#$%&'*+/=?^_`{\|}~-]{1,64}@[^@\s]+$`` | The operator's own mailboxes, exact addresses: mail a feeder finds in the sent folder of one of them is the signal of the trust ground `operator-self`. Each must be read by a feeder with its sent folder. |
 | `approval.model_classifier` | boolean | no | `false` | `false` | Reserved; only `false`: no model decides on adoption (D81). |
 | `approval.digest` | null | no | `null` |  | Reserved; only `null`: there is no daily digest (D82). |
 | `approval.proposal_ttl_days` | integer or null | no | `14` | 1 to 365 | Days an untouched proposal stays in the queues before it expires (D393); `null`: never. |
@@ -313,6 +315,7 @@ keys you choose (a scope name, a status name).
 | `feeders[].folders` | array of object | yes |  | 1 to 20 items | Folders read and the scope of each. |
 | `feeders[].folders[].path` | string | yes |  | 1 to 200 characters | IMAP folder path. |
 | `feeders[].folders[].scope` | string | yes |  |  | Configured scope the mail of this folder goes to. |
+| `feeders[].folders[].role` | string | no | `"received"` | one of `"received"`, `"sent"` | `sent` for the folder of mail sent from this mailbox, the signal of the trust ground `operator-self`; otherwise `received`. |
 | `feeders[].poll_minutes` | integer | no | `5` | 1 to 1440 | Minutes between two polls of the mailbox. |
 
 ### `feeders[]` with `kind: "paperless"`
