@@ -10,6 +10,7 @@ import { asciiLowerCase, checkProducedRequest, checkProducedShape, isBlankLabel,
 import type { SourceConflict } from "../domain/sources.js";
 import type { SourceVersionListener } from "../contracts/ports.js";
 import type { Logger } from "../log.js";
+import { recordSighting, type Sighting } from "../trust/sightings.js";
 import type { GraphAttachment, GraphChatMember, GraphChatMessage, GraphMail } from "./graph-client.js";
 import { splitLongBlock } from "./jamie-transcript.js";
 import { decodeHeaderWords, firstHeader, firstMailId, htmlToText, mailAuthOf, mailDateOf, NO_NAME, NO_SUBJECT, threadOf, type MailHeader, type RawMail } from "./mail-parse.js";
@@ -97,16 +98,19 @@ export function storeNotified(db: Db, request: SourceRequest, context: RefreshCo
   })();
 }
 
-/** The one way into a scope; rule versions it wrote raise the backup count, as in the route (§5.8). */
-export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: SourceRequest, extract = true): StoreOutcome {
-  const result = storeNotified(db, request, {
-    feeder: feederName(feeder),
-    now: deps.now(),
-    search: searchSettings(deps.config),
-    approval: deps.config.approval,
-    log: deps.log,
-    release: deps.release,
-  }, { listener: deps.listener, extract });
+/**
+ * The one way into a scope; rule versions it wrote raise the backup count, as in the route (§5.8). A mail feeder names
+ * where it found the mail (`sighting`), recorded in the store's transaction on every store, a repeat included
+ * (architecture.md §17.3); a foreign copy or a conflict records none.
+ */
+export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: SourceRequest, options: { extract?: boolean; sighting?: Sighting } = {}): StoreOutcome {
+  const now = deps.now();
+  const context: RefreshContext = { feeder: feederName(feeder), now, search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release };
+  const result = db.transaction(() => {
+    const stored = storeNotified(db, request, context, { listener: deps.listener, extract: options.extract ?? true });
+    if (stored.ok && !stored.foreignCopy && options.sighting !== undefined) recordSighting(db, { request, feeder: context.feeder, sighting: options.sighting, at: now });
+    return stored;
+  })();
   if (!result.ok) {
     deps.log.warn("source-conflict", { feeder, scope: request.scope, reason: result.conflict });
     return { kind: "conflict", reason: result.conflict };
@@ -117,6 +121,13 @@ export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: 
   }
   if (result.refresh?.wroteVersions === true || result.passages) deps.scopes.recordWrite(request.scope);
   return { kind: "stored", stored: result.stored, refresh: result.refresh, sha: requestSha(request) };
+}
+
+/** A copy the Graph worker does not store again (§10.4) is still found in its folder, when it carries what is stored. */
+export function recordCopySighting(deps: Pick<IngestDeps, "now">, feeder: string, db: Db, request: SourceRequest, sighting: Sighting): void {
+  db.transaction(() => {
+    recordSighting(db, { request, feeder: feederName(feeder), sighting, at: deps.now() });
+  })();
 }
 
 /** Created at the first store, step 0; a later store of the same source only moves `last_sha`. */

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { FeederConfig } from "./feeders.js";
 
 /** Approval modes A, B, C (docs/approval-modes.md §2); German `autonom`, `klassifiziert`, `standard`. */
 export const MODES = ["autonomous", "classified", "manual"] as const;
@@ -70,6 +71,9 @@ export const Address = z
   .regex(/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[^@\s]+$/)
   .refine((address) => Domain.safeParse(address.split("@")[1]).success, { message: "invalid domain" });
 
+/** The two grounds of architecture.md §17.3 and §17.4, switched on per scope (invariant 17.1.3). */
+const TRUST_GROUNDS = ["operator-self", "two-sources"] as const;
+
 const ScopePolicy = z
   .object({
     mode: z.enum(MODES).meta({ description: "Approval mode of this scope; overrides `approval.mode`." }),
@@ -85,6 +89,14 @@ const ScopePolicy = z
       .max(200)
       .default([])
       .meta({ description: "Exact addresses, no domains, of people whose meeting speech counts as internal (docs/feeders.md §14)." }),
+    trust: z
+      .array(z.enum(TRUST_GROUNDS))
+      .max(2)
+      .default([])
+      .meta({
+        description:
+          "Grounds that may confirm a proposal of this scope without a person (architecture.md §17.3, §17.4): `operator-self`, `two-sources`; empty adopts nothing by a ground, in any mode.",
+      }),
   })
   .strict();
 
@@ -117,6 +129,10 @@ export const ApprovalConfig = z
     authserv_ids: z.array(Domain).max(10).default([]).meta({
       description: "authserv-ids of your mail servers whose topmost `Authentication-Results` header is trusted for `internal_senders`.",
     }),
+    operator_mailboxes: z.array(Address).max(10).default([]).meta({
+      description:
+        "The operator's own mailboxes, exact addresses: mail a feeder finds in the sent folder of one of them is the signal of the trust ground `operator-self`. Each must be read by a feeder with its sent folder.",
+    }),
     model_classifier: z.literal(false).default(false).meta({ description: "Reserved; only `false`: no model decides on adoption (D81)." }),
     digest: z.null().default(null).meta({ description: "Reserved; only `null`: there is no daily digest (D82)." }),
     proposal_ttl_days: z.number().int().min(1).max(365).nullable().default(14).meta({
@@ -129,13 +145,42 @@ export type ApprovalConfig = z.infer<typeof ApprovalConfig>;
 const SENSITIVE: ReadonlySet<string> = new Set(SENSITIVE_CLASSES);
 const MANDATORY: ReadonlySet<string> = new Set([...MANDATORY_EXCEPTIONS, ...STRUCTURE_EXCEPTIONS, ...LINK_END_EXCEPTIONS]);
 
-/** The validator rows of §3; runs as `superRefine` on the whole config so it sees `scopes`. */
+/** The mailboxes some feeder reads with a sent folder (architecture.md §17.3): Graph `sentitems`, Gmail `SENT`, IMAP `role: "sent"`. */
+function mailboxesReadWithSent(feeders: readonly FeederConfig[]): ReadonlySet<string> {
+  const read = new Set<string>();
+  for (const feeder of feeders) {
+    if (feeder.kind === "graph") for (const box of feeder.mailboxes.filter((m) => m.folders.includes("sentitems"))) read.add(box.address);
+    if (feeder.kind === "graph-delegated" && feeder.folders.includes("sentitems")) read.add(feeder.mailbox);
+    if (feeder.kind === "gmail" && feeder.labels.includes("SENT")) read.add(feeder.mailbox);
+    // The IMAP runner sights only when the login is the mailbox itself (src/feeders/imap/runner.ts).
+    if (feeder.kind === "imap" && feeder.username.toLowerCase() === feeder.mailbox && feeder.folders.some((folder) => folder.role === "sent")) read.add(feeder.mailbox);
+  }
+  return read;
+}
+
+/** The validator rows of architecture.md §17.3: an operator mailbox no feeder reads with a sent folder signals nothing. */
+function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], ctx: z.RefinementCtx): void {
+  const read = mailboxesReadWithSent(feeders);
+  approval.operator_mailboxes.forEach((mailbox, i) => {
+    if (!read.has(mailbox)) ctx.addIssue({ code: "custom", path: ["approval", "operator_mailboxes", i], message: "operator-mailbox-unread" });
+  });
+  for (const [scope, policy] of Object.entries(approval.scopes)) {
+    const path = ["approval", "scopes", scope, "trust"];
+    if (new Set(policy.trust).size !== policy.trust.length) ctx.addIssue({ code: "custom", path, message: "trust-duplicate" });
+    if (policy.trust.includes("operator-self") && approval.operator_mailboxes.length === 0) {
+      ctx.addIssue({ code: "custom", path, message: "trust-operator-without-mailbox" });
+    }
+  }
+}
+
+/** The validator rows of §3; runs as `superRefine` on the whole config so it sees `scopes` and `feeders`. */
 export function checkApproval(
-  config: { scopes: readonly { name: string }[]; approval?: ApprovalConfig | undefined },
+  config: { scopes: readonly { name: string }[]; feeders: readonly FeederConfig[]; approval?: ApprovalConfig | undefined },
   ctx: z.RefinementCtx,
 ): void {
   const approval = config.approval;
   if (approval === undefined) return;
+  checkTrust(approval, config.feeders, ctx);
   const configured = new Set(config.scopes.map((s) => s.name));
   for (const [scope, policy] of Object.entries(approval.scopes)) {
     const path = ["approval", "scopes", scope];

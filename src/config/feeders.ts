@@ -141,6 +141,9 @@ const ImapFeeder = z
           .object({
             path: z.string().min(1).max(200).meta({ description: "IMAP folder path." }),
             scope: z.string().meta({ description: "Configured scope the mail of this folder goes to." }),
+            role: z.enum(["received", "sent"]).default("received").meta({
+              description: "`sent` for the folder of mail sent from this mailbox, the signal of the trust ground `operator-self`; otherwise `received`.",
+            }),
           })
           .strict(),
       )
@@ -245,6 +248,12 @@ function checkMemoryFeeder(feeder: GmailFeederConfig | GraphDelegatedFeederConfi
   }
   if (feeder.kind === "imap" && new Set(feeder.folders.map((f) => f.path)).size !== feeder.folders.length) {
     ctx.addIssue({ code: "custom", path: [...path, "folders"], message: "feeder-folder-duplicate" });
+  }
+  // INBOX is where foreign mail arrives (RFC 3501 §5.1): never the sent folder of a trust sighting (architecture.md §17.3).
+  if (feeder.kind === "imap") {
+    feeder.folders.forEach((folder, f) => {
+      if (folder.role === "sent" && folder.path.toUpperCase() === "INBOX") ctx.addIssue({ code: "custom", path: [...path, "folders", f, "role"], message: "feeder-sent-folder-inbox" });
+    });
   }
 }
 

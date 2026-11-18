@@ -79,5 +79,5 @@ export function startServer(messages: readonly Uint8Array[], options: { greet?: 
 export const SECRETS: ImapSecrets = { kind: "imap", password: "bridgepass" };
 
 export function feederOn(port: number): ImapFeederConfig {
-  return { id: "proton", kind: "imap", mailbox: "anna@example.org", host: "127.0.0.1", port, tls: "none", username: "anna@example.org", folders: [{ path: "INBOX", scope: "acme" }], poll_minutes: 5 };
+  return { id: "proton", kind: "imap", mailbox: "anna@example.org", host: "127.0.0.1", port, tls: "none", username: "anna@example.org", folders: [{ path: "INBOX", scope: "acme", role: "received" }], poll_minutes: 5 };
 }

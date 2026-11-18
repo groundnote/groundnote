@@ -1,0 +1,37 @@
+import type { Db } from "../db/connection.js";
+import { currentVersionMatching } from "../domain/sources.js";
+import type { SourceRequest } from "../domain/source-schemas.js";
+
+/** The folder of a sighting (architecture.md §17.3): Graph `sentitems`, Gmail `SENT` without `DRAFT`, IMAP `role: "sent"`. */
+export type SightingFolder = "sent" | "received";
+
+/** Where a feeder found a mail: one of the mailboxes it reads, and the kind of folder. */
+export interface Sighting {
+  mailbox: string;
+  folder: SightingFolder;
+}
+
+/**
+ * Records that `feeder` found the stored mail in `folder` of `mailbox` (architecture.md §17.3, E-008 V6): the signal of
+ * the ground `operator-self`, a fact of the operator's own account, never a header. The single writer of
+ * `source_sighting`, called only from the feeder store path (`src/feeders/ingest.ts`) inside the store's transaction, on
+ * every store, a repeat included, and only for the feeder that owns the source. A sighting names the source version that holds exactly what the feeder found, and
+ * nothing is recorded when no version does: a copy under the same Message-ID with other content (a forged mail that was
+ * stored first) never takes the folder of the real one, and a later version with other content is not sighted by an
+ * earlier sighting. The first sighting of each version, feeder, mailbox and folder is kept.
+ */
+export function recordSighting(db: Db, input: { request: SourceRequest; feeder: string; sighting: Sighting; at: Date }): boolean {
+  if (input.request.source.kind !== "mail") return false;
+  // Only the feeder that owns the source sights it: a repeat on another grant's lane is no fact of this feeder's folder.
+  const owner = db.prepare("SELECT feeder FROM source WHERE id = ?").pluck().get(input.request.source.id) as string | undefined;
+  if (owner !== input.feeder) return false;
+  const version = currentVersionMatching(db, input.request);
+  if (version === null) return false;
+  const inserted = db
+    .prepare(
+      `INSERT INTO source_sighting (source_id, source_version, feeder, mailbox, folder, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (source_id, source_version, feeder, mailbox, folder) DO NOTHING`,
+    )
+    .run(input.request.source.id, version, input.feeder, input.sighting.mailbox, input.sighting.folder, input.at.toISOString());
+  return inserted.changes > 0;
+}

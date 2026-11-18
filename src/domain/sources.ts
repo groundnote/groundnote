@@ -245,6 +245,20 @@ function asStored(request: SourceRequest): SourceRequest {
 }
 
 /**
+ * The source's current version when a request carries exactly what it holds, else null (architecture.md §17.3): what
+ * a feeder sighted counts only for the content stored, never for a copy under the same id with other content. Null
+ * for an unknown or redacted source.
+ */
+export function currentVersionMatching(db: Db, sent: SourceRequest): number | null {
+  const request = asStored(sent);
+  const id = request.source.id;
+  const latest = latestSourceVersion(db, id);
+  const current = latest === undefined ? undefined : readSourceVersion(db, id, latest);
+  if (latest === undefined || current === undefined) return null;
+  return changesBetween(current, identityOfRequest(request, fulltextSha256(request))).length === 0 ? latest : null;
+}
+
+/**
  * Stores a source (docs/feeders.md §6.1): the first request is version 1, a changed repeat of the
  * storing grant a new version, an identical one nothing. Any other grant works on its own lane, so
  * its answers are those of an unknown id and nothing reaches knowledge (R3). `thread` and `auth` are

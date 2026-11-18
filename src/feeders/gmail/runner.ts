@@ -6,6 +6,7 @@ import { addPending, clearPending, countItems, cursorOf, itemOf, pendingOf, save
 import type { Db } from "../../db/connection.js";
 import { recordSourceEvent } from "../../domain/sources.js";
 import { buildRawMailRequest, noteReplaced, openScope, storeRequest, trustedAuthOf, type IngestDeps } from "../ingest.js";
+import type { SightingFolder } from "../../trust/sightings.js";
 import { parseRawMail, type RawAttachment } from "../mail-parse.js";
 import { FeederCounters } from "../ops-tables.js";
 import type { ProviderFailure } from "../provider-http.js";
@@ -24,6 +25,11 @@ export const GMAIL_RECEIVING_SERVER = "mx.google.com";
 /** A sent mail or a draft never passed Gmail's checks on receipt: whatever Authentication-Results it holds came with it. */
 const NOT_RECEIVED = new Set(["SENT", "DRAFT"]);
 const receivedByGmail = (labels: readonly string[]): boolean => !labels.some((label) => NOT_RECEIVED.has(label));
+/** The folder of the sighting (architecture.md §17.3): a draft was never sent, so it is sighted nowhere. */
+export function gmailFolderOf(labels: readonly string[]): SightingFolder | null {
+  if (labels.includes("DRAFT")) return null;
+  return labels.includes("SENT") ? "sent" : "received";
+}
 /** The ref a Pub/Sub push leaves in `memory_pending` (route `events-gmail.ts`). */
 export const GMAIL_PENDING_REF = "history";
 
@@ -117,7 +123,8 @@ export function gmailRunner(feeder: GmailFeederConfig, secrets: GmailSecrets, de
     const built = buildRawMailRequest(mail, attachments, { scope: feeder.scope, limits: deps.config.limits, auth: receivedByGmail(raw.value.labels) ? trustedAuthOf(mail.headers, GMAIL_RECEIVING_SERVER) : undefined, link: gmailLink(id) });
     if (!built.ok) return refused(built.code);
     noteReplaced(deps, feeder.id, "gmail-mail", built.replaced);
-    const outcome = storeRequest(ingest, feeder.id, db, built.request);
+    const folder = gmailFolderOf(raw.value.labels);
+    const outcome = storeRequest(ingest, feeder.id, db, built.request, folder === null ? {} : { sighting: { mailbox: feeder.mailbox, folder } });
     if (outcome.kind === "conflict") return refused(`conflict-${outcome.reason}`);
     counters.count(outcome.kind === "foreign-copy" ? "foreign_copy" : outcome.stored.created ? "stored" : "unchanged");
     if (known?.state === "gone") {

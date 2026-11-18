@@ -10005,10 +10005,10 @@ No holder code and no caller; nothing switches on.
   host that keeps serving items keeps a run going, each item a turn between releases (availability); `maps` of an item
   without bound, as for 4j-2 (S1).
 
-## 17. Trust levels of statements (E-008, V1–V5 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1–V6 built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10177,32 +10177,48 @@ ScopePolicy:    trust: z.array(z.enum(["operator-self", "two-sources"])).max(2).
 ```
 
 Validator refusals: an address of `operator_mailboxes` that no configured feeder reads with a sent folder (Graph
-`folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail account; an IMAP folder with `role: "sent"`) →
+`folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail feeder whose `labels` hold `SENT`; an IMAP folder with `role: "sent"` of a feeder whose `username` is its `mailbox`) →
 `operator-mailbox-unread`; `operator-self` in a scope's `trust` with `operator_mailboxes` empty →
 `trust-operator-without-mailbox`; a value twice → `trust-duplicate`.
 
 **Signal: the sighting.** The feeder records in which folder of which mailbox it found a mail; that is a fact of the
 operator's own account, not a header. Recorded on every store, a repeat included, since one Message-ID is one source in
-every mailbox (`src/feeders/ingest.ts:291-292`); so a later pass over the sent folder sights an old mail as well.
+every mailbox (`buildRawMailRequest` in `src/feeders/ingest.ts`); so a later pass over the sent folder sights an old mail as well.
 
 ```sql
 CREATE TABLE source_sighting (            -- append-only; single writer src/trust/sightings.ts, called only from the feeder store path
   source_id TEXT NOT NULL REFERENCES source(id),
+  source_version INTEGER NOT NULL CHECK (source_version >= 1),   -- the version that holds exactly what the feeder found
   feeder TEXT NOT NULL CHECK (feeder GLOB 'feeder:*'),
   mailbox TEXT NOT NULL CHECK (length(mailbox) BETWEEN 3 AND 320 AND mailbox = lower(mailbox) AND instr(mailbox, '@') > 1),
   folder TEXT NOT NULL CHECK (folder IN ('sent','received')),
   first_seen_at TEXT NOT NULL CHECK (first_seen_at GLOB '????-??-??T??:??:??*Z'),
-  PRIMARY KEY (source_id, feeder, mailbox, folder)) WITHOUT ROWID;
+  PRIMARY KEY (source_id, source_version, feeder, mailbox, folder)) WITHOUT ROWID;
 ```
 
-Folder `sent` is Graph `sentitems` (`src/feeders/graph-delegated.ts:201`, `src/feeders/graph-worker.ts:284`), a Gmail
-message with label `SENT` and without `DRAFT` (`src/feeders/gmail/runner.ts:25`), an IMAP folder with `role: "sent"`.
+Folder `sent` is Graph `sentitems` (`src/feeders/graph-delegated.ts`, the folder of the job in `src/feeders/graph-worker.ts`),
+a Gmail message with label `SENT` and without `DRAFT` (a draft is sighted nowhere, `gmailFolderOf` in
+`src/feeders/gmail/runner.ts`), an IMAP folder with `role: "sent"`.
+
+As built (V6, scope 0055): `storeRequest` (`src/feeders/ingest.ts`) records the sighting inside the store's transaction,
+first store and repeat alike; `recordSighting` (`src/trust/sightings.ts`) writes it only when the request carries exactly
+what the source's current version holds (`currentVersionMatching`, `src/domain/sources.ts`) and names that version. So a
+copy under the same Message-ID with other content is sighted nowhere: when a forged mail was stored first, the real mail
+found in Sent never marks the forged text as sent; a Sent copy that becomes a new version is sighted for that version only,
+and a later version with other content has no sighting. A foreign copy (another feeder's lane) and a conflict
+record none, and so does a feeder that does not own the source. A copy the Graph worker does not store again (§10.4 of
+feeders.md, `duplicate-copy`) is sighted when it is the same content (`recordCopySighting`). Not sighted: a Graph mail job
+queued before V6 (no folder), an item the delegated Graph or the Gmail feeder already knows (`message_known`, skipped before
+the store), a re-check of the Graph worker's watch (`src/feeders/watch.ts`, also when it writes a new version), and so every
+mail stored before V6. Condition 3 below therefore reads a sighting of the head's source at its current version, and a
+sighting written by V6 counts only once V7 has proven it (the checks of §17.9 S2; for example a column V7 adds, empty for
+older rows); whether mail stored before the upgrade is read again for its folder is a question for V7.
 
 | # | Condition (all, in this order) | Basis id when it fails |
 |---|---|---|
 | 1 | the scope's `trust` holds `operator-self` | `self-off` |
 | 2 | the source is `mail`; meeting, chat, Notion and manual stay proposals, confirmable on use (17.6); chat later by the Graph user id (decided, 17.11 item 1) | `self-not-mail` |
-| 3 | a `source_sighting` with folder `sent`, a mailbox of `operator_mailboxes`, by a feeder that reads that mailbox in the current config | `self-no-sighting` |
+| 3 | a `source_sighting` of the source's current version with folder `sent`, a mailbox of `operator_mailboxes`, by a feeder that reads that mailbox in the current config | `self-no-sighting` |
 | 4 | the From address of the stored mail equals that mailbox (a cross-check against send-as delegates, never the signal) | `self-from-mismatch` · `self-from-unparsable` |
 | 5 | the quote is found (normalisation of `checkQuote`) in the own text of the current version: the mail text before the first reply or forward marker (`src/trust/own-text.ts`, new: a `>` line, `-----Original Message-----`, a `From:`/`Von:` header block, `On … wrote:`/`Am … schrieb …:`, a forwarded-message line) and not only in an attachment | `self-quote-outside-own-text` |
 | 6 | no mandatory exception and no open conflict | the exception id · `self-conflict` |
@@ -10263,6 +10279,11 @@ first failing id of each enabled ground), the auto CHECK becomes `… AND (mode 
 `CHECK (trust IS NULL OR outcome = 'auto')`. Code against the wish: today `classification` refuses `auto` in `manual`
 (`src/db/migrations/scope/0004-approval.ts:30-31`) and `decision.mode` admits only `autonomous`, `classified` (`:67`).
 `decision.mode` then admits `manual`, and `decision_auto_guard` admits it only when the classification has `trust`.
+As built (V6): scope `0055-trust-grounds`, the next free number after 0054 on `origin/main` `eb235655`; both tables are
+rebuilt as 0038 rebuilt `link` (stored text through `replaceOnce`, triggers of other tables that name them dropped and
+created again, rows by `rowid`, a count check before the copy goes, `sqlite_sequence` kept at its value even above the
+newest id); `decision_auto_guard` gains its own clause `auto-manual-without-trust`, though the CHECK of `classification`
+and `c.mode = NEW.mode` already imply it. No code writes `trust` or `trust_bases` yet (V7, V9).
 
 ### 17.6 Asking the operator and attesting on use (`rule_ask_operator`, `rule_attest`, `groundnote rule attest`)
 
@@ -10532,9 +10553,18 @@ leave the server.
   terminal of `groundnote rule attest` is only a hurdle against runs without one, a pseudo-terminal or a direct POST to
   `/ops/rules/:scope/:id/attest` passes it, so agents are told never to run or call either (AGENTS.md).
 - **S2 Operator signals.** Only the sent folder of a mailbox in `operator_mailboxes` read by that feeder (17.3);
-  From of a received mail, speaker labels and display names are no signal. Residual R1: a send-as delegate writing
-  into the operator's mailbox (condition 4 narrows it); R2: a customer's text quoted in a sent reply without a marker
-  `own-text.ts` knows.
+  From of a received mail, speaker labels and display names are no signal. Residual R1: whatever lands in Sent without
+  the operator's hand: a send-as delegate, an app or agent with `Mail.Send`/`Mail.ReadWrite` (an external mail with a
+  prompt injection to a mail agent of the operator that may send puts the attacker's text in Sent with the operator's
+  From), Gmail `messages.insert`, an IMAP `APPEND`, a rule moving mail to Sent (condition 4 narrows only the first); R2: a
+  customer's text quoted in a sent reply without a marker `own-text.ts` knows. V6 security review (round 1, no
+  blocker): a sighting is written only by the feeder that owns the source, an IMAP feeder sights only when its `username`
+  is its `mailbox`, and an IMAP `INBOX` with `role: "sent"` refuses the start (`feeder-sent-folder-inbox`). Required
+  before V7 adopts anything: the guard against R1's senders without a person (E-008 open question for the coordinator);
+  Gmail sights only when the profile's `emailAddress` is the configured mailbox; an IMAP folder with `role: "sent"` is
+  checked against `\Sent` (RFC 6154) or the sighting keeps its folder path, which condition 3 requires to be still
+  configured as `sent`; the Graph worker checks the fetched message's `parentFolderId` against `sentitems` instead of
+  trusting the subscription row alone.
 - **S3 Independence.** 17.4; the same mail in two mailboxes is one source, forward and reply quote fail
   `indep-copy`, unknown authors fail. Residual R3: an internal author and an external one agreeing on a false fact.
 - **S4 Injection.** A source can propose (extraction) or an agent can link `contradicts`: both only lower trust. No
@@ -10671,7 +10701,9 @@ the leak test stays green.
 `src/feeders/ingest.ts:291`; `src/config/approval.ts` (`operator_mailboxes`, `trust`), `src/config/feeders.ts:142`
 (IMAP `role`); docs/configuration.md. No ground resolves yet. Proof: migration keeps ids, rows, `sqlite_sequence`;
 the new CHECKs refuse `auto` in `manual` without `trust`; a repeat store from `sentitems` adds a sighting; Gmail `DRAFT`
-none; the validator rows of 17.3.
+none; the validator rows of 17.3. Built 2026-11-18 (scope 0055, `test/db/migrations-0055.test.ts`, the sighting cases in
+`test/feeders/graph-delegated.test.ts`, `worker-graph.test.ts`, `gmail/runner.test.ts`, `imap/runner.test.ts`, the trust
+rows in `test/config/approval.test.ts`); beyond the cut, a sighting names the source version it holds (17.3, "As built").
 
 **V7 Ground `operator-self`.** `src/trust/own-text.ts`, `src/trust/grounds.ts`; `src/decision/policy/resolve.ts:42`,
 `intake.ts:103-176`, `classify.ts`, `trust-refresh.ts` (new), `adopt.ts:27`; `POST /ops/trust/:scope/rerun` and
