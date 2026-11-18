@@ -8,7 +8,7 @@ import { tarGz } from "./tar.js";
 
 /**
  * Tables whose every row goes to history.jsonl: the append-only source of truth of the scope (0001),
- * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421; the operations of 0046, D434; the signed days of 0048, 16.14 4e-1b; the releases and events of 0051, D442). An allowlist, so a new table is exported
+ * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421; the operations of 0046, D434; the signed days of 0048, 16.14 4e-1b; the releases and events of 0051, D442; the asks of 0052, D445, whose reason leaves with the rule it names). An allowlist, so a new table is exported
  * only after someone decided it belongs there; derived tables (indexes, closure) are rebuilt from these rows and stay out.
  */
 export const EXPORTED_TABLES: readonly string[] = [
@@ -19,6 +19,7 @@ export const EXPORTED_TABLES: readonly string[] = [
   "sealed_recipient_set", "sealed_entry", "sealed_version", "sealed_version_subject", "sealed_blob", "sealed_blob_check", "sealed_pin_confirm",
   "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke", "sealed_version_dates",
   "sealed_release", "sealed_release_outcome", "sealed_release_delivery", "sealed_event",
+  "trust_ask",
 ];
 
 /**
