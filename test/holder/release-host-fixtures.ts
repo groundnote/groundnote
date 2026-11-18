@@ -80,6 +80,8 @@ export interface Host extends AppFixture {
   anna: string;
   sid: string;
   op: string;
+  /** The subject's entity id, for a further value of the same subject. */
+  entity: string;
   /** The one caller store of the public app and the channel listener, as `main.ts` shares it (4g-4). */
   callers: CallerStore;
 }
@@ -121,7 +123,26 @@ export async function host(options: { sinks?: string[] } = {}): Promise<Host> {
   const text = readOperation(db, op)?.text ?? "";
   const signedOp = await api(fx, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sshSign(keys.online, "groundnote-sealed-op", Buffer.from(text, "utf8")) });
   expect(signedOp.status).toBe(200);
-  return Object.assign(fx, { anna: anna.id, sid, op });
+  return Object.assign(fx, { anna: anna.id, sid, op, entity });
+}
+
+/** Standard epoch 2 of `acme` with the recipients of epoch 1, stored on the host as its new sealing head (4j-3). */
+export async function hostPinsStandardTwo(f: Host): Promise<void> {
+  await pinEpoch(f.stores.scopes.open("acme"), keys, standardSet(keys, 2, 1));
+}
+
+/** The holder pins standard epoch 2 as `run` would after the host served it; the re-seal's own head (4j-3). */
+export async function holderPinsStandardTwo(state: OpenedState): Promise<void> {
+  const epochs = [epochOf(strictSet(keys, 1), false), epochOf(standardSet(keys, 1, 1), true), epochOf(standardSet(keys, 2, 1), true)];
+  const report = await applyChains({ ctx: { keygen: KEYGEN, instance: "inst-a" }, holder: alwaysOn.id, state, answer: { scopes: [{ scope: "acme", epochs }] } });
+  expect(report.alarms).toEqual([]);
+}
+
+/** A `SealedDates` of `acme/<sid>@1` by the online signer of strict epoch 1, as `sealed create` signs it (4e-1b). */
+export function signedDates(sid: string, blobSha256: string, days: { valid_until: string | null; document_date: string | null }): SignedLine {
+  const dates = { v: 1, instance: "inst-a", scope: "acme", sid, n: 1, blob_sha256: blobSha256, strict_epoch: 1, ...days, at: "2026-11-01T12:00:00Z" };
+  const signed = signStatement(keys.online, "groundnote-sealed-dates", dates);
+  return { statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature };
 }
 
 export async function request(f: Host, sink = SINK): Promise<string> {

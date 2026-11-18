@@ -1,0 +1,243 @@
+import { randomInt } from "node:crypto";
+import { canonicalJson, encryptionRecipients, type PinnedEpoch } from "../sealed/chain.js";
+import { RESEAL_BLOB_PATH, RESEAL_END, RESEAL_END_PATH, RESEAL_MAP, RESEAL_START, RESEAL_START_PATH, ResealAnswer, sha256Hex, type ResealItem } from "../sealed/channel.js";
+import type { DatedVersion } from "../sealed/dates.js";
+import { sshSign, type SshSignResult } from "../sealed/ssh-signature.js";
+import type { StandardRecipientSet } from "../sealed/statements.js";
+import { newDates, pinnedDates } from "./blob-checks.js";
+import { RESEAL_ANSWER, type ChannelAnswer, type HolderClient } from "./client.js";
+import { HolderError, type HolderConfig } from "./config.js";
+import type { DecryptPort } from "./decrypt.js";
+import type { EncryptPort } from "./encrypt.js";
+import { checkChain, datedHash } from "./maps.js";
+import type { ReleaseDecisions } from "./release.js";
+import { signedSha256 } from "./revocations.js";
+import type { OpenedState } from "./state.js";
+import { readStops } from "./stop.js";
+
+/**
+ * The re-seal of the always-on holder (docs/architecture.md §16.14 4j, §16.19 4j-3): one run per call for the scope's
+ * newest pinned standard epoch that names this holder as its always-on holder, only where the `release` block stands
+ * (j9), only while `fresh` is false, no stop stands and `integrityGate()` answers `ok`. These are read again before every
+ * blob; a change halts the run with `sealed-reseal-halted` and sends no end (S5). Each item runs in one turn of the
+ * decisions' queue (j1, R13): blob hash, chain of maps, hash pin and date pin before the decryption (a mismatch is a skip
+ * the host is told of, j4), then the own unwrap, the encryption to the own pinned set, the plaintext zeroed, the
+ * `SealedResealMap` signed with the `signing_key`, the hash pin followed through the serial writer and synced, and only
+ * then the upload. The host's answer carries the next item. Requests go through the plain client, never the channel's
+ * queue: a hello in that queue waits for a turn of the decisions' queue, which an item holds. No caller before 4j-4.
+ */
+
+type ResealNamespace = typeof RESEAL_START | typeof RESEAL_MAP | typeof RESEAL_END;
+/** One `ssh-keygen -Y sign` with the holder's `signing_key` under a re-seal namespace; a test passes a double. */
+export type ResealSignPort = (namespace: ResealNamespace, bytes: Buffer) => Promise<SshSignResult>;
+
+const SIGN_TIMEOUT_MS = 15_000;
+
+export function resealSigner(input: { keygen: string; signingKey: string; signEnv: { HOME: string; SSH_AUTH_SOCK?: string } }): ResealSignPort {
+  return (namespace, bytes) => sshSign({ keygen: input.keygen, keyFile: input.signingKey, namespace, bytes, env: input.signEnv, timeoutMs: SIGN_TIMEOUT_MS });
+}
+
+export interface ResealDeps {
+  /** `release` decides whether anything is re-sealed (j9); `integrity_gate` alone switches nothing on. */
+  config: Pick<HolderConfig, "instance" | "holder" | "release">;
+  keygen: string;
+  state: Pick<OpenedState, "dir" | "current" | "pinStore" | "hashPins" | "pinHash" | "datePins" | "pinDates">;
+  /** The one decisions' queue of the process: each item is one `turn` (j1). */
+  decisions: Pick<ReleaseDecisions, "turn">;
+  /** `integrityGate()` of 16.16: only `ok` passes, `off` does not. */
+  gate: () => Promise<"ok" | "off" | "refused">;
+  decrypt: DecryptPort;
+  encrypt: EncryptPort;
+  sign: ResealSignPort;
+  /** The plain client (see above), not the channel's queue. */
+  channel: Pick<HolderClient, "request" | "postFrame">;
+  now: () => Date;
+  /** The run's end: cuts a request, the decryption and the encryption. */
+  signal?: AbortSignal;
+}
+
+/** Why a run did not start or stopped: the switch, the state of S5, or what failed on the way. */
+export type NotStarted = "release-off" | "unpinned" | "stopped" | "fresh" | "integrity";
+export type HaltReason = "stopped" | "fresh" | "integrity" | "keygen" | "decrypt" | "encrypt" | "sign" | "host" | "ended";
+
+/** A blob passed over and why; content-free (scope, sid, `n`, code), for the events of 4j-4. */
+export interface Skipped {
+  sid: string;
+  n: number;
+  code: string;
+}
+
+export type ResealReport =
+  | { verdict: "off"; reason: NotStarted }
+  /** The host refused the start: `409 sealed-reseal-not-pinned` while its sealing head is another epoch. */
+  | { verdict: "refused"; status: number; code: string | null }
+  | { verdict: "halted"; code: "sealed-reseal-halted"; reason: HaltReason; run: string; resealed: number; skipped: Skipped[] }
+  /** The end is stored; `resealed` is the signed `count`, `skipped` the blobs passed over. */
+  | { verdict: "ended"; run: string; resealed: number; skipped: Skipped[] };
+
+/** What one item did: re-sealed or skipped with the host's next answer, or a halt. */
+type Step = { done: "resealed" | "skipped"; skipped?: Skipped; answer: ResealAnswer } | { halted: HaltReason };
+
+const RUN_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+/** A new run id in the form of `ResealRunId`. */
+function runId(): string {
+  return `rs-${Array.from({ length: 12 }, () => RUN_ALPHABET[randomInt(RUN_ALPHABET.length)] ?? "a").join("")}`;
+}
+
+/** The scope's newest pinned standard epoch, when it names this holder as its always-on holder; else null. */
+function ownHead(deps: ResealDeps, scope: string): PinnedEpoch<StandardRecipientSet> | null {
+  const head = deps.state.pinStore(scope).pinned().standard;
+  const named = head?.set.recipients.some((recipient) => recipient.kind === "always-on" && recipient.holder === deps.config.holder);
+  return head !== undefined && named === true ? head : null;
+}
+
+/** S5, read anew: a stop of `stop.d/` from disk, `fresh`, and the integrity gate; null while all three let it run. */
+async function blocked(deps: ResealDeps): Promise<"stopped" | "fresh" | "integrity" | null> {
+  const stops = readStops(deps.state.dir);
+  if (stops.unreadable || stops.stops.size > 0) return "stopped";
+  if (deps.state.current().fresh) return "fresh";
+  return (await deps.gate()) === "ok" ? null : "integrity";
+}
+
+interface Run {
+  scope: string;
+  id: string;
+  head: PinnedEpoch<StandardRecipientSet>;
+}
+
+/** Signs `fields` as a statement of the run under `namespace`; null when `ssh-keygen` gave no signature. */
+async function signed(deps: ResealDeps, namespace: ResealNamespace, fields: Record<string, unknown>): Promise<{ statement: string; signature: string } | null> {
+  const statement = canonicalJson({ v: 1, instance: deps.config.instance, holder: deps.config.holder, ...fields });
+  const result = await deps.sign(namespace, Buffer.from(statement, "utf8"));
+  return result.ok ? { statement, signature: result.signature } : null;
+}
+
+/** The host's answer of `start` or `blob`, or null for any other status or form. */
+function answerOf(answer: ChannelAnswer): ResealAnswer | null {
+  if (answer.status !== 200 && answer.status !== 201) return null;
+  const parsed = ResealAnswer.safeParse(answer.body);
+  return parsed.success ? parsed.data : null;
+}
+
+/** A skip of `item` with `code` (j4): a `blob` post without an upload; the answer carries the next item. */
+async function skip(deps: ResealDeps, run: Run, item: ResealItem, code: string): Promise<Step> {
+  const answer = answerOf(await deps.channel.request("POST", RESEAL_BLOB_PATH, { run: run.id, scope: run.scope, sid: item.sid, n: item.n, code }, deps.signal, RESEAL_ANSWER));
+  return answer === null ? { halted: "host" } : { done: "skipped", skipped: { sid: item.sid, n: item.n, code }, answer };
+}
+
+/**
+ * The checks before the decryption: the blob's own hash, the served chain of maps with its signatures (a chain that
+ * does not hold is the hash pin's alarm, as on release), the hash pin on that chain (16.6), then the date pin of S11 or,
+ * for a version not pinned, a new `SealedDates` as in 4e-1b, pinned before the decryption. A code to skip with, a halt,
+ * or the hash pin to follow from.
+ */
+async function beforeDecryption(deps: ResealDeps, run: Run, item: ResealItem, blob: Buffer): Promise<{ skip: string } | { halted: HaltReason } | { from: string | null }> {
+  if (sha256Hex(blob) !== item.blob_sha256) return { skip: "sealed-blob-mismatch" };
+  const version = { instance: deps.config.instance, scope: run.scope, sid: item.sid, n: item.n };
+  const chain = await checkChain({ keygen: deps.keygen, store: deps.state.pinStore(run.scope), version, served: item.blob_sha256, maps: item.maps });
+  if (chain.ok === "retry") return { halted: "keygen" };
+  if (!chain.ok) return { skip: "sealed-release-hash-pin" };
+  const same = (known: { scope: string; sid: string; n: number }): boolean => known.scope === run.scope && known.sid === item.sid && known.n === item.n;
+  const pin = deps.state.hashPins().find(same);
+  if (pin !== undefined && !chain.hashes.includes(pin.sha256)) return { skip: "sealed-release-hash-pin" };
+  const dated: DatedVersion = { ...version, blobSha256: datedHash(item.dates, item.blob_sha256, chain.hashes), validUntil: item.valid_until, documentDate: item.document_date };
+  const datePin = deps.state.datePins().find(same);
+  if (datePin !== undefined) return pinnedDates(dated, item.dates, datePin) ? { from: pin?.sha256 ?? null } : { skip: "sealed-dates-mismatch" };
+  if (item.dates !== null) {
+    const set = deps.state.pinStore(run.scope).history("standard").find((known) => known.set.epoch === item.epoch)?.set;
+    if (set === undefined) return { skip: "sealed-release-set-unpinned" };
+    const checked = await newDates({ keygen: deps.keygen, instance: deps.config.instance, state: deps.state }, dated, set, item.dates);
+    if (checked.ok === "retry") return { halted: "keygen" };
+    if (checked.ok === "defer") return { skip: "sealed-dates-pin-behind" };
+    if (!checked.ok) return { skip: "sealed-dates-mismatch" };
+    await deps.state.pinDates({ scope: run.scope, sid: item.sid, n: item.n, sha256: signedSha256(item.dates.statement) });
+  }
+  return { from: pin?.sha256 ?? null };
+}
+
+/** The own unwrap and the encryption to the run's set; the plaintext is zeroed whatever the outcome. */
+async function resealed(deps: ResealDeps, run: Run, blob: Buffer): Promise<{ blob: Buffer } | { skip: string } | { halted: HaltReason }> {
+  // The padded plaintext of an age file is shorter than the file, so the blob's length bounds it.
+  const opened = await deps.decrypt(blob, blob.length, deps.signal);
+  if (!opened.ok) return opened.code === "sealed-blob-decrypt-transient" ? { halted: "decrypt" } : { skip: opened.code };
+  try {
+    const encrypted = await deps.encrypt(opened.plain, encryptionRecipients(run.head), deps.signal);
+    return encrypted.ok ? { blob: encrypted.blob } : { halted: "encrypt" };
+  } finally {
+    opened.plain.fill(0);
+  }
+}
+
+/** One item in its turn of the decisions' queue (j1, R13). */
+async function oneItem(deps: ResealDeps, run: Run, item: ResealItem): Promise<Step> {
+  const halt = await blocked(deps);
+  if (halt !== null) return { halted: halt };
+  if (item.scope !== run.scope) return { halted: "host" };
+  const old = Buffer.from(item.blob, "base64");
+  const checked = await beforeDecryption(deps, run, item, old);
+  if ("halted" in checked) return checked;
+  if ("skip" in checked) return skip(deps, run, item, checked.skip);
+  const done = await resealed(deps, run, old);
+  if ("halted" in done) return done;
+  if ("skip" in done) return skip(deps, run, item, done.skip);
+  const newSha256 = sha256Hex(done.blob);
+  const map = await signed(deps, RESEAL_MAP, { scope: run.scope, run: run.id, sid: item.sid, n: item.n, old_sha256: item.blob_sha256, new_sha256: newSha256, at: deps.now().toISOString() });
+  if (map === null) return { halted: "sign" };
+  // The pin follows before anything leaves (16.6, 16.14 4j): once the host can serve the new blob, the old one is refused.
+  if (checked.from !== null) await deps.state.pinHash({ scope: run.scope, sid: item.sid, n: item.n, sha256: newSha256 }, checked.from);
+  const frame = Buffer.concat([Buffer.from(JSON.stringify(map), "utf8"), Buffer.from("\n", "utf8"), done.blob]);
+  const answer = answerOf(await deps.channel.postFrame(RESEAL_BLOB_PATH, frame, deps.signal, RESEAL_ANSWER));
+  return answer === null ? { halted: "host" } : { done: "resealed", answer };
+}
+
+/** Starts the run: the signed `SealedResealStart` for the own head; the host's answer, or how it refused. */
+async function started(deps: ResealDeps, run: Run): Promise<ResealAnswer | { refused: ChannelAnswer } | { halted: "sign" }> {
+  const start = await signed(deps, RESEAL_START, { scope: run.scope, run: run.id, tier: "standard", epoch: run.head.set.epoch, set_sha256: run.head.sha256, started_at: deps.now().toISOString() });
+  if (start === null) return { halted: "sign" };
+  const answer = await deps.channel.request("POST", RESEAL_START_PATH, start, deps.signal, RESEAL_ANSWER);
+  return answerOf(answer) ?? { refused: answer };
+}
+
+function refusedCode(body: unknown): string | null {
+  return typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : null;
+}
+
+/**
+ * One run of `scope` (16.19 4j-3, j6: the caller of 4j-4 calls it at the start and after each pin of a standard epoch).
+ * A channel failure (`HolderError`) halts the run as a refusal of the host does; the run stays on the host without an
+ * end, and the next run takes what is left (j6).
+ */
+export async function resealScope(deps: ResealDeps, scope: string): Promise<ResealReport> {
+  if (deps.config.release === undefined) return { verdict: "off", reason: "release-off" };
+  const head = ownHead(deps, scope);
+  if (head === null) return { verdict: "off", reason: "unpinned" };
+  const before = await blocked(deps);
+  if (before !== null) return { verdict: "off", reason: before };
+  const run: Run = { scope, id: runId(), head };
+  let resealedCount = 0;
+  const skipped: Skipped[] = [];
+  const halted = (reason: HaltReason): ResealReport => ({ verdict: "halted", code: "sealed-reseal-halted", reason, run: run.id, resealed: resealedCount, skipped });
+  try {
+    const first = await started(deps, run);
+    if ("halted" in first) return halted(first.halted);
+    if ("refused" in first) return { verdict: "refused", status: first.refused.status, code: refusedCode(first.refused.body) };
+    for (let next = first.next; next !== null; ) {
+      const item = next;
+      const step = await deps.decisions.turn(() => oneItem(deps, run, item));
+      if ("halted" in step) return halted(step.halted);
+      if (step.done === "resealed") resealedCount += 1;
+      if (step.skipped !== undefined) skipped.push(step.skipped);
+      next = step.answer.next;
+    }
+    const end = await signed(deps, RESEAL_END, { scope, run: run.id, count: resealedCount, ended_at: deps.now().toISOString() });
+    if (end === null) return halted("sign");
+    const ended = await deps.channel.request("POST", RESEAL_END_PATH, end, deps.signal);
+    if (ended.status !== 200 && ended.status !== 201) return halted("host");
+    return { verdict: "ended", run: run.id, resealed: resealedCount, skipped };
+  } catch (error) {
+    if (error instanceof HolderError && error.code === "sealed-holder-channel-failed") return halted("host");
+    if (error instanceof HolderError && error.code === "sealed-holder-run-ended") return halted("ended");
+    throw error;
+  }
+}
