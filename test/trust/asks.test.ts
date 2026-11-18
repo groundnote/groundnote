@@ -264,7 +264,7 @@ describe("security answers of the review (S1, S2, S5)", () => {
     const truck = cp(0x1f69a);
     expect(out(await agent.call("rule_ask_operator", { ref: ref(1), reason: truck.repeat(300) })).existing).toBe(false);
     expect(asks(db)[0]?.reason).toBe(truck.repeat(300));
-    for (const reason of [truck.repeat(301), truck.repeat(9), `Lieferzeit${cp(0)} bitte abfragen`, `Lieferzeit ${cp(0x202e)}nedarfba ettib`, `Lieferzeit${cp(0x2066)} bitte abfragen`, "Lieferzeit\tbitte abfragen"]) {
+    for (const reason of [truck.repeat(301), truck.repeat(9), `Lieferzeit${cp(0)} bitte abfragen`, `Lieferzeit ${cp(0x202e)}nedarfba ettib`, `Lieferzeit${cp(0x2066)} bitte abfragen`, "Lieferzeit\tbitte abfragen", `Liefer${cp(0x200b)}zeit bitte abfragen`, `Liefer${cp(0xad)}zeit bitte abfragen`, `Lieferzeit bitte abfragen${cp(0xe0041)}${cp(0xe0042)}`, `Liefer${cp(0xfeff)}zeit bitte abfragen`, `Liefer${cp(0x2060)}zeit bitte abfragen`]) {
       const answer = await agent.call("rule_ask_operator", { ref: ref(2), reason });
       expect(answer.isError, JSON.stringify(reason)).toBe(true);
       expect(JSON.stringify(answer)).not.toContain("internal");
