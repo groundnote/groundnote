@@ -7,7 +7,7 @@ import type { DatedVersion } from "../sealed/dates.js";
 import { VALUE_BUCKET, type SealedEnvelope } from "../sealed/envelope.js";
 import { operationLifetime, revocationState, verifyOperation } from "../sealed/operation.js";
 import { SEALED_REF } from "../sealed/ref.js";
-import { SealedScopeName, SealedSid, type RecipientSet, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
+import { SealedScopeName, SealedSid, type JournalHead, type RecipientSet, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { envelopeOf, newDates, passingSshFailure, pinnedDates, withPlaintext } from "./blob-checks.js";
 import type { ReleaseBlock } from "./config.js";
 import type { DecryptCode, DecryptPort } from "./decrypt.js";
@@ -197,6 +197,20 @@ export interface Released<T> {
   handed: T;
 }
 
+/**
+ * What one release decided, for its outcome (16.18 4i-4b): `released` once the value is open, or the denial; `journaled`
+ * when this decision wrote the line of `task.release_id` (a `release` line, or a `denied` line within its bound), never
+ * for a release id journaled before it (`replay`).
+ */
+export interface Decided {
+  task: ReleaseTask;
+  verdict: Denied | { verdict: "released" };
+  journaled: boolean;
+}
+
+/** Records the outcome of a decision in the decision's turn of the queue, before the next decision writes a line. */
+export type RecordOutcome = (decided: Decided) => Promise<void>;
+
 /** A denial before the journal line; one with an alarm carries a reserved code, so the compiler keeps the bound (R22). */
 function deny(reason: Reason, code: string): Denied;
 function deny(reason: Reason, code: ReservedCode, alarm: ReservedCode): Denied;
@@ -244,11 +258,24 @@ export class ReleaseDecisions {
 
   /**
    * The whole release of `task` (16.18 4i-3): the steps of 4i-2, the content checks, the state changes and the
-   * `release` line, and the decryption, all in one turn of the queue; then `handOver` (the sink of 4i-4) gets the value
-   * outside the turn, and its buffer is zeroed once `handOver` returns or throws. No caller outside the tests before 4i-6.
+   * `release` line, the decryption and `record` with the outcome (4i-4b), all in one turn of the queue, so outcomes are
+   * recorded in the journal's order; then `handOver` (the sink of 4i-4) gets the value outside the turn, and its buffer
+   * is zeroed once `handOver` returns or throws. A `record` that throws leaves the value with nobody: it is zeroed and
+   * the error goes to the caller, while the line stands (a repeat is `replay`). No caller outside the tests before 4i-6.
    */
-  async release<T>(task: ReleaseTask, handOver: (value: Buffer) => Promise<T>): Promise<Denied | Released<T>> {
-    const opened = await this.decide(task, (passed) => this.content(task, passed));
+  async release<T>(task: ReleaseTask, handOver: (value: Buffer) => Promise<T>, record: RecordOutcome): Promise<Denied | Released<T>> {
+    const opened = await this.queue.run(async () => {
+      const before = this.deps.state.journal().has(task.release_id);
+      const result = await this.inTurn(task, (passed) => this.content(task, passed));
+      const journaled = !before && this.deps.state.journal().has(task.release_id);
+      try {
+        await record({ task, verdict: result.verdict === "opened" ? { verdict: "released" } : result, journaled });
+      } catch (error) {
+        if (result.verdict === "opened") result.value.fill(0);
+        throw error;
+      }
+      return result;
+    });
     if (opened.verdict === "denied") return opened;
     try {
       return { verdict: "released", handed: await handOver(opened.value) };
@@ -262,12 +289,23 @@ export class ReleaseDecisions {
    * so the steps of 4i-3 and the journal line come before the next decision starts (B1).
    */
   decide<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
-    return this.queue.run(async () => {
-      const remembered = this.denied.get(task.release_id);
-      if (remembered !== undefined) return remembered;
-      const decision = await this.upToFloor(task);
-      return decision.verdict === "pass" ? after(decision) : decision;
-    });
+    return this.queue.run(() => this.inTurn(task, after));
+  }
+
+  /**
+   * The journal's head with the `state_id` for a hello or a poll, read in a turn of the queue (decision (a) of the 4i-4a
+   * security round, 2026-11-18): a release in flight has written its line and recorded its outcome first, so no hello or
+   * poll carries a head below an outcome made already, which the host would mark as a step back (fail-closed).
+   */
+  head(): Promise<JournalHead> {
+    return this.queue.run(() => ({ state_id: this.deps.state.current().state_id, ...this.deps.state.journal().head() }));
+  }
+
+  private async inTurn<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
+    const remembered = this.denied.get(task.release_id);
+    if (remembered !== undefined) return remembered;
+    const decision = await this.upToFloor(task);
+    return decision.verdict === "pass" ? after(decision) : decision;
   }
 
   private async upToFloor(task: ReleaseTask): Promise<Decision> {
