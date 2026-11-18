@@ -3,7 +3,8 @@ import { ScopeName } from "../../config/file.js";
 import { ClaimRequest, ClaimResponse, JobId, ResultRequest, type ExtractionError } from "../../contracts/extraction.js";
 import type { ExtractionService } from "../../extraction/service.js";
 import { scopeOfJob } from "../../extraction/service.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError, readJson, validationFailed } from "../errors.js";
 
 /**

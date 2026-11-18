@@ -2,7 +2,8 @@ import { checkAccess } from "../../auth/scope-check.js";
 import { searchSettings } from "../../domain/rules.js";
 import { SearchRequest } from "../../search/schemas.js";
 import { search } from "../../search/search.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { readJson, validationFailed } from "../errors.js";
 
 /** `POST /v1/search`; `search()` writes the `search_log` row of every scope itself. */

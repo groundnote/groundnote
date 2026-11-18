@@ -10,7 +10,11 @@ import { findSecrets } from "./secrets.js";
 
 /** Body of `POST /v1/rules/:id/retract` (docs/approval-modes.md §8). */
 export const RetractRequest = z
-  .object({ version: z.number().int().positive(), reason: z.string().min(1).max(1000) })
+  .object({
+    version: z.number().int().positive(),
+    // As `notAttest` of decide.ts (AT1b keeps policy/** away from it): only `attest()` writes a reason `attest:` (§17.6).
+    reason: z.string().min(1).max(1000).refine((reason) => !reason.startsWith("attest:"), { message: "reason must not start with attest:" }),
+  })
   .strict();
 export type RetractRequest = z.infer<typeof RetractRequest>;
 
