@@ -8143,7 +8143,7 @@ bound for the store; `caller` no longer `holder-unavailable`. The part is at mos
 1. R11: both keys come with their readers, 4g-2 (`auto_wait_s`) and 4g-4, not with 4g-1 as first proposed.
 2. A draft's unversioned ref still takes the newest version (`src/sealed/operations.ts:108`); the 4g file list omits the change. Closed by 4g-1.
 3. `remaining_releases` is still `max_releases` (`src/http/routes/sealed-operations.ts:116`).
-4. `channelOf` routes by path only, every `/v1/` path is `api` (`src/http/app.ts:130-137`): the audit route needs an exact rule.
+4. `channelOf` routes by path only, every `/v1/` path is `api` (`src/http/app.ts`): the audit route needs an exact rule.
 5. `CHANNEL_BODY_LIMIT` 64 KiB (`src/http/keyholder-channel.ts:42`) suffices for a value (512 characters,
    `src/sealed/envelope.ts:23`); a `caller` document cannot occur in PR 4 (see 4g-4).
 6. 16.4 keeps `holder_sig` without the signed bytes (`docs/architecture.md:2161`), though `SealedReleaseOutcome` also signs ref,

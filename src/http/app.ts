@@ -17,6 +17,7 @@ import type { FeederCounters } from "../feeders/ops-tables.js";
 import type { Logger } from "../log.js";
 import type { SearchStages } from "../search/search.js";
 import type { MemoryRuntime } from "../memory/runtime.js";
+import { BODY_LIMIT } from "./route-context.js";
 import { registerIdentityPages } from "../approval/identity.js";
 import { registerExpiredPages, RESTORE_PATH } from "../approval/expired.js";
 import { registerKnowledge } from "../approval/knowledge/routes.js";
@@ -126,9 +127,6 @@ export interface RouteDeps extends AppDeps {
   releaseWaits: WaitPlaces;
 }
 
-export const BODY_LIMIT = 256 * 1024;
-export const SOURCES_BODY_LIMIT = 10 * 1024 * 1024;
-
 const DECISION_PATH = /^\/v1\/rules\/[^/]+\/decision$/;
 /** The export is the whole scope incl. rejected rules: approval channel, persons with `decide` (D71). */
 const EXPORT_PATH = /^\/v1\/export\/[^/]+$/;
@@ -147,13 +145,6 @@ export function channelOf(path: string): Channel | undefined {
   if (path === "/approval" || path.startsWith("/approval/")) return "approval";
   if (path.startsWith("/v1/")) return "api";
   return undefined;
-}
-
-/** The caller set by the auth middleware; a route outside a channel asking for it is a bug. */
-export function callerOf(c: { get(key: "caller"): Caller | undefined }): Caller {
-  const caller = c.get("caller");
-  if (caller === undefined) throw new Error("route has no channel");
-  return caller;
 }
 
 function authenticate(deps: RouteDeps): MiddlewareHandler<AppEnv> {

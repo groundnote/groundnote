@@ -11,8 +11,8 @@ import { CreateInput, EntityId, MoveInput, ResolveInput } from "../../graph/sche
 import { PageQuery } from "../../graph/page.js";
 import { entityTree } from "../../graph/tree.js";
 import { intakeCreate, intakeMove } from "../../structure/policy/intake.js";
-import { callerOf, type AppEnv, type RouteDeps } from "../app.js";
-import type { App } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, AppEnv, RouteDeps } from "../app.js";
 import { readJson, validationFailed } from "../errors.js";
 
 const TopLevelQuery = z.object({ scope: ScopeName, page: PageQuery }).strict();
