@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { format } from "node:util";
 import { afterEach, beforeAll, expect, vi } from "vitest";
 import { HolderClient } from "../../src/holder/client.js";
-import { outcomeSigner, ReleaseOutcomes, type OutcomeSignPort } from "../../src/holder/outcomes.js";
+import { outcomeSigner, ReleaseOutcomes, type OutcomeSignPort, type RefusedOutcome } from "../../src/holder/outcomes.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { ReleaseDecisions } from "../../src/holder/release.js";
 import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
@@ -208,10 +208,29 @@ export interface Holder {
   decisions: ReleaseDecisions;
   outcomes: ReleaseOutcomes;
   decrypt: ReturnType<typeof x25519Decrypter>;
+  /** Every outcome the host answered 409, as the port of `ReleaseOutcomes` heard it (w13). */
+  refused: RefusedOutcome[];
 }
 
+/** The holder made for each state, with the channel and signer its outcomes go through now. */
+const made = new WeakMap<OpenedState, { holder: Holder; route: { channel: Pick<HolderClient, "request">; sign: OutcomeSignPort } }>();
+
+const defaultSign = (): OutcomeSignPort => outcomeSigner({ keygen: KEYGEN, signingKey: alwaysOn.signing.path, signEnv: { HOME: tempDir("holder-home-") } });
+
+/**
+ * The decisions and outcomes of `state`, made once per state as a process makes them (16.18 4i-6a, w3, w4); called again
+ * for the same state, the same instances send through `channel` and `sign` from then on, as after the host came back.
+ */
 export function holder(f: Host, state: OpenedState, channel: Pick<HolderClient, "request">, sign?: OutcomeSignPort): Holder {
+  const known = made.get(state);
+  if (known !== undefined) {
+    known.route.channel = channel;
+    known.route.sign = sign ?? defaultSign();
+    return known.holder;
+  }
+  const route = { channel, sign: sign ?? defaultSign() };
   const port = decrypt();
+  const refused: RefusedOutcome[] = [];
   const decisions = new ReleaseDecisions({
     instance: "inst-a",
     keygen: KEYGEN,
@@ -225,8 +244,20 @@ export function holder(f: Host, state: OpenedState, channel: Pick<HolderClient, 
     now: () => f.clock.now,
     decrypt: port,
   });
-  const outcomes = new ReleaseOutcomes({ instance: "inst-a", holder: alwaysOn.id, state, sign: sign ?? outcomeSigner({ keygen: KEYGEN, signingKey: alwaysOn.signing.path, signEnv: { HOME: tempDir("holder-home-") } }), client: channel, now: () => f.clock.now });
-  return { state, decisions, outcomes, decrypt: port };
+  const outcomes = new ReleaseOutcomes({
+    instance: "inst-a",
+    holder: alwaysOn.id,
+    state,
+    sign: (bytes) => route.sign(bytes),
+    client: { request: (...args) => route.channel.request(...args) },
+    now: () => f.clock.now,
+    refused: (heard) => {
+      refused.push(heard);
+    },
+  });
+  const fresh: Holder = { state, decisions, outcomes, decrypt: port, refused };
+  made.set(state, { holder: fresh, route });
+  return fresh;
 }
 
 /** The value as bytes and in the encodings a careless copy would take on the way: raw, base64, base64url and hex. */

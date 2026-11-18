@@ -5,7 +5,7 @@ import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ChannelAnswer } from "../../src/holder/client.js";
 import { HolderError } from "../../src/holder/config.js";
-import { deliverySigner, ENDPOINT_ANSWER_BYTES, ENDPOINT_CONTRACT, EndpointSink, releaseToEndpoint, type EndpointSinkDeps } from "../../src/holder/sinks.js";
+import { deliverySigner, ENDPOINT_ANSWER_BYTES, ENDPOINT_CONTRACT, EndpointSink, releaseToEndpoint, type DeliverySignPort, type EndpointSinkDeps } from "../../src/holder/sinks.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
 import { REPORTS_PATH, ReleaseTask } from "../../src/sealed/channel.js";
 import { readRelease } from "../../src/sealed/releases.js";
@@ -258,7 +258,7 @@ const deliveryRow = (f: Host, id: string): { statement: string } | undefined =>
   f.stores.scopes.open("acme").prepare("SELECT statement FROM sealed_release_delivery WHERE release_id = ?").get(id) as { statement: string } | undefined;
 
 /** The fake host, its listener recording every body it read, and the holder with the endpoint sink. */
-async function rig(e: Endpoint): Promise<{ f: Host; seen: Buffer[]; run: () => ReturnType<typeof releaseToEndpoint>; bodies: Buffer[]; values: Buffer[]; id: string; dir: string; count: () => number }> {
+async function rig(e: Endpoint, sign?: DeliverySignPort): Promise<{ f: Host; seen: Buffer[]; run: () => ReturnType<typeof releaseToEndpoint>; bodies: Buffer[]; values: Buffer[]; id: string; dir: string; count: () => number }> {
   const f = await host();
   const seen: Buffer[] = [];
   const { port } = await listener(f, (body) => seen.push(Buffer.from(body)));
@@ -270,7 +270,7 @@ async function rig(e: Endpoint): Promise<{ f: Host; seen: Buffer[]; run: () => R
     instance: "inst-a",
     holder: holderKeys().id,
     endpoints: [{ id: ID, url: e.url, spki_sha256: e.pin }],
-    sign: deliverySigner({ keygen: KEYGEN, signingKey: holderKeys().signing.path, signEnv: { HOME: tempDir("holder-home-") } }),
+    sign: sign ?? deliverySigner({ keygen: KEYGEN, signingKey: holderKeys().signing.path, signEnv: { HOME: tempDir("holder-home-") } }),
     client: channel,
     now: () => f.clock.now,
     observeBody: (body) => bodies.push(body),
@@ -342,6 +342,17 @@ describe("an endpoint release against the fake host (16.14 4i, 16.18 4i-4c)", ()
     expect(Buffer.concat(r.seen).includes(Buffer.from("delivered_at", "utf8"))).toBe(false);
     expect(valueForms(VALUE).map((form) => Buffer.concat(r.seen).includes(form))).toEqual([false, false, false, false]);
     expect(r.bodies.every(zeroed)).toBe(true);
+    expect(r.values.every(zeroed)).toBe(true);
+  });
+
+  it("a report whose signature fails answers reported: false beside the delivery, and posts nothing (4i-6a, w16)", async () => {
+    const e = await endpoint(status(201));
+    const r = await rig(e, () => Promise.resolve({ ok: false, started: true, exit: 1, stderr: "" }));
+    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: true, at: NOW.toISOString() }, reported: false });
+    expect(e.received).toHaveLength(1);
+    expect(readRelease(r.f.stores.scopes.open("acme"), r.id)?.outcome).toMatchObject({ outcome: "released" });
+    expect(deliveryRow(r.f, r.id)).toBeUndefined();
+    expect(Buffer.concat(r.seen).includes(Buffer.from("delivered_at", "utf8"))).toBe(false);
     expect(r.values.every(zeroed)).toBe(true);
   });
 });

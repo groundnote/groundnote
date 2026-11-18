@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeHeapSnapshot } from "node:v8";
 import { request as httpsRequest } from "node:https";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { listen } from "../../src/http/listen.js";
@@ -84,7 +87,7 @@ async function api(f: AppFixture & { clock: { now: Date } }, method: string, pat
 }
 
 /** `acme` with pinned chains naming the holders above, one value confirmed by a signer, under a signed operation. */
-async function ready(options: { sinks?: string[]; autoWait?: number; callerStore?: CallerStore; rights?: Right[] } = {}): Promise<Ready> {
+async function ready(options: { sinks?: string[]; autoWait?: number; callerStore?: CallerStore; rights?: Right[]; value?: () => string } = {}): Promise<Ready> {
   const clock = { now: NOW };
   const sealed = { ...SEALED, release: { auto_wait_s: options.autoWait ?? 0, delivery_ttl_s: 30 } };
   const f = await accessApp(["acme", "beta"], {
@@ -100,7 +103,7 @@ async function ready(options: { sinks?: string[]; autoWait?: number; callerStore
   await pinEpoch(db, keys, strictSet(keys, 1));
   await pinEpoch(db, keys, standardSet(keys, 1, 1));
   const fx = Object.assign(f, { anna, clock });
-  const created = await api(fx, "POST", "/v1/sealed", { scope: "acme", kind: "note-id", subject: { type: "entity", ref: `entity/${entity}` }, value: VALUE });
+  const created = await api(fx, "POST", "/v1/sealed", { scope: "acme", kind: "note-id", subject: { type: "entity", ref: `entity/${entity}` }, value: options.value?.() ?? VALUE });
   expect(created.status).toBe(201);
   const sid = /\/(s\d+)@/.exec(((await body(created)) as { ref: string }).ref)?.[1] ?? "";
   const { blob_sha256: hash } = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = 1").get(`acme-${sid}`) as { blob_sha256: string };
@@ -459,7 +462,7 @@ describe("the sink caller", () => {
   const BOB = "bob@example.org";
   const OUTCOMES = "/keyholder/v1/outcomes";
 
-  async function callerReady(options: { autoWait?: number; perGrant?: number; rights?: Right[] } = {}): Promise<{ f: Ready; channel: Channel; observed: Buffer[]; answers: Uint8Array[]; logs: string[]; callers: CallerStore }> {
+  async function callerReady(options: { autoWait?: number; perGrant?: number; rights?: Right[]; value?: () => string } = {}): Promise<{ f: Ready; channel: Channel; observed: Buffer[]; answers: Uint8Array[]; logs: string[]; callers: CallerStore }> {
     const observed: Buffer[] = [];
     const answers: Uint8Array[] = [];
     const logs: string[] = [];
@@ -470,6 +473,7 @@ describe("the sink caller", () => {
     const f = await ready({
       sinks: ["caller", SINK], callerStore: callers,
       ...(options.autoWait === undefined ? {} : { autoWait: options.autoWait }), ...(options.rights === undefined ? {} : { rights: options.rights }),
+      ...(options.value === undefined ? {} : { value: options.value }),
     });
     return { f, channel: createKeyholderChannelApp(deps(f, gate(f), { callers, logs })), observed, answers, logs, callers };
   }
@@ -639,6 +643,30 @@ describe("the sink caller", () => {
     expect(readRelease(f.stores.scopes.open("acme"), id)?.outcome?.outcome).toBe("expired");
   });
 
+  it("k1 A (16.18 4i-6a, w14): repeat and grace before the part; without its part 400 before the grace, 409 at it, the same bytes 200", async () => {
+    const { f, channel, observed } = await callerReady();
+    const id = await requestCaller(f);
+    const task = await fetchTask(f, channel);
+    const head = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id));
+    expect(await call(f, channel, alwaysOn, "POST", OUTCOMES, head)).toEqual({ status: 400, json: { error: "sealed-outcome-invalid", reason: "sealed-outcome-part" } });
+    // The spool sends the same outcome later without its part: at the grace it meets the `expired` row and is dropped.
+    f.clock.now = new Date(Date.parse(task.expires_at) + EXPIRY_GRACE_MS);
+    expect(await call(f, channel, alwaysOn, "POST", OUTCOMES, head)).toEqual({ status: 409, json: { error: "sealed-outcome-exists" } });
+    expect(observed).toEqual([]);
+    expect(readRelease(f.stores.scopes.open("acme"), id)?.outcome?.outcome).toBe("expired");
+
+    // Stored with its part, the same bytes again without one are the repeat: 200, nothing held twice.
+    const stored = await callerReady();
+    const other = await requestCaller(stored.f);
+    const handed = await fetchTask(stored.f, stored.channel);
+    const signedHead = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(stored.f, handed, alwaysOn.id));
+    const withPart = Buffer.concat([Buffer.from(signedHead, "utf8"), Buffer.from("\n", "utf8"), Buffer.from(MARKER, "utf8")]);
+    expect((await call(stored.f, stored.channel, alwaysOn, "POST", OUTCOMES, withPart)).status).toBe(201);
+    expect(await call(stored.f, stored.channel, alwaysOn, "POST", OUTCOMES, signedHead)).toEqual({ status: 200, json: { stored: false } });
+    expect(stored.observed).toHaveLength(1);
+    expect(readRelease(stored.f.stores.scopes.open("acme"), other)?.outcome?.outcome).toBe("released");
+  });
+
   it("refuses a part beyond the value bound and a body beyond the channel limit with 413, before anything is held", async () => {
     const { f, channel, observed } = await callerReady();
     const id = await requestCaller(f);
@@ -769,5 +797,58 @@ describe("the sink caller", () => {
     f.clock.now = new Date(NOW.getTime() + 11 * 60_000);
     expect((await body(await status(f, id))).error).toBe("release-expired");
     expect(observed).toEqual([]);
+  });
+
+  /*
+   * Spike S6 (architecture.md §16.12): whether a value stays reachable as a JavaScript string on the host, for the host's
+   * own seal path of a JSON value and for a caller delivery. Only on demand (GN_SPIKE_S6=1), since each heap snapshot
+   * takes seconds. A snapshot collects garbage first and stores each string content once, so a count is the number of
+   * distinct reachable strings holding the value, not of copies; it holds no bytes of buffers, and a copy already
+   * unreachable is not in it. The needles stay bytes in the test; the value string and the JSON body are made by the
+   * test client, in the same heap, so a copy the client kept would count against the host. Each snapshot holds the
+   * worker's whole heap, its environment included, so it is deleted once counted.
+   */
+  it.runIf(process.env.GN_SPIKE_S6 === "1")("S6: finds no reachable string holding a sealed or a delivered value", { timeout: 180_000 }, async () => {
+    const needle = (label: string): Buffer => Buffer.concat([Buffer.from(`ERFUNDEN-S6-${label}-`, "utf8"), Buffer.from(randomBytes(12).toString("hex"), "utf8")]);
+    const sealNeedle = needle("SEAL");
+    const callerNeedle = needle("CALLER");
+    const dir = mkdtempSync(join(tmpdir(), "groundnote-s6-"));
+    const count = (file: string, bytes: Buffer): number => {
+      const heap = readFileSync(file);
+      let n = 0;
+      for (let at = heap.indexOf(bytes); at >= 0; at = heap.indexOf(bytes, at + 1)) n += 1;
+      return n;
+    };
+    const rows: Record<string, unknown>[] = [];
+    const snapshot = (step: string, controls: Record<string, Buffer> = {}): void => {
+      const file = writeHeapSnapshot(join(dir, `${step}.heapsnapshot`));
+      const seen = Object.fromEntries(Object.entries(controls).map(([name, bytes]) => [name, count(file, bytes)]));
+      rows.push({ step, seal_strings: count(file, sealNeedle), caller_strings: count(file, callerNeedle), ...seen });
+      rmSync(file);
+    };
+    // Controls: a string held while the snapshot is taken must be found; a snapshot writes no bytes of a Buffer.
+    const stringNeedle = needle("STRING");
+    const bufferNeedle = needle("BUFFER");
+    const heldString = { value: stringNeedle.toString("utf8") };
+    const heldBuffer = Buffer.from(bufferNeedle);
+    snapshot("controls", { held_string: stringNeedle, held_buffer: bufferNeedle });
+    expect([heldString.value.length, heldBuffer.length]).toEqual([stringNeedle.length, bufferNeedle.length]);
+    snapshot("baseline");
+    const { f, channel } = await callerReady({ value: () => sealNeedle.toString("utf8") });
+    snapshot("after-seal");
+    const id = await requestCaller(f);
+    const task = await fetchTask(f, channel);
+    expect((await call(f, channel, alwaysOn, "POST", OUTCOMES, frame(alwaysOn.signing, outcomeOf(f, task, alwaysOn.id), Buffer.from(callerNeedle)))).status).toBe(201);
+    snapshot("caller-held");
+    const fetched = await status(f, id);
+    expect(fetched.status).toBe(200);
+    expect(Buffer.from(await fetched.arrayBuffer()).equals(callerNeedle)).toBe(true);
+    snapshot("caller-fetched");
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    snapshot("after-2s");
+    rmdirSync(dir);
+    writeFileSync(process.env.GN_SPIKE_S6_OUT ?? join(tmpdir(), "groundnote-s6.jsonl"), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
+    expect(rows[0]).toMatchObject({ held_string: 1, held_buffer: 0 });
+    expect(rows.filter((row) => row.seal_strings !== 0 || row.caller_strings !== 0)).toEqual([]);
   });
 });

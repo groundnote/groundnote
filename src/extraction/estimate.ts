@@ -1,4 +1,6 @@
+import { listCostUsd, type TokenPrice } from "../config/memory/prices.js";
 import type { RenderedPrompt } from "../contracts/extraction.js";
+import { SYSTEM_PROMPT_CHARS } from "./prompt.js";
 import { segmentsIn, windowsOf, type NumberedSegment } from "./segments.js";
 
 /**
@@ -67,4 +69,21 @@ export function inputTokens(prompt: RenderedPrompt, schema: unknown): number {
 /** Tokens the limit must allow: every window once and the largest again, for one retry. */
 export function neededWithRetry(need: JobNeed): number {
   return need.tokens + need.largest;
+}
+
+/** The system prompt of one call on the yardstick of the estimate. */
+const SYSTEM_PROMPT_TOKENS = Math.ceil(SYSTEM_PROMPT_CHARS / EXTRACTION_CHARS_PER_TOKEN);
+
+/**
+ * What the grant of a measured job of `windows` windows is expected to cost (D446): an estimate, no bound. Every call,
+ * the retry included, its `OUTPUT_TOKENS_EXPECTED` at the output rate, its system prompt as a cache write, the rest of
+ * the grant at the input rate. Most of a job is input, so this is far below every token at the dearest rate
+ * (`maxCostUsd`), which stays the bound: a call may spend the rest of the grant on output (up to 16 000 tokens on the
+ * API runners, unlimited on the subscription CLI), and only the dearest rate holds for any split.
+ */
+export function grantEstimateUsd(granted: number, windows: number, price: TokenPrice): number {
+  const calls = windows + 1;
+  const output = Math.min(granted, calls * OUTPUT_TOKENS_EXPECTED);
+  const written = Math.min(granted - output, calls * SYSTEM_PROMPT_TOKENS);
+  return listCostUsd({ input_tokens: granted - output, output_tokens: output, cache_creation_input_tokens: written }, price);
 }

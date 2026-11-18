@@ -9,7 +9,7 @@ import { operationLifetime, revocationState, verifyOperation } from "../sealed/o
 import { SEALED_REF } from "../sealed/ref.js";
 import { SealedScopeName, SealedSid, type JournalHead, type RecipientSet, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { envelopeOf, newDates, passingSshFailure, pinnedDates, withPlaintext } from "./blob-checks.js";
-import type { ReleaseBlock } from "./config.js";
+import { HolderError, type ReleaseBlock } from "./config.js";
 import type { DecryptCode, DecryptPort } from "./decrypt.js";
 import { MAX_ALARM_KEYS } from "./events.js";
 import { precheck, REVOKE_NAMESPACE, servedStrict, signedSha256, type HeldRevocations, type Prechecked, type VerifyPort } from "./revocations.js";
@@ -253,10 +253,15 @@ class Recent<V> {
   }
 }
 
+/** The states a `ReleaseDecisions` was made for in this process. */
+const decided = new WeakSet<object>();
+
 /**
  * The decisions of one holder process. Its queue is its own `SerialWriter`, never the state's writer (S3 of the 4i-2
  * review): a decision waits for state writes through `state.writer`, so sharing one queue would stall it on itself.
- * 4j's re-seal runs its blobs through `decide` of the same instance (R13).
+ * 4j's re-seal runs its blobs through `decide` of the same instance (R13). One instance per `OpenedState` (16.18 4i-6a,
+ * w3): a second queue would let two decisions run at once; one process holds the lock of one `state_dir`, so this is
+ * one per process.
  */
 export class ReleaseDecisions {
   private readonly queue = new SerialWriter();
@@ -264,7 +269,10 @@ export class ReleaseDecisions {
   private readonly operations = new Recent<SealedOperation>(VERIFIED_OPERATIONS);
   private readonly confirmations = new Recent<true>(VERIFIED_CONFIRMATIONS);
 
-  constructor(private readonly deps: DecisionDeps) {}
+  constructor(private readonly deps: DecisionDeps) {
+    if (decided.has(deps.state)) throw new HolderError("sealed-holder-release-twice", "a second ReleaseDecisions for the same state");
+    decided.add(deps.state);
+  }
 
   /**
    * The whole release of `task` (16.18 4i-3): the steps of 4i-2, the content checks, the state changes and the
@@ -632,9 +640,9 @@ function hashDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, blob:
  * pin and without a statement passes unbound. Every date failure is reason `envelope-mismatch` (16.14 4i).
  */
 async function datesAndSet(deps: DecisionDeps, task: ReleaseTask): Promise<Denied | { set: RecipientSet; datePin: DatePin | null }> {
-  const version: DatedVersion = { instance: deps.instance, scope: task.scope, sid: sidOf(task), n: task.n, blobSha256: task.blob_sha256, validUntil: task.valid_until, documentDate: task.document_date };
-  const pin = deps.state.datePins().find((known) => known.scope === version.scope && known.sid === version.sid && known.n === version.n);
-  if (pin !== undefined && !pinnedDates(version, task.dates, pin)) return deny("envelope-mismatch", "sealed-dates-mismatch", "sealed-dates-mismatch");
+  const { version, pin } = datePinOf(deps, task);
+  const mismatch = datePinDenial(version, task, pin);
+  if (mismatch !== null) return mismatch;
   const set = deps.state.pinStore(task.scope).history("standard").find((known) => known.set.epoch === task.epoch)?.set;
   if (set === undefined) return deny("blob-mismatch", "sealed-release-set-unpinned");
   if (pin !== undefined || task.dates === null) return { set, datePin: null };
@@ -645,15 +653,31 @@ async function datesAndSet(deps: DecisionDeps, task: ReleaseTask): Promise<Denie
   return { set, datePin: { scope: version.scope, sid: version.sid, n: version.n, sha256: signedSha256(task.dates.statement) } };
 }
 
+/** The request's version as the date checks read it, and its date pin as the state holds it now. */
+function datePinOf(deps: DecisionDeps, task: ReleaseTask): { version: DatedVersion; pin: DatePin | undefined } {
+  const version: DatedVersion = { instance: deps.instance, scope: task.scope, sid: sidOf(task), n: task.n, blobSha256: task.blob_sha256, validUntil: task.valid_until, documentDate: task.document_date };
+  return { version, pin: deps.state.datePins().find((known) => known.scope === version.scope && known.sid === version.sid && known.n === version.n) };
+}
+
+/** A pinned version needs exactly its pinned statement and days (S11); otherwise the mismatch with its alarm. */
+function datePinDenial(version: DatedVersion, task: ReleaseTask, pin: DatePin | undefined): Denied | null {
+  return pin !== undefined && !pinnedDates(version, task.dates, pin) ? deny("envelope-mismatch", "sealed-dates-mismatch", "sealed-dates-mismatch") : null;
+}
+
 /**
  * T3, in the writer's turn of the journal line: a stop of `stop.d/`, read from disk, and the held revocations as the
  * writer last wrote them (only this process writes `revocations.jsonl`, under the lock), together with the request's
- * verified ones; so a stop or revocation that came while the release waited binds it.
+ * verified ones; so a stop or revocation that came while the release waited binds it. Then the date pin as the writer
+ * holds it (16.18 4i-6a, w10): `verify` pins through the same writer outside the decisions' queue, so another statement
+ * it pinned since the date step denies the release here, and the release never goes on with the statement it checked.
  */
 function lateDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed): Denied | null {
   const stops = readStops(deps.state.dir);
   if (stops.unreadable || stops.stops.size > 0) return deny("stopped", "sealed-holder-stop");
-  return revocationDenial([...deps.held.statementsOf(task.scope), ...passed.revocations], task);
+  const revoked = revocationDenial([...deps.held.statementsOf(task.scope), ...passed.revocations], task);
+  if (revoked !== null) return revoked;
+  const { version, pin } = datePinOf(deps, task);
+  return datePinDenial(version, task, pin);
 }
 
 /**

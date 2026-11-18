@@ -2100,7 +2100,8 @@ change to code). A value or document the host seals itself, every origin but `cl
 multipart document on `POST /v1/sealed`, later intake and DMS, 16.11), arrives in plain text and stays in the host's
 memory until `prepareSeal` has encrypted it. `POST /v1/sealed` zeroes its raw body and a document's bytes and
 `prepareSeal` the padded plaintext; the other copies are left to the garbage collector (16.13 3d, "Plaintext copies"),
-and how long a string lives in Node is the open spike point S6 (16.12). Root on a running host, which is in scope
+and spike S6 (16.12) found no reachable string holding the value after the request on the JSON seal path; the
+unreachable copies and what it does not cover stay residual. Root on a running host, which is in scope
 (16.12), reads the value there. S2 binds what is at rest, not this window, and S1 is untouched, since no key is
 involved. Only a client seal (`groundnote sealed create`, 16.13 3e) keeps a value off the host's seal path; a release
 to `caller` or `restore` passes the host in plain text all the same (16.8). The operator guide
@@ -3066,9 +3067,28 @@ and every detection level are off by default; documents follow the detection lev
 is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spike results**
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5); S7 document round trip and MCP blobs measured on 2026-11-17
-(`eval/s7-documents-mcp/`), decided as no document through MCP (16.15 5g). **Open spike points:** S2b from another macOS user, S3 reboot,
-S6 plaintext lifetime in Node, S8 Secretive signing
-from the signed bytes (16.5). **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open manual proof 4c and 4e-1b**
+(`eval/s7-documents-mcp/`), decided as no document through MCP (16.15 5g); S6 plaintext lifetime in Node measured
+on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S8 Secretive signing
+from the signed bytes (16.5).
+
+**Spike S6, plaintext lifetime in Node** (2026-11-18, MacBook, Node 24.21.0; `src` as on `main` at `c0900e6f`, repeated after 4i-5 at `3cfa9840`). The
+test "S6: finds no reachable string holding a sealed or a delivered value" in `test/http/keyholder-releases.test.ts`,
+run only with `GN_SPIKE_S6=1` (rows to `GN_SPIKE_S6_OUT`), seals an invented value as JSON through `POST /v1/sealed`
+and delivers a second one to `caller` over the channel (16.17 4g-4), and after each step writes a heap snapshot and
+looks for the value's bytes in it. Controls of the same run: a string held during the snapshot is found; the bytes of
+a held `Buffer` are not, since a snapshot writes no bytes of buffers. Result: no reachable string holding either value
+right after the seal's answer, while the caller value is held, after its fetch and 2 s later. So on these two paths
+nothing keeps a value as a string past its request; on the HTTP fetch the caller value is never a string by
+construction, and its row only confirms that.
+
+What the spike does not measure stays residual. Not covered: documents (multipart, the base64 and JSON strings of 16.13
+3d), the MCP fetch of a caller value, which decodes it to a string (`src/mcp/tools/sealed-release.ts`, a residual
+named in 16.15), `restore`, error paths. Not seen by the method: copies no longer reachable until the collector reuses their memory,
+a value split across the parts of a concatenated string, its base64 form, strings beyond the snapshot's 1024
+characters, and the bytes of every buffer. The routes and the caller store zero their buffers and the test seams check
+it (16.13 3d "Plaintext copies", 16.17 4g-4), but a buffer of its own of up to 64 bytes (not one from the pool) can lie in the V8
+heap, where the collector may move it and leave its old copy unzeroed. Node cannot lock memory, so the guide asks for no swap and no core
+dumps. **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open manual proof 4c and 4e-1b**
 (16.14): on the MacBook, an operation signed with the Secretive signer key and Touch ID after `sealed op` showed the
 signed bytes (S8), and in the same run one `sealed create` with a day whose `SealedDates` is signed the same way and
 taken by the test host; 4e-1b has no proof of its own and counts as proven when this one is recorded here (time in UTC,
@@ -8495,7 +8515,9 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 one check for outcome, hello and poll, a step back marking its `state_id` for good with one logged alarm, an outcome's
 head checked only after its signature, two heads per holder and `state_id` (decided by the orchestrator, 2026-11-18);
 4i-4b built 2026-11-18 ("As built, 4i-4b" below); 4i-4c built 2026-11-18 ("As built, 4i-4c" below), proposed for the
-review; 4i-5 built 2026-11-18 ("As built, 4i-5" below), proposed for the review; 4i-6 proposed, not built.** 4i of 16.14 (release on the
+review; 4i-5 built 2026-11-18 ("As built, 4i-5" below), proposed for the review; 4i-6 cut in 4i-6a to 4i-6c (decided
+by the coordinator, 2026-11-18, "Cut of 4i-6" below); 4i-6a built 2026-11-18 ("As built, 4i-6a" below), proposed for
+the review; 4i-6b and 4i-6c not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -9058,7 +9080,8 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
   answered 400 also after the grace, never the 409 that would drop it; it stays first in the spool and holds up every
   outcome behind it for good, the residual of 4i-4b ("an outcome the host answers 400") made certain for every lost
   `caller` value. No hardening here, on the coordinator's order; 4i-6 decides (the host's order of the grace and the
-  part check, or what the holder does with such a line).
+  part check, or what the holder does with such a line). Closed by k1 in 4i-6a: the grace now comes before the part, so
+  such an outcome is answered 409 at the grace and leaves the spool.
 - Condition for 4i-6 (security review of 4i-5, entered by the orchestrator, 2026-11-18): the sending loop ends only at
   the `expires_at` the host names, plus the grace, and the holder sets no bound on it; 4i-6 decides on a bound for that
   `expires_at`, or that releases are not awaited one after another.
@@ -9114,6 +9137,232 @@ Conditions from the security review of 4i-3 (P1–P4, 2026-11-18):
   whose recipients the structure is checked against. A set that does not fit the blob fails the structure (an alarm the
   host can raise at will, above); one that fits gives at most a lower bound of S5 than the blob's own set, and only
   among the holder's own pinned standard sets of the scope.
+
+**Cut of 4i-6** (decided by the coordinator, 2026-11-18, with the decisions below; read against `a28a8ce8` of the
+branch of 4i-6, which stands on 4i-5, with 4i-4c and 4i-5 not yet on `main`). Every condition 4i-1 to 4i-5 left for
+4i-6 is gathered below; each is open in the code at that commit, none was closed on the way. Release stays off until the
+last part: before 4i-6c no code path asks `GET /keyholder/v1/requests`, with or without the `release` block, and no
+deploy file, service definition or example holder file sets the block (lock (4) below, true at that commit).
+
+| # | Condition | From | Why open at `a28a8ce8` |
+|---|---|---|---|
+| w1 | `GET /keyholder/v1/requests` only with the `release` block, proven with a counting fake channel; an existing holder file keeps its behaviour | 4i-6 above; "Release stays off" (1) | `run.ts` asks for no request |
+| w2 | every request through the one decision queue; an `endpoint` release end to end; a stop without a restart refuses the next request with `stopped` (T1 under `run`) | 4i-6 above; test table | no caller of `ReleaseDecisions` outside the tests |
+| w3 | exactly one `ReleaseDecisions` per process, enforced by the code, with a test | review of the 4i-2 fix round | a plain constructor |
+| w4 | exactly one `ReleaseOutcomes` per process | review of 4i-4b | a plain constructor |
+| w5 | hello and poll read their head through `ReleaseDecisions.head()` | 4i-4a, 4i-4b | the hello of `run.ts` reads `journal().head()` directly |
+| w6 | one queue of the channel for hello, poll and the outcome's POST, one request at a time | R10 of the 4i-4a review | `HolderClient` has no queue; `ReleaseOutcomes` and both sinks call it directly |
+| w7 | `ReleaseDecisions` on the same `HeldRevocations` as the direct path and the relay, with a test | P1–P4 of the 4i-3 security review | `run.ts` hands its instance to the relay and the direct path only |
+| w8 | the `ssh-keygen` starts of an operation with an invalid signature bounded, and those of invalid confirmations and of `SealedDates` of a version not pinned, with a test | review of the 4i-2 fix round; S2 of the 4i-3 security review | only verified operations and confirmations are kept |
+| w9 | alarms a host raises without a signature (`sealed-dates-pin-behind`, `sealed-blob-mismatch`, `sealed-blob-structure`) throttled when sent; every other alarm of a denial goes out each time within a bound of the event path | P1–P4; 4i-2 as built | no release event; the notifier's spool has no bound of its own |
+| w10 | the date pin compared again in the line's turn, or `verify`'s pins run through the queue, with a test | P1–P4 | `commitRelease` keeps a pin `verify` wrote meanwhile, and the release goes on with the statement it checked |
+| w11 | the release events of proposal §5.7 through `events.ts`, content-free (a6) | 4i-6 above, a6 | – |
+| w12 | an event for a last spool line cut or broken by a crash (S2) | review of 4i-4b | the spool's parse throws a `SyntaxError` or a schema error, no `HolderError`, which `run` passes on and so ends the process at every pass |
+| w13 | an event for a `released` outcome dropped by a 409 after the grace (S3), and the holder's event for `409 sealed-outcome-journal-behind` (d4) | review of 4i-4b; 4i-4b as built | the outcome's POST answers a boolean only |
+| w14 | an outcome answered 400 holds up the spool; for every lost `caller` value for good | residual of 4i-4b (coordinator); residual of 4i-5 | `SETTLED` is 200, 201 and 409; `submitOutcome` checks the part before the stored outcome and the grace |
+| w15 | the alarm of an endpoint that failed (c1 of 4i-4) and the events of the codes `sealed-endpoint-*` and `sealed-caller-*` | c1 of 4i-4; 4i-4c, 4i-5 as built | – |
+| w16 | a value delivered and not reported made visible, as a holder event at least, also when the report throws | reviews of 4i-4c | `releaseToEndpoint` passes a throw of `report` on and loses `delivered` |
+| w17 | the report has no spool; one the host refused is not sent again | residual of 4i-4c | covered by the event of w16 only |
+| w18 | `DecisionDeps.endpoints` and `EndpointSinkDeps.endpoints` from the one `config.release.endpoints` | reviews of 4i-4c | no wiring |
+| w19 | `observeBody` never set outside the tests | reviews of 4i-4c | an optional field of both sinks' deps |
+| w20 | a bound for the `expires_at` the host names, or releases not awaited one after another | security review of 4i-5 | the resends of `CallerSink` end only at `expires_at` plus the grace |
+| w21 | `keyholder status` and doctor tell whether release is on | 4i-6 above | the hello carries `verify` and `integrity` only |
+| w22 | the guide (test instance only), "As built, 4i", the row of D444, the description of 4i-7 and its row in `docs/release-checklist.md`, replacing the 4i part of the row "4i, 4j, 5e" | 4i-6 above; R6 of the 4i-1 review | – |
+| w23 | a request for the sink `caller` checked before the decision, or not | named by the orchestrator for this cut (S1 of the 4i-5 security review) | `CallerSink` checks `task.sink` after the line, with the value open |
+| w24 | an `ssh-keygen` of the holder that cannot start is `sealed-release-confirm-unverified` or `-dates-unverified`, codes of the host pot, without an alarm | named by the orchestrator for this cut (S3 of the 4i-3 security review) | a fault of the holder counted as the host's |
+| w25 | the end of a run while a release is in flight | found in this read | `postFrame`, the outcome's POST and the wait of `CallerSink` take no signal of the run, and `endRun` drains the notifier and the state's writer only, so a release in flight may outlast the lock or the service manager's stop timeout |
+
+Not for 4i-6: `decide()` journals `denied` lines without `record` (to settle before 4j); the hand-over stored for an
+interactive holder (PR 6).
+
+Three parts, in this order, each needing the one before it:
+
+| Part | Files | Carries | Asks for requests |
+|---|---|---|---|
+| 4i-6a decision, outcome and sinks ready for the wiring | `src/holder/release.ts`, `src/holder/outcomes.ts`, `src/holder/sinks.ts`, `src/holder/client.ts` (`postFrame` with a signal), `src/sealed/releases.ts` (k1) | w3, w4, w10, w12, w13 (the port), w14, w16, w20, w25 (the signals) | no |
+| 4i-6b one channel queue, one wiring under `run`, the events | `src/holder/client.ts` (`ChannelQueue`), `src/holder/run.ts`, `src/holder/events.ts` | w5, w6, w7, w9, w11, w13 (the event), w15, w16 (the event), w18, w19, w24 | no |
+| 4i-6c the request loop, status, guide, proof description | `src/holder/run.ts`, `src/sealed/channel.ts` (`ChannelHello.release`), `src/http/keyholder-channel.ts`, `src/ops/cli-keyholder.ts`, `src/ops/doctor/channel-checks.ts`, `docs/guide/holder-release.md` (new), `docs/release-checklist.md`, `docs/abweichungen.md` | w1, w2, w8, w21, w22, w23, w25 (the end) | yes, only with the `release` block |
+
+**4i-6a Decision, outcome and sinks ready for the wiring.** No caller outside the tests.
+- w3, w4: `ReleaseDecisions` and `ReleaseOutcomes` each refuse a second instance on the same `OpenedState` with
+  `sealed-holder-release-twice` (decided by the orchestrator, 2026-11-18). One process holds the lock of one
+  `state_dir`, so one per state is one per process, and the tests, which open a state each, keep their own instances.
+- w10: the guard of `commitRelease` (`lateDenial`) also reads the version's date pin as the writer holds it; another
+  statement pinned since the date step denies with `envelope-mismatch` `sealed-dates-mismatch` and its alarm (reserved,
+  journaled), and nothing of the release is written. `verify` keeps its own turns.
+- w12: a spool line that does not parse as a signed outcome throws `HolderError` `sealed-holder-outcome-spool-broken`
+  (its event code decided by the orchestrator, 2026-11-18) out of the pass; the spool is not repaired (S2 stays a
+  residual).
+- w13: `ReleaseOutcomes` takes a port that hears every line dropped with a 409, with the line's `outcome` and the
+  host's code; its event is 4i-6b's.
+- w14 (k1, option A): `submitOutcome` checks the part after the repeat and the grace, so the same bytes stored before
+  answer 200 and an outcome past the grace meets the `expired` row and answers 409, part or not, and is dropped; before
+  the grace an outcome without its part stays 400. Every other 400 still holds the spool (the contract keeps an outcome
+  until 201, 200 or 409); 4i-6b makes it visible.
+- w16: `releaseToEndpoint` catches a `HolderError` of `report` (`sealed-holder-delivery-unsigned`) and
+  answers `reported: false` beside `delivered`.
+- w20 (k2, option A): `CallerSink` ends its resends at the earlier of `expires_at` and the hand-over plus
+  `REQUEST_TTL_MS` and `FUTURE_SKEW_MS`, plus the grace. b3 of 4g bounds an honest `expires_at` by the request plus
+  `REQUEST_TTL_MS`, so no honest request is cut; releases are then awaited one after another.
+- w25: `postFrame` and the wait of `CallerSink` take a signal; once it is aborted no frame goes again and the outcome
+  stays in the spool (a2).
+- Tests: a second instance of each throws (red without the check); `verify` pins another valid statement between the
+  date step and the line's turn (red without the comparison); a broken last spool line gives the code (red with the raw
+  parse); a dropped `released` outcome reaches the port with 409 and its code; a2 of 4i-5 again: 400 before the grace,
+  409 at it, the spool empty, the request `expired` (red with the old order); a report whose signature fails answers
+  `reported: false`, nothing posted; an `expires_at` a day ahead ends the resends at the bound with fake timers (red
+  without it); an aborted signal sends no second frame. About 200 lines of code and 450 of tests.
+
+**As built, 4i-6a** (2026-11-18). `src/holder/release.ts`, `src/holder/outcomes.ts`, `src/holder/sinks.ts`,
+`src/holder/client.ts`, `src/sealed/releases.ts`, two codes in `HolderCode` of `src/holder/config.ts`. Still no caller
+outside the tests, so release stays off. Choices beyond the cut, proposed for the review:
+
+- w3, w4: each class keeps a `WeakSet` of the state objects it was made for, keyed by the `state` its deps name; a
+  second instance throws `HolderError` `sealed-holder-release-twice` from its constructor. The test fixture
+  `holder()` of `test/holder/release-host-fixtures.ts` makes the pair once per state and, called again for the same
+  state, routes the same instances through the channel and signer it is given, as a process does when the host comes
+  back.
+- w10: `lateDenial` reads the date pin through `state.datePins()`, which the writer keeps equal to `date-pins.json` in
+  its turn, after the stop and the revocations; the date step and the line's turn share one comparison
+  (`datePinDenial`). A version pinned at the date step cannot change its pin (a pinned version is kept as it is), so
+  only a pin `verify` set since then can deny here, also for a request without a statement.
+- w12: the spool is read as signed outcomes before anything is sent (`readOutcomes`), so a broken line, the last or any
+  other, sends nothing in that pass, in `flush`, in `release` and in `passWith`; a `SyntaxError` or a schema error
+  becomes `sealed-holder-outcome-spool-broken` with the line's number, never its content.
+- w13: `OutcomeDeps.refused` is required, so 4i-6b cannot leave it out; it hears `{release_id, outcome, code}` for every
+  outcome the host answers 409, spooled or sent once, a plain POST or the frame of `caller`, `code` being the `error`
+  of the host's answer. `passWith` now takes the frame's answer from `own` and settles the outcome by it, as for a plain
+  POST, so the sink no longer decides what settles.
+- w14: in `submitOutcome` the stored outcome (repeat, or 409 for other bytes) and the grace (409 after marking
+  `expired`) come before the part; every check before them (instance, scope, holder, known request, hand-over,
+  operation, version, blob and sink) stays where it was. A frame with a part whose bytes were stored before is 200, its
+  part dropped by the channel as before.
+- w16: `releaseToEndpoint` turns a `HolderError` thrown by `report` into `reported: false`; any other throw goes on.
+- w20: the bound is computed when `handOver(task)` is called, at the start of `releaseToCaller`, with the sink's own
+  clock.
+- w25: `CallerSinkDeps.signal` is required; with it aborted no pass starts, a frame not yet built is not sent
+  (`sealed-caller-unsent`), the wait between frames ends at once, and `postFrame` gets the same signal, so a frame in
+  flight is cut. The spool keeps the outcome in every case. From the review of 4i-6a (R1, decided by the orchestrator,
+  2026-11-18, way A): a frame cut by the run's end while `ssh-keygen` signs it or while it is sent is
+  `sealed-caller-unsent` too, whatever `postFrame` throws then (at the run's end the signal's reason is a bare
+  `AbortError`, no `HolderError`); the frame is zeroed as before.
+- Tests: `test/holder/release-order.test.ts` (a second `ReleaseDecisions`), `test/holder/release-content.test.ts`
+  (another date pin set before the line's turn, with and without a statement in the request: denied, journaled with
+  the alarm, nothing written, nothing decrypted), `test/holder/caller-sink.test.ts` (a2 again: 400 before the grace, 409
+  at it, the spool empty, the request `expired`, the port heard; the port for a plain POST and the frame; a cut and a
+  foreign spool line; a second `ReleaseOutcomes`; the bound of w20 with fake timers, an honest `expires_at` uncut; the
+  run's signal before a pass, after a frame and during the wait, and while the frame is sent with a bare `AbortError`
+  (R1); the run's signal aborted while an earlier outcome of the real spool is sent, no frame and the own outcome kept
+  (R2); `postFrame` with an aborted signal sends nothing),
+  `test/holder/outcomes.test.ts` (the port hears `sealed-outcome-journal-behind`), `test/holder/sinks.test.ts` (a report
+  whose signature fails beside a delivered value), `test/http/keyholder-releases.test.ts` (k1 at the channel: 400, then
+  409 at the grace; the same bytes without the part after they were stored with it, 200).
+
+**4i-6b One channel queue, one wiring under `run`, the events.** The instances are made under `run` with the
+`release` block, and nothing asks for a request yet.
+- w6: `ChannelQueue` beside `HolderClient`: one `SerialWriter` per process through which hello, the request poll of
+  4i-6c, the outcome's POST, the frame and the report go, each with the run's signal; a request that carries a head
+  reads it in the queue's turn right before it is sent. `chains`, the relay, `verify`, `integrity` and the attestations
+  stay outside, so the long poll of 4i-6c never holds them.
+- w5: with the block the hello reads its head through `ReleaseDecisions.head()` in that turn; without it as now.
+- w7, w18, w19: one function of `run.ts` makes, only with the block, the one `ReleaseDecisions` (with the run's
+  `HeldRevocations`, `release.caps`, `release.endpoints`, the gate of 16.16, the list check of V1 and the own unwrap),
+  the one `ReleaseOutcomes`, the `EndpointSink` with the same `release.endpoints` and the `CallerSink`, all with the
+  queue as their client. Its input has no `observeBody`, so the compiler keeps the seam out of `run`. Without the
+  block it makes nothing.
+- w11, w9, w13, w15, w16, w24: the release events as one pure mapping in `src/holder/events.ts` from what a release
+  answered, to events of the existing schema (code, scope, op, ref, reason; never a value, label or subject), codes
+  proposed: `sealed-release` once per entry and requester (a6) through the run's `BoundedOnce`; `sealed-release-denied`
+  with the denial's code as `reason`, since the reason alone cannot tell a missing confirmation from an `ssh-keygen`
+  that did not start (w24, which stays in the host pot, so the bound of 306 lines stands); the alarm of a denial as its
+  own event each time, bounded by the pace of 4i-6c, and the three of w9 once per operation and code in the process;
+  `sealed-endpoint-failed` and `sealed-caller-undelivered` with the sink's code; `sealed-release-unreported`;
+  `sealed-release-outcome-refused` with the host's code for a `released` outcome dropped by a 409 (S3), and
+  `sealed-holder-journal-behind` (d4); `sealed-holder-outcome-spool-broken` (S2) and `sealed-holder-outcome-held` for
+  an outcome answered 400 that holds the spool, once per release id. The daily digest counts them as every event.
+- Tests: a hung outcome POST holds a hello at a counting fake channel (red without the queue); a hello beside a release
+  in flight carries the head after it (red with the head read outside the queue); a revocation the direct path took
+  between the content checks and the line denies a release of the made instance (T3, red with a second
+  `HeldRevocations`); without the block nothing of release is made; the mapping per answer and code, no value, label or
+  subject in any event (raw, base64, base64url, hex), the throttle at its bound. About 350 lines of code and 550 of
+  tests.
+
+**4i-6c The request loop, status, guide, proof description.** Release asks for requests only with the block.
+- w1, w2: a loop of its own beside the poll loop, as the stop timer is, so a release never holds the round the heartbeat
+  reads; started only with the block, after `integrity.prepare()`. It sends the spool, then in the queue's turn reads
+  the head and asks `GET /keyholder/v1/requests` with `wait` at `REQUEST_WAIT_CEILING_S`; one request at a time, read
+  with `CHANNEL_ANSWER` (a4); `caller` to `releaseToCaller`, every other sink to `releaseToEndpoint`. `409
+  sealed-holder-journal-behind`, `503 keyholder-busy` or a failed request wait `POLL_MS`.
+- w8: after every denial the next ask waits `POLL_MS`. With the caps on released ones, the `ssh-keygen` starts a host
+  causes are those of one request a minute (one operation, at most `REQUEST_VERIFY_LIMIT` revocations, one confirmation,
+  one `SealedDates`), and the alarms of w9 one a minute.
+- w23: no check before the decision. The decision's sink step binds the sink to the operation's and its tier step
+  refuses `display` and `restore`; the loop, not the host, picks the sink object by `task.sink`; the sinks' own checks
+  stay a second line.
+- w25: at the run's signal the loop asks for nothing more, the queue's requests and the caller's wait are cut (4i-6a),
+  the request in flight ends its decision turn and its pass, and `endRun` waits for the loop before the lock goes.
+- w21 (k3): the hello carries `release: "on" | "off"`, required as `integrity` is (c2 of 4i-4), host and holder in this
+  PR, named as breaking in the CHANGELOG; `keyholder status` shows it, and doctor's `sealed-holder-release` warns while a holder says `on`, since the block stands on the always-on
+  holder only for the proof (c1 of 4i).
+- w22: the guide `docs/guide/holder-release.md` (test instance only, the block removed after the proof; in the
+  repository only, not on the website, decided by the coordinator, 2026-11-18), "As built, 4i" here, the row of D444,
+  the description of 4i-7 above made exact, and its row in `docs/release-checklist.md`.
+- Tests: without the block a counting fake channel sees no request poll over several rounds and the hello says `off`;
+  with it an `endpoint` release and a `caller` release end to end under `run` (journal line, outcome taken, report
+  stored, events at a fake notifier, no plaintext in the host's bodies, the events, `state_dir` or the temp
+  directory); a stop set while `run` runs refuses the next request with `stopped` (T1); the pace with a counting verify
+  port and fake timers, invalid operations, confirmations and statements (red without the wait); the run's signal while
+  a frame waits ends the run with the lock given back and the outcome in the spool. About 300 lines of code, 600 of
+  tests and 250 of docs; should it pass 1500 lines, the docs of w22 go to a fourth part 4i-6d, after which the guide
+  names release.
+
+Decided by the coordinator, 2026-11-18:
+- The cut in 4i-6a, 4i-6b and 4i-6c as above.
+- k1 (w14), option A: the host checks the repeat and the grace before the part; after the grace an outcome is answered
+  409 and, as the contract says, leaves the spool. Option B (the holder drops a line answered 400) is not taken: it goes
+  against the contract, and a 400 for a fault of the host would lose an outcome.
+- k2 (w20), option A: the holder bounds the resends of the sink `caller` on its own clock by `REQUEST_TTL_MS` and
+  `FUTURE_SKEW_MS` after the hand-over. Not taken: a step of the decision that denies a far `expires_at` (B), releases
+  beside each other (C).
+- k3 (w21): the hello's field `release` is required, as `integrity` is; host and holder change in the same PR (4i-6b or
+  4i-6c), and the change is named as breaking in the CHANGELOG.
+- k4 (w17): no spool for reports, the event of w16 only.
+- The guide `docs/guide/holder-release.md` of w22 stays in the repository for now and does not go to the website.
+- The residuals of k1 and k2 are written into the contract (below) instead of hardening further; no hardening beyond
+  the contract.
+
+Residuals of k1 and k2, part of the contract:
+- k1: before the grace an outcome for `caller` sent without its part (after a crash, or a sink that gave up) is
+  answered 400 and holds up the spool until the grace, at most `REQUEST_TTL_MS` plus `EXPIRY_GRACE_MS` after the request;
+  then 409 drops it and the request ends `expired` (a2). An outcome answered 400 for any other reason still holds up the
+  spool for good, as the contract keeps an outcome until 201, 200 or 409; 4i-6b makes it visible.
+- k2: releases are awaited one after another, so a host that names a far `expires_at` for a `caller` request holds the
+  holder's releases for at most `REQUEST_TTL_MS` plus `FUTURE_SKEW_MS` plus `EXPIRY_GRACE_MS` (15 minutes) per such
+  request. A holder whose clock runs more than `FUTURE_SKEW_MS` behind the host's may end the resends of an honest
+  request before its `expires_at`; the outcome then goes without its part and the request expires (a2).
+
+Decided by the orchestrator, 2026-11-18 (technical, as proposed above):
+- One instance per `OpenedState` (w3, w4), else `sealed-holder-release-twice`.
+- The date pin compared again in the line's turn (w10), not `verify` through the queue.
+- w8: after a denial the next ask waits `POLL_MS`, not a negative cache (a cache bounds the same bytes only, and S2 of
+  4i-3 is about new ones).
+- The channel's queue only for hello, poll, outcome, frame and report (w6).
+- The event codes and their bounds as proposed in 4i-6b (w9, w11–w16, w24).
+- w23: no check of the sink `caller` before the decision.
+- w24 stays in the host pot, so the bound of 306 `denied` lines per operation and day stands.
+- The end of a run after w25, as in 4i-6a and 4i-6c.
+
+Conditions from the security review of 4i-6a (decided by the orchestrator, 2026-11-18; no code now):
+- For 4i-6b: the `code` the host names and `refused` passes on is bounded in the event or checked against a fixed list
+  (S1); the port `refused` must not throw, since it runs before `drop` (S2); the wiring hands the `OpenedState` itself to
+  `ReleaseDecisions` and `ReleaseOutcomes`, never a spread copy or a wrapper, so the one-per-state check holds (S4); a
+  spool found broken after a value was delivered to an endpoint (the answer then lacks `delivered`) is made visible
+  through the event of w12.
+- For 4i-6c: the run ends with a `HolderError` as the signal's reason (S3).
+- Residuals, no code and no hardening: `verify` checks and pins the date pin not in one turn (`src/holder/verify.ts`), so
+  with two validly signed `SealedDates` of the same version its attestation may contradict the pin; no value is
+  concerned. For k2: the bound does not cover the plain POSTs of the outcomes before the frame in a pass, so a host can
+  delay once by the spool's length times `REQUEST_DEADLINE_MS` (availability only).
 
 **4i-7 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-6 together with 4e-3, (c1)–(c3)
 of 16.16 and the proof of 4h: an invented `standard` value with a fixture `SealedConfirm` (R15) released into a local

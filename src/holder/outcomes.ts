@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { ZodError } from "zod";
 import { writeAtomically } from "../sealed/atomic-file.js";
 import { canonicalJson } from "../sealed/chain.js";
 import type { ReleaseTask } from "../sealed/channel.js";
@@ -32,6 +33,13 @@ export function outcomeSigner(input: { keygen: string; signingKey: string; signE
   return (bytes) => sshSign({ keygen: input.keygen, keyFile: input.signingKey, namespace: OUTCOME_NAMESPACE, bytes, env: input.signEnv, timeoutMs: SIGN_TIMEOUT_MS });
 }
 
+/** An outcome the host answered 409, so it is dropped: its release id, what it said, and the host's code. */
+export interface RefusedOutcome {
+  release_id: string;
+  outcome: "released" | "denied";
+  code: string | null;
+}
+
 export interface OutcomeDeps {
   instance: string;
   holder: string;
@@ -39,6 +47,11 @@ export interface OutcomeDeps {
   sign: OutcomeSignPort;
   client: Pick<HolderClient, "request">;
   now: () => Date;
+  /**
+   * Hears every outcome the host answered 409 (16.18 4i-6a, w13): a `released` one dropped after the grace while the host
+   * keeps `expired` (S3), or `sealed-outcome-journal-behind` (d4). Its event is 4i-6b's.
+   */
+  refused: (refused: RefusedOutcome) => void;
 }
 
 /**
@@ -76,17 +89,56 @@ function unsigned(deps: OutcomeDeps, decided: Decided): Unsigned {
   };
 }
 
-/** The release id an outcome of the spool names. */
-function releaseIdOf(line: string): string {
-  const signed = SignedLine.parse(JSON.parse(line));
-  return SealedReleaseOutcome.parse(JSON.parse(signed.statement)).release_id;
+type Outcome = SealedStatementOf<typeof OUTCOME_NAMESPACE>;
+
+/** A line of the spool as a signed outcome. */
+interface Spooled {
+  signed: SignedLine;
+  outcome: Outcome;
 }
 
+/** An outcome as signed, read from its signed bytes. */
+function outcomeOf(signed: SignedLine): Outcome {
+  return SealedReleaseOutcome.parse(JSON.parse(signed.statement));
+}
+
+/**
+ * Every line of the spool as a signed outcome. A line that is none, a last line cut by a crash say (S2), throws
+ * `sealed-holder-outcome-spool-broken` before anything is sent (16.18 4i-6a, w12); the spool is not repaired.
+ */
+function readOutcomes(dir: string): Spooled[] {
+  return readSpool(dir, OUTCOME_SPOOL).map((line, index) => {
+    try {
+      const signed = SignedLine.parse(JSON.parse(line));
+      return { signed, outcome: outcomeOf(signed) };
+    } catch (error) {
+      if (error instanceof SyntaxError || error instanceof ZodError) throw new HolderError("sealed-holder-outcome-spool-broken", `line ${String(index + 1)} of the outcome spool is no signed outcome`);
+      throw error;
+    }
+  });
+}
+
+/** The host's code of an answer, the `error` of its body; null without one. */
+function codeOf(answer: ChannelAnswer): string | null {
+  const body = answer.body;
+  return typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : null;
+}
+
+/** The states a `ReleaseOutcomes` was made for in this process. */
+const spooling = new WeakSet<object>();
+
+/**
+ * One instance per `OpenedState` (16.18 4i-6a, w4): two would each `drop` the same settled lines. One process holds the
+ * lock of one `state_dir`, so this is one per process.
+ */
 export class ReleaseOutcomes {
   /** One send at a time: the spool's outcomes and a denial sent once never overtake each other. */
   private readonly sending = new SerialWriter();
 
-  constructor(private readonly deps: OutcomeDeps) {}
+  constructor(private readonly deps: OutcomeDeps) {
+    if (spooling.has(deps.state)) throw new HolderError("sealed-holder-release-twice", "a second ReleaseOutcomes for the same state");
+    spooling.add(deps.state);
+  }
 
   /**
    * Releases `task` through `decisions` and records its outcome in the decision's turn: spooled when the decision
@@ -136,7 +188,7 @@ export class ReleaseOutcomes {
   }
 
   private spooled(releaseId: string): boolean {
-    return readSpool(this.deps.state.dir, OUTCOME_SPOOL).some((line) => releaseIdOf(line) === releaseId);
+    return readOutcomes(this.deps.state.dir).some((line) => line.outcome.release_id === releaseId);
   }
 
   /** Whether the host settled the outcome; a request that failed on the channel keeps it, as an unsettled answer does. */
@@ -148,25 +200,36 @@ export class ReleaseOutcomes {
       if (error instanceof HolderError) return false;
       throw error;
     }
+    return this.settled(line, answer);
+  }
+
+  /** Whether `answer` settles the outcome of `line`; a 409 drops it, and the port hears it (w13). No answer keeps it. */
+  private settled(line: SignedLine, answer: ChannelAnswer | null): boolean {
+    if (answer === null) return false;
+    if (answer.status === 409) {
+      const { release_id, outcome } = outcomeOf(line);
+      this.deps.refused({ release_id, outcome, code: codeOf(answer) });
+    }
     return SETTLED.has(answer.status);
   }
 
   /**
    * One pass over the spool in the sending queue, in which the outcome of `releaseId` goes out through `own` instead of
    * a plain POST: the sink `caller` sends it as a frame with the value as its part (16.18 4i-5), so the value travels
-   * beside the spooled outcome and never enters the spool. `own` answers whether the host settled it and what to report.
-   * The outcomes before it go first, in the spool's order; when one of them is not settled the pass stops before it.
-   * Nothing is sent when the spool no longer holds that outcome; only this queue drops lines, so it cannot go meanwhile.
+   * beside the spooled outcome and never enters the spool. `own` answers what the host answered (null when nothing was
+   * sent or no answer came) and what to report; the answer settles the outcome as a plain POST's does. The outcomes
+   * before it go first, in the spool's order; when one of them is not settled the pass stops before it. Nothing is sent
+   * when the spool no longer holds that outcome; only this queue drops lines, so it cannot go meanwhile.
    */
-  passWith<T>(releaseId: string, own: (line: SignedLine) => Promise<{ settled: boolean; result: T }>): Promise<OwnPass<T>> {
+  passWith<T>(releaseId: string, own: (line: SignedLine) => Promise<{ answer: ChannelAnswer | null; result: T }>): Promise<OwnPass<T>> {
     return this.sending.run(async () => {
       if (!this.spooled(releaseId)) return { reached: false, held: false };
       let pass: OwnPass<T> = { reached: false, held: true };
-      await this.send(async (line, signed) => {
-        if (releaseIdOf(line) !== releaseId) return this.post(signed);
-        const sent = await own(signed);
+      await this.send(async (line) => {
+        if (line.outcome.release_id !== releaseId) return this.post(line.signed);
+        const sent = await own(line.signed);
         pass = { reached: true, result: sent.result };
-        return sent.settled;
+        return this.settled(line.signed, sent.answer);
       });
       return pass;
     });
@@ -176,11 +239,11 @@ export class ReleaseOutcomes {
    * One pass over the spool, each outcome through `post` unless `each` sends it; the journal's head when the spool is
    * empty after it (read as `drop` reads), else null.
    */
-  private async send(each: (line: string, signed: SignedLine) => Promise<boolean> = (_line, signed) => this.post(signed)): Promise<JournalHead | null> {
-    const lines = readSpool(this.deps.state.dir, OUTCOME_SPOOL);
+  private async send(each: (line: Spooled) => Promise<boolean> = (line) => this.post(line.signed)): Promise<JournalHead | null> {
+    const lines = readOutcomes(this.deps.state.dir);
     let settled = 0;
     for (const line of lines) {
-      if (!(await each(line, SignedLine.parse(JSON.parse(line))))) break;
+      if (!(await each(line))) break;
       settled += 1;
     }
     return this.drop(settled);

@@ -29,8 +29,6 @@ export const REPORT_NAMESPACE = "groundnote-sealed-delivery";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** b1: the host cap, every stored request of a grant in one scope within 24 hours; a constant, never raised by config. */
 export const HOST_CAP = 20;
-/** b3: a request stays open until the earlier of the operation's `not_after` and 5 minutes after it was made. */
-export const REQUEST_TTL_MS = 5 * 60 * 1000;
 
 export interface ReleaseContext {
   instance: string;
@@ -393,8 +391,9 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
   if (!handedOver(set, ctx, release, holder)) return failure("sealed-outcome-holder");
   const version = sealedRef(ctx.scope, release.entryId.slice(ctx.scope.length + 1), release.n);
   if (outcome.op !== release.op || outcome.ref !== version || outcome.blob_sha256 !== release.blobSha256 || outcome.sink !== release.sink) return failure("sealed-outcome-mismatch");
-  // The plaintext comes beside exactly the outcome that releases to `caller`, never inside the signed bytes (T4).
-  if ((release.sink === "caller" && outcome.outcome === "released") !== (part !== undefined)) return failure("sealed-outcome-part");
+  // The repeat and the grace come before the part (k1 A of 16.18 4i-6, coordinator, 2026-11-18): the same bytes stored
+  // before are a repeat with or without a part, and an outcome past the grace meets the `expired` row with 409, so the
+  // holder drops a `released` outcome for `caller` its spool sends without the value once the request expired.
   const before = storedOutcome(db, release.id);
   if (before !== undefined) return sameAs(before, parsed.text, signed.signature) ? { ok: true, stored: false } : failure("sealed-outcome-exists");
   // Past the grace the request is `expired` whether or not anybody asked its status (S2 of the 4g-3 review): marked here,
@@ -403,6 +402,8 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
     markExpired(db, release.id, now);
     return failure("sealed-outcome-exists");
   }
+  // The plaintext comes beside exactly the outcome that releases to `caller`, never inside the signed bytes (T4).
+  if ((release.sink === "caller" && outcome.outcome === "released") !== (part !== undefined)) return failure("sealed-outcome-part");
   const future = notInFuture(outcome.decided_at, now);
   if (!future.ok) return future;
   const key = signingKeyIn(set, holder);
