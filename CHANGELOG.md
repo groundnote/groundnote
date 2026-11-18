@@ -14,6 +14,14 @@ All notable changes to this project are documented here. The format follows
   `POST /keyholder/v1/reseal/{start,blob,end}` from the always-on holder of the standard sealing head, each statement
   checked with its `signing_key`. No holder sends a re-seal yet; nothing changes for an existing holder.
 
+- Re-seal on the holder, not yet called (architecture.md §16.19 4j-3, D444): `src/holder/reseal.ts` runs one re-seal
+  of a scope to the holder's own newest pinned standard epoch, only with the `release` block and only while no stop
+  stands, the state is not fresh and the integrity gate answers `ok`, each read again before every blob. Each blob
+  runs in a turn of the release decisions: hash pin and date pin before the decryption (otherwise skipped with its
+  code), the own unwrap, `age` through pipes to the own pinned set (`src/holder/encrypt.ts`), the plaintext zeroed, the
+  map signed, the hash pin followed before the upload. `keyholder run` does not call it yet (4j-4); nothing changes for
+  an existing holder.
+
 - Release on the always-on holder (architecture.md §16.18 4i-6c, D444): with the `release` block in
   `groundnote-holder.json` (and the integrity gate and the own unwrap) `keyholder run` asks the host for release
   requests in a loop of its own, one at a time, decides each, journals it and hands the value to its sink, an

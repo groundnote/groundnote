@@ -110,6 +110,12 @@ export interface AnswerRead {
 export const CHANNEL_ANSWER: AnswerRead = { maxBytes: CHANNEL_ANSWER_BYTES, unread: false };
 /** `verify` alone (S4 and point 2 of the security reviews of 5g, decided by the coordinator, 2026-11-17). */
 export const VERIFY_ANSWER: AnswerRead = { maxBytes: VERIFY_ANSWER_BYTES, unread: true };
+/**
+ * The answers of the re-seal paths `start` and `blob` (16.19 4j-3): an item carries a blob as a `verify` task does, with
+ * fewer fields beside it, so it takes the bound of `verify`, derived from the ceiling of `max_document_bytes` as the host
+ * derives the upload's (4j-1); `CHANNEL_ANSWER` would refuse a large document. An answer cut short fails.
+ */
+export const RESEAL_ANSWER: AnswerRead = { maxBytes: VERIFY_ANSWER_BYTES, unread: false };
 
 function bodyOf(raw: Buffer): unknown {
   if (raw.length === 0) return null;
@@ -156,10 +162,11 @@ export class HolderClient {
   /**
    * One `POST` of `frame` as it is, a JSON head, a newline and a raw part (16.17 4g-4, a7), within the same deadline as
    * `request`. The bytes are never copied into a string; the caller owns `frame` and zeroes it once this settled. When
-   * `signal` (the run's end, 16.18 4i-6a w25) aborts, the socket goes and the request fails, as in `request`.
+   * `signal` (the run's end, 16.18 4i-6a w25) aborts, the socket goes and the request fails, as in `request`. `answer`
+   * bounds the answer as there (`RESEAL_ANSWER` for a re-seal upload).
    */
-  postFrame(path: string, frame: Buffer, signal?: AbortSignal): Promise<ChannelAnswer> {
-    return this.within({ method: "POST", path, bytes: frame, contentType: "application/octet-stream", signal, answer: CHANNEL_ANSWER });
+  postFrame(path: string, frame: Buffer, signal?: AbortSignal, answer: AnswerRead = CHANNEL_ANSWER): Promise<ChannelAnswer> {
+    return this.within({ method: "POST", path, bytes: frame, contentType: "application/octet-stream", signal, answer });
   }
 
   private async within(input: { method: "GET" | "POST"; path: string; bytes: Buffer; contentType: string | null; signal: AbortSignal | undefined; answer: AnswerRead }): Promise<ChannelAnswer> {
@@ -268,7 +275,8 @@ export type ChannelPort = Pick<HolderClient, "request" | "postFrame">;
  * frame of `caller` and the report go through it one request at a time, each with the run's signal, so an outcome in
  * flight and a hello never pass each other. `chains`, the relay, `verify`, `integrity` and the attestations stay on the
  * plain client: a decision asks the integrity gate in its own turn while a hello waits in this queue for that turn, so
- * the gate's request in this queue would wait for itself.
+ * the gate's request in this queue would wait for itself. The re-seal of 4j-3 stays on the plain client for the same
+ * reason: each item holds a turn of the decisions' queue while it sends.
  */
 export class ChannelQueue implements ChannelPort {
   private readonly turn = new SerialWriter();
