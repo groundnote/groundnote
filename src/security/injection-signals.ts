@@ -1,3 +1,4 @@
+import { skeleton } from "../text/skeleton.js";
 import { boundCombining } from "./combining.js";
 import { isInvisible } from "./untrusted.js";
 
@@ -377,11 +378,19 @@ function withoutTeamsIds(text: string): string {
     });
 }
 
+function ruleHit(rule: Rule, form: string): string | undefined {
+  return rule.pattern.exec(form)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(form) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(form)) : undefined);
+}
+
 export function detectInjectionSignals(text: string): Signal[] {
   const normalized = boundCombining(text).normalize("NFKC");
+  // NFKC leaves Cyrillic and Greek look-alikes (`Іgnore рrevious`) as they are; the skeleton (§5.1) folds them to Latin.
+  // Both forms are read and the hits joined: some patterns need what the skeleton changes (umlauts, marks).
+  const folded = skeleton(normalized);
+  const forms = folded === normalized ? [normalized] : [normalized, folded];
   const signals: Signal[] = [];
   for (const rule of RULES) {
-    const found = rule.pattern.exec(normalized)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(normalized) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(normalized)) : undefined);
+    const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form), undefined);
     if (found !== undefined) signals.push({ id: rule.id, match: found.slice(0, 80) });
   }
   const hidden = Array.from(text).find((ch) => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r");

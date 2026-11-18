@@ -9546,7 +9546,10 @@ confirmed gets no new version and no classification there, so the check is what 
 exception (`payment`, `external-sensitive`, `uncertain`, `contradiction`, `volume`, `unchecked-quote`, `access`,
 `large-subtree`, `quality-gate`, `quote-support`, `one-off`) is shown: the head reads `unconfirmed`, or `conflict` where
 c1–c3 hold (V2), and names its exceptions in `trust.exceptions` (MANDATORY_EXCEPTIONS order, absent when none; on a
-proposal only). Before E-008 every mandatory exception was held, and 17 of 25 mail proposals of the live check carried
+proposal only). The doubt `mixed-script` (§5.1 of approval-modes.md, a word with letters of two scripts) holds a
+proposal as well, though its exception `uncertain` is shown: it is obfuscation the injection detector may not see
+through, since the skeleton folds only `CONFUSABLES` (an Armenian `օ` stays), and no classification of the r3 database
+copies of 2026-11-18 carried it (`HELD_DOUBT`, security round 1, S1). Before E-008 every mandatory exception was held, and 17 of 25 mail proposals of the live check carried
 one, so a search found nothing. Such a statement is never the basis for money or an action with effect outside, and an
 unconfirmed one is always cited with its quote. `include_proposals: true` shows the held ones too, marked like every
 proposal, with all their exceptions; `false` shows none. `rule_attest` (17.6 check 6) still refuses every mandatory

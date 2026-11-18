@@ -14,9 +14,18 @@ import { CONFLICT_SCAN, type Trust, type TrustBasis, type TrustLevel } from "./s
 export const HELD_EXCEPTIONS: readonly MandatoryException[] = ["injection", "secret"];
 const HELD: ReadonlySet<string> = new Set(HELD_EXCEPTIONS);
 
+/**
+ * The doubt (§5.1) that keeps a proposal out of the default view as well, though its exception (`uncertain`) is shown:
+ * a word with letters of two scripts is obfuscation the injection detector may not see through, since its skeleton folds
+ * only the letters of `CONFUSABLES` (an Armenian `օ` stays). Rare in real text: no classification of the r3 database
+ * copies of 2026-11-18 carried it, with up to 437 proposals with `uncertain` per copy (E-008 item 1, security round 1, S1).
+ */
+export const HELD_DOUBT = "mixed-script";
+
 interface HoldRow {
-  /** The exceptions of the newest classification up to the version as stored; null when there is none. */
+  /** The exceptions and patterns of the newest classification up to the version as stored; null when there is none. */
   exceptions: string | null;
+  patterns: string | null;
   replaced: number;
   checked: number;
 }
@@ -27,28 +36,35 @@ interface HoldRow {
  * source check up to it lost the quote or held a suspect speaker label back. Both checks are read, not a classification:
  * on a proposal never confirmed the source refresh writes no version, and `classification` is unique per version (D126).
  */
-function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly string[] | null; replaced: boolean; checked: boolean } {
+function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly string[] | null; obscured: boolean; replaced: boolean; checked: boolean } {
   const row = db
     .prepare(
-      `SELECT (SELECT exceptions FROM classification WHERE rule_id = @id AND version <= @version ORDER BY id DESC LIMIT 1) AS exceptions,
+      `WITH newest AS (SELECT exceptions, patterns FROM classification WHERE rule_id = @id AND version <= @version ORDER BY id DESC LIMIT 1)
+       SELECT (SELECT exceptions FROM newest) AS exceptions, (SELECT patterns FROM newest) AS patterns,
               EXISTS (SELECT 1 FROM proposal_replaced WHERE rule_id = @id) AS replaced,
               coalesce((SELECT outcome FROM rule_source_check WHERE rule_id = @id AND rule_version <= @version
                          ORDER BY id DESC LIMIT 1), '') IN ('quote-lost', 'speaker-suspect') AS checked`,
     )
     .get({ id: ruleId, version }) as HoldRow;
-  return { exceptions: row.exceptions === null ? null : (JSON.parse(row.exceptions) as string[]), replaced: row.replaced === 1, checked: row.checked === 1 };
+  return {
+    exceptions: row.exceptions === null ? null : (JSON.parse(row.exceptions) as string[]),
+    obscured: row.patterns !== null && (JSON.parse(row.patterns) as string[]).includes(HELD_DOUBT),
+    replaced: row.replaced === 1,
+    checked: row.checked === 1,
+  };
 }
 
 /**
  * Whether the default view (no `include_proposals` given) keeps a proposal out (§17.2 "Default view"): no classification
  * up to this version (it waits for the quote check, or was replaced while waiting), the newest one raised one of
- * {@link HELD_EXCEPTIONS}, the proposal was replaced, or the newest source check up to it lost the quote or held a suspect
- * speaker label back. Fail closed: only the classification finds `injection` and `secret`, so what was never classified
- * stays held until it is. Read like `trust`, never stored; an explicit `include_proposals: true` shows it, marked.
+ * {@link HELD_EXCEPTIONS} or the doubt {@link HELD_DOUBT}, the proposal was replaced, or the newest source check up to it
+ * lost the quote or held a suspect speaker label back. Fail closed: only the classification finds `injection` and
+ * `secret`, so what was never classified stays held until it is. Read like `trust`, never stored; an explicit
+ * `include_proposals: true` shows it, marked.
  */
 export function heldFromDefaultView(db: Db, ruleId: string, version: number): boolean {
   const hold = holdOf(db, ruleId, version);
-  return hold.exceptions === null || hold.exceptions.some((e) => HELD.has(e)) || hold.replaced || hold.checked;
+  return hold.exceptions === null || hold.exceptions.some((e) => HELD.has(e)) || hold.obscured || hold.replaced || hold.checked;
 }
 
 /**
