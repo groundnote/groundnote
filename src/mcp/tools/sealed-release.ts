@@ -8,6 +8,7 @@ import { sealedMeta } from "../../sealed/meta.js";
 import { SEALED_REF, sealedRef } from "../../sealed/ref.js";
 import { answeredReleaseCode } from "../../sealed/refusals.js";
 import { callerFormAdmitted, checkRelease, MCP_CALLER_FORMS, settled, waitHeld, withdrawnSince, type ReleaseRefusal } from "../../sealed/release-requests.js";
+import { callerKey } from "../../sealed/caller-store.js";
 import { openRelease, releaseOfGrant, REQUEST_TTL_MS, takeCallerValue, type ReleaseView } from "../../sealed/releases.js";
 import { N, OpId, ReleaseId, Sink } from "../../sealed/statements.js";
 import { detectInjectionSignals } from "../../security/injection-signals.js";
@@ -81,9 +82,12 @@ function sealedOn(ctx: ToolContext): SealedConfig {
   return sealed;
 }
 
-/** `sealed-off`, the scope check of the operation (both rights on `mcp`), then `sealed-scope-off`; existence only after. */
-function scoped(ctx: ToolContext, operation: Operation, ref: string): Scoped & { sealed: SealedConfig } {
-  const { scope, sid, n } = parsedRef(ref);
+/**
+ * After the input and the ref (`parsedRef`, S4): `sealed-off`, the scope check of the operation (both rights on `mcp`),
+ * then `sealed-scope-off`; existence only after.
+ */
+function scoped(ctx: ToolContext, operation: Operation, ref: { scope: string; sid: string; n: number | undefined }): Scoped & { sealed: SealedConfig } {
+  const { scope, sid, n } = ref;
   const sealed = sealedOn(ctx);
   const db = checkAccess(ctx.caller, { operation, scopes: [scope], crossScope: false }, ctx).dbs.get(scope);
   if (db === undefined) throw new Error("checked scope has no handle");
@@ -97,9 +101,16 @@ function logged(s: Scoped, operation: Operation, outcome: number): void {
 
 const canRead = (s: Scoped): boolean => s.ctx.caller.grant.rights.includes("read");
 
+/**
+ * The remedy of what MCP does not carry (16.15 5g part (1)): it names `endpoint` and `display` only, never the api route,
+ * so a model is not steered into writing the file option A of spike S7 avoids.
+ */
+const NOT_THROUGH_MCP = "This cannot be released through MCP. Release it to an endpoint the operation names, or to display, where a person sees it.";
+
 /** A host refusal as the grant may learn it (16.8: entry-level codes only with `read`). */
 function refusal(code: ReleaseRefusal, read: boolean): Refused {
   const answer = answeredReleaseCode(code, read);
+  if (answer.code === "sealed-document-not-mcp") return new Refused(answer.status, answer.code, { remedy: NOT_THROUGH_MCP });
   return new Refused(answer.status, answer.code, answer.reason === undefined ? {} : { reason: answer.reason });
 }
 
@@ -128,11 +139,29 @@ export function sealedValueResult(block: { ref: string; sealed_kind: string; ori
   return { content: [{ type: "text", text }], structuredContent: { ...framed, value: block.value } };
 }
 
-/** UTF-8 as sealed (`sealed create` and `POST /v1/sealed` take text); a byte-order mark stays part of the value. */
+/** UTF-8 as `sealed create` and `POST /v1/sealed` seal a value; a byte-order mark stays part of the value. */
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-/** Takes the value of a request released to `caller` once (4g-4) and frames it; the taken buffer is zeroed at once. */
-function handedOut(s: Scoped, release: ReleaseView): CallToolResult {
+/** Whether the held value is text; read in place, never taken or copied. */
+function heldAsText(s: Scoped, release: ReleaseView): boolean {
+  const held = s.ctx.callerStore.peek(callerKey(s.scope, release.id), release.requesterGrant, s.ctx.now());
+  if (held === undefined) return true;
+  try {
+    UTF8.decode(held);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Takes the value of a request released to `caller` once (4g-4) and frames it; the taken buffer is zeroed at once. A
+ * caller that went away takes nothing, as on the route (S2 of the 4g-4 review). A value that is not UTF-8 (a client may
+ * seal any bytes as a value) cannot travel as a JSON string: refused before it is taken, so it stays for its sink.
+ */
+function handedOut(s: Scoped, release: ReleaseView, signal: AbortSignal): CallToolResult {
+  if (signal.aborted) return toolResult(answerOf(release));
+  if (!heldAsText(s, release)) throw new Refused(409, "sealed-value-not-text", { remedy: NOT_THROUGH_MCP });
   const taken = takeCallerValue(s.db, s.ctx.callerStore, s.scope, release, s.ctx.now(), withdrawnSince);
   if (!taken.ok) {
     if (taken.code === "release-consumed" || taken.code === "release-expired") throw new Refused(410, taken.code);
@@ -147,8 +176,8 @@ function handedOut(s: Scoped, release: ReleaseView): CallToolResult {
   }
 }
 
-function answered(s: Scoped, release: ReleaseView): CallToolResult {
-  if (release.sink === "caller" && release.outcome?.outcome === "released") return handedOut(s, release);
+function answered(s: Scoped, release: ReleaseView, signal: AbortSignal): CallToolResult {
+  if (release.sink === "caller" && release.outcome?.outcome === "released") return handedOut(s, release, signal);
   return toolResult(answerOf(release));
 }
 
@@ -165,9 +194,10 @@ async function withAccessLine(s: Scoped, operation: Operation, body: () => Promi
 }
 
 async function requestRelease(ctx: ToolContext, input: z.infer<typeof ReleaseInput>, signal: AbortSignal): Promise<CallToolResult> {
-  const s = scoped(ctx, "request_release", input.ref);
-  // S4: the version is named once, by the ref or by `version`.
-  if (s.n !== undefined && input.version !== undefined) throw new ToolError("ref-invalid");
+  const ref = parsedRef(input.ref);
+  // S4, with the input as in 5c: the version is named once, by the ref or by `version`.
+  if (ref.n !== undefined && input.version !== undefined) throw new ToolError("ref-invalid");
+  const s = scoped(ctx, "request_release", ref);
   const version = s.n ?? input.version;
   const grant = ctx.caller.grant.id;
   return withAccessLine(s, "request_release", async () => {
@@ -183,7 +213,7 @@ async function requestRelease(ctx: ToolContext, input: z.infer<typeof ReleaseInp
     // The places bound waiting, never storing: without a free one the stored request answers pending at once.
     const wait = s.sealed.release.auto_wait_s;
     const release = wait > 0 && ctx.releaseWaits.take(grant) ? await waitHeld(s.db, ctx.releaseWaits, opened, wait, signal) : opened;
-    return answered(s, release);
+    return answered(s, release, signal);
   });
 }
 
@@ -200,20 +230,28 @@ function boundRelease(s: Scoped, releaseId: string): ReleaseView {
 }
 
 async function releaseStatus(ctx: ToolContext, input: z.infer<typeof StatusInput>, signal: AbortSignal): Promise<CallToolResult> {
-  const s = scoped(ctx, "read_release", input.ref);
+  const s = scoped(ctx, "read_release", parsedRef(input.ref));
   return withAccessLine(s, "read_release", async () => {
     const found = boundRelease(s, input.release_id);
     // Before any wait or read of the caller store, which would consume the delivery; also to a grant without `read`:
     // the release is its own, made over the api route (16.15 5g part (1)).
-    if (found.sink === "caller" && !callerFormAdmitted(s.db, found.entryId, MCP_CALLER_FORMS)) throw new Refused(409, "sealed-document-not-mcp");
+    if (found.sink === "caller" && !callerFormAdmitted(s.db, found.entryId, MCP_CALLER_FORMS)) throw new Refused(409, "sealed-document-not-mcp", { remedy: NOT_THROUGH_MCP });
     let release = settled(s.db, found, ctx.now());
     const wait = input.wait ?? 0;
     if (release.outcome === null && wait > 0) {
       if (!ctx.releaseWaits.take(ctx.caller.grant.id)) throw new Refused(429, "rate-limited", { remedy: "Fetch the status of the open requests first, then wait." });
       release = settled(s.db, await waitHeld(s.db, ctx.releaseWaits, release, wait, signal), ctx.now());
     }
-    return answered(s, release);
+    return answered(s, release, signal);
   });
+}
+
+/**
+ * Aborted when the client cancels the call (MCP `notifications/cancelled`, the SDK's signal) or the HTTP request is gone
+ * (`ctx.signal`): the SDK's signal alone does not see a dropped connection in stateless JSON mode.
+ */
+function gone(ctx: ToolContext, cancelled: AbortSignal): AbortSignal {
+  return ctx.signal === undefined ? cancelled : AbortSignal.any([cancelled, ctx.signal]);
 }
 
 const PREFER =
@@ -231,7 +269,7 @@ export function registerSealedRelease(server: McpServer, ctx: ToolContext): void
       inputSchema: ReleaseInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    (input, extra) => runBuiltTool(ctx.log, "sealed_release", () => requestRelease(ctx, input, extra.signal)),
+    (input, extra) => runBuiltTool(ctx.log, "sealed_release", () => requestRelease(ctx, input, gone(ctx, extra.signal))),
   );
   server.registerTool(
     "sealed_release_status",
@@ -244,6 +282,6 @@ export function registerSealedRelease(server: McpServer, ctx: ToolContext): void
       inputSchema: StatusInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    (input, extra) => runBuiltTool(ctx.log, "sealed_release_status", () => releaseStatus(ctx, input, extra.signal)),
+    (input, extra) => runBuiltTool(ctx.log, "sealed_release_status", () => releaseStatus(ctx, input, gone(ctx, extra.signal))),
   );
 }

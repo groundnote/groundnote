@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows
   `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid` do, through the same functions. A value
   released to `caller` comes back once, only in the `sealed-value` block of the structured content, marked untrusted and
   `do-not-store`; the text names ref, kind, origin and signal ids, never the value. A document is never released through
-  MCP (`sealed-document-not-mcp`, 5g). The MCP server now lists 24 tools.
+  MCP (`sealed-document-not-mcp`, 5g), nor a value that is not text (`sealed-value-not-text`, it stays for the api
+  fetch). The MCP server now lists 24 tools.
 - New right `sealed-release-mcp`: both release tools need it beside `sealed-release`, on `mcp` only. It is given to a
   person grant by name (`grants add --kind person --rights …,sealed-release-mcp`), held by no grant by default, and never
   by an agent or service grant. `doctor` names each grant that holds it (`sealed-release-mcp`).

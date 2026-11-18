@@ -5,15 +5,25 @@ import type { Grant, Right } from "../../src/db/ops-store.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
 import { checkRelease } from "../../src/sealed/release-requests.js";
 import { callerKey, CallerStore } from "../../src/sealed/caller-store.js";
-import { openRelease, readRelease, submitOutcome, type ReleaseContext } from "../../src/sealed/releases.js";
+import { markExpired, openRelease, readRelease, submitOutcome, type ReleaseContext } from "../../src/sealed/releases.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { UNTRUSTED_PREAMBLE } from "../../src/security/untrusted.js";
+import { parseConfig } from "../../src/config/file.js";
+import { RateLimiter } from "../../src/http/rate-limit.js";
+import { encryptToRecipients } from "../../src/keys/age.js";
+import { jsonLogger } from "../../src/log.js";
+import type { ToolContext } from "../../src/mcp/context.js";
+import { WaitPlaces } from "../../src/sealed/release-requests.js";
+import { NO_STAGES } from "../../src/search/search.js";
 import { callTool, mcpClient } from "../e2e/stack.js";
+import { mcpCaller, mcpWith } from "../helpers/mcp-with.js";
+import { testMemory } from "../http/fixture.js";
+import { validConfig } from "../support/config.js";
 import { seedEntity } from "../graph/support.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { insert, NOW } from "../support/db.js";
-import { SIGNATURE } from "../support/sealed.js";
+import { ageBlob, sealedInsert, sha256, SIGNATURE } from "../support/sealed.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 
 // The MCP release tools of the sealed store (architecture.md §16.15 5e, with part (1) of 5g). Names, grants, holders and
@@ -57,8 +67,10 @@ interface Fixture extends AppFixture {
 
 const open: AppFixture[] = [];
 const clients: Client[] = [];
+const harnesses: Awaited<ReturnType<typeof mcpWith>>[] = [];
 afterEach(async () => {
   for (const c of clients.splice(0)) await c.close();
+  for (const h of harnesses.splice(0)) await h.close();
   for (const f of open.splice(0)) f.close();
 });
 
@@ -82,6 +94,10 @@ async function app(options: { anna?: Right[]; sealed?: unknown } = {}): Promise<
     await pinEpoch(db, keys, standardSet(keys, 1, 1));
   }
   return Object.assign(f, { entity, anna, berta, carla, callers });
+}
+
+function ref(sid: string, n?: number): string {
+  return `groundnote:sealed/acme/${sid}${n === undefined ? "" : `@${String(n)}`}`;
 }
 
 async function api(f: AppFixture, method: string, path: string, payload?: unknown, email = ANNA): Promise<Response> {
@@ -147,14 +163,15 @@ function confirm(f: Fixture, sid: string, n = 1): void {
 }
 
 /** Drafts and signs an operation naming the sids with the strict chain's online signer. */
-async function operation(f: Fixture, sids: readonly string[], sinks: readonly string[] = [SINK, "caller"]): Promise<string> {
+async function operation(f: Fixture, sids: readonly string[], sinks: readonly string[] = [SINK, "caller"], options: { maxReleases?: number; signed?: boolean; unversioned?: boolean } = {}): Promise<string> {
   const draft = {
-    scope: "acme", purpose: { code: "tax-filing", note: NOTE }, refs: sids.map((sid) => ({ ref: `groundnote:sealed/acme/${sid}@1` })),
-    requesters: [f.anna.id, f.berta.id, f.carla.id], sinks, max_releases: 50, not_after: new Date(NOW.getTime() + DAY).toISOString(),
+    scope: "acme", purpose: { code: "tax-filing", note: NOTE }, refs: sids.map((sid) => ({ ref: options.unversioned === true ? ref(sid) : ref(sid, 1) })),
+    requesters: [f.anna.id, f.berta.id, f.carla.id], sinks, max_releases: options.maxReleases ?? 50, not_after: new Date(NOW.getTime() + DAY).toISOString(),
   };
   const drafted = await api(f, "POST", "/v1/sealed/operations", draft);
   expect(drafted.status).toBe(201);
   const { op } = (await body(drafted)) as { op: string };
+  if (options.signed === false) return op;
   const text = ((await body(await api(f, "GET", `/v1/sealed/operations/${op}?scope=acme`))) as { statement: string }).statement;
   const signed = await api(f, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sshSign(keys.online, "groundnote-sealed-op", Buffer.from(text, "utf8")) });
   expect(signed.status).toBe(200);
@@ -162,17 +179,17 @@ async function operation(f: Fixture, sids: readonly string[], sinks: readonly st
 }
 
 /** The always-on holder's signed outcome for a stored request; a `caller` release carries `part` as its value. */
-async function outcome(f: Fixture, id: string, part?: string): Promise<void> {
+async function outcome(f: Fixture, id: string, part?: string | Buffer, change: Record<string, unknown> = {}): Promise<void> {
   const db = f.stores.scopes.open("acme");
   const stored = readRelease(db, id);
   if (stored === undefined) throw new Error("no such release");
   const ctx: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined, callers: f.callers };
   const statement = {
     v: 1, instance: "inst-a", scope: "acme", holder, release_id: id, op: stored.op, ref: `groundnote:sealed/${stored.entryId.replace("acme-", "acme/")}@${String(stored.n)}`,
-    blob_sha256: stored.blobSha256, outcome: "released", reason: null, sink: stored.sink, decided_at: NOW.toISOString(),
+    blob_sha256: stored.blobSha256, outcome: "released", reason: null, sink: stored.sink, decided_at: NOW.toISOString(), ...change,
   };
   const signed = signStatement(holderKey, "groundnote-sealed-outcome", statement);
-  expect(await submitOutcome(db, ctx, holder, signed, NOW, part === undefined ? undefined : Buffer.from(part, "utf8"))).toEqual({ ok: true, stored: true });
+  expect(await submitOutcome(db, ctx, holder, signed, NOW, part === undefined ? undefined : Buffer.isBuffer(part) ? part : Buffer.from(part, "utf8"))).toEqual({ ok: true, stored: true });
 }
 
 /**
@@ -193,8 +210,31 @@ function documentRelease(f: Fixture & { document: string; op: string }, grant: G
   return release.id;
 }
 
+/** A further version of the entry with its own standard blob and the same subject (as in the route's test). */
+function newVersion(f: Fixture, sid: string, n: number): void {
+  const db = f.stores.scopes.open("acme");
+  const entryId = `acme-${sid}`;
+  const content = ageBlob(`erfundener Wert ${String(n)}`);
+  insert(db, "sealed_version", { entry_id: entryId, n, valid_until: null, document_date: null, media_type: null, size_bucket: 256, created_at: "2026-11-01T13:00:00Z", created_by: "service:7" });
+  insert(db, "sealed_version_subject", { entry_id: entryId, n, seq: 1, subject_type: "entity", subject_ref: `entity/${f.entity}`, subject_label: "Erika Beispiel", by: "service:7", at: "2026-11-01T13:00:00Z" });
+  sealedInsert(db, "sealed_blob", { entry_id: entryId, n, gen: 1, tier: "standard", epoch: 1, blob: content, blob_sha256: sha256(content) });
+}
+
+/** The tools behind an in-memory client, for Anna, with the app's stores and caller store and a given request signal. */
+async function harness(f: Fixture, signal: AbortSignal): Promise<Awaited<ReturnType<typeof mcpWith>>> {
+  const config = parseConfig({ ...validConfig(), instance: "inst-a", scopes: ["acme", "beta"].map((name) => ({ name, providers_allowed: [] })), sealed: SEALED });
+  const log = jsonLogger((line) => f.logs.push(line), () => NOW);
+  const memory = testMemory({ config, ops: f.stores.ops, scopes: f.stores.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
+  const ctx: ToolContext = {
+    config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller: mcpCaller(f.anna),
+    memory, sealEncrypt: encryptToRecipients, sshKeygen: KEYGEN, callerStore: f.callers, releaseWaits: new WaitPlaces(), signal,
+  };
+  const h = await mcpWith(ctx);
+  harnesses.push(h);
+  return h;
+}
+
 const rows = (f: Fixture): number => (f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_release").get() as { n: number }).n;
-const ref = (sid: string, n?: number): string => `groundnote:sealed/acme/${sid}${n === undefined ? "" : `@${String(n)}`}`;
 
 /** A ready fixture: one confirmed value and one confirmed document under a signed operation naming every grant. */
 async function ready(): Promise<Fixture & { value: string; document: string; op: string }> {
@@ -346,12 +386,81 @@ describe("MCP sealed_release and sealed_release_status (§16.15 5e)", () => {
   });
 });
 
+describe("MCP release tools: further codes and edges (§16.15 5e)", () => {
+  it("answers sealed-off and sealed-scope-off after the input and before the scope's rows", async () => {
+    const off = await app({ sealed: null });
+    expect(errorOf(await callTool(await mcp(off), "sealed_release", { ref: ref("s0001", 1), operation: "op-aaaaaaaaaaaa", sink: SINK }))).toBe("sealed-off");
+    expect(errorOf(await callTool(await mcp(off), "sealed_release", { ref: ref("s0001", 1), operation: "op-aaaaaaaaaaaa", sink: SINK, version: 1 }))).toBe("ref-invalid");
+    const f = await app({ sealed: { scopes: { beta: { tier: "standard" } } } });
+    expect(errorOf(await callTool(await mcp(f), "sealed_release_status", { ref: ref("s0001"), release_id: "rel-aaaaaaaaaaaa" }))).toBe("sealed-scope-off");
+  });
+
+  it("answers the operation's own codes: unsigned, exhausted and requester-not-in-operation", async () => {
+    const f = await ready();
+    const client = await mcp(f);
+    const unsigned = await operation(f, [f.value], [SINK], { signed: false });
+    expect(errorOf(await callTool(client, "sealed_release", { ref: ref(f.value, 1), operation: unsigned, sink: SINK }))).toBe("operation-unsigned");
+    const once = await operation(f, [f.value], [SINK], { maxReleases: 1 });
+    expect(structured(await callTool(client, "sealed_release", { ref: ref(f.value, 1), operation: once, sink: SINK }))).toMatchObject({ status: "release-pending" });
+    expect(errorOf(await callTool(client, "sealed_release", { ref: ref(f.value, 1), operation: once, sink: SINK }))).toBe("operation-exhausted");
+    f.person("dora@example.org", ["acme"], ["read", "sealed-release", "sealed-release-mcp"]);
+    expect(errorOf(await callTool(await mcp(f, "dora@example.org"), "sealed_release", { ref: ref(f.value, 1), operation: f.op, sink: SINK }))).toBe("requester-not-in-operation");
+  });
+
+  it("answers the holder's denial with its reason and an expired request with release-expired", async () => {
+    const f = await ready();
+    const client = await mcp(f);
+    const denied = structured(await callTool(client, "sealed_release", { ref: ref(f.value, 1), operation: f.op, sink: SINK })).release_id as string;
+    await outcome(f, denied, undefined, { outcome: "denied", reason: "user-denied" });
+    const answer = await callTool(client, "sealed_release_status", { ref: ref(f.value, 1), release_id: denied });
+    expect(structured(answer)).toEqual({ error: "release-denied", reason: "user-denied" });
+    const late = structured(await callTool(client, "sealed_release", { ref: ref(f.value, 1), operation: f.op, sink: SINK })).release_id as string;
+    expect(markExpired(f.stores.scopes.open("acme"), late, new Date(NOW.getTime() + DAY))).toEqual({ ok: true });
+    expect(errorOf(await callTool(client, "sealed_release_status", { ref: ref(f.value, 1), release_id: late }))).toBe("release-expired");
+  });
+
+  it("finds a release by a ref without @n after a newer version was confirmed (R9)", async () => {
+    const f = await ready();
+    const client = await mcp(f);
+    const id = structured(await callTool(client, "sealed_release", { ref: ref(f.value), operation: f.op, sink: SINK })).release_id as string;
+    newVersion(f, f.value, 2);
+    confirm(f, f.value, 2);
+    expect(structured(await callTool(client, "sealed_release_status", { ref: ref(f.value), release_id: id }))).toMatchObject({ status: "release-pending", release_id: id });
+    expect(errorOf(await callTool(client, "sealed_release_status", { ref: ref(f.value, 2), release_id: id }))).toBe("release-unknown");
+  });
+
+  it("refuses a value that is not UTF-8 before taking it: no delivery row, and the api route still fetches the bytes", async () => {
+    const f = await ready();
+    const client = await mcp(f);
+    const id = structured(await callTool(client, "sealed_release", { ref: ref(f.value, 1), operation: f.op, sink: "caller" })).release_id as string;
+    await outcome(f, id, Buffer.from([0x45, 0xff, 0xfe, 0x52]));
+    const refused = await callTool(client, "sealed_release_status", { ref: ref(f.value, 1), release_id: id });
+    expect(errorOf(refused)).toBe("sealed-value-not-text");
+    expect(structured(refused).remedy).toMatch(/endpoint.*display/);
+    expect(f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_release_delivery").get()).toEqual({ n: 0 });
+    const fetched = await api(f, "GET", `/v1/sealed/releases/${id}?scope=acme`);
+    expect(Buffer.from(await fetched.arrayBuffer())).toEqual(Buffer.from([0x45, 0xff, 0xfe, 0x52]));
+  });
+
+  it("takes nothing for a caller whose request is gone: the value stays for its next fetch (S2 of the 4g-4 review)", async () => {
+    const f = await ready();
+    const id = structured(await callTool(await mcp(f), "sealed_release", { ref: ref(f.value, 1), operation: f.op, sink: "caller" })).release_id as string;
+    await outcome(f, id, VALUE);
+    const gone = await harness(f, AbortSignal.abort());
+    const answer = await gone.call("sealed_release_status", { ref: ref(f.value, 1), release_id: id });
+    expect(structured(answer)).toMatchObject({ release_id: id, sink: "caller", delivered: false });
+    expect(JSON.stringify(answer)).not.toContain(VALUE);
+    expect(structured(await callTool(await mcp(f), "sealed_release_status", { ref: ref(f.value, 1), release_id: id })).value).toBe(VALUE);
+  });
+});
+
 describe("no document through MCP (§16.15 5g part (1), built in 5e)", () => {
   it("refuses caller for a document with read as sealed-document-not-mcp: no row, nothing asked, nothing spent; the api route goes on", async () => {
     const f = await ready();
     const asked = await callTool(await mcp(f), "sealed_release", { ref: ref(f.document, 1), operation: f.op, sink: "caller" });
     expect(errorOf(asked)).toBe("sealed-document-not-mcp");
-    expect(JSON.stringify(asked)).not.toMatch(/\/v1\/|api route/);
+    expect(structured(asked).remedy).toBe("This cannot be released through MCP. Release it to an endpoint the operation names, or to display, where a person sees it.");
+    expect(JSON.stringify(asked)).not.toMatch(/\/v1\/|api route|groundnote sealed/);
     expect(rows(f)).toBe(0);
     // The same operation over the api route passes the form and meets the holder step: no holder serves a strict blob
     // before PR 6, so `holder-unavailable`, never the MCP code.
@@ -391,6 +500,9 @@ describe("no document through MCP (§16.15 5g part (1), built in 5e)", () => {
       const client = await mcp(f, email);
       const pending = documentRelease(f, grant, "caller");
       expect(errorOf(await callTool(client, "sealed_release_status", { ref: ref(f.document, 1), release_id: pending, wait: 1 }))).toBe("sealed-document-not-mcp");
+      // Another grant's document release answers release-unknown, before any form.
+      const foreign = documentRelease(f, grant === f.anna ? f.berta : f.anna, "caller");
+      expect(errorOf(await callTool(client, "sealed_release_status", { ref: ref(f.document, 1), release_id: foreign }))).toBe("release-unknown");
       const delivered = documentRelease(f, grant, "caller", true);
       expect(errorOf(await callTool(client, "sealed_release_status", { ref: ref(f.document, 1), release_id: delivered }))).toBe("sealed-document-not-mcp");
       // The tool consumed nothing: the api fetch still gets the bytes.

@@ -34,6 +34,7 @@ export type ToolErrorCode =
   | "release-unknown"
   | "release-expired"
   | "release-consumed"
+  | "sealed-value-not-text"
   | "internal";
 
 /** Server-made facts an error may carry: the current ref of a 409 and a fixed remedy. */

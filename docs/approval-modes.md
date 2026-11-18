@@ -599,7 +599,7 @@ like a person grant (§16 decision 6); nothing it retracts disappears from the h
 `rule_retract` description (verbatim): "Retract a rule that the policy adopted automatically (its
 marking says auto-adopted). Give the version you read and the person's reason. A rule that a person
 confirmed or reviewed answers not-auto-adopted; only a person can revoke it on the approval page."
-The tool name passes AT4; the MCP surface has **22 tools**.
+The tool name passes AT4; the MCP surface has **24 tools**.
 
 ## 9. Marking in every answer
 

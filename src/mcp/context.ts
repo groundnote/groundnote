@@ -45,4 +45,6 @@ export interface McpMemory {
 /** The dependencies of one request, bound to the caller authenticated before the transport. */
 export interface ToolContext extends McpDeps {
   caller: Caller;
+  /** The HTTP request's signal, aborted when its connection is gone; absent where a tool runs without a request (a harness). */
+  signal?: AbortSignal;
 }

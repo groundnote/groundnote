@@ -70,7 +70,7 @@ export function createMcpServer(ctx: ToolContext): McpServer {
 
 /** One stateless Streamable HTTP exchange (section 9): fresh server and transport, JSON responses. */
 export async function handleMcpRequest(deps: McpDeps, caller: Caller, request: Request): Promise<Response> {
-  const server = createMcpServer({ ...deps, caller });
+  const server = createMcpServer({ ...deps, caller, signal: request.signal });
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
   await server.connect(transport);
   try {
