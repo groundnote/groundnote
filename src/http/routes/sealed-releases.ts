@@ -72,6 +72,9 @@ function answerOf(release: ReleaseView): { status: 200 | 202; body: Record<strin
   return { status: 202, body: { status: "release-pending", release_id: release.id, sink: release.sink, expires_at: release.expiresAt } };
 }
 
+/** This route hands out a value as bytes, whatever they are (4g-4). */
+const anyBytes = (): boolean => true;
+
 /**
  * The one answer that carries a `caller` value (16.14 4g, 16.17 4g-4): the raw bytes with `no-store` and
  * `do-not-store`, never JSON. Take, row and zeroing happen here. A `Response` may keep the very bytes it is given until
@@ -79,9 +82,6 @@ function answerOf(release: ReleaseView): { status: 200 | 202; body: Record<strin
  * that copy is the answer's until it is sent and collected (spike S6). `content-length` keeps `holdAnswers` from reading
  * the body into another copy.
  */
-/** This route hands out a value as bytes, whatever they are (4g-4). */
-const anyBytes = (): boolean => true;
-
 function handedOut(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
   // Hono runs a GET route for HEAD too, which would take the value and send no byte (S1 of the 4g-4 review).
   if (c.req.method !== "GET" && c.req.method !== "POST") throw new ApiError(405, "method-not-allowed");
