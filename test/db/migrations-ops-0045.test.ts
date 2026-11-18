@@ -6,7 +6,9 @@ import { opsInMemory } from "../support/journals.js";
 
 const AT = "2026-11-18T10:00:00.000Z";
 type Row = Record<string, string | number | null>;
-const row = (overrides: Row = {}): Row => ({ holder_id: "h-test0001", state_id: "a".repeat(32), lines: 3, sha256: "3".repeat(64), seq: 1, behind_at: null, updated_at: AT, ...overrides });
+const row = (overrides: Row = {}): Row => ({
+  holder_id: "h-test0001", state_id: "a".repeat(32), outcome_lines: 3, outcome_sha256: "3".repeat(64), channel_lines: 5, channel_sha256: "5".repeat(64), seq: 1, behind_at: null, updated_at: AT, ...overrides,
+});
 
 function failure(run: () => unknown): string | null {
   try {
@@ -18,12 +20,15 @@ function failure(run: () => unknown): string | null {
 }
 
 describe("ops migration 0045: the journal heads of the holders", () => {
-  it("never lets a length fall or a last line change at the same length", () => {
+  it("never lets either head fall, empty or change its last line at the same length", () => {
     const db = opsInMemory();
     insert(db, "sealed_holder_journal", row());
-    expect(failure(() => db.prepare("UPDATE sealed_holder_journal SET lines = 2").run())).toBe("sealed-holder-journal-step-back");
-    expect(failure(() => db.prepare(`UPDATE sealed_holder_journal SET sha256 = '${"4".repeat(64)}'`).run())).toBe("sealed-holder-journal-step-back");
-    expect(failure(() => db.prepare(`UPDATE sealed_holder_journal SET lines = 4, sha256 = '${"4".repeat(64)}'`).run())).toBeNull();
+    for (const kind of ["outcome", "channel"]) {
+      expect(failure(() => db.prepare(`UPDATE sealed_holder_journal SET ${kind}_lines = 2`).run()), kind).toBe("sealed-holder-journal-step-back");
+      expect(failure(() => db.prepare(`UPDATE sealed_holder_journal SET ${kind}_sha256 = '${"4".repeat(64)}'`).run()), kind).toBe("sealed-holder-journal-step-back");
+      expect(failure(() => db.prepare(`UPDATE sealed_holder_journal SET ${kind}_lines = NULL, ${kind}_sha256 = NULL`).run()), kind).toBe("sealed-holder-journal-step-back");
+      expect(failure(() => db.prepare(`UPDATE sealed_holder_journal SET ${kind}_lines = 9, ${kind}_sha256 = '${"9".repeat(64)}'`).run()), kind).toBeNull();
+    }
   });
 
   it("keeps a mark and the key, and no row goes", () => {
@@ -34,12 +39,16 @@ describe("ops migration 0045: the journal heads of the holders", () => {
     expect(failure(() => db.prepare("DELETE FROM sealed_holder_journal").run())).toBe("append-only");
   });
 
-  it("checks the form of each column and one row per holder and state_id", () => {
+  it("checks the form of each column, a head whole or absent, at least one head, and one row per holder and state_id", () => {
     const db = opsInMemory();
-    for (const bad of [{ state_id: "A".repeat(32) }, { lines: -1 }, { lines: 1.5 }, { sha256: "x" }, { seq: 0 }, { behind_at: "yesterday" }, { updated_at: "now" }]) {
-      expect(failure(() => insert(db, "sealed_holder_journal", row(bad))), JSON.stringify(bad)).toMatch(/CHECK constraint failed/);
+    const bad: Row[] = [
+      { state_id: "A".repeat(32) }, { outcome_lines: -1 }, { channel_lines: 1.5 }, { outcome_sha256: "x" }, { seq: 0 }, { behind_at: "yesterday" }, { updated_at: "now" },
+      { outcome_sha256: null }, { channel_lines: null }, { outcome_lines: null, outcome_sha256: null, channel_lines: null, channel_sha256: null },
+    ];
+    for (const fields of bad) {
+      expect(failure(() => insert(db, "sealed_holder_journal", row(fields))), JSON.stringify(fields)).toMatch(/CHECK constraint failed/);
     }
-    insert(db, "sealed_holder_journal", row());
-    expect(failure(() => insert(db, "sealed_holder_journal", row({ lines: 5 })))).toMatch(/UNIQUE constraint failed/);
+    insert(db, "sealed_holder_journal", row({ outcome_lines: null, outcome_sha256: null }));
+    expect(failure(() => insert(db, "sealed_holder_journal", row()))).toMatch(/UNIQUE constraint failed/);
   });
 });

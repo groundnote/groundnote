@@ -301,7 +301,7 @@ describe("runHolder and the integrity gate against a host without sealed.integri
     const own = config(tls.spki_sha256, holder);
     await runUntil(own, () => {
       const stateId = presence.list().find((seen) => seen.holder === holder.id)?.state_id;
-      expect(journalDb.prepare("SELECT state_id, lines, sha256 FROM sealed_holder_journal WHERE holder_id = ?").all(holder.id)).toEqual([{ state_id: stateId, lines: 0, sha256: "0".repeat(64) }]);
+      expect(journalDb.prepare("SELECT state_id, channel_lines AS lines, channel_sha256 AS sha256 FROM sealed_holder_journal WHERE holder_id = ?").all(holder.id)).toEqual([{ state_id: stateId, lines: 0, sha256: "0".repeat(64) }]);
     });
   }, 60_000);
 });

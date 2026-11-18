@@ -36,7 +36,8 @@ const OUTCOME = "groundnote-sealed-outcome";
 const REPORT = "groundnote-sealed-delivery";
 /** The journal head of the fake holder: one line, its `prev` the genesis (16.18 4i-4a). */
 const HEAD = { state_id: "5".repeat(32), journal_lines: 1, journal_sha256: "6".repeat(64), journal_prev: "0".repeat(64) };
-const POLL = `/keyholder/v1/requests?state_id=${HEAD.state_id}&journal_lines=1&journal_sha256=${HEAD.journal_sha256}&journal_prev=${HEAD.journal_prev}`;
+const pollWith = (lines: number, sha256: string, prev: string): string => `/keyholder/v1/requests?state_id=${HEAD.state_id}&journal_lines=${String(lines)}&journal_sha256=${sha256}&journal_prev=${prev}`;
+const POLL = pollWith(HEAD.journal_lines, HEAD.journal_sha256, HEAD.journal_prev);
 const SEALED = {
   scopes: { acme: { tier: "standard" } },
   kinds: { "note-id": { form: "value" } },
@@ -310,14 +311,36 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toBeNull();
   });
 
-  it("answers an outcome whose journal stepped back behind the poll's 409, and then refuses the poll (16.18 4i-4a, d4, d5)", async () => {
+  it("takes spooled outcomes below a later poll's head; a poll below the greater head stays a step back (16.18 4i-4a, R1, d5)", async () => {
     const f = await ready();
     const channel = createKeyholderChannelApp(deps(f, gate(f)));
     await request(f);
-    const task = await fetchTask(f, channel);
-    const emptied = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id, { journal_lines: 0, journal_sha256: "0".repeat(64) }));
+    const first = await fetchTask(f, channel);
+    await request(f);
+    const second = await fetchTask(f, channel);
+    // The spool sends the outcomes of lines 1 and 2 after a poll that came with 5 lines (R1 of the 4i-4a review).
+    expect((await call(f, channel, alwaysOn, "GET", pollWith(5, "9".repeat(64), "8".repeat(64)))).status).toBe(204);
+    const one = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, first, alwaysOn.id));
+    const two = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, second, alwaysOn.id, { journal_lines: 2, journal_sha256: "7".repeat(64), journal_prev: HEAD.journal_sha256 }));
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", one)).toEqual({ status: 201, json: { stored: true } });
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", two)).toEqual({ status: 201, json: { stored: true } });
+    // A poll below the greater head is a real step back, and the state_id stays refused.
+    expect(await call(f, channel, alwaysOn, "GET", pollWith(4, "4".repeat(64), "3".repeat(64)))).toEqual({ status: 409, json: { error: "sealed-holder-journal-behind" } });
+    expect(await call(f, channel, alwaysOn, "GET", pollWith(5, "9".repeat(64), "8".repeat(64)))).toEqual({ status: 409, json: { error: "sealed-holder-journal-behind" } });
+  });
+
+  it("answers an outcome whose journal stepped back behind the outcomes' head 409 (16.18 4i-4a, d4)", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const first = await fetchTask(f, channel);
+    await request(f);
+    const second = await fetchTask(f, channel);
+    const one = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, first, alwaysOn.id));
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", one)).toEqual({ status: 201, json: { stored: true } });
+    const emptied = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, second, alwaysOn.id, { journal_lines: 0, journal_sha256: "0".repeat(64) }));
     expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", emptied)).toEqual({ status: 409, json: { error: "sealed-outcome-journal-behind" } });
-    expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toBeNull();
+    expect(readRelease(f.stores.scopes.open("acme"), second.release_id)?.outcome).toBeNull();
     expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 409, json: { error: "sealed-holder-journal-behind" } });
   });
 
