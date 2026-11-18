@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { openConnection } from "../../src/db/connection.js";
-import { latestVersion, migrate, schemaVersion } from "../../src/db/migrate.js";
+import { migrate, schemaVersion } from "../../src/db/migrate.js";
 import { scopeMigrations } from "../../src/db/migrations/scope/index.js";
 import { insert, jamieSource, NOW, ruleRow, version } from "../support/db.js";
 import { emptyScope, tombstone } from "../support/redaction.js";
@@ -96,10 +96,9 @@ describe("migration 0052 trust_ask", () => {
     });
     seeded(db);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'trust_ask'").get()).toBeUndefined();
-    migrate(db, scopeMigrations, () => {
+    migrate(db, scopeMigrations.filter((m) => m.version <= 52), () => {
       throw new Error("meta exists");
     });
-    expect(latestVersion(scopeMigrations)).toBe(52);
     expect(schemaVersion(db)).toBe(52);
     expect(db.prepare("SELECT version FROM schema_applied WHERE version >= 51 ORDER BY version").all()).toEqual([{ version: 51 }, { version: 52 }]);
     expect(db.prepare("SELECT count(*) FROM rule_version").pluck().get()).toBe(2);

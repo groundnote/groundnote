@@ -495,7 +495,8 @@ describe("a mail over its job limit (D436)", () => {
   it("measures a giant mail from its segments alone: over 200 windows it waits without building a pack (security finding segments.ts)", async () => {
     const w = world();
     worlds.push(w);
-    storeMail(w, [1, 2, 3].map(() => file(LARGE(2).repeat(25), "text-layer")));
+    // A window never spans two parts, so 200 attachments and the mail text are 201 windows.
+    storeMail(w, Array.from({ length: 200 }, () => file(PARAGRAPH, "text-layer")));
     const candidates = vi.spyOn(w.entries, "candidates");
     expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
     expect(candidates).not.toHaveBeenCalled();

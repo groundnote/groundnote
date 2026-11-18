@@ -30,6 +30,9 @@ const SYSTEM = [
   UNTRUSTED_PREAMBLE,
 ].join("\n");
 
+/** Characters of the system prompt every call sends, the part a call may write to the cache. */
+export const SYSTEM_PROMPT_CHARS = SYSTEM.length;
+
 const plain = (text: string): TextUnit => ({ text, provenance: { kind: "groundnote" } });
 const foreign = (text: string, source: string): TextUnit => ({ text, provenance: { kind: "untrusted", source } });
 

@@ -2,7 +2,7 @@ import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, extract
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
 import { batchHealth } from "./batch.js";
-import { MAX_WINDOWS } from "./estimate.js";
+import { grantEstimateUsd, MAX_WINDOWS } from "./estimate.js";
 import { backfill, extractionKindOf, grantedTokens, health, KIND_OF_JOB, kindHealth, measureOpen, openReservationsUsd, rehashProfiles, requeueCut } from "./jobs.js";
 import type { BackfillAnswer, BackfillRequest, ExtractionStatus } from "./ops-schemas.js";
 import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
@@ -76,7 +76,11 @@ function dryRun(db: Db, scope: string, settings: ExtractionSettings, now: Date, 
   }
 }
 
-/** Prices a job as its claim reserves it: its granted tokens at the dearest rate, at the batch price on the batch lane (D415). */
+/**
+ * Prices a job twice, at the batch price on the batch lane (D415): `max_usd` as its claim reserves it, its granted tokens
+ * at the dearest rate, the bound; `estimate_usd` by the split of the estimate (`grantEstimateUsd`, D446), what it is
+ * expected to cost. A job not measured has no split and is estimated at the bound.
+ */
 function previewOf(
   db: Db,
   scope: string,
@@ -88,7 +92,7 @@ function previewOf(
   const price = priceOf(extraction);
   const batchOn = extractionBatchOn(settings.memory, scope);
   const need = db.prepare(`SELECT need_tokens AS need, windows, lane, ${KIND_OF_JOB} AS kind FROM extraction_job WHERE id = ?`);
-  const out = { versions_without_job: 0, queued_again: 0, over_limit: 0, need_tokens: 0, max_usd: price === undefined ? null : 0 };
+  const out = { versions_without_job: 0, queued_again: 0, over_limit: 0, need_tokens: 0, max_usd: price === undefined ? null : 0, estimate_usd: price === undefined ? null : 0 };
   for (const [id] of queued) {
     if (before.has(id)) out.queued_again += 1;
     else out.versions_without_job += 1;
@@ -102,7 +106,9 @@ function previewOf(
     const granted = grantedTokens(row.need, limit);
     out.need_tokens += granted;
     const factor = batchOn && row.lane === "batch" ? BATCH_PRICE_FACTOR : 1;
-    if (price !== undefined && out.max_usd !== null) out.max_usd += maxCostUsd(granted, price) * factor;
+    if (price === undefined || out.max_usd === null || out.estimate_usd === null) continue;
+    out.max_usd += maxCostUsd(granted, price) * factor;
+    out.estimate_usd += (row.windows === null ? maxCostUsd(granted, price) : grantEstimateUsd(granted, row.windows, price)) * factor;
   }
   return out;
 }

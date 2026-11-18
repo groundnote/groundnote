@@ -100,7 +100,8 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
   it("calls only the refused window again with the remedy and delivers the held output of the other (D436)", async () => {
     const w = world();
     worlds.push(w);
-    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
+    // About 28 500 characters a part: the first window holds parts 1 and 2, the second part 3 (WINDOW_MAX_CHARS).
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(1900)}` });
     seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
     const nothing = JSON.stringify({ nothing_found: true });
@@ -116,11 +117,11 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
   it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-limit (security findings runner.ts, jobs.ts)", async () => {
     const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
     worlds.push(w);
-    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(600)}` });
-    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(3600)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2)]);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
     const caps: number[] = [];
-    const call = { input_tokens: 60_000, output_tokens: 200, cost_usd: 0.01 };
+    const call = { input_tokens: 99_000, output_tokens: 200, cost_usd: 0.01 };
     const model = {
       complete: (_prompt: RenderedPrompt, limits: ModelLimits) => {
         caps.push(limits.maxTokens);
@@ -129,7 +130,7 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     };
     expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
     const granted = w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().get() as number;
-    expect(granted).toBeLessThan(60_200);
+    expect(granted).toBeLessThan(call.input_tokens + call.output_tokens);
     expect(caps).toHaveLength(1);
     expect(caps[0]).toBeLessThan(granted);
     expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-limit:100000"}');
