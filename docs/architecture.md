@@ -22,7 +22,8 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 2. **Only the decision path confirms, and it has three entrances.** Status `confirmed`, `superseded`,
    `rejected` is written only by `src/decision/**`. **Person:** `decide()` in
    `src/decision/decide.ts`, reachable only from `POST /v1/rules/:id/decision` (approval channel,
-   person). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
+   person), from `src/approval/**`, and through `attest()` in `src/decision/attest.ts` from
+   `POST /ops/rules/:scope/:id/attest` in `src/ops/app.ts` (a person's confirmation on use, §17.6, V3b). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
    inside `intake()` or the source follow-up, after `classify()`, and knows only `proposed → confirmed` for a checked quote,
    without `supersedes`, without a mandatory exception and under the daily limit; `retract()` only
    `confirmed → superseded` while the newest `confirm`/`review` decision is the policy's. Triggers
@@ -100,8 +101,9 @@ so tests run in-process (local RSA key + `createLocalJWKSet`).
 
 - AT1 the transitive relative-import closure of `src/mcp/**` contains no file in `src/decision/**`
   outside `src/decision/policy/**` (slice A; AT1b keeps `policy/**` itself away from `decide.ts`).
-- AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts` and
-  `src/approval/**`; AT2c/AT2d bound the importers of `policy/**` and of `propose()`.
+- AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts`,
+  `src/domain/kinds/state-port.ts`, `src/approval/**` and `src/ops/app.ts`, the last of the person path only
+  `src/decision/attest.ts` (§17.6, V3b); AT2c/AT2d bound the importers of `policy/**` and of `propose()`.
 - AT3 the strings `INSERT INTO rule_version` occur only in `src/domain/proposals.ts` (with the
   literal `'proposed'`), `src/decision/decide.ts` and `src/decision/policy/{adopt,retract,source-refresh}.ts`;
   `INSERT INTO decision` only there and in `src/db/migrations/**`; `rejected_fts` only in
@@ -1602,6 +1604,7 @@ owns the data directory can connect, and the public listener has no ops routes.
 | `POST /ops/scopes` | `{name}` → 201; name not in config → 400 `scope-not-configured`; file exists → 409 `scope-exists`. Creates the file, runs migrations, writes `meta`, inserts `backup_state` (count 0) |
 | `POST /ops/grants` | `{kind: "person", email, scopes, rights, label?}` · `{kind: "service", auth: "bearer", scopes, rights, label?}` · `{kind: "service", auth: "access-service", common_name, scopes, rights, label?}` · `{kind: "agent", auth: "agent-bearer", scopes, expires_in_days, label?}` · `{kind: "agent", auth: "access-agent", common_name, scopes, expires_in_days, label?}` (5.4) → 201 `{id, token?}`, for an agent `{id, token?, expires_at}`; bearer plaintext (`gn_`, for an agent `gna_`, + 32 random bytes base64url) is returned once, only its SHA-256 is stored; `decide` for service, `rights` for an agent, or `expires_in_days` not an integer from 1 to 90 → 400 `validation-failed`; `agent-bearer` in `cloudflare-access` mode → 400 `agent-bearer-needs-dev-token`; a scope without file → 400 `scope-unknown`; the same auth + identity with an active grant → 409 `grant-exists` |
 | `POST /ops/grants/:id/disable` | → 200; unknown → 404. Grants are never re-enabled |
+| `POST /ops/rules/:scope/:id/attest` | `{version, quote, as}` → 200 `{ref, trust, decided_at, ask_id}` (17.6, V3b): `as` names no active person grant with `decide` → 403 `channel-not-allowed`, one without the scope → 403 `scope-not-allowed`; then checks 3–8 of 17.6 with their codes (`approval_url` for `mandatory-exception` and `conflict`, `retry_after_s` for 429 `attest-limit`); a scope without file → 400 `scope-unknown`, a locked one → 503 `scope-locked`. One `search_log` row (operation `attest`, channel `approval`, the named grant) and the process-log line `attest` (or `attest-refused`) with grant id and ref, never the e-mail |
 | `POST /ops/vector-index/:scope/rebuild` | → 202 `{scope, model, queued}`; scope without file → 400 `scope-unknown`; stage b unavailable → 409 `semantic-unavailable`. Re-embeds every current version in place |
 | `GET /ops/vector-index` | → 200 `[{scope, model, total, embedded, other_model, running, last_error}]` |
 | `POST /ops/backup/verify` | `{scope?}` → 200 `{ok, scopes: [{scope, ok, checked_at, sources: [{source, ok, checks: [{check, ok, detail?}], counts}], exceptions}]}`; a named scope without file → 400 `scope-unknown`; no scope → every created scope |
@@ -9051,9 +9054,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a built, rest proposed)
+## 17. Trust levels of statements (E-008, V1, V1b, V2, V3a and V3b built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -9366,8 +9369,20 @@ defeats the guard (residual R4).
 
 **CLI (V3b).** `groundnote rule attest <scope> <id>@<n> --as <email>` through `POST /ops/rules/:scope/:id/attest`
 (`{version, quote, as}`; the CLI reads the quote from the rule, shows statement, quote, source, date and
-`TRUST_LIMIT`, then asks to type the rule id). No `--yes`, no `--json`, refused without a terminal: a session that
-runs commands without one, an agent's among them, cannot attest.
+`TRUST_LIMIT`, then asks to type the rule id). No `--yes`, no `--json`, refused without a terminal on stdin, stdout
+and stderr. The terminal is a hurdle against runs without one (a script, a pipe, a tool call that captures the
+output), not a boundary: a pseudo-terminal or a direct POST to the ops socket passes it, and whoever holds the ops token
+is the operator by definition (section 11, residual R5). Agents never run `groundnote rule attest` and never call
+`/ops/rules/*/attest`; only the operator does (AGENTS.md). Built so (V3b): the CLI reads the rule with its api
+credential (`GET /v1/rules/:id?version=n`) and shows statement and quote with every control, bidi and invisible code
+point as `[U+XXXX]`, for a manual source the line `unchecked: … filed by <grant> via <channel>` from version 1 as the
+approval page says it; a typed id that does not match is `not-attested` (exit 1), nothing sent. `as` naming an e-mail of
+`access.agent_emails` (D431) is `channel-not-allowed`. The `search_log` row carries channel `approval` (a person's
+decision; no migration, the reason `attest:cli` names the way). Check 7 (redaction) runs before check 5, so an erased
+text is never compared and `redacted` is reachable; a replaced, retracted or revoked rule, or a proposal its successor
+replaced, answers `superseded` (409, `current`, the own ref when the successor is gone) before the version is compared,
+as the ask does. Check 8 counts the grant's `confirm` and `review` decisions with a reason `attest:*` of the zone day in
+the scope file (17.9 S5); no form, API, bulk or retract reason may start `attest:`.
 
 **Errors of `rule_ask_operator`:**
 
@@ -9487,7 +9502,9 @@ automatic change (E-008 item 5).
   readers; the closure of `src/mcp/**` reaches `src/decision/attest.ts` only from `src/mcp/tools/rule-attest.ts` and
   through it `decide.ts`, nothing else of `src/decision/**` beyond the policy intakes (AT1, changed by V3c); the
   trigger binds a `decision_id` to a person's decision of the same rule. Residual R4: a client that answers
-  elicitation by itself; R5: anyone with the ops socket and a terminal is the operator by definition (section 11).
+  elicitation by itself; R5: anyone with the ops token is the operator by definition (section 11); the
+  terminal of `groundnote rule attest` is only a hurdle against runs without one, a pseudo-terminal or a direct POST to
+  `/ops/rules/:scope/:id/attest` passes it, so agents are told never to run or call either (AGENTS.md).
 - **S2 Operator signals.** Only the sent folder of a mailbox in `operator_mailboxes` read by that feeder (17.3);
   From of a received mail, speaker labels and display names are no signal. Residual R1: a send-as delegate writing
   into the operator's mailbox (condition 4 narrows it); R2: a customer's text quoted in a sent reply without a marker
