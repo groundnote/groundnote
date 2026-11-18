@@ -8396,7 +8396,7 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 ### 16.18 Cut of 4i (D444)
 
 **Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 built
-(2026-11-18, "As built, 4i-2" below); 4i-3 to 4i-6
+(2026-11-18, "As built, 4i-2" below); 4i-3 built (2026-11-18, "As built, 4i-3" below); 4i-4 to 4i-6
 proposed, not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
@@ -8539,7 +8539,7 @@ beyond the cut, proposed for the review:
   either pot, so cap lines the host steers through released releases never take the room of a stop line; an alarm
   itself goes out on every denial through the event path with that path's own bound (4i-6). The class's codes are a
   fixed set of 9, so an operation has at most 2 × 65 + 11 × 9 = 229 `denied` lines in 24 hours, however often the
-  host sends it again. Every denial not journaled (before the operation verified, or
+  host sends it again (4i-3 raises the set to 16 codes and the bound to 306, "As built, 4i-3"). Every denial not journaled (before the operation verified, or
   beyond its code's bound) is kept in a memory of `DENIAL_MEMORY` = `MAX_ALARM_KEYS` = 1024 release ids, the least recently
   used going first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
   after a restart, is checked again and may get a second outcome, which the host refuses as `409 sealed-outcome-exists`.
@@ -8583,7 +8583,7 @@ beyond the cut, proposed for the review:
 - Tests: `test/holder/release-order.test.ts`, `test/holder/release-config.test.ts`; the date pins kept over a restart
   are the existing test of `test/holder/state.test.ts`. The release line the tests write for 4i-3 names the sid of
   `task.ref`. From the review of the fix round (R10–R12): the bounds stand in the tests as literals (8, 32, 10, 64, the
-  9 reserved codes, 229); lines of another operation, lines older than 24 hours and the reserved lines take no room; both
+  9 reserved codes, 229; since 4i-3 16 and 306); lines of another operation, lines older than 24 hours and the reserved lines take no room; both
   memories let the least recently used go at 1024 and 64; a kept operation counts no more once a new strict epoch drops
   its signer, since the signers are part of its key.
 
@@ -8602,6 +8602,78 @@ outside the pots; test with 33 `cap-entry` and 31 `cap-scope` lines and a stop a
 of 16.14 4i
 without a decryption; S11; the confirmation cases; T3; the journal line stands when the decryption fails; no value in
 logs, `state_dir` or the temp directory; the tests of `verify` unchanged.
+
+**As built, 4i-3** (2026-11-18). `ReleaseDecisions.release(task, handOver)` in `src/holder/release.ts`,
+`commitRelease` in `src/holder/state.ts` and `src/holder/blob-checks.ts`; no caller outside tests, so no holder
+releases anything yet. Choices beyond the cut, proposed for the review:
+
+- Shared, not copied (item 8 above): the date pin and `newDates`, `passingSshFailure`, the zeroed unwrap
+  (`withPlaintext`) and the envelope at its bound (`envelopeOf`) moved from `src/holder/verify.ts` to
+  `src/holder/blob-checks.ts`; `verify.ts` uses them unchanged in effect, and its tests are unchanged but for the import
+  of `passingSshFailure`.
+- The confirmation step, cheap checks first: no `confirmation`, one that does not parse, or one whose `instance`,
+  `scope`, sid (that of `task.ref`), `n` or `blob_sha256` is not the request's → `unconfirmed`
+  `sealed-release-unconfirmed`; `at` beyond the clock plus 5 minutes → `unconfirmed` `sealed-release-confirm-future`;
+  a subject other than the signed ref entry's → `unconfirmed` `sealed-release-confirm-subject` (S1 of the 4i-3 security
+  review: before the line, so such a confirmation spends neither count nor cap; the envelope's check after the line
+  stays); then the signature by the pinned current strict epoch of the scope only (refused, or a failure after
+  `ssh-keygen` started → `sealed-release-unconfirmed`; no verdict, also an `ssh-keygen` that could not start →
+  `sealed-release-confirm-unverified`, a denial as for a `SealedDates` and never an exception, S3 of that review;
+  fail-closed), a verified confirmation kept by its bytes, signature and
+  the signers (`VERIFIED_CONFIRMATIONS` = 64), as an operation is; then the label against the signed ref entry's →
+  `label-mismatch` `sealed-release-label`; then an `at` below the greatest the holder saw for the version →
+  `label-mismatch` `sealed-release-confirm-older` (16.10).
+- Hash pin and rollback: the SHA-256 of the blob's bytes against the request's `blob_sha256` (`blob-mismatch`
+  `sealed-blob-mismatch` with that alarm, as in 4e-2); another hash for a pinned version (`sealed-release-hash-pin`,
+  with that alarm, 16.6); a ref the operation signed without `@n` admits no `n` below the highest the holder saw
+  (`sealed-release-rollback`), while a ref signed with `@n` stays releasable under a higher `n` seen. Hashes come from
+  one helper each (R5 of the 4i-3 review): `sha256Hex` for blob bytes, `signedSha256` for a statement's signed text, so a
+  pin and its comparison use the same function.
+- Date pin in the order of S11, then the blob's standard set among the own pins (`blob-mismatch`
+  `sealed-release-set-unpinned`, an honest host may run ahead), then a new statement as in 4e-1b; reason
+  `envelope-mismatch` (16.14 4i) with the alarm `sealed-dates-mismatch` or `sealed-dates-pin-behind`; a statement whose
+  `ssh-keygen` could not start → `sealed-release-dates-unverified`. Blob structure: one code `sealed-blob-structure`
+  with that alarm for every finding of `checkBlobStructure`.
+- T3 and the journal line in one turn of the state's writer (`commitRelease`), under the decision queue: a release id
+  journaled already writes nothing and answers `replay`, never a decryption (condition from 4i-1); then the stops of
+  `stop.d/` read from disk and the held revocations together with the request's verified ones; a stop or revocation
+  there denies with its reserved code, journaled, and nothing of the release is written; then hash pin, highest `n`,
+  confirmation `at` and a new date pin, each synced, and the `release` line last, synced, naming the sid of
+  `task.ref`. The held revocations are read as the writer last wrote them: only this process writes
+  `revocations.jsonl`, under the lock, in that writer's turns, so they equal the file (16.14 4i says "read again from
+  disk").
+- The decryption at `VALUE_BUCKET` (item 5 above); the envelope must be a value whose `scope` equals `op.scope` and the
+  signed ref entry's, whose `sid` is the entry's, `version` the request's `n` (bound by the ref step and the rollback
+  rule) and `kind` the entry's, and whose subject follows 16.8 and R19. A failure after the line is answered as a
+  denial and never journaled as one (the id holds its `release` line, so a repeat is `replay` and count and caps stay
+  spent, fail-closed): the decryption with reason `blob-mismatch` and the port's code (`sealed-blob-unwrap` and
+  `sealed-blob-decrypt-bound` with that alarm, `-transient` without), the envelope with `envelope-mismatch`
+  `sealed-release-envelope` and the alarm `envelope-mismatch`. 16.10 has no reason of its own for a failed decryption.
+- The value leaves the queue as a `Buffer` of its own for `handOver` (the sink of 4i-4), which runs outside the turn;
+  the buffer is zeroed once `handOver` returns or throws, the padded plaintext inside `withPlaintext`. Residual, as in
+  4e-2: the parsed envelope holds the value as a string, which cannot be zeroed.
+- The classes of the new codes (condition 5 from the review of the 4i-2 fix round): host-caused, in the host pot,
+  `sealed-release-unconfirmed`, `-confirm-unverified`, `-confirm-future`, `-confirm-subject`, `-label`,
+  `-set-unpinned`, `-dates-unverified` (the pot is bounded whatever its codes, so they leave the bound as it is); reserved, `sealed-release-confirm-older` and `-rollback` (a step back against the holder's own
+  state, no alarm) and the alarms `sealed-release-hash-pin`, `sealed-blob-mismatch`, `sealed-blob-structure`,
+  `sealed-dates-mismatch`, `sealed-dates-pin-behind`; no cap code is new. `RESERVED_CODES` holds 16 codes, so an
+  operation has at most 2 × 65 + 11 × 16 = 306 `denied` lines in 24 hours. With 4i-3 the host steers cap and
+  `max_releases` lines through the releases it asks for; a test fills the cap pot with lines that follow real releases
+  and then journals a hash-pin alarm, the floor, the gate, `fresh` and a stop.
+- R22/S1 of the 4i-2 review: the alarm of a denial before the line is typed `ReservedCode`, and `deny` takes an alarm
+  only beside a reserved code, so the compiler keeps the bound; the test over the source text is replaced by
+  `@ts-expect-error` assignments. `deny` itself is not exported, so the type test covers `ReservedCode` and the
+  overloads of `deny` are held by the typecheck of `release.ts` only (R4 of the 4i-3 review, left without an export).
+- Residual for 4i-6 (S2 of the 4i-3 security review): a host can make the holder start one `ssh-keygen` per new
+  invalid confirmation, and per new `SealedDates` of a version not pinned, beside a valid operation; a verified
+  confirmation is kept, a statement is not. Both join the condition of 4i-6 on the `ssh-keygen` starts of an invalid
+  signature (a kept verdict or a throttle per operation).
+- Tests: `test/holder/release-content.test.ts` (the date pin cases and S11 with the pinned hash, the confirmation cases
+  with another subject and an `ssh-keygen` that cannot start, hash pin and rollback, a ref signed with `@1` under a
+  highest `n` of 2, `asked` of another sid than `ref`, T3 with a stop set and a lock held between the content checks and
+  the line, replay at the line's turn, the line when the decryption fails, the cap pot of released releases, no value in
+  logs, `state_dir` or the temp directory and every buffer zeroed, also after an envelope mismatch and a `handOver`
+  that throws); `test/holder/release-order.test.ts` with the new bound and the type test.
 
 **4i-4 Outcome, sink `endpoint`, idempotence.** `SealedReleaseOutcome` signed with the `signing_key`; signed outcomes
 kept in `spool/outcomes.jsonl` (never a value) until the host answers 201, 200 or 409, so a release id handed again gets
@@ -8650,7 +8722,23 @@ description of the operator script of 4i-7 (below), not the script, and its row 
 review of the 4i-2 fix round (decided by the orchestrator, 2026-11-18):
 - exactly one `ReleaseDecisions` per process, enforced by the code and not only agreed, with a test;
 - an operation with an invalid signature bounds the `ssh-keygen` starts it causes, for instance through a negative
-  cache per hash of its bytes or through the poll rate, with a test.
+  cache per hash of its bytes or through the poll rate, with a test; the same for the confirmations and the
+  `SealedDates` a request carries (S2 of the 4i-3 security review).
+
+Conditions from the security review of 4i-3 (P1–P4, 2026-11-18):
+- `ReleaseDecisions` gets the same `HeldRevocations` instance as the direct path and the relay of `run`
+  (`src/holder/run.ts`), so a revocation either of them holds is the one T3 reads in the line's turn; with a test.
+- Alarms a host can raise without a signature are throttled when they are sent: `sealed-dates-pin-behind` (a statement
+  naming a higher strict epoch), `sealed-blob-mismatch` and `sealed-blob-structure` (bytes or a `task.epoch` of its
+  choice); the journal's bound per code stays as it is.
+- Named, to be closed in 4i-6: the date pin races with `verify` (4e-2). `verify` pins through the state's writer
+  outside the decision queue, so between the date step of a release and its `commitRelease` it may pin another valid
+  statement of the same version; `commitRelease` keeps the pin there and the release goes on with the statement it
+  checked. 4i-6 compares the date pin again in the line's turn, or runs `verify`'s pins through the queue, with a test.
+- Named: the host chooses `task.epoch`, so it chooses the set whose `strict_epoch` S5 compares a statement with and
+  whose recipients the structure is checked against. A set that does not fit the blob fails the structure (an alarm the
+  host can raise at will, above); one that fits gives at most a lower bound of S5 than the blob's own set, and only
+  among the holder's own pinned standard sets of the scope.
 
 **4i-7 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-6 together with 4e-3, (c1)–(c3)
 of 16.16 and the proof of 4h: an invented `standard` value with a fixture `SealedConfirm` (R15) released into a local
