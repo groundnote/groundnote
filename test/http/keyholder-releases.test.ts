@@ -206,7 +206,7 @@ describe("GET /keyholder/v1/requests", () => {
       requester: { grant: f.anna.id, asserted_by: "host" }, requested_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 5 * 60_000).toISOString(),
       tier: "standard", epoch: 1, blob_sha256: blob.blob_sha256, blob: blob.blob.toString("base64"), operation: op,
       revocations: [{ statement: revoke, signature: "sig-erfunden", received_at: NOW.toISOString() }], confirmation: confirm,
-      valid_until: null, document_date: null, dates: { statement: dates, signature: "sig-dates" },
+      valid_until: null, document_date: null, dates: { statement: dates, signature: "sig-dates" }, maps: [],
     });
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
   });

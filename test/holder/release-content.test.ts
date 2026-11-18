@@ -4,13 +4,14 @@ import { format } from "node:util";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { DecryptPort } from "../../src/holder/decrypt.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
+import { BoundedOnce, releaseEvents } from "../../src/holder/events.js";
 import { HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, suppressedCode, type DecisionDeps } from "../../src/holder/release.js";
 import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
 import { encryptToRecipients, generateKey, type KeyIdentity } from "../../src/keys/age.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
-import { sha256Hex, type ReleaseTask } from "../../src/sealed/channel.js";
+import { RESEAL_MAP, sha256Hex, type ReleaseTask } from "../../src/sealed/channel.js";
 import { sealEnvelope, type EnvelopeContent } from "../../src/sealed/envelope.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { KEYGEN, recipientEntry, signStatement, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
@@ -35,14 +36,16 @@ const OP = "op-aaaaaaaaaaa1";
 
 let keys: ChainKeys;
 let own: KeyIdentity;
+let signing: SshTestKey;
 let holder: string;
 let ids = 0;
 const releaseId = (): string => `rel-c${String((ids += 1)).padStart(11, "0")}`;
 
 beforeAll(async () => {
   own = await generateKey();
+  signing = sshKey("ed25519");
   const base = await chainKeys();
-  keys = { ...base, alwaysOn: recipientEntry("always-on", own.recipient, sshKey("ed25519").publicKey) };
+  keys = { ...base, alwaysOn: recipientEntry("always-on", own.recipient, signing.publicKey) };
   holder = keys.alwaysOn.holder;
 });
 
@@ -169,6 +172,7 @@ function task(s: Sealed, over: Partial<ReleaseTask> = {}): ReleaseTask {
     valid_until: null,
     document_date: null,
     dates: null,
+    maps: [],
     ...over,
   };
 }
@@ -398,6 +402,81 @@ describe("hash pin, rollback and the blob (16.6)", () => {
     expect(await release(r, task(broken))).toMatchObject({ reason: "blob-mismatch", code: "sealed-blob-structure", alarm: "sealed-blob-structure" });
     expect(r.decrypt.calls).toBe(0);
     await r.close();
+  });
+});
+
+/** A `SealedResealMap` of `from` to `to`, signed by the always-on holder's `signing_key` unless `signer` is given. */
+function resealMap(from: Sealed, to: Sealed, over: Record<string, unknown> = {}, signer: SshTestKey = signing): SignedLine {
+  return signed(signer, RESEAL_MAP, { v: 1, instance: "inst-a", scope: "acme", holder, run: "rs-abcdef123456", sid: from.sid, n: from.n, old_sha256: from.sha, new_sha256: to.sha, at: CONFIRMED, ...over });
+}
+
+describe("re-sealed versions: the chain of maps (16.19 4j-2)", () => {
+  it("a confirmation carries over only through the map: released through it, unconfirmed without it", async () => {
+    const r = await rig();
+    const first = await seal();
+    const second = await seal();
+    expect(await release(r, task(second, { confirmation: confirmation(first), maps: [] }))).toMatchObject({ verdict: "denied", reason: "unconfirmed", code: "sealed-release-unconfirmed" });
+    expect(await release(r, task(second, { confirmation: confirmation(first), maps: [resealMap(first, second)] }))).toEqual({ verdict: "released", handed: VALUE });
+    await r.close();
+  });
+
+  it("a missing, foreign or auth_key-signed map is the alarm, before the line and without a decryption", async () => {
+    const r = await rig();
+    const first = await seal();
+    const second = await seal();
+    const third = await seal();
+    const cases: [string, SignedLine[]][] = [
+      ["missing", [resealMap(first, second)]],
+      ["foreign version", [resealMap(first, third, { sid: "s0002" })]],
+      ["foreign holder", [resealMap(first, third, { holder: keys.interactive.holder }, keys.interactiveKey)]],
+      ["auth_key", [resealMap(first, third, {}, sshKey("ed25519"))]],
+    ];
+    for (const [name, maps] of cases) {
+      expect(await release(r, task(third, { confirmation: confirmation(first), maps })), name).toMatchObject({ verdict: "denied", reason: "blob-mismatch", code: "sealed-release-hash-pin", alarm: "sealed-release-hash-pin" });
+    }
+    expect(r.decrypt.calls).toBe(0);
+    expect(r.state.hashPins()).toEqual([]);
+    await r.close();
+  });
+
+  it("the hash pin follows the map to the served hash in the release's commit; generation 1 served after it is denied, its alarm once per operation", async () => {
+    const r = await rig();
+    const first = await seal();
+    const second = await seal();
+    expect(await release(r, task(first))).toMatchObject({ verdict: "released" });
+    expect(r.state.hashPins()).toEqual([{ scope: "acme", sid: "s0001", n: 1, sha256: first.sha }]);
+    expect(await release(r, task(second, { confirmation: confirmation(first), maps: [resealMap(first, second)] }))).toMatchObject({ verdict: "released" });
+    expect(r.state.hashPins()).toEqual([{ scope: "acme", sid: "s0001", n: 1, sha256: second.sha }]);
+    const once = new BoundedOnce();
+    const alarms: unknown[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const older = task(first);
+      const denied = await r.decisions.release(older, (value) => Promise.resolve(value.toString("utf8")), noOutcome);
+      expect(denied).toMatchObject({ verdict: "denied", reason: "blob-mismatch", code: "sealed-release-hash-pin", alarm: "sealed-release-hash-pin" });
+      if (denied.verdict !== "denied") throw new Error("a denial was expected");
+      alarms.push(...releaseEvents(older, { sink: "endpoint", result: denied }, once).filter((event) => event.code === "sealed-release-hash-pin"));
+    }
+    expect(alarms).toHaveLength(1);
+    expect(r.state.hashPins()).toEqual([{ scope: "acme", sid: "s0001", n: 1, sha256: second.sha }]);
+    await r.close();
+  });
+
+  it("the date pin takes the statement's hash through the chain: generation 2 with the statement of generation 1 is released", async () => {
+    const r = await rig();
+    const first = await seal();
+    const second = await seal();
+    const statement = dates(first);
+    expect(await release(r, task(first, { dates: statement, valid_until: "2030-01-31" }))).toMatchObject({ verdict: "released" });
+    const through = task(second, { confirmation: confirmation(first), dates: statement, valid_until: "2030-01-31", maps: [resealMap(first, second)] });
+    expect(await release(r, through)).toMatchObject({ verdict: "released" });
+    await r.close();
+    // A statement naming a hash off the chain names another blob than the version's: the mismatch with its alarm.
+    const fresh = await rig();
+    const third = await seal();
+    const off = task(second, { confirmation: confirmation(first), dates: dates(third), valid_until: "2030-01-31", maps: [resealMap(first, second)] });
+    expect(await release(fresh, off)).toMatchObject({ verdict: "denied", reason: "envelope-mismatch", code: "sealed-dates-mismatch", alarm: "sealed-dates-mismatch" });
+    expect(fresh.decrypt.calls).toBe(0);
+    await fresh.close();
   });
 });
 

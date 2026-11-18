@@ -300,6 +300,7 @@ const task = (sink = "caller", expires = new Date("2026-11-05T12:05:00Z")): Rele
     valid_until: null,
     document_date: null,
     dates: null,
+    maps: [],
   });
 
 /**

@@ -37,6 +37,7 @@ const task = (over: Partial<ReleaseTask> = {}): ReleaseTask =>
     valid_until: null,
     document_date: null,
     dates: null,
+    maps: [],
     ...over,
   });
 

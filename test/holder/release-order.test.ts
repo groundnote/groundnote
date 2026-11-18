@@ -65,6 +65,7 @@ function task(operation: SignedLine, over: Partial<ReleaseTask> = {}): ReleaseTa
     valid_until: null,
     document_date: null,
     dates: null,
+    maps: [],
     ...over,
   };
 }
