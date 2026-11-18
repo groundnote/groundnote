@@ -19,8 +19,9 @@ opens the value with its own key and hands it to the sink the request names: an 
   asks the gate anew.
 - `age` and `identity` of the holder's file pass their check: `keyholder list` shows no `verification off`. Without
   the own unwrap the holder makes nothing of release and logs `holder-release-off` with the code.
-- The holder's state is not fresh and holds the signed list of the scope (`groundnote keyholder resume`), and no stop
-  stands.
+- The holder's state is not fresh and holds the signed list of the scope, and no stop stands. Lifting either takes
+  `groundnote keyholder resume --config ~/.groundnote/groundnote-holder.json` while the holder's service is stopped
+  (`sealed-holder-state-busy` otherwise).
 - For an `endpoint` sink: a test endpoint over HTTPS that you run yourself, its URL and the SHA-256 of its TLS public
   key (SPKI DER, as `keyholder channel init` prints a pin). It gets the body `groundnote-sealed-endpoint/1`: a JSON
   head, a newline and the value's raw bytes.
@@ -29,11 +30,12 @@ opens the value with its own key and hands it to the sink the request names: an 
 
 ## Steps
 
-1. Stop the holder's service (its launchd job on macOS). SIGTERM ends `keyholder run` at once, and the lock of
-   `state_dir` goes with the process.
+1. Stop the holder's service (its launchd job on macOS). SIGTERM ends `keyholder run` and frees the lock of
+   `state_dir`; a release in flight ends its decision first, and an attempt at an endpoint may take up to its time
+   limit of 10 s.
 
-2. Add the block to the holder's file (`~/.groundnote/groundnote-holder.json` in the channel guide). `caps` may be left out (3 per entry and 20 per scope in 24 hours); a higher
-   value than 10 and 100 is refused. Invented values:
+2. Add the block to the holder's file (`~/.groundnote/groundnote-holder.json` in the channel guide). `caps` may be
+   left out (3 per entry and 20 per scope in 24 hours); a higher value than 10 and 100 is refused. Invented values:
 
    ```json
    "release": {
@@ -68,11 +70,17 @@ opens the value with its own key and hands it to the sink the request names: an 
 
 ## Check
 
-- A stop refuses at once, without a restart: `groundnote keyholder stop --reason "<text>"` on the holder's machine,
-  then a new request; it ends `release-denied`, and the outcome's reason is `stopped`. Lift it with
-  `groundnote keyholder resume`.
-- After a denial the holder waits a minute before it asks again, so a host that sends invalid requests gets at most one
-  check a minute.
+- A stop refuses at once, without a restart: on the holder's machine, while the service runs,
+
+  ```sh
+  groundnote keyholder stop --config ~/.groundnote/groundnote-holder.json --reason "release proof"
+  ```
+
+  then a new request; it ends `release-denied`, and the outcome's reason is `stopped`. To lift it, stop the service
+  first, then `groundnote keyholder resume --config ~/.groundnote/groundnote-holder.json`, then start the service
+  again.
+- After a denial, and after an empty answer the host gave before its wait, the holder waits a minute before it asks
+  again, so a host that sends invalid requests gets at most one check a minute.
 
 ## Roll back
 

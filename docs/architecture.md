@@ -9330,34 +9330,55 @@ unwrap. Choices beyond the cut, proposed for the review:
 - w1, w2: `runHolder` starts `requestLoop` after `integrity.prepare()` only when `releaseOf` made the wiring. Each ask
   sends the spool (`ReleaseOutcomes.flush`), then asks `GET /keyholder/v1/requests?wait=30&state_id=…&journal_lines=…`
   `&journal_sha256=…&journal_prev=…` through `ChannelQueue.headed` with `ReleaseDecisions.head()` and `CHANNEL_ANSWER`.
-  `204` asks again at once; `200` with a `ReleaseTask` releases it; a `200` that is none, any other status and a
+  `204` asks again at once, unless it came before `EARLY_EMPTY_MS` (25 s) after the poll was sent: then it waits
+  `POLL_MS` (from round 1 below); `200` with a `ReleaseTask` releases it; a `200` that is none, any other status and a
   `HolderError` of the channel, the spool or the release log `holder-release-poll` with the status or the code and
   wait `POLL_MS`. A throw that is no `HolderError` ends the loop and the run: the run's end is aborted, the lock goes,
   and `runHolder` throws it.
 - w8: `POLL_MS` after every denial, a denial the memory keeps included.
-- w21 (a, decided by the orchestrator): there is no command `keyholder status`; `keyholder list` is the host's view of
-  its holders, so it carries `release` in `--json` and `release on` in the holder's channel line.
+- w21: there is no command `keyholder status`; `keyholder list` is the host's view of its holders, so it carries
+  `release` in `--json` and `release on` in the holder's channel line (confirmed by the orchestrator in round 1 below).
 - w25, S3: `runEnd(signal)` makes the one controller of the run's end, whose reason is the `HolderError`
   `sealed-holder-run-ended` both after SIGTERM and from `endRun`; the request loop, the poll loop, the poll and the
   integrity round take its signal. `endRun` aborts it, waits for the loop, then drains the notifier and the state's
   writer and frees the lock.
 - Residuals, entered into the contract by the orchestrator on the coordinator's order (2026-11-18): the hello waits in
-  the channel's queue behind the long poll, up to `REQUEST_WAIT_CEILING_S` plus the request's deadline, which the
+  the channel's queue behind the long poll, at most `REQUEST_DEADLINE_MS` (45 s, the whole of one request), which the
   heartbeat's bound of a round absorbs; an endpoint's attempt is not cut by the run's end, so `endRun` may wait up to
-  `HTTPS_TIMEOUT_MS` for it; a host that answers the poll `204` at once makes the holder sign one request per round
-  trip, since the cut waits only after a denial, a failure, `409` and `503`.
+  `HTTPS_TIMEOUT_MS` (10 s) for it; a host that answers the poll `204` just after `EARLY_EMPTY_MS` causes one signed
+  poll per 25 s.
+- Deviation from the cut: the cut names a counting verify port for the pace of w8. The wiring takes no port of
+  `verifyOperation`, so the test counts the `ssh-keygen -Y verify` starts through a wrapper script given as the
+  wiring's `keygen` instead, which counts every check of a request (operation, list, confirmation, statement).
 - Tests: `test/holder/request-loop.test.ts` (an `endpoint` and a `caller` release end to end through the loop with the
-  wiring `run` makes: journal line, outcome stored on the host, report stored, the event, no value in the host's
-  bodies, the events or `state_dir`, the value once to the requester; a stop set while the loop runs refuses the next
-  request with `stopped`; the pace after an invalid operation, confirmation and `SealedDates`; the reason of the run's
-  end; a report cut by the run's end gives `reported: false` and `sealed-release-unreported`; the run's end while a
-  frame is sent ends the loop before the lock goes and keeps the outcome), `test/holder/client.test.ts` (`runHolder`
-  against a counting host: no request poll and `release: off` without the block and with the block but without the
-  own unwrap, a poll and `release: on` with both), `test/sealed/channel.test.ts` (a hello without `release` or with
-  another value is 400), `test/ops/doctor-channel.test.ts`, `test/ops/keyholder.test.ts`. Each red under its mutation:
-  the loop not started, the hello's `release` from `config.release`, the wait after a denial removed, `caller` sent to
-  the endpoint sink, `release` optional in `ChannelHello`, a bare abort in `runEnd`, `endRun` not waiting for the loop,
-  doctor's row always `ok`.
+  wiring made by `releaseWiring` over ports of the test: journal line, outcome stored on the host, report stored, the
+  event, no value in the host's bodies, the events or `state_dir`, the value once to the requester; a stop set while
+  the loop runs refuses the next request with `stopped`; the pace after an invalid operation, confirmation and
+  `SealedDates`, each with its code and its `ssh-keygen` starts (1, 3 and 3); `POLL_MS` after `409`, `503`, a channel
+  failure and a `200` without a request; an early `204` and one after the wait; a throw that is no `HolderError`
+  ending the loop; the reason of the run's end; a report cut by the run's end gives `reported: false` and
+  `sealed-release-unreported`; the run's end while a frame is sent ends the loop before the lock goes and keeps the
+  outcome), `test/holder/client.test.ts` (`runHolder` against a counting host: no request poll and `release: off`
+  without the block and with the block but without the own unwrap, a poll and `release: on` with both; a throw of the
+  loop that is no `HolderError` rejects `runHolder` with it and frees the lock), `test/sealed/channel.test.ts` (a hello
+  without `release` or with another value is 400), `test/ops/doctor-channel.test.ts`, `test/ops/keyholder.test.ts`.
+  Each red under its mutation: the loop not started, the hello's `release` from `config.release`, the wait after a
+  denial removed, the wait after other answers and failures removed, the early `204` not waited for, a throw that is no
+  `HolderError` taken as one, `runHolder` not throwing the loop's failure, `caller` sent to the endpoint sink,
+  `release` optional in `ChannelHello`, a bare abort in `runEnd`, `endRun` not waiting for the loop, doctor's row
+  always `ok`.
+- From round 1 of the 4i-6c review (decided by the orchestrator, 2026-11-18): the choices above confirmed (`keyholder
+  list`, `--freigabe`, the tests through `releaseWiring`); a `204` before `EARLY_EMPTY_MS` waits `POLL_MS` (way A, so
+  the pace of w8 holds also for a host that answers at once; no hardening beyond it); the commands of stop and resume
+  in the guide and in 4i-7 with `--config`, `resume` only while the service is stopped (R1); the pace test with its
+  codes and counted starts (R2); the waits after other answers and the end by a throw that is no `HolderError` tested
+  (R3); 4i-7 names how it reaches the host (R4). Checked (S2): no throw that is no `HolderError` can be caused by the
+  host's data on the release path: the request is parsed with `safeParse`; the outcome and the report are built with
+  the same schemas the request was checked with (`ReleaseId`, `OpId`, `SealedVersionRef`, `Sink`, `Sha256`); the
+  signed statements of the request are read through `parseSignedStatement`, which answers a code; `ssh-keygen` closing
+  its input early is `EPIPE` and counts as its exit code; the scope and sid parsed for the revocations come from the
+  same pattern as `ReleaseTask.ref`. What throws otherwise is a fault of the holder's machine (`ssh-keygen` or the
+  temp directory missing), which ends the run as before.
 - To settle before 4j (entered on the coordinator's order, 2026-11-18): should signers confirm a second hash for the
   same version at a re-seal, the class of `sealed-release-hash-pin` (a signed alarm, not one of `UNSIGNED_ALARMS`, see
   round 1 of the 4i-6b review) is to be looked at again.
@@ -9428,8 +9449,10 @@ its 4e-3 row is. Its entry: a row of the proof table in `docs/release-checklist.
 and its result recorded under 4i-7 here.
 
 Made exact with 4i-6c (proposed for the review; the mode's name `--freigabe` is the orchestrator's): the mode
-`tresor-nachweis.sh --freigabe --groundnote <gn>` on the always-on holder against the test instance, in this order, each
-step ending the run with the step's name when it fails:
+`tresor-nachweis.sh --freigabe --groundnote <gn> --host <ssh target> --host-groundnote <gn on the host>` on the always-on
+holder against the test instance. It reaches the host as `--direkt` reaches the holder: over ssh to the target given,
+for `keyholder list` and `doctor` (steps 1, 2 and 5), the release requests and the audit (steps 3 and 4) and the host's
+log (step 3). In this order, each step ending the run with the step's name when it fails:
 1. The holder file has no `release` block and `keyholder list` on the host shows no `release on` (c1 before the run).
 2. A local test endpoint on the holder's machine with a TLS key made for the run, the block with that endpoint and the
    default caps written into the holder file, the service restarted; `keyholder list` shows `release on` and doctor
@@ -9439,10 +9462,12 @@ step ending the run with the step's name when it fails:
    once, the journal has its `release` line, the release audit shows `released` and the report, the notifier has
    `sealed-release`, and no form of the value (raw, base64, base64url, hex) is in `state_dir`, the holder's log or the
    host's log.
-4. `keyholder stop --reason` while the service runs, then a new request: `release-denied`, the outcome's reason
-   `stopped`, nothing at the endpoint; then `keyholder resume`.
-5. The block removed, the service restarted; at its end the run checks that the holder file has no `release` block and
-   that `keyholder list` shows `release` `off` after the next hello, and writes its result file.
+4. `keyholder stop --config <holder file> --reason <text>` while the service runs, then a new request:
+   `release-denied`, the outcome's reason `stopped`, nothing at the endpoint.
+5. The service stopped, `keyholder resume --config <holder file>` (it refuses while the service runs,
+   `sealed-holder-state-busy`), the block removed, the service started again; at its end the run checks that the
+   holder file has no `release` block and that `keyholder list` shows `release` `off` after the next hello, and writes
+   its result file.
 
 **Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
 them touch `src/holder/release.ts`.

@@ -11,8 +11,8 @@ All notable changes to this project are documented here. The format follows
 - Release on the always-on holder (architecture.md §16.18 4i-6c, D444): with the `release` block in
   `groundnote-holder.json` (and the integrity gate and the own unwrap) `keyholder run` asks the host for release
   requests in a loop of its own, one at a time, decides each, journals it and hands the value to its sink, an
-  `endpoint:<id>` of the block or `caller`. After a denial it waits a minute before it asks again. Without the block it
-  asks for nothing, as before; no example or deploy file sets it. `keyholder list` shows `release on`, and doctor's
+  `endpoint:<id>` of the block or `caller`. After a denial, and after an empty answer the host gave before its wait,
+  it waits a minute before it asks again. Without the block it asks for nothing, as before; no example or deploy file sets it. `keyholder list` shows `release on`, and doctor's
   new row `sealed-holder-release` warns while a holder says so. The guide `docs/guide/holder-release.md` (test
   instance only) stays in the repository.
 
