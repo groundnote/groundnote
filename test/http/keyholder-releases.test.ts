@@ -13,6 +13,7 @@ import { listEpochs } from "../../src/sealed/chain-store.js";
 import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
 import { readOperation } from "../../src/sealed/operations.js";
 import { EXPIRY_GRACE_MS, readRelease } from "../../src/sealed/releases.js";
+import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { SEALED_CHANNEL_NAMESPACE, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { seedEntity } from "../graph/support.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
@@ -33,6 +34,10 @@ const SINK = "endpoint:tax-office";
 const DAY = 24 * 60 * 60 * 1000;
 const OUTCOME = "groundnote-sealed-outcome";
 const REPORT = "groundnote-sealed-delivery";
+/** The journal head of the fake holder: one line, its `prev` the genesis (16.18 4i-4a). */
+const HEAD = { state_id: "5".repeat(32), journal_lines: 1, journal_sha256: "6".repeat(64), journal_prev: "0".repeat(64) };
+const pollWith = (lines: number, sha256: string, prev: string): string => `/keyholder/v1/requests?state_id=${HEAD.state_id}&journal_lines=${String(lines)}&journal_sha256=${sha256}&journal_prev=${prev}`;
+const POLL = pollWith(HEAD.journal_lines, HEAD.journal_sha256, HEAD.journal_prev);
 const SEALED = {
   scopes: { acme: { tier: "standard" } },
   kinds: { "note-id": { form: "value" } },
@@ -143,6 +148,7 @@ function deps(f: Ready, channelGate: ChannelGate, options: { locked?: readonly s
   return {
     gate: channelGate, presence: new ChannelPresence(), scopes: ["beta", "acme"], epochs: (scope) => listEpochs(scopeDb(scope)), scopeDb, peer: options.peer ?? (() => "10.0.0.7"), callers: options.callers ?? new CallerStore(30_000),
     integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger((line) => options.logs?.push(line)),
+    journals: new HolderJournals(f.stores.ops.db, jsonLogger((line) => options.logs?.push(line))),
   };
 }
 
@@ -163,7 +169,7 @@ async function call(f: Ready, channel: Channel, holder: { id: string; auth: SshT
 }
 
 function outcomeOf(f: Ready, task: ReleaseTask, holder: string, change: Record<string, unknown> = {}): Record<string, unknown> {
-  return { v: 1, instance: "inst-a", scope: "acme", holder, release_id: task.release_id, op: task.op, ref: task.ref, blob_sha256: task.blob_sha256, outcome: "released", reason: null, sink: task.sink, decided_at: f.clock.now.toISOString(), ...change };
+  return { v: 1, instance: "inst-a", scope: "acme", holder, release_id: task.release_id, op: task.op, ref: task.ref, blob_sha256: task.blob_sha256, outcome: "released", reason: null, sink: task.sink, decided_at: f.clock.now.toISOString(), ...HEAD, ...change };
 }
 
 function signedBody(key: SshTestKey, namespace: string, statement: unknown): string {
@@ -172,7 +178,7 @@ function signedBody(key: SshTestKey, namespace: string, statement: unknown): str
 }
 
 async function fetchTask(f: Ready, channel: Channel): Promise<ReleaseTask> {
-  const polled = await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests");
+  const polled = await call(f, channel, alwaysOn, "GET", POLL);
   expect(polled.status).toBe(200);
   return ReleaseTask.parse(polled.json);
 }
@@ -199,17 +205,17 @@ describe("GET /keyholder/v1/requests", () => {
       revocations: [{ statement: revoke, signature: "sig-erfunden", received_at: NOW.toISOString() }], confirmation: confirm,
       valid_until: null, document_date: null, dates: { statement: dates, signature: "sig-dates" },
     });
-    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
   });
 
   it("hands nothing to a holder the epoch names as interactive, nor to one it does not name, nor after expires_at; dates null without a row", async () => {
     const f = await ready();
     const channel = createKeyholderChannelApp(deps(f, gate(f)));
     await request(f);
-    expect((await call(f, channel, interactive, "GET", "/keyholder/v1/requests")).status).toBe(204);
-    expect((await call(f, channel, stranger, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    expect((await call(f, channel, interactive, "GET", POLL)).status).toBe(204);
+    expect((await call(f, channel, stranger, "GET", POLL)).status).toBe(204);
     f.clock.now = new Date(NOW.getTime() + 5 * 60_000);
-    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
     f.clock.now = NOW;
     await request(f);
     expect((await fetchTask(f, channel)).dates).toBeNull();
@@ -219,30 +225,30 @@ describe("GET /keyholder/v1/requests", () => {
     const f = await ready();
     await request(f);
     const locked = createKeyholderChannelApp(deps(f, gate(f), { locked: ["beta"] }));
-    expect((await call(f, locked, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(200);
+    expect((await call(f, locked, alwaysOn, "GET", POLL)).status).toBe(200);
     await request(f);
     const db = f.stores.scopes.open("acme");
     const one = (db.prepare("SELECT statement FROM sealed_recipient_set WHERE tier = 'standard' AND epoch = 1").get() as { statement: string }).statement;
     const rebase = { ...(JSON.parse(one) as Record<string, unknown>), epoch: 2, created_at: "2026-11-05T11:30:00Z", supersedes: { base: 0, base_sha256: null, voided: [epochSha256(one)] } };
     sealedInsert(db, "sealed_recipient_set", { tier: "standard", epoch: 2, statement: canonicalJson(rebase), signature: SIGNATURE, signer_fingerprint: sshFingerprint(keys.online.publicKey), received_at: SEALED_AT });
-    expect((await call(f, createKeyholderChannelApp(deps(f, gate(f))), alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    expect((await call(f, createKeyholderChannelApp(deps(f, gate(f))), alwaysOn, "GET", POLL)).status).toBe(204);
   });
 
   it("bounds the poll: one open poll per holder, wait at most 30, and a new request ends a waiting poll at once", async () => {
     const f = await ready();
     const channel = createKeyholderChannelApp(deps(f, gate(f)));
-    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests?wait=31")).status).toBe(400);
+    expect((await call(f, channel, alwaysOn, "GET", `${POLL}&wait=31`)).status).toBe(400);
     const started = Date.now();
-    const waiting = call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests?wait=20");
+    const waiting = call(f, channel, alwaysOn, "GET", `${POLL}&wait=20`);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 503, json: { error: "keyholder-busy" } });
     const id = await request(f);
     const answer = await waiting;
     expect(answer.status).toBe(200);
     expect((answer.json as { release_id: string }).release_id).toBe(id);
     expect(Date.now() - started).toBeLessThan(10_000);
     const empty = Date.now();
-    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests?wait=1")).status).toBe(204);
+    expect((await call(f, channel, alwaysOn, "GET", `${POLL}&wait=1`)).status).toBe(204);
     expect(Date.now() - empty).toBeGreaterThanOrEqual(900);
   });
 });
@@ -262,7 +268,7 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     };
     const id = await request(f);
     const status = api(f, "GET", `/v1/sealed/releases/${id}?scope=acme&wait=30`).then((response) => ({ response, at: Date.now() }));
-    const polled = await send("/keyholder/v1/requests", "GET");
+    const polled = await send(POLL, "GET");
     const task = ReleaseTask.parse(polled.json);
     const report = { v: 1, instance: "inst-a", scope: "acme", holder: alwaysOn.id, release_id: id, op: f.op, sink: SINK, delivered_at: NOW.toISOString() };
     expect(await send("/keyholder/v1/deliveries", "POST", signedBody(alwaysOn.signing, REPORT, report))).toEqual({ status: 400, json: { error: "sealed-report-invalid", reason: "sealed-report-not-released" } });
@@ -305,6 +311,39 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toBeNull();
   });
 
+  it("takes spooled outcomes below a later poll's head; a poll below the greater head stays a step back (16.18 4i-4a, R1, d5)", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const first = await fetchTask(f, channel);
+    await request(f);
+    const second = await fetchTask(f, channel);
+    // The spool sends the outcomes of lines 1 and 2 after a poll that came with 5 lines (R1 of the 4i-4a review).
+    expect((await call(f, channel, alwaysOn, "GET", pollWith(5, "9".repeat(64), "8".repeat(64)))).status).toBe(204);
+    const one = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, first, alwaysOn.id));
+    const two = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, second, alwaysOn.id, { journal_lines: 2, journal_sha256: "7".repeat(64), journal_prev: HEAD.journal_sha256 }));
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", one)).toEqual({ status: 201, json: { stored: true } });
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", two)).toEqual({ status: 201, json: { stored: true } });
+    // A poll below the greater head is a real step back, and the state_id stays refused.
+    expect(await call(f, channel, alwaysOn, "GET", pollWith(4, "4".repeat(64), "3".repeat(64)))).toEqual({ status: 409, json: { error: "sealed-holder-journal-behind" } });
+    expect(await call(f, channel, alwaysOn, "GET", pollWith(5, "9".repeat(64), "8".repeat(64)))).toEqual({ status: 409, json: { error: "sealed-holder-journal-behind" } });
+  });
+
+  it("answers an outcome whose journal stepped back behind the outcomes' head 409 (16.18 4i-4a, d4)", async () => {
+    const f = await ready();
+    const channel = createKeyholderChannelApp(deps(f, gate(f)));
+    await request(f);
+    const first = await fetchTask(f, channel);
+    await request(f);
+    const second = await fetchTask(f, channel);
+    const one = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, first, alwaysOn.id));
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", one)).toEqual({ status: 201, json: { stored: true } });
+    const emptied = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, second, alwaysOn.id, { journal_lines: 0, journal_sha256: "0".repeat(64) }));
+    expect(await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", emptied)).toEqual({ status: 409, json: { error: "sealed-outcome-journal-behind" } });
+    expect(readRelease(f.stores.scopes.open("acme"), second.release_id)?.outcome).toBeNull();
+    expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 409, json: { error: "sealed-holder-journal-behind" } });
+  });
+
   it("holds the spawn place of the channel check through the outcome's own ssh-keygen", async () => {
     const f = await ready();
     let open: (() => void) | undefined;
@@ -320,10 +359,10 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     const task = await fetchTask(f, channel);
     const pending = call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)));
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 503, json: { error: "keyholder-busy" } });
     open?.();
     expect((await pending).status).toBe(201);
-    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
   });
 
   it("answers a scope that does not name the holder, or lies outside the sealed scopes, like an unknown request; a locked one 503", async () => {
@@ -383,7 +422,7 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     };
     const channel = createKeyholderChannelApp(deps(f, gate(f), { peer }));
     expect((await call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", "{}")).status).toBe(500);
-    expect((await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests")).status).toBe(204);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
   });
 
   it("refuses a plaintext part inside the JSON, and a frame with a part for a sink other than caller (4g-4)", async () => {
@@ -475,7 +514,7 @@ describe("the sink caller", () => {
     opened.push(listened.listener);
     const port = listened.listener.port;
     await requestCaller(f);
-    const polled = await https(port, "/keyholder/v1/requests", "GET", headers(f, alwaysOn, "GET", "/keyholder/v1/requests", ""));
+    const polled = await https(port, POLL, "GET", headers(f, alwaysOn, "GET", POLL, ""));
     const task = ReleaseTask.parse(JSON.parse(polled.body));
     const sent = frame(alwaysOn.signing, outcomeOf(f, task, alwaysOn.id), Buffer.from(MARKER, "utf8"));
     const forged = { ...headers(f, alwaysOn, "POST", OUTCOMES, sent), [CHANNEL_SIGNATURE_HEADER]: headers(f, stranger, "POST", OUTCOMES, sent)[CHANNEL_SIGNATURE_HEADER] ?? "" };
@@ -543,7 +582,7 @@ describe("the sink caller", () => {
   it("a waiting POST and a waiting GET at once get the value exactly once", async () => {
     const { f, channel } = await callerReady({ autoWait: 5 });
     const posting = api(f, "POST", `/v1/sealed/acme/${f.sid}/releases`, { operation: f.op, sink: "caller" });
-    const polled = await call(f, channel, alwaysOn, "GET", "/keyholder/v1/requests?wait=5");
+    const polled = await call(f, channel, alwaysOn, "GET", `${POLL}&wait=5`);
     expect(polled.status).toBe(200);
     const task = ReleaseTask.parse(polled.json);
     const getting = api(f, "GET", `/v1/sealed/releases/${task.release_id}?scope=acme&wait=5`);

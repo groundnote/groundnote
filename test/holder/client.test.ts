@@ -21,6 +21,9 @@ import { tempDir } from "../support/db.js";
 import { holderConfig } from "./client-fixtures.js";
 import type * as Integrity from "../../src/holder/integrity.js";
 import { CallerStore } from "../../src/sealed/caller-store.js";
+import type { Db } from "../../src/db/connection.js";
+import { HolderJournals } from "../../src/sealed/holder-journal.js";
+import { EMPTY_HEAD, opsInMemory } from "../support/journals.js";
 
 // `checkIntegrity` as it is, recording the `holderKeys` the running holder hands it (R2 of the review of 4f-1e-2b-2).
 const checked = vi.hoisted(() => ({ holderKeys: [] as unknown[] }));
@@ -83,6 +86,8 @@ function namedEpoch(holder: string): EpochOut {
 }
 /** The paths the host was asked, in order. */
 const paths: string[] = [];
+/** The ops file of the host's journal heads (16.18 4i-4a). */
+let journalDb: Db;
 
 function config(pin: string, holder: TestHolder = { id: HOLDER, key: auth }): HolderConfig {
   return holderConfig(holder.id, holder.key, `https://127.0.0.1:${String(host.port)}`, pin);
@@ -98,6 +103,7 @@ beforeAll(async () => {
   tls = generateChannelTls(new Date());
   other = generateChannelTls(new Date());
   presence = new ChannelPresence();
+  journalDb = opsInMemory();
   const app = createKeyholderChannelApp({
     gate: {
       instance: "inst-a",
@@ -115,6 +121,7 @@ beforeAll(async () => {
     },
     presence,
     callers: new CallerStore(30_000),
+    journals: new HolderJournals(journalDb, jsonLogger(() => undefined)),
     scopes: ["acme"],
     epochs: () => (named === null ? [] : [namedEpoch(named)]),
     scopeDb: () => undefined,
@@ -141,7 +148,7 @@ afterAll(async () => {
 
 describe("the holder's channel client (16.14 4d-2)", () => {
   it("with the pinned SPKI it says hello and the host's channel authenticates it", async () => {
-    const answer = await client(tls.spki_sha256).request("POST", "/keyholder/v1/hello", { machine: "invented-machine", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off" });
+    const answer = await client(tls.spki_sha256).request("POST", "/keyholder/v1/hello", { machine: "invented-machine", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off", ...EMPTY_HEAD });
     expect(answer.status).toBe(204);
     expect(presence.list()).toMatchObject([{ holder: HOLDER, machine: "invented-machine", state_id: "b".repeat(32) }]);
     const chains = await client(tls.spki_sha256).request("GET", "/keyholder/v1/chains");
@@ -151,7 +158,7 @@ describe("the holder's channel client (16.14 4d-2)", () => {
   it("with another pin the socket closes before a byte of the request is sent (fail-closed)", async () => {
     const before = reached;
     const failure = await client(other.spki_sha256)
-      .request("POST", "/keyholder/v1/hello", { machine: "m", process: "c".repeat(32), state_id: "d".repeat(32), verify: "on", integrity: "off" })
+      .request("POST", "/keyholder/v1/hello", { machine: "m", process: "c".repeat(32), state_id: "d".repeat(32), verify: "on", integrity: "off", ...EMPTY_HEAD })
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(HolderError);
     expect((failure as HolderError).code).toBe("sealed-channel-key-mismatch");
@@ -288,5 +295,13 @@ describe("runHolder and the integrity gate against a host without sealed.integri
     expect(existsSync(join(own.state_dir, "manifest.json"))).toBe(false);
     expect(holderStops(own.state_dir)).toEqual([]);
     expect(presence.list().find((seen) => seen.holder === holder.id)?.integrity).toBe("off");
+  }, 60_000);
+
+  it("the hello carries the journal's head, which the host keeps per holder and state_id (16.18 4i-4a, S7)", async () => {
+    const own = config(tls.spki_sha256, holder);
+    await runUntil(own, () => {
+      const stateId = presence.list().find((seen) => seen.holder === holder.id)?.state_id;
+      expect(journalDb.prepare("SELECT state_id, channel_lines AS lines, channel_sha256 AS sha256 FROM sealed_holder_journal WHERE holder_id = ?").all(holder.id)).toEqual([{ state_id: stateId, lines: 0, sha256: "0".repeat(64) }]);
+    });
   }, 60_000);
 });

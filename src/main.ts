@@ -37,6 +37,7 @@ import { chainKeys, listEpochs, type EpochOut } from "./sealed/chain-store.js";
 import { nodeReportFs } from "./sealed/integrity-report.js";
 import { newestManifest } from "./sealed/manifest-store.js";
 import { callerStoreFor } from "./sealed/caller-store.js";
+import { HolderJournals } from "./sealed/holder-journal.js";
 import { ChannelPresence, NonceWindow, SpawnBudget, type KeyholderChannelView } from "./sealed/channel.js";
 import { removedSealedScopes } from "./sealed/scope-guard.js";
 import { IMAGE_SSH_KEYGEN, resolveSshKeygen, verifySshSignature } from "./sealed/ssh-signature.js";
@@ -248,6 +249,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
             integrity: { report: () => readSealedReport(sealed, now()), manifest: () => newestManifest(ops.db) },
             log,
             callers: callerStore,
+            journals: new HolderJournals(ops.db, log),
           },
         });
   } catch (error) {
