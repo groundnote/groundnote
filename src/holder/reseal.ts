@@ -80,15 +80,19 @@ const busy = (answer: ChannelAnswer): boolean =>
  * The upload of one frame (S1 of the 4j-4 security review, decided by the coordinator, 2026-11-18, option A): after
  * `503 keyholder-busy` the same signed frame again (the same map and blob, nothing encrypted or pinned anew) after
  * `BUSY_WAIT_MS`, until the run's end; any other answer as it is. The host stores the same map again as nothing
- * (`stored: false`) and answers with the next item, so a frame whose answer was lost counts as uploaded.
+ * (`stored: false`) and answers with the next item, so a frame whose answer was lost counts as uploaded. The wait stays
+ * in the item's turn (j1); before each further attempt stop, `fresh` and the gate are read anew, and a change halts
+ * with its reason, nothing sent after it (option X of the coordinator, 2026-11-18).
  */
-async function upload(deps: ResealDeps, frame: Buffer): Promise<ChannelAnswer | { halted: "ended" }> {
+async function upload(deps: ResealDeps, frame: Buffer): Promise<ChannelAnswer | { halted: HaltReason }> {
   const wait = deps.wait ?? pauseFor;
   for (;;) {
     const answer = await deps.channel.postFrame(RESEAL_BLOB_PATH, frame, deps.signal, RESEAL_ANSWER);
     if (!busy(answer)) return answer;
     await wait(BUSY_WAIT_MS, deps.signal);
     if (runEnded(deps)) return { halted: "ended" };
+    const halt = await blocked(deps);
+    if (halt !== null) return { halted: halt };
   }
 }
 

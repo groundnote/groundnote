@@ -488,6 +488,26 @@ describe("an upload answered 503 keyholder-busy (S1 of the 4j-4 security review,
     expect(current(r, r.f.sid).gen).toBe(1);
   });
 
+  it("a stop set by keyholder stop during the wait halts with stopped before the frame goes again", async () => {
+    const { r, frames } = await pinnedRig();
+    const config = join(tempDir("holder-reseal-config-"), "groundnote-holder.json");
+    writeFileSync(config, JSON.stringify({ ...releaseConfig(r.port, []), state_dir: r.state.dir }), { mode: 0o600 });
+    r.deps.wait = () => {
+      expect(cli(["keyholder", "stop", "--config", config, "--reason", "invented reason"]).status).toBe(0);
+      return Promise.resolve();
+    };
+    r.deps.channel = {
+      request: (...args) => r.c.request(...args),
+      postFrame: (path, frame, signal, answer) => {
+        frames.push(frame);
+        return frames.length === 1 ? Promise.resolve(BUSY) : r.c.postFrame(path, frame, signal, answer);
+      },
+    };
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "halted", reason: "stopped", resealed: 0 });
+    expect(frames).toHaveLength(1);
+    expect(current(r, r.f.sid).gen).toBe(1);
+  }, 60_000);
+
   it("a frame the host stored already, sent again after its answer was lost, is stored once and counts as uploaded", async () => {
     const { r, frames } = await pinnedRig();
     r.deps.channel = {
