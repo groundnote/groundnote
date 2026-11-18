@@ -9,6 +9,7 @@ import { callerKey, type CallerStore } from "./caller-store.js";
 import type { ReleaseRefusal } from "./release-requests.js";
 import type { ReleaseTask } from "./channel.js";
 import { signerConfirm } from "./events.js";
+import type { HolderJournals } from "./holder-journal.js";
 import { storedDates } from "./meta.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
@@ -43,6 +44,8 @@ export interface ReleaseContext {
   handedTo(releaseId: string): string | undefined;
   /** Where a value released to `caller` waits for its grant's one fetch (4g-4). */
   callers: CallerStore;
+  /** The journal heads the host took per holder and `state_id`, in the ops file (16.18 4i-4a). */
+  journals: HolderJournals;
 }
 
 /**
@@ -91,6 +94,8 @@ export type OutcomeCode =
   | "sealed-outcome-unknown"
   | "sealed-outcome-mismatch"
   | "sealed-outcome-exists"
+  /** The journal head the outcome carries stepped back, now or before, under its `state_id` (16.18 4i-4a, d4). */
+  | "sealed-outcome-journal-behind"
   /** A `released` outcome for `caller` without its plaintext part, or a part beside any other outcome (4g-4). */
   | "sealed-outcome-part"
   /** No place left in the `CallerStore` for the requesting grant or the instance (4g-4). */
@@ -406,6 +411,10 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
   if (key === undefined) return failure("sealed-outcome-holder");
   const verified = await ctx.verify({ keygen: ctx.keygen, namespace: OUTCOME_NAMESPACE, message: signed.bytes, signature: signed.signature, signers: [key] });
   if (!verified.ok) return verified;
+  // The head is checked against the outcomes' head only, and that head advanced, before the insert (d6, R1 of the 4i-4a
+  // review): only after the same bytes were answered as a repeat above, and only for a signed outcome. A head advanced
+  // before an insert that fails is harmless, since the holder sends the same bytes again and the same head passes.
+  if (ctx.journals.check(holder, outcome, "outcome", now) === "behind") return failure("sealed-outcome-journal-behind");
   // The check awaited `ssh-keygen`; the expiry or an equal answer may have stored meanwhile, so the insert looks again.
   const stored = db.transaction((): { ok: true; stored: boolean } | Failure<OutcomeCode> => {
     const meanwhile = storedOutcome(db, release.id);

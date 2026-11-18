@@ -7,7 +7,7 @@ import { clientBlobLimit } from "./blob-structure.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
 import { MediaType } from "./envelope.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
-import { GrantId, HolderId, N, Nonce, OpId, ReleaseId, SealedKind, SealedRef, SealedVersionRef, Sha256, Sid, Sink, sshKeyBlob, StateId, Subject, type SshPublicKey } from "./statements.js";
+import { GrantId, HolderId, JournalHead, N, Nonce, OpId, ReleaseId, SealedKind, SealedRef, SealedVersionRef, Sha256, Sid, Sink, sshKeyBlob, Subject, type SshPublicKey } from "./statements.js";
 
 /**
  * The key-holder channel on the host (docs/architecture.md §16.9, §16.14 4d-1): every message signs the canonical
@@ -178,12 +178,14 @@ export const ChannelHello = z
   .object({
     machine: z.string().regex(/^[\x21-\x7e]{1,128}$/),
     process: z.string().regex(/^[0-9a-f]{32}$/),
-    state_id: StateId,
     // `off` while the holder's `identity` or `age` fails its check (16.14 4e-2): doctor `sealed-holder-verify-off`.
     verify: z.enum(["on", "off"]),
     // `integrity_gate` of the holder's file (16.16 4f-1e-2b-2 point 4): required, so host and holder are updated
     // together, as for `verify` (decided by the coordinator, 2026-11-17); doctor `sealed-holder-integrity`.
     integrity: z.enum(["on", "off"]),
+    // The journal's head with the `state_id` (16.18 4i-4, S7): required, so host and holder are updated together (c2,
+    // decided by the coordinator, 2026-11-18).
+    ...JournalHead.shape,
   })
   .strict();
 export type ChannelHello = z.infer<typeof ChannelHello>;

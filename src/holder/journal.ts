@@ -78,6 +78,8 @@ export class Journal {
   private readonly releases: JournalLine[] = [];
   private readonly denials: JournalLine[] = [];
   private last = JOURNAL_GENESIS;
+  private lastPrev = JOURNAL_GENESIS;
+  private lines = 0;
 
   private constructor(private readonly path: string) {}
 
@@ -121,7 +123,17 @@ export class Journal {
     this.ids.add(line.release_id);
     if (line.kind === "release") this.releases.push(line);
     else this.denials.push(line);
+    this.lastPrev = line.prev;
     this.last = sha256(text);
+    this.lines += 1;
+  }
+
+  /**
+   * The journal's head as the host checks it (16.18 4i-4, d8): the length in lines, the SHA-256 of the last line and that
+   * line's `prev`, 64 zeros each for an empty journal.
+   */
+  head(): { journal_lines: number; journal_sha256: string; journal_prev: string } {
+    return { journal_lines: this.lines, journal_sha256: this.last, journal_prev: this.lastPrev };
   }
 
   /** The line `text` holds, if it is the next of the chain; changes nothing. */
