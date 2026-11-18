@@ -73,13 +73,18 @@ export function alarmEvents(alarms: readonly PinAlarm[], once: BoundedOnce): Eve
 }
 
 /**
- * The alarms a host can raise without a signature (16.18 4i-6b, w9): a blob or a date pin it serves differently. Each
- * goes out once per operation and code in the process; every other alarm of a denial goes out each time.
+ * The alarms a host can raise without a signature (16.18 4i-6b, w9): a blob, a structure or dates it serves differently
+ * under an operation and a confirmation it holds already; `sealed-dates-mismatch` needs no signature at all, since a
+ * pinned version's other or missing statement or days deny. Each goes out once per operation and code in the process;
+ * every other alarm of a denial goes out each time.
  */
-export const UNSIGNED_ALARMS: ReadonlySet<string> = new Set(["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure"]);
+export const UNSIGNED_ALARMS: ReadonlySet<string> = new Set(["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure", "sealed-dates-mismatch"]);
 
-/** The host's codes of a 409 for an outcome that an event names as they are (S1 of the 4i-6a security review). */
-export const REFUSED_CODES: ReadonlySet<string> = new Set(["sealed-outcome-exists", "sealed-outcome-journal-behind"]);
+/**
+ * The host's codes of a 409 for an outcome that an event names as they are (S1 of the 4i-6a security review);
+ * `sealed-outcome-journal-behind` has its own event and never comes here.
+ */
+export const REFUSED_CODES: ReadonlySet<string> = new Set(["sealed-outcome-exists"]);
 
 /** The reason of an event for a host's code outside a fixed list or the form of a code. */
 export const OTHER_CODE = "other";
@@ -91,8 +96,12 @@ type Place = Pick<EventInput, "scope" | "op" | "ref">;
 
 const placeOf = (task: Pick<ReleaseTask, "scope" | "op" | "ref">): Place => ({ scope: task.scope, op: task.op, ref: task.ref });
 
-/** A denial: `sealed-release-denied` with its code as reason (w24 tells by it), and its alarm (w9). */
-function deniedEvents(place: Place, denied: Denied, once: Pick<BoundedOnce, "first">): EventInput[] {
+/**
+ * A denial: `sealed-release-denied` with its code as reason (w24 tells by it), and its alarm (w9). A denial from the
+ * memory names, and is throttled by, the request that was checked, not the one that asked again under its release id.
+ */
+function deniedEvents(asked: Place, denied: Denied, once: Pick<BoundedOnce, "first">): EventInput[] {
+  const place = denied.checked === undefined ? asked : placeOf(denied.checked);
   const events: EventInput[] = [{ code: "sealed-release-denied", ...place, reason: denied.code }];
   const { alarm } = denied;
   if (alarm !== null && (!UNSIGNED_ALARMS.has(alarm) || once.first(`release-alarm ${place.op ?? ""} ${alarm}`))) events.push({ code: alarm, ...place });

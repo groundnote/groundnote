@@ -71,7 +71,7 @@ describe("the events of a release (w11, w9, w15, w16, w24)", () => {
 
   it("an alarm a host raises without a signature goes out once per operation and code; every other alarm each time (w9)", () => {
     const once = new BoundedOnce();
-    const unsigned = ["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure"] as const;
+    const unsigned = ["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure", "sealed-dates-mismatch"] as const;
     expect(new Set(unsigned)).toEqual(UNSIGNED_ALARMS);
     for (const alarm of unsigned) {
       const answer = denied(alarm, alarm);
@@ -90,12 +90,26 @@ describe("the events of a release (w11, w9, w15, w16, w24)", () => {
     expect([alarms("op-aaaaaaaaaaa1"), alarms("op-aaaaaaaaaaa2"), alarms("op-aaaaaaaaaaa1"), alarms("op-aaaaaaaaaaa3"), alarms("op-aaaaaaaaaaa1")]).toEqual([1, 1, 0, 1, 1]);
     expect(once.size).toBe(2);
   });
+
+  it("a denial from the memory names and is throttled by the request that was checked, whatever op, scope or ref the host sends again (S1 of the 4i-6b security review)", () => {
+    const once = new BoundedOnce();
+    const kept: ReleaseAnswer = { sink: "endpoint", result: { verdict: "denied", reason: "blob-mismatch", code: "sealed-blob-mismatch", alarm: "sealed-blob-mismatch", checked: PLACE } };
+    const events = ["op-bbbbbbbbbbb2", "op-bbbbbbbbbbb3", "op-bbbbbbbbbbb4"].flatMap((op) => releaseEvents(task({ op, scope: "beta", ref: "groundnote:sealed/beta/s0009@1" }), kept, once));
+    expect(events).toEqual([
+      { code: "sealed-release-denied", ...PLACE, reason: "sealed-blob-mismatch" },
+      { code: "sealed-blob-mismatch", ...PLACE },
+      { code: "sealed-release-denied", ...PLACE, reason: "sealed-blob-mismatch" },
+      { code: "sealed-release-denied", ...PLACE, reason: "sealed-blob-mismatch" },
+    ]);
+    expect(once.size).toBe(1);
+  });
 });
 
 describe("the events of the outcome's spool (w12, w13, w14; S1 of the 4i-6a security review)", () => {
   it("a 409 for a released outcome names the host's code only from the fixed list; a journal behind is its own event", () => {
     expect(refusedEvents({ release_id: "rel-abcdefabcdef", outcome: "released", code: "sealed-outcome-exists" })).toEqual([{ code: "sealed-release-outcome-refused", reason: "sealed-outcome-exists" }]);
     expect(refusedEvents({ release_id: "rel-abcdefabcdef", outcome: "denied", code: "sealed-outcome-journal-behind" })).toEqual([{ code: "sealed-holder-journal-behind" }]);
+    expect(refusedEvents({ release_id: "rel-abcdefabcdef", outcome: "released", code: "sealed-outcome-journal-behind" })).toEqual([{ code: "sealed-holder-journal-behind" }]);
     expect(refusedEvents({ release_id: "rel-abcdefabcdef", outcome: "denied", code: "sealed-outcome-exists" })).toEqual([]);
     for (const code of ["sealed-invented-code", "x".repeat(5000), `sealed-outcome-exists ${VALUE}`, null]) {
       expect(refusedEvents({ release_id: "rel-abcdefabcdef", outcome: "released", code })).toEqual([{ code: "sealed-release-outcome-refused", reason: OTHER_CODE }]);
@@ -155,6 +169,6 @@ describe("no value, label or subject in any release event (a6)", () => {
     ];
     expect(events.length).toBeGreaterThan(8);
     const text = events.map((event) => JSON.stringify(holderEvent(event, { instance: "inst-a", holder: "h-0000abcd", at: new Date("2026-11-01T12:00:02Z") }))).join("\n");
-    for (const form of [...valueForms(VALUE), ...valueForms(LABEL), Buffer.from(SUBJECT, "utf8")]) expect(text.includes(form.toString("utf8"))).toBe(false);
+    for (const form of [...valueForms(VALUE), ...valueForms(LABEL), ...valueForms(SUBJECT)]) expect(text.includes(form.toString("utf8"))).toBe(false);
   });
 });

@@ -371,7 +371,7 @@ function decryptOf(runtime: HolderRuntime): DecryptPort | { code: "sealed-age-mi
  * The wiring of release under `run`, with the runtime's parts. With the block but without the own unwrap (`age` did not
  * pass its check) nothing of release is made, since nothing could be opened, and the run logs why.
  */
-function releaseOf(input: Omit<ReleaseWiringInput, "config" | "signEnv" | "now" | "log" | "decrypt"> & { runtime: HolderRuntime; decrypt: ReturnType<typeof decryptOf> }): ReleaseWiring | null {
+export function releaseOf(input: Omit<ReleaseWiringInput, "config" | "signEnv" | "now" | "log" | "decrypt"> & { runtime: HolderRuntime; decrypt: ReturnType<typeof decryptOf> }): ReleaseWiring | null {
   const { runtime, decrypt, ...rest } = input;
   if (runtime.config.release === undefined) return null;
   if (typeof decrypt !== "function") {

@@ -11,7 +11,7 @@ import { BoundedOnce } from "../../src/holder/events.js";
 import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes } from "../../src/holder/outcomes.js";
 import { ReleaseDecisions } from "../../src/holder/release.js";
 import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
-import { hello, helloHead, releaseWiring, type ReleaseWiring, type ReleaseWiringInput } from "../../src/holder/run.js";
+import { hello, helloHead, releaseOf, releaseWiring, type HolderRuntime, type ReleaseWiring, type ReleaseWiringInput } from "../../src/holder/run.js";
 import type { OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
@@ -173,6 +173,19 @@ describe("the wiring of release under run (w5, w7, w18, w19, S4)", () => {
     expect(made).toBeNull();
     expect(() => new ReleaseDecisions({ instance: "inst-a", keygen: KEYGEN, state, held: new HeldRevocations(state), caps: { entry: 3, scope: 20 }, endpoints: [], verifyRevocation: verifyBySshKeygen, listed: () => Promise.resolve(true), gate: () => Promise.resolve("ok"), now: () => f.clock.now, decrypt: ownDecrypt() })).not.toThrow();
     expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state, sign: () => Promise.reject(new Error("not signed in this test")), client: queue, now: () => f.clock.now, refused: () => undefined, held: () => undefined })).not.toThrow();
+  });
+
+  it("with the block but without the own unwrap nothing of release is made, and the run logs the code (holder-release-off)", async () => {
+    const f = await host();
+    const { port } = await listener(f);
+    const state = await holderState();
+    const logged: string[] = [];
+    const runtime: HolderRuntime = { config: releaseConfig(port, UNREACHABLE), signEnv: { HOME: tempDir("holder-home-") }, log: jsonLogger((line) => logged.push(line)), transport: () => Promise.reject(new Error("no notifier in this test")), now: () => f.clock.now, uid: 0 };
+    const queue = new ChannelQueue({ client: client(f, port), signal: new AbortController().signal });
+    const made = releaseOf({ runtime, decrypt: { code: "sealed-age-untrusted" }, keygen: KEYGEN, state, held: new HeldRevocations(state), channel: queue, gate: () => Promise.resolve("ok"), signal: new AbortController().signal, send: () => Promise.resolve(), once: new BoundedOnce() });
+    expect(made).toBeNull();
+    expect(logged.map((line) => JSON.parse(line) as { event: string; code: string })).toEqual([expect.objectContaining({ event: "holder-release-off", code: "sealed-age-untrusted" })]);
+    expect(() => new ReleaseDecisions({ instance: "inst-a", keygen: KEYGEN, state, held: new HeldRevocations(state), caps: { entry: 3, scope: 20 }, endpoints: [], verifyRevocation: verifyBySshKeygen, listed: () => Promise.resolve(true), gate: () => Promise.resolve("ok"), now: () => f.clock.now, decrypt: ownDecrypt() })).not.toThrow();
   });
 
   it("hands the opened state itself to both instances: a second of either for that state throws (S4)", async () => {
