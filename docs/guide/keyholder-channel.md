@@ -3,6 +3,10 @@
 > The sealed store is not for production data yet: the `sealed` block stays out of a production `groundnote.json`
 > until it is complete ([architecture.md §16.14](../architecture.md)). This guide is for a test instance with
 > invented values.
+>
+> The first release has the always-on holder only. The interactive holder (its window and local socket), `lock`
+> and `delete`, intake and the DMS, `display` and `restore` follow in a later release; until then
+> `groundnote sealed revocations status` names every interactive holder as without a receipt (`no-address`).
 
 The key-holder channel is the HTTPS listener a key holder dials to fetch its chains. It listens on a private
 interface only, and the holder trusts the host by the pin of the channel's key, never by a certificate authority.
