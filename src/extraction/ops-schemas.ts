@@ -71,7 +71,8 @@ const Count = z.number().int().min(0);
  * token-limit jobs it held back because the limit of their kind is still no higher than the one they ran into.
  * `dry_run`, present only with the switch: what would be queued (all of it rolled back), the jobs a version without a
  * job of the current profile would get and the ended jobs that would run again, the tokens their claims would grant
- * by the estimate from the text, and those tokens at the dearest rate of the price (null without one). A job over its
+ * by the estimate from the text, those tokens at the dearest rate of the price (`max_usd`, the bound) and what they are
+ * expected to cost by the split of the estimate (`estimate_usd`, D446), both null without a price. A job over its
  * limit or over 200 windows would wait as `job-limit` and is counted apart.
  */
 export const BackfillAnswer = z
@@ -86,6 +87,7 @@ export const BackfillAnswer = z
         over_limit: Count,
         need_tokens: Count,
         max_usd: z.number().min(0).nullable(),
+        estimate_usd: z.number().min(0).nullable(),
       })
       .strict()
       .optional(),
