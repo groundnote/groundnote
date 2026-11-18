@@ -23,6 +23,7 @@ export type HolderCode =
   | "sealed-holder-state-permissions"
   | "sealed-holder-state-released"
   | "sealed-holder-journal-broken"
+  | "sealed-holder-outcome-unsigned"
   | "sealed-hash-pin-conflict"
   | "sealed-holder-fresh-unlisted"
   | "sealed-first-use-mismatch"
