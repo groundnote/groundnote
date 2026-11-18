@@ -108,7 +108,7 @@ export const GrantOut = z.object({
   identity: z.string().nullable(),
   fingerprint: z.string().nullable(),
   scopes: z.array(ScopeName),
-  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write", "sealed-release"])),
+  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write", "sealed-release", "sealed-release-mcp"])),
   label: z.string().nullable(),
   active: z.boolean(),
   created_at: Instant,
@@ -206,6 +206,7 @@ export const CHECK_IDS = [
   "sealed-integrity-report",
   "sealed-manifest",
   "agent-grants",
+  "sealed-release-mcp",
 ] as const;
 export const CheckId = z.enum(CHECK_IDS);
 export type CheckId = z.infer<typeof CheckId>;

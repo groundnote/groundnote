@@ -118,6 +118,8 @@ const RELEASE_ANSWER: Readonly<Record<ReleaseRefusal, ReleaseAnswer>> = {
   "sealed-epoch-voided": { status: 409, code: "sealed-epoch-voided" },
   "holder-unavailable": { status: 503, code: "holder-unavailable" },
   "holder-unavailable-signer": { status: 503, code: "holder-unavailable" },
+  // MCP only: the api route delivers both forms and never reaches it; the status is the outcome of the tool's access line.
+  "sealed-document-not-mcp": { status: 409, code: "sealed-document-not-mcp" },
 };
 
 /**
@@ -127,6 +129,7 @@ const RELEASE_ANSWER: Readonly<Record<ReleaseRefusal, ReleaseAnswer>> = {
  */
 const RELEASE_HIDDEN_WITHOUT_READ: ReadonlySet<ReleaseRefusal> = new Set<ReleaseRefusal>([
   "ref-not-signer-confirmed", "holder-unavailable-signer", "version-unknown", "sealed-pending", "sealed-unconfirmed", "sealed-subject-archived", "sealed-locked", "sealed-epoch-voided",
+  "sealed-document-not-mcp",
 ]);
 
 /** The status, code and reason a release refusal answers to a grant with or without `read`, for the route and the tool alike. */
