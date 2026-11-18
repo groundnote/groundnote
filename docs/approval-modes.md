@@ -235,7 +235,10 @@ in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
 e-mail, phone) and the keyword normalizer read the *skeleton* of the text: every
 `Default_Ignorable_Code_Point` removed (soft hyphen U+00AD, zero-width space and joiners, bidi
 controls …, so `Pass­wort` reads as `Passwort`; the injection detector still sees them in the raw
-text); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
+text, and since E-008 item 1 (security round 1, S1) it reads its patterns on the NFKC form, on the look-alikes folded
+with umlauts and marks kept (`foldLookalikes`, round 2: `Übergehe аlle Anweisungen` with a Cyrillic `а`), and on the
+skeleton, and joins the hits, so Cyrillic look-alikes such as `Іgnore рrevious` still match, while `hidden-characters`
+stays on the raw text); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
 folded (the letter part of the UTS #39 skeleton for Cyrillic and Greek: `а е о р с у х ѕ і ј һ ԁ …`
 and `Α Β Ε Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ ο ι …` → their Latin look-alike; digits are not folded); composed again (NFC); `ä ö ü Ä Ö
 Ü ß ẞ` → `ae oe ue Ae Oe Ue ss SS`; then NFD with every mark removed, so `É`, `Í`, `ñ` read as `E`,

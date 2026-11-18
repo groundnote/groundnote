@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MANDATORY_EXCEPTIONS } from "../config/approval.js";
 import { ScopeName } from "../config/scope-name.js";
 import { Instant, RuleRef } from "../domain/schemas.js";
 import { isInvisible } from "../security/untrusted.js";
@@ -26,9 +27,14 @@ export const Trust = z
     held_conflicts: z.number().int().positive().max(CONFLICT_SCAN).optional(),
     /** More opposing statements than the `CONFLICT_SCAN` that were read, a conflict by itself (R10); absent when all were read. */
     more_conflicts: z.literal(true).optional(),
+    /** The mandatory exceptions of a proposal shown (§17.2 "Marking", E-008), in `MANDATORY_EXCEPTIONS` order; absent when none. */
+    exceptions: z.array(z.enum(MANDATORY_EXCEPTIONS)).min(1).max(MANDATORY_EXCEPTIONS.length).optional(),
   })
   .strict();
 export type Trust = z.infer<typeof Trust>;
+
+/** The end of the marker line of a statement with `trust.exceptions` (§17.2 "Marking"), after the exceptions it names. */
+export const EXCEPTION_WARNING = "never on its own the basis for money, a deadline or an action with effect outside";
 
 /** The hint limit (§17.6, glossary Hinweis-Grenze), verbatim in every MCP tool text that returns statements. */
 export const TRUST_LIMIT =

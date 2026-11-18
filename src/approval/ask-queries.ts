@@ -4,7 +4,7 @@ import { scopeKeyedReader, type KeyedReader } from "../domain/keyed-opposites.js
 import { replacedOf } from "../domain/provenance.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import type { AskerKind } from "../trust/asks.js";
-import { basisOf, conflictsOf, trustOf, type HeadStatus } from "../trust/level.js";
+import { basisOf, conflictsOf, exceptionsOf as shownExceptionsOf, trustOf, type HeadStatus } from "../trust/level.js";
 import type { Trust } from "../trust/schemas.js";
 import { usesOfRules } from "../trust/uses.js";
 
@@ -111,7 +111,7 @@ function isHead(status: string): status is HeadStatus {
 function trustOfHead(db: Db, ruleId: string, current: CurrentRow, undecidable: Undecidable | null, keyed: KeyedReader): Trust | null {
   if (undecidable?.cause === "redacted" || !isHead(current.status)) return null;
   const row = { rule_id: ruleId, version: current.version, status: current.status };
-  return trustOf(current.status, basisOf(db, row), conflictsOf(db, ruleId, "all", keyed));
+  return trustOf(current.status, basisOf(db, row), conflictsOf(db, ruleId, "all", keyed), shownExceptionsOf(db, row));
 }
 
 /**

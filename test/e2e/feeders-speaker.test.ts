@@ -409,6 +409,13 @@ describe("E2E feeders: the corrected speaker (§20, S6)", () => {
     ]);
     expect(read.structured.decisions).toEqual([]);
     expect(await openProposals(w)).toEqual([`rule/${RULE}@2`]);
-    expect(await searchHeads(w)).toEqual([]);
+    // The corrected speaker is not an internal participant, so `external-sensitive` keeps it open. Since E-008 the default
+    // view shows that exception, marked as a hint with it named; no source check holds it (the quote and speaker stand).
+    expect(read.structured.classification).toMatchObject({ outcome: "review", reasons: ["external-sensitive"] });
+    const found = CompactSearchResponse.parse(structured(await callTool(await w.mcp(), "search_rules", { scopes: ["acme"], text: SEARCH_TEXT })));
+    expect(found.bundles.map((b) => [b.head.ref, "trust" in b.head ? b.head.trust : null])).toEqual([
+      [`rule/${RULE}@2`, { level: "unconfirmed", basis: null, conflicts: [], exceptions: ["external-sensitive"] }],
+    ]);
+    expect(await searchHeads(w, { include_proposals: false })).toEqual([]);
   });
 });

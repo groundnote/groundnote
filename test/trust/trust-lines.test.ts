@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { KindsConfig } from "../../src/config/memory/kinds.js";
 import { KindsEntryReadPort } from "../../src/domain/kinds/read-port.js";
 import { TRUST_LINE_HINT } from "../../src/mcp/tools/entity-knowledge.js";
-import { TRUST_LIMIT } from "../../src/trust/schemas.js";
+import { EXCEPTION_WARNING, TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { callTool, mcpClient, structured } from "../e2e/stack.js";
 import { seedEntity } from "../graph/support.js";
 import { accessApp, AUD, type AppFixture } from "../http/fixture.js";
@@ -20,19 +20,26 @@ afterEach(async () => {
 });
 
 const MARKER = "trust: unconfirmed, hint only";
+const PAYMENT_MARKER = `${MARKER}; exceptions: payment — ${EXCEPTION_WARNING}`;
 const UNCONFIRMED = { level: "unconfirmed", basis: null, conflicts: [] };
+const PAYMENT = { ...UNCONFIRMED, exceptions: ["payment"] };
+const HELD = { ...UNCONFIRMED, exceptions: ["payment", "injection"] };
 
 interface World {
   f: AppFixture;
   entity: string;
   confirmed: string;
   open: string;
+  marked: string;
   held: string;
   person: Client;
   agent: Client;
 }
 
-/** One entity with a confirmed fact, an unconfirmed fact that waits without exception and one held for `payment`. */
+/**
+ * One entity with a confirmed fact, an unconfirmed fact that waits without exception, one shown marked for `payment` and
+ * one held for `injection` (it carries `payment` too, which never lets it through, E-008).
+ */
 async function world(): Promise<World> {
   const f = await accessApp(["acme"], { config: { limits: { requests_per_minute: 1000 } } });
   fixtures.push(f);
@@ -43,8 +50,10 @@ async function world(): Promise<World> {
   const confirmed = addRule(db, { status: "confirmed", ...fact("Das Lager Nord öffnet um sechs Uhr.") });
   const open = addRule(db, { status: "proposed", ...fact("Das Lager Nord nimmt Paletten nur dienstags an.") });
   addClassification(db, open);
+  const marked = addRule(db, { status: "proposed", ...fact("Das Lager Nord rechnet Stellplätze ab März monatlich ab.") });
+  addClassification(db, marked, ["payment"]);
   const held = addRule(db, { status: "proposed", ...fact("Die Miete für das Lager Nord geht auf ein neues Konto.") });
-  addClassification(db, held, ["payment"]);
+  addClassification(db, held, ["injection", "payment"]);
   f.person("anna@example.org", ["acme"], ["read"]);
   f.stores.ops.createGrant({ kind: "agent", auth: "access-agent", identity: "lager-leser", scopes: ["acme"], rights: ["read"], label: null, expiresInDays: 30 });
   const connect = async (claims: Record<string, string>): Promise<Client> => {
@@ -52,7 +61,7 @@ async function world(): Promise<World> {
     clients.push(client);
     return client;
   };
-  return { f, entity, confirmed, open, held, person: await connect({ email: "anna@example.org" }), agent: await connect({ common_name: "lager-leser" }) };
+  return { f, entity, confirmed, open, marked, held, person: await connect({ email: "anna@example.org" }), agent: await connect({ common_name: "lager-leser" }) };
 }
 
 interface Line { ref: string; trust: unknown }
@@ -75,7 +84,7 @@ const CALLS = (w: World): [string, Record<string, unknown>][] => [
 ];
 
 describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §17.10 V1b)", () => {
-  it.each(["person", "agent"] as const)("a %s grant sees the unconfirmed line marked with trust, the held one only among the waiting proposals", async (who) => {
+  it.each(["person", "agent"] as const)("a %s grant sees the unconfirmed and the payment line marked with trust, the injected one only among the waiting proposals", async (who) => {
     const w = await world();
     for (const [tool, args] of CALLS(w)) {
       const result = await callTool(w[who], tool, args);
@@ -83,10 +92,11 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
       const refs = lines.map((l) => l.ref);
       expect(refs, tool).toContain(`rule/${w.open}@1`);
       expect(lines.find((l) => l.ref === `rule/${w.open}@1`)?.trust, tool).toEqual(UNCONFIRMED);
+      expect(lines.find((l) => l.ref === `rule/${w.marked}@1`)?.trust, tool).toEqual(PAYMENT);
       if (tool === "open_items") {
         // The waiting proposals are what a person decides: held ones stay there, marked (§17.2 Marking).
         const waiting = linesOf((structured(result) as { proposals: unknown }).proposals);
-        expect(waiting.map((l) => [l.ref, l.trust])).toEqual(expect.arrayContaining([[`rule/${w.held}@1`, UNCONFIRMED], [`rule/${w.open}@1`, UNCONFIRMED]]));
+        expect(waiting.map((l) => [l.ref, l.trust])).toEqual(expect.arrayContaining([[`rule/${w.held}@1`, HELD], [`rule/${w.open}@1`, UNCONFIRMED]]));
         expect(refs.filter((r) => r.startsWith(`rule/${w.held}@`))).toHaveLength(1);
       } else {
         expect(refs.some((r) => r.startsWith(`rule/${w.held}@`)), tool).toBe(false);
@@ -95,17 +105,20 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
       const text = (result.content[0] as { text: string }).text.split("\n");
       expect(text[1], tool).toBe(TRUST_LIMIT);
       // one marker per unconfirmed line, right before that line's ref; a confirmed line has none
-      const marked = text.flatMap((l, i) => (l === MARKER ? [text[i + 1]?.match(/\.ref: (rule\/\S+)$/)?.[1]] : []));
+      const marked = text.flatMap((l, i) => (l.startsWith(MARKER) ? [text[i + 1]?.match(/\.ref: (rule\/\S+)$/)?.[1]] : []));
       const unconfirmed = lines.filter((l) => (l.trust as { level: string }).level !== "confirmed").map((l) => l.ref);
       expect(marked.sort(), tool).toEqual(unconfirmed.sort());
       expect(unconfirmed.length, tool).toBeGreaterThan(0);
+      // the payment line's marker names its exception and the warning, wherever the line stands
+      expect(text.filter((l, i) => l === PAYMENT_MARKER && text[i + 1]?.endsWith(`.ref: rule/${w.marked}@1`)).length, tool).toBeGreaterThan(0);
     }
   });
 
-  it("the approval pages of the entity list the held proposal, HTTP /v1 and MCP leave it out (§17.10 V1b)", async () => {
+  it("the approval pages of the entity list the held proposal, HTTP /v1 and MCP leave it out and show the payment one (§17.10 V1b)", async () => {
     const w = await world();
     const held = "Die Miete für das Lager Nord geht auf ein neues Konto.";
     const open = "Das Lager Nord nimmt Paletten nur dienstags an.";
+    const marked = "Das Lager Nord rechnet Stellplätze ab März monatlich ab.";
     w.f.person("berta@example.org", ["acme"], ["read", "decide"]);
     const approval = { "cf-access-jwt-assertion": await w.f.sign({ email: "berta@example.org" }, { aud: AUD.approval }) };
     for (const path of [`/approval/knowledge/entities/${w.entity}`, `/approval/knowledge/entities/${w.entity}/timeline`]) {
@@ -121,11 +134,13 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
       expect(response.status, path).toBe(200);
       const json = await response.text();
       expect(json, path).toContain(open);
+      expect(json, path).toContain(marked);
       expect(json, path).not.toContain(held);
     }
     for (const [tool, args] of CALLS(w).slice(0, 2)) {
       const json = JSON.stringify(structured(await callTool(w.person, tool, args)));
       expect(json, tool).toContain(open);
+      expect(json, tool).toContain(marked);
       expect(json, tool).not.toContain(held);
     }
   });
@@ -186,10 +201,13 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
     const w = await world();
     const result = await callTool(w.agent, "open_proposals", { scope: "acme" });
     const proposals = (structured(result) as { proposals: { ref: string; trust: unknown }[] }).proposals;
-    expect(proposals.map((p) => [p.ref, p.trust])).toEqual(expect.arrayContaining([[`rule/${w.held}@1`, UNCONFIRMED], [`rule/${w.open}@1`, UNCONFIRMED]]));
+    expect(proposals.map((p) => [p.ref, p.trust])).toEqual(
+      expect.arrayContaining([[`rule/${w.held}@1`, HELD], [`rule/${w.marked}@1`, PAYMENT], [`rule/${w.open}@1`, UNCONFIRMED]]),
+    );
     const text = (result.content[0] as { text: string }).text.split("\n");
     expect(text[1]).toBe(TRUST_LIMIT);
-    expect(text.filter((l) => l === MARKER)).toHaveLength(proposals.length);
+    expect(text.filter((l) => l.startsWith(MARKER))).toHaveLength(proposals.length);
+    expect(text).toContain(`${MARKER}; exceptions: payment, injection — ${EXCEPTION_WARNING}`);
   });
 
   it("carries TRUST_LIMIT verbatim in the five descriptions, for a person and an agent grant (invariant 17.1.6)", async () => {
