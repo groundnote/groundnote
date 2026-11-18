@@ -154,7 +154,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "model fetch": {
     usage: ["groundnote model fetch [--model <id>] [--json]"],
     about: "Downloads the stage b model files into model_dir and checks size and SHA-256 of each; a mismatch exits 3 and keeps no file. Local, no ops socket.",
-    examples: ["groundnote model fetch --model bge-m3"],
+    examples: ["groundnote model fetch --model granite-embedding-97m-multilingual-r2"],
   },
   "model verify": {
     usage: ["groundnote model verify [--model <id>] [--json]"],

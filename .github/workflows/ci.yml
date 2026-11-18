@@ -89,7 +89,7 @@ jobs:
   docker:
     name: docker build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,6 +111,27 @@ jobs:
           docker run --rm --entrypoint litestream groundnote:ci version
           test "$(docker inspect --format '{{ index .Config.Labels "io.modelcontextprotocol.server.name" }}' groundnote:ci)" = "$(jq -r .name server.json)"
           docker run --rm --entrypoint node groundnote:ci -e "require('/app/node_modules/better-sqlite3')(':memory:').prepare('select 1').get()"
+          # The embedder of stages b and c: onnxruntime-node and sharp load only against glibc.
+          docker run --rm --entrypoint node groundnote:ci --input-type=module -e "await import('@huggingface/transformers')"
+          docker run --rm --entrypoint age groundnote:ci --version
+          docker run --rm --entrypoint test groundnote:ci -x /usr/bin/ssh-keygen
+          # NOTICE points to these for the copyleft texts of the Debian packages.
+          docker run --rm --entrypoint test groundnote:ci -f /usr/share/common-licenses/GPL-2
+          test -z "$(docker run --rm --user 0 --entrypoint find groundnote:ci / -xdev -perm /6000 -type f)"
+          docker run --rm --entrypoint test groundnote:ci -f /usr/share/doc/libc6/copyright
+      # Stages b and c computing in the image (test/image/stages-bc.image.test.ts): the model from
+      # Hugging Face, the embedder on onnxruntime-node, stage c over TLS against a stub of the reranker.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Stages b and c in the image
+        env:
+          GROUNDNOTE_IMAGE: groundnote:ci
+          GROUNDNOTE_REQUIRE_IMAGE: "1"
+        run: pnpm test:image
       # The same build from the cache, with the SBOM release.yml attaches, so a license the image
       # would bring shows in the pull request that brings it (docs/release-checklist.md, section 4).
       - name: Build the image's SBOM

@@ -168,7 +168,7 @@ are (`vectors_missing` says how many are absent).
 
 ```
 ~/.groundnote-eval/                      700
-  models/                                bge-m3 (`groundnote model fetch`)
+  models/                                granite-embedding-311m-multilingual-r2 (`groundnote model fetch`)
   nutzen/                                700
     verlauf.jsonl                        600, append only, all scopes
     .run-XXXXXX/                         700, one per run, removed in `finally`, stale ones (> 12 h) first

@@ -49,7 +49,7 @@ only types.
 | `src/search/search.ts` | `async search()`, flow and time budget (section 7), stage aggregation | `search_log` (as today) |
 | `src/search/semantic/models.ts` | model table (section 5.1) | — |
 | `src/search/semantic/model-files.ts` | `verifyModelFiles`, `fetchModel` (SHA-256 per file) | files under `model_dir` |
-| `src/search/semantic/embedder.ts` | `Embedder` interface, `pool()` (CLS / last token, L2 norm), priority queue | — |
+| `src/search/semantic/embedder.ts` | `Embedder` interface, `pool()` (CLS, L2 norm), priority queue | — |
 | `src/search/semantic/transformers-embedder.ts` | **only** file importing `@huggingface/transformers` (dynamic `import()`) | — |
 | `src/search/semantic/text.ts` | `embeddingText(version)`: statement, keywords, relations (no quote, no speaker) | — |
 | `src/search/semantic/vector-store.ts` | **only** module with SQL on `vec_rule`; matrix cache; delete functions | `vec_rule` |
@@ -117,8 +117,8 @@ export type EmbedderLoad =
   | { ok: false; reason: "package-missing" | "model-missing" | "checksum-mismatch" | ModelDirReason | "load-error"; detail: string };
 // ModelDirReason: "model-dir-symlink" | "model-dir-owner" | "model-dir-writable" | "model-dir-parent" | "model-dir-unreadable"
 export type EmbedderLoader = (spec: ModelSpec, modelDir: string) => Promise<EmbedderLoad>;
-/** Pooling done here from token-level output and attention mask, independent of pipeline options. */
-export function pool(tokens: Float32Array, dims: number, mask: readonly number[], how: Pooling): Float32Array;
+/** CLS pooling done here from token-level output and attention mask, independent of pipeline options. */
+export function pool(tokens: Float32Array, dims: number, mask: readonly number[]): Float32Array;
 
 // src/search/semantic/vector-store.ts (single writer of vec_rule)
 export interface VectorRow { seq: number; version: number; model: string; dims: number; textSha256: string; vector: Float32Array }
@@ -166,23 +166,20 @@ export function recordUsage(ops: OpsStore, entry: { now: Date; zone: string; pro
 Every model of the table is covered; the measurements (section 14, items 8 and 9) decide which one the docs recommend.
 
 ```ts
-export type Pooling = "cls" | "last_token";
 export interface ModelFile { path: string; sha256: string; bytes: number }
 export interface ModelSpec {
-  id: "bge-m3" | "qwen3-embedding-0.6b" | "granite-embedding-311m-multilingual-r2" | "granite-embedding-97m-multilingual-r2"; // config value and vec_rule.model
+  id: "granite-embedding-311m-multilingual-r2" | "granite-embedding-97m-multilingual-r2"; // config value and vec_rule.model
   repo: string; revision: string;            // Hugging Face repo and pinned commit (40 hex)
   dtype: "q8" | "fp32" | "fp16";
   modelFileName?: string;                    // transformers.js model_file_name where the ONNX file is not model<dtype suffix>.onnx
   files: readonly ModelFile[];               // every file transformers.js reads, relative to <repo>/
-  pooling: Pooling; dims: number; maxTokens: number;
+  dims: number; maxTokens: number;              // every model pools the CLS token
   queryPrefix: string; documentPrefix: string;
 }
 ```
 
 | `id` | `repo` | dtype | pooling | dims | query prefix | document prefix |
 |---|---|---|---|---|---|---|
-| `bge-m3` | `Xenova/bge-m3` | q8 | `cls` | 1024 | `""` | `""` |
-| `qwen3-embedding-0.6b` | `onnx-community/Qwen3-Embedding-0.6B-ONNX` | per measurement | `last_token` | 1024 | `"Instruct: Given a question or message, retrieve stored business rules that are relevant to it\nQuery: "` (with the trailing space) | `""` |
 | `granite-embedding-311m-multilingual-r2` | `ibm-granite/granite-embedding-311m-multilingual-r2` | IBM's quint8 file `onnx/model_quint8_avx2.onnx` (`modelFileName`, dtype `fp32` = no suffix) | `cls` | 768 | `""` | `""` |
 | `granite-embedding-97m-multilingual-r2` | `ibm-granite/granite-embedding-97m-multilingual-r2` | as above | `cls` | 384 | `""` | `""` |
 
@@ -192,7 +189,8 @@ Apple silicon (measured there; x86 is the platform the file was built for, not m
 
 `revision`, `files[].sha256` and `files[].bytes` are taken once from the pinned commit when the
 model is added (download, hash, record); a unit test checks that every entry has a 40-hex revision
-and 64-hex hashes. The Qwen instruction text is the exact text of the measurement (`src/search/semantic/models.ts`); changing it needs a new measurement.
+and 64-hex hashes. `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) were removed without
+transition (models of Chinese origin, [abweichungen.md](../abweichungen.md) D443).
 `maxTokens` 512: a rule is short (statement ≤ 500 chars); a long query is truncated by the
 tokenizer.
 
@@ -204,7 +202,7 @@ SHA-256 streamed, once per start, in the background). Then: `env.allowRemoteMode
 `env.allowLocalModels = true`, `env.localModelPath = model_dir`, `env.useFSCache = false` (names checked against the pinned version);
 `AutoTokenizer` and `AutoModel.from_pretrained(repo, { dtype, local_files_only: true })`. Pooling
 and normalisation in `pool()` from the token-level output and the attention mask (CLS = position 0,
-last token = last position with mask 1), so the result does not depend on which `pooling` options
+which must be attended), so the result does not depend on which `pooling` options
 the pinned version of the library knows. Package version exact in `optionalDependencies` (no `^`);
 `onnxruntime-node` comes with it (check `pnpm` build-script allowance, section 14).
 
@@ -370,12 +368,14 @@ test using it → `await`. `SearchDeps` gains `stages: { b: SearchStage | null; 
 ## 8. Configuration
 
 ```ts
-const SemanticModel = z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]);
+const SemanticModel = z.enum(["granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]);
+// "bge-m3" and "qwen3-embedding-0.6b" are refused with: "<id>" is no longer supported (model of Chinese origin);
+// use "granite-embedding-311m-multilingual-r2" (D443)
 const Semantic = z.discriminatedUnion("enabled", [
   z.object({ enabled: z.literal(false) }).strict(),
   z.object({
     enabled: z.literal(true),
-    model: SemanticModel.default("bge-m3"),                // stored in every vec_rule row
+    model: SemanticModel.default("granite-embedding-311m-multilingual-r2"), // stored in every vec_rule row
     model_dir: z.string().min(1).optional(),               // absolute or relative to GROUNDNOTE_DATA_DIR; default <data_dir>/models
   }).strict(),
 ]);
@@ -464,8 +464,8 @@ JEV is a `fetch` fake returning scripted responses.
 
 | Area | Cases |
 |---|---|
-| models | every entry: 40-hex revision, 64-hex hashes, dims > 0, pooling known |
-| `pool()` | CLS picks position 0; last token honours the mask (left and right padding); output L2-normalized |
+| models | every entry: 40-hex revision, 64-hex hashes, dims > 0; only the IBM models are offered |
+| `pool()` | CLS picks position 0 and refuses an unattended position 0; output L2-normalized |
 | vector-store | BLOB round trip (LE); `missingVectors` for new rule, new version, other model, other dims, changed text hash, rejected, redacted; `writeVectors` discards a stale in-flight row; older-version rows deleted; delete functions return counts and clear the cache |
 | `nearest()` | ties by seq, k bound, proposals only on request, only current versions |
 | `rrf()` | k = 60 formula; a-only, b-only, both; rounding of `rank.rrf` |
@@ -498,22 +498,29 @@ supply chain); redaction.md §4.
 4. **Migration numbers:** scope `0005-vectors.ts` (feat/approval-modes holds `0004-approval.ts` and
    merges first), ops `0004-ai-usage.ts`. The redaction worker counts from `0006`.
 5. **`SEMANTIC_DEADLINE_MS`:** code constant, 1000 ms.
-6. **Docker image:** stays lexical-only; stage b needs the optional package and a fetched model,
-   documented in providers.md.
+6. **Docker image:** carries `@huggingface/transformers` and `onnxruntime-node` on a glibc base
+   (the native binaries of onnxruntime-node load only against glibc). The model is not in the
+   image: `groundnote model fetch` puts it into the data volume (`<data dir>/models`); stage b runs
+   once `search.semantic.enabled` is `true`. Documented in providers.md. (Until 2026-11-17 the
+   Alpine image stayed lexical-only.)
 7. **Channels:** c runs on every channel of a scope where it is switched on; providers.md recommends
    it for proactive mail matching.
-8. **Default model:** `bge-m3` (`model` defaults to it when `enabled: true`). Measured on the synthetic
-   set (300 rules, 180 queries, stage b alone, q8): bge-m3 Recall@5 0.97, MRR 0.89, query p50 12 ms,
-   +1.3 GB RSS, 587 MB on disk, MIT; qwen3-embedding-0.6b (with query instruction) Recall@5 0.92,
-   MRR 0.79, p50 39 ms, +1.5 GB RSS, 625 MB, Apache-2.0.
+8. **Default model:** `granite-embedding-311m-multilingual-r2` (`model` defaults to it when
+   `enabled: true`) since 2026-11-17 (item 9, D443). Until then the default was `bge-m3`, measured on
+   the synthetic set (300 rules, 180 queries, stage b alone, q8): bge-m3 Recall@5 0.97, MRR 0.89,
+   query p50 12 ms, +1.3 GB RSS, 587 MB on disk; qwen3-embedding-0.6b (with query instruction)
+   Recall@5 0.92, MRR 0.79, p50 39 ms, +1.5 GB RSS, 625 MB. Both are removed.
 9. **Models of non-Chinese origin (2026-11-11).** bge-m3 (BAAI) and qwen3-embedding (Alibaba) were
    compared with IBM's granite-embedding r2 (Apache-2.0) and Google's EmbeddingGemma-300m through
    `search()` (`pnpm eval:semantic -- --variants a,ab --model <id>`, results in
    `eval/semantic/results/synth-<id>.md`, summary in `eval/semantic/results/model-comparison.md`).
    granite-311m equals or beats bge-m3 on the synthetic set and on the real data at about 60 % of
    its memory (process RSS after loading) and about two thirds of its p95 latency; granite-97m comes close at a third of the memory. Both are
-   options of `search.semantic.model`; the default stays `bge-m3` until the maintainers decide on
-   a switch (a switch re-embeds every scope, `vec_rule.model` changes). EmbeddingGemma is not in
+   options of `search.semantic.model`. On 2026-11-17 the operator decided: granite-311m is the
+   default, bge-m3 and qwen3-embedding are removed without transition (models of Chinese origin,
+   D443); a configuration that names one of them fails at start with the replacement named. The
+   stored 1024-dimension vectors count as another model, and the indexer re-embeds every scope in
+   the background at start (768 dimensions, `vec_rule.model` changes). EmbeddingGemma is not in
    the table: weights in an external-data file that onnxruntime-node 1.21 loads only by path, the
    Gemma terms of use instead of an OSI licence, and no gain on the real data.
 
@@ -593,4 +600,4 @@ matrix cache, and the next search rebuilds it synchronously on the event loop: 4
 and about 1 s at 50 000 rules (table above). In that time the process answers no other request.
 An incremental update of the cached matrix is not built.
 
-**Model comparison** bge-m3 against qwen3-embedding-0.6b: see section 14.8 (bge-m3 is the default).
+**Model comparison** bge-m3 against qwen3-embedding-0.6b: see section 14.8 (both removed since 2026-11-17, D443; the default is granite-embedding-311m-multilingual-r2).

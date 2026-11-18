@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Host readers of the sealed store (architecture.md §16.15 5b, D440): `GET /v1/sealed?scope=&subject=&kind=&after=` lists
+  `SealedMeta` 50 per page, one item per entry of its last confirmed version (its newest where none is), and for
+  `subject=entity/<id>` also the entries of the entities merged into it, whose ids `merged_from` names;
+  `GET /v1/sealed/resolve?ref=` answers `SealedMeta` of one ref, without `@n` of the last confirmed version and
+  `409 sealed-pending` without one. Both on the api channel with the right `read`, closed to agent grants. `status`,
+  `confirmed` and `current` of `SealedMeta` now follow the signer events (§16.6); `SealedMeta` is a strict Zod schema
+  with `MediaType` for a document's media type. No answer holds a value, label, name, blob hash or signer.
+
 - The sink `caller` of a release (architecture.md §16.17 4g-4, D442): the key holder sends the value as the raw part of a
   frame beside its signed outcome on `POST /keyholder/v1/outcomes`; the host holds it in memory only, at most 4 values
   per grant and 64 on the instance, and zeroes it at the one fetch, after `sealed.release.delivery_ttl_s` (new, default
@@ -205,6 +213,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- Stage b offers only IBM's granite-embedding r2 (Apache-2.0); `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) are
+  removed without transition (models of Chinese origin, D443). The default of `search.semantic.model` is now
+  `granite-embedding-311m-multilingual-r2`; `granite-embedding-97m-multilingual-r2` stays an option. A configuration
+  that names a removed model fails at start with `search.semantic.model: "bge-m3" is no longer supported (model of
+  Chinese origin); use "granite-embedding-311m-multilingual-r2"`, and `groundnote model fetch --model bge-m3` is a usage
+  error. Before the update, set `search.semantic.model` to the new model (or remove `model`) and fetch it with
+  `groundnote model fetch --model granite-embedding-311m-multilingual-r2`; at the first start the stored
+  1024-dimension vectors of every scope are re-embedded in the background (768 dimensions), and until then stage b
+  finds only the rules already re-embedded. Last-token pooling, used only by Qwen, is gone.
+- The container image runs on Debian 13 (`debian:trixie-slim`, glibc) instead of Alpine (musl), so the local
+  embedding model of stage b loads in it: `onnxruntime-node` ships only glibc builds, and on Alpine
+  `@huggingface/transformers` failed to load. The image still runs as uid 10001 with `/data`, `/backups` and `/keys`
+  at 0700; its system packages are `libstdc++6`, `sqlite3`, `age`, `openssh-client` and `ca-certificates`, and no
+  file in it keeps a setuid or setgid bit. The model is not in the image: fetch it into the data volume once with
+  `docker exec <container> groundnote model fetch`. A derived image that ran `apk` must use `apt-get`. After reading
+  large PDF attachments the process keeps about 0.5 GB more than on Alpine; see the memory step of the Docker guide.
 - The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
   the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
   with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).

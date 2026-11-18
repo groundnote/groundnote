@@ -93,8 +93,8 @@ jobs:
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # The licenses of what the image holds, read from its own SBOM per platform: apk resolves the
-      # Alpine packages at build time, so the image can differ from the one CI checked. A failure
+      # The licenses of what the image holds, read from its own SBOM per platform: apt resolves the
+      # Debian packages at build time, so the image can differ from the one CI checked. A failure
       # stops the run before the attestation, so no release names this digest (docs/releasing.md).
       - name: Check the image's licenses
         env:

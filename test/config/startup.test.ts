@@ -253,8 +253,8 @@ describe("modelDirPermissionProblem (stages-b-c.md §8, threat model F2)", () =>
     const data = join(root, "data");
     mkdirSync(data, { mode: 0o700 });
     const dir = join(root, "models");
-    mkdirSync(join(dir, "BAAI"), { recursive: true, mode: 0o755 });
-    const file = join(dir, "BAAI", "model.onnx");
+    mkdirSync(join(dir, "ibm-granite"), { recursive: true, mode: 0o755 });
+    const file = join(dir, "ibm-granite", "model.onnx");
     writeFileSync(file, "x", { mode: 0o644 });
     const config = (modelDir: string) => parseConfig({ ...validConfig(), search: { semantic: { enabled: true, model_dir: modelDir } } });
     return { data, dir, file, config };
@@ -279,9 +279,9 @@ describe("modelDirPermissionProblem (stages-b-c.md §8, threat model F2)", () =>
     const { data, dir, file, config } = models();
     const outside = join(dir, "..", "elsewhere.onnx");
     writeFileSync(outside, "y", { mode: 0o644 });
-    const link = join(dir, "BAAI", "tokenizer.json");
+    const link = join(dir, "ibm-granite", "tokenizer.json");
     symlinkSync(outside, link);
-    const linked = join(realpathSync(dir), "BAAI", "tokenizer.json");
+    const linked = join(realpathSync(dir), "ibm-granite", "tokenizer.json");
     expect(modelDirPermissionProblem(config(dir), data).problem).toEqual({ reason: "model-dir-symlink", detail: `${linked} is a symlink; model files must be real files in the model directory` });
     unlinkSync(link);
     const alias = join(dir, "..", "models-alias");
@@ -308,10 +308,10 @@ describe("modelDirPermissionProblem (stages-b-c.md §8, threat model F2)", () =>
 
   it.skipIf(process.getuid?.() === 0)("reports a directory the walk cannot read (EACCES) as a problem instead of throwing", () => {
     const { data, dir, config } = models();
-    const locked = join(dir, "BAAI");
+    const locked = join(dir, "ibm-granite");
     chmodSync(locked, 0o000);
     try {
-      expect(modelDirPermissionProblem(config(dir), data).problem).toEqual({ reason: "model-dir-unreadable", detail: `cannot check ${join(realpathSync(dir), "BAAI")}: EACCES` });
+      expect(modelDirPermissionProblem(config(dir), data).problem).toEqual({ reason: "model-dir-unreadable", detail: `cannot check ${join(realpathSync(dir), "ibm-granite")}: EACCES` });
     } finally {
       chmodSync(locked, 0o755);
     }

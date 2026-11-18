@@ -64,6 +64,18 @@ export function versionStatus(db: Db, entryId: string, n: number): VersionStatus
 }
 
 /**
+ * The greatest `at` among the confirmations of the version's current blob by `by`, the kind `versionStatus` decided, as
+ * `SealedMeta.confirmed.at` shows it (16.6, 16.10); undefined without one. Neither the signer nor the statement leaves
+ * this function.
+ */
+export function confirmedAt(db: Db, entryId: string, n: number, by: "signer" | "policy"): string | undefined {
+  const row = db
+    .prepare(`SELECT e.at FROM sealed_event e WHERE e.entry_id = ? AND e.n = ? AND ${CONFIRM_OF_CURRENT} AND (e.by <> 'policy') = ? ${NEWEST} LIMIT 1`)
+    .get(entryId, n, by === "signer" ? 1 : 0) as { at: string } | undefined;
+  return row?.at;
+}
+
+/**
  * The signer `SealedConfirm` of the version with the greatest `at`, whatever blob it names; undefined without one. A
  * stored row that no longer parses is damage, never an answer.
  */

@@ -19,8 +19,8 @@ The repository states no minimum. What it measures:
 
 | Item | Value | Source |
 |---|---|---|
-| Local embedding model (stage b), memory | about +1.3 GB (`bge-m3`) or +1.5 GB (`qwen3-embedding-0.6b`) resident; whole process after loading about 2.5 GB (`bge-m3`), 1.6 GB (`granite-embedding-311m-multilingual-r2`), 0.85 GB (`granite-embedding-97m-multilingual-r2`) | `docs/search/stages-b-c.md`, `eval/semantic/results/model-comparison.md` |
-| Local embedding model, disk | 587 MB (`bge-m3`), 625 MB (`qwen3-embedding-0.6b`), 348 MB (`granite-embedding-311m-multilingual-r2`), 124 MB (`granite-embedding-97m-multilingual-r2`) | same |
+| Local embedding model (stage b), memory | whole process after loading about 1.6 GB (`granite-embedding-311m-multilingual-r2`, default) or 0.85 GB (`granite-embedding-97m-multilingual-r2`) | `docs/search/stages-b-c.md`, `eval/semantic/results/model-comparison.md` |
+| Local embedding model, disk | 348 MB (`granite-embedding-311m-multilingual-r2`), 124 MB (`granite-embedding-97m-multilingual-r2`) | same |
 | Peak memory of the whole evaluation process with the model loaded | 6.6 GB | same |
 | Search time with stage a only (300 rules) | 95th percentile 1.7 ms | `README.md` |
 | Free disk the service demands | at least 10 % and 1 GiB, and twice the largest SQLite file (`doctor` line `disk-space` fails below 2 %, 256 MiB or that double) | `docs/cli.md` §6 |

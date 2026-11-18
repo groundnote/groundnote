@@ -137,7 +137,7 @@ const ScopeName = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 const Provider  = z.enum(["local", "voyage", "openai", "jina", "typesafe"]);
 const Off       = z.object({ enabled: z.literal(false) }).strict();
 const Semantic  = z.discriminatedUnion("enabled", [Off, z.object({    // stage b (search/stages-b-c.md §8)
-  enabled: z.literal(true), model: z.enum(["bge-m3", "qwen3-embedding-0.6b", "granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]).default("bge-m3"),
+  enabled: z.literal(true), model: z.enum(["granite-embedding-311m-multilingual-r2", "granite-embedding-97m-multilingual-r2"]).default("granite-embedding-311m-multilingual-r2"), // bge-m3, qwen3-embedding-0.6b refused (D443)
   model_dir: z.string().min(1).optional() }).strict()]);                // default <data dir>/models
 const Reranker  = z.discriminatedUnion("enabled", [Off, z.object({    // stage c; key TYPESAFE_API_KEY from the environment
   enabled: z.literal(true), provider: z.literal("typesafe").default("typesafe"),
@@ -1360,6 +1360,7 @@ Body `ErrorBody`. Codes are stable API.
 | 409 | `sealed-dates-epoch` | `POST /v1/sealed`: the `SealedDates` names a strict epoch that is not stored or that a rebase voided, at intake or when `commitSeal` reads it again (16.14 4e-1b) |
 | 400 · 404 · 409 · 422 | `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-unknown`, `version-unknown`, `sealed-operation-unknown` · `sealed-purpose-not-allowed`, `sealed-pending`, `sealed-subject-archived`, `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `purpose-sensitive`, `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid` | the operation routes `/v1/sealed/operations` (16.14 4b); a grant without `read` gets `404 sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived`; `sealed-pending`: the draft of a ref without `@n` whose entry has no confirmed version (16.17 4g-1, a9); `sealed-head-moved`: a strict epoch was pinned while the signature was checked |
 | 400 · 404 | `ref-invalid` · `sealed-unknown`, `version-unknown` | `GET /v1/sealed/dates` (16.14 4e-4): a ref out of form or without `@n` · an unknown sid or version, answered only after `409 sealed-off`, the right `read`, the ref, the grant's scope (`scope-not-allowed`), `503 scope-locked` and `409 sealed-scope-off` |
+| 400 · 404 · 409 | `ref-invalid`, `validation-failed` · `sealed-unknown`, `version-unknown` · `sealed-pending` | `GET /v1/sealed/resolve` and `GET /v1/sealed` (16.15 5b): a ref out of form, given twice or beside another key · the list's query (a key twice, another key, a subject, kind or `after` out of form) · an unknown sid or version · a ref without `@n` whose entry has no confirmed version; in the order of `GET /v1/sealed/dates`, existence only for `resolve` (an unknown subject or kind is an empty page) |
 | 403 | `sealed-operation-signer` | `POST /v1/sealed/operations/:op/{signature,revoke}`: the key is no signer of the strict sealing head of the scope (16.14 4a, 4b) |
 | 503 | `source-busy` | `POST /v1/sources`: the grant's or the instance's read budget has no place for the body (6.2, D429); header `Retry-After` and `retry_after_s` in seconds |
 | 429 | `answers-open` | any route with a caller: the grant has 4 answers of 1 MiB or more that are not yet sent; `GET /v1/export/:scope`: the person's own export is not yet sent (section 6, D432); header `Retry-After` and `retry_after_s` in seconds |
@@ -2343,7 +2344,7 @@ before the signature is checked. The host checks a signature by spawning `ssh-ke
 path (holders and CLI: only the configured one, never looked up on `PATH`; the host: the image path
 `/usr/bin/ssh-keygen`), without a shell, with an `allowed_signers` file of
 the one key the signature names, `0600` in a directory of its own that goes afterwards; the image carries
-Alpine's `openssh-keygen` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
+Debian's `openssh-client` (`src/sealed/ssh-signature.ts`). The schemas and checks below are
 `src/sealed/statements.ts` and `src/sealed/chain.ts`:
 
 ```ts
@@ -2911,14 +2912,22 @@ const SealedMeta = z.object({                     // with read; never value, con
   ref: SealedRef, kind: SealedKind, form: z.enum(["value", "document"]), subject: Subject,   // ref with @n
   status: z.enum(["pending", "active", "locked", "deleted"]),   // of the version in ref (16.6)
   origin: z.enum(["person", "agent", "service", "client", "intake", "dms"]),
-  confirmed: z.object({ at: Instant, by: z.enum(["signer", "policy"]) }).nullable(),
+  confirmed: z.object({ at: Instant, by: z.enum(["signer", "policy"]) }).strict().nullable(),
   version: z.number().int(), current: z.boolean(), versions: z.number().int(), // current: the last confirmed
   tier: z.enum(["standard", "strict"]), verified: z.enum(["none", "structural", "full"]),
-  valid_until: Day.nullable(), document_date: Day.nullable(),
-  document: z.object({ media_type: MediaType, size_bucket: z.number().int() }).nullable(), // MediaType: src/sealed/envelope.ts
+  valid_until: Day.nullable(), document_date: Day.nullable(),  // stated by the host (below)
+  document: z.object({ media_type: MediaType, size_bucket: z.number().int() }).strict().nullable(), // MediaType: src/sealed/envelope.ts
   created_at: Instant, changed_at: Instant,
 }).strict();
 ```
+
+The schema is `SealedMeta` of `src/sealed/meta.ts` (built in 16.15 5b), its one writer the host's `sealedMeta`. `status`,
+`confirmed` and `current` follow the signer events (16.6, `src/sealed/events.ts`): `active` from a `confirm` of the
+version's current blob, `confirmed.by` `signer` where a signer confirmed it (over a policy confirmation) and its `at` the
+greatest of that kind, `current` true for the entry's last confirmed version, `locked` while a signed `lock` has no later
+`unlock`; `deleted` comes with PR 8. **The two days are the host's word:** `valid_until` and `document_date` are stated by
+the host, and only `groundnote sealed dates` on a machine with a pin checks them against a signer's `SealedDates`
+(16.14 4e-4); no field of `SealedMeta` says whether they are bound.
 
 Every answer names `contract`. Additive fields keep `/1`; a changed meaning or a removed field is `/2`,
 announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
@@ -2927,7 +2936,7 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 |---|---|---|---|
 | `POST /v1/sealed` | api, `sealed-write` | create `{scope, kind, subject, value}`, a multipart document (file limit `max_document_bytes`, the body 16 KiB more, only multipart on this route and the next), or `{…, blob, epoch}` sealed by the client, with a day only beside `dates_statement` and `dates_signature` (a signer's `SealedDates`, 16.14 4e-1b) → 201 `SealedMeta` | 3, 4 |
 | `POST /v1/sealed/:scope/:sid/versions` | api, `sealed-write` | new content version; same bodies and body limit as `POST /v1/sealed` (a subject is resolved by an appended `sealed_version_subject` row, not here, 16.4) | 8 |
-| `GET /v1/sealed?scope=&subject=&kind=` · `GET /v1/sealed/resolve?ref=` | api, `read` | metadata, 50 per page · of one ref | 5 |
+| `GET /v1/sealed?scope=&subject=&kind=&after=` · `GET /v1/sealed/resolve?ref=` | api, `read` | `{contract, items, merged_from, next}`: `SealedMeta` of each entry's last confirmed version (its newest where none is), 50 per page by sid, `merged_from` the ids of the entities merged into a `subject=entity/<id>` · `SealedMeta` of one ref, without `@n` of the last confirmed version (`409 sealed-pending` without one) | 5 (built in 16.15 5b) |
 | `GET /v1/sealed/dates?ref=` | api, `read` | the two days of one version (`@n` required) with `origin`, hash and set of its blob of generation 1 and the stored `SealedDates` or null, for `groundnote sealed dates` (16.14 4e-4) | 4 |
 | `POST /v1/sealed/operations` · `GET /v1/sealed/operations/:op?scope=` | api, `sealed-release` · `read` | draft → 201 with `op`, refs with kind, subject and the labels `subject_label`, `sealed_label` and `named` only for `read`, `{ref}` alone otherwise (the signer tool reads the signed bytes; through MCP never the labels, 16.15) · the operation and its remaining releases | 4 |
 | `POST /v1/sealed/operations/:op/{signature,revoke}?scope=` | api, `sealed-release`; the signed statement alone decides | from `groundnote sealed op sign` and `op revoke` | 4 |
@@ -5280,12 +5289,14 @@ never touch the same files at the same time.
 | Sub-PR | Needs | Migration | Config keys admitted | Manual proof |
 |---|---|---|---|---|
 | 5a the `--json` line escaped | 4e-4 | – | – | – |
-| 5b host readers: list, resolve | 4g | – | – | – |
+| 5b host readers: list, resolve (built 2026-11-17, "As built, 5b") | 4g | – | – | – |
 | 5c MCP `sealed_list`, `sealed_resolve` | 5b | – | – | – |
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
 | 5f contract test per error code | 5b–5e | – | – | – |
 | 5g documents through MCP | spike S7 (measured 2026-11-17), 5d, 5e (which builds the refusal, see 5g) | – | – | – (option A proposed by S7) |
+
+5b, 5c, 5e, 5f and 5g come before the first release (E-009, decided by the operator through the coordinator, 2026-11-17).
 
 **5a The `--json` line escaped** (the follow-up of 4e-4, S1 of its security review; the coordinator asked to record the
 follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
@@ -5328,7 +5339,8 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
 - `SealedMeta` becomes the Zod schema of 16.10 in `src/sealed/meta.ts` (today an interface), parsed strict by the route
   and MCP tests. Owner of every field is the host's read `sealedMeta`; `status`, `confirmed` and `current` come from
   `src/sealed/events.ts` of 4g (16.6: `active` from the `confirm` row on, `confirmed.by` `signer` or `policy`, `current`
-  true for the last confirmed version); `locked` and `deleted` come with PR 8. `document.media_type` is `MediaType` of
+  true for the last confirmed version); `locked` already from `entryLocked` of 4g-2 (its rows with PR 8, "As built, 5b"),
+  `deleted` with PR 8. `document.media_type` is `MediaType` of
   `src/sealed/envelope.ts`, not any string, S6 (security review condition, decided by the orchestrator, 2026-11-14):
   both writers of `POST /v1/sealed` already take it through `MediaType` (`400 sealed-media-type`), so the meaning of
   `/1` stays; the schema in 16.10 says so.
@@ -5367,6 +5379,41 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   (the `SealedMeta` docs with the sentence on the days), cli.md where a command answers `SealedMeta`.
 - Security review: the order without an existence leak; merges followed only as `entity_resolve` follows them, ids
   only; no new right; the days marked as the host's word.
+
+**As built, 5b** (2026-11-17). `SealedMeta` and `resolveSealed` in `src/sealed/meta.ts`, `listSealed` in
+`src/sealed/list.ts`, `confirmedAt` in `src/sealed/events.ts`, the two routes in `src/http/routes/sealed.ts`, the
+operations `list_sealed` and `resolve_sealed` (`read`, not in `AGENT_OPERATIONS`) in `src/auth/scope-check.ts`; tests in
+`test/http/sealed-read.test.ts`. No migration, config key, CLI command or new code. Choices beyond the cut, proposed for
+the review:
+
+- `listSealed` sits in `src/sealed/list.ts`, not in `meta.ts`: it imports `mergedInto` of `src/graph/merge.ts`, and the
+  CLI imports `meta.ts` for `SealedDatesView`; in `meta.ts` it would pull the graph's merges into the CLI's closure, which
+  AT6 pins.
+- `status` is `locked` while `entryLocked` holds (a signed `lock` without a later `unlock`, the reader 4g-2 already uses
+  for `423 sealed-locked`), so a reader never sees `active` where a release answers `423`; until PR 8 writes such rows
+  only fixtures hold them. `confirmed` stays as it was while locked.
+- `status`, `confirmed.by` and the lock come from `versionStatus`, so the rule "a signer's confirmation over a policy one"
+  stands once; `confirmedAt` adds only the greatest `at` among the confirmations of the version's current blob of that
+  kind. A confirmation of an older blob of the version counts for none of the three fields (4g-1: fail-closed until 4j's
+  map).
+- An entry without a version, or a version without a subject row, is damage: `listSealed` throws (`500 internal`) rather
+  than leave it out of the page; only the subject filter skips an entry.
+- The nested objects of `SealedMeta` are strict as well (the schema in 16.10 says so now), so a test parsing strict also
+  catches a key added inside `confirmed` or `document`.
+- `after` is a sid; the page continues behind its number, so an `after` that names no entry still works (sids have no
+  gaps, so such a sid lies before the first entry, `s0000`, or past the last, an empty page). `next` is the
+  sid of the page's last item, and null when no further entry matches, also when the page holds exactly 50.
+- The list's query reads every key once: a key given twice is `400 validation-failed` with its path, as an unknown key
+  is, rather than the last value silently winning.
+- The subject filter takes candidates through `sealed_version_subject_ref` (any row of the entry naming one of the
+  subjects asked), then matches the current subject row of the version shown, so an entry whose shown version has
+  another subject is left out. Residual (decided by the orchestrator, 2026-11-17): where a subject filter meets only old
+  subject rows, every such candidate is read and checked on its own per request, up to every entry of the scope; an
+  index or an upper bound comes with migration 0052. The external form `<system>:<key>` is built from the constants of
+  `Subject` in `src/sealed/statements.ts`.
+- The routes share one helper with `GET /v1/sealed/dates` for the grant's scope, `scope-locked` and `sealed-scope-off`, and
+  answer the existence codes with the statuses of `OPERATION_STATUS` (`src/sealed/refusals.ts`); a grant without `read`
+  never reaches them, since `read` is the routes' right and is checked before the query.
 
 **5c MCP read tools** `sealed_list`, `sealed_resolve` (`read`; needs 5b).
 

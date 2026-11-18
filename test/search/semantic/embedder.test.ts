@@ -9,28 +9,24 @@ describe("pool", () => {
   const tokens = Float32Array.from([3, 4, 1, 0, 0, 2]);
 
   it("CLS takes position 0 and normalizes", () => {
-    const v = pool(tokens, 2, [1, 1, 1], "cls");
+    const v = pool(tokens, 2, [1, 1, 1]);
     expect([...v]).toEqual([expect.closeTo(0.6, 6), expect.closeTo(0.8, 6)]);
   });
 
-  it("last token honours right padding", () => {
-    expect([...pool(tokens, 2, [1, 1, 0], "last_token")]).toEqual([1, 0]);
-  });
-
-  it("last token honours left padding", () => {
-    expect([...pool(tokens, 2, [0, 1, 1], "last_token")]).toEqual([0, 1]);
+  it("CLS ignores the padding behind it", () => {
+    expect([...pool(tokens, 2, [1, 0, 0])]).toEqual([expect.closeTo(0.6, 6), expect.closeTo(0.8, 6)]);
   });
 
   it("returns unit vectors and leaves the input alone", () => {
     const copy = Float32Array.from(tokens);
-    expect(norm(pool(tokens, 2, [1, 1, 1], "last_token"))).toBeCloseTo(1, 6);
+    expect(norm(pool(tokens, 2, [1, 1, 1]))).toBeCloseTo(1, 6);
     expect(tokens).toEqual(copy);
   });
 
   it("refuses a shape mismatch, an empty mask and a zero vector", () => {
-    expect(() => pool(tokens, 4, [1, 1, 1], "cls")).toThrow(/does not fit/);
-    expect(() => pool(tokens, 2, [0, 0, 0], "last_token")).toThrow(/no attended/);
-    expect(() => pool(tokens, 2, [0, 1, 1], "cls")).toThrow(/no attended/);
+    expect(() => pool(tokens, 4, [1, 1, 1])).toThrow(/does not fit/);
+    expect(() => pool(tokens, 2, [0, 0, 0])).toThrow(/no attended/);
+    expect(() => pool(tokens, 2, [0, 1, 1])).toThrow(/no attended/);
     expect(() => normalize(new Float32Array(3))).toThrow(/zero/);
   });
 });
