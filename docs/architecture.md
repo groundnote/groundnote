@@ -9060,6 +9060,8 @@ runs commands without one, an agent's among them, cannot attest.
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
 | `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
+| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1) |
+| `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |
 | `ask-cooling` | 409 | the operator dismissed an ask of this rule less than 7 days ago; `retry_after_days` |
 | `ask-limit` | 429 | a limit of the table above; `limit`, `retry_after_s` |

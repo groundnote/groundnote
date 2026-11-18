@@ -21,8 +21,9 @@ function redactionApply(db: Db): string {
  * `src/trust/asks.ts`. A row is inserted open and closed once: by `decide()` (`confirmed`, `rejected`, with the decision),
  * by `adopt()` (`adopted`) or by the operator's dismissal (`dismissed`); nothing deletes it. `reason` is foreign text and
  * goes with the rule's tombstone, so the update guard is the generated `trust_ask_update_guard`: the close, or the
- * redaction of `reason` and nothing else. A `decision_id` names a person's decision of the same rule whose kind matches the
- * outcome (`review` confirms an adopted rule, `revoke` ends it) and whose `decided_by` closed the ask.
+ * redaction of `reason` and nothing else. The close binds a `decision_id` to a person's decision of the same rule whose
+ * kind matches the outcome (`review` confirms an adopted rule, `revoke` ends it) and whose `decided_by` closed the ask, so
+ * every refusal of an update is `append-only`. An insert carries no field of the close (`ask-opens`).
  */
 export const migration: Migration = {
   version: 52,
@@ -43,13 +44,14 @@ CREATE TABLE trust_ask (
   CHECK ((outcome IN ('confirmed','rejected')) = (decision_id IS NOT NULL)),
   CHECK ((outcome IN ('confirmed','rejected','dismissed')) = (closed_by IS NOT NULL)));
 CREATE UNIQUE INDEX trust_ask_one_open ON trust_ask(rule_id) WHERE closed_at IS NULL;
-CREATE TRIGGER trust_ask_opens BEFORE INSERT ON trust_ask WHEN NEW.closed_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'ask-opens'); END;
+CREATE INDEX trust_ask_decision ON trust_ask(decision_id) WHERE decision_id IS NOT NULL;
+CREATE TRIGGER trust_ask_opens BEFORE INSERT ON trust_ask
+WHEN NEW.closed_at IS NOT NULL OR NEW.closed_by IS NOT NULL OR NEW.outcome IS NOT NULL OR NEW.decision_id IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'ask-opens'); END;
 CREATE TRIGGER trust_ask_no_delete BEFORE DELETE ON trust_ask BEGIN SELECT RAISE(ABORT, 'append-only'); END;
-CREATE TRIGGER trust_ask_update_guard BEFORE UPDATE ON trust_ask WHEN NOT (NEW.id IS OLD.id AND NEW.rule_id IS OLD.rule_id AND NEW.version IS OLD.version AND NEW.asked_by IS OLD.asked_by AND NEW.asked_at IS OLD.asked_at AND ((OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL AND NEW.reason IS OLD.reason) OR (NEW.closed_at IS OLD.closed_at AND NEW.closed_by IS OLD.closed_by AND NEW.outcome IS OLD.outcome AND NEW.decision_id IS OLD.decision_id AND EXISTS (SELECT 1 FROM redaction_open WHERE target = 'rule/' || OLD.rule_id) AND NEW.reason IS '[redacted, see tombstone]'))) BEGIN SELECT RAISE(ABORT, 'append-only'); END;
+CREATE TRIGGER trust_ask_update_guard BEFORE UPDATE ON trust_ask WHEN NOT (NEW.id IS OLD.id AND NEW.rule_id IS OLD.rule_id AND NEW.version IS OLD.version AND NEW.asked_by IS OLD.asked_by AND NEW.asked_at IS OLD.asked_at AND ((OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL AND NEW.reason IS OLD.reason AND (NEW.decision_id IS NULL OR EXISTS (SELECT 1 FROM decision d WHERE d.id = NEW.decision_id AND d.rule_id = NEW.rule_id AND d.decided_by IS NEW.closed_by AND ((NEW.outcome IS 'confirmed' AND d.kind IN ('confirm','review')) OR (NEW.outcome IS 'rejected' AND d.kind IN ('reject','revoke')))))) OR (NEW.closed_at IS OLD.closed_at AND NEW.closed_by IS OLD.closed_by AND NEW.outcome IS OLD.outcome AND NEW.decision_id IS OLD.decision_id AND EXISTS (SELECT 1 FROM redaction_open WHERE target = 'rule/' || OLD.rule_id) AND NEW.reason IS '[redacted, see tombstone]'))) BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TRIGGER trust_ask_not_redacted BEFORE INSERT ON trust_ask WHEN EXISTS (SELECT 1 FROM redaction WHERE target = 'rule/' || NEW.rule_id) BEGIN SELECT RAISE(ABORT, 'redacted'); END;
-CREATE TRIGGER trust_ask_decision BEFORE UPDATE ON trust_ask WHEN OLD.closed_at IS NULL AND NEW.decision_id IS NOT NULL AND NOT EXISTS (
-  SELECT 1 FROM decision d WHERE d.id = NEW.decision_id AND d.rule_id = NEW.rule_id AND d.decided_by IS NEW.closed_by
-    AND ((NEW.outcome = 'confirmed' AND d.kind IN ('confirm','review')) OR (NEW.outcome = 'rejected' AND d.kind IN ('reject','revoke'))))
-BEGIN SELECT RAISE(ABORT, 'ask-decision-mismatch'); END;
+-- the asks' day limit and the use count read search_log by operation and time (src/trust/asks.ts, src/trust/uses.ts)
+CREATE INDEX search_log_operation_at ON search_log(operation, at);
 `,
 };

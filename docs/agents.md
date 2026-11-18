@@ -292,6 +292,7 @@ confirms, and you cannot change the mode. Check `possible_duplicates` before pro
 | `redacted` | a write to a rule, source, entity or link whose content was erased (409) | do not retry and do not ask for the content; read answers show `{ref, redacted: {at, category}}` instead of text |
 | `not-auto-adopted` | `rule_retract` on a rule a person confirmed or reviewed, or one still proposed (409) | do not retry; only a person can revoke it on the approval page |
 | `already-confirmed` | `rule_ask_operator` on a statement a person already confirmed (409) | nothing to ask; cite it as confirmed |
+| `superseded` | `rule_ask_operator` on a statement that was replaced, retracted or revoked (409), with `current` | read it with `read_rule` (`superseded_by`, `valid_until`) and ask about its successor if you still need it |
 | `ask-cooling` | the operator dismissed an ask of this rule less than 7 days ago (409), `retry_after_days` | do not ask again before then; tell the person |
 | `ask-limit` | too many asks (429): `limit` `open` (an agent 10, a person 20 open asks in the scope), `day` (10 or 50 a day, `retry_after_s` to midnight in the instance zone) or `scope` (200 open asks) | do not retry in a loop; tell the person that requests wait on the approval page |
 | `scope-not-allowed`, `channel-not-allowed` | the grant lacks the scope or right | tell the person; do not retry |

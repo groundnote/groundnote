@@ -5,8 +5,9 @@ import { ruleRef } from "../../domain/ids.js";
 import { approvalUrl } from "../../domain/proposals.js";
 import { searchSettings } from "../../domain/rules.js";
 import { RuleRefInput } from "../../domain/schemas.js";
-import { openAsk, type AskRefusal } from "../../trust/asks.js";
-import { AskOut, TRUST_LIMIT } from "../../trust/schemas.js";
+import { findSecrets } from "../../decision/policy/secrets.js";
+import { openAsk, type AskRefusal, type AskResult } from "../../trust/asks.js";
+import { AskOut, AskReason, TRUST_LIMIT } from "../../trust/schemas.js";
 import { usesOf } from "../../trust/uses.js";
 import type { ToolContext } from "../context.js";
 import { runTool, ToolError } from "../result.js";
@@ -23,22 +24,36 @@ export const RULE_ASK_OPERATOR_DESCRIPTION =
 const AskInput = z
   .object({
     ref: RuleRefInput.refine((ref) => ref.includes("@"), { message: "ref needs @<version>" }),
-    reason: z.string().trim().min(10).max(300),
+    reason: AskReason,
   })
   .strict();
 
+/** The tool's own refusal before `openAsk`: credentials in the reason (§5.2 scan, as `rule_retract`). */
+type Refusal = AskRefusal | { code: "secret-detected" };
+
 /** HTTP-equivalent status of each refusal (§17.6, errors of `rule_ask_operator`), for the access log. */
-const STATUS: Readonly<Record<AskRefusal["code"], number>> = {
+const STATUS: Readonly<Record<Refusal["code"], number>> = {
   "not-found": 404,
   redacted: 409,
+  superseded: 409,
   "version-outdated": 409,
   "already-confirmed": 409,
   "ask-cooling": 409,
   "ask-limit": 429,
+  "secret-detected": 422,
 };
 
-function refused(refusal: AskRefusal): ToolError {
+const SUPERSEDED_REMEDY =
+  "The statement was replaced, retracted or revoked. Call read_rule on the ref for superseded_by and valid_until, and " +
+  "ask about its successor if you still need one.";
+const SECRET_MESSAGE = "The reason contains credentials; nothing was stored.";
+
+function refused(refusal: Refusal): ToolError {
   switch (refusal.code) {
+    case "superseded":
+      return new ToolError(refusal.code, { current: refusal.current, remedy: SUPERSEDED_REMEDY });
+    case "secret-detected":
+      return new ToolError(refusal.code, { message: SECRET_MESSAGE });
     case "version-outdated":
     case "already-confirmed":
       return new ToolError(refusal.code, { current: refusal.current });
@@ -60,8 +75,9 @@ function ruleAskOperator(ctx: ToolContext, input: z.infer<typeof AskInput>): Ask
   if (db === undefined) throw new Error("checked scope has no handle");
   const at = ctx.now();
   const { zone } = searchSettings(ctx.config);
+  const secret = findSecrets([input.reason]).length > 0;
   const result = db.transaction(() => {
-    const outcome = openAsk(db, {
+    const outcome: AskResult | { ok: false; refusal: Refusal } = secret ? { ok: false, refusal: { code: "secret-detected" } } : openAsk(db, {
       ruleId: id,
       version,
       askedBy: ctx.caller.grant.id,

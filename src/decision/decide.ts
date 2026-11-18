@@ -28,7 +28,9 @@ export const Change = z
   .strict();
 
 const Version = z.number().int().positive();
-const Reason = z.string().min(1).max(1000);
+/** `attest:` marks a confirmation on use (architecture.md §17.6); only `attest()` (V3b) writes it, never a form or API reason. */
+export const notAttest = (reason: string): boolean => !reason.startsWith("attest:");
+const Reason = z.string().min(1).max(1000).refine(notAttest, { message: "reason must not start with attest:" });
 
 export const DecisionRequest = z.discriminatedUnion("decision", [
   z.object({ decision: z.literal("confirm"), version: Version, change: Change.optional(), reason: Reason.optional() }).strict(),

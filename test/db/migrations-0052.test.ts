@@ -39,11 +39,23 @@ describe("migration 0052 trust_ask", () => {
     close(db, { closed_at: LATER, closed_by: "person:1", outcome: "dismissed" });
     insert(db, "trust_ask", ask({ asked_by: "person:2" }));
     expect(db.prepare("SELECT count(*) FROM trust_ask WHERE rule_id = 'acme-0001'").pluck().get()).toBe(2);
+    expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'trust_ask_decision'").pluck().get()).toBe("CREATE INDEX trust_ask_decision ON trust_ask(decision_id) WHERE decision_id IS NOT NULL");
+    expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'search_log_operation_at'").pluck().get()).toBe("CREATE INDEX search_log_operation_at ON search_log(operation, at)");
+    const plan = db.prepare("EXPLAIN QUERY PLAN SELECT count(*) FROM search_log WHERE grant_id = 'agent:1' AND operation = 'ask_operator' AND outcome = 200 AND at >= '2026-11-05' AND at < '2026-11-06'").all() as { detail: string }[];
+    expect(plan.map((p) => p.detail).join(" ")).toContain("search_log_operation_at");
   });
 
-  it("refuses a closed insert, a short reason, a service asker, a delete and a second close", () => {
+  it("refuses an insert that carries any field of the close (R1)", () => {
     const db = seeded();
-    expect(() => insert(db, "trust_ask", ask({ closed_at: AT, closed_by: "person:1", outcome: "dismissed" }))).toThrow("ask-opens");
+    const decision = confirmed(db, "acme-0001");
+    for (const closing of [{ closed_at: AT }, { closed_by: "person:1" }, { outcome: "adopted" }, { decision_id: decision }, { closed_at: AT, closed_by: "person:1", outcome: "dismissed" }]) {
+      expect(() => insert(db, "trust_ask", ask({ version: 2, ...closing })), JSON.stringify(closing)).toThrow("ask-opens");
+    }
+    expect(db.prepare("SELECT count(*) FROM trust_ask").pluck().get()).toBe(0);
+  });
+
+  it("refuses a short reason, a service asker, a delete and a second close", () => {
+    const db = seeded();
     expect(() => insert(db, "trust_ask", ask({ reason: "  kurz    " }))).toThrow(/CHECK/);
     expect(() => insert(db, "trust_ask", ask({ asked_by: "service:1" }))).toThrow(/CHECK/);
     insert(db, "trust_ask", ask());
@@ -59,11 +71,11 @@ describe("migration 0052 trust_ask", () => {
     const db = seeded();
     insert(db, "trust_ask", ask());
     const other = confirmed(db, "acme-0002");
-    expect(() => close(db, { closed_at: LATER, closed_by: "person:1", outcome: "confirmed", decision_id: other })).toThrow("ask-decision-mismatch");
+    expect(() => close(db, { closed_at: LATER, closed_by: "person:1", outcome: "confirmed", decision_id: other })).toThrow("append-only");
     const own = confirmed(db, "acme-0001");
-    expect(() => close(db, { closed_at: LATER, closed_by: "person:1", outcome: "rejected", decision_id: own })).toThrow("ask-decision-mismatch");
-    expect(() => close(db, { closed_at: LATER, closed_by: "person:2", outcome: "confirmed", decision_id: own })).toThrow("ask-decision-mismatch");
-    expect(() => close(db, { closed_at: LATER, closed_by: "person:1", outcome: "dismissed", decision_id: own })).toThrow("ask-decision-mismatch");
+    expect(() => close(db, { closed_at: LATER, closed_by: "person:1", outcome: "rejected", decision_id: own })).toThrow("append-only");
+    expect(() => close(db, { closed_at: LATER, closed_by: "person:2", outcome: "confirmed", decision_id: own })).toThrow("append-only");
+    expect(() => close(db, { closed_at: LATER, closed_by: "person:1", outcome: "dismissed", decision_id: own })).toThrow("append-only");
     close(db, { closed_at: LATER, closed_by: "person:1", outcome: "confirmed", decision_id: own });
     expect(db.prepare("SELECT outcome, decision_id FROM trust_ask").get()).toEqual({ outcome: "confirmed", decision_id: own });
   });

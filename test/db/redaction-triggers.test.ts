@@ -244,10 +244,31 @@ describe("P1 no update reaches a committed row", () => {
     return typeof clock === "string" && clock >= String(row.clock_from) && onlyChanges(changed, ["clock_from", "settled_at", "outcome"]);
   }
 
-  /** Trust asks (0052): an open ask is closed once; `trust_ask_decision` may still refuse a decision of another rule or kind. */
+  /** The value an INTEGER column stores for `value`, by the column affinity itself rather than a copy of its rules. */
+  function asInteger(value: unknown): unknown {
+    db.exec("CREATE TEMP TABLE IF NOT EXISTS affinity_probe (v INTEGER)");
+    db.prepare("DELETE FROM affinity_probe").run();
+    db.prepare("INSERT INTO affinity_probe (v) VALUES (?)").run(value);
+    return db.prepare("SELECT v FROM affinity_probe").pluck().get();
+  }
+
+  /**
+   * Trust asks (0052): an open ask is closed once, and a decision it names is a person's decision of the same rule whose
+   * kind matches the outcome (`confirm`/`review` → `confirmed`, `reject`/`revoke` → `rejected`); a closed ask never changes.
+   */
   function isAskCloseOnce(table: string, row: Row, next: Map<string, unknown>, changed: ReadonlySet<string>): boolean {
     if (table !== "trust_ask" || row.closed_at !== null) return false;
-    return after(row, next, "closed_at") !== null && onlyChanges(changed, ["closed_at", "closed_by", "outcome", "decision_id"]);
+    if (after(row, next, "closed_at") === null || !onlyChanges(changed, ["closed_at", "closed_by", "outcome", "decision_id"])) return false;
+    const decision = after(row, next, "decision_id");
+    if (decision === null) return true;
+    const text = (column: string): string | null => {
+      const value = after(row, next, column);
+      return typeof value === "string" ? value : typeof value === "number" ? value.toString() : null;
+    };
+    const kinds = { confirmed: ["confirm", "review"], rejected: ["reject", "revoke"] }[text("outcome") ?? ""] ?? [];
+    return db
+      .prepare("SELECT 1 FROM decision WHERE id IS ? AND rule_id = ? AND decided_by IS ? AND kind IN (SELECT value FROM json_each(?))")
+      .get(asInteger(decision), row.rule_id, text("closed_by"), JSON.stringify(kinds)) !== undefined;
   }
 
   it("aborts with append-only, whatever the columns and values, the redacted values included", () => {
@@ -278,7 +299,7 @@ describe("P1 no update reaches a committed row", () => {
             // Allowed by the guard; only the column's own constraints may still refuse the value: a CHECK,
             // or NOT NULL for a NULL status, which the guard's `NEW.status <> 'open'` lets through as unknown.
             if (error !== null) {
-              expect(error).toMatch(/CHECK|NOT NULL constraint failed: move_request\.status|ask-decision-mismatch|FOREIGN KEY/);
+              expect(error).toMatch(/CHECK|NOT NULL constraint failed: move_request\.status/);
               expect(allRows(db, u.table)).toEqual(rows);
             }
             return;

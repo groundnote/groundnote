@@ -36,6 +36,7 @@ export interface Ask {
 export type AskRefusal =
   | { code: "not-found" }
   | { code: "redacted" }
+  | { code: "superseded"; current: string }
   | { code: "version-outdated"; current: string }
   | { code: "already-confirmed"; current: string }
   | { code: "ask-cooling"; retry_after_days: number }
@@ -51,7 +52,7 @@ export interface OpenAskInput {
   /** Grant id, `person:<n>` or `agent:<n>`. */
   askedBy: string;
   kind: AskerKind;
-  /** Foreign text, trimmed, 10 to 300 characters (the tool's schema and the CHECK hold it). */
+  /** Foreign text as `AskReason` (src/trust/schemas.ts) admits it; the CHECK holds the length again. */
   reason: string;
   now: Date;
   zone: string;
@@ -70,10 +71,11 @@ function askable(db: Db, input: OpenAskInput): AskRefusal | undefined {
   if (row === undefined || row.status === "rejected") return { code: "not-found" };
   if (tombstoneOf(db, ruleRef(input.ruleId)) !== undefined || tombstoneOf(db, sourceRef(row.source_id)) !== undefined) return { code: "redacted" };
   const current = ruleRef(input.ruleId, row.version);
+  // Replaced, retracted or revoked: nothing of it stands to be confirmed, whichever version was read.
+  if (row.status === "superseded") return { code: "superseded", current };
   if (input.version !== row.version) return { code: "version-outdated", current };
   if (row.status === "proposed") return undefined;
-  const basis = row.status === "confirmed" ? basisOf(db, { rule_id: input.ruleId, version: row.version, status: row.status }) : null;
-  // A superseded version has been decided either way; a person's confirmation leaves nothing to ask.
+  const basis = basisOf(db, { rule_id: input.ruleId, version: row.version, status: row.status });
   if (basis === null || basis === "person" || basis === "operator_on_use") return { code: "already-confirmed", current };
   return undefined;
 }

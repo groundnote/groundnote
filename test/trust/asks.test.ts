@@ -3,8 +3,10 @@ import type { Caller } from "../../src/auth/scope-check.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
 import type { Grant } from "../../src/db/ops-store.js";
-import { decide } from "../../src/decision/decide.js";
+import { bulkDecide, parseBulk } from "../../src/decision/bulk.js";
+import { decide, DecisionRequest } from "../../src/decision/decide.js";
 import { adopt } from "../../src/decision/policy/adopt.js";
+import { retract } from "../../src/decision/policy/retract.js";
 import { RateLimiter } from "../../src/http/rate-limit.js";
 import { encryptToRecipients } from "../../src/keys/age.js";
 import { jsonLogger } from "../../src/log.js";
@@ -12,7 +14,7 @@ import type { ToolContext } from "../../src/mcp/context.js";
 import { RULE_ASK_OPERATOR_DESCRIPTION } from "../../src/mcp/tools/rule-ask-operator.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import { NO_STAGES } from "../../src/search/search.js";
-import { ASK_LIMITS, ASK_SCOPE_OPEN, dismissAsk } from "../../src/trust/asks.js";
+import { ASK_COOLING_DAYS, ASK_LIMITS, ASK_SCOPE_OPEN, dismissAsk, openAsk, type OpenAskInput } from "../../src/trust/asks.js";
 import { basisOf } from "../../src/trust/level.js";
 import { TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { mcpWith, type McpHarness } from "../helpers/mcp-with.js";
@@ -232,5 +234,142 @@ describe("§17.9 S4: foreign text cannot raise trust or ask past the limits", ()
     expect(answers.slice(ASK_LIMITS.agent.day).every((a) => a.error === "ask-limit" && a.limit === "day")).toBe(true);
     expect(asks(db)).toHaveLength(1);
     expect(status(db)).toBe("proposed");
+  });
+});
+
+/** The policy adopts version 1 of a rule into version 2 (`adopt()`, as the intake does). */
+function adoptRule(db: Db, id = "acme-0001"): void {
+  const classified = insert(db, "classification", { rule_id: id, version: 1, ruleset: "r1", mode: "autonomous", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "internal", sender_basis: "domain", model: null, outcome: "auto", reasons: "[]", basis: "class-review:x", classified_at: NOW.toISOString() });
+  db.transaction(() => adopt(db, id, { id: Number(classified.lastInsertRowid), ruleset: "r1", mode: "autonomous" }, { now: NOW, lexical: DEFAULT_OPTIONS, release: undefined }))();
+}
+
+const cp = (code: number): string => String.fromCodePoint(code);
+
+describe("security answers of the review (S1, S2, S5)", () => {
+  it("S1: a reason holding credentials is secret-detected, logged as 422, and nothing is stored", async () => {
+    const { s, db } = scope();
+    const agent = await mcpFor(s, grantOf("agent"));
+    for (const reason of ["Adminpasswort: " + "Gx7!k2pQ für den Server", "The token is " + "ghp_" + "a".repeat(36)]) {
+      const answer = await agent.call("rule_ask_operator", { ref: ref(1), reason });
+      expect(out(answer)).toEqual({ error: "secret-detected", message: "The reason contains credentials; nothing was stored." });
+      expect(JSON.stringify(answer)).not.toMatch(/Gx7|ghp_/);
+    }
+    expect(asks(db)).toEqual([]);
+    expect(db.prepare("SELECT outcome FROM search_log").pluck().all()).toEqual([422, 422]);
+  });
+
+  it("S2: the length counts characters like the CHECK; NUL, control and bidi characters are refused, never internal", async () => {
+    const { s, db } = scope(2);
+    const agent = await mcpFor(s, grantOf("agent"));
+    const truck = cp(0x1f69a);
+    expect(out(await agent.call("rule_ask_operator", { ref: ref(1), reason: truck.repeat(300) })).existing).toBe(false);
+    expect(asks(db)[0]?.reason).toBe(truck.repeat(300));
+    for (const reason of [truck.repeat(301), truck.repeat(9), `Lieferzeit${cp(0)} bitte abfragen`, `Lieferzeit ${cp(0x202e)}nedarfba ettib`, `Lieferzeit${cp(0x2066)} bitte abfragen`, "Lieferzeit\tbitte abfragen"]) {
+      const answer = await agent.call("rule_ask_operator", { ref: ref(2), reason });
+      expect(answer.isError, JSON.stringify(reason)).toBe(true);
+      expect(JSON.stringify(answer)).not.toContain("internal");
+    }
+    expect(asks(db)).toHaveLength(1);
+  });
+
+  it("S5: a form, API or bulk reason starting attest: is refused until attest() writes it (V3b)", () => {
+    expect(DecisionRequest.safeParse({ decision: "confirm", version: 1, reason: "attest:mcp" }).success).toBe(false);
+    expect(DecisionRequest.safeParse({ decision: "reject", version: 1, reason: "attest:cli:ask-1" }).success).toBe(false);
+    expect(DecisionRequest.safeParse({ decision: "confirm", version: 1, reason: "geprüft, attest: nein" }).success).toBe(true);
+    const bulk = parseBulk({ decision: "reject", scope: "acme", hold: "exception:unchecked-quote", reason: "attest:cli", rules: ["acme-0001@1"] });
+    expect(bulk.ok ? null : bulk.error.code).toBe("validation-failed");
+  });
+});
+
+describe("R2: a replaced, retracted or revoked rule answers superseded", () => {
+  it("after rule_retract and after a person's revoke", async () => {
+    const { s, db } = scope(2);
+    const agent = await mcpFor(s, grantOf("agent"));
+    adoptRule(db);
+    expect(out(await agent.call("rule_ask_operator", { ref: ref(1, 2), reason: REASON })).existing).toBe(false);
+    const retracted = retract(db, "acme-0001", { version: 2, reason: "Lieferant gewechselt" }, { grantId: "person:1", identity: "anna@example.org", now: NOW, zone: "Europe/Berlin", lexical: DEFAULT_OPTIONS });
+    expect(retracted.ok).toBe(true);
+    const answer = out(await agent.call("rule_ask_operator", { ref: ref(1, 2), reason: REASON }));
+    expect(answer).toMatchObject({ error: "superseded", current: ref(1, 3) });
+    expect(String(answer.remedy)).toContain("read_rule");
+    expect(decide(db, "acme-0002", { decision: "confirm", version: 1 }, person).ok).toBe(true);
+    expect(decide(db, "acme-0002", { decision: "revoke", version: 2, reason: "ersetzt", valid_until: "2026-11-05" }, person).ok).toBe(true);
+    expect(out(await agent.call("rule_ask_operator", { ref: ref(2, 3), reason: REASON }))).toMatchObject({ error: "superseded", current: ref(2, 3) });
+  });
+});
+
+describe("R3: limits of a person, zone days and the cooling boundary", () => {
+  it("a person holds 20 open asks and answers 50 a day", async () => {
+    const { s } = scope(ASK_LIMITS.person.open + 1);
+    const human = await mcpFor(s, grantOf("person"));
+    for (let seq = 1; seq <= ASK_LIMITS.person.open; seq++) expect(out(await human.call("rule_ask_operator", { ref: ref(seq), reason: REASON })).existing).toBe(false);
+    expect(out(await human.call("rule_ask_operator", { ref: ref(ASK_LIMITS.person.open + 1), reason: REASON }))).toEqual({ error: "ask-limit", limit: "open", retry_after_s: null });
+    for (let i = ASK_LIMITS.person.open; i < ASK_LIMITS.person.day; i++) expect(out(await human.call("rule_ask_operator", { ref: ref(1), reason: REASON })).existing).toBe(true);
+    expect(out(await human.call("rule_ask_operator", { ref: ref(1), reason: REASON }))).toEqual({ error: "ask-limit", limit: "day", retry_after_s: 39_600 });
+  });
+
+  const input = (now: Date): OpenAskInput => ({ ruleId: "acme-0001", version: 1, askedBy: "agent:1", kind: "agent", reason: REASON, now, zone: "Europe/Berlin" });
+  const logged = (db: Db, at: string, n = 1): void => {
+    for (let i = 0; i < n; i++) {
+      insert(db, "search_log", { id: `${at}-${String(i)}`, at, grant_id: "agent:1", channel: "mcp", operation: "ask_operator", outcome: 200, cross_scope: 0, refs: "[]", terms: null, variants: null, stages: null, input_sha256: null });
+    }
+  };
+
+  it("the zone day begins at Berlin midnight: 23:00Z of the day before in winter", () => {
+    const { db } = scope();
+    logged(db, "2026-11-04T22:59:59.000Z");
+    logged(db, "2026-11-04T23:00:00.000Z", ASK_LIMITS.agent.day - 1);
+    expect(openAsk(db, input(NOW)).ok).toBe(true);
+    logged(db, "2026-11-04T23:30:00.000Z");
+    expect(openAsk(db, input(NOW))).toEqual({ ok: false, refusal: { code: "ask-limit", limit: "day", retry_after_s: 39_600 } });
+  });
+
+  it("on 2026-10-25, the 25-hour day, retry_after_s runs to 23:00Z", () => {
+    const { db } = scope();
+    const now = new Date("2026-10-24T22:30:00.000Z");
+    logged(db, "2026-10-24T21:59:00.000Z");
+    logged(db, "2026-10-24T22:00:00.000Z", ASK_LIMITS.agent.day);
+    expect(openAsk(db, input(now))).toEqual({ ok: false, refusal: { code: "ask-limit", limit: "day", retry_after_s: 88_200 } });
+  });
+
+  it("ask-cooling ends exactly 7 days after the dismissal", () => {
+    const { db } = scope();
+    const dismissedAt = new Date("2026-11-01T10:00:00.000Z");
+    expect(openAsk(db, input(new Date("2026-11-01T09:00:00.000Z"))).ok).toBe(true);
+    expect(dismissAsk(db, 1, "person:1", dismissedAt.toISOString())).toBe(true);
+    const boundary = dismissedAt.getTime() + ASK_COOLING_DAYS * 86_400_000;
+    expect(openAsk(db, input(new Date(boundary - 1)))).toEqual({ ok: false, refusal: { code: "ask-cooling", retry_after_days: 1 } });
+    expect(openAsk(db, input(new Date(boundary)))).toMatchObject({ ok: true, existing: false });
+  });
+});
+
+describe("R4: review, revoke and bulk close the ask", () => {
+  it("a review of an adopted rule closes it as confirmed and the head reads operator_on_use", async () => {
+    const { s, db } = scope();
+    adoptRule(db);
+    await (await mcpFor(s, grantOf("agent"))).call("rule_ask_operator", { ref: ref(1, 2), reason: REASON });
+    expect(decide(db, "acme-0001", { decision: "review", version: 2 }, person).ok).toBe(true);
+    const decision = db.prepare("SELECT id FROM decision WHERE kind = 'review'").pluck().get();
+    expect(asks(db)).toMatchObject([{ outcome: "confirmed", closed_by: "person:1", decision_id: decision }]);
+    expect(basisOf(db, { rule_id: "acme-0001", version: 2, status: "confirmed" })).toBe("operator_on_use");
+  });
+
+  it("a revoke closes it as rejected", async () => {
+    const { s, db } = scope();
+    adoptRule(db);
+    await (await mcpFor(s, grantOf("agent"))).call("rule_ask_operator", { ref: ref(1, 2), reason: REASON });
+    expect(decide(db, "acme-0001", { decision: "revoke", version: 2, reason: "ersetzt", valid_until: "2026-11-05" }, person).ok).toBe(true);
+    expect(asks(db)).toMatchObject([{ outcome: "rejected", closed_by: "person:1" }]);
+  });
+
+  it("bulkDecide closes the ask of each rule it confirms", async () => {
+    const { s, db } = scope();
+    insert(db, "classification", { rule_id: "acme-0001", version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "none", sender_basis: "none", model: null, outcome: "review", reasons: '["manual"]', basis: "mode-manual", classified_at: NOW.toISOString() });
+    await (await mcpFor(s, grantOf("agent"))).call("rule_ask_operator", { ref: ref(1), reason: REASON });
+    const parsed = parseBulk({ decision: "confirm", scope: "acme", hold: "mode-manual", rules: ["acme-0001@1"] });
+    if (!parsed.ok) throw new Error(parsed.error.code);
+    expect(bulkDecide(db, parsed.request, person)).toMatchObject({ ok: true, status: "confirmed" });
+    expect(asks(db)).toMatchObject([{ outcome: "confirmed", closed_by: "person:1" }]);
+    expect(basisOf(db, { rule_id: "acme-0001", version: 2, status: "confirmed" })).toBe("operator_on_use");
   });
 });

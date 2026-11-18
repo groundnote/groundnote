@@ -34,6 +34,19 @@ export const TRUST_LIMIT =
   "A statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an " +
   "action with effect outside (a message, an order, a filing).";
 
+/** Control characters (NUL, line breaks, tabs), line and paragraph separators and the bidi marks, embeddings and isolates. */
+const HIDDEN = /[\p{Cc}\u{2028}\u{2029}\u{061c}\u{200e}\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}]/u;
+
+/**
+ * The reason of an ask (§17.6, S2): one sentence of foreign text, trimmed, 10 to 300 characters counted as the CHECK of
+ * scope 0052 counts them (code points, not UTF-16 units), without characters that hide or reorder text.
+ */
+export const AskReason = z
+  .string()
+  .trim()
+  .refine((reason) => !HIDDEN.test(reason), { message: "reason holds a control or bidi character" })
+  .refine((reason) => Array.from(reason).length >= 10 && Array.from(reason).length <= 300, { message: "reason needs 10 to 300 characters" });
+
 /** The answer of `rule_ask_operator` (§17.6): the open ask, new or the one already open (`existing`), and where a person decides. */
 export const AskOut = z
   .object({

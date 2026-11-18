@@ -333,10 +333,15 @@ export const REDACTION_COLUMNS: readonly RedactionTable[] = [
     ],
   },
   {
-    // architecture.md §17.6: the ask's reason is foreign text and goes with the rule; open → closed once is its only other update.
+    // architecture.md §17.6: the ask's reason is foreign text and goes with the rule; open → closed once is its only other
+    // update, and a decision it names is a person's decision of the same rule whose kind matches the outcome.
     table: "trust_ask",
     covers: { rule: coversRule },
-    otherUpdate: "OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL AND NEW.reason IS OLD.reason",
+    otherUpdate:
+      "OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL AND NEW.reason IS OLD.reason" +
+      " AND (NEW.decision_id IS NULL OR EXISTS (SELECT 1 FROM decision d WHERE d.id = NEW.decision_id AND d.rule_id = NEW.rule_id" +
+      " AND d.decided_by IS NEW.closed_by AND ((NEW.outcome IS 'confirmed' AND d.kind IN ('confirm','review'))" +
+      " OR (NEW.outcome IS 'rejected' AND d.kind IN ('reject','revoke')))))",
     columns: [
       ...frame("id", "rule_id", "version", "asked_by"),
       { name: "reason", removedBy: { rule: "MARK" }, token: "text", show: "reason" },

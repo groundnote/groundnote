@@ -19,6 +19,7 @@ export type ToolErrorCode =
   | "already-decided"
   | "version-outdated"
   | "not-auto-adopted"
+  | "superseded"
   | "already-confirmed"
   | "ask-cooling"
   | "ask-limit"
