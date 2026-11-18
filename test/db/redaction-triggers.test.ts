@@ -244,6 +244,33 @@ describe("P1 no update reaches a committed row", () => {
     return typeof clock === "string" && clock >= String(row.clock_from) && onlyChanges(changed, ["clock_from", "settled_at", "outcome"]);
   }
 
+  /** The value an INTEGER column stores for `value`, by the column affinity itself rather than a copy of its rules. */
+  function asInteger(value: unknown): unknown {
+    db.exec("CREATE TEMP TABLE IF NOT EXISTS affinity_probe (v INTEGER)");
+    db.prepare("DELETE FROM affinity_probe").run();
+    db.prepare("INSERT INTO affinity_probe (v) VALUES (?)").run(value);
+    return db.prepare("SELECT v FROM affinity_probe").pluck().get();
+  }
+
+  /**
+   * Trust asks (0052): an open ask is closed once, and a decision it names is a person's decision of the same rule whose
+   * kind matches the outcome (`confirm`/`review` → `confirmed`, `reject`/`revoke` → `rejected`); a closed ask never changes.
+   */
+  function isAskCloseOnce(table: string, row: Row, next: Map<string, unknown>, changed: ReadonlySet<string>): boolean {
+    if (table !== "trust_ask" || row.closed_at !== null) return false;
+    if (after(row, next, "closed_at") === null || !onlyChanges(changed, ["closed_at", "closed_by", "outcome", "decision_id"])) return false;
+    const decision = after(row, next, "decision_id");
+    if (decision === null) return true;
+    const text = (column: string): string | null => {
+      const value = after(row, next, column);
+      return typeof value === "string" ? value : typeof value === "number" ? value.toString() : null;
+    };
+    const kinds = { confirmed: ["confirm", "review"], rejected: ["reject", "revoke"] }[text("outcome") ?? ""] ?? [];
+    return db
+      .prepare("SELECT 1 FROM decision WHERE id IS ? AND rule_id = ? AND decided_by IS ? AND kind IN (SELECT value FROM json_each(?))")
+      .get(asInteger(decision), row.rule_id, text("closed_by"), JSON.stringify(kinds)) !== undefined;
+  }
+
   it("aborts with append-only, whatever the columns and values, the redacted values included", () => {
     fc.assert(
       fc.property(update, (u) => {
@@ -263,7 +290,7 @@ describe("P1 no update reaches a committed row", () => {
             next.set(column.name, choice.value === SAME ? (row[column.name] ?? null) : integerOnly ? 1 : choice.value);
           }
           const changed = changedColumns(u.table, row, next);
-          const allowed = isEndOnce(u.table, row, next, changed) || isDecideOnce(u.table, row, next, changed, tombstoned) || isIdentifierEndOnce(u.table, row, next, changed) || isHoldOpen(u.table, row, next, changed);
+          const allowed = isEndOnce(u.table, row, next, changed) || isDecideOnce(u.table, row, next, changed, tombstoned) || isIdentifierEndOnce(u.table, row, next, changed) || isHoldOpen(u.table, row, next, changed) || isAskCloseOnce(u.table, row, next, changed);
           const names = [...next.keys()];
           const where = whereRow(db, u.table, row);
           const statement = db.prepare(`UPDATE "${u.table}" SET ${names.map((n) => `"${n}" = ?`).join(", ")} WHERE ${where.sql}`);

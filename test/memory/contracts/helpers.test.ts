@@ -34,6 +34,7 @@ const TOOLS = [
   "propose_rule",
   "provenance",
   "read_rule",
+  "rule_ask_operator",
   "rule_retract",
   "scopes",
   "sealed_create",

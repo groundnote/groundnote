@@ -56,6 +56,7 @@ Those were scratch runs; the tests of section 13 now hold this (`test/db/redacti
 | | every `rule_version` with this `source_id` | `quote`, `speaker`, `source_link` | everything else, also the statement |
 | `rule/<id>` | every `rule_version` of the rule | `statement`, `quote`, `speaker`, `relations`, `keywords`, `reason`, `source_link` | `rule_id`, `version`, `kind`, `source_id`, `timestamp_s`, `said_at`, validity, `supersedes`, `superseded_by`, `status`, `changed_by`, `changed_at` |
 | | every `decision` of the rule | `reason` | all other columns |
+| | every `trust_ask` of the rule (scope 0052, D445, architecture.md §17.6) | `reason` | all other columns; an open ask stays open and can still be closed |
 | `entity/<id>` | every `entity_version` | `name`, `aliases`, `evidence`, `reason` | `id`, `version`, `type`, `parent_id`, `status`, validity, `change`, `channel`, `changed_by`, `changed_at`; `entity_closure` |
 | | every `review` with target `entity/<id>@<n>` | `reason` | all other columns |
 | | every `move_request` with the entity as `entity_id`, `from_parent` or `to_parent` | `reason`, `decision_reason` | all other columns; a request on a redacted entity leaves the list and is no longer decided, neither applied nor declined (refused by `decideMoveRequest` and, since scope 0050, by `move_request_update_guard`) and no longer holds a machine's move of a part of its subtree as `large-subtree`, one to a redacted parent can only be declined (refused by `decideMoveRequest` and, since scope 0049, by `move_request_update_guard`), and a person's words on a request whose end is already redacted are stored as the marker, also in the `review` and `entity_version` the decision writes |
@@ -515,7 +516,7 @@ the registry.
 
 | Group | Table | Column treatment |
 |---|---|---|
-| 1 content | `source`, `source_segment`, `source_attachment`, `source_auth`, `rule_version`, `decision`, `entity_version`, `link`, `review`, `sealed_version_subject` (scope 0040, D419) | Registry. Frame columns as in section 2; content columns as in the rule table. |
+| 1 content | `source`, `source_segment`, `source_attachment`, `source_auth`, `rule_version`, `decision`, `entity_version`, `link`, `review`, `sealed_version_subject` (scope 0040, D419), `trust_ask` (scope 0052, D445) | Registry. Frame columns as in section 2; content columns as in the rule table. |
 | 2 frame (no content of a target) | `meta` (`scope`, `created_at`) | ids, times |
 | | `rule` (`id`, `created_at`, `created_by`), `entity` (`id`, `scope`, `created_at`, `created_by`), `entity_closure` (`ancestor_id`, `descendant_id`) | ids, times, grant ids |
 | | `classification` (`rule_id`, `ruleset`, `mode`, `classes`, `exceptions`, `patterns`, `detector`, `sender`, `sender_basis`, `model`, `outcome`, `reasons`, `basis`, `classified_at`) | ids from the ruleset only: `patterns` and `classes` are pattern and class ids, `detector` is `<signal-id>@<field>`, `sender_basis` an enum, `basis` is `exception:<id>`, `class-review:<id>` and the like (`src/decision/policy/classify.ts`, `resolve.ts`, `sender.ts`); no text of the rule |

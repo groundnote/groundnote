@@ -22,8 +22,8 @@ function open(): Db {
   return db;
 }
 
-function toLatest(db: Db): void {
-  migrate(db, scopeMigrations, () => {
+function toLatest(db: Db, migrations = scopeMigrations): void {
+  migrate(db, migrations, () => {
     throw new Error("meta exists");
   });
 }
@@ -104,7 +104,8 @@ describe("migration 0011", () => {
     const db = open();
     const columns = db.pragma(`table_info(${table})`);
     const before = attached(db, table);
-    toLatest(db);
+    // Through 0011 only: a later migration may index search_log on purpose (0052).
+    toLatest(db, scopeMigrations.filter((m) => m.version <= 11));
     expect(db.pragma(`table_info(${table})`)).toEqual(columns);
     expect(attached(db, table)).toEqual(before);
     db.close();
