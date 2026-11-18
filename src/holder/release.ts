@@ -16,7 +16,7 @@ import { readStops } from "./stop.js";
  * host's request is its word only: `op`, `ref`, `n`, requester and sink are checked against the signed operation the
  * request carries verbatim. A denial from the step after the operation verified on is journaled (a1 of 16.18), within a
  * bound per operation and code in 24 hours and one summary line beyond it, the codes without an alarm also within one
- * bound together (`ALWAYS_JOURNALED`); any other is kept in a bounded memory of the process, so the same release id gets the same answer
+ * of two pots (`ALWAYS_JOURNALED`, `POT_LINES_PER_OP`); any other is kept in a bounded memory of the process, so the same release id gets the same answer
  * without a new check.
  */
 
@@ -54,21 +54,33 @@ export const HOLDER_DENIED_LINES_PER_OP = 32;
 /**
  * The codes of revocations, the gate and the floor, which with every denial carrying an alarm form a class of their own
  * (decided by the orchestrator, 2026-11-18): `ALARMED_LINES_PER_OP` per operation and code in 24 hours, then one summary
- * line, and no share in `OTHER_LINES_PER_OP`, so no other denial can use up their room. The set is fixed, so with the
- * other class an operation has at most 64 + 11 × 6 = 130 `denied` lines in 24 hours.
+ * line, and no share in a pot of `POT_LINES_PER_OP`, so no other denial can use up their room. The set is fixed, so an
+ * operation has at most 2 × 65 + 11 × 6 = 196 `denied` lines in 24 hours.
  */
 const ALWAYS_JOURNALED: ReadonlySet<string> = new Set(["sealed-release-revoked", "sealed-release-locked", "sealed-release-deleted", "sealed-integrity-gate", "sealed-integrity-gate-off", "sealed-blob-floor"]);
 
 /** Journaled lines per operation, code and 24 hours of the class `ALWAYS_JOURNALED`; the alarm itself goes out each time. */
 export const ALARMED_LINES_PER_OP = 10;
 
-/** Journaled lines per operation and 24 hours of every other code together, their summary lines included. */
-export const OTHER_LINES_PER_OP = 64;
+/**
+ * Journaled lines per operation and 24 hours of each of two pots, the code summary lines included: the codes of
+ * `HOST_CAUSED`, and every other code without an alarm, so host-caused lines never take the room of the holder's
+ * state (decision a of the orchestrator, 2026-11-18). A full pot journals its one pot summary line beyond the 64, then
+ * nothing.
+ */
+export const POT_LINES_PER_OP = 64;
 
 /** The code of the one line per operation, code and window that says further denials of `code` went unjournaled. */
 export const suppressedCode = (code: string): string => `${code}-suppressed`;
 
-const ALARMED_CLASS: ReadonlySet<string> = new Set([...ALWAYS_JOURNALED].flatMap((code) => [code, suppressedCode(code)]));
+/** The pot summary lines: further denials of the pot went unjournaled. */
+export const HOST_POT_SUPPRESSED = "sealed-release-host-denials-suppressed";
+export const HOLDER_POT_SUPPRESSED = "sealed-release-holder-denials-suppressed";
+
+const withSummaries = (codes: ReadonlySet<string>): ReadonlySet<string> => new Set([...codes].flatMap((code) => [code, suppressedCode(code)]));
+const HOST_POT = withSummaries(HOST_CAUSED);
+const ALARMED_CLASS = withSummaries(ALWAYS_JOURNALED);
+const POT_SUMMARIES: ReadonlySet<string> = new Set([HOST_POT_SUPPRESSED, HOLDER_POT_SUPPRESSED]);
 
 /** Release ids whose denial the memory keeps (the bound of `MAX_ALARM_KEYS`); the oldest goes first. */
 export const DENIAL_MEMORY = 1024;
@@ -93,6 +105,11 @@ export interface DecisionDeps {
   now: () => Date;
   /** `verifyOperation` of `src/sealed/operation.ts`; a test counts its calls. */
   verifyOperation?: typeof verifyOperation;
+  /**
+   * `POT_LINES_PER_OP` unless a test sets a smaller pot: the host pot cannot fill otherwise, since its 7 codes that are
+   * journaled at all (`sealed-release-op` is denied before the operation verified) give at most 7 × 9 = 63 lines.
+   */
+  potLines?: number;
 }
 
 type OperationRef = SealedOperation["refs"][number];
@@ -192,13 +209,19 @@ export class ReleaseDecisions {
   /**
    * The code a denial is journaled with: its own while the operation has fewer lines of that code in 24 hours than the
    * code's bound, then once the code's summary line, then nothing (null). A code outside the alarmed class is journaled
-   * only while that class's lines stay under `OTHER_LINES_PER_OP` together.
+   * so only while its pot holds fewer than `POT_LINES_PER_OP` lines; a full pot gives once its pot summary line.
    */
   private journalCode(task: ReleaseTask, denied: Denied): string | null {
     const journal = this.deps.state.journal();
     const since = new Date(this.deps.now().getTime() - DAY_MS);
+    const count = (codes?: ReadonlySet<string>): number => journal.deniedCount({ op: task.op, since, ...(codes === undefined ? {} : { codes }) });
     const alarmed = denied.alarm !== null || ALWAYS_JOURNALED.has(denied.code);
-    if (!alarmed && journal.deniedCount({ op: task.op, since }) - journal.deniedCount({ op: task.op, since, codes: ALARMED_CLASS }) >= OTHER_LINES_PER_OP) return null;
+    if (!alarmed) {
+      const host = HOST_CAUSED.has(denied.code);
+      const pot = host ? count(HOST_POT) : count() - count(HOST_POT) - count(ALARMED_CLASS) - count(POT_SUMMARIES);
+      const potSummary = host ? HOST_POT_SUPPRESSED : HOLDER_POT_SUPPRESSED;
+      if (pot >= (this.deps.potLines ?? POT_LINES_PER_OP)) return count(new Set([potSummary])) === 0 ? potSummary : null;
+    }
     const bound = alarmed ? ALARMED_LINES_PER_OP : HOST_CAUSED.has(denied.code) ? DENIED_LINES_PER_OP : HOLDER_DENIED_LINES_PER_OP;
     if (journal.deniedCount({ op: task.op, since, codes: new Set([denied.code]) }) < bound) return denied.code;
     const summary = suppressedCode(denied.code);
