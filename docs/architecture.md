@@ -8396,8 +8396,8 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 ### 16.18 Cut of 4i (D444)
 
 **Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 built
-(2026-11-18, "As built, 4i-2" below); 4i-3 built (2026-11-18, "As built, 4i-3" below); 4i-4 to 4i-6
-proposed, not built.** 4i of 16.14 (release on the
+(2026-11-18, "As built, 4i-2" below); 4i-3 built (2026-11-18, "As built, 4i-3" below); 4i-4 cut in 4i-4a to
+4i-4c (2026-11-18, "Cut of 4i-4" below); 4i-4 to 4i-6 proposed, not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -8707,6 +8707,46 @@ From the last round of the 4i-1 review (decided by the orchestrator, 2026-11-17)
 to `/keyholder/v1/deliveries`. A body without a part ends without a newline (R5 of 4g-4). Tests against a fake host
 over the real listener and a local TLS endpoint with a key made in the test: the value never reaches the host; a wrong
 pin and an id outside the allowlist; a restart between journal line and outcome.
+
+**Cut of 4i-4** (decided by the coordinator, 2026-11-18, as proposed by the orchestrator). 4i-4 is too large for one
+sub-PR (about 2200 lines with tests and docs), so it is cut in three, in this order:
+
+| Part | Files | Migration | Carries | Breaks host ↔ holder of other versions |
+|---|---|---|---|---|
+| 4i-4a journal head in the contract and its check on the host | `src/sealed/statements.ts`, `src/sealed/channel.ts`, `src/sealed/holder-journal.ts` (new), `src/sealed/releases.ts`, `src/http/keyholder-channel.ts`, ops `0045-sealed-holder-journal`; on the holder the head of `src/holder/journal.ts` and the hello of `src/holder/run.ts` | ops 0045 | S1/R1 (the host's half), R11 (`prev`), S7/R9 (hello and poll), the alarm on a change of `state_id`, the same bytes a repeat before any length check, R10 | yes: hello and poll carry required fields (c2 below) |
+| 4i-4b signed outcome and spool on the holder | `src/holder/outcomes.ts` (new), `src/holder/release.ts`, `src/holder/client.ts` | – | a2, the condition of 4g-3 (the same bytes for a release id handed again), the spool in journal order one at a time, no value in the spool; the restart between journal line and outcome | no: nothing outside the tests sends an outcome before 4i-6 |
+| 4i-4c sink `endpoint` | `src/holder/sinks.ts` (new) | – | a5; the test rows "`endpoint` plaintext never reaches the fake host" and "no value in logs … again for its sinks in 4i-4"; a wrong pin, an id outside the allowlist | no |
+
+Each part needs the one before it; 4i-4a needs 4i-3 and 4g-3.
+
+Decided by the orchestrator, 2026-11-18 (technical, as proposed):
+- d4 A step back in an outcome answers `409 sealed-outcome-journal-behind`, a code of its own beside
+  `sealed-outcome-exists`, and raises an alarm on the host.
+- d5 A step back in a hello: the hello is taken (presence and doctor need it) and the alarm raised; a poll then answers
+  `409 sealed-holder-journal-behind` and hands nothing until the holder comes with a new `state_id`.
+- d6 Order of an outcome: check the head, advance the stored length, then insert the outcome into the scope file. The
+  stored length lies in the ops file and the outcome in the scope file, so the two are not one transaction; a length
+  advanced before a failed insert is harmless, since the holder sends the same bytes again and an equal length with the
+  same hash passes.
+- d7 (4i-4b) Only outcomes of journaled release ids go into the spool; a denial without a journal line, which a host can
+  cause at will, is sent once without the spool; the denial memory of 4i-2 keeps its answer.
+- d8 Field names, in the outcome, the hello and the poll's query: `state_id`, `journal_lines`, `journal_sha256` (the
+  SHA-256 of the last line, 64 zeros for an empty journal), `journal_prev` (the `prev` of the last line, 64 zeros for an
+  empty journal); `prev` and never the line itself (R11).
+- d9 (4i-4c) An endpoint counts as reached only with a 2xx, no redirect, the time limit of `src/holder/https.ts`
+  (10 s), its answer read up to a bound.
+- d10 (4i-4b) `spool/outcomes.jsonl` lies beside `spool/events.jsonl`, outside `CORE_FILES`, so no layout is raised; a
+  lost spool makes a journaled release id `replay` (a2).
+
+Decided by the coordinator, 2026-11-18:
+- c1 An endpoint that fails gets exactly one attempt: the outcome stays `released` and count and caps stay spent; the
+  alarm comes with 4i-6. Reason: a second attempt risks delivering the value twice. Built in 4i-4c.
+- c2 The journal fields of hello and poll are required, so host and holder are updated together, as for `integrity`
+  (16.16 4f-1e-2b-2 point 4).
+- c3 Only the server pin `spki_sha256` of the endpoint, no client certificate (mTLS) in this release. Residual: the
+  endpoint cannot tell the holder from anybody else who reaches it; whoever reaches the endpoint can hand it a body of
+  the form `groundnote-sealed-endpoint/1`, so the endpoint must not trust a body for its origin alone.
+- No hardening beyond the contract in 4i-4.
 
 **4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
 after `503 caller-store-full` or a lost answer and before the grace, the buffer zeroed after. Tests: `caller` end to end
