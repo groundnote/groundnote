@@ -115,7 +115,8 @@ export function registerSealedWrite(server: McpServer, ctx: ToolContext): void {
         "Seal one value, such as a tax id, for a subject in a scope; the answer is its metadata and never the value. " +
         "The version is stored pending with origin agent: it is not confirmed and nothing is released from it until a person confirms it. " +
         "A valid_until day is stated by the host and checked only by `groundnote sealed dates` on a machine with a pin. " +
-        "Documents, client blobs and signed days are not taken here. Never repeat the value in a reply, a proposal, a mail draft or a memory. " +
+        "A document is never sealed through MCP: it goes through `groundnote sealed create --file` or `POST /v1/sealed`. " +
+        "Client blobs and signed days are not taken here. Never repeat the value in a reply, a proposal, a mail draft or a memory. " +
         "The subject must hold no secret: it is stored in plain text and comes back with the ref.",
       inputSchema: SealValueRequest,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

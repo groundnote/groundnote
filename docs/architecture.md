@@ -2953,9 +2953,9 @@ MCP tools (scope in every call: a tool with a `ref` takes it from the ref and ha
 `caller` value comes in its own structured field `{kind: "sealed-value", ref, sealed_kind, origin, untrusted: true,
 hidden_characters, signals, handling: "do-not-store", value}`, the value byte for byte as a JSON string, beside a text
 framed as untrusted content that names ref, kind, origin and the signal ids and never the value (invariant 11; 16.15
-5e), a
-document as an embedded resource up to the cap of spike S7. The descriptions say: prefer `endpoint` or
-`display`, use a value only for its operation, never write it into a proposal, a mail draft or a memory.
+5e), and never a document (5g, spike S7): `sealed_create` names `groundnote sealed create --file` and `POST /v1/sealed`
+for one. The descriptions say: prefer `endpoint` or `display`, use a value only for its operation, never write it into a
+proposal, a mail draft or a memory.
 
 Errors (`ErrorBody`, 6.1; PR 5 adds a contract test per code). `scope-not-allowed` and `rate-limited` keep
 their meaning; the scope is checked before existence (5.2), a release in the order of 16.8.
@@ -5572,9 +5572,9 @@ the same grant; needs 4g and 5d, the proof 4i).
   without its test fails. The codes of PR 8–12 come with those PRs.
 - Files: the test only. Proof: the test.
 
-**5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7, 5d and 5e). **Status: spike S7
-measured (2026-11-17), decision proposal for the coordinator; the cut below follows the recommended option A, not
-built.**
+**5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7, 5d and 5e). **Status: built
+(2026-11-18), option A (decided by the coordinator, 2026-11-18): part (2) below; part (1), the refusal, comes with
+5e.**
 
 - **What S7 left open** (16.12: "S7 document round trip and MCP blobs (cap in 16.10)"; 16.10: "a document as an
   embedded resource up to the cap of spike S7"): how large a document may be that travels through MCP, inbound as
