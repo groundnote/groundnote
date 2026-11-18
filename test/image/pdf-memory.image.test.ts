@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -43,7 +43,9 @@ it.runIf(IMAGE === "" && process.env.GROUNDNOTE_REQUIRE_IMAGE === "1")("has an i
 describe.skipIf(IMAGE === "")(`image ${IMAGE}${PLATFORM === "" ? "" : ` (${PLATFORM})`}, PDF memory`, () => {
   it(`keeps no memory of ${String(BOMBS)} PDF bombs, each stopped at the memory bound`, async () => {
     const dir = tempDir("groundnote-pdf-memory-");
-    writeFileSync(join(dir, "bomb.pdf"), pdfBomb(400));
+    // The image's user (10001) reads the bomb through a read-only bind mount.
+    chmodSync(dir, 0o755);
+    writeFileSync(join(dir, "bomb.pdf"), pdfBomb(400), { mode: 0o644 });
     const platform = PLATFORM === "" ? [] : ["--platform", PLATFORM];
     const { stdout } = await execFileP(
       "docker",

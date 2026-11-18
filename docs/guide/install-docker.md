@@ -212,8 +212,8 @@ image carries the runtime but not the model. The model runs inside the container
 
 3. Give the container enough memory. After loading, the process takes about 1.6 GB (311m) or 0.85 GB (97m).
    Each PDF attachment is read by a short-lived process of its own, which takes up to about 0.35 GB while a large
-   one is read and gives it all back when it ends (measured in this image). Set a limit of at least 3 GB for the 311m model, or use the 97m model
-   on a smaller host, then restart so the service reads the new config:
+   one is read and gives it all back when it ends (measured in this image). Set a limit of at least 3 GB for the
+   311m model, or use the 97m model on a smaller host, then restart so the service reads the new config:
 
    ```sh
    docker update --memory 3g --memory-swap 3g groundnote

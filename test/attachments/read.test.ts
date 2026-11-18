@@ -27,7 +27,7 @@ describe("the text layer of a PDF", () => {
     expect(await pdfTextLayer(Buffer.from("%PDF-1.4\n1 0 obj << /Type /Catalog >> trailer garbage"))).toMatchObject({ kind: "none" });
   });
 
-  it("terminates the parsing worker at the time limit", async () => {
+  it("kills the parsing process at the time limit", async () => {
     expect(await pdfTextLayer(pdfWithPages([OFFER]), { ...PDF_LIMITS, timeoutMs: 1 })).toEqual({ kind: "none", reason: "timeout" });
   });
 
@@ -38,21 +38,17 @@ describe("the text layer of a PDF", () => {
 });
 
 describe("a PDF whose stream inflates far beyond its size", () => {
-  it("is stopped at the memory bound of the process, as too-much-memory, while a normal file still reads", async () => {
+  it("is stopped at the memory bound of the parsing process, as too-much-memory, while a normal file still reads", async () => {
     const bomb = pdfBomb(400);
     expect(bomb.length).toBeLessThan(1024 * 1024);
     const limits = { ...PDF_LIMITS, maxGrowthBytes: 64 * 1024 * 1024 };
-    const before = process.memoryUsage.rss();
-    let peak = before;
-    const watch = setInterval(() => {
-      peak = Math.max(peak, process.memoryUsage.rss());
-    }, 5);
-    const read = await pdfTextLayer(bomb, limits);
-    clearInterval(watch);
-    expect(read).toEqual({ kind: "none", reason: "too-much-memory" });
-    expect(peak - before).toBeLessThan(250 * 1024 * 1024);
+    expect(await pdfTextLayer(bomb, limits)).toEqual({ kind: "none", reason: "too-much-memory" });
     expect(await pdfTextLayer(pdfWithPages([OFFER]), limits)).toMatchObject({ kind: "text" });
-  }, 30_000);
+    // The bound is the one given: a stream of 100 MB stops at 64 MiB and is read to its end under 1 GiB.
+    const between = pdfBomb(100);
+    expect(await pdfTextLayer(between, limits)).toEqual({ kind: "none", reason: "too-much-memory" });
+    expect(await pdfTextLayer(between, { ...limits, maxGrowthBytes: 1024 * 1024 * 1024 })).toEqual({ kind: "text", text: "Hello world from the end of the stream" });
+  }, 60_000);
 
   it("is parsed outside the calling process, which neither grows by the bound nor keeps anything after three stops", async () => {
     const bomb = pdfBomb(400);
