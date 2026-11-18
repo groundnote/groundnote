@@ -50,8 +50,8 @@ const ArtNumbers = z.object({ top1: Fraction, top5: Fraction }).strict();
 
 /**
  * `POST /ops/eval/nutzen` (eval/nutzen/SCHNITT.md §4): numbers only, no case id, ref, text, quote or source id. The
- * four metrics count proposals; `default_top5` is top5 over confirmed heads only; `stage_b_ran` counts the
- * searches where the instance's stage b ran.
+ * four metrics count proposals; `default_top5` is top5 with an agent's default request (architecture.md §17.8, the
+ * default view of §17.2 since V5); `stage_b_ran` counts the searches where the instance's stage b ran.
  */
 export const EvalUseAnswer = z
   .object({
