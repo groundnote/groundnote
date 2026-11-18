@@ -23,22 +23,25 @@ export function parse(file: string): ts.SourceFile {
 interface Specifier {
   text: string;
   dynamic: boolean;
+  /** `import type` or `export type`, which load nothing; `import { type X }` still loads its module. */
+  typeOnly: boolean;
 }
 
 function specifiers(source: ts.SourceFile): Specifier[] {
   const found: Specifier[] = [];
   const visit = (node: ts.Node): void => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
-      if (ts.isStringLiteral(node.moduleSpecifier)) found.push({ text: node.moduleSpecifier.text, dynamic: false });
+      const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword : node.isTypeOnly;
+      if (ts.isStringLiteral(node.moduleSpecifier)) found.push({ text: node.moduleSpecifier.text, dynamic: false, typeOnly });
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const [argument] = node.arguments;
       // A non-literal argument is recorded as `<computed>`, so a test can refuse it.
-      found.push({ text: argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : "<computed>", dynamic: true });
+      found.push({ text: argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : "<computed>", dynamic: true, typeOnly: false });
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       const expression = node.moduleReference.expression;
-      if (ts.isStringLiteralLike(expression)) found.push({ text: expression.text, dynamic: false });
+      if (ts.isStringLiteralLike(expression)) found.push({ text: expression.text, dynamic: false, typeOnly: false });
     }
     ts.forEachChild(node, visit);
   };
@@ -64,6 +67,13 @@ export function staticRelativeImports(file: string): string[] {
     .map((s) => resolveFrom(file, s.text));
 }
 
+/** Static relative imports that load their module when the file loads: without `import type` and `export type`. */
+export function runtimeRelativeImports(file: string): string[] {
+  return specifiers(parse(file))
+    .filter((s) => !s.dynamic && !s.typeOnly && s.text.startsWith("."))
+    .map((s) => resolveFrom(file, s.text));
+}
+
 /** The specifiers of every dynamic `import()` in a file, as written (`<computed>` for a non-literal). */
 export function dynamicImports(file: string): string[] {
   return specifiers(parse(file))
@@ -79,6 +89,34 @@ export function importGraph(): Map<string, string[]> {
 /** The static import graph of `src/`: file → static relative imports. */
 export function staticImportGraph(): Map<string, string[]> {
   return new Map(sourceFiles().map((file) => [file, staticRelativeImports(file)]));
+}
+
+/** The graph of what each file of `src/` loads when it loads: file → runtime relative imports. */
+export function runtimeImportGraph(): Map<string, string[]> {
+  return new Map(sourceFiles().map((file) => [file, runtimeRelativeImports(file)]));
+}
+
+/** Cycles of `graph`, one per back edge found, as files in order with the first repeated at the end; empty exactly when `graph` has none. */
+export function cycles(graph: ReadonlyMap<string, readonly string[]>): string[][] {
+  const found: string[][] = [];
+  const done = new Set<string>();
+  const path: string[] = [];
+  const onPath = new Set<string>();
+  const visit = (file: string): void => {
+    if (onPath.has(file)) {
+      found.push([...path.slice(path.indexOf(file)), file]);
+      return;
+    }
+    if (done.has(file)) return;
+    path.push(file);
+    onPath.add(file);
+    for (const target of graph.get(file) ?? []) visit(target);
+    onPath.delete(file);
+    path.pop();
+    done.add(file);
+  };
+  for (const file of graph.keys()) visit(file);
+  return found;
 }
 
 /** Transitive relative-import closure of the given files, including the files themselves. */
