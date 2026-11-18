@@ -17,6 +17,7 @@ import { canonicalJson, encryptionRecipients, epochSha256 } from "../../src/seal
 import { listEpochs, sealingHead } from "../../src/sealed/chain-store.js";
 import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
 import { sealEnvelope } from "../../src/sealed/envelope.js";
+import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { readOperation } from "../../src/sealed/operations.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { callTool, mcpClient } from "../e2e/stack.js";
@@ -89,6 +90,9 @@ const DAY = 24 * 60 * 60 * 1000;
 const SCOPES = ["acme", "beta"];
 const SUBJECT = { type: "external", system: "crm", key: "k-1" } as const;
 const OUTCOME = "groundnote-sealed-outcome";
+/** The journal head of the fake holder: one line, its `prev` the genesis (16.18 4i-4a). */
+const HEAD = { state_id: "5".repeat(32), journal_lines: 1, journal_sha256: "6".repeat(64), journal_prev: "0".repeat(64) };
+const POLL = `/keyholder/v1/requests?state_id=${HEAD.state_id}&journal_lines=${String(HEAD.journal_lines)}&journal_sha256=${HEAD.journal_sha256}&journal_prev=${HEAD.journal_prev}`;
 const REPORT = "groundnote-sealed-delivery";
 const FLOORS = { "tax-id": "strict", "floored-id": "strict" } as const;
 const SEALED = {
@@ -342,6 +346,7 @@ function channel(w: World, options: { locked?: readonly string[] } = {}): Channe
   const deps: KeyholderChannelDeps = {
     gate, presence: new ChannelPresence(), scopes: ["acme"], epochs: (scope) => listEpochs(opened(scope)), scopeDb: opened, peer: () => "10.0.0.7", callers: w.callers,
     integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined),
+    journals: new HolderJournals(w.stores.ops.db, jsonLogger(() => undefined)),
   };
   return createKeyholderChannelApp(deps);
 }
@@ -365,7 +370,7 @@ async function channelRefused(answer: Promise<{ status: number; json: unknown }>
 }
 
 async function task(w: World, ch: Channel): Promise<ReleaseTask> {
-  const polled = await call(w, ch, alwaysOn, "GET", "/keyholder/v1/requests");
+  const polled = await call(w, ch, alwaysOn, "GET", POLL);
   expect(polled.status).toBe(200);
   return ReleaseTask.parse(polled.json);
 }
@@ -373,7 +378,7 @@ async function task(w: World, ch: Channel): Promise<ReleaseTask> {
 function outcomeOf(w: World, handed: ReleaseTask, holder: Holder, change: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     v: 1, instance: "inst-a", scope: "acme", holder: holder.id, release_id: handed.release_id, op: handed.op, ref: handed.ref, blob_sha256: handed.blob_sha256,
-    outcome: "released", reason: null, sink: handed.sink, decided_at: w.clock.now.toISOString(), ...change,
+    outcome: "released", reason: null, sink: handed.sink, decided_at: w.clock.now.toISOString(), ...HEAD, ...change,
   };
 }
 
@@ -1078,12 +1083,33 @@ const CASES: Record<string, () => Promise<void>> = {
   "keyholder-busy": async () => {
     const w = await ready();
     const ch = channel(w);
-    const waiting = call(w, ch, alwaysOn, "GET", "/keyholder/v1/requests?wait=20");
+    const waiting = call(w, ch, alwaysOn, "GET", `${POLL}&wait=20`);
     await vi.waitFor(async () => {
-      await channelRefused(call(w, ch, alwaysOn, "GET", "/keyholder/v1/requests"), 503, "keyholder-busy");
+      await channelRefused(call(w, ch, alwaysOn, "GET", POLL), 503, "keyholder-busy");
     }, { timeout: 10_000 });
     await asked(w);
     expect((await waiting).status).toBe(200);
+  },
+
+  "sealed-outcome-journal-behind": async () => {
+    const w = await ready();
+    const ch = channel(w);
+    const one = await handed(w, ch);
+    const two = await handed(w, ch);
+    expect((await call(w, ch, alwaysOn, "POST", OUTCOMES, signedBody(alwaysOn.signing, OUTCOME, outcomeOf(w, one, alwaysOn)))).status).toBe(201);
+    const emptied = outcomeOf(w, two, alwaysOn, { journal_lines: 0, journal_sha256: "0".repeat(64) });
+    await channelRefused(call(w, ch, alwaysOn, "POST", OUTCOMES, signedBody(alwaysOn.signing, OUTCOME, emptied)), 409, "sealed-outcome-journal-behind");
+  },
+
+  "sealed-holder-journal-behind": async () => {
+    const w = await ready();
+    const ch = channel(w);
+    const one = await handed(w, ch);
+    const two = await handed(w, ch);
+    expect((await call(w, ch, alwaysOn, "POST", OUTCOMES, signedBody(alwaysOn.signing, OUTCOME, outcomeOf(w, one, alwaysOn)))).status).toBe(201);
+    const emptied = outcomeOf(w, two, alwaysOn, { journal_lines: 0, journal_sha256: "0".repeat(64) });
+    expect((await call(w, ch, alwaysOn, "POST", OUTCOMES, signedBody(alwaysOn.signing, OUTCOME, emptied))).status).toBe(409);
+    await channelRefused(call(w, ch, alwaysOn, "GET", POLL), 409, "sealed-holder-journal-behind");
   },
 
   "caller-store-full": async () => {
