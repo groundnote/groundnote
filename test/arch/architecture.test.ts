@@ -225,14 +225,22 @@ describe("architecture", () => {
     expect(reached.filter(forbidden)).toEqual([]);
   });
 
-  it("AT2: src/decision/** outside policy/ is imported only by the decision route and src/approval/**", () => {
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
     // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
     // changes only the owner fields of `details` and writes no decision, so it confirms nothing
     // (test/memory/kinds/state-port.test.ts).
-    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts"]);
+    // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
+    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts"]);
     expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file))).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
+    expect((graph.get("src/ops/app.ts") ?? []).filter(isPersonPath)).toEqual(["src/decision/attest.ts"]);
+  });
+
+  it("§17.9 S1: src/trust/** imports nothing of src/decision/**; the decision path calls in, never out", () => {
+    const trust = files.filter(inDir("src/trust"));
+    expect(trust).toContain("src/trust/asks.ts");
+    expect(trust.filter((file) => (graph.get(file) ?? []).some(isDecision))).toEqual([]);
   });
 
   it("AT2c: src/decision/policy/** is imported only by the proposal and retract surfaces and src/approval/**", () => {
