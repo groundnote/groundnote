@@ -8,12 +8,13 @@ import type { HttpsTransport } from "./https.js";
 import type { HeldOutcome, RefusedOutcome } from "./outcomes.js";
 import type { PinAlarm } from "./pins.js";
 import type { Denied } from "./release.js";
+import type { ResealReport } from "./reseal.js";
 import type { CallerRelease, EndpointRelease } from "./sinks.js";
 import { readSpool, SerialWriter, type OpenedState } from "./state.js";
 
 /**
  * Notifier events of the holder (proposal §5.7, docs/architecture.md §16.14 4d-2): every stop, every recipient set it
- * pins, a fresh state, its alarms and a daily digest; the release events join with 4i, the re-seal events with 4j. The
+ * pins, a fresh state, its alarms and a daily digest; the release events of 4i and the re-seal events of 4j. The
  * form is `event-schema.ts`. Every event is spooled in `state_dir/spool/` first and sent in order; one queue keeps two
  * sends of the same line apart.
  */
@@ -149,6 +150,30 @@ export function refusedEvents(refused: RefusedOutcome): EventInput[] {
   if (refused.code === "sealed-outcome-journal-behind") return [{ code: "sealed-holder-journal-behind" }];
   if (refused.outcome !== "released") return [];
   return [{ code: "sealed-release-outcome-refused", reason: refused.code !== null && REFUSED_CODES.has(refused.code) ? refused.code : OTHER_CODE }];
+}
+
+/**
+ * The events of one re-seal run (16.19 4j-4, a6), from its report after the run, content-free: `sealed-reseal-started`,
+ * per skip code one `sealed-reseal-skipped` with the code as `reason` and the number of blobs as `count`, and
+ * `sealed-reseal-ended` with the re-sealed blobs as `count` or `sealed-reseal-halted` with its reason. A skip code of
+ * `UNSIGNED_ALARMS` is also its alarm (16.14 4j), once per scope and code in the process, as a host can raise it at
+ * every run. A run that did not start, or that the host refused, has none.
+ */
+export function resealEvents(scope: string, report: ResealReport, once: Pick<BoundedOnce, "first">): EventInput[] {
+  if (report.verdict === "off" || report.verdict === "refused") return [];
+  const byCode = new Map<string, number>();
+  for (const skipped of report.skipped) byCode.set(skipped.code, (byCode.get(skipped.code) ?? 0) + 1);
+  const skips = [...byCode].flatMap(([code, count]): EventInput[] => {
+    const skipped: EventInput = { code: "sealed-reseal-skipped", scope, reason: code, count };
+    return UNSIGNED_ALARMS.has(code) && once.first(`reseal-alarm ${scope} ${code}`) ? [skipped, { code, scope }] : [skipped];
+  });
+  const last: EventInput = report.verdict === "ended" ? { code: "sealed-reseal-ended", scope, count: report.resealed } : { code: "sealed-reseal-halted", scope, reason: report.reason };
+  return [{ code: "sealed-reseal-started", scope }, ...skips, last];
+}
+
+/** A run that ended by an error `resealScope` threw (a write of the state, `sealed-hash-pin-conflict`): halted with its code. */
+export function resealFailedEvents(scope: string, code: string): EventInput[] {
+  return [{ code: "sealed-reseal-halted", scope, reason: EventCode.safeParse(code).success ? code : OTHER_CODE }];
 }
 
 /** An outcome answered 4xx but 409 that holds up the spool (w14): once per release id, the host's code bounded to the form of a code. */
