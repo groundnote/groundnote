@@ -277,6 +277,22 @@ describe("what the asks page shows and logs (R2, R5, S2)", () => {
     expect(s.acme.prepare("SELECT outcome, refs FROM search_log WHERE operation = 'decide'").all()).toEqual([{ outcome: 200, refs: '["rule/acme-0002@1"]' }]);
   });
 
+  it("V4: shows the weekly list below the asks, marked with its exceptions; the page counts against requests_per_minute", async () => {
+    const s = await setup(["acme"], ["read", "decide"], { requests_per_minute: 2 });
+    insert(s.acme, "classification", { rule_id: "acme-0001", version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: '["payment"]', patterns: "[]", detector: "[]", sender: "internal", sender_basis: "domain", model: null, outcome: "review", reasons: '["payment"]', basis: "exception:payment", classified_at: NOW.toISOString() });
+    use(s.acme, s.agent, "acme-0001", new Date(NOW.getTime() - HOUR));
+    // acme-0002 is used too, but unclassified: the default view holds it, so the list leaves it out.
+    use(s.acme, s.agent, "acme-0002", new Date(NOW.getTime() - HOUR));
+    const page = await (await s.get("/approval/asks?scope=acme")).text();
+    const weekly = page.slice(page.indexOf('<section id="weekly"'));
+    expect(weekly).toContain("Used most this week, not confirmed");
+    expect(weekly).toContain('<li data-rule="acme-0001" data-trust="unconfirmed">');
+    expect(weekly).toContain("Used on 1 grant-day by 1 access. Mandatory exceptions: payment, never on its own the basis for money");
+    expect(weekly).not.toContain("acme-0002");
+    expect((await s.get("/approval/asks?scope=acme")).status).toBe(200);
+    expect((await s.get("/approval/asks?scope=acme")).status).toBe(429);
+  });
+
   it("S1: the dismissal counts against decisions_per_minute", async () => {
     const s = await setup(["acme"], ["read", "decide"], { decisions_per_minute: 1 });
     const first = s.ask(s.acme, "acme-0001", NOW);

@@ -46,6 +46,7 @@ const TOOLS = [
   "sealed_resolve",
   "search_rules",
   "timeline",
+  "trust_weekly",
 ];
 
 function example(version: number, table = "memory_example"): Migration {
