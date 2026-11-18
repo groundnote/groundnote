@@ -8434,9 +8434,14 @@ beyond the cut, proposed for the review:
   operation meets one only now and then, so 8 show any pattern); `HOLDER_DENIED_LINES_PER_OP` = 32 for each other
   bounded code (stop, fresh, list, `max_releases`, caps, `restore`, `display`; it repeats for every request while the
   state stands, so 32 show it). At a code's bound the next one is journaled once per operation, code and window with
-  the code `<code>-suppressed` (more came); later ones are not. Never bounded: a denial with an alarm, a revocation
-  (`-revoked`, `-locked`, `-deleted`), the gate and the floor. A flooding host adds at most 9 lines a day per host
-  code and 33 per other bounded code for an operation. Every denial not journaled (before the operation verified, or
+  the code `<code>-suppressed` (more came); later ones are not. All these codes together, their summary lines
+  included, stop at `OTHER_LINES_PER_OP` = 64 lines per operation and window. A denial with an alarm and the codes of a
+  revocation (`-revoked`, `-locked`, `-deleted`), the gate (`sealed-integrity-gate`, `-gate-off`) and the floor
+  (`sealed-blob-floor`) form a class of their own (decision a of the orchestrator, 2026-11-18): `ALARMED_LINES_PER_OP` =
+  10 lines per operation and code, then one summary line, and no share in the 64, so cap or stop lines never take
+  their room; the alarm itself goes out on every denial through the event path with that path's own bound (4i-6).
+  The class's codes are a fixed set of 6, so an operation has at most 64 + 11 × 6 = 130 `denied` lines in 24 hours,
+  however often the host sends it again. Every denial not journaled (before the operation verified, or
   beyond its code's bound) is kept in a memory of `DENIAL_MEMORY` = 1024 release ids, the least recently
   used going first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
   after a restart, is checked again and may get a second outcome, which the host refuses as `409 sealed-outcome-exists`.
