@@ -112,7 +112,7 @@ describe("openKeyholderChannel", () => {
     const unsigned = await https(port, "/keyholder/v1/chains", "GET", {});
     expect(unsigned).toEqual({ status: 401, body: JSON.stringify({ error: "keyholder-auth" }) });
 
-    const body = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off", ...EMPTY_HEAD });
+    const body = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off", release: "off", ...EMPTY_HEAD });
     const message = Buffer.from(
       canonicalJson({ v: 1, instance: "inst-a", holder, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(body)), at: new Date().toISOString(), nonce: randomBytes(32).toString("hex") }),
       "utf8",

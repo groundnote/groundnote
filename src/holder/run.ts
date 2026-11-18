@@ -126,6 +126,8 @@ export interface HelloFields {
   process: string;
   verify: "on" | "off";
   integrity: "on" | "off";
+  /** Whether the wiring of release was made, not whether the holder file has the block (w21, k3). */
+  release: "on" | "off";
 }
 
 /** The hello through the channel's queue, its head read in the queue's turn right before it is sent (w5, w6). */
@@ -290,7 +292,7 @@ function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventIn
 async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
   const { runtime } = loop;
   try {
-    const fields: HelloFields = { machine: loop.machine, process: loop.process, verify: loop.verify === null ? "off" : "on", integrity: loop.integrity === null ? "off" : "on" };
+    const fields: HelloFields = { machine: loop.machine, process: loop.process, verify: loop.verify === null ? "off" : "on", integrity: loop.integrity === null ? "off" : "on", release: loop.release === null ? "off" : "on" };
     const said = await hello(loop.channel, fields, helloHead(loop.state, loop.release), signal);
     if (said.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(said.status)}`);
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
