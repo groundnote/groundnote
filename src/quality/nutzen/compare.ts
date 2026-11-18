@@ -15,18 +15,29 @@ export interface Measured {
   stages: "a" | "ab";
   /** The embedding model of stage b; null for `a`. */
   model: string | null;
-  metrics: Record<UseMetric, Fraction>;
+  /** A baseline set before V5 has no `default_top1`/`default_top5`: those alarm only after a new `baseline set`. */
+  metrics: Partial<Record<UseMetric, Fraction>>;
   top5_hits: readonly string[];
+  /** Person verdicts on the previous run's unconfirmed heads (§17.8); null where none were read. */
+  unconfirmed_wrong: Fraction | null;
 }
 
 export type Verdict = "ok" | "drift" | "loud" | "no-baseline";
+/** `none`: below {@link MIN_JUDGED} judged heads in the run or the baseline, or a baseline without verdicts. */
+export type WrongVerdict = "ok" | "drift" | "loud" | "none";
 
 export interface Comparison {
+  /** Of the case metrics against a valid baseline (SCHNITT §3.2). */
   verdict: Verdict;
   loud: UseMetric[];
   drift: UseMetric[];
   /** Case ids that lost or won a top-5 hit against the baseline. */
   changed: { lost: string[]; won: string[] };
+  /**
+   * Of `unconfirmed_wrong` (§17.8), apart from `verdict`: its heads are judged in a later copy than the one they were
+   * shown in, so it is read when the case metrics have no baseline, and never turns `no-baseline` into another verdict.
+   */
+  wrong: WrongVerdict;
 }
 
 /** How many cases a metric moved the bad way: hits fewer for top1/top5, hits more for false_hits, unfaithful heads more for quote_fidelity. */
@@ -37,24 +48,48 @@ function worse(metric: UseMetric, base: Fraction, run: Fraction): number {
 }
 
 /** A move of this many cases is loud; one fewer is drift. quote_fidelity has no quiet step: its target is 1. */
-const LOUD_AT: Record<UseMetric, number> = { top1: 2, top5: 2, false_hits: 2, quote_fidelity: 1 };
+const LOUD_AT: Record<UseMetric, number> = { top1: 2, top5: 2, false_hits: 2, quote_fidelity: 1, default_top1: 2, default_top5: 2 };
+
+/** Below this many judged heads `unconfirmed_wrong` says nothing, in the run and in the baseline (§17.8). */
+export const MIN_JUDGED = 20;
 
 export function validFor(baseline: Measured, run: Measured): boolean {
   return baseline.cases_sha256 === run.cases_sha256 && baseline.frozen_sha256 === run.frozen_sha256 && baseline.stages === run.stages && baseline.model === run.model;
 }
 
+/**
+ * Wrong heads beyond what the baseline's share predicts for this run's judged heads, in heads. Read across frozen copies:
+ * the verdicts come from a later copy than the heads, so the case keys of {@link validFor} cannot hold here.
+ */
+function wrongVerdict(baseline: Measured | null, run: Measured): WrongVerdict {
+  const base = baseline?.unconfirmed_wrong ?? null;
+  const now = run.unconfirmed_wrong;
+  if (base === null || now === null || base.denominator < MIN_JUDGED || now.denominator < MIN_JUDGED) return "none";
+  const excess = now.numerator - (base.numerator / base.denominator) * now.denominator;
+  return excess >= 2 ? "loud" : excess >= 1 ? "drift" : "ok";
+}
+
 export function compareUse(baseline: Measured | null, run: Measured): Comparison {
-  if (baseline === null || !validFor(baseline, run)) return { verdict: "no-baseline", loud: [], drift: [], changed: { lost: [], won: [] } };
   const loud: UseMetric[] = [];
   const drift: UseMetric[] = [];
-  for (const metric of Object.keys(LOUD_AT) as UseMetric[]) {
-    const by = worse(metric, baseline.metrics[metric], run.metrics[metric]);
-    if (by >= LOUD_AT[metric]) loud.push(metric);
-    else if (by >= 1) drift.push(metric);
+  const valid = baseline !== null && validFor(baseline, run);
+  if (valid) {
+    for (const metric of Object.keys(LOUD_AT) as UseMetric[]) {
+      const base = baseline.metrics[metric];
+      const now = run.metrics[metric];
+      if (base === undefined || now === undefined) continue;
+      const by = worse(metric, base, now);
+      if (by >= LOUD_AT[metric]) loud.push(metric);
+      else if (by >= 1) drift.push(metric);
+    }
   }
-  const before = new Set(baseline.top5_hits);
-  const after = new Set(run.top5_hits);
-  const changed = { lost: [...before].filter((id) => !after.has(id)).sort(), won: [...after].filter((id) => !before.has(id)).sort() };
-  const verdict: Verdict = loud.length > 0 ? "loud" : drift.length > 0 ? "drift" : "ok";
-  return { verdict, loud, drift, changed };
+  const changed = valid ? changedCases(baseline.top5_hits, run.top5_hits) : { lost: [], won: [] };
+  const verdict: Verdict = !valid ? "no-baseline" : loud.length > 0 ? "loud" : drift.length > 0 ? "drift" : "ok";
+  return { verdict, loud, drift, changed, wrong: wrongVerdict(baseline, run) };
+}
+
+function changedCases(baseline: readonly string[], run: readonly string[]): Comparison["changed"] {
+  const before = new Set(baseline);
+  const after = new Set(run);
+  return { lost: [...before].filter((id) => !after.has(id)).sort(), won: [...after].filter((id) => !before.has(id)).sort() };
 }

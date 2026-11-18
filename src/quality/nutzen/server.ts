@@ -52,7 +52,7 @@ export interface UseScopeReport {
   scope: string;
   error: UseServerError | null;
   cases: UseCounts;
-  metrics: UseNumbers["metrics"];
+  metrics: Record<"top1" | "top5" | "quote_fidelity" | "false_hits", Fraction>;
   by_art: UseNumbers["by_art"];
   reported: {
     recall_at_5: Fraction;
@@ -101,6 +101,22 @@ async function measureOnCopy(deps: UseServerDeps, scope: string, cases: Paramete
   }
 }
 
+/*
+ * The answer keeps the shape hq's reader checks key by key (`groundnote-lesen nutzen`, SCHNITT §4): the four case
+ * metrics, and `default_top5` among the reported numbers, now asked with an agent's default request (architecture.md
+ * §17.8, V5). The other numbers of §17.8 are stage 1's until hq reads them; the verdicts need the previous run's refs,
+ * which never leave the server.
+ */
+function caseMetrics(n: UseNumbers): UseScopeReport["metrics"] {
+  const { top1, top5, quote_fidelity, false_hits } = n.metrics;
+  return { top1, top5, quote_fidelity, false_hits };
+}
+
+function answerReported(n: UseNumbers, durationMs: number): UseScopeReport["reported"] {
+  const { recall_at_5, wrong_top1_message, fidelity_source_unknown, stage_b_ran, vectors_missing } = n.reported;
+  return { recall_at_5, default_top5: n.metrics.default_top5, wrong_top1_message, fidelity_source_unknown, stage_b_ran, vectors_missing, duration_ms: durationMs };
+}
+
 async function measureScope(deps: UseServerDeps, scope: string, stop: () => boolean): Promise<UseScopeReport> {
   const started = performance.now();
   const duration = (): number => Math.round(performance.now() - started);
@@ -116,7 +132,7 @@ async function measureScope(deps: UseServerDeps, scope: string, stop: () => bool
   try {
     const n = await measureOnCopy(deps, scope, cases, stop);
     if (n === "time-budget") return failed(scope, n, duration());
-    return { scope, error: null, cases: n.cases, metrics: n.metrics, by_art: n.by_art, reported: { ...n.reported, duration_ms: duration() } };
+    return { scope, error: null, cases: n.cases, metrics: caseMetrics(n), by_art: n.by_art, reported: answerReported(n, duration()) };
   } catch (error) {
     deps.log.warn("use-watch-failed", { scope, name: error instanceof Error ? error.name : typeof error });
     return failed(scope, "run-failed", duration());
