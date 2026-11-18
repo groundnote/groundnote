@@ -116,7 +116,9 @@ export class KnowledgeService implements KnowledgeReadPort {
     const sections = this.sections(db, target.id, entries, limit, scanned);
     const identifiers = (await this.deps.identity.identifiersOf(scope, current)).filter((i) => i.origin !== "proposed" && i.valid_until === null);
     const shown = Object.values(sections).flatMap((section) => section.items);
-    const confirmed = shown.filter((line) => line.trust.level === "confirmed");
+    // Filtered before the section limit: in view `all` held proposals would otherwise push confirmed lines out of the hash.
+    const confirmedEntries = entries.filter((e) => e.line.trust.level === "confirmed");
+    const confirmed = Object.values(this.sections(db, target.id, confirmedEntries, limit, scanned)).flatMap((section) => section.items);
     const input_hash = sha256(JSON.stringify({ entity: current, version: row.version, lines: confirmed.map((line) => [line.ref, line.origin, line.recheck, line.corroborated_by]), identifiers: identifiers.map((i) => [i.kind, i.system, i.value]) }));
     const envelope = await this.envelope(scope, [current], shown.length, Object.values(sections).some((section) => section.truncated));
     const path = pathOf(db, target.id).map((step) => ("redacted" in step ? { ref: step.ref, name: REDACTED_TEXT } : { ref: entityRef(step.id), name: step.name }));
@@ -182,7 +184,8 @@ export class KnowledgeService implements KnowledgeReadPort {
     db.transaction(() => {
       db.prepare("INSERT OR REPLACE INTO knowledge_page (entity, input_hash, built_at, body) VALUES (?, ?, ?, ?)").run(current, page.input_hash, page.built_at, JSON.stringify({ summary: null }));
       const ref = db.prepare("INSERT OR IGNORE INTO knowledge_page_ref (entity, rule) VALUES (?, ?)");
-      for (const line of shown) ref.run(current, unversioned(line.ref));
+      // the summary may cite a confirmed line the section limit kept off this page: its redaction must purge the row too
+      for (const line of [...shown, ...confirmed]) ref.run(current, unversioned(line.ref));
     })();
     const writer = this.deps.summary;
     if (writer === undefined || !this.deps.config.memory.knowledge_page.summary || confirmed.length === 0) return;
@@ -215,7 +218,7 @@ export class KnowledgeService implements KnowledgeReadPort {
     const found = await this.standing(scope, query.entity);
     if (found === null) return { ...(await this.envelope(scope, [], 0, false)), items: [], truncated: false };
     const { ref: current, id, db } = found;
-    const entries = await this.list({ scope, entity: current, includeProposed: true, defaultView: view === "default",...(query.from === undefined ? {} : { from: query.from }), ...(query.to === undefined ? {} : { to: query.to }) });
+    const entries = await this.list({ scope, entity: current, includeProposed: true, defaultView: view === "default", ...(query.from === undefined ? {} : { from: query.from }), ...(query.to === undefined ? {} : { to: query.to }) });
     const items: Timeline["items"] = [...this.sourcesOf(db, id, query), ...entries.map((entry) => timelineEntry(entry))];
     items.sort((a, b) => a.at.localeCompare(b.at));
     const limit = query.limit ?? TIMELINE_DEFAULT_LIMIT;

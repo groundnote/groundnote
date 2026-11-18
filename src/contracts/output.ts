@@ -119,7 +119,7 @@ export const KnowledgePage = z
       })
       .strict(),
     built_at: Instant,
-    /** Hash over every version, identifier and link that went in; a cache key, never a truth. */
+    /** Hash over the confirmed lines only (per section limit, the same in every view), identifiers and entity version; a cache key, never a truth. */
     input_hash: z.string().regex(/^[0-9a-f]{64}$/),
   })
   .strict();

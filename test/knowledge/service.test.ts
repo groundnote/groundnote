@@ -213,6 +213,24 @@ describe("knowledge page (docs/memory.md §5)", () => {
     expect(shown?.summary).toEqual([{ text: "About rule/acme-0001@1.", refs: ["rule/acme-0001@1"] }]);
     expect(asked).toHaveLength(1);
   });
+
+  it("keeps one hash for both views when held proposals fill a section's limit in view all", async () => {
+    const asked: string[][] = [];
+    const writer: SummaryWriter = { write: (lines) => { asked.push(lines.map((l) => l.ref)); return Promise.resolve(lines.map((l) => ({ text: `About ${l.ref}.`, refs: [l.ref] }))); } };
+    const w = world({ summary: writer, summaryOn: true, sectionLimit: 1 });
+    const at = { entities: [`entity/${w.org}`] };
+    w.entries.add(SCOPE, entry(line(1, "rule", "2026-04-01T09:00:00Z")), at);
+    w.entries.add(SCOPE, entry(line(2, "rule", "2026-04-02T09:00:00Z", { origin: "proposed" })), { ...at, held: true });
+    const all = await w.service.page(SCOPE, `entity/${w.org}`, "write", "all");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const shown = await w.service.page(SCOPE, `entity/${w.org}`, "write", "default");
+    expect(all?.sections.rules.items.map((l) => l.ref)).toEqual(["rule/acme-0002@1"]);
+    expect(shown?.sections.rules.items.map((l) => l.ref)).toEqual(["rule/acme-0001@1"]);
+    expect(shown?.input_hash).toBe(all?.input_hash);
+    expect(shown?.summary).toEqual([{ text: "About rule/acme-0001@1.", refs: ["rule/acme-0001@1"] }]);
+    expect(asked).toEqual([["rule/acme-0001@1"]]);
+    expect(w.db.prepare("SELECT rule FROM knowledge_page_ref ORDER BY rule").pluck().all()).toEqual(["rule/acme-0001", "rule/acme-0002"]);
+  });
 });
 
 describe("timeline (docs/memory.md §9)", () => {
