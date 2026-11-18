@@ -121,6 +121,8 @@ export interface HolderChannelOut {
   verify: "on" | "off" | null;
   /** `integrity_gate` of the holder's file from its last hello (16.16 4f-1e-2b-2); null before one. */
   integrity: "on" | "off" | null;
+  /** Whether release runs on the holder, from its last hello (16.18 4i-6c, w21); null before one. */
+  release: "on" | "off" | null;
 }
 
 function channelOf(channel: KeyholderChannelView | undefined, id: string, now: Date): HolderChannelOut | null {
@@ -136,6 +138,7 @@ function channelOf(channel: KeyholderChannelView | undefined, id: string, now: D
     duplicate: channel.presence.duplicate(id, now),
     verify: seen.verify,
     integrity: seen.integrity,
+    release: seen.release,
   };
 }
 

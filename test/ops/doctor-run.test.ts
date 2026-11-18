@@ -225,6 +225,7 @@ describe("groundnote doctor", () => {
       "sealed-holder-duplicate": "skip",
       "sealed-holder-verify-off": "skip",
       "sealed-holder-integrity": "skip",
+      "sealed-holder-release": "skip",
       "sealed-unverified": "skip",
       "sealed-verify-failed": "skip",
       "sealed-blob-partly-readable": "skip",

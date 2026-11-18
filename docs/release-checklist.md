@@ -76,7 +76,8 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 | 4h: revocation past the host, receipts, `reset-state` until `resend` | MacBook, controlling the always-on holder over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof" |
 | 4f-1: manifest signed with Touch ID; the reporter as root | MacBook; disposable VM | as §16.16 names it | §16.16 |
 | 4f-2: root-session push | disposable VM | as §16.14 4f-2 names it | §16.14 4f-2 |
-| 4i, 4j, 5e | always-on holder, test instance | the scripts these PRs bring | their rows of §16.14 and §16.15 |
+| 4i (4i-7): release into a local test endpoint with the hardware key, a stop refusing the next request, the `release` block gone again | always-on holder, controlling the test instance's host over ssh | `bash $S/tresor-nachweis.sh --freigabe --groundnote <gn> --host <ssh target> --host-groundnote <gn on the host>` (guide [holder-release.md](guide/holder-release.md)) | §16.18 4i-7 |
+| 4j, 5e | always-on holder, test instance | the scripts these PRs bring | their rows of §16.14 and §16.15 |
 | Spike S3 reboot of the always-on holder | always-on holder | `zsh ~/.groundnote-spike/s3-neustart.sh vorher`, reboot, `… nachher` | §16.12 "Open spike points" |
 
 - [ ] Every row passed and is recorded: each script's result file says passed, and

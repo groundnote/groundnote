@@ -199,6 +199,7 @@ export const CHECK_IDS = [
   "sealed-holder-duplicate",
   "sealed-holder-verify-off",
   "sealed-holder-integrity",
+  "sealed-holder-release",
   "sealed-unverified",
   "sealed-verify-failed",
   "sealed-blob-partly-readable",

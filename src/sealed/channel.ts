@@ -183,6 +183,9 @@ export const ChannelHello = z
     // `integrity_gate` of the holder's file (16.16 4f-1e-2b-2 point 4): required, so host and holder are updated
     // together, as for `verify` (decided by the coordinator, 2026-11-17); doctor `sealed-holder-integrity`.
     integrity: z.enum(["on", "off"]),
+    // Whether the holder made its wiring of release (16.18 4i-6c, w21): required as `integrity` is (k3, decided by the
+    // coordinator, 2026-11-18); doctor `sealed-holder-release`.
+    release: z.enum(["on", "off"]),
     // The journal's head with the `state_id` (16.18 4i-4, S7): required, so host and holder are updated together (c2,
     // decided by the coordinator, 2026-11-18).
     ...JournalHead.shape,
@@ -369,6 +372,7 @@ export interface HolderPresence {
   state_id: string | null;
   verify: ChannelHello["verify"] | null;
   integrity: ChannelHello["integrity"] | null;
+  release: ChannelHello["release"] | null;
 }
 
 /** Process values that alternate within this span mean two processes run as one holder (16.14 4d-1, R17). */
@@ -381,11 +385,11 @@ export class ChannelPresence {
 
   contact(holder: string, peer: string | null, now: Date): void {
     const known = this.current.get(holder);
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null, integrity: known?.integrity ?? null });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null, integrity: known?.integrity ?? null, release: known?.release ?? null });
   }
 
   hello(holder: string, hello: ChannelHello, peer: string | null, now: Date): void {
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify, integrity: hello.integrity });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify, integrity: hello.integrity, release: hello.release });
     const window = this.window(holder, now);
     if (window.at(-1)?.process !== hello.process) window.push({ process: hello.process, at: now.getTime() });
     this.changes.set(holder, window);

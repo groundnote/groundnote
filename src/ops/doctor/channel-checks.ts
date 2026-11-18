@@ -80,8 +80,18 @@ function integrityFinding(facts: ChannelFacts, list: KeyholderList): Finding {
   return ok("sealed-holder-integrity", `every key holder seen (${String(seen.length)}) runs the integrity gate`);
 }
 
+/**
+ * A holder whose last hello said `release: on` releases values (16.18 4i-6c, w21): the `release` block stands on the
+ * always-on holder only for the operator proof and is removed after it (c1 of 4i), so `on` is a warning while it lasts.
+ */
+function releaseFinding(list: KeyholderList): Finding {
+  const seen = list.holders.filter((holder) => holder.channel?.release === "on");
+  if (seen.length === 0) return ok("sealed-holder-release", "no key holder runs release");
+  return warn("sealed-holder-release", `key holder ${seen.map((holder) => holder.id).join(", ")} runs release and hands values to its sinks`, "after the proof remove the release block from the holder's file and restart `keyholder run` (guide holder-release.md)");
+}
+
 export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
-  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity"] as const;
+  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity", "sealed-holder-release"] as const;
   if (!facts.host) return ids.map((id) => skip(id, NO_HOST));
   if (facts.config?.sealed === undefined) return ids.map((id) => skip(id, facts.config === undefined ? "groundnote.json unreadable (see config-file)" : "no sealed block in groundnote.json"));
   if (facts.list === null) return ids.map((id) => skip(id, "the service did not answer (see ops-socket)"));
@@ -89,5 +99,5 @@ export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
     const code = shownCode(facts.list.code);
     return ids.map((id) => warn(id, `the service gave no key holder list: ${code}`, "see `groundnote keyholder list`"));
   }
-  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list)];
+  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list), releaseFinding(facts.list.list)];
 }

@@ -392,7 +392,7 @@ describe("keyholder list with the key-holder channel (16.14 4d-1)", () => {
 
   function channelView(): KeyholderChannelView {
     const presence = new ChannelPresence();
-    const hello = (process: string) => ({ machine: "machine-host-1", process: process.repeat(32), state_id: "e".repeat(32), verify: "off" as const, integrity: "on" as const, ...EMPTY_HEAD });
+    const hello = (process: string) => ({ machine: "machine-host-1", process: process.repeat(32), state_id: "e".repeat(32), verify: "off" as const, integrity: "on" as const, release: "on" as const, ...EMPTY_HEAD });
     presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-3));
     presence.hello("h-test0002", hello("2"), "10.0.0.9", seen(-2));
     presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-1));
@@ -410,13 +410,13 @@ describe("keyholder list with the key-holder channel (16.14 4d-1)", () => {
     const listed = JSON.parse(c.out.pop() ?? "") as { holders: { id: string; channel: unknown }[]; channel: unknown };
     expect(listed.channel).toEqual({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" });
     expect(listed.holders.map((h) => [h.id, h.channel])).toEqual([
-      ["h-test0002", { last_contact: seen(-1).toISOString(), peer: "10.0.0.9", machine: "machine-host-1", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: "machine-id", duplicate: true, verify: "off", integrity: "on" }],
+      ["h-test0002", { last_contact: seen(-1).toISOString(), peer: "10.0.0.9", machine: "machine-host-1", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: "machine-id", duplicate: true, verify: "off", integrity: "on", release: "on" }],
       ["h-test0003", null],
     ]);
     expect(await run(c, "keyholder list", [])).toBe(0);
     const human = c.err.join("");
     expect(human).toContain(`channel open on 10.0.0.2:8443, TLS key SPKI SHA-256 ${PIN}`);
-    expect(human).toContain("same machine as the host (machine-id); two processes alternate");
+    expect(human).toContain("same machine as the host (machine-id); two processes alternate; verification off; release on");
     expect(human).toContain("channel   no contact since the service started");
   });
 
