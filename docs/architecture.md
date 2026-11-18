@@ -2198,7 +2198,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`; strict epoch 1 too since 0042; none for an epoch a stored rebase voided or a standard epoch whose `strict_epoch` it voided, `sealed-epoch-voided`) | service, `submitPinConfirm` storing what the interactive holder signed (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`, D423) | 2b (D421) |
 | `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
 | `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
-| `sealed_reseal_map` | `run_id`, `entry_id`, `n`, `old_sha256`, `new_sha256` (at most one row per `new_sha256`), `holder_id`, `statement` (`SealedResealMap`), `signature`, `received_at` (scope migration 0052; append-only by trigger; exported with every column, the statement holding no label and no value) | `src/sealed/reseal.ts`, storing what the re-sealing holder signed (16.14 4j, 4e-1b) | 4 |
+| `sealed_reseal_map` | `run_id`, `entry_id`, `n`, `old_sha256`, `new_sha256` (at most one row per `new_sha256`), `holder_id`, `statement` (`SealedResealMap`), `signature`, `received_at` (scope migration of 4j, the next free number when it is built; append-only by trigger; exported with every column, the statement holding no label and no value) | `src/sealed/reseal.ts`, storing what the re-sealing holder signed (16.14 4j, 4e-1b) | 4 |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version_dates` | `entry_id`, `n` (at most one row per version), `statement` (`SealedDates`), `signature`, `signer_fingerprint`, `received_at` (scope migration 0048, 16.14 4e-1b) | `src/sealed/store.ts`, storing in the version's transaction what a signer signed; not authoritative: the holder pins the statements it saw (16.14 4e-1b) | 4 |
@@ -3767,14 +3767,15 @@ below (F4 and F5 by the operator).
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
 - **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0048 4e-1b, scope 0051 4g,
-  scope 0052 4j, ops 0044 4f-1, ops 0045 4i-4a (16.18, R10) (scope 0045 is taken by the extraction need, D436, scope 0047 by the extraction pass, D438;
+  scope 0052 4j (no longer, see the end of this item), ops 0044 4f-1, ops 0045 4i-4a (16.18, R10) (scope 0045 is taken by the extraction need, D436, scope 0047 by the extraction pass, D438;
   ops 0043 by the agent grants, D433). Scope 0049 is taken by the guard of a move request to a redacted parent
   (docs/redaction.md §2), so 4g moves to 0050 and 4j to 0051 (decided by the orchestrator, 2026-11-15). Scope 0050 is
   taken by the guard of a move request on a redacted entity (docs/redaction.md §2), so 4g moves on to 0051 and 4j to
   0052 (decided by the orchestrator, 2026-11-15). 4g and 4j held 0048 and 0049 until 4e-1b came before them (decided by the
   coordinator on 2026-11-12): `migrate()` stops with `MigrationGapError` when a known migration at or below a file's
   `schema_version` never ran in it (`src/db/migrate.ts`), so a number must not land after a higher one of the same kind. Before every push against `main` the numbers are checked against
-  `origin/main`.
+  `origin/main`. Scope 0052 is taken by `trust_ask` (D445) and 0053 by the re-measure of open extraction jobs (D447), so
+  4j takes the next free scope number when it is built; no number is reserved for it any more.
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
   covers them as it covered 3b (AGENTS.md).
@@ -3885,7 +3886,7 @@ never touch the same files at the same time.
 | 4g release on the host | 4b, 4d-1, 4e-1b | scope 0051 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | ops 0045 (4i-4a, 16.18) | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
-| 4j re-seal of `standard` | 4i | scope 0052 | – | always-on holder's machine |
+| 4j re-seal of `standard` | 4i | scope, next free number | – | always-on holder's machine |
 
 **4a Contract: statements, pure checks** (built 2026-11-11; the schemas in 16.5 and 16.8, the functions below 16.5).
 No route, no migration, no process, no config key. Proposed and built so, open for the review: the ids `ReleaseId`
@@ -5235,7 +5236,7 @@ proposed and built so, open for the review:
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
-- Migration scope `0052-sealed-reseal`: `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map` (16.4),
+- Migration scope `<next free>-sealed-reseal` (0052 and 0053 are taken, 16.14 migrations): `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map` (16.4),
   each append-only by trigger; the three join `EXPORTED_TABLES` with every column (`groundnote-export/4`).
 - Files, host: `src/sealed/reseal.ts`, the only writer of the three tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
@@ -5446,7 +5447,7 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   personal data inside the grant's scope, the reach 16.10 gives `read`; a right of its own would change the maxima of
   16.7 (issue #82). Never: value, content, file name, exact size, label, release history, blob hash or signer.
 - Migration none: the subject filter uses `sealed_version_subject_ref` of scope 0040; an index found needed comes after
-  4j's 0052 (16.14, migrations). Config none. Codes: reused only.
+  4j's migration (16.14, migrations). Config none. Codes: reused only.
 - Tests: `test/http/sealed-read.test.ts`: the order; one byte-equal `scope-not-allowed` for an existing and an unknown
   sid; a ref without `@n` resolves to the last confirmed version (fixture `confirm` rows, R8), a newer `pending` one
   does not displace it, none confirmed is `409 sealed-pending`; pages of 50 with `next`; the filters; an entry of a
@@ -5487,7 +5488,7 @@ the review:
   subjects asked), then matches the current subject row of the version shown, so an entry whose shown version has
   another subject is left out. Residual (decided by the orchestrator, 2026-11-17): where a subject filter meets only old
   subject rows, every such candidate is read and checked on its own per request, up to every entry of the scope; an
-  index or an upper bound comes with migration 0052. The external form `<system>:<key>` is built from the constants of
+  index or an upper bound comes with the migration of 4j. The external form `<system>:<key>` is built from the constants of
   `Subject` in `src/sealed/statements.ts`.
 - The routes share one helper with `GET /v1/sealed/dates` for the grant's scope, `scope-locked` and `sealed-scope-off`, and
   answer the existence codes with the statuses of `OPERATION_STATUS` (`src/sealed/refusals.ts`); a grant without `read`

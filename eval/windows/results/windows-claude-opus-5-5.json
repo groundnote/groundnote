@@ -1,0 +1,314 @@
+{
+  "model": "claude-opus-5-5",
+  "path": "claude -p (subscription)",
+  "mails": 4,
+  "characters": 481430,
+  "planted": 40,
+  "at_seam_20000": 16,
+  "arms": {
+    "20000": {
+      "windows": 32,
+      "calls": 32,
+      "windows_retried": 0,
+      "windows_rejected": 0,
+      "refused_issue_codes": {},
+      "recall_any": "40/40",
+      "recall_commitment": "40/40",
+      "due_correct": "40/40",
+      "amount_correct": "40/40",
+      "recall_at_seam": "16/16",
+      "recall_inside": "24/24",
+      "entries_accepted": 48,
+      "entries_removed_as_overlap": 16,
+      "entries_not_planted": 8,
+      "duplicates_of_planted": 0,
+      "tokens": {
+        "input_tokens": 984990,
+        "output_tokens": 62009,
+        "cache_read_input_tokens": 649588,
+        "cache_creation_input_tokens": 335322,
+        "cost_usd": null
+      },
+      "output_tokens_per_call": 1938,
+      "full_windows": 27,
+      "output_tokens_per_full_window": 2072,
+      "output_tokens_max_call": 4371,
+      "per_window": [
+        {
+          "chars": 124,
+          "output_tokens": 861,
+          "calls": 1
+        },
+        {
+          "chars": 19593,
+          "output_tokens": 2966,
+          "calls": 1
+        },
+        {
+          "chars": 19743,
+          "output_tokens": 2238,
+          "calls": 1
+        },
+        {
+          "chars": 18657,
+          "output_tokens": 1541,
+          "calls": 1
+        },
+        {
+          "chars": 19910,
+          "output_tokens": 2167,
+          "calls": 1
+        },
+        {
+          "chars": 19245,
+          "output_tokens": 1563,
+          "calls": 1
+        },
+        {
+          "chars": 19995,
+          "output_tokens": 1962,
+          "calls": 1
+        },
+        {
+          "chars": 11288,
+          "output_tokens": 284,
+          "calls": 1
+        },
+        {
+          "chars": 124,
+          "output_tokens": 1275,
+          "calls": 1
+        },
+        {
+          "chars": 19211,
+          "output_tokens": 1193,
+          "calls": 1
+        },
+        {
+          "chars": 19370,
+          "output_tokens": 4371,
+          "calls": 1
+        },
+        {
+          "chars": 19052,
+          "output_tokens": 1516,
+          "calls": 1
+        },
+        {
+          "chars": 19281,
+          "output_tokens": 2170,
+          "calls": 1
+        },
+        {
+          "chars": 19512,
+          "output_tokens": 2132,
+          "calls": 1
+        },
+        {
+          "chars": 19789,
+          "output_tokens": 1077,
+          "calls": 1
+        },
+        {
+          "chars": 11377,
+          "output_tokens": 405,
+          "calls": 1
+        },
+        {
+          "chars": 124,
+          "output_tokens": 769,
+          "calls": 1
+        },
+        {
+          "chars": 19755,
+          "output_tokens": 1611,
+          "calls": 1
+        },
+        {
+          "chars": 19549,
+          "output_tokens": 2169,
+          "calls": 1
+        },
+        {
+          "chars": 19938,
+          "output_tokens": 2128,
+          "calls": 1
+        },
+        {
+          "chars": 19982,
+          "output_tokens": 4294,
+          "calls": 1
+        },
+        {
+          "chars": 19881,
+          "output_tokens": 4212,
+          "calls": 1
+        },
+        {
+          "chars": 19499,
+          "output_tokens": 1083,
+          "calls": 1
+        },
+        {
+          "chars": 9851,
+          "output_tokens": 2411,
+          "calls": 1
+        },
+        {
+          "chars": 124,
+          "output_tokens": 757,
+          "calls": 1
+        },
+        {
+          "chars": 19518,
+          "output_tokens": 1673,
+          "calls": 1
+        },
+        {
+          "chars": 19287,
+          "output_tokens": 2236,
+          "calls": 1
+        },
+        {
+          "chars": 19895,
+          "output_tokens": 4224,
+          "calls": 1
+        },
+        {
+          "chars": 19888,
+          "output_tokens": 2209,
+          "calls": 1
+        },
+        {
+          "chars": 19714,
+          "output_tokens": 2204,
+          "calls": 1
+        },
+        {
+          "chars": 19517,
+          "output_tokens": 1886,
+          "calls": 1
+        },
+        {
+          "chars": 11691,
+          "output_tokens": 422,
+          "calls": 1
+        }
+      ],
+      "list_usd_of_cli_usage": 3.05,
+      "seconds": 168
+    },
+    "60000": {
+      "windows": 16,
+      "calls": 16,
+      "windows_retried": 0,
+      "windows_rejected": 0,
+      "refused_issue_codes": {},
+      "recall_any": "40/40",
+      "recall_commitment": "40/40",
+      "due_correct": "40/40",
+      "amount_correct": "40/40",
+      "recall_at_seam": "16/16",
+      "recall_inside": "24/24",
+      "entries_accepted": 53,
+      "entries_removed_as_overlap": 0,
+      "entries_not_planted": 13,
+      "duplicates_of_planted": 0,
+      "tokens": {
+        "input_tokens": 922902,
+        "output_tokens": 62541,
+        "cache_read_input_tokens": 612707,
+        "cache_creation_input_tokens": 310139,
+        "cost_usd": null
+      },
+      "output_tokens_per_call": 3909,
+      "full_windows": 8,
+      "output_tokens_per_full_window": 5781,
+      "output_tokens_max_call": 7573,
+      "per_window": [
+        {
+          "chars": 124,
+          "output_tokens": 1461,
+          "calls": 1
+        },
+        {
+          "chars": 58862,
+          "output_tokens": 7520,
+          "calls": 1
+        },
+        {
+          "chars": 59484,
+          "output_tokens": 2767,
+          "calls": 1
+        },
+        {
+          "chars": 5509,
+          "output_tokens": 4253,
+          "calls": 1
+        },
+        {
+          "chars": 124,
+          "output_tokens": 1541,
+          "calls": 1
+        },
+        {
+          "chars": 58798,
+          "output_tokens": 7383,
+          "calls": 1
+        },
+        {
+          "chars": 59136,
+          "output_tokens": 5386,
+          "calls": 1
+        },
+        {
+          "chars": 5063,
+          "output_tokens": 517,
+          "calls": 1
+        },
+        {
+          "chars": 124,
+          "output_tokens": 744,
+          "calls": 1
+        },
+        {
+          "chars": 59845,
+          "output_tokens": 7573,
+          "calls": 1
+        },
+        {
+          "chars": 59889,
+          "output_tokens": 5357,
+          "calls": 1
+        },
+        {
+          "chars": 3316,
+          "output_tokens": 3750,
+          "calls": 1
+        },
+        {
+          "chars": 124,
+          "output_tokens": 1486,
+          "calls": 1
+        },
+        {
+          "chars": 59590,
+          "output_tokens": 7423,
+          "calls": 1
+        },
+        {
+          "chars": 59173,
+          "output_tokens": 2838,
+          "calls": 1
+        },
+        {
+          "chars": 4030,
+          "output_tokens": 2542,
+          "calls": 1
+        }
+      ],
+      "list_usd_of_cli_usage": 2.92,
+      "seconds": 169
+    }
+  }
+}
