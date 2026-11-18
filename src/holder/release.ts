@@ -237,6 +237,10 @@ function deny(reason: Reason, code: string, alarm: ReservedCode | null = null): 
   return { verdict: "denied", reason, code, alarm };
 }
 
+function isDenied(result: unknown): result is Denied {
+  return typeof result === "object" && result !== null && "verdict" in result && result.verdict === "denied";
+}
+
 /** A failure after the journal line: the release id is spent, the answer is a denial with its reason. */
 const afterLine = (reason: Reason, code: string, alarm: AfterLineAlarm | null): Denied => ({ verdict: "denied", reason, code, alarm });
 
@@ -268,9 +272,9 @@ const decided = new WeakSet<object>();
 /**
  * The decisions of one holder process. Its queue is its own `SerialWriter`, never the state's writer (S3 of the 4i-2
  * review): a decision waits for state writes through `state.writer`, so sharing one queue would stall it on itself.
- * 4j's re-seal runs its blobs through `decide` of the same instance (R13). One instance per `OpenedState` (16.18 4i-6a,
- * w3): a second queue would let two decisions run at once; one process holds the lock of one `state_dir`, so this is
- * one per process.
+ * 4j's re-seal runs its blobs through `turn` of the same instance, one turn per item (R13, j1 of 16.19): a turn that
+ * takes no `ReleaseTask` and writes no journal line. One instance per `OpenedState` (16.18 4i-6a, w3): a second queue
+ * would let two decisions run at once; one process holds the lock of one `state_dir`, so this is one per process.
  */
 export class ReleaseDecisions {
   private readonly queue = new SerialWriter();
@@ -291,18 +295,10 @@ export class ReleaseDecisions {
    * the error goes to the caller, while the line stands (a repeat is `replay`). No caller outside the tests before 4i-6.
    */
   async release<T>(task: ReleaseTask, handOver: HandOver<T>, record: RecordOutcome): Promise<Denied | Released<T>> {
-    const opened = await this.queue.run(async () => {
-      const before = this.deps.state.journal().has(task.release_id);
-      const result = await this.inTurn(task, (passed) => this.content(task, passed));
-      const journaled = !before && this.deps.state.journal().has(task.release_id);
-      try {
-        await record({ task, verdict: result.verdict === "opened" ? { verdict: "released" } : result, journaled });
-      } catch (error) {
-        if (result.verdict === "opened") result.value.fill(0);
-        throw error;
-      }
-      return result;
-    });
+    const zero = (result: Denied | Opened): void => {
+      if (result.verdict === "opened") result.value.fill(0);
+    };
+    const opened = await this.queue.run(() => this.inTurn(task, (passed) => this.content(task, passed), record, zero));
     if (opened.verdict === "denied") return opened;
     try {
       return { verdict: "released", handed: await handOver(opened.value, opened.kind) };
@@ -313,10 +309,19 @@ export class ReleaseDecisions {
 
   /**
    * Decides `task` in the queue: the steps of 4i-2, then `after` with the passed decision in the same turn of the queue,
-   * so the steps of 4i-3 and the journal line come before the next decision starts (B1).
+   * so the steps of 4i-3 and the journal line come before the next decision starts (B1); `record` gets the outcome in
+   * that turn, as for `release`, so a journaled `denied` line never goes without its outcome (j1 of 16.19).
    */
-  decide<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
-    return this.queue.run(() => this.inTurn(task, after));
+  decide<T>(task: ReleaseTask, after: (passed: Passed) => Promise<Denied | T>, record: RecordOutcome): Promise<Denied | T> {
+    return this.queue.run(() => this.inTurn(task, after, record));
+  }
+
+  /**
+   * One turn of the decisions' queue for work that is no release (the re-seal of 4j, one turn per item, R13): it takes
+   * no `ReleaseTask`, writes no journal line and records no outcome; a decision never runs beside it.
+   */
+  turn<T>(work: () => Promise<T>): Promise<T> {
+    return this.queue.run(work);
   }
 
   /**
@@ -328,7 +333,25 @@ export class ReleaseDecisions {
     return this.queue.run(() => ({ state_id: this.deps.state.current().state_id, ...this.deps.state.journal().head() }));
   }
 
-  private async inTurn<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
+  /**
+   * One decision in the queue's turn and `record` with its outcome (4i-4b, j1): the one place that tells whether this
+   * decision wrote the line of `task.release_id`. A `record` that throws hands the result to `lost` first (the value of
+   * a release is zeroed there), then the error goes to the caller, while the line stands (a repeat is `replay`).
+   */
+  private async inTurn<T>(task: ReleaseTask, after: (passed: Passed) => Promise<Denied | T>, record: RecordOutcome, lost?: (result: Denied | T) => void): Promise<Denied | T> {
+    const before = this.deps.state.journal().has(task.release_id);
+    const result = await this.decided(task, after);
+    const journaled = !before && this.deps.state.journal().has(task.release_id);
+    try {
+      await record({ task, verdict: isDenied(result) ? result : { verdict: "released" }, journaled });
+    } catch (error) {
+      lost?.(result);
+      throw error;
+    }
+    return result;
+  }
+
+  private async decided<T>(task: ReleaseTask, after: (passed: Passed) => Promise<Denied | T>): Promise<Denied | T> {
     const remembered = this.denied.get(task.release_id);
     if (remembered !== undefined) return remembered;
     const decision = await this.upToFloor(task);

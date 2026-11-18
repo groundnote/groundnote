@@ -2,7 +2,7 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { DENIAL_MEMORY, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, RESERVED_CODES, RESERVED_LINES_PER_OP, suppressedCode, VERIFIED_CONFIRMATIONS, VERIFIED_OPERATIONS, type DecisionDeps, type Passed, type ReservedCode } from "../../src/holder/release.js";
+import { DENIAL_MEMORY, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, RESERVED_CODES, RESERVED_LINES_PER_OP, suppressedCode, VERIFIED_CONFIRMATIONS, VERIFIED_OPERATIONS, type Decided, type DecisionDeps, type Passed, type RecordOutcome, type ReservedCode } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -120,8 +120,11 @@ function journalRelease(deps: DecisionDeps, t: ReleaseTask): (passed: Passed) =>
   };
 }
 
-async function decide(r: Rig, t: ReleaseTask): Promise<{ verdict: string; reason?: string; code?: string; alarm?: string | null }> {
-  return r.decisions.decide(t, journalRelease(r.deps, t));
+/** The outcome of 4i-4b is not the subject of most tests here; the test of j1 records its own. */
+const noOutcome = (): Promise<void> => Promise.resolve();
+
+async function decide(r: Rig, t: ReleaseTask, record: RecordOutcome = noOutcome): Promise<{ verdict: string; reason?: string; code?: string; alarm?: string | null }> {
+  return r.decisions.decide(t, journalRelease(r.deps, t), record);
 }
 
 describe("one ReleaseDecisions per state (16.18 4i-6a, w3)", () => {
@@ -328,6 +331,47 @@ describe("replay, counts and caps from the journal (B1, B2, proposal §5.7)", ()
     const unsigned = task(operationOf(r.b, {}, r.b.other.online));
     await decide(r, unsigned);
     expect(r.state.journal().has(unsigned.release_id)).toBe(false);
+    await r.close();
+  });
+
+  it("j1 of 16.19: every journaled denied line has its outcome recorded in the decision's turn, a denial without a line has none", async () => {
+    const r = await rig();
+    const recorded: Decided[] = [];
+    const record: RecordOutcome = (decided) => {
+      recorded.push(decided);
+      return Promise.resolve();
+    };
+    const op = operationOf(r.b);
+    const wrongSink = task(op, { sink: "endpoint:other-office" });
+    expect(await decide(r, wrongSink, record)).toMatchObject({ verdict: "denied", code: "sealed-release-sink" });
+    const unsigned = task(operationOf(r.b, {}, r.b.other.online));
+    expect(await decide(r, unsigned, record)).toMatchObject({ verdict: "denied", code: "sealed-operation-signer" });
+    expect(r.state.journal().has(wrongSink.release_id)).toBe(true);
+    expect(r.state.journal().has(unsigned.release_id)).toBe(false);
+    const journaled = recorded.filter((decided) => decided.journaled).map((decided) => decided.task.release_id);
+    expect(journaled).toEqual([wrongSink.release_id]);
+    expect(recorded.find((decided) => decided.task.release_id === wrongSink.release_id)?.verdict).toMatchObject({ verdict: "denied", code: "sealed-release-sink" });
+    await r.close();
+  });
+
+  it("j1 of 16.19: a turn of the queue for work that is no release waits for the decision in flight and journals nothing", async () => {
+    const r = await rig();
+    const t = task(operationOf(r.b));
+    const order: string[] = [];
+    const deciding = r.decisions.decide(t, async (passed) => {
+      await Promise.resolve();
+      order.push("decision");
+      return passed;
+    }, noOutcome);
+    const turned = r.decisions.turn(() => {
+      order.push("turn");
+      return Promise.resolve(r.state.journal().head());
+    });
+    await deciding;
+    const head = await turned;
+    expect(order).toEqual(["decision", "turn"]);
+    expect(head).toEqual(r.state.journal().head());
+    expect(r.state.journal().has(t.release_id)).toBe(false);
     await r.close();
   });
 
@@ -560,7 +604,7 @@ describe("the kind floor (R1)", () => {
     const r = await rig({}, b);
     let after = 0;
     const t = task(operationOf(b));
-    const result = await r.decisions.decide(t, () => Promise.resolve((after += 1)));
+    const result = await r.decisions.decide(t, () => Promise.resolve((after += 1)), noOutcome);
     expect(result).toMatchObject({ verdict: "denied", reason: "blob-mismatch", code: "sealed-blob-floor", alarm: "sealed-blob-floor" });
     expect(after).toBe(0);
     expect(r.state.journal().has(t.release_id)).toBe(true);
