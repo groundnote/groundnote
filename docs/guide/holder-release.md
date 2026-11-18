@@ -115,7 +115,10 @@ answers `ok`; it reads all three again before every value and halts when one cha
   hands) stays silent until then, and a crash leaves no event, only the run without an end on the host.
 - **A version that stays denied.** The holder moves its hash pin before the upload, so the host can never serve the
   old blob after it served the new one. An upload the host answers `503 keyholder-busy` goes again, the same signed
-  upload a minute later, until the run ends. If the upload fails otherwise (the host refuses it because its epoch
+  upload a minute later, until the run ends or a stop, a fresh state or the integrity gate halts it, read before each
+  attempt. While it waits, the holder releases nothing and its poll rounds rest, so a host that answers busy for good
+  holds it until then; the dead-man check raises its alarm once the heartbeat falls silent, a stop on the holder's
+  machine ends it, and no value is exposed by it. If the upload fails otherwise (the host refuses it because its epoch
   changed, the request takes longer than 10 s, or the holder's machine stops in between), the pin names a blob the host
   does not hold: that version is denied with the alarm `sealed-release-hash-pin`, and later runs skip it with the same
   code. Nothing is lost on the host, which still holds the old blob. Leaving that version denied is the first choice.

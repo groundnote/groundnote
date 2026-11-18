@@ -10080,9 +10080,17 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
   anew) after `BUSY_WAIT_MS` (60 s, as `POLL_MS` of w8), until the run's end, which halts it with `ended`; every other
   answer as before. The host stores the same map again as nothing (`stored: false`, `src/sealed/reseal.ts`) and answers
   with the next item, so a frame whose answer was lost counts as uploaded.
+- Round 2 (decided by the coordinator, 2026-11-18, option X): the wait stays in the item's turn (j1 unchanged); before
+  each further attempt stop, `fresh` and the gate are read anew (`blocked`), and a change halts the run with its reason,
+  the turn freed and nothing sent after it. Test: a stop by `keyholder stop` during the wait halts with `stopped` and
+  no second frame (red without the reading). This covers R7 of the review and S5 of the security review.
 - Residuals (named, not hardened): the hanging pin of S4 remains for a crash between the pin's sync and the upload,
-  every refusal other than `503 keyholder-busy` and the request time of 10 s; the wait after a `503` holds the item's
-  turn of the decisions' queue, so releases wait up to `BUSY_WAIT_MS` per such answer; a start refused
+  every refusal other than `503 keyholder-busy` and the request time of 10 s; a host that answers `503 keyholder-busy`
+  for good holds the holder until the run's end or a stop: the item's turn of the decisions' queue stays taken, so
+  releases, the poll round (its hello reads the journal's head in a turn), pins, the relay and the integrity round
+  rest meanwhile, and after `ROUND_ALIVE_MS` the dead-man heartbeat falls silent and its check raises the alarm;
+  confidentiality is untouched and the direct path stays open, and the host holds availability anyway (it can
+  withhold maps or answers); a start refused
   `503 keyholder-busy` beside a request of the request loop waits for the next pin or start; a run longer than
   `POLL_MS` meets the next round the same way. From S3 of the security review: the events come from the report after
   the run, so a run the host keeps going (it decides how many items it serves) stays silent until it ends, a crash
