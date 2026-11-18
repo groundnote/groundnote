@@ -444,4 +444,28 @@ rm -r ~/groundnote-expect
   listed ones and `/etc/shadow` are not in it.
 - **Docker's and containerd's roots, the containers' overlays and the snaps' mounts are not walked.** They stand in the
   report as the list of running containers, the store directories and the snaps with their revisions.
-- **A change between two runs** shows up only at the next run, at most 15 minutes later.
+- **A change between two runs** shows up only at the next run, at most 15 minutes later, and a change made and taken
+  back before the next run is never reported.
+- **A setuid file of a plain account is left out.** It grants only that account.
+- **The first manifest signs what the host reports at the draft.** A change made before it is signed unless you check
+  the values; `--expect` covers only the image digest and the fingerprints. From the second manifest on, the signer
+  tool shows the changes against your own last manifest, entry by entry.
+- **After a fresh or reset holder state, the host's newest manifest is the holder's lower bound.** A host restored from
+  a snapshot at the provider after that reset serves an older store, whose newest manifest then binds;
+  `groundnote keyholder resume` shows its `seq` and `at`, so compare them with the manifest you signed last. A host
+  taken over may pick any manifest it stored that is validly signed for the current epochs, and every manifest from
+  that one on stays valid until the epochs change.
+- **Every holder sees the topology.** Every holder sees the names and epochs of every scope in the manifest, and every
+  holder a stored epoch names sees the host's ports, mounts, accounts and special files, a holder taken out of the
+  sets but not revoked as well. Revoke a holder that may no longer see it (`groundnote keyholder disable <id>`).
+- **Without Docker there is no report**, and the holder's gate stays closed.
+- **The provider is not checked.** No check through the provider's API is part of the report yet; it comes as a step
+  of its own later.
+- **A lasting mismatch of pins needs you.** A scope the manifest never names, or names only `ahead`, keeps the gate
+  closed, and after 2 hours without an accepted check the holder stops until a person resumes it on its machine.
+- **A lost reporter key** changes every `options_sha256`, so every holder sees a deviation until you sign a new
+  manifest; its backup belongs to the host's backup, never to the manifest or the report.
+- **An epoch missing from the holder's own history** at or below its pin answers `fork` and stops the holder instead
+  of waiting.
+- **Look-alike characters pass.** The signer tool shows a path as it looks: a look-alike character (U+2215 for `/`, a
+  Cyrillic letter in a Latin name) or a private-use code point is not marked.
