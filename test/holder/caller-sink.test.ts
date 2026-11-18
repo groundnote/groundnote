@@ -11,7 +11,7 @@ import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "../../src/sealed/chain.js";
 import { ReleaseTask } from "../../src/sealed/channel.js";
 import { callerKey } from "../../src/sealed/caller-store.js";
-import { EXPIRY_GRACE_MS, REQUEST_TTL_MS } from "../../src/sealed/releases.js";
+import { EXPIRY_GRACE_MS, readRelease, REQUEST_TTL_MS } from "../../src/sealed/releases.js";
 import { SealedReleaseOutcome } from "../../src/sealed/statements.js";
 import { holderId, KEYGEN, sshKey } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
@@ -252,15 +252,22 @@ describe("a caller release end to end with the host of 4g-4 (16.14 4i, 16.18 4i-
     await again.outcomes.flush();
     expect(r.plain).toEqual([{ status: 400, body: { error: "sealed-outcome-invalid", reason: "sealed-outcome-part" } }]);
     expect(formsIn(r.seen)).toEqual(NONE);
-    // Past the grace the request is expired; nothing was ever held for the requester.
+    expect(readSpool(dir, OUTCOME_SPOOL)).toHaveLength(1);
+    // k1 A (4i-6a, w14): at the grace the host checks the grace before the part, so the outcome meets the `expired` row,
+    // is answered 409 and leaves the spool; the port hears the `released` outcome dropped (w13).
     r.f.clock.now = new Date(Date.parse(r.task.expires_at) + EXPIRY_GRACE_MS);
+    await again.outcomes.flush();
+    expect(r.plain).toEqual([
+      { status: 400, body: { error: "sealed-outcome-invalid", reason: "sealed-outcome-part" } },
+      { status: 409, body: { error: "sealed-outcome-exists" } },
+    ]);
+    expect(readSpool(dir, OUTCOME_SPOOL)).toEqual([]);
+    expect(again.refused).toEqual([{ release_id: r.id, outcome: "released", code: "sealed-outcome-exists" }]);
+    expect(readRelease(r.f.stores.scopes.open("acme"), r.id)?.outcome?.outcome).toBe("expired");
+    // Nothing was ever held for the requester.
     const status = await fetchValue(r.f, r.id);
     expect(status.status).toBe(410);
     expect(await status.json()).toMatchObject({ error: "release-expired" });
-    // Residual for 4i-6: the host checks the part before the grace, so the outcome stays refused and in the spool.
-    await again.outcomes.flush();
-    expect(r.plain.map((answer) => answer.status)).toEqual([400, 400]);
-    expect(readSpool(dir, OUTCOME_SPOOL)).toHaveLength(1);
     expect(formsIn(r.seen)).toEqual(NONE);
   });
 });
