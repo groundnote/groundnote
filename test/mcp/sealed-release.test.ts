@@ -228,7 +228,7 @@ async function harness(f: Fixture, signal: AbortSignal): Promise<Awaited<ReturnT
   const memory = testMemory({ config, ops: f.stores.ops, scopes: f.stores.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
   const ctx: ToolContext = {
     config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller: mcpCaller(f.anna),
-    memory, sealEncrypt: encryptToRecipients, sshKeygen: KEYGEN, callerStore: f.callers, releaseWaits: new WaitPlaces(), signal,
+    memory, sealEncrypt: encryptToRecipients, sshKeygen: KEYGEN, callerStore: f.callers, releaseWaits: new WaitPlaces(), agentApplicationEmails: new Set(), signal,
   };
   const h = await mcpWith(ctx);
   harnesses.push(h);

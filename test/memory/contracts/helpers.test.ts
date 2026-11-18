@@ -35,6 +35,7 @@ const TOOLS = [
   "provenance",
   "read_rule",
   "rule_ask_operator",
+  "rule_attest",
   "rule_retract",
   "scopes",
   "sealed_create",
@@ -175,6 +176,7 @@ function context(): ToolContext {
     sshKeygen: null,
     callerStore: new CallerStore(30_000),
     releaseWaits: new WaitPlaces(),
+    agentApplicationEmails: new Set(),
   };
 }
 
