@@ -194,6 +194,8 @@ describe("the signed outcome (16.18 4i-4b)", () => {
       { release_id: after, status: 409 },
     ]);
     expect(spoolLines(h.state)).toEqual([]);
+    // The port of 4i-6a (w13) hears the dropped `released` outcome with the host's code, for the event of 4i-6b.
+    expect(h.refused).toEqual([{ release_id: after, outcome: "released", code: "sealed-outcome-journal-behind" }]);
     expect(readRelease(f.stores.scopes.open("acme"), after)?.outcome).toBeNull();
     await h.outcomes.flush();
     expect(seen.posts).toHaveLength(2);

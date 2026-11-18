@@ -4,14 +4,14 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { HolderClient, type ChannelAnswer } from "../../src/holder/client.js";
 import { HolderError } from "../../src/holder/config.js";
-import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes, type OwnPass } from "../../src/holder/outcomes.js";
+import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes, SETTLED, type OwnPass, type RefusedOutcome } from "../../src/holder/outcomes.js";
 import { CALLER_RETRY_MS, CallerSink, releaseToCaller } from "../../src/holder/sinks.js";
 import { readSpool, SignedLine, type OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
-import { canonicalJson } from "../../src/sealed/chain.js";
+import { canonicalJson, FUTURE_SKEW_MS } from "../../src/sealed/chain.js";
 import { ReleaseTask } from "../../src/sealed/channel.js";
 import { callerKey } from "../../src/sealed/caller-store.js";
-import { EXPIRY_GRACE_MS } from "../../src/sealed/releases.js";
+import { EXPIRY_GRACE_MS, REQUEST_TTL_MS } from "../../src/sealed/releases.js";
 import { SealedReleaseOutcome } from "../../src/sealed/statements.js";
 import { holderId, KEYGEN, sshKey } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
@@ -87,7 +87,7 @@ async function rig(options: { frames?: (inner: HolderClient) => Pick<HolderClien
   const bodies: Buffer[] = [];
   const values: Buffer[] = [];
   const spoolAtHandOver: string[] = [];
-  const sink = new CallerSink({ client: options.frames?.(channel) ?? channel, outcomes: h.outcomes, now: options.now ?? (() => f.clock.now), retryMs: 0, observeBody: (body) => bodies.push(body) });
+  const sink = new CallerSink({ client: options.frames?.(channel) ?? channel, outcomes: h.outcomes, now: options.now ?? (() => f.clock.now), signal: new AbortController().signal, retryMs: 0, observeBody: (body) => bodies.push(body) });
   const id = await request(f, "caller");
   const task = await poll(channel, h.state);
   const watched: Pick<CallerSink, "handOver"> = {
@@ -271,7 +271,7 @@ const LINE: SignedLine = { statement: '{"invented":true}', signature: "invented-
 const OWN = "rel-abcdefabcdef";
 const EARLIER = "rel-earlier00001";
 
-const task = (sink = "caller"): ReleaseTask =>
+const task = (sink = "caller", expires = new Date("2026-11-05T12:05:00Z")): ReleaseTask =>
   ReleaseTask.parse({
     scope: "acme",
     release_id: OWN,
@@ -282,7 +282,7 @@ const task = (sink = "caller"): ReleaseTask =>
     sink,
     requester: { grant: "person:1", asserted_by: "host" },
     requested_at: "2026-11-05T12:00:00Z",
-    expires_at: "2026-11-05T12:05:00Z",
+    expires_at: expires.toISOString(),
     tier: "standard",
     epoch: 1,
     blob_sha256: "a".repeat(64),
@@ -299,35 +299,37 @@ const task = (sink = "caller"): ReleaseTask =>
  * The sink against stubbed passes and answers: `passes` lists what each pass does (`own` sends the frame, the others
  * stand for a pass that did not reach it), `answers` what each frame gets.
  */
-function stubbed(input: { passes: ("own" | "behind" | "absent")[]; answers: (() => Promise<ChannelAnswer>)[]; now?: () => Date; defaultWait?: boolean }): { sink: CallerSink; frames: Buffer[]; settled: boolean[]; bodies: Buffer[]; passes: () => number } {
+function stubbed(input: { passes: ("own" | "behind" | "absent")[]; answers: (() => Promise<ChannelAnswer>)[]; now?: () => Date; defaultWait?: boolean; signal?: AbortSignal }): { sink: CallerSink; frames: Buffer[]; settled: boolean[]; bodies: Buffer[]; signals: (AbortSignal | undefined)[]; passes: () => number } {
   const frames: Buffer[] = [];
   const settled: boolean[] = [];
   const bodies: Buffer[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   let pass = 0;
   let answer = 0;
   const outcomes: Pick<ReleaseOutcomes, "passWith"> = {
-    passWith: async <T>(_id: string, own: (line: SignedLine) => Promise<{ settled: boolean; result: T }>): Promise<OwnPass<T>> => {
+    passWith: async <T>(_id: string, own: (line: SignedLine) => Promise<{ answer: ChannelAnswer | null; result: T }>): Promise<OwnPass<T>> => {
       const step = input.passes[Math.min(pass, input.passes.length - 1)];
       pass += 1;
       if (step === "absent") return { reached: false, held: false };
       if (step === "behind") return { reached: false, held: true };
       const sent = await own(LINE);
-      settled.push(sent.settled);
+      settled.push(sent.answer !== null && SETTLED.has(sent.answer.status));
       return { reached: true, result: sent.result };
     },
   };
   const client: Pick<HolderClient, "postFrame"> = {
-    postFrame: (path, frame) => {
+    postFrame: (path, frame, signal) => {
       expect(path).toBe(OUTCOMES_PATH);
       frames.push(Buffer.from(frame));
+      signals.push(signal);
       const next = input.answers[Math.min(answer, input.answers.length - 1)];
       answer += 1;
       if (next === undefined) throw new Error("no answer in this test");
       return next();
     },
   };
-  const sink = new CallerSink({ client, outcomes, now: input.now ?? (() => NOW), ...(input.defaultWait === true ? {} : { retryMs: 0 }), observeBody: (body) => bodies.push(body) });
-  return { sink, frames, settled, bodies, passes: () => pass };
+  const sink = new CallerSink({ client, outcomes, now: input.now ?? (() => NOW), signal: input.signal ?? new AbortController().signal, ...(input.defaultWait === true ? {} : { retryMs: 0 }), observeBody: (body) => bodies.push(body) });
+  return { sink, frames, settled, bodies, signals, passes: () => pass };
 }
 
 const answering = (status: number, body: unknown = null) => (): Promise<ChannelAnswer> => Promise.resolve({ status, body });
@@ -413,6 +415,68 @@ describe("the sink caller's rules for sending again (16.17 4g-4, 16.18 4i-5)", (
       vi.useRealTimers();
     }
   });
+
+  it("a far expires_at ends the resends at the hand-over plus REQUEST_TTL_MS, FUTURE_SKEW_MS and the grace; an honest one at its own (w20, k2)", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const full = answering(503, { error: "caller-store-full" });
+      const bound = REQUEST_TTL_MS + FUTURE_SKEW_MS + EXPIRY_GRACE_MS;
+      const far = stubbed({ passes: ["own"], answers: [full], now: () => new Date(), defaultWait: true });
+      let ended = false;
+      const delivered = far.sink.handOver(task(undefined, new Date(NOW.getTime() + 24 * 60 * 60_000)))(Buffer.from(VALUE, "utf8")).finally(() => {
+        ended = true;
+      });
+      await vi.advanceTimersByTimeAsync(bound - 1);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ended).toBe(true);
+      expect(await delivered).toEqual({ delivered: false, code: "sealed-caller-store-full" });
+      expect(far.frames).toHaveLength(bound / CALLER_RETRY_MS);
+      // b3 of 4g: an honest `expires_at` lies within REQUEST_TTL_MS of the request, so it ends at its own grace, uncut.
+      const honest = stubbed({ passes: ["own"], answers: [full], now: () => new Date(), defaultWait: true });
+      const own = honest.sink.handOver(task(undefined, new Date(Date.now() + REQUEST_TTL_MS)))(Buffer.from(VALUE, "utf8"));
+      await vi.advanceTimersByTimeAsync(REQUEST_TTL_MS + EXPIRY_GRACE_MS);
+      expect(await own).toEqual({ delivered: false, code: "sealed-caller-store-full" });
+      expect(honest.frames).toHaveLength((REQUEST_TTL_MS + EXPIRY_GRACE_MS) / CALLER_RETRY_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the run's signal ends the resends: no frame after it, the wait cut short, nothing sent once it aborted (w25)", async () => {
+    const run = new AbortController();
+    const s = stubbed({
+      passes: ["own"],
+      answers: [
+        () => {
+          run.abort();
+          return Promise.resolve({ status: 503, body: { error: "caller-store-full" } });
+        },
+        answering(201),
+      ],
+      defaultWait: true,
+      signal: run.signal,
+    });
+    expect(await s.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-store-full" });
+    expect(s.frames).toHaveLength(1);
+    expect(s.signals).toEqual([run.signal]);
+    expect(s.bodies.every(zeroed)).toBe(true);
+
+    const waiting = new AbortController();
+    const cut = stubbed({ passes: ["own"], answers: [answering(503, { error: "caller-store-full" }), answering(201)], defaultWait: true, signal: waiting.signal });
+    const started = Date.now();
+    setTimeout(() => {
+      waiting.abort();
+    }, 20);
+    expect(await cut.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-store-full" });
+    expect(Date.now() - started).toBeLessThan(CALLER_RETRY_MS);
+    expect(cut.frames).toHaveLength(1);
+
+    const gone = stubbed({ passes: ["own"], answers: [answering(201)], signal: AbortSignal.abort() });
+    expect(await gone.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unsent" });
+    expect(gone.passes()).toBe(0);
+    expect(gone.frames).toEqual([]);
+  });
 });
 
 /** A spooled outcome of `releaseId` as the spool holds it; signed bytes and signature are invented, never checked here. */
@@ -427,11 +491,25 @@ function spoolLine(releaseId: string): string {
   return JSON.stringify({ statement, signature: "invented-signature" });
 }
 
+/** What `act` threw, or null. */
+function thrownBy(act: () => unknown): unknown {
+  try {
+    act();
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+
+/** What the host answers a frame it took. */
+const TAKEN: ChannelAnswer = { status: 201, body: { stored: true } };
+
 /** The real `ReleaseOutcomes` on a holder state with `ids` spooled; plain POSTs answer from `answers`, then 201. */
-async function spooled(ids: string[], answers: number[], onPost: () => void = () => undefined): Promise<{ outcomes: ReleaseOutcomes; state: OpenedState; events: string[] }> {
+async function spooled(ids: string[], answers: number[], onPost: () => void = () => undefined): Promise<{ outcomes: ReleaseOutcomes; state: OpenedState; events: string[]; refused: RefusedOutcome[] }> {
   const state = await holderState();
   for (const id of ids) await state.appendSpool(OUTCOME_SPOOL, spoolLine(id));
   const events: string[] = [];
+  const refused: RefusedOutcome[] = [];
   const outcomes = new ReleaseOutcomes({
     instance: "inst-a",
     holder: holderKeys().id,
@@ -441,12 +519,16 @@ async function spooled(ids: string[], answers: number[], onPost: () => void = ()
       request: (_method, _path, body) => {
         events.push(`post ${SealedReleaseOutcome.parse(JSON.parse(SignedLine.parse(body).statement)).release_id}`);
         onPost();
-        return Promise.resolve({ status: answers.shift() ?? 201, body: null });
+        const status = answers.shift() ?? 201;
+        return Promise.resolve({ status, body: status === 409 ? { error: "sealed-outcome-journal-behind" } : null });
       },
     },
     now: () => NOW,
+    refused: (heard) => {
+      refused.push(heard);
+    },
   });
-  return { outcomes, state, events };
+  return { outcomes, state, events, refused };
 }
 
 const spoolIds = (state: OpenedState): string[] => readSpool(state.dir, OUTCOME_SPOOL).map((line) => SealedReleaseOutcome.parse(JSON.parse(SignedLine.parse(JSON.parse(line)).statement)).release_id);
@@ -456,7 +538,7 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
     const s = await spooled([EARLIER, OWN], []);
     const pass = await s.outcomes.passWith(OWN, (line) => {
       s.events.push(`frame ${SealedReleaseOutcome.parse(JSON.parse(line.statement)).release_id}`);
-      return Promise.resolve({ settled: true, result: "taken" });
+      return Promise.resolve({ answer: TAKEN, result: "taken" });
     });
     expect(pass).toEqual({ reached: true, result: "taken" });
     expect(s.events).toEqual([`post ${EARLIER}`, `frame ${OWN}`]);
@@ -467,7 +549,7 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
     const s = await spooled([EARLIER, OWN], [503]);
     const pass = await s.outcomes.passWith(OWN, () => {
       s.events.push("frame");
-      return Promise.resolve({ settled: true, result: "taken" });
+      return Promise.resolve({ answer: TAKEN, result: "taken" });
     });
     expect(pass).toEqual({ reached: false, held: true });
     expect(s.events).toEqual([`post ${EARLIER}`]);
@@ -478,7 +560,7 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
     const s = await spooled([EARLIER], []);
     const pass = await s.outcomes.passWith(OWN, () => {
       s.events.push("frame");
-      return Promise.resolve({ settled: true, result: "taken" });
+      return Promise.resolve({ answer: TAKEN, result: "taken" });
     });
     expect(pass).toEqual({ reached: false, held: false });
     expect(s.events).toEqual([]);
@@ -500,12 +582,52 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
       },
       outcomes: s.outcomes,
       now: () => clock.now,
+      signal: new AbortController().signal,
       retryMs: 0,
     });
     expect(await sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unsent" });
     expect(frames).toEqual([]);
     expect(s.events).toEqual([`post ${EARLIER}`]);
     expect(spoolIds(s.state)).toEqual([OWN]);
+  });
+
+  it("every outcome answered 409 reaches the port with its outcome and the host's code, a plain POST and the frame alike (w13)", async () => {
+    const s = await spooled([EARLIER, OWN], [409]);
+    const pass = await s.outcomes.passWith(OWN, () => Promise.resolve({ answer: { status: 409, body: { error: "sealed-outcome-exists" } }, result: "refused" }));
+    expect(pass).toEqual({ reached: true, result: "refused" });
+    expect(spoolIds(s.state)).toEqual([]);
+    expect(s.refused).toEqual([
+      { release_id: EARLIER, outcome: "released", code: "sealed-outcome-journal-behind" },
+      { release_id: OWN, outcome: "released", code: "sealed-outcome-exists" },
+    ]);
+    const kept = await spooled([EARLIER], [400, 503]);
+    await kept.outcomes.flush();
+    await kept.outcomes.flush();
+    expect(kept.refused).toEqual([]);
+    expect(spoolIds(kept.state)).toEqual([EARLIER]);
+  });
+
+  it("a last spool line cut by a crash throws sealed-holder-outcome-spool-broken before anything is sent, and stays (w12)", async () => {
+    const s = await spooled([EARLIER], []);
+    const cut = spoolLine(OWN).slice(0, 40);
+    await s.state.appendSpool(OUTCOME_SPOOL, cut);
+    await expect(s.outcomes.flush()).rejects.toMatchObject({ code: "sealed-holder-outcome-spool-broken" });
+    await expect(s.outcomes.passWith(OWN, () => Promise.resolve({ answer: TAKEN, result: "taken" }))).rejects.toMatchObject({ code: "sealed-holder-outcome-spool-broken" });
+    expect(s.events).toEqual([]);
+    expect(readSpool(s.state.dir, OUTCOME_SPOOL)).toEqual([spoolLine(EARLIER), cut]);
+    // A line that is JSON and no signed outcome is no outcome either.
+    const other = await spooled([], []);
+    await other.state.appendSpool(OUTCOME_SPOOL, JSON.stringify({ statement: '{"invented":true}', signature: "invented-signature" }));
+    await expect(other.outcomes.flush()).rejects.toBeInstanceOf(HolderError);
+  });
+
+  it("a second ReleaseOutcomes for the same state throws sealed-holder-release-twice (w4)", async () => {
+    const s = await spooled([], []);
+    const again = (): ReleaseOutcomes =>
+      new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: s.state, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined });
+    expect(thrownBy(again)).toMatchObject({ code: "sealed-holder-release-twice" });
+    const other = await holderState();
+    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: other, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined })).not.toThrow();
   });
 });
 
@@ -532,6 +654,9 @@ describe("postFrame over a pinned TLS listener (16.17 4g-4, 16.18 4i-5)", () => 
       expect(received[0]?.headers["content-type"]).toBe("application/octet-stream");
       expect(received[0]?.headers["content-length"]).toBe(String(frame.length));
       expect(received[0]?.body.equals(frame)).toBe(true);
+      // The run's signal (w25): aborted, the frame is not sent and the request fails.
+      await expect(channel.postFrame(OUTCOMES_PATH, frame, AbortSignal.abort(new HolderError("sealed-holder-channel-failed", "invented: the run ended")))).rejects.toBeInstanceOf(HolderError);
+      expect(received).toHaveLength(1);
     } finally {
       server.closeAllConnections();
       await new Promise((done) => server.close(done));

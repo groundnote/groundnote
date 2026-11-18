@@ -448,6 +448,30 @@ describe("the date pin (4e-1b, S11)", () => {
     expect(await release(r, task(s, { dates: ahead, valid_until: "2030-01-31" }))).toMatchObject({ verdict: "released" });
     await r.close();
   });
+
+  it("another statement verify pins between the date step and the line's turn denies the release there, journaled with its alarm, nothing written (w10)", async () => {
+    for (const given of ["statement", "none"] as const) {
+      const r = await rig();
+      const s = await seal();
+      // What `verify` (4e-2) pins through the state's writer outside the decisions' queue: another valid statement.
+      const other = dates(s, { at: "2026-11-17T08:00:00.000Z" });
+      r.deps.state = {
+        ...r.state,
+        commitRelease: (commit, guard) => {
+          void r.state.pinDates({ scope: "acme", sid: s.sid, n: s.n, sha256: sha256Hex(Buffer.from(other.statement, "utf8")) });
+          return r.state.commitRelease(commit, guard);
+        },
+      };
+      const t = task(s, { dates: given === "statement" ? dates(s) : null, valid_until: "2030-01-31" });
+      expect(await release(r, t), given).toMatchObject({ verdict: "denied", reason: "envelope-mismatch", code: "sealed-dates-mismatch", alarm: "sealed-dates-mismatch" });
+      expect(journalLines(r)).toEqual([expect.objectContaining({ kind: "denied", release_id: t.release_id, code: "sealed-dates-mismatch" })]);
+      expect(r.state.datePins().map((pin) => pin.sha256)).toEqual([sha256Hex(Buffer.from(other.statement, "utf8"))]);
+      expect(r.state.hashPins()).toEqual([]);
+      expect(r.state.highestN()).toEqual([]);
+      expect(r.decrypt.calls).toBe(0);
+      await r.close();
+    }
+  });
 });
 
 describe("revocations and stop read again before the journal line (T3, condition from the 4i-2 review)", () => {
