@@ -761,6 +761,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
         now,
         recheckAfterDays: settings.recheckAfterDays,
         visibility: groupVisibility,
+        conflictView: request.include_proposals === true ? "all" : "default",
         proposedMinConfidence: settings.proposedMinConfidence,
         visibleRules: () => {
           const cached = rulesByScope.get(scope);

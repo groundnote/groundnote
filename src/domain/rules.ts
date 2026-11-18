@@ -265,6 +265,7 @@ export function readRule(deps: RuleReadDeps, input: { id: string; version: numbe
       now,
       recheckAfterDays: settings.recheckAfterDays,
       visibility: { today: todayIn(settings.zone, now), asOf: null, includeProposals: false },
+      conflictView: "default",
       proposedMinConfidence: settings.proposedMinConfidence,
       visibleRules: () => currentVersionsNotRejected(db),
     },

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { EntryProposalBody } from "../../src/contracts/kinds.js";
-import type { EntryProposal, ProposalResult } from "../../src/contracts/ports.js";
+import type { EntryProposal, ProposalResult, QuoteSupportPort } from "../../src/contracts/ports.js";
 import { storeAndRefresh } from "../../src/decision/policy/source-refresh.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
 import { storeSource } from "../../src/domain/sources.js";
@@ -30,14 +30,16 @@ afterEach(() => {
   closeRefreshers();
 });
 
-function scope(supportOn: boolean) {
+// The judge never answers: with support on, every proposal waits for `settle` without a classification.
+const SILENT: QuoteSupportPort = { judge: () => new Promise(() => undefined) };
+
+function scope(supportOn: boolean, judge: QuoteSupportPort = SILENT) {
   const db = kindsScope(opened);
   const stores = opened.at(-1);
   if (stores === undefined) throw new Error("no stores");
   const stored = storeSource(db, mail(`${QUOTE} ${OTHER}`), { feeder: "service:0", now: NOW });
   if (!stored.ok) throw new Error(stored.conflict);
-  // The judge never answers: with support on, every proposal waits for `settle` without a classification.
-  const port = kindsPort({ db, judge: { judge: () => new Promise(() => undefined) }, supportOn, approval: MANUAL });
+  const port = kindsPort({ db, judge, supportOn, approval: MANUAL });
   const extracted = (version: number, statement = "Die Lieferzeit der Paletten fragen wir bis Montag ab."): Promise<ProposalResult> =>
     port.propose({
       scope: "acme",
@@ -104,13 +106,40 @@ describe("the default view holds a replaced proposal beside its successor (§17.
     const s = scope(false);
     const old = await s.extracted(1);
     s.refresh(`${QUOTE} ${OTHER} Neu dazu ein Satz.`);
-    // Worded anew, so the successor is no `contra-duplicate` of its still open predecessor and not held itself.
+    // Worded anew; held is only the predecessor, as `proposal_replaced` (the next test words the successor alike).
     const fresh = await s.extracted(2, "Vor Montag klärt das Lager den Termin für die Ladungsträger.");
     expect([old.outcome, fresh.outcome]).toEqual(["created", "created"]);
     expect(refOf(fresh)).not.toBe(refOf(old));
     expect(s.db.prepare("SELECT exceptions FROM classification ORDER BY id").pluck().all()).toEqual(["[]", "[]"]);
     expect(await s.heads()).toEqual([[refOf(fresh), "unconfirmed"]]);
     expect((await s.heads({ include_proposals: true })).map((h) => h?.[0]).sort()).toEqual([refOf(old), refOf(fresh)].sort());
+  });
+
+  it("a successor worded like its predecessor is no contradiction of it, so it is shown and not held (V2)", async () => {
+    const s = scope(false);
+    const old = await s.extracted(1);
+    s.refresh(`${QUOTE} ${OTHER} Neu dazu ein Satz.`);
+    const fresh = await s.extracted(2);
+    expect([old.outcome, fresh.outcome]).toEqual(["created", "created"]);
+    const patterns = s.db.prepare("SELECT patterns FROM classification ORDER BY id").pluck().all() as string[];
+    expect(patterns.flatMap((p) => JSON.parse(p) as string[]).filter((p) => p.startsWith("contra-"))).toEqual([]);
+    expect(s.db.prepare("SELECT exceptions FROM classification ORDER BY id").pluck().all()).toEqual(["[]", "[]"]);
+    expect(await s.heads()).toEqual([[refOf(fresh), "unconfirmed"]]);
+  });
+
+  it("a successor settled after it replaced its waiting predecessor reads no contradiction of it either (V2, R1)", async () => {
+    // `settle` classifies without `replaces`: only the `proposal_replaced` row keeps the predecessor out.
+    const s = scope(true, { judge: () => Promise.resolve({ support: "supported", confidence: 0.9 }) });
+    const old = await s.extracted(1);
+    s.refresh(`${QUOTE} ${OTHER} Neu dazu ein Satz.`);
+    const fresh = await s.extracted(2);
+    expect([old.outcome, fresh.outcome]).toEqual(["waiting", "waiting"]);
+    const successor = refOf(fresh).slice("rule/".length, refOf(fresh).indexOf("@"));
+    expect(s.db.prepare("SELECT by_rule_id FROM proposal_replaced").pluck().all()).toEqual([successor]);
+    expect(await s.port.settle(refOf(fresh), 0)).toMatchObject({ outcome: "created", status: "proposed", exception: null });
+    const row = s.db.prepare("SELECT patterns, exceptions FROM classification WHERE rule_id = ?").get(successor) as { patterns: string; exceptions: string };
+    expect((JSON.parse(row.patterns) as string[]).filter((p) => p.startsWith("contra-"))).toEqual([]);
+    expect(row.exceptions).toBe("[]");
   });
 });
 
