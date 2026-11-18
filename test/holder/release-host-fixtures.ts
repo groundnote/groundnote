@@ -1,0 +1,227 @@
+import { join } from "node:path";
+import { afterEach, beforeAll, expect } from "vitest";
+import { HolderClient } from "../../src/holder/client.js";
+import { outcomeSigner, ReleaseOutcomes, type OutcomeSignPort } from "../../src/holder/outcomes.js";
+import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
+import { ReleaseDecisions } from "../../src/holder/release.js";
+import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
+import { openState, type OpenedState } from "../../src/holder/state.js";
+import type { Listener } from "../../src/http/listen.js";
+import { openKeyholderChannel, type KeyholderChannelDeps } from "../../src/http/keyholder-channel.js";
+import { generateKey, type KeyIdentity } from "../../src/keys/age.js";
+import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
+import { jsonLogger } from "../../src/log.js";
+import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import { listEpochs } from "../../src/sealed/chain-store.js";
+import { ChannelPresence, NonceWindow, ReleaseTask, SpawnBudget } from "../../src/sealed/channel.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
+import { HolderJournals } from "../../src/sealed/holder-journal.js";
+import { readOperation } from "../../src/sealed/operations.js";
+import { sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import type { RecipientSet } from "../../src/sealed/statements.js";
+import { seedEntity } from "../graph/support.js";
+import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
+import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
+import { insert, NOW, tempDir } from "../support/db.js";
+import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { stateInput } from "./direct-fixtures.js";
+import { holderConfig } from "./client-fixtures.js";
+import { x25519Decrypter } from "./x25519-decrypt.js";
+
+// A fake host over the real channel listener of 4i-4a and the always-on holder's decisions of 4i-2 and 4i-3, shared by
+// the tests of the outcome (4i-4b) and of the sink `endpoint` (4i-4c). Names, grants, holders, keys and values are
+// invented.
+
+const ANNA = "anna@example.org";
+export const VALUE = "ERFUNDEN-TESTWERT-4471";
+export const SINK = "endpoint:tax-office";
+const DAY = 24 * 60 * 60_000;
+const SEALED = {
+  scopes: { acme: { tier: "standard" } },
+  kinds: { "note-id": { form: "value" } },
+  purposes: { "tax-filing": { basis: "art-6-1-c" } },
+  release: { auto_wait_s: 0, delivery_ttl_s: 30 },
+};
+
+let keys: ChainKeys;
+let own: KeyIdentity;
+let tls: ChannelTls;
+/** The always-on holder: its `signing_key` and age recipient stand in the standard epoch, its `auth_key` in `key_holder`. */
+let alwaysOn: { id: string; signing: SshTestKey; auth: SshTestKey };
+
+const fixtures: AppFixture[] = [];
+const listeners: Listener[] = [];
+const states: OpenedState[] = [];
+
+/** Makes the keys once per file and closes hosts, listeners and states after each test; called at the file's top. */
+export function useReleaseHost(): void {
+  beforeAll(async () => {
+    own = await generateKey();
+    const base = await chainKeys();
+    alwaysOn = { id: holderId(), signing: sshKey("ed25519"), auth: sshKey("ed25519") };
+    keys = { ...base, alwaysOn: recipientEntry("always-on", own.recipient, alwaysOn.signing.publicKey, alwaysOn.id) };
+    tls = generateChannelTls(new Date());
+  });
+  afterEach(async () => {
+    for (const f of fixtures.splice(0)) f.close();
+    for (const listener of listeners.splice(0)) await listener.close();
+    for (const state of states.splice(0)) await close(state);
+  });
+}
+
+/** The always-on holder's id and keys. */
+export const holderKeys = (): { id: string; signing: SshTestKey; auth: SshTestKey } => alwaysOn;
+
+export interface Host extends AppFixture {
+  clock: { now: Date };
+  anna: string;
+  sid: string;
+  op: string;
+}
+
+async function api(f: Host | (AppFixture & { clock: { now: Date } }), method: string, path: string, payload?: unknown): Promise<Response> {
+  const moved = Math.floor((f.clock.now.getTime() - NOW.getTime()) / 1000);
+  const jwt = await f.sign({ email: ANNA }, { aud: AUD.api, issuedAtInS: moved, expiresInS: moved + 300 });
+  return f.app.request(path, { method, headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/json" }, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
+}
+
+/** `acme` with the chains the holder pins, one value with a signer's confirmation, under a signed operation. */
+export async function host(): Promise<Host> {
+  const clock = { now: NOW };
+  const f = await accessApp(["acme", "beta"], { now: () => clock.now, config: { instance: "inst-a", scopes: [{ name: "acme", providers_allowed: [] }, { name: "beta", providers_allowed: [] }], sealed: SEALED } });
+  fixtures.push(f);
+  const anna = f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release", "decide"]);
+  const db = f.stores.scopes.open("acme");
+  const entity = seedEntity(db, { name: "Erika Beispiel", type: "person", status: "active" });
+  insert(db, "review", { seq: 1, id: "acme-r0001", target: `entity/${entity}@2`, verdict: "confirm", via: "single", decided_by: "person:1", decided_by_identity: ANNA, decided_at: "2026-11-01T11:00:00Z", reason: null, new_version: null });
+  await pinEpoch(db, keys, strictSet(keys, 1));
+  await pinEpoch(db, keys, standardSet(keys, 1, 1));
+  const fx = Object.assign(f, { clock });
+  const created = await api(fx, "POST", "/v1/sealed", { scope: "acme", kind: "note-id", subject: { type: "entity", ref: `entity/${entity}` }, value: VALUE });
+  expect(created.status).toBe(201);
+  const sid = /\/(s\d+)@/.exec(((await body(created)) as { ref: string }).ref)?.[1] ?? "";
+  const { blob_sha256: hash } = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = 1").get(`acme-${sid}`) as { blob_sha256: string };
+  const confirm = { v: 1, instance: "inst-a", scope: "acme", sid, n: 1, blob_sha256: hash, subject: { type: "entity", ref: `entity/${entity}` }, subject_label: "Erika Beispiel", at: "2026-11-01T12:01:00Z" };
+  const signedConfirm = signStatement(keys.online, "groundnote-sealed-confirm", confirm);
+  insert(db, "sealed_event", { entry_id: `acme-${sid}`, n: 1, blob_sha256: hash, kind: "confirm", at: confirm.at, by: sshFingerprint(keys.online.publicKey), statement: Buffer.from(signedConfirm.bytes).toString("utf8"), signature: signedConfirm.signature, reason_code: null });
+  const draft = { scope: "acme", purpose: { code: "tax-filing", note: "Erfundene Notiz" }, refs: [{ ref: `groundnote:sealed/acme/${sid}@1` }], requesters: [anna.id], sinks: [SINK], max_releases: 50, not_after: new Date(NOW.getTime() + DAY).toISOString() };
+  const { op } = (await body(await api(fx, "POST", "/v1/sealed/operations", draft))) as { op: string };
+  const text = readOperation(db, op)?.text ?? "";
+  const signedOp = await api(fx, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sshSign(keys.online, "groundnote-sealed-op", Buffer.from(text, "utf8")) });
+  expect(signedOp.status).toBe(200);
+  return Object.assign(fx, { anna: anna.id, sid, op });
+}
+
+export async function request(f: Host): Promise<string> {
+  const response = await api(f, "POST", `/v1/sealed/acme/${f.sid}/releases`, { operation: f.op, sink: SINK });
+  expect(response.status).toBe(202);
+  return ((await body(response)) as { release_id: string }).release_id;
+}
+
+/**
+ * The host's channel listener, a new one standing for a host after its restart: it has handed nothing yet (4g-3).
+ * `observeBody` sees every request body the listener read.
+ */
+export async function listener(f: Host, observeBody?: (body: Uint8Array) => void): Promise<{ port: number; listener: Listener }> {
+  const deps: KeyholderChannelDeps = {
+    gate: {
+      instance: "inst-a",
+      keygen: KEYGEN,
+      holder: (id) => (id === alwaysOn.id ? { auth_key: alwaysOn.auth.publicKey, revoked: false } : undefined),
+      nonces: new NonceWindow(),
+      budget: new SpawnBudget(),
+      verify: verifySshSignature,
+      now: () => f.clock.now,
+      startedAt: new Date(NOW.getTime() - 60 * 60_000),
+      chainKeys: () => new Set(),
+    },
+    presence: new ChannelPresence(),
+    scopes: ["beta", "acme"],
+    epochs: (scope) => listEpochs(f.stores.scopes.open(scope)),
+    scopeDb: (scope) => f.stores.scopes.open(scope),
+    peer: () => "10.0.0.7",
+    callers: new CallerStore(30_000),
+    integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null },
+    log: jsonLogger(() => undefined),
+    journals: new HolderJournals(f.stores.ops.db, jsonLogger(() => undefined)),
+    ...(observeBody === undefined ? {} : { observeBody }),
+  };
+  const opened = await openKeyholderChannel({ listen: { host: "127.0.0.1", port: 0 }, tls: () => ({ ok: true, tls }), deps });
+  if (opened.listener === null) throw new Error("the channel did not open");
+  listeners.push(opened.listener);
+  return { port: opened.listener.port, listener: opened.listener };
+}
+
+export async function stop(open: Listener): Promise<void> {
+  listeners.splice(listeners.indexOf(open), 1);
+  await open.close();
+}
+
+export function client(f: Host, port: number): HolderClient {
+  const config = { ...holderConfig(alwaysOn.id, alwaysOn.auth, `https://127.0.0.1:${String(port)}`, tls.spki_sha256), signing_key: alwaysOn.signing.path };
+  return new HolderClient({ config, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, now: () => f.clock.now });
+}
+
+function epochOf(set: RecipientSet, confirmed: boolean): ChannelEpoch {
+  const signed = signStatement(keys.online, "groundnote-sealed-set", set);
+  const confirmations = [];
+  if (confirmed) {
+    const pin = signStatement(keys.interactiveKey, "groundnote-sealed-pin", { v: 1, instance: "inst-a", scope: "acme", tier: set.tier, epoch: set.epoch, set_sha256: epochSha256(canonicalJson(set)), holder: keys.interactive.holder, at: "2026-11-10T10:00:00Z" });
+    confirmations.push({ holder: keys.interactive.holder, statement: Buffer.from(pin.bytes).toString("utf8"), signature: pin.signature, received_at: "2026-11-10T10:01:00Z" });
+  }
+  return { tier: set.tier, epoch: set.epoch, statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature, received_at: "2026-11-10T10:01:00Z", voided_by: null, confirmations };
+}
+
+/** The holder's state an hour before the host's clock, so the operation is younger than it (U2); opened anew on a restart. */
+export async function holderState(dir?: string): Promise<OpenedState> {
+  const at = join(dir ?? join(tempDir("holder-outcomes-"), "state"));
+  const state = openState(stateInput({ dir: at, holder: alwaysOn.id }, new Date(NOW.getTime() - 60 * 60_000)));
+  states.push(state);
+  if (dir !== undefined) return state;
+  await applyChains({ ctx: { keygen: KEYGEN, instance: "inst-a" }, holder: alwaysOn.id, state, answer: { scopes: [{ scope: "acme", epochs: [epochOf(strictSet(keys, 1), false), epochOf(standardSet(keys, 1, 1), true)] }] }, firstUse: { scope: "acme", compare: () => undefined } });
+  await state.setState({ ...state.current(), fresh: false });
+  return state;
+}
+
+export async function close(state: OpenedState): Promise<void> {
+  const index = states.indexOf(state);
+  if (index >= 0) states.splice(index, 1);
+  await state.writer.run(() => undefined);
+  state.release();
+}
+
+const decrypt = (): ReturnType<typeof x25519Decrypter> => x25519Decrypter(own);
+
+export interface Holder {
+  state: OpenedState;
+  decisions: ReleaseDecisions;
+  outcomes: ReleaseOutcomes;
+  decrypt: ReturnType<typeof x25519Decrypter>;
+}
+
+export function holder(f: Host, state: OpenedState, channel: Pick<HolderClient, "request">, sign?: OutcomeSignPort): Holder {
+  const port = decrypt();
+  const decisions = new ReleaseDecisions({
+    instance: "inst-a",
+    keygen: KEYGEN,
+    state,
+    held: new HeldRevocations(state),
+    caps: { entry: 10, scope: 100 },
+    endpoints: [{ id: "tax-office", url: "https://127.0.0.1/inbox", spki_sha256: "a".repeat(64) }],
+    verifyRevocation: verifyBySshKeygen,
+    listed: () => Promise.resolve(true),
+    gate: () => Promise.resolve("ok"),
+    now: () => f.clock.now,
+    decrypt: port,
+  });
+  const outcomes = new ReleaseOutcomes({ instance: "inst-a", holder: alwaysOn.id, state, sign: sign ?? outcomeSigner({ keygen: KEYGEN, signingKey: alwaysOn.signing.path, signEnv: { HOME: tempDir("holder-home-") } }), client: channel, now: () => f.clock.now });
+  return { state, decisions, outcomes, decrypt: port };
+}
+
+/** The poll of 4i-6, here by hand: the next request the host hands, with the journal's head in the query (4i-4a). */
+export async function poll(channel: HolderClient, state: OpenedState): Promise<ReleaseTask> {
+  const head = state.journal().head();
+  const answer = await channel.request("GET", `/keyholder/v1/requests?state_id=${state.current().state_id}&journal_lines=${String(head.journal_lines)}&journal_sha256=${head.journal_sha256}&journal_prev=${head.journal_prev}`);
+  expect(answer.status).toBe(200);
+  return ReleaseTask.parse(answer.body);
+}
