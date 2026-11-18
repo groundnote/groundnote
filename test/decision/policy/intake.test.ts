@@ -111,7 +111,7 @@ describe("intake per mode (§2)", () => {
     expect(answer.status).toBe(adoption === "auto" ? "confirmed" : "proposed");
   });
 
-  it("adopts as version 2 with decision origin auto, policy@r14, mode and classification id (D87)", () => {
+  it("adopts as version 2 with decision origin auto, policy@r15, mode and classification id (D87)", () => {
     const s = scope();
     const answer = created(run(s, proposal(), approval("classified")));
     expect(answer).toMatchObject({
@@ -126,7 +126,7 @@ describe("intake per mode (§2)", () => {
       expect.objectContaining({
         kind: "confirm",
         origin: "auto",
-        decided_by: "policy@r14",
+        decided_by: "policy@r15",
         decided_by_identity: null,
         version: 1,
         new_version: 2,
@@ -136,7 +136,7 @@ describe("intake per mode (§2)", () => {
     ]);
     expect(s.db.prepare("SELECT version, status, changed_by, reason FROM rule_version ORDER BY version").all()).toEqual([
       { version: 1, status: "proposed", changed_by: "service:1", reason: "proposed via mcp" },
-      { version: 2, status: "confirmed", changed_by: "policy@r14", reason: "auto-adopted by policy@r14 (classified)" },
+      { version: 2, status: "confirmed", changed_by: "policy@r15", reason: "auto-adopted by policy@r15 (classified)" },
     ]);
   });
 
@@ -217,7 +217,7 @@ describe("mandatory exceptions in mode A (§5.4)", () => {
     });
     for (const table of ["rule", "rule_version", "classification"]) expect(count(s.db, table), table).toBe(0);
     const findings = s.db.prepare("SELECT source_id, ruleset, patterns, grant_id, channel FROM secret_finding").all();
-    expect(findings).toEqual([{ source_id: INTERNAL_ID, ruleset: "r14", patterns: '["sec-assignment"]', grant_id: "service:1", channel: "mcp" }]);
+    expect(findings).toEqual([{ source_id: INTERNAL_ID, ruleset: "r15", patterns: '["sec-assignment"]', grant_id: "service:1", channel: "mcp" }]);
     expect(s.logs.join("\n")).not.toMatch(/Hund|1234/);
     expect(s.logs.some((line) => line.includes('"event":"secret-detected"'))).toBe(true);
   });
