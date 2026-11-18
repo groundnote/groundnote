@@ -2,7 +2,7 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { ALARMED_CODES, ALARMED_LINES_PER_OP, DENIAL_MEMORY, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, suppressedCode, VERIFIED_OPERATIONS, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { DENIAL_MEMORY, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, RESERVED_CODES, RESERVED_LINES_PER_OP, suppressedCode, VERIFIED_OPERATIONS, type DecisionDeps, type Passed } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -243,16 +243,16 @@ describe("a flood of one operation (S1 of the 4i-2 review)", () => {
     await r.close();
   });
 
-  it(`denials showing holder state have the bound of ${String(HOLDER_DENIED_LINES_PER_OP)} per code and one summary line, and leave the bound of another code untouched`, async () => {
+  it(`a stop has the bound of ${String(RESERVED_LINES_PER_OP)} per code and one summary line, and leaves the bound of another code untouched`, async () => {
     const r = await rig();
     const op = operationOf(r.b);
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
-    const stopped = Array.from({ length: HOLDER_DENIED_LINES_PER_OP + 3 }, () => task(op));
+    const stopped = Array.from({ length: RESERVED_LINES_PER_OP + 3 }, () => task(op));
     for (const t of stopped) expect(await decide(r, t)).toMatchObject({ reason: "stopped", code: "sealed-holder-stop" });
     const journal = r.state.journal();
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(HOLDER_DENIED_LINES_PER_OP);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(RESERVED_LINES_PER_OP);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([suppressedCode("sealed-holder-stop")]) })).toBe(1);
-    expect(stopped.slice(HOLDER_DENIED_LINES_PER_OP + 1).filter((t) => journal.has(t.release_id))).toHaveLength(0);
+    expect(stopped.slice(RESERVED_LINES_PER_OP + 1).filter((t) => journal.has(t.release_id))).toHaveLength(0);
     const wrongSink = task(op, { sink: "endpoint:other-office" });
     expect(await decide(r, wrongSink)).toMatchObject({ code: "sealed-release-sink" });
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-sink"]) })).toBe(1);
@@ -540,7 +540,7 @@ describe("the kind floor (R1)", () => {
     await r.close();
   });
 
-  it(`50 equal alarm denials of one operation journal ${String(ALARMED_LINES_PER_OP)} lines and one summary line, and each still answers with its alarm`, async () => {
+  it(`50 equal alarm denials of one operation journal ${String(RESERVED_LINES_PER_OP)} lines and one summary line, and each still answers with its alarm`, async () => {
     const r = await rig({}, await floorBench());
     const op = operationOf(r.b);
     const floored = Array.from({ length: 50 }, () => task(op));
@@ -548,30 +548,29 @@ describe("the kind floor (R1)", () => {
     for (const t of floored) results.push(await decide(r, t));
     expect(results.filter((result) => result.alarm === "sealed-blob-floor")).toHaveLength(50);
     const journal = r.state.journal();
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-blob-floor"]) })).toBe(ALARMED_LINES_PER_OP);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-blob-floor"]) })).toBe(RESERVED_LINES_PER_OP);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([suppressedCode("sealed-blob-floor")]) })).toBe(1);
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1" })).toBe(ALARMED_LINES_PER_OP + 1);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1" })).toBe(RESERVED_LINES_PER_OP + 1);
     await r.close();
   });
 
-  it(`the holder-state pot of one operation stops at ${String(POT_LINES_PER_OP)} lines with one pot summary line, and a host-caused and an alarm denial after it are still journaled`, async () => {
-    let listed = true;
-    const r = await rig({ caps: { entry: 3, scope: 20 }, listed: () => Promise.resolve(listed) }, await floorBench());
+  it(`the cap pot of one operation stops at ${String(POT_LINES_PER_OP)} lines with one pot summary line, and a host-caused and an alarm denial after it are still journaled`, async () => {
+    const r = await rig({ caps: { entry: 3, scope: 20 } }, await floorBench());
     const op = operationOf(r.b);
     await spendEntryCap(r);
     for (let i = 0; i < HOLDER_DENIED_LINES_PER_OP + 1; i += 1) expect(await decide(r, task(op))).toMatchObject({ code: "sealed-release-cap-entry" });
     r.deps.caps.entry = 10;
-    listed = false;
-    for (let i = 0; i < HOLDER_DENIED_LINES_PER_OP + 3; i += 1) expect(await decide(r, task(op))).toMatchObject({ code: "sealed-holder-fresh-unlisted" });
+    await releaseLines(r, "s0002", 17);
+    for (let i = 0; i < HOLDER_DENIED_LINES_PER_OP + 3; i += 1) expect(await decide(r, task(op))).toMatchObject({ code: "sealed-release-cap-scope" });
     const journal = r.state.journal();
-    const holderLines = journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-cap-entry", suppressedCode("sealed-release-cap-entry"), "sealed-holder-fresh-unlisted", suppressedCode("sealed-holder-fresh-unlisted")]) });
-    expect(holderLines).toBe(POT_LINES_PER_OP);
+    const capLines = journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-cap-entry", suppressedCode("sealed-release-cap-entry"), "sealed-release-cap-scope", suppressedCode("sealed-release-cap-scope")]) });
+    expect(capLines).toBe(POT_LINES_PER_OP);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_POT_SUPPRESSED]) })).toBe(1);
     const wrongSink = task(op, { sink: "endpoint:other-office" });
     expect(await decide(r, wrongSink)).toMatchObject({ code: "sealed-release-sink" });
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-sink"]) })).toBe(1);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOST_POT_SUPPRESSED]) })).toBe(0);
-    listed = true;
+    r.deps.caps.scope = 100;
     const floored = task(op);
     expect(await decide(r, floored)).toMatchObject({ code: "sealed-blob-floor", alarm: "sealed-blob-floor" });
     expect(journal.has(floored.release_id)).toBe(true);
@@ -636,52 +635,49 @@ describe("what the bounds count (R10 of the review of the fix round)", () => {
     await r.close();
   });
 
-  it("lines of the alarmed codes, their summary lines and a pot summary line take no room in the holder pot", async () => {
+  it("lines of the reserved codes, their summary lines and a pot summary line take no room in the cap pot", async () => {
     const r = await rig();
-    for (let i = 0; i < POT_LINES_PER_OP - 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", i % 2 === 0 ? "sealed-holder-fresh" : "sealed-holder-fresh-unlisted", CLOCK);
-    for (const code of ALARMED_CODES) {
-      for (let i = 0; i < ALARMED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", code, CLOCK);
+    await spendEntryCap(r);
+    for (let i = 0; i < POT_LINES_PER_OP - 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", i % 2 === 0 ? "sealed-release-max" : "sealed-release-cap-scope", CLOCK);
+    for (const code of RESERVED_CODES) {
+      for (let i = 0; i < RESERVED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", code, CLOCK);
       await journalDenied(r, "op-aaaaaaaaaaa1", suppressedCode(code), CLOCK);
     }
     await journalDenied(r, "op-aaaaaaaaaaa1", HOST_POT_SUPPRESSED, CLOCK);
+    expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ code: "sealed-release-cap-entry" });
+    const journal = r.state.journal();
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-cap-entry"]) })).toBe(1);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_POT_SUPPRESSED]) })).toBe(0);
+    await r.close();
+  });
+
+  it("the bounds as decided: 8, 32, 10, 64, the nine reserved codes and at most 229 lines per operation and day (R12)", () => {
+    expect([DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, RESERVED_LINES_PER_OP, POT_LINES_PER_OP]).toEqual([8, 32, 10, 64]);
+    expect([...RESERVED_CODES].sort()).toEqual(["sealed-blob-floor", "sealed-holder-fresh", "sealed-holder-fresh-unlisted", "sealed-holder-stop", "sealed-integrity-gate", "sealed-integrity-gate-off", "sealed-release-deleted", "sealed-release-locked", "sealed-release-revoked"]);
+    expect(2 * (POT_LINES_PER_OP + 1) + (RESERVED_LINES_PER_OP + 1) * RESERVED_CODES.size).toBe(229);
+    expect([DENIAL_MEMORY, VERIFIED_OPERATIONS]).toEqual([1024, 64]);
+  });
+
+  it("every code a denial carries an alarm with is one of the reserved codes (S1 of the security review of the fix round)", () => {
+    const source = readFileSync(new URL("../../src/holder/release.ts", import.meta.url), "utf8");
+    const alarmed = [...source.matchAll(/deny\("[a-z-]+", "([a-z-]+)", "[a-z-]+"\)/g)].map((match) => match[1] ?? "");
+    expect(alarmed).toEqual(["sealed-blob-floor"]);
+    for (const code of alarmed) expect(RESERVED_CODES.has(code)).toBe(true);
+  });
+});
+
+describe("caps the host steers through released releases (decision a of the orchestrator, 2026-11-18)", () => {
+  it("33 cap-entry and 31 cap-scope lines fill the cap pot, and a stop after them stands with its own code", async () => {
+    const r = await rig();
+    for (let i = 0; i < HOLDER_DENIED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", "sealed-release-cap-entry", CLOCK);
+    await journalDenied(r, "op-aaaaaaaaaaa1", suppressedCode("sealed-release-cap-entry"), CLOCK);
+    for (let i = 0; i < POT_LINES_PER_OP - HOLDER_DENIED_LINES_PER_OP - 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", "sealed-release-cap-scope", CLOCK);
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
     expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ code: "sealed-holder-stop" });
     const journal = r.state.journal();
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(1);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_POT_SUPPRESSED]) })).toBe(0);
     await r.close();
-  });
-
-  it("the bounds as decided: 8, 32, 10, 64, the six alarmed codes and at most 196 lines per operation and day (R12)", () => {
-    expect([DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, ALARMED_LINES_PER_OP, POT_LINES_PER_OP]).toEqual([8, 32, 10, 64]);
-    expect([...ALARMED_CODES].sort()).toEqual(["sealed-blob-floor", "sealed-integrity-gate", "sealed-integrity-gate-off", "sealed-release-deleted", "sealed-release-locked", "sealed-release-revoked"]);
-    expect(2 * (POT_LINES_PER_OP + 1) + (ALARMED_LINES_PER_OP + 1) * ALARMED_CODES.size).toBe(196);
-    expect([DENIAL_MEMORY, VERIFIED_OPERATIONS]).toEqual([1024, 64]);
-  });
-
-  it("every code a denial carries an alarm with is one of the alarmed codes (S1 of the security review of the fix round)", () => {
-    const source = readFileSync(new URL("../../src/holder/release.ts", import.meta.url), "utf8");
-    const alarmed = [...source.matchAll(/deny\("[a-z-]+", "([a-z-]+)", "[a-z-]+"\)/g)].map((match) => match[1] ?? "");
-    expect(alarmed).toEqual(["sealed-blob-floor"]);
-    for (const code of alarmed) expect(ALARMED_CODES.has(code)).toBe(true);
-  });
-});
-
-describe("a condition for 4i-3 (review of the third fix round of 4i-2)", () => {
-  // Expected to fail until 4i-3: cap and max denials share the holder pot with the stop, and once 4i-3 releases, the
-  // host steers them by the releases it asks for. vitest turns this red the day the stop line survives.
-  it.fails("cap denials the host steers through released releases never take the room of a stop line", async () => {
-    const r = await rig();
-    for (let i = 0; i < HOLDER_DENIED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", "sealed-release-cap-entry", CLOCK);
-    await journalDenied(r, "op-aaaaaaaaaaa1", suppressedCode("sealed-release-cap-entry"), CLOCK);
-    for (let i = 0; i < POT_LINES_PER_OP - HOLDER_DENIED_LINES_PER_OP - 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", "sealed-release-cap-scope", CLOCK);
-    addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
-    try {
-      expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ code: "sealed-holder-stop" });
-      expect(r.state.journal().deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(1);
-    } finally {
-      await r.close();
-    }
   });
 });
 
@@ -747,5 +743,10 @@ describe("the memories of a process (R11 of the review of the fix round)", () =>
 
 /** Three `release` lines of another operation for `acme/s0001`, so the entry cap of 3 is spent for every operation. */
 async function spendEntryCap(r: Rig): Promise<void> {
-  for (let i = 0; i < 3; i += 1) await r.state.appendJournal({ kind: "release", release_id: releaseId(), op: "op-aaaaaaaaaaa2", scope: "acme", sid: "s0001", n: 1, sink: "endpoint:tax-office", requester: "service:3", blob_sha256: "b".repeat(64), at: CLOCK.toISOString() });
+  await releaseLines(r, "s0001", 3);
+}
+
+/** `count` `release` lines of another operation for `acme/<sid>`, as earlier releases would have written them. */
+async function releaseLines(r: Rig, sid: string, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await r.state.appendJournal({ kind: "release", release_id: releaseId(), op: "op-aaaaaaaaaaa2", scope: "acme", sid, n: 1, sink: "endpoint:tax-office", requester: "service:3", blob_sha256: "b".repeat(64), at: CLOCK.toISOString() });
 }

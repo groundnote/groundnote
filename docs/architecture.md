@@ -8433,21 +8433,22 @@ beyond the cut, proposed for the review:
   check gave no verdict, since the request's revocations are the host's unsigned word, and the sinks `restore` and
   `display`, which the always-on holder always refuses, S1 of the security review of the fix round; an honest operation
   meets one only now and then, so 8 show any pattern; another `op` is denied before the operation verified and never
-  journaled); `HOLDER_DENIED_LINES_PER_OP` = 32 for each other bounded code (stop, fresh, list, `max_releases`, caps;
-  it repeats for every request while the state stands, so 32 show it). At a code's bound the next one is journaled once per operation, code and window with
-  the code `<code>-suppressed` (more came); later ones are not. Beyond the bound per code each of two pots holds
-  `POT_LINES_PER_OP` = 64 lines per operation and window, the code summary lines included: one for the host-caused
-  codes, one for the other codes without an alarm, so host-caused lines never take the room of the holder's state. A
-  full pot journals exactly one pot summary line beyond its 64 (`sealed-release-host-denials-suppressed`,
+  journaled); `HOLDER_DENIED_LINES_PER_OP` = 32 for each cap code (`max_releases`, `cap-entry`, `cap-scope`; it
+  repeats for every request while the cap stands, so 32 show it). At a code's bound the next one is journaled once per
+  operation, code and window with the code `<code>-suppressed` (more came); later ones are not. Beyond the bound per
+  code each of two pots holds `POT_LINES_PER_OP` = 64 lines per operation and window, the code summary lines included:
+  one for the host-caused codes, one for the cap codes, so host-caused lines never take the room of the caps. A full
+  pot journals exactly one pot summary line beyond its 64 (`sealed-release-host-denials-suppressed`,
   `sealed-release-holder-denials-suppressed`), then drops silently (decision a of the orchestrator, 2026-11-18). The
-  host pot fills for real: its 9 codes give up to 9 × 9 = 81 lines. A denial with an alarm and the codes of a
-  revocation (`-revoked`, `-locked`, `-deleted`), the gate (`sealed-integrity-gate`, `-gate-off`) and the floor
-  (`sealed-blob-floor`, together `ALARMED_CODES`) form a class of their own (decision a of the orchestrator,
-  2026-11-18): `ALARMED_LINES_PER_OP` =
-  10 lines per operation and code, then one summary line, and no share in either pot, so cap or stop lines never take
-  their room; the alarm itself goes out on every denial through the event path with that path's own bound (4i-6).
-  The class's codes are a fixed set of 6, so an operation has at most 2 × 65 + 11 × 6 = 196 `denied` lines in 24
-  hours, however often the host sends it again. Every denial not journaled (before the operation verified, or
+  host pot fills for real: its 9 codes give up to 9 × 9 = 81 lines; the cap pot too, at 3 × 33 = 99. A denial with an
+  alarm and the codes of a revocation (`-revoked`, `-locked`, `-deleted`), the gate (`sealed-integrity-gate`,
+  `-gate-off`), the floor (`sealed-blob-floor`) and the holder's state the host cannot steer (`sealed-holder-stop`,
+  `-fresh`, `-fresh-unlisted`), together `RESERVED_CODES`, form a class of their own (decision a of the orchestrator,
+  2026-11-18): `RESERVED_LINES_PER_OP` = 10 lines per operation and code, then one summary line, and no share in
+  either pot, so cap lines the host steers through released releases never take the room of a stop line; an alarm
+  itself goes out on every denial through the event path with that path's own bound (4i-6). The class's codes are a
+  fixed set of 9, so an operation has at most 2 × 65 + 11 × 9 = 229 `denied` lines in 24 hours, however often the
+  host sends it again. Every denial not journaled (before the operation verified, or
   beyond its code's bound) is kept in a memory of `DENIAL_MEMORY` = `MAX_ALARM_KEYS` = 1024 release ids, the least recently
   used going first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
   after a restart, is checked again and may get a second outcome, which the host refuses as `409 sealed-outcome-exists`.
@@ -8491,7 +8492,7 @@ beyond the cut, proposed for the review:
 - Tests: `test/holder/release-order.test.ts`, `test/holder/release-config.test.ts`; the date pins kept over a restart
   are the existing test of `test/holder/state.test.ts`. The release line the tests write for 4i-3 names the sid of
   `task.ref`. From the review of the fix round (R10–R12): the bounds stand in the tests as literals (8, 32, 10, 64, the
-  6 alarmed codes, 196); lines of another operation, lines older than 24 hours and the alarmed lines take no room; both
+  9 reserved codes, 229); lines of another operation, lines older than 24 hours and the reserved lines take no room; both
   memories let the least recently used go at 1024 and 64; a kept operation counts no more once a new strict epoch drops
   its signer, since the signers are part of its key.
 
@@ -8504,11 +8505,9 @@ answering false (the id is journaled already) is `replay` and the blob is never 
 by the orchestrator, 2026-11-18): the `release` line names the sid of `task.ref`, the same sid the cap per entry counts
 by; stops and revocations are checked again in the writing turn, under the decision queue, before the journal line
 (condition from the review of the 4i-2 fix round, decided by the orchestrator, 2026-11-18). Further condition from the
-third fix round of 4i-2 (decided by the orchestrator, 2026-11-18): once 4i-3 releases, the host steers cap and
-`max_releases` denials through the releases it asks for, and they must never take the room of a stop line. Checked on
-4i-2: they share the holder pot with the stop, so 33 `cap-entry` and 31 `cap-scope` lines in the window leave a stop
-only the pot summary line; `test/holder/release-order.test.ts` holds this as an expected failure that turns red once
-4i-3 gives the stop room of its own. Tests: the date pin cases
+third fix round of 4i-2, that cap and `max_releases` denials, which the host steers through the releases it asks for
+once 4i-3 releases, never take the room of a stop line: done in 4i-2 (stop, fresh and no list are reserved codes
+outside the pots; test with 33 `cap-entry` and 31 `cap-scope` lines and a stop after them). Tests: the date pin cases
 of 16.14 4i
 without a decryption; S11; the confirmation cases; T3; the journal line stands when the decryption fails; no value in
 logs, `state_dir` or the temp directory; the tests of `verify` unchanged.
