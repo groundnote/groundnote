@@ -386,6 +386,15 @@ function startsFresh(dir: string): boolean {
   return !present.includes(STATE_FILE) && present.every((file) => isEmptyCore(dir, file));
 }
 
+/** What one release writes before its decryption (16.18 4i-3); `datePin` only for a statement not pinned before. */
+export interface ReleaseCommit {
+  hashPin: HashPin;
+  highestN: HighestN;
+  confirmAt: ConfirmAt;
+  datePin: DatePin | null;
+  line: Extract<JournalEntry, { kind: "release" }>;
+}
+
 export interface OpenedState {
   readonly dir: string;
   readonly started: "fresh" | "existing";
@@ -423,6 +432,12 @@ export interface OpenedState {
    * written, when its release id is journaled already, so one id is never decided twice (16.17 4g-3).
    */
   appendJournal(entry: JournalEntry): Promise<boolean>;
+  /**
+   * A release's state changes and its `release` line in one turn of the writer (16.18 4i-3): a release id journaled
+   * already writes nothing (`journaled` false); then `guard`, whose answer other than null writes nothing and is
+   * returned; then hash pin, highest `n`, confirmation `at` and a new date pin, each synced, and the line last, synced.
+   */
+  commitRelease<G>(commit: ReleaseCommit, guard: () => G | null): Promise<{ guarded: G } | { journaled: boolean }>;
   /** `manifest.json` as last written, or null while no start with `integrity_gate` made it. */
   integrity(): IntegrityRecord | null;
   /** Writes `manifest.json` through the serial writer, durable when the promise resolves, before an acceptance counts. */
@@ -449,66 +464,86 @@ export interface OpenStateInput extends RightsCheck {
 
 type ReleaseRecords = Pick<OpenedState, "hashPins" | "pinHash" | "highestN" | "raiseHighestN" | "confirmAt" | "raiseConfirmAt" | "journal" | "appendJournal">;
 
+/** The writes of `ReleaseRecords` without the writer, for a caller already inside one of its turns. */
+interface InTurn {
+  pinHash(pin: HashPin): void;
+  raiseHighestN(highest: HighestN): void;
+  raiseConfirmAt(confirm: ConfirmAt): void;
+  appendJournal(entry: JournalEntry): boolean;
+}
+
 const sameVersion = (a: HashPin | ConfirmAt, b: HashPin | ConfirmAt): boolean => a.scope === b.scope && a.sid === b.sid && a.n === b.n;
 
 /**
  * The state of the releases of 4i: hash pins, highest `n`, confirmation `at` and the journal, read at the open (parsed by
  * `checkLayout` or written empty just before) and written through `writer`, each file atomically and synced.
  */
-function releaseRecords(dir: string, writer: SerialWriter): ReleaseRecords {
+function releaseRecords(dir: string, writer: SerialWriter): { records: ReleaseRecords; inTurn: InTurn } {
   let hashPins = HashPins.parse(readJson(join(dir, HASH_PINS_FILE))).pins;
   let highest = HighestNs.parse(readJson(join(dir, HIGHEST_N_FILE))).highest;
   let confirmAt = ConfirmAts.parse(readJson(join(dir, CONFIRM_AT_FILE))).confirm_at;
   const journal = readJournal(dir);
   // Set by an append that failed after its check: the file may hold part of a line the memory lacks (S3 of the 4i-1 review).
   let journalBroken = false;
-  return {
+  const inTurn: InTurn = {
+    pinHash: (pin) => {
+      const known = hashPins.find((other) => sameVersion(other, pin));
+      // Another hash for a pinned version is never stored or passed over: the caller of 4i-3 compared first, so
+      // reaching here with one is a fault that ends the release before its journal line (S4 of the 4i-1 review).
+      if (known !== undefined && known.sha256 !== pin.sha256) throw new HolderError("sealed-hash-pin-conflict", `${pin.scope}/${pin.sid}@${String(pin.n)} is pinned to another blob hash`);
+      if (known !== undefined) return;
+      const next = [...hashPins, HashPin.parse(pin)];
+      writeAtomically(dir, HASH_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
+      hashPins = next;
+    },
+    raiseHighestN: (entry) => {
+      const known = highest.find((other) => other.scope === entry.scope && other.sid === entry.sid);
+      if (known !== undefined && known.n >= entry.n) return;
+      const next = [...highest.filter((other) => other !== known), HighestN.parse(entry)];
+      writeAtomically(dir, HIGHEST_N_FILE, `${JSON.stringify({ v: 1, highest: next })}\n`);
+      highest = next;
+    },
+    raiseConfirmAt: (entry) => {
+      const known = confirmAt.find((other) => sameVersion(other, entry));
+      if (known !== undefined && Date.parse(known.at) >= Date.parse(entry.at)) return;
+      const next = [...confirmAt.filter((other) => other !== known), ConfirmAt.parse(entry)];
+      writeAtomically(dir, CONFIRM_AT_FILE, `${JSON.stringify({ v: 1, confirm_at: next })}\n`);
+      confirmAt = next;
+    },
+    appendJournal: (entry) => {
+      if (journalBroken) throw new HolderError("sealed-holder-journal-broken", "an earlier append to the journal failed; nothing is journaled until the holder starts again");
+      if (journal.has(entry.release_id)) return false;
+      const line = journal.lineFor(entry);
+      try {
+        appendSynced(dir, JOURNAL_FILE, line);
+      } catch (error) {
+        journalBroken = true;
+        throw error;
+      }
+      journal.take(line);
+      return true;
+    },
+  };
+  const records: ReleaseRecords = {
     hashPins: () => hashPins,
     pinHash: (pin) =>
       writer.run(() => {
-        const known = hashPins.find((other) => sameVersion(other, pin));
-        // Another hash for a pinned version is never stored or passed over: the caller of 4i-3 compared first, so
-        // reaching here with one is a fault that ends the release before its journal line (S4 of the 4i-1 review).
-        if (known !== undefined && known.sha256 !== pin.sha256) throw new HolderError("sealed-hash-pin-conflict", `${pin.scope}/${pin.sid}@${String(pin.n)} is pinned to another blob hash`);
-        if (known !== undefined) return;
-        const next = [...hashPins, HashPin.parse(pin)];
-        writeAtomically(dir, HASH_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
-        hashPins = next;
+        inTurn.pinHash(pin);
       }),
     highestN: () => highest,
     raiseHighestN: (entry) =>
       writer.run(() => {
-        const known = highest.find((other) => other.scope === entry.scope && other.sid === entry.sid);
-        if (known !== undefined && known.n >= entry.n) return;
-        const next = [...highest.filter((other) => other !== known), HighestN.parse(entry)];
-        writeAtomically(dir, HIGHEST_N_FILE, `${JSON.stringify({ v: 1, highest: next })}\n`);
-        highest = next;
+        inTurn.raiseHighestN(entry);
       }),
     confirmAt: () => confirmAt,
     raiseConfirmAt: (entry) =>
       writer.run(() => {
-        const known = confirmAt.find((other) => sameVersion(other, entry));
-        if (known !== undefined && Date.parse(known.at) >= Date.parse(entry.at)) return;
-        const next = [...confirmAt.filter((other) => other !== known), ConfirmAt.parse(entry)];
-        writeAtomically(dir, CONFIRM_AT_FILE, `${JSON.stringify({ v: 1, confirm_at: next })}\n`);
-        confirmAt = next;
+        inTurn.raiseConfirmAt(entry);
       }),
     journal: () => journal,
-    appendJournal: (entry) =>
-      writer.run(() => {
-        if (journalBroken) throw new HolderError("sealed-holder-journal-broken", "an earlier append to the journal failed; nothing is journaled until the holder starts again");
-        if (journal.has(entry.release_id)) return false;
-        const line = journal.lineFor(entry);
-        try {
-          appendSynced(dir, JOURNAL_FILE, line);
-        } catch (error) {
-          journalBroken = true;
-          throw error;
-        }
-        journal.take(line);
-        return true;
-      }),
+    appendJournal: (entry) => writer.run(() => inTurn.appendJournal(entry)),
   };
+  return { records, inTurn };
 }
 
 /**
@@ -527,7 +562,7 @@ export function openState(input: OpenStateInput): OpenedState {
     const started = startsFresh(input.dir) ? "fresh" : "existing";
     let state = started === "fresh" ? writeFresh(input) : raiseLayout(input.dir, checkLayout(input.dir, input.instance));
     const writer = new SerialWriter();
-    const records = releaseRecords(input.dir, writer);
+    const { records, inTurn } = releaseRecords(input.dir, writer);
     const pinRoot = join(input.dir, "pins");
     const spoolDir = join(input.dir, SPOOL_DIR);
     const ensureSpool = (): void => {
@@ -536,6 +571,12 @@ export function openState(input: OpenStateInput): OpenedState {
     const pinStore = (scope: string): PinStore => openPinStore({ root: pinRoot, instance: input.instance, scope, create: false });
     // Parsed by `checkLayout` or written empty by `writeFresh` just before.
     let datePins = DatePins.parse(readJson(join(input.dir, DATE_PINS_FILE))).pins;
+    const pinDatesInTurn = (pin: DatePin): void => {
+      if (datePins.some((known) => known.scope === pin.scope && known.sid === pin.sid && known.n === pin.n)) return;
+      const next = [...datePins, DatePin.parse(pin)];
+      writeAtomically(input.dir, DATE_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
+      datePins = next;
+    };
     let integrity = readIntegrity(input.dir);
     return {
       dir: input.dir,
@@ -564,10 +605,18 @@ export function openState(input: OpenStateInput): OpenedState {
       datePins: () => datePins,
       pinDates: (pin) =>
         writer.run(() => {
-          if (datePins.some((known) => known.scope === pin.scope && known.sid === pin.sid && known.n === pin.n)) return;
-          const next = [...datePins, DatePin.parse(pin)];
-          writeAtomically(input.dir, DATE_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
-          datePins = next;
+          pinDatesInTurn(pin);
+        }),
+      commitRelease: (commit, guard) =>
+        writer.run(() => {
+          if (records.journal().has(commit.line.release_id)) return { journaled: false };
+          const guarded = guard();
+          if (guarded !== null) return { guarded };
+          inTurn.pinHash(commit.hashPin);
+          inTurn.raiseHighestN(commit.highestN);
+          inTurn.raiseConfirmAt(commit.confirmAt);
+          if (commit.datePin !== null) pinDatesInTurn(commit.datePin);
+          return { journaled: inTurn.appendJournal(commit.line) };
         }),
       integrity: () => integrity,
       writeIntegrity: (record) =>
