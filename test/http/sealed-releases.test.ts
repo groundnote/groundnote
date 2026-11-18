@@ -11,6 +11,7 @@ import { ageBlob, FINGERPRINT, sealedInsert, sha256, SIGNATURE } from "../suppor
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 import { CallerStore } from "../../src/sealed/caller-store.js";
+import { EMPTY_HEAD, testJournals } from "../support/journals.js";
 
 // The release routes of the host (architecture.md §16.10, §16.17 4g-2). Names, grants, holders and values are invented.
 
@@ -166,7 +167,7 @@ async function ready(options: OpOptions & { sealed?: unknown } = {}): Promise<Fi
   return Object.assign(f, { sid, op });
 }
 
-const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined, callers: new CallerStore(30_000) };
+const CTX: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined, callers: new CallerStore(30_000), journals: testJournals() };
 
 /** The always-on holder's signed outcome for a stored request, through the writer of 4g-1. */
 async function outcome(f: Fixture, id: string, change: Record<string, unknown> = {}): Promise<void> {
@@ -175,7 +176,7 @@ async function outcome(f: Fixture, id: string, change: Record<string, unknown> =
   if (stored === undefined) throw new Error("no such release");
   const statement = {
     v: 1, instance: "inst-a", scope: "acme", holder, release_id: id, op: stored.op, ref: `groundnote:sealed/${stored.entryId.replace("acme-", "acme/")}@${String(stored.n)}`,
-    blob_sha256: stored.blobSha256, outcome: "released", reason: null, sink: stored.sink, decided_at: NOW.toISOString(), ...change,
+    blob_sha256: stored.blobSha256, outcome: "released", reason: null, sink: stored.sink, decided_at: NOW.toISOString(), state_id: "5".repeat(32), ...EMPTY_HEAD, ...change,
   };
   expect(await submitOutcome(db, CTX, holder, signStatement(holderKey, "groundnote-sealed-outcome", statement), f.clock.now)).toEqual({ ok: true, stored: true });
 }

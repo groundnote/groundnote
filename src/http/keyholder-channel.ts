@@ -12,6 +12,8 @@ import type { Logger } from "../log.js";
 import { nextVerifyTask, submitAttestation } from "../sealed/attestations.js";
 import { CALLER_PART_MAX_BYTES, callerKey, type CallerStore } from "../sealed/caller-store.js";
 import { listEpochs, type EpochOut } from "../sealed/chain-store.js";
+import type { HolderJournals } from "../sealed/holder-journal.js";
+import { JournalHead } from "../sealed/statements.js";
 import type { ReportRead } from "../sealed/integrity-report.js";
 import { RELAY_PAGE, RELAY_PATH, type RelayAnswer } from "../sealed/direct.js";
 import type { StoredManifest } from "../sealed/manifest-store.js";
@@ -68,6 +70,8 @@ export interface KeyholderChannelDeps {
   peer(bindings: unknown): string | null;
   /** The values released to `caller`, shared with the release routes of the public app (4g-4). */
   callers: CallerStore;
+  /** The journal heads of the holders, in the ops file (16.18 4i-4a). */
+  journals: HolderJournals;
   /** Test seam: sees each request body once it is read, so a test can check that it is zeroed after the answer. */
   observeBody?: (body: Uint8Array) => void;
 }
@@ -77,7 +81,22 @@ export interface KeyholderChannelEnv {
 }
 
 const Since = z.object({ since: Instant.optional() }).strict();
-const Wait = z.object({ wait: z.coerce.number().int().min(0).max(REQUEST_WAIT_CEILING_S).optional() }).strict();
+/** A count in a query: digits without a leading zero, so one number has one spelling. */
+const QueryLines = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,15})$/)
+  .transform(Number)
+  .pipe(JournalHead.shape.journal_lines);
+/** The poll's query: the wait and the journal's head, required (16.18 4i-4a, S7, c2). */
+const Wait = z
+  .object({
+    wait: z.coerce.number().int().min(0).max(REQUEST_WAIT_CEILING_S).optional(),
+    state_id: JournalHead.shape.state_id,
+    journal_lines: QueryLines,
+    journal_sha256: JournalHead.shape.journal_sha256,
+    journal_prev: JournalHead.shape.journal_prev,
+  })
+  .strict();
 
 /** The posts whose own `ssh-keygen` keeps the spawn place the channel check took (4g-3). */
 function keepsPlace(method: string, path: string): boolean {
@@ -199,9 +218,12 @@ function frameOf(body: Uint8Array): { head: Uint8Array; part: Uint8Array | undef
   return cut === -1 ? { head: body, part: undefined } : { head: body.subarray(0, cut), part: body.subarray(cut + 1) };
 }
 
-/** The answer to a refused outcome or report: `exists` as 409, a full store as 503, every other code as the reason of one 400. */
+/**
+ * The answer to a refused outcome or report: `exists` and a journal that stepped back as 409, a full store as 503, every
+ * other code as the reason of one 400.
+ */
 function refusedSigned(kind: "outcome" | "report", code: OutcomeCode | ReportCode): Response {
-  if (code === `sealed-${kind}-exists`) return Response.json({ error: code }, { status: 409 });
+  if (code === `sealed-${kind}-exists` || code === "sealed-outcome-journal-behind") return Response.json({ error: code }, { status: 409 });
   if (code === "caller-store-full") return Response.json({ error: code }, { status: 503 });
   return Response.json({ error: `sealed-${kind}-invalid`, reason: code }, { status: 400 });
 }
@@ -219,6 +241,8 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     const parsed = Wait.safeParse(c.req.query());
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
     const holder = c.get("holder");
+    // A journal that stepped back under this `state_id` is handed nothing until a new one comes (d5).
+    if (deps.journals.check(holder, parsed.data, deps.gate.now()) === "behind") return Response.json({ error: "sealed-holder-journal-behind" }, { status: 409 });
     if (polling.has(holder)) return Response.json({ error: "keyholder-busy" }, { status: 503 });
     polling.add(holder);
     try {
@@ -259,6 +283,7 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
       instance: deps.gate.instance, scope, keygen: deps.gate.keygen, verify: deps.gate.verify,
       handedTo: (id) => handovers.get(callerKey(scope, id))?.holder,
       callers: deps.callers,
+      journals: deps.journals,
     };
     const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };
     const now = deps.gate.now();
@@ -306,7 +331,10 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
   app.post("/keyholder/v1/hello", (c) => {
     const parsed = ChannelHello.safeParse(jsonOf(c.get("body")));
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
-    deps.presence.hello(c.get("holder"), parsed.data, deps.peer(c.env), deps.gate.now());
+    const now = deps.gate.now();
+    deps.presence.hello(c.get("holder"), parsed.data, deps.peer(c.env), now);
+    // A step back is taken here and only raises the alarm (d5): presence and doctor need the hello; the poll refuses.
+    deps.journals.check(c.get("holder"), parsed.data, now);
     return c.body(null, 204);
   });
 
