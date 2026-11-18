@@ -2074,6 +2074,18 @@ Binding from the PR named; section 1 takes them over when that PR merges.
 | S6 | **Set only in `groundnote.json`.** Tier and detection level of a scope; no MCP tool, route or form changes them, and no MCP tool signs, locks or deletes | 2, 5 |
 | S7 | **Identifier rule** (O13 decided (a), 16.12; glossary "Sealed entries"): every identifier of the feature begins with `sealed`; the bare words `seal`, `unsealed`, `redaction_seal` stay the tombstone's (Q7) | 2 |
 
+**Residual: plaintext through the host's own seal path** (named 2026-11-18 after the operator guide's review; no
+change to code). A value or document the host seals itself, every origin but `client` (`sealed_create`, a value or a
+multipart document on `POST /v1/sealed`, later intake and DMS, 16.11), arrives in plain text and stays in the host's
+memory until `prepareSeal` has encrypted it. `POST /v1/sealed` zeroes its raw body and a document's bytes and
+`prepareSeal` the padded plaintext; the other copies are left to the garbage collector (16.13 3d, "Plaintext copies"),
+and how long a string lives in Node is the open spike point S6 (16.12). Root on a running host, which is in scope
+(16.12), reads the value there. S2 binds what is at rest, not this window, and S1 is untouched, since no key is
+involved. Only a client seal (`groundnote sealed create`, 16.13 3e) keeps a value off the host's seal path; a release
+to `caller` or `restore` passes the host in plain text all the same (16.8). The operator guide
+(`docs/guide/security.md`) and `SECURITY.md` both name this residual; the guide names the client seal as the way
+around it.
+
 ### 16.2 Module `src/sealed/` and import boundary
 
 | Path | Owns | PR |
