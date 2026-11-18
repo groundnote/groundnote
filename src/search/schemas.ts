@@ -5,6 +5,7 @@ import { PASSAGE_REF } from "../domain/ids.js";
 import { Day, Instant, Redacted, type RedactedAs, Relation, RelationKind, RuleId, RuleRef, ScopeName } from "../domain/schemas.js";
 import { scopeOfEntityId } from "../graph/ids.js";
 import { EntityId } from "../graph/schemas.js";
+import { Trust } from "../trust/schemas.js";
 
 /* Search request/response schemas of section 6.5; the shared schemas of 6.1 come from `domain/schemas.ts`. */
 
@@ -15,7 +16,12 @@ const SEARCH_FIELDS = {
   terms: z.array(z.string().min(1).max(100)).max(20).optional(),
   relation: z.object({ kind: RelationKind, name: z.string().min(1) }).strict().optional(),
   as_of: Day.nullable().default(null),
-  include_proposals: z.boolean().default(false),
+  /**
+   * Absent (the default view, §17.2): proposals come back marked `trust.level: "unconfirmed"`, except those held for a
+   * mandatory exception, a lost quote, a suspect speaker label, a missing classification or a replacement; `true`: every
+   * proposal, marked; `false`: none.
+   */
+  include_proposals: z.boolean().optional(),
   limit: z.number().int().min(1).max(50).default(10),
   /** `message` takes `search.reranker.threshold_proactive`. */
   /** No default: the search log names a purpose only when the caller named it (gap report). Absent reads as `lookup`. */
@@ -149,6 +155,8 @@ export const Head = EntryBase.extend({
   /** How many query terms the head matches (any variant); null for a read. */
   matched_terms: z.number().int().min(0).nullable(),
   evidence: Evidence,
+  /** Read on every answer from status and decisions (architecture.md §17.2), never stored. */
+  trust: Trust,
   /** One line why this head was found: the terms and the shortest piece of its quote that holds them; null for a read. */
   why_found: z.string().nullable(),
   /** For a message only: stage c put every head below its threshold and this best a+b head was kept anyway; cite it as weak. */
@@ -306,6 +314,7 @@ export const CompactHead = z.object({
   coverage: Head.shape.coverage,
   /** Only when more than its own source proves it; one source, its kind, adoption and date are in the head already. */
   evidence: Head.shape.evidence.optional(),
+  trust: Head.shape.trust,
   why_found: Head.shape.why_found,
   weak: Head.shape.weak,
 });

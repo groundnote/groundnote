@@ -173,8 +173,8 @@ async function openProposals(w: World): Promise<string[]> {
   return (answer.proposals as { ref: string }[]).map((p) => p.ref);
 }
 
-async function searchHeads(w: World): Promise<string[]> {
-  const result = await callTool(await w.mcp(), "search_rules", { scopes: ["acme"], text: SEARCH_TEXT });
+async function searchHeads(w: World, extra: { include_proposals?: boolean } = {}): Promise<string[]> {
+  const result = await callTool(await w.mcp(), "search_rules", { scopes: ["acme"], text: SEARCH_TEXT, ...extra });
   expect(result.isError).not.toBe(true);
   return CompactSearchResponse.parse(structured(result)).bundles.map((b) => b.head.ref);
 }
@@ -301,6 +301,8 @@ describe("E2E feeders: the corrected speaker (§20, S6)", () => {
     expect(read.structured.decisions).toEqual(confirmed.structured.decisions);
     expect(read.text).not.toMatch(humanConfirmed(3));
     expect(await searchHeads(w)).toEqual([]);
+    // the default view holds a head whose quote is lost (§17.2); asked for explicitly it comes back as a proposal
+    expect(await searchHeads(w, { include_proposals: true })).toEqual([`rule/${RULE}@3`]);
     expect(await openProposals(w)).toEqual([`rule/${RULE}@3`]);
     expect((await provenanceOf(w)).source).toMatchObject({ version: 2, current_version: 2, quote_state: "lost" });
 

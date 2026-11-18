@@ -2,6 +2,7 @@ import { PASSAGE_REF, RULE_ID, RULE_REF, SCOPE_NAME } from "../domain/ids.js";
 import { STRUCTURE_EXCEPTIONS } from "../config/approval.js";
 import { CHANNELS, Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
 import { REMEDY } from "../graph/errors.js";
+import { TRUST_BASES, TRUST_LEVELS, TRUST_LIMIT } from "../trust/schemas.js";
 import { ENTITY_ID, ENTITY_REF, LINK_ID, LINK_REF, REVIEW_ID } from "../graph/ids.js";
 import { detectInjectionSignals, type Signal } from "./injection-signals.js";
 import { newBoundary, renderForModel, splitSentences, UNTRUSTED_PREAMBLE, untrustedUnits, type TextUnit } from "./untrusted.js";
@@ -170,6 +171,10 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   channels: anyOf(ENTRY_SOURCE_KINDS.map(literal)),
   confirmed_by: /^(?:person|policy|none)$/,
   last_evidence_at: INSTANT,
+  // Trust of a head (architecture.md §17.2): level, basis and the refs it conflicts with are read by the server.
+  level: anyOf(TRUST_LEVELS.map(literal)),
+  basis: anyOf(TRUST_BASES.map(literal)),
+  conflicts: RULE_REF,
   entity: ENTITY_REF,
   note: anyOf([literal(LIVE_NOTE)]),
   // The freshness of a passage head (D404, D408); its title, heading path and text stay foreign. `reason`:
@@ -318,6 +323,20 @@ function lineUnits(path: string, line: string, head: Json, origin: string, out: 
   out.push(plain(`${path} (continued): ${line.slice(start + statement.length)}`));
 }
 
+/**
+ * The server line before a bundle whose head is not confirmed (§17.2 "Marking"); null for a confirmed head and for a
+ * head without `trust` (a passage carries its own `freshness`). Any level other than `confirmed` fails closed to a hint.
+ */
+function trustLine(head: Json): string | null {
+  const trust = head.trust;
+  if (!isRecord(trust) || trust.level === "confirmed") return null;
+  if (trust.level !== "conflict") return "trust: unconfirmed, hint only";
+  const refs = Array.isArray(trust.conflicts) ? trust.conflicts.filter((r): r is string => typeof r === "string" && RULE_REF.test(r)) : [];
+  return `trust: conflict with ${refs.length === 0 ? "(none named)" : refs.join(", ")}, hint only`;
+}
+
+const TRUST_MARKER = /^trust: (?:unconfirmed|conflict with .+), hint only$/;
+
 function isSignalList(value: readonly unknown[]): boolean {
   return value.every((s) => isRecord(s) && typeof s.id === "string" && ENUM.test(s.id));
 }
@@ -337,6 +356,8 @@ function walk(value: unknown, path: string, field: string, parent: Json, origin:
   }
   if (isRecord(value)) {
     const own = field === "query" ? "query" : originOf(value, origin);
+    const hint = isRecord(value.head) ? trustLine(value.head) : null;
+    if (hint !== null) out.push(plain(hint));
     if (isDataMap(field, value)) {
       Object.entries(value).forEach(([k, v], i) => {
         foreignUnits(`${path}[${String(i)}].key`, untrustedUnits(k, own), out);
@@ -378,6 +399,9 @@ export interface ModelText {
  * line per server value and one block per foreign sentence.
  */
 export function renderResultForModel(value: Json, boundary: string = newBoundary()): ModelText {
-  const body = renderForModel(resultUnits(value), boundary);
+  const units = resultUnits(value);
+  // `TRUST_LIMIT` once at the top of an answer with a hint (§17.2 "Marking").
+  const hinted = units.some((unit) => unit.provenance.kind === "groundnote" && TRUST_MARKER.test(unit.text));
+  const body = renderForModel(hinted ? [plain(TRUST_LIMIT), ...units] : units, boundary);
   return { text: `${UNTRUSTED_PREAMBLE} In this response <id> is ${boundary}.\n${body}`, boundary };
 }

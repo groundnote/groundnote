@@ -1,3 +1,5 @@
+import { TRUST_LIMIT } from "../trust/schemas.js";
+
 /** The MCP server `instructions` (docs/graph.md §9.1 with docs/approval-modes.md §9 and docs/memory.md §9). */
 export const INSTRUCTIONS =
   "Groundnote keeps confirmed business rules with their evidence and, per scope, a small knowledge " +
@@ -21,4 +23,5 @@ export const INSTRUCTIONS =
   "rule_retract. Read large trees step by step with entity_tree; never ask for a whole tree. Follow " +
   "`next` when unsure; on an error follow `remedy` instead of repeating the call. For standard tasks " +
   "use the prompts prepare_reply, create_level, file_incoming_mail, assign_document, restructure and " +
-  "where_does_this_belong.";
+  "where_does_this_belong. " +
+  TRUST_LIMIT;
