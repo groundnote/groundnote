@@ -10085,7 +10085,11 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
   the turn freed and nothing sent after it. Test: a stop by `keyholder stop` during the wait halts with `stopped` and
   no second frame (red without the reading). This covers R7 of the review and S5 of the security review.
 - Residuals (named, not hardened): the hanging pin of S4 remains for a crash between the pin's sync and the upload,
-  every refusal other than `503 keyholder-busy` and the request time of 10 s; a host that answers `503 keyholder-busy`
+  every refusal other than `503 keyholder-busy`, the request time of 10 s, and a halt during the wait after a `503`
+  (a stop, `fresh`, the gate or the run's end; R8 of the review, S6 of the security review, round 3): the pin followed
+  before the first attempt, so it stays on a hash never uploaded and the version is denied with
+  `sealed-release-hash-pin` until a new `state_dir`; the gate fetches the manifest over the same channel, and a `503`
+  there ends the run with `integrity` the same way, so under lasting load S4 partly comes back; a host that answers `503 keyholder-busy`
   for good holds the holder until the run's end or a stop: the item's turn of the decisions' queue stays taken, so
   releases, the poll round (its hello reads the journal's head in a turn), pins, the relay and the integrity round
   rest meanwhile, and after `ROUND_ALIVE_MS` the dead-man heartbeat falls silent and its check raises the alarm;
