@@ -682,6 +682,7 @@ describe("architecture", () => {
   it("reads `import type` as loading nothing and `import { type X }` as loading its module", () => {
     const runtime = runtimeImportGraph();
     expect(runtime.get("src/http/routes/sealed.ts")).not.toContain("src/http/app.ts");
+    expect(runtime.get("src/http/routes/sealed.ts")).toContain("src/http/route-context.ts");
     expect(staticImportGraph().get("src/http/routes/sealed.ts")).toContain("src/http/app.ts");
     expect(cycles(new Map([["a", ["b"]], ["b", ["a"]], ["c", ["c"]]]))).toEqual([["a", "b", "a"], ["c", "c"]]);
   });

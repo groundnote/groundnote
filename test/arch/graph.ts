@@ -96,7 +96,7 @@ export function runtimeImportGraph(): Map<string, string[]> {
   return new Map(sourceFiles().map((file) => [file, runtimeRelativeImports(file)]));
 }
 
-/** Every cycle of `graph` as its files in order, the first file repeated at the end; each cycle once. */
+/** Cycles of `graph`, one per back edge found, as files in order with the first repeated at the end; empty exactly when `graph` has none. */
 export function cycles(graph: ReadonlyMap<string, readonly string[]>): string[][] {
   const found: string[][] = [];
   const done = new Set<string>();
