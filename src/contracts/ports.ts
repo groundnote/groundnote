@@ -208,7 +208,7 @@ export interface EntryFilter {
   includeProposed: boolean;
   /** With `includeProposed`: only proposals still in the queues (`open_proposal`), not the expired ones (D393). */
   openProposalsOnly?: boolean;
-  /** With `includeProposed`: the default view of architecture.md §17.2 (D444), without the proposals it holds for a person. */
+  /** With `includeProposed`: the default view of architecture.md §17.2 (D444), without the proposals it holds for a person; set from `KnowledgeView`. */
   defaultView?: boolean;
   limit: number;
 }
@@ -227,10 +227,16 @@ export interface EntryReadPort {
  */
 export type KnowledgeCache = "write" | "read";
 
+/**
+ * Which proposals a page or timeline lists (architecture.md §17.2, §17.10 V1b): `default` leaves out those the default view
+ * holds for a person, as MCP and HTTP `/v1` read; `all` lists them too, for the approval pages and the quality suites.
+ */
+export type KnowledgeView = "default" | "all";
+
 /** Package 5 implements it; package 6 measures its suites through it, package `view` renders it. */
 export interface KnowledgeReadPort {
-  page(scope: string, entity: EntityRef, cache: KnowledgeCache): Promise<KnowledgePage | null>;
-  timeline(scope: string, query: TimelineQuery): Promise<Timeline>;
+  page(scope: string, entity: EntityRef, cache: KnowledgeCache, view: KnowledgeView): Promise<KnowledgePage | null>;
+  timeline(scope: string, query: TimelineQuery, view: KnowledgeView): Promise<Timeline>;
   open(query: OpenQuery): Promise<OpenItems>;
 }
 

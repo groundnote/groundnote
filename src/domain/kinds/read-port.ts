@@ -81,13 +81,14 @@ export class KindsEntryReadPort implements EntryReadPort {
     for (const row of rows) {
       if (out.length >= filter.limit) break;
       if (redacted.has(row.rule_id) || !this.matches(db, filter, row)) continue;
-      if (filter.defaultView === true && row.status === "proposed" && heldFromDefaultView(db, row.rule_id, row.version)) continue;
       let via: string[] | null = null;
       if (below !== null && filter.entity !== undefined) {
         const hit = this.entityHit(db, row, below, current);
         if (hit === undefined) continue;
         via = hit === filter.entity ? null : this.pathBelow(db, filter.entity, hit);
       }
+      // after the entity match: the hold reads decisions and policy, a row of another entity never needs it
+      if (filter.defaultView === true && row.status === "proposed" && heldFromDefaultView(db, row.rule_id, row.version)) continue;
       out.push(this.renderable(db, row, via));
     }
     return Promise.resolve(out);

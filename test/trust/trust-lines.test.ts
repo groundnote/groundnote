@@ -1,5 +1,6 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { TRUST_LINE_HINT } from "../../src/mcp/tools/entity-knowledge.js";
 import { TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { callTool, mcpClient, structured } from "../e2e/stack.js";
 import { seedEntity } from "../graph/support.js";
@@ -20,6 +21,7 @@ const MARKER = "trust: unconfirmed, hint only";
 const UNCONFIRMED = { level: "unconfirmed", basis: null, conflicts: [] };
 
 interface World {
+  f: AppFixture;
   entity: string;
   confirmed: string;
   open: string;
@@ -48,7 +50,7 @@ async function world(): Promise<World> {
     clients.push(client);
     return client;
   };
-  return { entity, confirmed, open, held, person: await connect({ email: "anna@example.org" }), agent: await connect({ common_name: "lager-leser" }) };
+  return { f, entity, confirmed, open, held, person: await connect({ email: "anna@example.org" }), agent: await connect({ common_name: "lager-leser" }) };
 }
 
 interface Line { ref: string; trust: unknown }
@@ -90,7 +92,39 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
       if (tool !== "open_items") expect(lines.find((l) => l.ref === `rule/${w.confirmed}@2`)?.trust, tool).toEqual({ level: "confirmed", basis: "person", conflicts: [] });
       const text = (result.content[0] as { text: string }).text.split("\n");
       expect(text[1], tool).toBe(TRUST_LIMIT);
-      expect(text.filter((l) => l === MARKER).length, tool).toBeGreaterThanOrEqual(1);
+      // one marker per unconfirmed line, right before that line's ref; a confirmed line has none
+      const marked = text.flatMap((l, i) => (l === MARKER ? [text[i + 1]?.match(/\.ref: (rule\/\S+)$/)?.[1]] : []));
+      const unconfirmed = lines.filter((l) => (l.trust as { level: string }).level !== "confirmed").map((l) => l.ref);
+      expect(marked.sort(), tool).toEqual(unconfirmed.sort());
+      expect(unconfirmed.length, tool).toBeGreaterThan(0);
+    }
+  });
+
+  it("the approval pages of the entity list the held proposal, HTTP /v1 and MCP leave it out (§17.10 V1b)", async () => {
+    const w = await world();
+    const held = "Die Miete für das Lager Nord geht auf ein neues Konto.";
+    const open = "Das Lager Nord nimmt Paletten nur dienstags an.";
+    w.f.person("berta@example.org", ["acme"], ["read", "decide"]);
+    const approval = { "cf-access-jwt-assertion": await w.f.sign({ email: "berta@example.org" }, { aud: AUD.approval }) };
+    for (const path of [`/approval/knowledge/entities/${w.entity}`, `/approval/knowledge/entities/${w.entity}/timeline`]) {
+      const response = await w.f.app.request(path, { headers: approval });
+      expect(response.status, path).toBe(200);
+      const html = await response.text();
+      expect(html, path).toContain(held);
+      expect(html, path).toContain(open);
+    }
+    const api = { "cf-access-jwt-assertion": await w.f.sign({ email: "anna@example.org" }, { aud: AUD.api }) };
+    for (const path of [`/v1/entities/${w.entity}/knowledge`, `/v1/timeline?entity=${w.entity}`]) {
+      const response = await w.f.app.request(path, { headers: api });
+      expect(response.status, path).toBe(200);
+      const json = await response.text();
+      expect(json, path).toContain(open);
+      expect(json, path).not.toContain(held);
+    }
+    for (const [tool, args] of CALLS(w).slice(0, 2)) {
+      const json = JSON.stringify(structured(await callTool(w.person, tool, args)));
+      expect(json, tool).toContain(open);
+      expect(json, tool).not.toContain(held);
     }
   });
 
@@ -110,6 +144,10 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
       const { tools } = await client.listTools();
       for (const name of ["entity_knowledge", "timeline", "open_items", "open_proposals", "provenance"]) {
         expect(tools.find((t) => t.name === name)?.description, name).toContain(TRUST_LIMIT);
+      }
+      // the three tools whose lines carry no quote point to `provenance` for it (§17.2 Marking)
+      for (const name of ["entity_knowledge", "timeline", "open_items"]) {
+        expect(tools.find((t) => t.name === name)?.description, name).toContain(TRUST_LINE_HINT);
       }
     }
   });
