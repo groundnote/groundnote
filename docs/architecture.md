@@ -10075,7 +10075,7 @@ not built. Pairs and grants are counted in SQL against the seven zone-day bounds
 candidates are read in list order, without a head a person confirmed (it stays `confirmed` whatever opposes it) and
 without rejected and superseded heads (asking and attesting answer `superseded` there, so the list would point at
 nothing to decide). The person grant of an agent application (`access.agent_emails`, D431) is refused with
-`channel-not-allowed` before the scope check, like `rule_attest`, and writes no `search_log` row. The asks page with
+`channel-not-allowed` like `rule_attest`, but before the scope check and without a `search_log` row. The asks page with
 the list counts against `requests_per_minute`. Residual: `trust_weekly` on `/mcp` counts against
 `grant_requests_per_minute` like `search_rules` and reads up to 20 scope files per call; one read of a scope file with
 3000 used statements took about 0.4 s in the review's probe.
