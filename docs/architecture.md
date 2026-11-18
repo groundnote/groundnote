@@ -8429,25 +8429,26 @@ beyond the cut, proposed for the review:
   release ids spawns its `ssh-keygen` once. `denied` lines are bounded per operation and code in a sliding 24 hours,
   never in one shared pot, so a flood of one code never hides another (S1 addendum and two automatic checks of the fix
   round, decided by the orchestrator, 2026-11-18): `DENIED_LINES_PER_OP` = 8 for each code the host can cause and that
-  shows no holder state (ref, requester, sink, lifetime, `not_after`, `created_at`, another `op`, and a revocation of
-  the request whose check gave no verdict, since the request's revocations are the host's unsigned word; an honest
-  operation meets one only now and then, so 8 show any pattern); `HOLDER_DENIED_LINES_PER_OP` = 32 for each other
-  bounded code (stop, fresh, list, `max_releases`, caps, `restore`, `display`; it repeats for every request while the
-  state stands, so 32 show it). At a code's bound the next one is journaled once per operation, code and window with
+  shows no holder state (ref, requester, sink, lifetime, `not_after`, `created_at`, a revocation of the request whose
+  check gave no verdict, since the request's revocations are the host's unsigned word, and the sinks `restore` and
+  `display`, which the always-on holder always refuses, S1 of the security review of the fix round; an honest operation
+  meets one only now and then, so 8 show any pattern; another `op` is denied before the operation verified and never
+  journaled); `HOLDER_DENIED_LINES_PER_OP` = 32 for each other bounded code (stop, fresh, list, `max_releases`, caps;
+  it repeats for every request while the state stands, so 32 show it). At a code's bound the next one is journaled once per operation, code and window with
   the code `<code>-suppressed` (more came); later ones are not. Beyond the bound per code each of two pots holds
   `POT_LINES_PER_OP` = 64 lines per operation and window, the code summary lines included: one for the host-caused
   codes, one for the other codes without an alarm, so host-caused lines never take the room of the holder's state. A
   full pot journals exactly one pot summary line beyond its 64 (`sealed-release-host-denials-suppressed`,
   `sealed-release-holder-denials-suppressed`), then drops silently (decision a of the orchestrator, 2026-11-18). The
-  host pot cannot fill today (its 7 codes journaled at all give at most 7 × 9 = 63 lines; `sealed-release-op` is denied
-  before the operation verified); its test sets a smaller pot. A denial with an alarm and the codes of a
+  host pot fills for real: its 9 codes give up to 9 × 9 = 81 lines. A denial with an alarm and the codes of a
   revocation (`-revoked`, `-locked`, `-deleted`), the gate (`sealed-integrity-gate`, `-gate-off`) and the floor
-  (`sealed-blob-floor`) form a class of their own (decision a of the orchestrator, 2026-11-18): `ALARMED_LINES_PER_OP` =
+  (`sealed-blob-floor`, together `ALARMED_CODES`) form a class of their own (decision a of the orchestrator,
+  2026-11-18): `ALARMED_LINES_PER_OP` =
   10 lines per operation and code, then one summary line, and no share in either pot, so cap or stop lines never take
   their room; the alarm itself goes out on every denial through the event path with that path's own bound (4i-6).
   The class's codes are a fixed set of 6, so an operation has at most 2 × 65 + 11 × 6 = 196 `denied` lines in 24
   hours, however often the host sends it again. Every denial not journaled (before the operation verified, or
-  beyond its code's bound) is kept in a memory of `DENIAL_MEMORY` = 1024 release ids, the least recently
+  beyond its code's bound) is kept in a memory of `DENIAL_MEMORY` = `MAX_ALARM_KEYS` = 1024 release ids, the least recently
   used going first, so the same release id gets the same answer without a new check. Residual: an id the memory dropped, or one
   after a restart, is checked again and may get a second outcome, which the host refuses as `409 sealed-outcome-exists`.
 - Reasons and codes (codes proposed): `strict` → `blob-mismatch` `sealed-release-tier`; replay → `replay`
@@ -8473,7 +8474,8 @@ beyond the cut, proposed for the review:
   already is not checked again; every other passes the pre-checks of 4h at no cost, and more than
   `REQUEST_VERIFY_LIMIT` (16, a quarter of `RELAY_VERIFY_PER_ROUND`; a request carries only its operation's
   revocations, a8) left to check deny with `operation` `sealed-release-revocations-bound` right after the held
-  revocations, before the operation's signature and any holder state, so this denial is never journaled (decided by
+  revocations, before any write and before the operation's signature, having read only the journal for replay, the held
+  revocations and the pins, so this denial is never journaled (S3 of the security review of the fix round; decided by
   the orchestrator, 2026-11-18); after the free checks then
   `ssh-keygen` against the pinned strict epoch: one refused is the host's and left out (an `unlock` the host forges
   opens nothing), one without a verdict denies. 4i-2 does not store them; the relay and the direct path do (4h).
@@ -8488,16 +8490,21 @@ beyond the cut, proposed for the review:
 - `verifiedOperation` takes the pinned strict epoch through `servedStrict` of `revocations.ts` (R8).
 - Tests: `test/holder/release-order.test.ts`, `test/holder/release-config.test.ts`; the date pins kept over a restart
   are the existing test of `test/holder/state.test.ts`. The release line the tests write for 4i-3 names the sid of
-  `task.ref`.
+  `task.ref`. From the review of the fix round (R10–R12): the bounds stand in the tests as literals (8, 32, 10, 64, the
+  6 alarmed codes, 196); lines of another operation, lines older than 24 hours and the alarmed lines take no room; both
+  memories let the least recently used go at 1024 and 64; a kept operation counts no more once a new strict epoch drops
+  its signer, since the signers are part of its key.
 
-**4i-3 Content checks, journal line, decryption.** For every sink but `display` a signer's `SealedConfirm`
+**4i-3 Content checks, journal line, decryption.** A signer's `SealedConfirm`
 (`unconfirmed`), its label (`label-mismatch`), the greatest `at` and `at` no later than the clock plus 5 minutes → hash
 pin and rollback (`blob-mismatch`) → date pin in the order of S11 (before the journal line, spending neither count nor
 cap) → blob structure → revocations and stops read again (T3) → state changes synced → journal line synced → decrypt →
 envelope against the signed ref entry and `op.scope` (`envelope-mismatch`). Condition from 4i-1: `appendJournal`
 answering false (the id is journaled already) is `replay` and the blob is never decrypted. Condition from 4i-2 (decided
 by the orchestrator, 2026-11-18): the `release` line names the sid of `task.ref`, the same sid the cap per entry counts
-by. Tests: the date pin cases of 16.14 4i
+by; stops and revocations are checked again in the writing turn, under the decision queue, before the journal line
+(condition from the review of the 4i-2 fix round, decided by the orchestrator, 2026-11-18). Tests: the date pin cases
+of 16.14 4i
 without a decryption; S11; the confirmation cases; T3; the journal line stands when the decryption fails; no value in
 logs, `state_dir` or the temp directory; the tests of `verify` unchanged.
 
@@ -8544,7 +8551,11 @@ status` and doctor tell whether release is on; the guide (test instance only), "
 description of the operator script of 4i-7 (below), not the script, and its row in the proof table of
 `docs/release-checklist.md`, which also replaces the 4i part of the row "4i, 4j, 5e … the scripts these PRs bring"
 (R6 of the 4i-1 review). Tests: without the block a counting fake channel sees no request poll; with it an
-`endpoint` release end to end; a stop without a restart refuses the next request with `stopped`.
+`endpoint` release end to end; a stop without a restart refuses the next request with `stopped`. Conditions from the
+review of the 4i-2 fix round (decided by the orchestrator, 2026-11-18):
+- exactly one `ReleaseDecisions` per process, enforced by the code and not only agreed, with a test;
+- an operation with an invalid signature bounds the `ssh-keygen` starts it causes, for instance through a negative
+  cache per hash of its bytes or through the poll rate, with a test.
 
 **4i-7 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-6 together with 4e-3, (c1)–(c3)
 of 16.16 and the proof of 4h: an invented `standard` value with a fixture `SealedConfirm` (R15) released into a local
