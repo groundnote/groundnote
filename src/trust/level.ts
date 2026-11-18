@@ -2,6 +2,7 @@ import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approva
 import type { Db } from "../db/connection.js";
 import { ruleRef } from "../domain/ids.js";
 import { keyedReader, OPPOSABLE, type KeyedReader } from "../domain/keyed-opposites.js";
+import { hasScriptBlend } from "../text/skeleton.js";
 import { CONFLICT_SCAN, type Trust, type TrustBasis, type TrustLevel } from "./schemas.js";
 
 /**
@@ -15,19 +16,32 @@ export const HELD_EXCEPTIONS: readonly MandatoryException[] = ["injection", "sec
 const HELD: ReadonlySet<string> = new Set(HELD_EXCEPTIONS);
 
 /**
- * The doubt (§5.1) that keeps a proposal out of the default view as well, though its exception (`uncertain`) is shown:
- * a word with letters of two scripts is obfuscation the injection detector may not see through, since its skeleton folds
- * only the letters of `CONFUSABLES` (an Armenian `օ` stays). Rare in real text: no classification of the r3 database
- * copies of 2026-11-18 carried it, with up to 437 proposals with `uncertain` per copy (E-008 item 1, security round 1, S1).
+ * The doubts (§5.1) that keep a proposal out of the default view as well, though their exception (`uncertain`) is shown.
+ * `mixed-script`: a word with letters of two scripts is obfuscation the injection detector may not see through, since its
+ * skeleton folds only the letters of `CONFUSABLES` (an Armenian `օ` stays); no classification of the r3 database copies of
+ * 2026-11-18 carried it, with up to 437 proposals with `uncertain` per copy (E-008 item 1, security round 1, S1).
+ * `classifier-error`: a classification that failed has looked for no `injection` or `secret`, so it holds like none at
+ * all (fail closed, security round 2, S6).
  */
-export const HELD_DOUBT = "mixed-script";
+export const HELD_DOUBTS: readonly string[] = ["mixed-script", "classifier-error"];
 
 interface HoldRow {
   /** The exceptions and patterns of the newest classification up to the version as stored; null when there is none. */
   exceptions: string | null;
   patterns: string | null;
+  statement: string | null;
+  quote: string | null;
   replaced: number;
   checked: number;
+}
+
+/**
+ * Statement or quote of the version hold a word that blends ASCII letters with letters no table folds (`hasScriptBlend`):
+ * read here, not in the classification, so it holds for every sender and for proposals classified before it (security
+ * round 2, S4). None of the proposals of the r3 database copies of 2026-11-18 had such a word.
+ */
+function blended(row: HoldRow): boolean {
+  return hasScriptBlend(row.statement ?? "") || hasScriptBlend(row.quote ?? "");
 }
 
 /**
@@ -41,6 +55,8 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
     .prepare(
       `WITH newest AS (SELECT exceptions, patterns FROM classification WHERE rule_id = @id AND version <= @version ORDER BY id DESC LIMIT 1)
        SELECT (SELECT exceptions FROM newest) AS exceptions, (SELECT patterns FROM newest) AS patterns,
+              (SELECT statement FROM rule_version WHERE rule_id = @id AND version = @version) AS statement,
+              (SELECT quote FROM rule_version WHERE rule_id = @id AND version = @version) AS quote,
               EXISTS (SELECT 1 FROM proposal_replaced WHERE rule_id = @id) AS replaced,
               coalesce((SELECT outcome FROM rule_source_check WHERE rule_id = @id AND rule_version <= @version
                          ORDER BY id DESC LIMIT 1), '') IN ('quote-lost', 'speaker-suspect') AS checked`,
@@ -48,7 +64,7 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
     .get({ id: ruleId, version }) as HoldRow;
   return {
     exceptions: row.exceptions === null ? null : (JSON.parse(row.exceptions) as string[]),
-    obscured: row.patterns !== null && (JSON.parse(row.patterns) as string[]).includes(HELD_DOUBT),
+    obscured: (row.patterns !== null && (JSON.parse(row.patterns) as string[]).some((p) => HELD_DOUBTS.includes(p))) || blended(row),
     replaced: row.replaced === 1,
     checked: row.checked === 1,
   };
@@ -57,8 +73,8 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
 /**
  * Whether the default view (no `include_proposals` given) keeps a proposal out (§17.2 "Default view"): no classification
  * up to this version (it waits for the quote check, or was replaced while waiting), the newest one raised one of
- * {@link HELD_EXCEPTIONS} or the doubt {@link HELD_DOUBT}, the proposal was replaced, or the newest source check up to it
- * lost the quote or held a suspect speaker label back. Fail closed: only the classification finds `injection` and
+ * {@link HELD_EXCEPTIONS} or one of {@link HELD_DOUBTS}, statement or quote blend scripts in one word (`blended`), the
+ * proposal was replaced, or the newest source check up to it lost the quote or held a suspect speaker label back. Fail closed: only the classification finds `injection` and
  * `secret`, so what was never classified stays held until it is. Read like `trust`, never stored; an explicit
  * `include_proposals: true` shows it, marked.
  */
@@ -73,7 +89,7 @@ export function heldFromDefaultView(db: Db, ruleId: string, version: number): bo
  */
 export function needsApprovalPage(db: Db, ruleId: string, version: number): boolean {
   const hold = holdOf(db, ruleId, version);
-  return hold.exceptions === null || hold.exceptions.length > 0 || hold.replaced || hold.checked;
+  return hold.exceptions === null || hold.exceptions.length > 0 || hold.obscured || hold.replaced || hold.checked;
 }
 
 /**

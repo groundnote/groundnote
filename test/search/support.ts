@@ -125,9 +125,9 @@ export function supersede(db: Db, predecessor: string, successor: string, validU
 }
 
 /** A classification of version 1 with these exceptions: the default view holds a proposal without one (§17.2). */
-export function addClassification(db: Db, ruleId: string, exceptions: readonly string[] = []): void {
+export function addClassification(db: Db, ruleId: string, exceptions: readonly string[] = [], patterns: readonly string[] = []): void {
   insert(db, "classification", {
-    rule_id: ruleId, version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: JSON.stringify(exceptions), patterns: "[]",
+    rule_id: ruleId, version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: JSON.stringify(exceptions), patterns: JSON.stringify(patterns),
     detector: "[]", sender: "none", sender_basis: "none", model: null, outcome: "review", reasons: '["review"]', basis: "manual",
     classified_at: "2026-03-12T10:00:00Z",
   });

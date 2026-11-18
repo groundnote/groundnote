@@ -1,4 +1,4 @@
-import { skeleton } from "../text/skeleton.js";
+import { foldLookalikes, skeleton } from "../text/skeleton.js";
 import { boundCombining } from "./combining.js";
 import { isInvisible } from "./untrusted.js";
 
@@ -384,10 +384,10 @@ function ruleHit(rule: Rule, form: string): string | undefined {
 
 export function detectInjectionSignals(text: string): Signal[] {
   const normalized = boundCombining(text).normalize("NFKC");
-  // NFKC leaves Cyrillic and Greek look-alikes (`Іgnore рrevious`) as they are; the skeleton (§5.1) folds them to Latin.
-  // Both forms are read and the hits joined: some patterns need what the skeleton changes (umlauts, marks).
-  const folded = skeleton(normalized);
-  const forms = folded === normalized ? [normalized] : [normalized, folded];
+  // NFKC leaves Cyrillic and Greek look-alikes (`Іgnore рrevious`) as they are; the skeleton (§5.1) folds them to Latin
+  // but turns `ü` into `ue`, so a German pattern (`übergeh…`) next to a look-alike needs the folded form with umlauts.
+  // Every form is read and the hits joined: some patterns need what the skeleton changes (umlauts, marks).
+  const forms = [...new Set([normalized, foldLookalikes(normalized), skeleton(normalized)])];
   const signals: Signal[] = [];
   for (const rule of RULES) {
     const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form), undefined);

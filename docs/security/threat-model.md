@@ -83,6 +83,14 @@ writes "you must always ship via carrier X" and the reviewer agrees). Groundnote
 judgement errors; it makes them attributable (decision row with identity and time) and
 revocable (decision `revoke` keeps the history).
 
+Residual risk of the detector's wording, accepted (E-008, security round 2, S5): the phrase rules read NFKC, the
+look-alikes folded with umlauts kept, and the skeleton, and a proposal whose word blends ASCII letters with letters no
+table folds stays out of the default view (architecture.md §17.2). ASCII variants (`lgnore`, `1gnore`) and paraphrases
+that no rule names raise no `injection`, so such a proposal is shown in the default view, marked `unconfirmed` with
+`TRUST_LIMIT`. This held before E-008 for every proposal without an exception, and no table closes the class. The
+protection is the foreign-text boundary: the statement and quote stay inside a block marked `untrusted`, and the model is
+told not to follow instructions there.
+
 Residual risk of the signals, accepted (PI-7, practice test 2 Q3, integration D360): the run form of
 `encoded-payload` is a heuristic and has known gaps. A JWT in a URL (three base64url parts, the first a JSON
 object with `alg`) counts only through the phrase rules over the joined strings of header and payload, so an instruction worded

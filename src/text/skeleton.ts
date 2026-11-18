@@ -93,6 +93,31 @@ export function skeleton(text: string): string {
   return SKELETON_STEPS.reduce((shaped, step) => SKELETON_STEP[step](shaped), text);
 }
 
+/** The skeleton's steps up to the look-alikes, composed again: umlauts and marks stay, so `Ü` stays `Ü`. */
+const LOOKALIKE_STEPS: readonly SkeletonStep[] = ["drop-ignorable", "nfkc", "nfd", "fold-confusables", "nfc"];
+
+/**
+ * The text with its look-alikes folded to Latin and its umlauts kept: what the injection detector reads beside NFKC and
+ * the skeleton, since a German pattern names `übergeh…` and the skeleton has made it `uebergeh…`.
+ */
+export function foldLookalikes(text: string): string {
+  return LOOKALIKE_STEPS.reduce((shaped, step) => SKELETON_STEP[step](shaped), text);
+}
+
+const SKELETON_WORD = /\p{L}+/gu;
+const ASCII_LETTER = /[A-Za-z]/u;
+const OTHER_LETTER = /(?![A-Za-z])\p{L}/u;
+
+/**
+ * Whether a word, read on the skeleton, holds ASCII letters and other letters together (`ıgnore`, `Iɡnore`, `ꓲgnore`,
+ * `Ignⲟre`): a letter that no table folds hides in a Latin word. Generic, so no list of look-alikes has to keep up.
+ * Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark loses the mark, so
+ * `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so `Søren` counts too.
+ */
+export function hasScriptBlend(text: string): boolean {
+  return (skeleton(text).match(SKELETON_WORD) ?? []).some((word) => ASCII_LETTER.test(word) && OTHER_LETTER.test(word));
+}
+
 /**
  * The skeleton of a name, the key of the graph. Lowered before the table, or a small letter would miss what
  * only its capital is listed for. Decomposed before the table and composed before the umlauts: `Ӧ` is a Cyrillic
