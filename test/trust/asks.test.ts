@@ -14,6 +14,8 @@ import type { ToolContext } from "../../src/mcp/context.js";
 import { RULE_ASK_OPERATOR_DESCRIPTION } from "../../src/mcp/tools/rule-ask-operator.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import { NO_STAGES } from "../../src/search/search.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
+import { WaitPlaces } from "../../src/sealed/release-requests.js";
 import { ASK_COOLING_DAYS, ASK_LIMITS, ASK_SCOPE_OPEN, dismissAsk, openAsk, type OpenAskInput } from "../../src/trust/asks.js";
 import { basisOf } from "../../src/trust/level.js";
 import { TRUST_LIMIT } from "../../src/trust/schemas.js";
@@ -58,7 +60,7 @@ async function mcpFor(s: Stores, grant: Grant): Promise<McpHarness> {
   const log = jsonLogger(() => undefined, () => NOW);
   const memory = testMemory({ config, ops: s.ops, scopes: s.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
   const caller: Caller = { channel: "mcp", grant, credential: { auth: grant.auth, identity: grant.identity } };
-  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: null };
+  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: null, callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces() };
   const h = await mcpWith(ctx);
   harnesses.push(h);
   return h;
