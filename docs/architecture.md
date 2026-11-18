@@ -9015,7 +9015,8 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
   answered 400 also after the grace, never the 409 that would drop it; it stays first in the spool and holds up every
   outcome behind it for good, the residual of 4i-4b ("an outcome the host answers 400") made certain for every lost
   `caller` value. No hardening here, on the coordinator's order; 4i-6 decides (the host's order of the grace and the
-  part check, or what the holder does with such a line).
+  part check, or what the holder does with such a line). Closed by k1 in 4i-6a: the grace now comes before the part, so
+  such an outcome is answered 409 at the grace and leaves the spool.
 - Condition for 4i-6 (security review of 4i-5, entered by the orchestrator, 2026-11-18): the sending loop ends only at
   the `expires_at` the host names, plus the grace, and the holder sets no bound on it; 4i-6 decides on a bound for that
   `expires_at`, or that releases are not awaited one after another.
@@ -9133,7 +9134,7 @@ Three parts, in this order, each needing the one before it:
   answer 200 and an outcome past the grace meets the `expired` row and answers 409, part or not, and is dropped; before
   the grace an outcome without its part stays 400. Every other 400 still holds the spool (the contract keeps an outcome
   until 201, 200 or 409); 4i-6b makes it visible.
-- w16: `releaseToEndpoint` catches a `HolderError` of `report` (`sealed-holder-delivery-unsigned`, a failed request) and
+- w16: `releaseToEndpoint` catches a `HolderError` of `report` (`sealed-holder-delivery-unsigned`) and
   answers `reported: false` beside `delivered`.
 - w20 (k2, option A): `CallerSink` ends its resends at the earlier of `expires_at` and the hand-over plus
   `REQUEST_TTL_MS` and `FUTURE_SKEW_MS`, plus the grace. b3 of 4g bounds an honest `expires_at` by the request plus
@@ -9176,13 +9177,18 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   clock.
 - w25: `CallerSinkDeps.signal` is required; with it aborted no pass starts, a frame not yet built is not sent
   (`sealed-caller-unsent`), the wait between frames ends at once, and `postFrame` gets the same signal, so a frame in
-  flight is cut. The spool keeps the outcome in every case.
+  flight is cut. The spool keeps the outcome in every case. From the review of 4i-6a (R1, decided by the orchestrator,
+  2026-11-18, way A): a frame cut by the run's end while `ssh-keygen` signs it or while it is sent is
+  `sealed-caller-unsent` too, whatever `postFrame` throws then (at the run's end the signal's reason is a bare
+  `AbortError`, no `HolderError`); the frame is zeroed as before.
 - Tests: `test/holder/release-order.test.ts` (a second `ReleaseDecisions`), `test/holder/release-content.test.ts`
   (another date pin set before the line's turn, with and without a statement in the request: denied, journaled with
   the alarm, nothing written, nothing decrypted), `test/holder/caller-sink.test.ts` (a2 again: 400 before the grace, 409
   at it, the spool empty, the request `expired`, the port heard; the port for a plain POST and the frame; a cut and a
   foreign spool line; a second `ReleaseOutcomes`; the bound of w20 with fake timers, an honest `expires_at` uncut; the
-  run's signal before a pass, after a frame and during the wait; `postFrame` with an aborted signal sends nothing),
+  run's signal before a pass, after a frame and during the wait, and while the frame is sent with a bare `AbortError`
+  (R1); the run's signal aborted while an earlier outcome of the real spool is sent, no frame and the own outcome kept
+  (R2); `postFrame` with an aborted signal sends nothing),
   `test/holder/outcomes.test.ts` (the port hears `sealed-outcome-journal-behind`), `test/holder/sinks.test.ts` (a report
   whose signature fails beside a delivered value), `test/http/keyholder-releases.test.ts` (k1 at the channel: 400, then
   409 at the grace; the same bytes without the part after they were stored with it, 200).
@@ -9280,6 +9286,18 @@ Decided by the orchestrator, 2026-11-18 (technical, as proposed above):
 - w23: no check of the sink `caller` before the decision.
 - w24 stays in the host pot, so the bound of 306 `denied` lines per operation and day stands.
 - The end of a run after w25, as in 4i-6a and 4i-6c.
+
+Conditions from the security review of 4i-6a (decided by the orchestrator, 2026-11-18; no code now):
+- For 4i-6b: the `code` the host names and `refused` passes on is bounded in the event or checked against a fixed list
+  (S1); the port `refused` must not throw, since it runs before `drop` (S2); the wiring hands the `OpenedState` itself to
+  `ReleaseDecisions` and `ReleaseOutcomes`, never a spread copy or a wrapper, so the one-per-state check holds (S4); a
+  spool found broken after a value was delivered to an endpoint (the answer then lacks `delivered`) is made visible
+  through the event of w12.
+- For 4i-6c: the run ends with a `HolderError` as the signal's reason (S3).
+- Residuals, no code and no hardening: `verify` checks and pins the date pin not in one turn (`src/holder/verify.ts`), so
+  with two validly signed `SealedDates` of the same version its attestation may contradict the pin; no value is
+  concerned. For k2: the bound does not cover the plain POSTs of the outcomes before the frame in a pass, so a host can
+  delay once by the spool's length times `REQUEST_DEADLINE_MS` (availability only).
 
 **4i-7 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-6 together with 4e-3, (c1)–(c3)
 of 16.16 and the proof of 4h: an invented `standard` value with a fixture `SealedConfirm` (R15) released into a local
