@@ -6,7 +6,7 @@ file is the gate in front of both for the first one. Every item names its check.
 its check passed and the result (date in UTC, commit, outcome) is written next to it in the pull
 request that ticks it; "built" alone is not done.
 
-State of this list: 2026-11-17, `main` at `7eaf5d7d`. CI has never run on this repository: GitHub
+State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18. CI has never run on this repository: GitHub
 Actions is disabled until the release (decided by the operator on 2026-11-12: "nein machen wir erst
 wenn wir alles fertig und abgeschlossen sind"); until then reviewer, security review and full test
 runs of each pull request count.
@@ -35,9 +35,16 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   under each heading says "built" with its date.
 - [x] **Decided by the operator, 2026-11-17 (E-009):** PR 6–12 of §16 (the interactive holder's window and socket,
   `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release.
-- [ ] So the release says so: the README's status, the guide and the changelog name the
+- [x] So the release says so: the README's status, the guide and the changelog name the
   sealed store as without the interactive holder, and, until PR 6 brings its local socket,
   `sealed revocations status` names every interactive holder as without a receipt (§16.14 4h).
+  Done 2026-11-18: README "Status" (and the site's status lists), the box at the top of
+  [Open the key-holder channel](guide/keyholder-channel.md) with its step 3, and an entry under `[Unreleased]` of the
+  changelog. `status` names the interactive holder of every chain as without a receipt and exits 1, because no
+  software answers for it before PR 6 (`no-address` while `direct.json` has no address for it, otherwise
+  `unreachable` or `mismatch`), as [Security for operators](guide/security.md) says. Check (each file prints 1, on `0f79475c` 0):
+  `rg -c "without the interactive holder" README.md CHANGELOG.md docs/guide/keyholder-channel.md`.
+  The site's line "release on the holder in progress" goes when 4i and 4j are merged.
 
 After the release (proposed by the coordinator, 2026-11-17; decided by the operator the same day, E-009):
 
@@ -184,7 +191,8 @@ since 2026-11-18; the holder's three follow with 4j. Check per item: the guide n
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.
   Check: `rg -n -i "unreleased|unveröffentlicht|noch nicht veröffentlicht" README.md README.de.md site/src/content`
-  finds nothing, and `rg -n -i "sealed" README.md` finds the Status section.
+  finds nothing, and `rg -n -i "sealed" README.md` finds the Status section (it does since 2026-11-18; the wording
+  "early, unreleased" goes in releasing.md step 3).
 - [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
   older heading `## [0.1.0] - Unreleased` is merged into it, so `release-notes.sh` finds one dated
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
