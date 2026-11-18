@@ -569,7 +569,8 @@ describe("the kind floor (R1)", () => {
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_POT_SUPPRESSED]) })).toBe(1);
     const wrongSink = task(op, { sink: "endpoint:other-office" });
     expect(await decide(r, wrongSink)).toMatchObject({ code: "sealed-release-sink" });
-    expect(journal.has(wrongSink.release_id)).toBe(true);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-sink"]) })).toBe(1);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOST_POT_SUPPRESSED]) })).toBe(0);
     listed = true;
     const floored = task(op);
     expect(await decide(r, floored)).toMatchObject({ code: "sealed-blob-floor", alarm: "sealed-blob-floor" });
@@ -593,7 +594,8 @@ describe("the host pot (decision a of the orchestrator, 2026-11-18)", () => {
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
     const stopped = task(op);
     expect(await decide(r, stopped)).toMatchObject({ code: "sealed-holder-stop" });
-    expect(journal.has(stopped.release_id)).toBe(true);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(1);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_POT_SUPPRESSED]) })).toBe(0);
     await r.close();
   });
 });
