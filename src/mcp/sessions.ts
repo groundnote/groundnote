@@ -138,13 +138,18 @@ export class McpSessions {
     return session?.grantId === caller.grant.id ? session : undefined;
   }
 
+  /**
+   * No `await` before `sessions.set`: the check of `closed` in `handle`, the count per grant and the insert run as one
+   * synchronous step, so neither a parallel `initialize` of the grant nor `close()` falls between them.
+   */
   private async open(caller: Caller): Promise<{ id: string; session: Session } | undefined> {
     const own = [...this.sessions.entries()].filter(([, s]) => s.grantId === caller.grant.id);
     if (own.length >= SESSIONS_PER_GRANT) {
       const idle = own.filter(([, s]) => s.asking === 0).sort(([, a], [, b]) => a.lastSeen - b.lastSeen)[0];
       // Every session of the grant waits for its person: none ends for a new one, which is served stateless.
       if (idle === undefined) return undefined;
-      await this.end(idle[0]);
+      // `end` takes the entry out at once and closes the server after; it never rejects.
+      void this.end(idle[0]);
     }
     if (this.sessions.size >= SESSIONS_TOTAL) return undefined;
     const id = randomUUID();

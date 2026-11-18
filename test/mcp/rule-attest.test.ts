@@ -342,6 +342,16 @@ describe("MCP sessions on /mcp (section 9, V3c)", () => {
     expect(late.headers.get("mcp-session-id")).toBeNull();
   });
 
+  it("R9: parallel initializes of a grant at its limit never leave more than eight sessions", async () => {
+    const { f } = await setup();
+    const own: (string | null)[] = [];
+    for (let i = 0; i < SESSIONS_PER_GRANT; i++) own.push(await openSession(f));
+    const fresh = await Promise.all([openSession(f), openSession(f), openSession(f)]);
+    const live: string[] = [];
+    for (const session of [...own, ...fresh]) if ((await raw(f, ANNA, LIST, session ?? "")).status === 200) live.push(session ?? "");
+    expect(live).toHaveLength(SESSIONS_PER_GRANT);
+  });
+
   it("R7: ends the least recently used session of the grant, not the first opened", async () => {
     let at = NOW.getTime();
     const { f } = await setup({}, { now: () => new Date(at) });
