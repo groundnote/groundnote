@@ -370,7 +370,11 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
  */
 const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
   "cli.ts": { count: 3, source: "the one sink: io.stderr of every command, and the CLI's own start error; whether it is a terminal (rule attest)" },
-  "cli-trust.ts": { count: 8, source: "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal" },
+  "cli-trust.ts": {
+    count: 9,
+    source:
+      "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal; trust weekly: the empty list with the scope and `since` checked by WeeklyList (the list itself through renderHuman)",
+  },
   "cli-backup-run.ts": { count: 14, source: "run, probe and verify texts of the host after visible(); the CLI's own dead-man lines from groundnote.json" },
   "cli-commands.ts": { count: 11, source: "backup verify after visible(); export and restore lines from the local machine" },
   "cli-config.ts": { count: 3, source: "the CLI's own config file and path" },

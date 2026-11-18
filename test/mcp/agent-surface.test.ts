@@ -87,13 +87,13 @@ async function promptText(client: Client, name: string, args: Record<string, str
 const toolsNamedIn = (text: string): string[] => Object.keys(TOOL_OPERATION).filter((tool) => new RegExp(`\\b${tool}\\b`).test(text)).sort();
 
 describe("the MCP surface of an agent grant (§5.4, slice G4)", () => {
-  it("lists exactly the tools whose operation is in AGENT_OPERATIONS; a person still lists all 26", async () => {
+  it("lists exactly the tools whose operation is in AGENT_OPERATIONS; a person still lists all 27", async () => {
     const { agent, person } = await both();
     const listed = (await agent.listTools()).tools.map((t) => t.name).sort();
     expect(listed).toEqual(AGENT_TOOLS);
     expect(listed).toEqual(Object.entries(TOOL_OPERATION).filter(([, operation]) => AGENT_OPERATIONS.has(operation)).map(([tool]) => tool).sort());
     expect((await person.listTools()).tools.map((t) => t.name).sort()).toEqual(Object.keys(TOOL_OPERATION).sort());
-    expect(Object.keys(TOOL_OPERATION)).toHaveLength(26);
+    expect(Object.keys(TOOL_OPERATION)).toHaveLength(27);
   });
 
   it("answers propose_rule and every other unlisted tool as an unknown tool, before any scope check", async () => {

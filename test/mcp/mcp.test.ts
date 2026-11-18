@@ -37,6 +37,7 @@ const TOOLS = [
   "sealed_resolve",
   "search_rules",
   "timeline",
+  "trust_weekly",
 ];
 const INITIALIZE = {
   jsonrpc: "2.0",
@@ -111,7 +112,7 @@ function logRows(f: AppFixture): { channel: string; operation: string; outcome: 
 }
 
 describe("MCP server", () => {
-  it("initializes as groundnote and lists exactly the nine core, eight graph, three knowledge and six sealed tools (26, AT4)", async () => {
+  it("initializes as groundnote and lists exactly the ten core, eight graph, three knowledge and six sealed tools (27, AT4)", async () => {
     const f = await access();
     const client = await connect(f, await person(f));
     expect(client.getServerVersion()?.name).toBe("groundnote");

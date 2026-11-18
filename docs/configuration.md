@@ -134,7 +134,7 @@ requests per client address), `event_validations_per_minute` (30, Graph validati
 (40 MiB) and `event_read_bytes_total` (60 MiB, each at least 10 MiB), `event_read_timeout_ms` (20 000, at most 29 000), `source_max_bytes`
 (2 MiB) and `segment_max_bytes` (64 KiB). `source_max_bytes` counts the UTF-8 bytes received and, against the same number, the
 characters of text, segments and attachments after NFKC, which can lengthen a text eighteenfold (`422 source-too-large`, D247).
-`requests_per_minute` (60) is per grant on `/v1`; `/mcp` counts `grant_requests_per_minute` (600) per grant, with a bucket of twice
+`requests_per_minute` (60) is per grant on `/v1` and on the asks page `GET /approval/asks`; `/mcp` counts `grant_requests_per_minute` (600) per grant, with a bucket of twice
 that for handshake and list messages (D241, D242). `POST /v1/proposals` and `propose_rule` share one bucket per grant of
 `grant_requests_per_minute`, each message of a batch counted (D243). Failed quote checks take from a bucket of their own,
 `requests_per_minute` per grant on both channels, because one failed check costs a whole probe (D245). The quote budget itself is
