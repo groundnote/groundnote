@@ -8818,7 +8818,13 @@ cut, proposed for the review:
   the request expires on the host (fail-closed). Hellos and polls do not move the outcomes' head, so they need no such
   order: polls and decisions go on whatever the spool holds (decided by the coordinator, 2026-11-18).
 - Residual: an outcome the host answers 400 (an unknown request or scope, say) stays first in the spool and holds up
-  the ones behind it until 4i-6 decides what the holder does with it; the contract keeps it until 201, 200 or 409.
+  the ones behind it until 4i-6 decides what the holder does with it; the contract keeps it until 201, 200 or 409
+  (kept as a residual for 4i-6 by the coordinator, 2026-11-18).
+- The head for a hello or a poll (decision (a) of the security round of 4i-4a, coordinator, 2026-11-18):
+  `ReleaseDecisions.head()` reads `state_id` and the journal's head in a turn of the decisions' queue, so a release in
+  flight has written its line and recorded its outcome first, and no hello or poll carries a head below an outcome made
+  already, which the host would mark as a step back (fail-closed). Condition for 4i-6: the hello of `run.ts`, which
+  reads the journal directly while no `ReleaseDecisions` runs, and the poll read their head through it.
 - Tests: `test/holder/outcomes.test.ts` against a fake host over the real channel listener of 4i-4a with its journal
   check: a release signed with the head after its line and dropped after 201; kept while the host is away, without the
   value in any form, and the same bytes stored after both restarted and the id was handed again (and 200 for them
@@ -8826,7 +8832,8 @@ cut, proposed for the review:
   journal emptied behind the host's head (409 `sealed-outcome-journal-behind` once, the spool empty, the poll refused);
   a journaled denial spooled; a denial without a line sent once and never spooled; the spool in the journal's order,
   one at a time, and a denial without a line held back behind it; two spooled outcomes taken after a poll with the
-  later head came between them and the host. `test/holder/release-content.test.ts` passes a
+  later head came between them and the host; a poll's head read beside a release, after which the host hands the next
+  request and marks nothing (red with the head read outside the queue). `test/holder/release-content.test.ts` passes a
   `record` that does nothing.
 
 **4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
