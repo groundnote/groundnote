@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { HolderClient, pinnedConnect } from "../../src/holder/client.js";
 import { HolderError, type HolderConfig } from "../../src/holder/config.js";
+import type { DecryptPort } from "../../src/holder/decrypt.js";
 import { SPOOL_FILE } from "../../src/holder/event-schema.js";
 import { httpsTransport } from "../../src/holder/https.js";
 import { INTEGRITY_PATH } from "../../src/holder/integrity-gate.js";
@@ -13,7 +14,7 @@ import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
-import { ChannelPresence, NonceWindow, SpawnBudget } from "../../src/sealed/channel.js";
+import { ChannelPresence, NonceWindow, REQUESTS_PATH, SpawnBudget } from "../../src/sealed/channel.js";
 import type { EpochOut } from "../../src/sealed/chain-store.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
@@ -132,7 +133,11 @@ beforeAll(async () => {
   host = await listen(
     (request, env) => {
       reached += 1;
-      paths.push(new URL(request.url).pathname);
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      // A poll for requests is counted and answered busy at once, so the holder's request loop waits and the hello
+      // behind it in the channel's queue is not held for the poll's wait (16.18 4i-6c).
+      if (path === REQUESTS_PATH) return Response.json({ error: "keyholder-busy" }, { status: 503 });
       return app.fetch(request, env);
     },
     "127.0.0.1",
@@ -303,5 +308,46 @@ describe("runHolder and the integrity gate against a host without sealed.integri
       const stateId = presence.list().find((seen) => seen.holder === holder.id)?.state_id;
       expect(journalDb.prepare("SELECT state_id, channel_lines AS lines, channel_sha256 AS sha256 FROM sealed_holder_journal WHERE holder_id = ?").all(holder.id)).toEqual([{ state_id: stateId, lines: 0, sha256: "0".repeat(64) }]);
     });
+  }, 60_000);
+});
+
+describe("runHolder and the request poll (16.18 4i-6c, w1, w21)", () => {
+  const RELEASE = { caps: { entry: 3, scope: 20 }, endpoints: [] };
+  /** Runs the holder until its hello says `release` and its first round ended; the paths it asked meanwhile. */
+  async function runUntilHello(own: HolderConfig, decrypt: DecryptPort | undefined, said: "on" | "off"): Promise<string[]> {
+    const before = paths.length;
+    const run = new AbortController();
+    const running = runHolder(
+      { config: own, signEnv: { HOME: tempDir("holder-run-home-") }, log: jsonLogger(() => undefined), transport: () => Promise.resolve({ ok: true, status: 200 }), now: () => new Date(), uid: process.getuid?.() ?? -1, ...(decrypt === undefined ? {} : { decrypt }) },
+      run.signal,
+    );
+    try {
+      await vi.waitFor(() => {
+        expect(presence.list().find((seen) => seen.holder === own.holder)?.release).toBe(said);
+        expect(paths.slice(before)).toContain("/keyholder/v1/chains");
+      }, { timeout: 30_000, interval: 50 });
+    } finally {
+      run.abort();
+      await running;
+    }
+    return paths.slice(before);
+  }
+  const notCalled: DecryptPort = () => Promise.reject(new Error("no decryption in this test"));
+
+  it("without the release block no request poll goes out and the hello says release off", async () => {
+    const holder = enroll();
+    expect(await runUntilHello(config(tls.spki_sha256, holder), notCalled, "off")).not.toContain(REQUESTS_PATH);
+  }, 60_000);
+
+  it("with the block but without the own unwrap nothing of release is made: no request poll, the hello says off", async () => {
+    const holder = enroll();
+    const own = { ...config(tls.spki_sha256, holder), integrity_gate: true, release: RELEASE };
+    expect(await runUntilHello(own, undefined, "off")).not.toContain(REQUESTS_PATH);
+  }, 60_000);
+
+  it("with the block and the own unwrap the request loop polls and the hello says release on", async () => {
+    const holder = enroll();
+    const own = { ...config(tls.spki_sha256, holder), integrity_gate: true, release: RELEASE };
+    expect(await runUntilHello(own, notCalled, "on")).toContain(REQUESTS_PATH);
   }, 60_000);
 });
