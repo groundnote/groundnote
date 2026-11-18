@@ -255,6 +255,15 @@ export const SealedPinConfirm = z.object({
 
 /** 128 random bits of a holder's `state.json` (4d-2, U1): a new one makes every receipt of the old state count for nothing. */
 export const StateId = z.string().regex(/^[0-9a-f]{32}$/);
+/**
+ * The head of a holder's journal (16.18 4i-4, d8): its length in lines, the SHA-256 of its last line and that line's
+ * `prev`, 64 zeros each for an empty journal, with the `state_id` it belongs to. The outcome, the hello and the poll carry
+ * it, so the host sees a journal that stepped back (S1/R1, S7, R9, R11).
+ */
+export const JournalHead = z
+  .object({ state_id: StateId, journal_lines: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), journal_sha256: Sha256, journal_prev: Sha256 })
+  .strict();
+export type JournalHead = z.infer<typeof JournalHead>;
 /** The signer tool's probe nonce: 32 random bytes as 64 lower-case hex characters, the form of the enrollment nonce (D425). */
 export const Nonce = z.string().regex(/^[0-9a-f]{64}$/);
 
@@ -341,6 +350,7 @@ export const SealedReleaseOutcome = z.object({
   reason: ReleaseReason.nullable(),
   sink: Sink,
   decided_at: Instant,
+  ...JournalHead.shape,
 }).strict().superRefine(reasonOnlyForDenial);
 
 export const SealedDelivery = z.object({ ...Signed, holder: HolderId, release_id: ReleaseId, op: OpId, sink: Sink, delivered_at: Instant }).strict();
