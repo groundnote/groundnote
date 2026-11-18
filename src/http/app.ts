@@ -26,7 +26,7 @@ import { registerNotionEvents } from "./routes/events-notion.js";
 import { registerExtraction } from "./routes/extraction.js";
 import { handoffRoutes } from "./routes/handoff.js";
 import { knowledgeRoutes } from "./routes/knowledge.js";
-import { registerAskPages } from "../approval/ask-routes.js";
+import { ASK_DISMISS_PATH, registerAskPages } from "../approval/ask-routes.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
 import { approvalErrorPage, BULK_DECISION_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
@@ -188,7 +188,7 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
     if (caller.channel !== "approval") return requests;
-    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
+    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path) || ASK_DISMISS_PATH.test(path)) return decisions;
     return EXPORT_PATH.test(path) ? exports : undefined;
   };
   return async (c, next) => {

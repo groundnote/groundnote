@@ -1,21 +1,31 @@
 import { z } from "zod";
-import { csrfPasses } from "../auth/csrf.js";
 import { checkAccess, logAccess } from "../auth/scope-check.js";
 import { ruleRef } from "../domain/ids.js";
 import { ScopeName } from "../domain/schemas.js";
 import { callerOf, type App, type RouteDeps } from "../http/app.js";
-import { ApiError, readForm, validationFailed } from "../http/errors.js";
+import { ApiError, validationFailed } from "../http/errors.js";
 import { dismissAsk } from "../trust/asks.js";
 import { askById, openAsks } from "./ask-queries.js";
 import { asksHref, asksPage } from "./ask-views.js";
+import { readBody, requireCsrf } from "./identity.js";
 import { send, viewer } from "./routes.js";
+
+/** The dismissal of an ask: a decision path for the limit `decisions_per_minute` (`src/http/app.ts`). */
+export const ASK_DISMISS_PATH = /^\/approval\/asks\/[^/]+\/dismiss$/;
 
 const AsksQuery = z.object({ scope: ScopeName }).strict();
 const AskId = z.string().regex(/^[1-9][0-9]{0,15}$/, "invalid ask id").transform(Number);
-/** The scope names the scope file the ask id belongs to; ask ids count per scope file. */
-const DismissForm = z.object({ scope: ScopeName }).strict();
 
 type DismissOutcome = { status: 200; ref: string } | { status: 404 } | { status: 409 };
+
+/** The scope the ask id belongs to (ask ids count per scope file), given once. */
+function scopeOf(fields: Record<string, string[]>): string {
+  const given = fields.scope ?? [];
+  if (given.length !== 1) throw new ApiError(400, "validation-failed", { message: "scope must be given once" });
+  const scope = ScopeName.safeParse(given[0]);
+  if (!scope.success) throw validationFailed(scope.error);
+  return scope.data;
+}
 
 /** The asks page and the dismissal of one ask (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2). */
 export function registerAskPages(app: App, deps: RouteDeps): void {
@@ -37,22 +47,9 @@ export function registerAskPages(app: App, deps: RouteDeps): void {
     const caller = callerOf(c);
     const id = AskId.safeParse(c.req.param("id"));
     if (!id.success) throw validationFailed(id.error);
-    const { csrf, ...rest } = await readForm(c);
-    const ok = csrfPasses({
-      origin: c.req.header("origin"),
-      secFetchSite: c.req.header("sec-fetch-site"),
-      token: typeof csrf === "string" ? csrf : undefined,
-      publicUrl: deps.config.public_url,
-      secret: deps.auth.sessionSecret,
-      identity: caller.credential.identity,
-    });
-    if (!ok) {
-      deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
-      throw new ApiError(403, "csrf-failed");
-    }
-    const form = DismissForm.safeParse(rest);
-    if (!form.success) throw validationFailed(form.error);
-    const { scope } = form.data;
+    const { fields, csrf } = await readBody(c, ["scope"]);
+    requireCsrf(c, caller, csrf, deps);
+    const scope = scopeOf(fields);
     const access = checkAccess(caller, { operation: "decide", scopes: [scope], crossScope: false }, deps);
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");

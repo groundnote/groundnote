@@ -1,10 +1,12 @@
 import type { Db } from "../db/connection.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
+import { scopeKeyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
+import { replacedOf } from "../domain/provenance.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import type { AskerKind } from "../trust/asks.js";
 import { basisOf, conflictsOf, trustOf, type HeadStatus } from "../trust/level.js";
 import type { Trust } from "../trust/schemas.js";
-import { usesOf } from "../trust/uses.js";
+import { usesOfRules } from "../trust/uses.js";
 
 /*
  * What the approval pages read of `trust_ask` (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2). Reads only;
@@ -28,11 +30,16 @@ export interface AskView {
   outcome: AskOutcome | null;
 }
 
-/** Why nobody can decide the statement any more (S3 of V3a-1): the ask can only be dismissed. */
-export type Undecidable = "redacted" | "superseded" | "rejected" | "replaced";
+/**
+ * Why nobody can decide the statement any more (S3 of V3a-1), so the ask can only be dismissed: redacted, superseded,
+ * rejected, or a proposal replaced (D393, D410) by its successor (`by`) after it expired or by a newer source version.
+ */
+export type Undecidable =
+  | { cause: "redacted" | "superseded" | "rejected" }
+  | { cause: "expired" | "source-version"; by: string | null; sourceVersion: number | null };
 
 export interface OpenAskView extends AskView {
-  current: { version: number; status: string; statement: string; quote: string; saidAt: string };
+  current: { version: number; status: string; statement: string; quote: string; saidAt: string; sourceLink: string | null };
   /** Null where nothing stands to be read: a redacted or rejected statement. */
   trust: Trust | null;
   /** The mandatory exceptions of the newest classification up to the current version (approval-modes.md §5.4). */
@@ -60,6 +67,7 @@ interface CurrentRow {
   quote: string;
   said_at: string;
   source_id: string;
+  source_link: string | null;
 }
 
 const ASK_COLUMNS = "id, rule_id, version, asked_by, reason, asked_at, closed_at, closed_by, outcome";
@@ -80,11 +88,10 @@ function view(row: AskRow): AskView {
 }
 
 function undecidableOf(db: Db, ruleId: string, current: CurrentRow): Undecidable | null {
-  if (tombstoneOf(db, ruleRef(ruleId)) !== undefined || tombstoneOf(db, sourceRef(current.source_id)) !== undefined) return "redacted";
-  if (current.status === "superseded") return "superseded";
-  if (current.status === "rejected") return "rejected";
-  const replaced = db.prepare("SELECT 1 FROM proposal_replaced WHERE rule_id = ?").get(ruleId);
-  return replaced === undefined ? null : "replaced";
+  if (tombstoneOf(db, ruleRef(ruleId)) !== undefined || tombstoneOf(db, sourceRef(current.source_id)) !== undefined) return { cause: "redacted" };
+  if (current.status === "superseded" || current.status === "rejected") return { cause: current.status };
+  const replaced = replacedOf(db, ruleId);
+  return replaced === null ? null : { cause: replaced.cause, by: replaced.by, sourceVersion: replaced.source_version };
 }
 
 function exceptionsOf(db: Db, ruleId: string, version: number): string[] {
@@ -101,28 +108,33 @@ function isHead(status: string): status is HeadStatus {
 }
 
 /** `trust` as a search reads it (§17.2), with the held conflicts named: the page shows what is held for a person. */
-function trustOfHead(db: Db, ruleId: string, current: CurrentRow, undecidable: Undecidable | null): Trust | null {
-  if (undecidable === "redacted" || !isHead(current.status)) return null;
+function trustOfHead(db: Db, ruleId: string, current: CurrentRow, undecidable: Undecidable | null, keyed: KeyedReader): Trust | null {
+  if (undecidable?.cause === "redacted" || !isHead(current.status)) return null;
   const row = { rule_id: ruleId, version: current.version, status: current.status };
-  return trustOf(current.status, basisOf(db, row), conflictsOf(db, ruleId, "all"));
+  return trustOf(current.status, basisOf(db, row), conflictsOf(db, ruleId, "all", keyed));
 }
 
 /**
  * The open asks of one scope file, most used first (`uses_7d`, §17.7), then oldest, then by id. An ask on a statement
- * nobody can decide any more stays listed with its cause, so a person can dismiss it (S3 of V3a-1).
+ * nobody can decide any more stays listed with its cause, so a person can dismiss it (S3 of V3a-1). One read of the
+ * keyed statements and one of `search_log` serve the whole page (V2 S1), at most `ASK_SCOPE_OPEN` asks.
  */
 export function openAsks(db: Db, now: Date, zone: string): OpenAskView[] {
   const rows = db.prepare(`SELECT ${ASK_COLUMNS} FROM trust_ask WHERE closed_at IS NULL`).all() as AskRow[];
-  const current = db.prepare("SELECT version, status, statement, quote, said_at, source_id FROM current_version WHERE rule_id = ?");
+  const current = db.prepare(
+    "SELECT c.version, c.status, c.statement, c.quote, c.said_at, c.source_id, s.link AS source_link FROM current_version c LEFT JOIN current_source s ON s.id = c.source_id WHERE c.rule_id = ?",
+  );
+  const keyed = scopeKeyedReader(db);
+  const uses = usesOfRules(db, rows.map((row) => row.rule_id), now, zone);
   const asks = rows.map((row): OpenAskView => {
     const head = current.get(row.rule_id) as CurrentRow;
     const undecidable = undecidableOf(db, row.rule_id, head);
     return {
       ...view(row),
-      current: { version: head.version, status: head.status, statement: head.statement, quote: head.quote, saidAt: head.said_at },
-      trust: trustOfHead(db, row.rule_id, head, undecidable),
+      current: { version: head.version, status: head.status, statement: head.statement, quote: head.quote, saidAt: head.said_at, sourceLink: head.source_link },
+      trust: trustOfHead(db, row.rule_id, head, undecidable, keyed),
       exceptions: exceptionsOf(db, row.rule_id, head.version),
-      uses7d: usesOf(db, row.rule_id, now, zone),
+      uses7d: uses.get(row.rule_id) ?? 0,
       undecidable,
     };
   });

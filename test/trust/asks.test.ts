@@ -298,6 +298,18 @@ describe("R2: a replaced, retracted or revoked rule answers superseded", () => {
     expect(decide(db, "acme-0002", { decision: "revoke", version: 2, reason: "ersetzt", valid_until: "2026-11-05" }, person).ok).toBe(true);
     expect(out(await agent.call("rule_ask_operator", { ref: ref(2, 3), reason: REASON }))).toMatchObject({ error: "superseded", current: ref(2, 3) });
   });
+
+  it("a proposal its successor replaced (D393, D410) answers superseded with the successor, or itself without one", async () => {
+    const { s, db } = scope(3);
+    const agent = await mcpFor(s, grantOf("agent"));
+    insert(db, "proposal_expiry", { seq: 1, rule_id: "acme-0001", version: 1, expired_at: NOW.toISOString(), ttl_days: 30 });
+    insert(db, "proposal_replaced", { rule_id: "acme-0001", version: 1, by_rule_id: "acme-0002", cause: "expired", source_version: null, replaced_at: NOW.toISOString() });
+    expect(out(await agent.call("rule_ask_operator", { ref: ref(1), reason: REASON }))).toMatchObject({ error: "superseded", current: ref(2) });
+    insert(db, "rule_source_check", { rule_id: "acme-0003", rule_version: 1, source_id: "jamie:m1", source_version: 1, outcome: "proposed", at: NOW.toISOString() });
+    insert(db, "proposal_replaced", { rule_id: "acme-0003", version: 1, by_rule_id: null, cause: "source-version", source_version: 2, replaced_at: NOW.toISOString() });
+    expect(out(await agent.call("rule_ask_operator", { ref: ref(3), reason: REASON }))).toMatchObject({ error: "superseded", current: ref(3) });
+    expect(asks(db)).toEqual([]);
+  });
 });
 
 describe("R3: limits of a person, zone days and the cooling boundary", () => {

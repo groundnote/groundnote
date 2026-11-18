@@ -9194,7 +9194,7 @@ runs commands without one, an agent's among them, cannot attest.
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
 | `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
-| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1) |
+| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1); likewise a proposal its successor replaced (`proposal_replaced`, D393, D410), `current` the successor's current ref, or its own without one (V3a-2) |
 | `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |
 | `ask-cooling` | 409 | the operator dismissed an ask of this rule less than 7 days ago; `retry_after_days` |
@@ -9237,12 +9237,16 @@ The asks page names the asking grant's kind (person or agent).
 As built (V3a-2): the page needs `scope` like the exceptions page and runs the scope check of `list_proposals`; why
 no ground held is read as far as it exists today (`trust` with its basis and conflicts, the mandatory exceptions of the
 newest classification), `trust_bases` and `corroboration_check` come with V6–V9 and the weekly list with V4. The quote
-links to the rule page. An ask on a statement nobody can decide any more (redacted, superseded, rejected, replaced by a
-newer source version) stays listed with that cause and can be dismissed. The dismiss form sends `scope` and `csrf`;
-`closed_by` is the session's grant; the ask id is looked up in that scope's file only, so an id of another scope file
-answers `404 not-found` like an unknown one, and a scope outside the grant answers `403 scope-not-allowed` whatever
-the id; a closed ask answers `409 already-decided`; success is `303` to the asks page. `search_log` writes `decide` with
-the ask's rule ref. `approval_url` of `rule_ask_operator` is `<public_url>/approval/asks?scope=<scope>`.
+links to its stored source as on the rule page, without a source link to the rule page, and gets its injection signals
+like the reason. Conflicts and uses are read once per page (`scopeKeyedReader`, `usesOfRules` with the counting rule of
+`usesOf`). An ask on a statement nobody can decide any more stays listed with that cause and can be dismissed:
+redacted, superseded, rejected, or a replaced proposal (`proposal_replaced.cause`: `expired` names its successor,
+`source-version` the source version and the successor if there is one). The dismiss form sends `scope` once and
+`csrf` (`requireCsrf`); the route counts against `decisions_per_minute`; `closed_by` is the session's grant; the ask
+id is looked up in that scope's file only, so an id of another scope file answers `404 not-found` like an unknown one,
+and a scope outside the grant answers `403 scope-not-allowed` whatever the id; a closed ask answers `409
+already-decided`; success is `303` to the asks page. `search_log` writes `list_proposals` for the page and `decide`
+with the ask's rule ref. `approval_url` of `rule_ask_operator` is `<public_url>/approval/asks?scope=<scope>`.
 
 ### 17.7 Use count and weekly list
 

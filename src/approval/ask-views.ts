@@ -2,7 +2,7 @@ import { html } from "hono/html";
 import { neutralize } from "../security/untrusted.js";
 import type { TrustBasis, TrustLevel } from "../trust/schemas.js";
 import type { AskOutcome, AskView, OpenAskView, Undecidable } from "./ask-queries.js";
-import { crumbs, injectionNotice, layout, ruleHref, when, type Html, type Viewer } from "./views.js";
+import { crumbs, injectionNotice, layout, ruleHref, safeHref, when, type Html, type Viewer } from "./views.js";
 
 /*
  * The asks of agents and people on the approval pages (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2).
@@ -23,12 +23,31 @@ const BASIS: Readonly<Record<TrustBasis, string>> = {
   two_sources: "two sources agree",
   policy: "the policy adopted it without a person",
 };
-const UNDECIDABLE: Readonly<Record<Undecidable, string>> = {
-  redacted: "The statement or its source was deleted for good.",
-  superseded: "The statement was replaced, retracted or revoked.",
-  rejected: "The statement was rejected.",
-  replaced: "A newer version of its source replaced the proposal.",
-};
+/** Why nobody can decide it, in the words of the rule page's notice (`replacedNotice`) for a replaced proposal. */
+function undecidableText(why: Undecidable): Html {
+  switch (why.cause) {
+    case "redacted":
+      return html`The statement or its source was deleted for good.`;
+    case "superseded":
+      return html`The statement was replaced, retracted or revoked.`;
+    case "rejected":
+      return html`The statement was rejected.`;
+    case "expired":
+    case "source-version": {
+      const cause =
+        why.cause === "expired"
+          ? html`It expired, and the same quote was proposed again.`
+          : html`Version ${why.sourceVersion ?? ""} of its source replaced the version it was proposed from.`;
+      const next = why.by === null ? html` The newer version no longer says it.` : html` Decide the successor <a href="${ruleHref(why.by)}">${why.by}</a> instead.`;
+      return html`${cause}${next}`;
+    }
+  }
+}
+
+/** The quote links to its stored source like the rule page does, else to the rule page. */
+function quoteLink(ask: OpenAskView): string {
+  return safeHref(ask.current.sourceLink) ?? `${ruleHref(ask.ruleId)}#said`;
+}
 const OUTCOME: Readonly<Record<AskOutcome, string>> = {
   confirmed: "Closed: a person confirmed the statement",
   rejected: "Closed: a person rejected or revoked the statement",
@@ -66,9 +85,10 @@ function openItem(viewer: Viewer, scope: string, ask: OpenAskView): Html {
   const decide =
     ask.undecidable === null
       ? html`<p><a href="${ruleHref(ask.ruleId)}#decide">Confirm or reject it on the rule page</a></p>`
-      : html`<p class="alert" role="note">Nobody can decide this statement any more. ${UNDECIDABLE[ask.undecidable]} Dismiss the request.</p>`;
+      : html`<p class="alert" role="note" data-undecidable="${ask.undecidable.cause}">Nobody can decide this statement any more. ${undecidableText(ask.undecidable)} Dismiss the request.</p>`;
   return html`<li id="ask-${ask.id}" data-rule="${ask.ruleId}"><p><a href="${ruleHref(ask.ruleId)}">${ask.current.statement}</a></p>
-<p class="said" lang="">“${ask.current.quote}”</p>
+<p class="said" lang=""><a href="${quoteLink(ask)}" rel="noopener noreferrer">“${ask.current.quote}”</a></p>
+${injectionNotice("quote", [ask.current.quote])}
 <p class="meta">Said on ${when(ask.current.saidAt, viewer.zone)}. Used ${ask.uses7d} ${ask.uses7d === 1 ? "time" : "times"} in the last 7 days.</p>
 ${whyUnconfirmed(ask)}
 <p class="meta">${asked(viewer, ask)}</p>

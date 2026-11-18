@@ -52,7 +52,7 @@ const DECISION_LABEL: Readonly<Record<DecisionView["kind"], string>> = {
 };
 
 /** Only http(s) links are rendered as links; anything else stays text. */
-function safeHref(link: string | null): string | null {
+export function safeHref(link: string | null): string | null {
   if (link === null) return null;
   try {
     const url = new URL(link);
