@@ -12,7 +12,7 @@ import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
 import { signingKeyPort, startDirect, type DirectListener } from "./direct.js";
 import { ageEncrypter, type EncryptPort } from "./encrypt.js";
 import type { EventInput } from "./event-schema.js";
-import { alarmEvents, BoundedOnce, heldEvents, Notifier, refusedEvents, releaseEvents, resealEvents, resealFailedEvents, spoolBrokenEvents, type ReleaseAnswer } from "./events.js";
+import { alarmEvents, BoundedOnce, heldEvents, Notifier, OTHER_CODE, refusedEvents, releaseEvents, resealEvents, resealFailedEvents, spoolBrokenEvents, type ReleaseAnswer } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
 import { IntegrityGate, integrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
 import { holderHost, readMachineId } from "./lock.js";
@@ -390,8 +390,11 @@ export class ResealRuns {
     for (const scope of this.input.served()) this.due.add(scope);
     while (!ended()) {
       await this.idle(signal);
-      for (let [scope] = this.due; scope !== undefined && !ended(); [scope] = this.due) {
-        this.due.delete(scope);
+      // What was due when the round ended; a scope pinned during these runs waits for the end of a later round.
+      const taken = [...this.due];
+      this.due.clear();
+      for (const scope of taken) {
+        if (ended()) break;
         await this.runOnce(scope);
       }
     }
@@ -417,7 +420,11 @@ export class ResealRuns {
     try {
       report = await resealScope(deps, scope);
     } catch (error) {
-      if (deps.signal.aborted) return;
+      if (deps.signal.aborted) {
+        // A failure of its own after the run's end is still logged; the run's end itself is not.
+        if (!(error instanceof HolderError && error.code === "sealed-holder-run-ended")) log.warn("holder-reseal-failed", { code: error instanceof HolderError ? error.code : OTHER_CODE });
+        return;
+      }
       if (!(error instanceof HolderError)) throw error;
       log.warn("holder-reseal-failed", { code: error.code });
       await send(resealFailedEvents(scope, error.code));

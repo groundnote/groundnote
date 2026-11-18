@@ -228,6 +228,7 @@ describe("runs under run (j6)", () => {
     resealed.reports.length = 0;
     const b = await bench({ released: true, epochTwo: "host" });
     const old = current(b).blob_sha256;
+    const pinned = vi.spyOn(ResealRuns.prototype, "pinned");
     const running = start(b, releaseConfig(b.port, []));
     try {
       await vi.waitFor(() => {
@@ -238,6 +239,10 @@ describe("runs under run (j6)", () => {
     } finally {
       await stopped(running);
     }
+    // The poll hands the pin of standard epoch 2 to the re-seal (j6); the start alone would run the served scope too.
+    const handed = pinned.mock.calls.some(([pins]) => pins.some((pin) => pin.scope === "acme" && pin.tier === "standard"));
+    pinned.mockRestore();
+    expect(handed).toBe(true);
     expect(running.events.find((event) => event.code === "sealed-epoch-pinned")).toMatchObject({ scope: "acme" });
     // The start and the pin ask for the same scope in the same round: one run.
     expect(resealed.calls).toEqual(["acme"]);
@@ -394,6 +399,51 @@ describe("ResealRuns (j6, the errors of resealScope)", () => {
       await expect(looping).rejects.toBe(failure);
     } finally {
       resealed.replace = null;
+    }
+  });
+
+  it("a scope pinned during a run waits for the end of a later round, not the end of the runs going", async () => {
+    resealed.calls.length = 0;
+    const r = runs((scope) => {
+      // During the run of `acme`, the next poll pins `beta`.
+      if (scope === "acme") r.runs.pinned([{ scope: "beta", tier: "standard" }]);
+      return Promise.resolve(ENDED);
+    });
+    try {
+      const looping = r.runs.loop();
+      r.runs.roundEnded();
+      await vi.waitFor(() => {
+        expect(resealed.calls).toEqual(["acme"]);
+      });
+      await new Promise((done) => setTimeout(done, 50));
+      expect(resealed.calls).toEqual(["acme"]);
+      r.runs.roundEnded();
+      await vi.waitFor(() => {
+        expect(resealed.calls).toEqual(["acme", "beta"]);
+      });
+      r.end.abort();
+      await looping;
+    } finally {
+      resealed.replace = null;
+    }
+  });
+
+  it("a failure of its own after the run's end is logged; the run's end itself is not", async () => {
+    const ending = new HolderError("sealed-holder-run-ended", "the run ended");
+    for (const [error, warned] of [[new HolderError("sealed-hash-pin-conflict", "invented conflict"), ["holder-reseal-failed"]], [ending, []]] as const) {
+      const r = runs(() => {
+        r.end.abort();
+        return Promise.reject(error);
+      });
+      try {
+        const looping = r.runs.loop();
+        r.runs.roundEnded();
+        await looping;
+      } finally {
+        resealed.replace = null;
+      }
+      expect(r.warned).toEqual(warned);
+      expect(r.sent).toEqual([]);
     }
   });
 });
