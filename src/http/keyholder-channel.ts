@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { IncomingMessage } from "node:http";
 import { networkInterfaces } from "node:os";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
@@ -20,6 +20,9 @@ import type { StoredManifest } from "../sealed/manifest-store.js";
 import { revocationsSince, type StoredRevocation } from "../sealed/operations.js";
 import { parseSignedStatement } from "../sealed/chain.js";
 import { OPENED, OUTCOME_NAMESPACE, REPORT_NAMESPACE, openReleases, releaseSignals, releaseTask, servesTo, submitOutcome, submitReport, type OutcomeCode, type ReleaseContext, type ReportCode } from "../sealed/releases.js";
+import { MAX_DOCUMENT_BYTES } from "../config/sealed.js";
+import { clientBlobLimit } from "../sealed/blob-structure.js";
+import { takeSkip, RESEAL_END, RESEAL_MAP, RESEAL_START, resealAnswer, ResealSkips, submitEnd, submitMap, submitStart, type ResealCode, type ResealContext } from "../sealed/reseal.js";
 import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
   AttestationBody,
@@ -33,6 +36,11 @@ import {
   parseVerifySkip,
   REQUEST_WAIT_CEILING_S,
   REQUESTS_PATH,
+  RESEAL_BLOB_PATH,
+  RESEAL_END_PATH,
+  RESEAL_START_PATH,
+  ResealSkip,
+  sha256Hex,
   SignedBody,
   skipRefText,
   type ReleaseTask,
@@ -54,6 +62,12 @@ import { IDLE_TIMEOUT_MS, listen, type Listener } from "./listen.js";
 
 /** A channel body is a hello or, from 4e on, an attestation; none comes near this. */
 export const CHANNEL_BODY_LIMIT = 64 * 1024;
+/**
+ * A re-seal `blob` post (16.19 4j-1): the head and the new age file as raw bytes. The holder's file holds the same
+ * plaintext as a stored blob, so it stays within the largest client blob of the ceiling of `max_document_bytes`. Read
+ * only after the channel check, so before it no request is read beyond `CHANNEL_BODY_LIMIT` (S1 of the 4j-1 review).
+ */
+export const RESEAL_BLOB_BODY_LIMIT = clientBlobLimit(MAX_DOCUMENT_BYTES) + CHANNEL_BODY_LIMIT;
 
 export interface KeyholderChannelDeps {
   gate: ChannelGate;
@@ -99,9 +113,9 @@ const Wait = z
   })
   .strict();
 
-/** The posts whose own `ssh-keygen` keeps the spawn place the channel check took (4g-3). */
+/** The posts whose own `ssh-keygen` keeps the spawn place the channel check took (4g-3, 4j-1). */
 function keepsPlace(method: string, path: string): boolean {
-  return method === "POST" && (path === OUTCOMES_PATH || path === REPORTS_PATH);
+  return method === "POST" && [OUTCOMES_PATH, REPORTS_PATH, RESEAL_START_PATH, RESEAL_BLOB_PATH, RESEAL_END_PATH].includes(path);
 }
 
 /** The codes of the signature check, answered as they are; every other refusal of an attestation is `sealed-attest-invalid`. */
@@ -296,18 +310,131 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
   app.post(REPORTS_PATH, signedPost("report"));
 }
 
+/** The signature codes are answered as they are, as for attestations; every other refusal of a re-seal path names its code. */
+function refusedReseal(code: ResealCode | "scope-locked"): Response {
+  if (code === "scope-locked") return Response.json({ error: code }, { status: 503 });
+  if (code === "sealed-reseal-run-ended" || code === "sealed-reseal-not-pinned" || code === "sealed-reseal-exists") return Response.json({ error: code }, { status: 409 });
+  if (SIGNATURE_CODES.has(code)) return Response.json({ error: code }, { status: 400 });
+  return Response.json({ error: "sealed-reseal-invalid", reason: code }, { status: 400 });
+}
+
+type ResealNamespace = typeof RESEAL_START | typeof RESEAL_MAP | typeof RESEAL_END;
+
+/**
+ * The re-seal paths of the channel (16.14 4j, 16.19 4j-1): start, one `blob` post per item, end, each under the spawn
+ * place the channel check took, the statements through `reseal.ts`. The answer of `start` and of every `blob` post carries
+ * the run's next item (j4). A scope outside `sealed.scopes` or one whose chains do not name the holder is not pinned for it.
+ */
+function registerResealPaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderChannelDeps): void {
+  const skips = new ResealSkips();
+  const ctx = (): ResealContext => ({ instance: deps.gate.instance, keygen: deps.gate.keygen, verify: deps.gate.verify });
+
+  /** The signed head, the statement's scope and its file; a `Response` for every refusal before `reseal.ts`. */
+  function signedHead(head: Uint8Array, namespace: ResealNamespace, holder: string): { db: Db; scope: string; signed: { bytes: Buffer; signature: string } } | Response {
+    const parsed = SignedBody.safeParse(jsonOf(head));
+    if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+    const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };
+    // Parsed here only to pick the scope file; `reseal.ts` parses the same bytes again and checks the rest.
+    const named = parseSignedStatement(namespace, signed.bytes);
+    if (!named.ok) return refusedReseal(named.code);
+    const db = namingScope(deps, named.statement.scope, holder);
+    if (db === undefined) return refusedReseal("sealed-reseal-not-pinned");
+    if (db === "scope-locked") return refusedReseal("scope-locked");
+    return { db, scope: named.statement.scope, signed };
+  }
+
+  app.post(RESEAL_START_PATH, async (c) => {
+    const holder = c.get("holder");
+    const head = signedHead(c.get("body"), RESEAL_START, holder);
+    if (head instanceof Response) return head;
+    const result = await submitStart(head.db, ctx(), holder, head.signed, deps.gate.now());
+    if (!result.ok) return refusedReseal(result.code);
+    return c.json(resealAnswer(head.db, head.scope, result.run, result.stored, skips), result.stored ? 201 : 200);
+  });
+
+  app.post(RESEAL_BLOB_PATH, async (c) => {
+    const holder = c.get("holder");
+    const { head, part } = frameOf(c.get("body"));
+    if (part === undefined) {
+      const skip = ResealSkip.safeParse(jsonOf(head));
+      if (!skip.success) return Response.json({ error: "validation-failed" }, { status: 400 });
+      const db = namingScope(deps, skip.data.scope, holder);
+      if (db === undefined) return refusedReseal("sealed-reseal-run-unknown");
+      if (db === "scope-locked") return refusedReseal("scope-locked");
+      const taken = takeSkip(db, holder, skip.data, skips);
+      if (!taken.ok) return refusedReseal(taken.code);
+      return c.json(resealAnswer(db, skip.data.scope, skip.data.run, false, skips), 200);
+    }
+    if (part.length === 0) return Response.json({ error: "validation-failed" }, { status: 400 });
+    const signed = signedHead(head, RESEAL_MAP, holder);
+    if (signed instanceof Response) return signed;
+    const result = await submitMap(signed.db, ctx(), holder, signed.signed, part, deps.gate.now());
+    if (!result.ok) return refusedReseal(result.code);
+    return c.json(resealAnswer(signed.db, signed.scope, result.run, result.stored, skips), result.stored ? 201 : 200);
+  });
+
+  app.post(RESEAL_END_PATH, async (c) => {
+    const holder = c.get("holder");
+    const head = signedHead(c.get("body"), RESEAL_END, holder);
+    if (head instanceof Response) return head;
+    const result = await submitEnd(head.db, ctx(), holder, head.signed, deps.gate.now());
+    if (!result.ok) return refusedReseal(result.code);
+    skips.drop(head.scope, result.run);
+    return c.json({ run: result.run, stored: result.stored }, result.stored ? 201 : 200);
+  });
+}
+
+/**
+ * The body of a request, read until `max` bytes; null beyond it, the stream cancelled. A `Content-Length` above `max`
+ * is refused before a byte is read. The chunks are zeroed once copied.
+ */
+async function readBounded(request: Request, max: number): Promise<Uint8Array | null> {
+  if (Number(request.headers.get("content-length") ?? "0") > max) return null;
+  if (request.body === null) return new Uint8Array();
+  const reader: ReadableStreamDefaultReader<Uint8Array> = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      chunks.push(value);
+      if (size > max) {
+        await reader.cancel();
+        return null;
+      }
+    }
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, at);
+      at += chunk.length;
+    }
+    return out;
+  } finally {
+    for (const chunk of chunks) chunk.fill(0);
+  }
+}
+
 export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<KeyholderChannelEnv> {
   const app = new Hono<KeyholderChannelEnv>();
-  app.use("*", bodyLimit({ maxSize: CHANNEL_BODY_LIMIT, onError: () => Response.json({ error: "payload-too-large" }, { status: 413 }) }));
+  const tooLarge = (): Response => Response.json({ error: "payload-too-large" }, { status: 413 });
+  const channelLimit: MiddlewareHandler<KeyholderChannelEnv> = bodyLimit({ maxSize: CHANNEL_BODY_LIMIT, onError: tooLarge });
+  /** A re-seal upload, whose body is read only after the channel check (16.19 4j-1, S1 of its review). */
+  const late = (method: string, url: string): boolean => method === "POST" && new URL(url).pathname === RESEAL_BLOB_PATH;
+  // Every other path, also one spelled otherwise, reads at most 64 KiB before the check.
+  const limit: MiddlewareHandler<KeyholderChannelEnv> = (c, next) => (late(c.req.method, c.req.url) ? next() : channelLimit(c, next));
+  app.use("*", limit);
   app.use("*", async (c, next) => {
     const url = new URL(c.req.url);
     // Only the canonical form of a path: the router matches the decoded path, the signature and `keepsPlace` the raw one,
     // so `/keyholder/v1/%6Futcomes` would reach the outcomes without keeping its spawn place (S1 of the 4g-3 review).
     if (url.pathname !== c.req.path) return Response.json({ error: "validation-failed" }, { status: 400 });
-    const body = new Uint8Array(await c.req.arrayBuffer());
+    let body: Uint8Array | null = late(c.req.method, c.req.url) ? null : new Uint8Array(await c.req.arrayBuffer());
     // The body may carry a `caller` value (4g-4): its bytes go once the request is answered or refused (S4 of the 4g-4 review).
     try {
-      deps.observeBody?.(body);
+      if (body !== null) deps.observeBody?.(body);
       const auth = await authenticateChannel(
         deps.gate,
         { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
@@ -316,6 +443,13 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
       // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
       try {
+        if (body === null) {
+          // An authenticated holder's upload, bounded while it is read; the signed `body_sha256` must name these bytes.
+          body = await readBounded(c.req.raw, RESEAL_BLOB_BODY_LIMIT);
+          if (body === null) return tooLarge();
+          deps.observeBody?.(body);
+          if (sha256Hex(body) !== auth.message.body_sha256) return Response.json({ error: "keyholder-auth" }, { status: 401 });
+        }
         c.set("holder", auth.message.holder);
         c.set("body", body);
         deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
@@ -325,7 +459,7 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       }
       return undefined;
     } finally {
-      body.fill(0);
+      body?.fill(0);
     }
   });
 
@@ -405,6 +539,7 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
   });
 
   registerReleasePaths(app, deps);
+  registerResealPaths(app, deps);
 
   app.notFound(() => Response.json({ error: "not-found" }, { status: 404 }));
   // As the ops app: the log names the error's class and a request id, never its message, which may hold a path or a value.

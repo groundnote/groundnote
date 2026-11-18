@@ -116,6 +116,11 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   sealed_release_outcome: ["release_id", "outcome", "reason_code", "holder_id", "statement", "holder_sig", "decided_at"],
   sealed_release_delivery: ["release_id", "holder_id", "statement", "signature", "delivered_at"],
   sealed_event: ["entry_id", "blob_sha256", "kind", "at", "by", "statement", "signature", "reason_code"],
+  // §16.19 4j-1: re-seal runs, their ends and maps; ids, hashes, a count and times, the holder's signed statements beside
+  // their signatures, never a label or a value.
+  sealed_reseal_run: ["id", "tier", "holder_id", "set_sha256", "started_at", "statement", "signature", "received_at"],
+  sealed_reseal_run_end: ["run_id", "ended_at", "statement", "signature", "received_at"],
+  sealed_reseal_map: ["run_id", "entry_id", "old_sha256", "new_sha256", "holder_id", "statement", "signature", "received_at"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */
