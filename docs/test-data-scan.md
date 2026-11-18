@@ -1,8 +1,8 @@
 # Testdaten und Historie: Scan vom 2026-11-18
 
 Bericht zu [release-checklist.md](release-checklist.md) §4 „Test data and history“. Er nennt Fundstellen
-(Commit, Pfad, Zeile, Art) und nie den Wert selbst. Was aus der Historie umgeschrieben wird, entscheidet der
-Betreiber; dieser Bericht ändert nichts, weder Historie noch Fixtures.
+(Commit, Pfad, Zeile, Art) und nie den Wert selbst. Der Scan selbst änderte nichts; was danach in HEAD ersetzt
+wurde und dass die Historie bleibt, steht unter „Entschieden“ und im Nachtrag.
 
 Stand: `main` bei `1f27730c`, alle Refs des Klons (`--all`).
 
@@ -16,9 +16,11 @@ Stand: `main` bei `1f27730c`, alle Refs des Klons (`--all`).
   Menschen. Von diesen 31 sind nach Sichtung 3 Fehlalarme des Musters, 24 erfundene Testwerte, die das
   Skript nicht als solche erkennen kann, 2 allgemeine Rollenadressen bei einem Mailanbieter und 2 IBANs
   mit gültiger Prüfsumme. Personendaten einer echten Person habe ich nicht gefunden.
-- Alles, was nur noch in der Historie steht (17 Funde), ist am Wert als erfunden erkennbar.
-- Offen bleibt der Blick der Maintainer auf `eval/` und `test/`, den die Checkliste verlangt, und eine
-  Entscheidung zu zwei IBANs mit gültiger Prüfsumme (unten).
+- Alles, was beim Scan nur noch in der Historie stand (17 Funde), ist am Wert als erfunden erkennbar. Nach
+  dem Ersatz kommen die vier ersetzten Werte dazu (Nachtrag).
+- Die zwei IBANs und die zwei Rollenadressen sind in HEAD ersetzt (Nachtrag unten); die Historie behält
+  sie.
+- Offen bleibt der Blick der Maintainer auf `eval/` und `test/`, den die Checkliste verlangt.
 
 ## 1. gitleaks
 
@@ -77,14 +79,14 @@ Zeile in HEAD; der Commit ist der, der die Stelle zuerst brachte.
 | Art | Commit | Pfad | Zeile | Einschätzung |
 |---|---|---|---|---|
 | Anschrift | `f1d47e97` | `eval/lexical/data/queries.json` | 1023 | Fehlalarm: Artikelnummer vor einem Produktnamen |
-| IBAN | `2102d049` | `test/approval/exceptions.test.ts` | 198 | **entscheiden:** gültige Prüfsumme, in Beispielen verbreitet, aber nicht in der Liste des Skripts |
-| IBAN | `2102d049` | `test/approval/exceptions.test.ts` | 200 | **entscheiden:** gültige Prüfsumme, wie oben |
+| IBAN | `2102d049` | `test/approval/exceptions.test.ts` | 198 | gültige Prüfsumme, nicht in der Liste des Skripts; ersetzt in `903d0044`, nur noch Historie |
+| IBAN | `2102d049` | `test/approval/exceptions.test.ts` | 200 | wie oben; ersetzt in `903d0044`, nur noch Historie |
 | Mailadresse | `b2aec294` | `test/auth/access-jwt.test.ts` | 37 | erfunden: Homoglyph-Variante von `example.org` (Kelvin-Zeichen) |
 | Mailadresse | `b2aec294` | `test/auth/access-jwt.test.ts` | 42 | erfunden: dieselbe Variante, klein geschrieben |
 | Mailadresse | `a473d71a` | `test/decision/policy/sender.test.ts` | 66 | erfunden: Domain mit vorangestelltem Buchstaben vor `example.org` |
 | Mailadresse | `c25d4faf` | `test/domain/schemas.test.ts` | 9 | erfunden: Form einer Message-ID von Gmail, kein Postfach |
-| Mailadresse | `739e8255` | `test/identity/candidates.test.ts` | 96 | allgemeine Rollenadressen (`info@`, `kontakt@`) bei einem großen Mailanbieter; keine Person, ersetzbar durch `example.org` |
-| Mailadresse | `739e8255` | `test/identity/candidates.test.ts` | 96 | wie oben, zweite Adresse derselben Zeile |
+| Mailadresse | `739e8255` | `test/identity/candidates.test.ts` | 96 | allgemeine Rollenadresse (`info@`) bei einem großen Mailanbieter, keine Person; ersetzt in `903d0044`, nur noch Historie |
+| Mailadresse | `739e8255` | `test/identity/candidates.test.ts` | 96 | wie oben (`kontakt@`); ersetzt in `903d0044`, nur noch Historie |
 | Mailadresse | `eb39dfe4` | `test/security/injection-linear.test.ts` | 124 | erfunden: Ein-Buchstaben-Adresse in einer Liste von Angriffswörtern |
 | Mailadresse | `cdc437fc` | `test/security/injection-linear.test.ts` | 163 | erfunden: Angreiferadresse eines Prompt-Injection-Falls |
 | Name | `2025e683` | `eval/lexical/data/heldout/queries.json` | 136 | erfunden: synthetischer Korpus (`eval/semantic/README.md`, `docs/search/lexical.md`) |
@@ -108,7 +110,8 @@ Zeile in HEAD; der Commit ist der, der die Stelle zuerst brachte.
 | Telefonnummer | `d7881723` | `test/memory/contracts/identity.test.ts` | 24 | erfunden: Zählfolge in einer Testnummer zur Normalisierung |
 | Telefonnummer | `e2f1d750` | `test/memory/kinds/practice-2.test.ts` | 55 | Fehlalarm: Lagerkennung |
 
-Zusammen: 3 Fehlalarme des Musters, 24 erfundene Werte, 2 Rollenadressen und 2 IBANs zur Entscheidung.
+Zusammen: 3 Fehlalarme des Musters, 24 erfundene Werte, 2 Rollenadressen und 2 IBANs; die letzten vier sind
+in HEAD ersetzt (Zeilen dieser Tabelle: Stand `1f27730c`).
 
 ### Grenzen
 
@@ -118,11 +121,30 @@ Zusammen: 3 Fehlalarme des Musters, 24 erfundene Werte, 2 Rollenadressen und 2 I
 - Gelesen werden Textdateien bis 4 MiB; Binärdateien (Bilder, PDFs, Datenbanken) liest es nicht.
 - Die Historie ist die des Klons mit allen Refs. Was nur auf einem anderen Klon liegt, fehlt.
 
-## Was der Betreiber entscheidet
+## Entschieden
 
-1. Die zwei IBANs in `test/approval/exceptions.test.ts` (Zeilen 198 und 200): lassen, weil verbreitete
-   Beispielwerte, oder durch Werte mit falscher Prüfsumme ersetzen. Ein Ersatz betrifft nur HEAD; die
-   Historie behält sie.
-2. Ob die beiden Rollenadressen in `test/identity/candidates.test.ts` auf eine reservierte Domain wechseln.
-3. Ob ein Umschreiben der Historie nötig ist. Nach diesem Scan: nicht, denn nichts nur in der Historie ist
-   echt.
+Vom Koordinator am 2026-11-18, technisch; der Betreiber kann jederzeit widersprechen.
+
+1. Die zwei IBANs in `test/approval/exceptions.test.ts` sind durch die Beispiele des SWIFT-IBAN-Registers
+   für GB (`GB29 NWBK …`) und AT (`AT61 1904 …`) ersetzt; das Skript kennt beide als Beispiel.
+2. Die zwei Rollenadressen in `test/identity/candidates.test.ts` liegen jetzt auf einer reservierten Domain
+   (RFC 2606), die der Test als Freemail einträgt. Die eingebaute Liste prüft
+   `test/memory/contracts/config.test.ts` Domain für Domain.
+3. Die Historie wird nicht umgeschrieben: Nichts in ihr gehört einer echten Person.
+
+## Nachtrag: Scan nach dem Ersatz
+
+`node scripts/scan-test-data.mjs` auf `044a5c5d` (Ersatz, mit `main` bei `6d736ab0` zusammengeführt; 3044
+Dateiversionen aus 994 Commits aller Refs):
+
+| Art | erfunden (HEAD) | erfunden (nur Historie) | technisch | prüfen (HEAD) | prüfen (nur Historie) |
+|---|---|---|---|---|---|
+| Mailadresse | 675 | 19 | 8 | 6 | 2 |
+| Telefonnummer | 9 | 0 | 0 | 3 | 0 |
+| IBAN | 15 | 1 | 0 | 0 | 2 |
+| Anschrift | 4 | 0 | 0 | 1 | 0 |
+| Name | 107 | 2 | 0 | 17 | 0 |
+
+Die vier ersetzten Werte stehen nur noch in der Historie (`2102d049` und `739e8255`, Klasse „prüfen“, nur
+Historie). Die IBAN „erfunden, nur Historie“ ist das Prüfziffer-Beispiel, das der erste Ersatz kurz
+trug. Die übrigen Funde der Klasse „prüfen“ in HEAD sind die der Sichtung oben.

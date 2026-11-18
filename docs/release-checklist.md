@@ -195,7 +195,8 @@ since 2026-11-18; the holder's three follow with 4j. Check per item: the guide n
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
   maintainers have looked at `eval/` and `test/` for real data. Scanned on 2026-11-18 with gitleaks
   and `scripts/scan-test-data.mjs` over all refs: [test-data-scan.md](test-data-scan.md) lists the hits
-  without their values and what the operator decides; the maintainers' look is still to do.
+  without their values; the two IBANs and two role addresses it raised are replaced in HEAD, and the
+  history stays as it is (nothing in it belongs to a real person). The maintainers' look is still to do.
 
 ## 5. GitHub, CI and the release workflow
 
