@@ -15,7 +15,9 @@ import { parseAgeHeader, type AgeStanza } from "../../src/sealed/age-header.js";
 import { CALLER_PART_MAX_BYTES, CallerStore } from "../../src/sealed/caller-store.js";
 import { canonicalJson, encryptionRecipients, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs, sealingHead } from "../../src/sealed/chain-store.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, RESEAL_BLOB_PATH, RESEAL_END_PATH, RESEAL_START_PATH, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { RESEAL_END, RESEAL_MAP, RESEAL_START } from "../../src/sealed/reseal.js";
+import type { RecipientSet } from "../../src/sealed/statements.js";
 import { sealEnvelope } from "../../src/sealed/envelope.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { readOperation } from "../../src/sealed/operations.js";
@@ -393,6 +395,19 @@ function frame(statement: unknown, part: Buffer): Buffer {
 
 const OUTCOMES = "/keyholder/v1/outcomes";
 const DELIVERIES = "/keyholder/v1/deliveries";
+const RESEAL_RUN = "rs-abc123def456";
+
+/** A value sealed to standard epoch 1, then standard epoch 2 pinned: the head a re-seal run goes to (16.19 4j-1). */
+async function resealing(): Promise<World & { ch: Channel; sid: string; head: RecipientSet; start: (change?: Record<string, unknown>) => Record<string, unknown> }> {
+  const w = await world();
+  const sid = await sealValue(w);
+  const head = standardSet(keys, 2, 1);
+  await pinEpoch(scopeDb(w), keys, head);
+  const start = (change: Record<string, unknown> = {}): Record<string, unknown> => ({
+    v: 1, instance: "inst-a", scope: "acme", holder: alwaysOn.id, run: RESEAL_RUN, tier: "standard", epoch: 2, set_sha256: epochSha256(canonicalJson(head)), started_at: NOW.toISOString(), ...change,
+  });
+  return Object.assign(w, { ch: channel(w), sid, head, start });
+}
 
 /** A request handed to the always-on holder through the channel. */
 async function handed(w: Ready, ch: Channel, sink = SINK): Promise<ReleaseTask> {
@@ -1058,6 +1073,53 @@ const CASES: Record<string, () => Promise<void>> = {
     const handedTask = await handed(w, ch);
     const report = { v: 1, instance: "inst-a", scope: "acme", holder: alwaysOn.id, release_id: handedTask.release_id, op: w.op, sink: SINK, delivered_at: NOW.toISOString() };
     await channelRefused(call(w, ch, alwaysOn, "POST", DELIVERIES, signedBody(alwaysOn.signing, REPORT, report)), 400, "sealed-report-invalid", "sealed-report-not-released");
+  },
+
+  // The re-seal paths of the channel (16.19 4j-1).
+
+  "sealed-reseal-not-pinned": async () => {
+    const r = await resealing();
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, r.start({ epoch: 1 }))), 409, "sealed-reseal-not-pinned");
+  },
+
+  "sealed-reseal-exists": async () => {
+    const r = await resealing();
+    expect((await call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, r.start()))).status).toBe(201);
+    const other = r.start({ started_at: new Date(NOW.getTime() - 1000).toISOString() });
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, other)), 409, "sealed-reseal-exists");
+  },
+
+  "sealed-reseal-run-ended": async () => {
+    const r = await resealing();
+    expect((await call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, r.start()))).status).toBe(201);
+    const end = { v: 1, instance: "inst-a", scope: "acme", holder: alwaysOn.id, run: RESEAL_RUN, count: 0, ended_at: NOW.toISOString() };
+    expect((await call(r, r.ch, alwaysOn, "POST", RESEAL_END_PATH, signedBody(alwaysOn.signing, RESEAL_END, end))).status).toBe(201);
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_BLOB_PATH, JSON.stringify({ run: RESEAL_RUN, scope: "acme", sid: r.sid, n: 1, code: "sealed-dates-mismatch" })), 409, "sealed-reseal-run-ended");
+  },
+
+  "sealed-reseal-invalid": async () => {
+    const r = await resealing();
+    const future = r.start({ started_at: new Date(NOW.getTime() + DAY).toISOString() });
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, future)), 400, "sealed-reseal-invalid", "sealed-statement-future");
+  },
+
+  "sealed-reseal-holder": async () => {
+    const r = await resealing();
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, r.start({ holder: interactive.id }))), 400, "sealed-reseal-invalid", "sealed-reseal-holder");
+  },
+
+  "sealed-reseal-run-unknown": async () => {
+    const r = await resealing();
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_BLOB_PATH, JSON.stringify({ run: RESEAL_RUN, scope: "acme", sid: r.sid, n: 1, code: "sealed-dates-mismatch" })), 400, "sealed-reseal-invalid", "sealed-reseal-run-unknown");
+  },
+
+  "sealed-reseal-map-invalid": async () => {
+    const r = await resealing();
+    expect((await call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, r.start()))).status).toBe(201);
+    const upload = await encryptToRecipients(Buffer.from("erfunden neu versiegelt", "utf8"), encryptionRecipients({ set: r.head, sha256: epochSha256(canonicalJson(r.head)) }));
+    const map = { v: 1, instance: "inst-a", scope: "acme", holder: alwaysOn.id, run: RESEAL_RUN, sid: r.sid, n: 1, old_sha256: "f".repeat(64), new_sha256: sha256Hex(upload), at: NOW.toISOString() };
+    const body = Buffer.concat([Buffer.from(signedBody(alwaysOn.signing, RESEAL_MAP, map), "utf8"), Buffer.from("\n", "utf8"), upload]);
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_BLOB_PATH, body), 400, "sealed-reseal-invalid", "sealed-reseal-map-invalid");
   },
 
   "sealed-outcome-exists": async () => {
