@@ -113,10 +113,18 @@ describe("architecture", () => {
     }
   });
 
-  it("AT1: the import closure of src/mcp/** reaches the policy intakes but no other file of src/decision/** or src/structure/**", () => {
+  it("AT1: the import closure of src/mcp/** reaches the policy intakes, attest.ts only from rule-attest.ts and through it decide.ts, nothing else of src/decision/** or src/structure/**", () => {
+    const attest = "src/decision/attest.ts";
+    const tool = "src/mcp/tools/rule-attest.ts";
     const reached = [...closure(graph, files.filter(isMcp))];
-    expect(reached.filter(isPersonPath)).toEqual([]);
-    expect(reached).not.toContain("src/decision/decide.ts");
+    // §17.9 S1 (V3c): the person path enters src/mcp/** at exactly one edge, the tool's import of attest.ts.
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(attest)).filter(isMcp)).toEqual([tool]);
+    const cut = new Map(graph);
+    cut.set(tool, (graph.get(tool) ?? []).filter((target) => target !== attest));
+    expect([...closure(cut, files.filter(isMcp))].filter(isPersonPath)).toEqual([]);
+    const throughAttest = closure(graph, [attest]);
+    expect(reached.filter(isPersonPath).filter((file) => !throughAttest.has(file))).toEqual([]);
+    expect(reached).toContain("src/decision/decide.ts");
     expect(reached).toContain("src/decision/policy/intake.ts");
     expect(reached).toContain("src/structure/policy/intake.ts");
     expect(reached.filter((file) => isStructure(file) && !isStructurePolicy(file))).toEqual([]);
@@ -225,16 +233,19 @@ describe("architecture", () => {
     expect(reached.filter(forbidden)).toEqual([]);
   });
 
-  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app", () => {
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app and rule_attest", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
     // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
     // changes only the owner fields of `details` and writes no decision, so it confirms nothing
     // (test/memory/kinds/state-port.test.ts).
     // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
-    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts"]);
+    // §17.6 V3c: so does rule_attest, after the person's own answer in the client (AT1).
+    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
     expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file))).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
-    expect((graph.get("src/ops/app.ts") ?? []).filter(isPersonPath)).toEqual(["src/decision/attest.ts"]);
+    for (const attester of ["src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]) {
+      expect((graph.get(attester) ?? []).filter(isPersonPath), attester).toEqual(["src/decision/attest.ts"]);
+    }
   });
 
   it("§17.9 S1: src/trust/** imports nothing of src/decision/**; the decision path calls in, never out", () => {
