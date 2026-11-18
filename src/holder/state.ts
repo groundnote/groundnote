@@ -417,8 +417,13 @@ export interface OpenedState {
   pinDates(pin: DatePin): Promise<void>;
   /** The hash pins as last written (16.6). */
   hashPins(): readonly HashPin[];
-  /** Adds a hash pin through the serial writer, durable when the promise resolves; a version pinned already is kept as it is. */
-  pinHash(pin: HashPin): Promise<void>;
+  /**
+   * Writes a hash pin through the serial writer, durable when the promise resolves. A version not pinned is pinned to
+   * `pin.sha256`, whatever `from` says; one pinned to `pin.sha256` already is kept; one pinned to another hash follows
+   * to `pin.sha256` only when `from` is exactly that pinned hash (a re-seal whose caller checked the chain from it,
+   * 16.19 4j-3), and otherwise throws `sealed-hash-pin-conflict` and writes nothing.
+   */
+  pinHash(pin: HashPin, from?: string): Promise<void>;
   /** The highest confirmed `n` per (scope, sid) as last written (16.6 rollback). */
   highestN(): readonly HighestN[];
   /** Raises the highest `n` of (scope, sid) through the serial writer; a lower or equal one changes nothing. */
@@ -529,9 +534,9 @@ function releaseRecords(dir: string, writer: SerialWriter): { records: ReleaseRe
   };
   const records: ReleaseRecords = {
     hashPins: () => hashPins,
-    pinHash: (pin) =>
+    pinHash: (pin, from) =>
       writer.run(() => {
-        inTurn.pinHash(pin, null);
+        inTurn.pinHash(pin, from ?? null);
       }),
     highestN: () => highest,
     raiseHighestN: (entry) =>

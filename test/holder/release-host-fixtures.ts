@@ -21,10 +21,10 @@ import { CallerStore } from "../../src/sealed/caller-store.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { readOperation } from "../../src/sealed/operations.js";
 import { sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
-import type { RecipientSet } from "../../src/sealed/statements.js";
+import type { RecipientSet, StandardRecipientSet } from "../../src/sealed/statements.js";
 import { seedEntity } from "../graph/support.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
-import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
+import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { insert, NOW, tempDir } from "../support/db.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { revocation, revocationList, stateInput } from "./direct-fixtures.js";
@@ -49,6 +49,7 @@ const SEALED = {
 let keys: ChainKeys;
 let own: KeyIdentity;
 let tls: ChannelTls;
+let standardTwo: StandardRecipientSet;
 /** The always-on holder: its `signing_key` and age recipient stand in the standard epoch, its `auth_key` in `key_holder`. */
 let alwaysOn: { id: string; signing: SshTestKey; auth: SshTestKey };
 
@@ -63,6 +64,10 @@ export function useReleaseHost(): void {
     const base = await chainKeys();
     alwaysOn = { id: holderId(), signing: sshKey("ed25519"), auth: sshKey("ed25519") };
     keys = { ...base, alwaysOn: recipientEntry("always-on", own.recipient, alwaysOn.signing.publicKey, alwaysOn.id) };
+    // Standard epoch 2 adds a second interactive holder (a tag recipient), so a blob of epoch 1 does not pass
+    // `checkBlobStructure` against epoch 2 (S2 of the 4j-3 security review).
+    const added = recipientEntry("interactive", tagRecipient(), sshKey("ecdsa").publicKey);
+    standardTwo = { ...standardSet(keys, 2, 1), recipients: [...standardSet(keys, 2, 1).recipients, added] };
     tls = generateChannelTls(new Date());
   });
   afterEach(async () => {
@@ -72,6 +77,9 @@ export function useReleaseHost(): void {
   });
 }
 
+/** The always-on holder's own age recipient (X25519 in the tests). */
+export const ownRecipient = (): string => own.recipient;
+
 /** The always-on holder's id and keys. */
 export const holderKeys = (): { id: string; signing: SshTestKey; auth: SshTestKey } => alwaysOn;
 
@@ -80,6 +88,8 @@ export interface Host extends AppFixture {
   anna: string;
   sid: string;
   op: string;
+  /** The subject's entity id, for a further value of the same subject. */
+  entity: string;
   /** The one caller store of the public app and the channel listener, as `main.ts` shares it (4g-4). */
   callers: CallerStore;
 }
@@ -121,7 +131,26 @@ export async function host(options: { sinks?: string[] } = {}): Promise<Host> {
   const text = readOperation(db, op)?.text ?? "";
   const signedOp = await api(fx, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sshSign(keys.online, "groundnote-sealed-op", Buffer.from(text, "utf8")) });
   expect(signedOp.status).toBe(200);
-  return Object.assign(fx, { anna: anna.id, sid, op });
+  return Object.assign(fx, { anna: anna.id, sid, op, entity });
+}
+
+/** Standard epoch 2 of `acme`, stored on the host as its new sealing head (4j-3). */
+export async function hostPinsStandardTwo(f: Host): Promise<void> {
+  await pinEpoch(f.stores.scopes.open("acme"), keys, standardTwo);
+}
+
+/** The holder pins standard epoch 2 as `run` would after the host served it; the re-seal's own head (4j-3). */
+export async function holderPinsStandardTwo(state: OpenedState): Promise<void> {
+  const epochs = [epochOf(strictSet(keys, 1), false), epochOf(standardSet(keys, 1, 1), true), epochOf(standardTwo, true)];
+  const report = await applyChains({ ctx: { keygen: KEYGEN, instance: "inst-a" }, holder: alwaysOn.id, state, answer: { scopes: [{ scope: "acme", epochs }] } });
+  expect(report.alarms).toEqual([]);
+}
+
+/** A `SealedDates` of `acme/<sid>@1` by the online signer of strict epoch 1, as `sealed create` signs it (4e-1b). */
+export function signedDates(sid: string, blobSha256: string, days: { valid_until: string | null; document_date: string | null }): SignedLine {
+  const dates = { v: 1, instance: "inst-a", scope: "acme", sid, n: 1, blob_sha256: blobSha256, strict_epoch: 1, ...days, at: "2026-11-01T12:00:00Z" };
+  const signed = signStatement(keys.online, "groundnote-sealed-dates", dates);
+  return { statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature };
 }
 
 export async function request(f: Host, sink = SINK): Promise<string> {
