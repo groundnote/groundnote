@@ -997,7 +997,7 @@ for a person with `decide` on the approval channel, lift it from their own socke
 and arm it again before they answer (`liftIdleTimeout`, D430): `POST /v1/redactions` (transaction and `VACUUM`, which
 grow with the scope file) and `GET /v1/export/:scope` (build, gzip and encryption up to `backup.max_plain_bytes`). A
 synchronous block of 60 s or more there stops the event loop, after which the idle timers of other connections can fire
-at once (D430). A route that streams or long-polls sends within the idle time; no route does today. The ops listener on its Unix socket has no idle timeout (D430).
+at once (D430). A route that streams or long-polls sends within the idle time: `POST /mcp` in a session (section 9, V3c) answers on an event stream and writes a comment line `: keepalive` every 15 s (`SSE_KEEPALIVE_MS`) while a call is open, so `rule_attest` can wait 120 s for the person (D430, D445). The ops listener on its Unix socket has no idle timeout (D430).
 
 ### 6.1 Shared schemas (`domain/schemas.ts`)
 
@@ -1526,7 +1526,7 @@ memory with its server and transport, answered on an event stream of the POST (n
 back; no `GET` stream (405). Reason: in stateless JSON mode neither the client's capabilities nor an elicitation reply
 reach a call, and the SDK (1.32.2) drops a server request related to a call in JSON mode. A session ends after
 `SESSION_IDLE_MS` (10 minutes) without a request, on `DELETE /mcp` with its id, or when the grant opens a ninth
-(`SESSIONS_PER_GRANT` 8, the oldest ends: a person runs a few clients, a restarting client does not lock its grant out);
+(`SESSIONS_PER_GRANT` 8, the least recently used ends: a person runs a few clients, a restarting client does not lock its grant out; a session whose person is being asked never ends for a new one, and with all eight asking the new client is served stateless), or when the service stops (`McpSessions.close()` before the listener and the scope files close, an open question ending `not-attested` with its access row);
 at most `SESSIONS_TOTAL` 128 in the instance (one server each, some hundred kilobytes, so tens of megabytes; filling it
 takes sixteen admitted grants), beyond which a client is served stateless and `rule_attest` answers
 `human-confirmation-unavailable` (log `mcp-sessions-full`). Another grant's or an unknown session id → 404, the same
@@ -5643,7 +5643,7 @@ is open.** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
     and drops the value).
     `sealedValueResult` lists `signals` as ids only and sets `hidden_characters` from `isInvisible`.
   - **A caller that went away takes nothing** (S2 of the 4g-4 review, security review S2): `ctx.signal` is the HTTP
-    request's signal, joined with the SDK's cancellation, because in stateless JSON mode the SDK's signal does not see a
+    request's signal, joined with the SDK's cancellation, because in stateless JSON mode the SDK's signal does not see a dropped connection; in an MCP session (section 9, V3c) it is the signal of the request that carried the call (`ToolContext.requestOf`), as the SDK's signal there does not see a
     dropped connection. An aborted call answers the status without the value, which stays for the next fetch.
   - **Remedy**: `sealed-document-not-mcp` and `sealed-value-not-text` carry one fixed `remedy` that names `endpoint` and
     `display` only. Without `read`, `sealed_release` answers a document with the bare `release-denied` of every
@@ -9450,7 +9450,7 @@ client that declares `elicitation: {}` without `form` (the older form of the cap
 (`not-found`) and a version that is not current (`version-outdated`) are refused before the question, so the person is
 never asked about what cannot be confirmed; checks 3–8 run again after the answer in `attest()`. The question shows
 the fixed question first, then ref, `kind`, `valid_from`, source kind, then source id, statement and quote, each on one line in a frame `⟦gn-<random tag> label⟧ … ⟦/gn-<tag>⟧` the text cannot know, and after them only `TRUST_LIMIT` (S1 of the V3c security review): line breaks shown as `⏎`, Markdown characters escaped with `\` (whether a client renders `message` as Markdown is not documented), bracket lookalikes as `[U+XXXX]`,
-hidden characters through `neutralize`. After the answer the grant is read again inside the write transaction and check 1 runs again: a grant disabled or expired meanwhile is `unauthorized`, a right or scope gone is `channel-not-allowed` or `scope-not-allowed`, nothing written (S3). The client's error answer, a closed session
+hidden characters through `neutralize`. After the answer the grant is read again inside the write transaction and check 1 runs again: a grant disabled or expired meanwhile is `unauthorized`, a right or scope gone is `channel-not-allowed` or `scope-not-allowed`, nothing written (S3); these refusals and that of `access.agent_emails` write their `search_log` row outside the rolled-back write (R2 of the V3c review). The client's error answer, a closed session
 and a cancelled call count as no answer (`not-attested`). Every outcome after the scope check writes one `search_log`
 row (operation `attest`, channel `mcp`). An e-mail of `access.agent_emails` (D431) is `channel-not-allowed`, as for
 the CLI. What a client shows is the client's: one that answers elicitation by itself defeats the guard (residual R4).
