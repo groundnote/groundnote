@@ -23,6 +23,7 @@ import { seedEntity } from "../graph/support.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { insert, NOW } from "../support/db.js";
+import { EMPTY_HEAD, testJournals } from "../support/journals.js";
 import { ageBlob, sealedInsert, sha256, SIGNATURE } from "../support/sealed.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 
@@ -183,10 +184,10 @@ async function outcome(f: Fixture, id: string, part?: string | Buffer, change: R
   const db = f.stores.scopes.open("acme");
   const stored = readRelease(db, id);
   if (stored === undefined) throw new Error("no such release");
-  const ctx: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined, callers: f.callers };
+  const ctx: ReleaseContext = { instance: "inst-a", scope: "acme", keygen: KEYGEN, verify: verifySshSignature, handedTo: () => undefined, callers: f.callers, journals: testJournals() };
   const statement = {
     v: 1, instance: "inst-a", scope: "acme", holder, release_id: id, op: stored.op, ref: `groundnote:sealed/${stored.entryId.replace("acme-", "acme/")}@${String(stored.n)}`,
-    blob_sha256: stored.blobSha256, outcome: "released", reason: null, sink: stored.sink, decided_at: NOW.toISOString(), ...change,
+    blob_sha256: stored.blobSha256, outcome: "released", reason: null, sink: stored.sink, decided_at: NOW.toISOString(), state_id: "5".repeat(32), ...EMPTY_HEAD, ...change,
   };
   const signed = signStatement(holderKey, "groundnote-sealed-outcome", statement);
   expect(await submitOutcome(db, ctx, holder, signed, NOW, part === undefined ? undefined : Buffer.isBuffer(part) ? part : Buffer.from(part, "utf8"))).toEqual({ ok: true, stored: true });
