@@ -10,8 +10,8 @@ import { HOLDER_ID, INSTANT, SCOPE, SHA256, SSH_FINGERPRINT, SSH_SIGNATURE, TYPE
  * (`json_valid` guards `json_extract` inside a CASE, as 0046 does); the triggers hold also while `foreign_keys` is off.
  * A signed row keeps the statement beside its signature, as `sealed_blob_check` does, so the signed bytes stay checkable.
  */
-const OBJECT_OF = (condition: string): string => `CASE WHEN json_valid(statement) THEN json_type(statement) = 'object' AND ${condition} ELSE 0 END`;
-const ID = (column: string, prefix: string): string => `${column} GLOB '${prefix}-${"[a-z0-9]".repeat(12)}'`;
+export const OBJECT_OF = (condition: string): string => `CASE WHEN json_valid(statement) THEN json_type(statement) = 'object' AND ${condition} ELSE 0 END`;
+export const ID = (column: string, prefix: string): string => `${column} GLOB '${prefix}-${"[a-z0-9]".repeat(12)}'`;
 /** `GrantId` of §16.5: `person:` or `service:` and a sequence number without a leading zero. */
 const GRANT = (column: string): string =>
   `(${column} GLOB 'person:[1-9]*' AND length(${column}) <= 16 AND substr(${column}, 8) NOT GLOB '*[^0-9]*')

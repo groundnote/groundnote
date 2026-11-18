@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildExport, EXPORT_FORMAT, EXPORTED_TABLES, OMITTED_COLUMNS } from "../../src/export/export.js";
 import { addEntity, emptyScope } from "../support/redaction.js";
-import { ageBlob, seedDates, seedOperations, seedReleases, seedSealed } from "../support/sealed.js";
+import { ageBlob, RUN, seedDates, seedOperations, seedReleases, seedReseal, seedSealed, sha256 } from "../support/sealed.js";
 
 // architecture.md §16.4 (O6), D419: the sealed tables leave in history.jsonl without the age file. Invented data only.
 
@@ -68,5 +68,33 @@ describe("export of sealed entries", () => {
     }
     expect(history).not.toContain('"blob"');
     expect(history).not.toContain("$base64");
+  });
+});
+
+describe("export of re-seal runs, ends and maps (16.19 4j-1)", () => {
+  const db = emptyScope();
+  addEntity(db, 1, null);
+  seedSealed(db);
+  const resealed = ageBlob("erfundener Wert, neu versiegelt");
+  seedReseal(db);
+  const out = buildExport(db, { zone: "Europe/Berlin", now: NOW });
+  const history = out.files.find((f) => f.name === "history.jsonl")?.content.toString("utf8") ?? "";
+  const lines = history.trim().split("\n").map((line) => JSON.parse(line) as { table: string; row: Record<string, unknown> });
+  const columns = (table: string): string[][] => lines.filter((l) => l.table === table).map(({ row }) => Object.keys(row));
+
+  it("each of the three tables leaves with every column, statement and signature included", () => {
+    for (const table of ["sealed_reseal_run", "sealed_reseal_run_end", "sealed_reseal_map"]) expect(EXPORTED_TABLES, table).toContain(table);
+    expect(out.manifest.format).toBe("groundnote-export/4");
+    expect(columns("sealed_reseal_run")).toEqual([["id", "tier", "epoch", "holder_id", "set_sha256", "started_at", "statement", "signature", "received_at"]]);
+    expect(columns("sealed_reseal_run_end")).toEqual([["run_id", "count", "ended_at", "statement", "signature", "received_at"]]);
+    expect(columns("sealed_reseal_map")).toEqual([["run_id", "entry_id", "n", "old_sha256", "new_sha256", "holder_id", "statement", "signature", "received_at"]]);
+    const map = lines.find((l) => l.table === "sealed_reseal_map")?.row;
+    expect(JSON.parse(String(map?.statement))).toMatchObject({ run: RUN, sid: "s0001", n: 1, new_sha256: sha256(resealed) });
+  });
+
+  it("the re-sealed blob leaves with its frame and hash only", () => {
+    expect(lines.filter((l) => l.table === "sealed_blob").map(({ row }) => row.gen)).toEqual([1, 2, 1]);
+    expect(history).not.toContain(resealed.toString("base64"));
+    expect(history).not.toContain("neu versiegelt");
   });
 });

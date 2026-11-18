@@ -4,7 +4,7 @@ import { canonicalJson } from "../../src/sealed/chain.js";
 import { entryLocked, lastConfirmedVersion, lastSignerConfirmedVersion, releasable, signerConfirm, versionStatus } from "../../src/sealed/events.js";
 import { insert } from "../support/db.js";
 import { addEntity, emptyScope, entityVersion } from "../support/redaction.js";
-import { ageBlob, blob, entry, FINGERPRINT, SIGNATURE, sealedInsert, sealedVersion, seedSealed, sha256, subject } from "../support/sealed.js";
+import { ageBlob, blob, entry, FINGERPRINT, SIGNATURE, sealedInsert, sealedVersion, seedResealed, seedSealed, sha256, subject } from "../support/sealed.js";
 
 // The reader of `sealed_event` (architecture.md §16.6, §16.17 4g-1). PR 4 has no writer, so the rows are fixtures (R8).
 // Names, keys and signatures are invented.
@@ -145,7 +145,7 @@ describe("sealed events: status and releasability (16.6)", () => {
     const db = seeded();
     confirmName(db, 1);
     confirmEvent(db, "2026-11-10T09:10:00Z", A);
-    sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 2, ageBlob("erfundener Wert, neu versiegelt")));
+    seedResealed(db, "acme-s0001", 1, ageBlob("erfundener Wert, neu versiegelt"));
     expect(versionStatus(db, "acme-s0001", 1).status).toBe("pending");
     expect(releasable(db, "acme-s0001", 1)).toEqual({ ok: false, code: "sealed-pending" });
     expect(lastConfirmedVersion(db, "acme-s0001")).toBeNull();

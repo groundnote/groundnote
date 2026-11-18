@@ -5,7 +5,7 @@ import { SealedList } from "../../src/sealed/list.js";
 import { SealedMeta } from "../../src/sealed/meta.js";
 import { seedEntity } from "../graph/support.js";
 import { insert } from "../support/db.js";
-import { ageBlob, blob, entry, FINGERPRINT, sealedInsert, sealedVersion, seedSealed, sha256, SIGNATURE, subject, type SealedRow } from "../support/sealed.js";
+import { ageBlob, blob, entry, FINGERPRINT, sealedInsert, sealedVersion, seedResealed, seedSealed, sha256, SIGNATURE, subject, type SealedRow } from "../support/sealed.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 
 // The host readers of the sealed store (architecture.md §16.10, §16.15 5b): `GET /v1/sealed` and `GET /v1/sealed/resolve`.
@@ -202,7 +202,7 @@ describe("GET /v1/sealed/resolve (16.15 5b, 16.6)", () => {
   it("counts a confirmation only for the blob it names: a re-sealed blob is pending again (Q13)", async () => {
     const h = await host();
     confirm(h.db, "s0001", 1, "signer");
-    sealedInsert(h.db, "sealed_blob", blob("acme-s0001", 1, 2, ageBlob("erfunden neu versiegelt")));
+    seedResealed(h.db, "acme-s0001", 1, ageBlob("erfunden neu versiegelt"));
     expect(await answer(await get(h, resolvePath("groundnote:sealed/acme/s0001")))).toEqual([409, "sealed-pending"]);
     expect(await resolved(h, "groundnote:sealed/acme/s0001@1")).toMatchObject({ status: "pending", confirmed: null, current: false });
   });
