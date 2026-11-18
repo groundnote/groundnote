@@ -2,6 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import { accessKeySet } from "./auth/access-jwt.js";
+import { agentApplicationEmails, authSettings } from "./auth/credentials.js";
 import { lexicalOptions } from "./config/lexical.js";
 import { loadStartup, onRootDevice } from "./config/startup.js";
 import type { RawEnv } from "./config/env.js";
@@ -278,6 +279,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       feeders,
       sealed,
       channel: channelView,
+      trust: { lexical, approval: config.approval, publicUrl: config.public_url, agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)) },
       memory: memoryOps({
         config,
         ops: ops.db,

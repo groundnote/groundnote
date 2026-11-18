@@ -9,9 +9,9 @@ import { CALLER_RETRY_MS, CallerSink, releaseToCaller } from "../../src/holder/s
 import { readSpool, SignedLine, type OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "../../src/sealed/chain.js";
-import { ReleaseTask } from "../../src/sealed/channel.js";
+import { EXPIRY_GRACE_MS, ReleaseTask, REQUEST_TTL_MS } from "../../src/sealed/channel.js";
 import { callerKey } from "../../src/sealed/caller-store.js";
-import { EXPIRY_GRACE_MS, readRelease, REQUEST_TTL_MS } from "../../src/sealed/releases.js";
+import { readRelease } from "../../src/sealed/releases.js";
 import { SealedReleaseOutcome } from "../../src/sealed/statements.js";
 import { holderId, KEYGEN, sshKey } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";

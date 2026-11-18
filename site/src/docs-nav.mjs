@@ -402,4 +402,5 @@ export const EXCLUDED = [
   "proposals/same-statement-corroboration.md",
   "proposals/sealed-vault.md",
   "release-checklist.md",
+  "test-data-scan.md",
 ];

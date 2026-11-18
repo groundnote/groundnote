@@ -19,7 +19,7 @@ import { RELAY_PAGE, RELAY_PATH, type RelayAnswer } from "../sealed/direct.js";
 import type { StoredManifest } from "../sealed/manifest-store.js";
 import { revocationsSince, type StoredRevocation } from "../sealed/operations.js";
 import { parseSignedStatement } from "../sealed/chain.js";
-import { EXPIRY_GRACE_MS, OPENED, OUTCOME_NAMESPACE, REPORT_NAMESPACE, openReleases, releaseSignals, releaseTask, servesTo, submitOutcome, submitReport, type OutcomeCode, type ReleaseContext, type ReportCode } from "../sealed/releases.js";
+import { OPENED, OUTCOME_NAMESPACE, REPORT_NAMESPACE, openReleases, releaseSignals, releaseTask, servesTo, submitOutcome, submitReport, type OutcomeCode, type ReleaseContext, type ReportCode } from "../sealed/releases.js";
 import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
   AttestationBody,
@@ -27,6 +27,7 @@ import {
   CHANNEL_MESSAGE_HEADER,
   CHANNEL_SIGNATURE_HEADER,
   ChannelHello,
+  EXPIRY_GRACE_MS,
   REPORTS_PATH,
   OUTCOMES_PATH,
   parseVerifySkip,

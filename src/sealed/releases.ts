@@ -7,7 +7,7 @@ import { notInFuture } from "./operation.js";
 import { countingEpoch } from "./chain-store.js";
 import { callerKey, type CallerStore } from "./caller-store.js";
 import type { ReleaseRefusal } from "./release-requests.js";
-import type { ReleaseTask } from "./channel.js";
+import { EXPIRY_GRACE_MS, type ReleaseTask } from "./channel.js";
 import { signerConfirm } from "./events.js";
 import type { HolderJournals } from "./holder-journal.js";
 import { storedDates } from "./meta.js";
@@ -26,13 +26,9 @@ import type { Recipient, RecipientSet, ReleaseReason, SshPublicKey } from "./sta
 
 export const OUTCOME_NAMESPACE = "groundnote-sealed-outcome";
 export const REPORT_NAMESPACE = "groundnote-sealed-delivery";
-/** a6: the host marks a request `expired` only 5 minutes after `expires_at`, so a holder's late answer still finds it open. */
-export const EXPIRY_GRACE_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** b1: the host cap, every stored request of a grant in one scope within 24 hours; a constant, never raised by config. */
 export const HOST_CAP = 20;
-/** b3: a request stays open until the earlier of the operation's `not_after` and 5 minutes after it was made. */
-export const REQUEST_TTL_MS = 5 * 60 * 1000;
 
 export interface ReleaseContext {
   instance: string;

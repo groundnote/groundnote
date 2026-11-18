@@ -3,6 +3,7 @@ import type { Db } from "../db/connection.js";
 import { ftsRow, reindexRule } from "../db/fts.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
+import { successorOf } from "../domain/replaced.js";
 import { Day, Instant, Keywords, Relation, RuleIdInput } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import { Reading } from "../contracts/kinds.js";
@@ -343,16 +344,6 @@ export function decide(db: Db, ruleId: string, request: DecisionRequest, context
   })();
 }
 
-/**
- * The replacement of this proposal (D393, D410): the successor that took its key over, where the decision goes, or
- * none when a newer source version no longer said it; then there is nothing left to decide.
- */
-function replacedBy(db: Db, ruleId: string): { id: string | null; version: number | null } | undefined {
-  return db
-    .prepare("SELECT x.by_rule_id AS id, c.version FROM proposal_replaced x LEFT JOIN current_version c ON c.rule_id = x.by_rule_id WHERE x.rule_id = ?")
-    .get(ruleId) as { id: string | null; version: number | null } | undefined;
-}
-
 function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
   return db.transaction((): DecideResult => {
     const row = current(db, ruleId);
@@ -360,7 +351,8 @@ function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: D
     if (tombstoneOf(db, ruleRef(ruleId)) !== undefined) return { ok: false, error: { status: 409, code: "redacted" } };
     if (row.status === "rejected" || row.status === "superseded") return conflict("already-decided", row);
     if (request.version !== row.version) return conflict("version-outdated", row);
-    const successor = replacedBy(db, ruleId);
+    // Replaced (D393, D410): the decision goes to the successor, or nothing is left to decide without one.
+    const successor = successorOf(db, ruleId);
     if (successor !== undefined) {
       if (successor.id === null || successor.version === null) return { ok: false, error: { status: 409, code: "source-version-replaced" } };
       return { ok: false, error: { status: 409, code: "proposed-again", current: ruleRef(successor.id, successor.version) } };

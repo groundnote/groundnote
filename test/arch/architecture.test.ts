@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { channelOf } from "../../src/http/app.js";
 import { CLI_ROUTES } from "../../src/ops/cli-routes.js";
 import { opsFixture } from "../support/ops.js";
 import { COMMAND_NAMES } from "../../src/ops/cli-run.js";
-import { closure, dynamicImports, importGraph, registeredToolNames, ROOT, sourceFiles, staticImportGraph } from "./graph.js";
+import { closure, cycles, dynamicImports, importGraph, registeredToolNames, ROOT, runtimeImportGraph, sourceFiles, staticImportGraph } from "./graph.js";
 
 const graph = importGraph();
 const files = [...graph.keys()];
@@ -225,14 +225,22 @@ describe("architecture", () => {
     expect(reached.filter(forbidden)).toEqual([]);
   });
 
-  it("AT2: src/decision/** outside policy/ is imported only by the decision route and src/approval/**", () => {
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
     // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
     // changes only the owner fields of `details` and writes no decision, so it confirms nothing
     // (test/memory/kinds/state-port.test.ts).
-    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts"]);
+    // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
+    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts"]);
     expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file))).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
+    expect((graph.get("src/ops/app.ts") ?? []).filter(isPersonPath)).toEqual(["src/decision/attest.ts"]);
+  });
+
+  it("§17.9 S1: src/trust/** imports nothing of src/decision/**; the decision path calls in, never out", () => {
+    const trust = files.filter(inDir("src/trust"));
+    expect(trust).toContain("src/trust/asks.ts");
+    expect(trust.filter((file) => (graph.get(file) ?? []).some(isDecision))).toEqual([]);
   });
 
   it("AT2c: src/decision/policy/** is imported only by the proposal and retract surfaces and src/approval/**", () => {
@@ -672,6 +680,27 @@ describe("architecture", () => {
 
   it("AT6: api.typesafe.ai is called only by the JEV client", () => {
     expect(filesContaining(/api\.typesafe\.ai/i)).toEqual(["src/search/rerank/jev-client.ts"]);
+  });
+
+  it("no file of src/ loads itself back at run time, so a constant derived at load time never depends on the load order", () => {
+    // Routes take `callerOf` and the body limits from src/http/route-context.ts and only types from app.ts.
+    expect(cycles(runtimeImportGraph())).toEqual([]);
+  });
+
+  it("reads `import type` as loading nothing and `import { type X }` as loading its module", () => {
+    const runtime = runtimeImportGraph();
+    expect(runtime.get("src/http/routes/sealed.ts")).not.toContain("src/http/app.ts");
+    expect(runtime.get("src/http/routes/sealed.ts")).toContain("src/http/route-context.ts");
+    expect(staticImportGraph().get("src/http/routes/sealed.ts")).toContain("src/http/app.ts");
+    expect(cycles(new Map([["a", ["b"]], ["b", ["a"]], ["c", ["c"]]]))).toEqual([["a", "b", "a"], ["c", "c"]]);
+  });
+
+  it("derives the sealed paths whatever module loads first", async () => {
+    vi.resetModules();
+    await import("../../src/http/routes/sealed.js");
+    const { OPERATIONS_PATH } = await import("../../src/http/routes/sealed-operations.js");
+    const { RELEASES_PATH } = await import("../../src/http/routes/sealed-releases.js");
+    expect([OPERATIONS_PATH, RELEASES_PATH]).toEqual(["/v1/sealed/operations", "/v1/sealed/releases"]);
   });
 
   it("AT6: ai_usage is named only by the budget module and its migration", () => {
