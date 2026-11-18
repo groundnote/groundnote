@@ -217,7 +217,8 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
   const { now } = context;
   const zone = context.search.zone;
 
-  const classification = classify(db, request, { ruleId, now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
+  const replaces = [context.takesOverExpired, context.takesOverOutdated].filter((id) => id !== undefined);
+  const classification = classify(db, request, { ruleId, replaces, now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
   if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
 
   const today = todayIn(zone, now);

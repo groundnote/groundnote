@@ -1,5 +1,7 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { KindsConfig } from "../../src/config/memory/kinds.js";
+import { KindsEntryReadPort } from "../../src/domain/kinds/read-port.js";
 import { TRUST_LINE_HINT } from "../../src/mcp/tools/entity-knowledge.js";
 import { TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { callTool, mcpClient, structured } from "../e2e/stack.js";
@@ -126,6 +128,58 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
       expect(json, tool).toContain(open);
       expect(json, tool).not.toContain(held);
     }
+  });
+
+  it("names a held opposing proposal only where held proposals are listed and counts it elsewhere (§17.2 Open conflict, S3)", async () => {
+    const w = await world();
+    const db = w.f.stores.scopes.open("acme");
+    const contradicts = db.prepare(
+      `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, valid_from, created_at, created_by, follows_proposal)
+       VALUES (?, ?, ?, ?, 'contradicts', 'proposed', 0.4, 'the days differ', '2026-03-12T10:00:00Z', '2026-03-12T10:00:00Z', 'agent:1', 0)`,
+    );
+    contradicts.run(1, "acme-l0001", `rule/${w.open}`, `rule/${w.held}`);
+    contradicts.run(2, "acme-l0002", `rule/${w.confirmed}`, `rule/${w.held}`);
+    const open = `rule/${w.open}@1`;
+    const confirmed = `rule/${w.confirmed}@2`;
+    const counted = { level: "conflict", basis: null, conflicts: [], held_conflicts: 1 };
+    const named = { level: "conflict", basis: null, conflicts: [`rule/${w.held}@1`] };
+    const marker = "trust: conflict with 1 held for a person, hint only";
+
+    // entity_knowledge and timeline show the default view: the held one is counted, the marker line says so
+    for (const [tool, args] of CALLS(w).slice(0, 2)) {
+      const result = await callTool(w.person, tool, args);
+      const lines = linesOf(structured(result));
+      expect(lines.find((l) => l.ref === open)?.trust, tool).toEqual(counted);
+      expect(lines.find((l) => l.ref === confirmed)?.trust, tool).toEqual({ level: "confirmed", basis: "person", conflicts: [], held_conflicts: 1 });
+      const text = (result.content[0] as { text: string }).text.split("\n");
+      expect(text[text.indexOf(marker) + 1], tool).toMatch(new RegExp(`\\.ref: ${open}$`));
+      expect(text.join("\n"), tool).not.toContain(`rule/${w.held}@1`);
+    }
+    // the waiting proposals of open_items and open_proposals list held ones, so they name them
+    const items = structured(await callTool(w.person, "open_items", { scope: "acme" })) as { proposals: unknown };
+    expect(linesOf(items.proposals).find((l) => l.ref === open)?.trust).toEqual(named);
+    const listed = (structured(await callTool(w.agent, "open_proposals", { scope: "acme" })) as { proposals: Line[] }).proposals;
+    expect(listed.find((p) => p.ref === open)?.trust).toEqual(named);
+
+    // read_rule and GET /v1/rules/:id count
+    const read = (await callTool(w.agent, "read_rule", { ref: `rule/${w.open}` })).content[0] as { text: string };
+    expect(read.text.split("\n")).toContain(marker);
+    expect(read.text).toContain("bundle.head.trust.held_conflicts: 1");
+    expect(read.text).not.toContain(`rule/${w.held}@1`);
+    const api = { "cf-access-jwt-assertion": await w.f.sign({ email: "anna@example.org" }, { aud: AUD.api }) };
+    const rest = await w.f.app.request(`/v1/rules/${w.open}`, { headers: api });
+    expect(rest.status).toBe(200);
+    expect(((await rest.json()) as { bundle: { head: { trust: unknown } } }).bundle.head.trust).toEqual(counted);
+
+    // the read port per view: default (page, timeline) and confirmed-only (commitments, questions) count, view all names
+    const port = new KindsEntryReadPort({ open: () => db, now: () => new Date("2026-11-18T10:00:00Z"), kinds: KindsConfig.parse({}), recheckAfterDays: 180 });
+    const trustIn = async (filter: { includeProposed: boolean; defaultView?: boolean }) =>
+      new Map((await port.list({ scope: "acme", limit: 50, ...filter })).map((e) => [e.line.ref, e.line.trust]));
+    expect((await trustIn({ includeProposed: true, defaultView: true })).get(open)).toEqual(counted);
+    expect((await trustIn({ includeProposed: false })).get(confirmed)).toEqual({ level: "confirmed", basis: "person", conflicts: [], held_conflicts: 1 });
+    const all = await trustIn({ includeProposed: true });
+    expect(all.get(open)).toEqual(named);
+    expect(all.get(confirmed)).toEqual({ level: "confirmed", basis: "person", conflicts: [`rule/${w.held}@1`] });
   });
 
   it("open_proposals still lists the held proposal, marked unconfirmed", async () => {

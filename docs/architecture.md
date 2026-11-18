@@ -8620,9 +8620,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1 and V1b built, rest proposed)
+## 17. Trust levels of statements (E-008, V1, V1b and V2 built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1 and V1b built 2026-11-18, V2–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -8665,7 +8665,9 @@ export const Trust = z.object({
   level: z.enum(TRUST_LEVELS),
   basis: z.enum(TRUST_BASES).nullable(),        // how the current status was confirmed; null for "proposed" and for a
                                                  // version no decision led to (adoptionOf null, also adoption: null)
-  conflicts: z.array(RuleRef).max(5),            // opposing heads, newest first; [] when none
+  conflicts: z.array(RuleRef).max(5),            // opposing heads, confirmed first, then newest first; [] when none
+  held_conflicts: z.number().int().positive().max(CONFLICT_SCAN).optional(), // held opposing proposals, counted (V2 S3)
+  more_conflicts: z.literal(true).optional(),   // more opposing statements than the CONFLICT_SCAN (20) read, a conflict (V2 S1, R10)
 }).strict();
 // Head and CompactHead (6.5): + trust: Trust                      additive
 // SearchRequest (6.5): include_proposals .default(false) → .optional()   absent = default view below, true = all (V1)
@@ -8688,15 +8690,28 @@ export const Trust = z.object({
 an open proposal): (c1) a `contradicts` link between them with `valid_to IS NULL`, not rejected by a review, not
 redacted, of any origin (a proposed link of an agent or of the relation judge counts, since it can only lower trust);
 (c2) contra-key: both are facts or traits on the same `subject` and `key` with another `value` and neither supersedes
-the other (`src/decision/policy/classify.ts:95`, today only against confirmed ones; V2 widens it to open proposals);
+the other (`keyedOpposites` in `src/domain/keyed-opposites.ts`, read by `classify.ts` and `src/trust/level.ts`: confirmed ones and open proposals, V2);
 (c3) the classification of H's current version holds `contradiction` by `contra-supersedes` or `contra-key`, X being
 the rule it names. `contra-overlap` and `contra-duplicate` keep blocking adoption but are no conflict: shared words
 and near duplicates are not opposite content. Statements without key fields (rule, note, fact without key) come into
-conflict only through (c1); no deterministic rule reads opposite content from free text.
+conflict only through (c1); no deterministic rule reads opposite content from free text. `trust.conflicts` names an
+opposing proposal the default view holds only in an answer that shows such proposals itself (`include_proposals: true`
+in a search, view `all` and the waiting proposals of `open_items`, `open_proposals`, `GET /v1/proposals`); everywhere
+else (the default view, `include_proposals: false`, `read_rule`, `GET /v1/rules/:id`) it counts them in
+`held_conflicts` and names none, so no ref leads a reader to text held for a person (S3). The level stays `conflict`.
+A head's conflicts are read from 20 opposing statements (`CONFLICT_SCAN`), confirmed ones first, then the newest, so a
+flood of held proposals never pushes a confirmed one out (S5); each source of c1–c3 is read the same way, confirmed ones
+first, then the newest, and bounded before the merge, so no number of newer proposals on one key or newer links hides an
+older confirmed one (R12), and c1 counts only links whose other end is a statement X as above, filtered before the limit, so newer links
+to what cannot oppose (a rejected, redacted or superseded statement, an entity, a source) never hide an older conflict
+(R10). Past them `more_conflicts: true` says there are more, so a flood of proposals on one key costs every read the
+same (S1); what was not read may disagree, so `more_conflicts` alone makes the level `conflict` unless a person
+confirmed the head (fail closed, R10).
 
 **Default view (D445).** Without `include_proposals` a search shows proposals, except those held for a person: a
 proposal whose newest classification up to its version raised any mandatory exception (`MANDATORY_EXCEPTIONS`, derived,
-so a new one is held at once; `contradiction` reads as `conflict` from V2), a proposal without any classification up to
+so a new one is held at once; `contradiction` stays held, and shown with `include_proposals: true` such a head reads as
+`conflict` where c2 or c3 holds, V2), a proposal without any classification up to
 its version (fail closed: one waiting for `settle`, D414, or replaced while it waited), a replaced proposal
 (`proposal_replaced`, D393, D410: it left the queues for its successor, as `open_proposal` says), and a head whose newest
 source check up to its version lost the quote (back to
@@ -9090,10 +9105,36 @@ is listed with `trust` and marked, one marker right before each unconfirmed line
 for a person and an agent grant; the five descriptions carry `TRUST_LIMIT` verbatim, the three of the memory tools the
 `provenance` hint; the summary writer is given confirmed lines only (`test/knowledge/service.test.ts`).
 
-**V2 Conflicts.** `src/decision/policy/classify.ts:95-96,674-690` (contra-key over open proposals);
-`src/trust/level.ts` (c1–c3). Proof: contra-key pair of two proposals → both `conflict`, never adopted in mode
-`classified`; a proposed `contradicts` link lowers, a rejected one does not; a person-confirmed head keeps
-`confirmed` and lists `conflicts`.
+**V2 Conflicts (built, `test/trust/conflicts.test.ts`).** `src/domain/keyed-opposites.ts`: `keyedOpposites` (c2: same
+kind, subject and key, another value, confirmed or `open_proposal`, not redacted; in `src/domain` because the module cut
+of approval-modes.md §14 lets `classify.ts` import that and not `src/trust`); `src/trust/level.ts`: `conflictsOf` (c1–c3, refs of the opposing
+current versions, confirmed ones first, then newest first, at most five, read from the head's own scope file only) and
+`trustOf` with the conflicts (`conflict` unless the basis is `person`, also for `more_conflicts` alone); `src/decision/policy/classify.ts` reads contra-key through `keyedOpposites`, so
+what blocks adoption is what a reader calls a conflict, and leaves out of every contradiction read the proposal a
+successor takes the key over from (`ClassifyContext.replaces`, set by `intake.ts` from `takesOverExpired` and
+`takesOverOutdated`) and those `proposal_replaced` names for it (a later `settle`): a D410 successor is no
+`contra-duplicate` of its own predecessor. `src/search/bundle.ts`, `src/domain/kinds/read-port.ts` and
+`src/domain/proposals.ts` pass `conflictsOf` to `trustOf`. The default view is unchanged: `contradiction` is a mandatory
+exception and stays held (fail closed); the other side of a pair, without that exception, is shown and marked
+`trust: conflict with <refs>, hint only`. A conflict is read, never stored, and lowers only the head it is computed for:
+c3 is not symmetric and c2 leaves out a pair where one supersedes the other, so a proposal that supersedes a rule never
+lowers that rule through c2 or c3 (a `contradicts` link and a contra-key pair without supersede lower both sides unless
+a person confirmed them). A list of proposals reads the keyed statements of the scope once and compares them per head in
+memory, newest first and bounded (`scopeKeyedReader` in `src/domain/keyed-opposites.ts`, S1: 2000 proposals beside 5000
+facts in 0.15 s instead of 4.4 s, 2000 proposals on one key in 0.19 s instead of 7.1 s with a row per pair), a search
+and the entry lines read per head (`keyedReader`, `LIMIT`), and every source of a head's conflicts is read newest first up
+to `CONFLICT_SCAN` (`test/trust/conflicts.timed.test.ts`); the `contradicts` links are filtered in SQL to opposable
+statements before that limit (R10), and the list walk skips a run of equal values in one step, so K equal values on a
+key cost no K² comparisons (S4). The marker line names the held ones as `<n> held for a person`
+and adds `more not read` with `more_conflicts` (`trust: conflict with more not read, hint only` when that is all). Proof:
+21 newer links to rejected statements and entities leave an older open conflict in the read; a confirmed opposing
+statement is named before 21 newer held proposals; a contra-key pair
+of two proposals is `conflict` on both sides with each other's ref and is never adopted in mode `manual`, `classified`
+or `autonomous`; the same value is no conflict; a proposed `contradicts` link of an agent lowers the proposal, a
+rejected one lowers nothing; a person-confirmed head keeps `confirmed` and lists `conflicts`, also against a proposal
+with an injection signal, which is held (S4); the supersede proposal of the V1 tests reads `conflict` in `POST /v1/search`,
+`search_rules` and `read_rule` with its marker line; a D410 successor worded like its predecessor carries no `contra-*`
+pattern and is shown (`test/trust/held.test.ts`).
 
 **V3a Asking.** Migration A and its `index.ts` entry; `src/trust/asks.ts`; `src/mcp/tools/rule-ask-operator.ts` and
 `REGISTRARS` (`src/mcp/server.ts:27`); `src/auth/scope-check.ts:9` (`ask_operator`), `:55-66` (right `read`), `:123`

@@ -1,11 +1,14 @@
 import { MANDATORY_EXCEPTIONS } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import type { Adoption } from "../domain/adoption.js";
-import type { Trust, TrustLevel } from "./schemas.js";
+import { ruleRef } from "../domain/ids.js";
+import { keyedReader, OPPOSABLE, type KeyedReader } from "../domain/keyed-opposites.js";
+import { CONFLICT_SCAN, type Trust, type TrustLevel } from "./schemas.js";
 
 /**
  * Every mandatory exception (docs/approval-modes.md §5.4) blocks adoption, so each keeps its proposal out of the default
- * view (§17.2, D445); derived, so a new one is held without a change here. `contradiction` reads as `conflict` from V2.
+ * view (§17.2, D445); derived, so a new one is held without a change here. `contradiction` stays held; shown with
+ * `include_proposals: true`, a head with an open conflict reads as `conflict` (V2, `conflictsOf`).
  */
 export const HELD_EXCEPTIONS: readonly string[] = MANDATORY_EXCEPTIONS;
 const HELD_JSON = JSON.stringify(HELD_EXCEPTIONS);
@@ -37,16 +40,113 @@ export function heldFromDefaultView(db: Db, ruleId: string, version: number): bo
 /** The statuses a head can have (rejected never heads a bundle, invariant 8). */
 export type HeadStatus = "confirmed" | "proposed" | "superseded";
 
+interface HeadRow {
+  version: number;
+  kind: string;
+  details: string | null;
+  supersedes: string | null;
+}
+
+/** At most this many opposing heads are named (`Trust.conflicts`). */
+const MAX_CONFLICTS = 5;
+
 /**
- * The trust of a head (architecture.md §17.2), from its status and the newest `confirm`/`review` decision
- * (`adoptionOf`). Until V2 no head is in conflict, and until V3/V6 a decision reads only as `person` (origin
- * `grant`) or `policy` (origin `auto`). A superseded head is still confirmed: a search shows it only while it is in
- * force (`isVisible`), and `read_rule` shows its `superseded_by` beside it.
+ * Which opposing proposals an answer may name (§17.2 "Open conflict", S3): `all` where the answer itself shows the
+ * proposals the default view holds (`include_proposals: true`, view `all`, the lists of waiting proposals); `default`
+ * everywhere else, where a held one is only counted, so no ref leads a reader to text held for a person.
  */
-export function trustOf(status: HeadStatus, adoption: Pick<Adoption, "kind"> | null): Trust {
-  if (status === "proposed") return { level: "unconfirmed", basis: null, conflicts: [] };
-  const basis = adoption === null ? null : adoption.kind === "person" ? "person" : "policy";
-  return { level: "confirmed", basis, conflicts: [] };
+export type ConflictView = "default" | "all";
+
+/**
+ * The open conflicts of a head, from {@link CONFLICT_SCAN} opposing statements, confirmed ones first, then the newest:
+ * refs of the ones the view may name in that order, the number of held ones among them, and whether there are more
+ * than were read.
+ */
+export interface OpenConflicts {
+  refs: string[];
+  held: number;
+  more: boolean;
+}
+
+const NO_CONFLICTS: OpenConflicts = { refs: [], held: 0, more: false };
+
+/**
+ * The open conflicts of a head (§17.2 "Open conflict"), as refs of the opposing statements' current versions, confirmed
+ * ones first, then newest first, so a flood of held proposals never pushes a confirmed one out (V2 S5): (c1) an open
+ * `contradicts` link of any origin no review rejected, (c2) contra-key where neither supersedes the
+ * other, (c3) what the classification of the head's current version names by `contra-supersedes` or `contra-key`. Only
+ * the head's own scope file is read, so a conflict never crosses a scope. A conflict is read, never stored: it lowers
+ * the head it is computed for and changes no status. Every read is bounded by {@link CONFLICT_SCAN} statements that may
+ * oppose, filtered and ordered confirmed ones first before the limit, so no number of opposing statements (a flood of
+ * proposals on one key) makes it grow, none that cannot oppose hides one that can and no newer proposal hides a confirmed
+ * one; past that `more` says so (V2 S1, R10, R12). `keyed` reads
+ * the contra-key opposites: per head by default, or from one read of the scope for a list (`scopeKeyedReader`).
+ */
+export function conflictsOf(db: Db, ruleId: string, view: ConflictView, keyed: KeyedReader = keyedReader(db)): OpenConflicts {
+  const head = db.prepare("SELECT version, kind, details, supersedes FROM current_version WHERE rule_id = ?").get(ruleId) as HeadRow | undefined;
+  if (head === undefined) return NO_CONFLICTS;
+  // Only links to a statement that may oppose are counted against the limit, so newer links to what cannot (a rejected
+  // or redacted statement, an entity, a source) never push an older open conflict out of the read (V2 R10).
+  const linked = db
+    .prepare(
+      `WITH other AS (
+         SELECT l.seq, CASE WHEN l.from_ref = @self THEN l.to_ref ELSE l.from_ref END AS ref FROM link l
+          WHERE l.type = 'contradicts' AND l.valid_to IS NULL AND (l.from_ref = @self OR l.to_ref = @self)
+            AND NOT EXISTS (SELECT 1 FROM review v WHERE v.target = 'link/' || l.id AND v.verdict = 'reject')
+            AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'link/' || l.id))
+       SELECT c.rule_id FROM other o JOIN current_version c ON c.rule_id = substr(o.ref, length('rule/') + 1) JOIN rule r ON r.id = c.rule_id
+        WHERE o.ref GLOB 'rule/*' AND c.rule_id IS NOT @id AND ${OPPOSABLE}
+        GROUP BY c.rule_id ORDER BY c.status = 'confirmed' DESC, max(o.seq) DESC LIMIT ${String(CONFLICT_SCAN + 1)}`,
+    )
+    .pluck()
+    .all({ self: `rule/${ruleId}`, id: ruleId }) as string[];
+  const patterns = db
+    .prepare("SELECT patterns FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1")
+    .pluck()
+    .get(ruleId, head.version) as string | undefined;
+  const named = new Set<string>(patterns === undefined ? [] : (JSON.parse(patterns) as string[]));
+  const details: unknown = head.details === null ? null : JSON.parse(head.details);
+  const opposites = keyed({ ruleId, kind: head.kind, details, supersedes: head.supersedes }, named.has("contra-key"), CONFLICT_SCAN + 1);
+  const ids = new Set<string>([
+    ...linked,
+    ...opposites,
+    ...(named.has("contra-supersedes") && head.supersedes !== null ? [head.supersedes] : []),
+  ]);
+  ids.delete(ruleId);
+  if (ids.size === 0) return NO_CONFLICTS;
+  const rows = db
+    .prepare(
+      `SELECT c.rule_id, c.version, c.status FROM current_version c JOIN rule r ON r.id = c.rule_id
+        WHERE c.rule_id IN (SELECT value FROM json_each(?)) AND ${OPPOSABLE}
+        ORDER BY c.status = 'confirmed' DESC, r.seq DESC LIMIT ${String(CONFLICT_SCAN + 1)}`,
+    )
+    .all(JSON.stringify([...ids])) as { rule_id: string; version: number; status: string }[];
+  const more = rows.length > CONFLICT_SCAN || linked.length > CONFLICT_SCAN || opposites.length > CONFLICT_SCAN;
+  const read = rows.slice(0, CONFLICT_SCAN);
+  const shown = view === "all" ? read : read.filter((row) => row.status !== "proposed" || !heldFromDefaultView(db, row.rule_id, row.version));
+  return { refs: shown.slice(0, MAX_CONFLICTS).map((row) => ruleRef(row.rule_id, row.version)), held: read.length - shown.length, more };
+}
+
+/**
+ * The trust of a head (architecture.md §17.2), from its status, the newest `confirm`/`review` decision (`adoptionOf`)
+ * and its open conflicts (`conflictsOf`). Until V3/V6 a decision reads only as `person` (origin `grant`) or `policy`
+ * (origin `auto`). A person's confirmation outranks a conflict: the head stays `confirmed` and lists `conflicts`, so a
+ * proposal or a link from foreign text never lowers what a person decided. More opposing statements than were read
+ * (`more`) count as a conflict, fail closed. A superseded head is still confirmed: a
+ * search shows it only while it is in force (`isVisible`), and `read_rule` shows its `superseded_by` beside it.
+ */
+export function trustOf(status: HeadStatus, adoption: Pick<Adoption, "kind"> | null, conflicts: OpenConflicts): Trust {
+  const basis = status === "proposed" || adoption === null ? null : adoption.kind === "person" ? "person" : "policy";
+  // Fail closed: what was not read may disagree, so `more` alone is a conflict (V2 R10).
+  const opposed = conflicts.refs.length > 0 || conflicts.held > 0 || conflicts.more;
+  const level = opposed && basis !== "person" ? "conflict" : status === "proposed" ? "unconfirmed" : "confirmed";
+  return {
+    level,
+    basis,
+    conflicts: [...conflicts.refs],
+    ...(conflicts.held > 0 ? { held_conflicts: conflicts.held } : {}),
+    ...(conflicts.more ? { more_conflicts: true as const } : {}),
+  };
 }
 
 const ORDER: Readonly<Record<TrustLevel, number>> = { confirmed: 0, unconfirmed: 1, conflict: 2 };
