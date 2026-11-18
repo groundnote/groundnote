@@ -104,7 +104,7 @@ function agentContext(f: AppFixture, grant: Grant): Parameters<typeof mcpWith>[0
   const log = jsonLogger((line) => f.logs.push(line), () => NOW);
   const caller: Caller = { channel: "mcp", grant, credential: { auth: grant.auth, identity: grant.identity } };
   const memory = testMemory({ config, ops: f.stores.ops, scopes: f.stores.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
-  return { config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: "ssh-keygen" , callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces(), agentApplicationEmails: new Set() };
+  return { config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: "ssh-keygen" , callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces(), agentApplicationEmails: new Set(), ops: f.stores.ops };
 }
 
 describe("MCP sealed_list and sealed_resolve (§16.15 5c)", () => {

@@ -26,20 +26,25 @@ export const SESSIONS_PER_GRANT = 8;
 
 /**
  * Sessions of the instance. Each holds one server with its tools (some hundred kilobytes), so 128 bound the memory to tens
- * of megabytes. Filling them takes sixteen grants, each one a person or agent the operator admitted; beyond the bound a
+ * of megabytes. Filling them takes sixteen person grants the operator admitted (agents get none); beyond the bound a
  * client is served stateless, so its tools still work and only `rule_attest` answers `human-confirmation-unavailable`.
  */
 export const SESSIONS_TOTAL = 128;
 
-/** Request signals one session keeps until a tool takes them; a call reads its own at once, so the oldest are stale. */
-const SIGNALS_PER_SESSION = 128;
+/** The HTTP requests one session remembers by JSON-RPC id; a call reads its own when it starts, so the oldest are stale. */
+const REQUESTS_PER_SESSION = 128;
+
+interface CarriedBy {
+  signal: AbortSignal;
+  caller: Caller;
+}
 
 interface Session {
   readonly grantId: string;
   readonly server: McpServer;
   readonly transport: WebStandardStreamableHTTPServerTransport;
   readonly ctx: ToolContext;
-  readonly signals: Map<RequestId, AbortSignal>;
+  readonly requests: Map<RequestId, CarriedBy>;
   lastSeen: number;
   timer: NodeJS.Timeout | undefined;
 }
@@ -77,7 +82,11 @@ export class McpSessions {
 
   constructor(private readonly deps: McpDeps) {}
 
-  /** `POST /mcp`: a request with a session id goes to that session; an `initialize` with `elicitation` opens one. */
+  /**
+   * `POST /mcp`: a request with a session id goes to that session; an `initialize` of a person grant with `elicitation`
+   * opens one. An agent grant stays stateless: it never sees `rule_attest`, the one tool a session is for (S4 of the V3c
+   * security review).
+   */
   async post(caller: Caller, request: Request): Promise<Response> {
     const id = request.headers.get("mcp-session-id");
     const body = await bodyOf(request);
@@ -85,7 +94,7 @@ export class McpSessions {
       const session = this.bound(id, caller);
       return session === undefined ? Response.json(NOT_FOUND, { status: 404 }) : this.serve(id, session, caller, request, body);
     }
-    if (!OpensSession.safeParse(body).success) return handleMcpRequest(this.deps, caller, request);
+    if (caller.grant.kind !== "person" || !OpensSession.safeParse(body).success) return handleMcpRequest(this.deps, caller, request);
     const opened = await this.open(caller);
     if (opened === undefined) {
       this.deps.log.warn("mcp-sessions-full", { grant: caller.grant.id, sessions: this.sessions.size });
@@ -117,18 +126,10 @@ export class McpSessions {
     if (own.length >= SESSIONS_PER_GRANT && oldest !== undefined) this.end(oldest[0]);
     if (this.sessions.size >= SESSIONS_TOTAL) return undefined;
     const id = randomUUID();
-    const signals = new Map<RequestId, AbortSignal>();
-    const ctx: ToolContext = {
-      ...this.deps,
-      caller,
-      requestSignal: (requestId) => {
-        const signal = signals.get(requestId);
-        signals.delete(requestId);
-        return signal;
-      },
-    };
+    const requests = new Map<RequestId, CarriedBy>();
+    const ctx: ToolContext = { ...this.deps, caller, requestOf: (requestId) => requests.get(requestId) };
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => id });
-    const session: Session = { grantId: caller.grant.id, server: createMcpServer(ctx), transport, ctx, signals, lastSeen: 0, timer: undefined };
+    const session: Session = { grantId: caller.grant.id, server: createMcpServer(ctx), transport, ctx, requests, lastSeen: 0, timer: undefined };
     this.sessions.set(id, session);
     await session.server.connect(transport);
     return { id, session };
@@ -139,13 +140,16 @@ export class McpSessions {
    * call that asks it, and the client posts the answer as a request of its own; no `GET` stream is needed.
    */
   private async serve(id: string, session: Session, caller: Caller, request: Request, body: unknown): Promise<Response> {
-    // The same grant authenticated anew: its rights and scopes as of this request, not as of `initialize`.
+    // The same grant authenticated anew: its rights and scopes as of this request, not as of `initialize`. A parallel
+    // request of the session may replace it before a call reads it; a call that must hold its own (`rule_attest`) takes
+    // it from `requestOf` by its JSON-RPC id.
     session.ctx.caller = caller;
     this.touch(id, session);
     for (const requestId of requestIds(body)) {
-      session.signals.set(requestId, request.signal);
-      const stale = session.signals.keys().next();
-      if (session.signals.size > SIGNALS_PER_SESSION && stale.done !== true) session.signals.delete(stale.value);
+      session.requests.delete(requestId);
+      session.requests.set(requestId, { signal: request.signal, caller });
+      const stale = session.requests.keys().next();
+      if (session.requests.size > REQUESTS_PER_SESSION && stale.done !== true) session.requests.delete(stale.value);
     }
     return session.transport.handleRequest(request);
   }

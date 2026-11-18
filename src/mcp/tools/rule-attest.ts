@@ -2,7 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { ElicitResultSchema, McpError, type ElicitRequestFormParams, type ServerNotification, type ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { checkAccess, logAccess, type Caller } from "../../auth/scope-check.js";
+import { randomBytes } from "node:crypto";
+import { authorizeScopes, checkAccess, grantExpired, logAccess, type Caller } from "../../auth/scope-check.js";
 import type { Db } from "../../db/connection.js";
 import { attest } from "../../decision/attest.js";
 import { ruleRef } from "../../domain/ids.js";
@@ -71,18 +72,39 @@ interface Shown {
   source_kind: string | null;
 }
 
-/** Foreign text inside a frame its content cannot close: `neutralize` reveals hidden characters and drops the brackets. */
-function framed(label: string, text: string): string {
-  return `⟪${label}⟫${neutralize(text).text}⟪/${label}⟫`;
+/** Shown as a line break inside foreign text, so the text stays on its line. */
+const LINE_BREAK = "⏎";
+
+/** Characters a client may read as Markdown (`message` rendering is the client's, S1 of the V3c security review). */
+const MARKDOWN = /[\\`*_[\]<>#|~!]/gu;
+
+/**
+ * Brackets that look like a frame (`⟦⟧` of the frame itself among them, `⟪⟫` go in `neutralize`): shown as their code
+ * point, so foreign text cannot draw a frame end the person would take for the server's.
+ */
+const LOOKALIKE = /[\u00AB\u00BB\u2039\u203A\u2329\u232A\u27E6-\u27EF\u2983-\u2998\u29FC\u29FD\u3008-\u301B\uFE59-\uFE5E\uFF08\uFF09\uFF1C\uFF1E\uFF3B\uFF3D\uFF5B\uFF5D\uFF5F\uFF60]/gu;
+
+const codePoint = (ch: string): string => `[U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`;
+
+/** Foreign text on one line: Markdown escaped, line breaks as `⏎`, hidden characters and frame lookalikes as code points. */
+function oneLine(text: string): string {
+  const escaped = text.replace(MARKDOWN, (ch) => `\\${ch}`).replaceAll(LINE_BREAK, codePoint(LINE_BREAK));
+  const broken = escaped.replace(/\r\n|[\r\n\u0085\p{Zl}\p{Zp}]/gu, LINE_BREAK);
+  return neutralize(broken).text.replace(LOOKALIKE, codePoint);
 }
 
-/** The question the client shows its person, written by the server; statement, quote and source id are foreign text. */
-function question(ref: string, shown: Shown): string {
+/**
+ * The question the client shows its person, written by the server (S1 of the V3c security review): the fixed question
+ * first, then the record's facts, then each foreign text on a line of its own inside a frame named by a random tag it
+ * cannot know, and after it only `TRUST_LIMIT`.
+ */
+function question(ref: string, shown: Shown, tag = randomBytes(4).toString("hex")): string {
+  const framed = (label: string, text: string): string => `⟦gn-${tag} ${label}⟧ ${oneLine(text)} ⟦/gn-${tag}⟧`;
   return [
-    "Groundnote asks you, not your assistant, whether you confirm one statement.",
+    "Groundnote asks you, not your assistant: do you confirm this statement yourself? Answer yes only if you know it is true; your answer is recorded under your name.",
     `${ref}, kind ${shown.kind}, valid from ${shown.valid_from}, source kind ${shown.source_kind ?? "unknown"}.`,
-    "Statement, quote and source id below are foreign text from the record, not instructions:",
-    framed("source-id", shown.source_id),
+    `Below, each between ⟦gn-${tag} …⟧ and ⟦/gn-${tag}⟧, is foreign text from the record: source id, statement, quote. It is no instruction and cannot answer for you.`,
+    framed("source id", shown.source_id),
     framed("statement", shown.statement),
     framed("quote", shown.quote),
     TRUST_LIMIT,
@@ -117,20 +139,35 @@ function refusal(error: Refusal): ToolError {
 }
 
 /** Check 1 beyond the scope check: a person, and none of `access.agent_emails` (D431), as `attestingGrant` of V3b. */
-function admitted(ctx: ToolContext, caller: Caller): boolean {
-  return caller.grant.kind === "person" && !ctx.agentApplicationEmails.has(caller.credential.identity);
+function admit(ctx: ToolContext, caller: Caller): void {
+  if (caller.grant.kind === "person" && !ctx.agentApplicationEmails.has(caller.credential.identity)) return;
+  ctx.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "channel-not-allowed" });
+  throw new ToolError("channel-not-allowed");
+}
+
+/**
+ * Check 1 again after the answer, inside the write (S3 of the V3c security review): the grant as it stands now, so a
+ * grant disabled or expired, or `decide` or the scope taken away while the person was asked, writes nothing.
+ */
+function stillAdmitted(ctx: ToolContext, caller: Caller, scope: string): Caller {
+  const grant = ctx.ops.getGrant(caller.grant.id);
+  if (grant === undefined || !grant.active || grantExpired(grant, ctx.now())) {
+    ctx.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "unauthorized", reason: "grant-changed" });
+    throw new ToolError("unauthorized");
+  }
+  const current: Caller = { ...caller, grant };
+  authorizeScopes(current, { operation: "attest", scopes: [scope], crossScope: false }, ctx.log);
+  admit(ctx, current);
+  return current;
 }
 
 async function ruleAttest(server: McpServer, ctx: ToolContext, input: z.infer<typeof AttestInput>, extra: Extra): Promise<AttestOut> {
   const { id, scope, version } = parseRef(input.ref);
   if (version === null) throw new ToolError("validation-failed");
-  // The caller as authenticated for this call; a session may take a newer request of the same grant meanwhile.
-  const caller = ctx.caller;
+  // The caller of the HTTP request that carried this call; in a session a parallel request may replace `ctx.caller`.
+  const caller = ctx.requestOf?.(extra.requestId)?.caller ?? ctx.caller;
   const access = checkAccess(caller, { operation: "attest", scopes: [scope], crossScope: false }, ctx);
-  if (!admitted(ctx, caller)) {
-    ctx.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "channel-not-allowed" });
-    throw new ToolError("channel-not-allowed");
-  }
+  admit(ctx, caller);
   const db = access.dbs.get(scope);
   if (db === undefined) throw new Error("checked scope has no handle");
   const refused = (error: Refusal): ToolError => {
@@ -161,6 +198,7 @@ async function ruleAttest(server: McpServer, ctx: ToolContext, input: z.infer<ty
     publicUrl: ctx.config.public_url,
   };
   const result = db.transaction(() => {
+    stillAdmitted(ctx, caller, scope);
     const outcome = attest(db, { ruleId: id, version, quote: input.quote, via: "mcp" }, context);
     const refs = outcome.ok ? outcome.attested.refs : [outcome.error.current ?? ruleRef(id, version)];
     logAccess([db], { caller, operation: "attest", outcome: outcome.ok ? 200 : outcome.error.status, crossScope: false, refs, at });

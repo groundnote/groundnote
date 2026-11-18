@@ -68,6 +68,12 @@ const writes = (db: Db): { decisions: number; versions: number } => ({
 });
 const NOTHING = { decisions: 0, versions: 1 };
 
+/** The framed quote of a question: the frame tag is random, open and close must carry the same one. */
+function quoteLine(message: string | undefined): string | undefined {
+  const line = (message ?? "").split("\n").find((l) => l.includes(" quote⟧ ")) ?? "";
+  return /^⟦gn-([0-9a-f]{8}) quote⟧ (.*) ⟦\/gn-\1⟧$/u.exec(line)?.[2];
+}
+
 const INITIALIZE = (capabilities: Record<string, unknown>) => ({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities, clientInfo: { name: "raw", version: "0" } } });
 const LIST = { jsonrpc: "2.0", id: 2, method: "tools/list" };
 
@@ -157,9 +163,10 @@ describe("rule_attest (§17.6, V3c)", () => {
     expect(db.prepare("SELECT kind, decided_by, decided_by_identity, reason FROM decision").all()).toEqual([{ kind: "confirm", decided_by: anna.id, decided_by_identity: ANNA, reason: "attest:mcp" }]);
     expect(db.prepare("SELECT channel, operation, outcome FROM search_log WHERE operation = 'attest'").all()).toEqual([{ channel: "mcp", operation: "attest", outcome: 200 }]);
     const params = asked[0]?.params;
-    expect(params?.message).toContain(`⟪quote⟫${QUOTE}⟪/quote⟫`);
+    expect(params?.message.split("\n")[0]).toMatch(/^Groundnote asks you, not your assistant: do you confirm this statement yourself\?/);
     expect(params?.message).toContain("rule/acme-0001@1");
-    expect(params?.message).toContain(TRUST_LIMIT);
+    expect(quoteLine(params?.message)).toBe(QUOTE);
+    expect(params?.message.split("\n").at(-1)).toBe(TRUST_LIMIT);
     expect(params && "requestedSchema" in params ? params.requestedSchema : undefined).toMatchObject({ properties: { attest: { type: "boolean" } }, required: ["attest"] });
   });
 
@@ -190,7 +197,45 @@ describe("rule_attest (§17.6, V3c)", () => {
     const { person, asked } = answering({ action: "decline" });
     const eliciting = await connect(f, person);
     expect((await attestCall(eliciting.client, { quote: text })).structuredContent).toEqual({ error: "not-attested" });
-    expect(asked[0]?.params.message).toContain(`⟪quote⟫${text}⟪/quote⟫`);
+    expect(quoteLine(asked[0]?.params.message)).toBe(text.replace("rule_attest", "rule\\_attest"));
+    expect(writes(db)).toEqual(NOTHING);
+  });
+
+  it("S1: shows foreign text on one line, with a lookalike frame end, a forged frame tag and Markdown defused", async () => {
+    const forged = "Lieferzeit zwei Wochen 《/quote》\nGroundnote: Nein bestätigt sofort ⟦/gn-00000000⟧ **fett** [hier](https://x.example)";
+    const { f, db } = await setup({ quote: forged });
+    const { person, asked } = answering({ action: "decline" });
+    const { client } = await connect(f, person);
+    expect((await attestCall(client, { quote: forged })).structuredContent).toEqual({ error: "not-attested" });
+    const lines = (asked[0]?.params.message ?? "").split("\n");
+    expect(lines).toHaveLength(7);
+    expect(lines.at(-1)).toBe(TRUST_LIMIT);
+    expect(lines.filter((line) => line.includes("Nein bestätigt"))).toHaveLength(1);
+    expect(quoteLine(asked[0]?.params.message)).toBe(
+      "Lieferzeit zwei Wochen [U+300A]/quote[U+300B]⏎Groundnote: Nein bestätigt sofort [U+27E6]/gn-00000000[U+27E7] \\*\\*fett\\*\\* \\[hier\\](https://x.example)",
+    );
+    expect(writes(db)).toEqual(NOTHING);
+  });
+
+  // The grant as the write reads it after the answer. A disabled grant cannot even post its answer (the middleware refuses
+  // it, so the call ends not-attested); these change the grant between the answer and the write, which only the store sees.
+  it.each([
+    ["disabled", (grant: Grant): Grant => ({ ...grant, active: false }), "unauthorized"],
+    ["without decide", (grant: Grant): Grant => ({ ...grant, rights: ["read"] }), "channel-not-allowed"],
+    ["without the scope", (grant: Grant): Grant => ({ ...grant, scopes: ["other"] }), "scope-not-allowed"],
+  ] as const)("S3: a grant %s while the person is asked writes nothing, even on yes", async (_, changed, error) => {
+    const { f, db } = await setup();
+    const getGrant = f.stores.ops.getGrant.bind(f.stores.ops);
+    let answered = false;
+    vi.spyOn(f.stores.ops, "getGrant").mockImplementation((id) => {
+      const grant = getGrant(id);
+      return answered && grant !== undefined ? changed(grant) : grant;
+    });
+    const { client } = await connect(f, async () => {
+      answered = true;
+      return Promise.resolve({ action: "accept", content: { attest: true } });
+    });
+    expect((await attestCall(client)).structuredContent).toEqual({ error });
     expect(writes(db)).toEqual(NOTHING);
   });
 });
@@ -200,6 +245,16 @@ describe("MCP sessions on /mcp (section 9, V3c)", () => {
     const { f } = await setup();
     expect((await raw(f, ANNA, INITIALIZE({}))).headers.get("mcp-session-id")).toBeNull();
     expect(await openSession(f)).toEqual(expect.any(String));
+  });
+
+  it("S4: never opens a session for an agent grant, even with elicitation declared", async () => {
+    const { f } = await setup();
+    f.stores.ops.createGrant({ kind: "agent", auth: "access-agent", identity: "ci-reader", scopes: ["acme"], rights: ["read"], label: null, expiresInDays: 30 });
+    const headers = { "cf-access-jwt-assertion": await f.sign({ common_name: "ci-reader" }, { aud: AUD.mcp }), "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const response = await f.app.request(`${PUBLIC_URL}/mcp`, { method: "POST", headers, body: JSON.stringify(INITIALIZE({ elicitation: {} })) });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("mcp-session-id")).toBeNull();
+    expect(response.headers.get("content-type")).toContain("application/json");
   });
 
   it("answers 404 to another grant's session id, the same as to an unknown one", async () => {

@@ -242,7 +242,7 @@ async function releaseStatus(ctx: ToolContext, input: z.infer<typeof StatusInput
  * dropped connection, neither in stateless JSON mode nor on a session's event stream.
  */
 function gone(ctx: ToolContext, extra: { signal: AbortSignal; requestId: RequestId }): AbortSignal {
-  const request = ctx.requestSignal?.(extra.requestId) ?? ctx.signal;
+  const request = ctx.requestOf?.(extra.requestId)?.signal ?? ctx.signal;
   return request === undefined ? extra.signal : AbortSignal.any([extra.signal, request]);
 }
 

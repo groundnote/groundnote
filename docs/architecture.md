@@ -1519,7 +1519,7 @@ authenticated context, created with the `instructions` text of graph.md §9.1; a
 for every request. Each tool calls the same domain/search/graph functions as the API with channel `mcp`.
 
 **Stateless and sessions** (V3c, `src/mcp/sessions.ts`). By default every request is stateless as before V3c
-(`sessionIdGenerator: undefined`, JSON responses, a fresh server per request). Only an `initialize` whose client declares
+(`sessionIdGenerator: undefined`, JSON responses, a fresh server per request). Only an `initialize` of a person grant whose client declares
 the capability `elicitation` opens a session: a random id (`mcp-session-id`) bound to the grant that opened it, kept in
 memory with its server and transport, answered on an event stream of the POST (no `enableJsonResponse`), so the
 `elicitation/create` of `rule_attest` travels on the stream of the call that asks it and the client posts the answer
@@ -1532,7 +1532,7 @@ takes sixteen admitted grants), beyond which a client is served stateless and `r
 `human-confirmation-unavailable` (log `mcp-sessions-full`). Another grant's or an unknown session id → 404, the same
 answer. Each request in a session is authenticated anew and its caller replaces the session's (same grant, current
 rights); the rate limit (6.6) counts every message as before, sessions or not. The request signal of a call
-(`ToolContext.requestSignal`, by JSON-RPC id) keeps the dropped-connection guard of `sealed_release` in a session.
+and its caller (`ToolContext.requestOf`, by JSON-RPC id) keep the dropped-connection guard of `sealed_release` in a session, and `rule_attest` holds the caller of its own request; an agent grant never gets a session (S4 of the V3c security review).
 
 **Output.** Every successful result has `structuredContent` and `content[0].text`. The structured
 content is the API object plus `untrusted: true` on every object that holds foreign text and
@@ -9365,7 +9365,7 @@ One `search_log` row (operation `attest`); the CLI path logs `attest` to the pro
 
 **MCP elicitation (V3c).** `rule_attest` sends `elicitation/create` before it writes: a server-written message (ref,
 kind, date, source kind and id, `TRUST_LIMIT`; statement and quote as quoted foreign text) and the schema
-`{attest: boolean}`. The client asks its human; the model cannot answer it. `decline`, `cancel` or no answer within
+`{attest: boolean}`. The client asks its human; a model working through that client cannot answer it (a model with its own client and the person's credential can, residual R4). `decline`, `cancel` or no answer within
 120 s is `not-attested`. A client that did not declare the capability `elicitation` gets
 `human-confirmation-unavailable` with the `approval_url`, never a write. Built so (V3c): the elicitation is sent only in
 an MCP session (section 9: opened by an `initialize` that declares `elicitation`, bound to the grant, idle end after 10
@@ -9374,8 +9374,8 @@ is `elicitation/create` related to the call (`extra.sendRequest`, form mode), no
 client that declares `elicitation: {}` without `form` (the older form of the capability). An unknown or rejected rule
 (`not-found`) and a version that is not current (`version-outdated`) are refused before the question, so the person is
 never asked about what cannot be confirmed; checks 3–8 run again after the answer in `attest()`. The question shows
-ref, `kind`, `valid_from`, source kind, and the source id, statement and quote each in a frame `⟪label⟫…⟪/label⟫`
-through `neutralize` (hidden characters shown, frame brackets removed). The client's error answer, a closed session
+the fixed question first, then ref, `kind`, `valid_from`, source kind, then source id, statement and quote, each on one line in a frame `⟦gn-<random tag> label⟧ … ⟦/gn-<tag>⟧` the text cannot know, and after them only `TRUST_LIMIT` (S1 of the V3c security review): line breaks shown as `⏎`, Markdown characters escaped with `\` (whether a client renders `message` as Markdown is not documented), bracket lookalikes as `[U+XXXX]`,
+hidden characters through `neutralize`. After the answer the grant is read again inside the write transaction and check 1 runs again: a grant disabled or expired meanwhile is `unauthorized`, a right or scope gone is `channel-not-allowed` or `scope-not-allowed`, nothing written (S3). The client's error answer, a closed session
 and a cancelled call count as no answer (`not-attested`). Every outcome after the scope check writes one `search_log`
 row (operation `attest`, channel `mcp`). An e-mail of `access.agent_emails` (D431) is `channel-not-allowed`, as for
 the CLI. What a client shows is the client's: one that answers elicitation by itself defeats the guard (residual R4).
@@ -9518,7 +9518,7 @@ automatic change (E-008 item 5).
   trigger binds a `decision_id` to a person's decision of the same rule. Residual R4: a client that answers
   elicitation by itself, including Claude Code with an `Elicitation` hook the operator configured to answer
   (code.claude.com/docs/en/hooks.md, read 2026-11-18): such a hook is the operator's own setting, the model cannot set
-  it, and it answers for the person; R5: anyone with the ops token is the operator by definition (section 11); the
+  it, and it answers for the person; and a model with a shell and the person's MCP credential, which can build a client of its own and answer the elicitation itself: the server cannot tell that client from the person's (a residual of the design like R5; agents are told never to call `/mcp` themselves nor to answer an elicitation, AGENTS.md, docs/agents.md); R5: anyone with the ops token is the operator by definition (section 11); the
   terminal of `groundnote rule attest` is only a hurdle against runs without one, a pseudo-terminal or a direct POST to
   `/ops/rules/:scope/:id/attest` passes it, so agents are told never to run or call either (AGENTS.md).
 - **S2 Operator signals.** Only the sent folder of a mailbox in `operator_mailboxes` read by that feeder (17.3);

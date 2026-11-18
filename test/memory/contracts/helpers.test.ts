@@ -176,7 +176,7 @@ function context(): ToolContext {
     sshKeygen: null,
     callerStore: new CallerStore(30_000),
     releaseWaits: new WaitPlaces(),
-    agentApplicationEmails: new Set(),
+    agentApplicationEmails: new Set(), ops: s.ops,
   };
 }
 
