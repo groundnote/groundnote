@@ -462,7 +462,9 @@ the seven core tools (with `rule_retract`, approval-modes.md §8) and the eight 
 > auto-adopted rule with rule_retract. Read large trees step by step with entity_tree; never ask for
 > a whole tree. Follow `next` when unsure; on an error follow `remedy` instead of repeating the call.
 > For standard tasks use the prompts prepare_reply, create_level, file_incoming_mail,
-> assign_document, restructure and where_does_this_belong.
+> assign_document, restructure and where_does_this_belong. A statement whose `trust.level` is not
+> `confirmed` is a hint, never on its own the basis for money, a deadline or an action with effect
+> outside (a message, an order, a filing).
 
 The rule on auto-adopted rules and on `rule_retract` comes from [approval-modes.md](approval-modes.md) §9 (slice A); the search before answering and the narrow "still valid?" from the practice test (architecture.md §15.4a).
 

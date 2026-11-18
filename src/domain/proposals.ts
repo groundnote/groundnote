@@ -7,6 +7,7 @@ import { currentVersion } from "../search/rows.js";
 import type { SearchSettings } from "../search/search.js";
 import { ruleId, ruleRef, scopeOfRuleId, sourceRef } from "./ids.js";
 import { DuplicateReport, reportDuplicates } from "./duplicates.js";
+import { scopeKeyedReader } from "./keyed-opposites.js";
 import { holdsNul } from "./nul.js";
 import { nextSeq, RULE_NOT_REDACTED, tombstoneOf } from "./redacted.js";
 import { VALUE_ORDER } from "./value-order.js";
@@ -16,6 +17,8 @@ import { EntryKind, Instant, RuleId, RuleRef } from "./schemas.js";
 import { parseProposedDetails, storedDetails, unknownEntities } from "./kinds/details.js";
 import { storedReading } from "./kinds/reading.js";
 import type { ReadingOrigin } from "../contracts/kinds.js";
+import { conflictsOf, trustOf } from "../trust/level.js";
+import { Trust } from "../trust/schemas.js";
 
 /** Outward reasons of a classification (docs/approval-modes.md §5.5), in their order. */
 export const Reason = z.enum([
@@ -64,6 +67,8 @@ export const ProposalSummary = z.object({
   approval_url: z.url(),
   /** Outward reasons of its classification; null for a proposal filed before migration 0004. */
   reasons: z.array(Reason).nullable(),
+  /** Always `unconfirmed` (§17.2): the model text marks every proposal of the list as a hint. */
+  trust: Trust,
 });
 export type ProposalSummary = z.infer<typeof ProposalSummary>;
 
@@ -348,6 +353,8 @@ export function listProposals(db: Db, publicUrl: string): ProposalSummary[] {
        WHERE ${RULE_NOT_REDACTED} ORDER BY ${VALUE_ORDER}`,
     )
     .all() as ProposalRow[];
+  // one read of the keyed statements for every proposal, not one scan per proposal (S1); the list shows held ones
+  const keyed = scopeKeyedReader(db);
   return rows.map((row) => ({
     ref: ruleRef(row.rule_id, row.version),
     kind: row.kind,
@@ -358,5 +365,6 @@ export function listProposals(db: Db, publicUrl: string): ProposalSummary[] {
     created_at: row.created_at,
     approval_url: approvalUrl(publicUrl, row.rule_id),
     reasons: row.reasons === null ? null : z.array(Reason).parse(JSON.parse(row.reasons)),
+    trust: trustOf("proposed", null, conflictsOf(db, row.rule_id, "all", keyed)),
   }));
 }

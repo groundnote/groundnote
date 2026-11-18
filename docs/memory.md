@@ -181,9 +181,10 @@ order (`IdentityMatch`), and only the first stage links without a person:
 - Sections follow `KNOWLEDGE_SECTIONS`, each capped by `memory.knowledge_page.section_limit`. Entries on descendants count
   (closure) and show their path (`EntryLine.via`).
 - `memory.knowledge_page.summary` (default off) adds at most eight sentences written by a model, each ending with refs from
-  the page. Code strikes every sentence without a valid ref and drops the summary when more than a fifth was struck.
-- The cache is `knowledge_page (entity, input_hash, built_at, body)`. Every new version, merge and new identifier invalidates
-  it. The deterministic part is built on read, the summary after the first read, in the background. The cache is never backed
+  the page's confirmed lines, the only lines the model reads (architecture.md §17.2). Code strikes every sentence without a
+  valid ref and drops the summary when more than a fifth was struck.
+- The cache is `knowledge_page (entity, input_hash, built_at, body)`; `input_hash` covers the confirmed lines. Every new
+  confirmed version, merge and new identifier invalidates it. The deterministic part is built on read, the summary after the first read, in the background. The cache is never backed
   up, never exported, never read as a source, and redaction empties it.
 - **Acceptance.** Every line and summary sentence leads to an existing entry; dropping the cache leaves the answer the same; after
   a redaction the plaintext is in neither cache nor page; the page of a person with entries from three channels shows all three.

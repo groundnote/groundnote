@@ -306,3 +306,22 @@ both readable by the service.
 | Entsiegelung | release (`sealed_release`, `sealed_release_outcome`) | only inside an operation; sinks `endpoint:<id>`, `display`, `caller`, `restore` |
 | Metadaten (versiegelt) · Liste über Zusammenführungen | sealed metadata (`SealedMeta`; `GET /v1/sealed`, `resolve`, `sealed_list`, `sealed_resolve`) · `merged_from` | what `read` sees of a version: kind, form, subject, status, origin, confirmation, tier, verification, the two days as stated by the host, a document's media type and size bucket; never value, label or blob hash. A list for an entity also shows the entries of entities merged into it, their subject unchanged, and names those entities' ids in `merged_from` (architecture.md §16.15 5b, proposed) |
 | Siegel (des Grabsteins) | tombstone seal (`redaction_seal`) | **not** a sealed entry; closes a redaction tombstone (redaction.md §1). Deleting a sealed entry writes such a tombstone; prose says "tombstone seal" versus "sealed entry" |
+
+## Trust levels ([architecture.md](architecture.md) §17, status: V1 built, rest proposed, D445)
+
+| German | English | Notes |
+|---|---|---|
+| Vertrauensstufe · bestätigt · unbestätigt · Konflikt | trust level (`trust.level`) · `confirmed` · `unconfirmed` · `conflict` | read from status, decision, ask and conflicts, never stored (§17.2) |
+| Bestätigungsgrund · Bestätigung durch eine Person · Bestätigung beim Gebrauch · Betreiber selbst · zwei Quellen · Modus | trust basis (`trust.basis`) · `person` · `operator_on_use` · `operator_self` · `two_sources` · `policy` | `null` while the statement is `proposed` |
+| Auto-Bestätigungsgrund | trust ground (`approval.scopes.<s>.trust`: `operator-self`, `two-sources`; `classification.trust`) | opt-in per scope, also in mode `manual` (§17.3–§17.5) |
+| Betreiber-Postfach | operator mailbox (`approval.operator_mailboxes`) | exact addresses whose sent folder a feeder reads |
+| Sichtung | sighting (`source_sighting`, folder `sent` · `received`) | where a feeder found a mail; a feeder fact, not a header |
+| eigener Text (einer Mail) | own text (`src/trust/own-text.ts`) | the mail text before the first reply or forward marker |
+| Unabhängigkeitsprüfung · unabhängig · abhängig | independence check (`corroboration_check`) · `independent` · `dependent` | basis ids `indep-*` (§17.4) |
+| Vertrauens-Nachlauf | trust follow-up (`src/decision/policy/trust-refresh.ts`) | re-resolves open proposals after a sighting or an independent corroboration |
+| Bestätigungsanfrage · Anfrage zurückstellen | ask (`trust_ask`, MCP `rule_ask_operator`) · dismiss (`POST /approval/asks/:id/dismiss`) | files a request, confirms nothing; outcomes `confirmed`, `rejected`, `dismissed`, `adopted` |
+| Nutzung · Nutzungszähler | use (pair of grant and zone day) · use count (`uses`, `uses_7d`) | counted from `search_log`, stored nowhere (§17.7) |
+| Wochenliste | weekly list (`WeeklyList`; MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`) | at most ten most used unconfirmed statements |
+| Hinweis-Grenze: „Unbestätigte Aussagen sind Hinweis, nie allein Grundlage für Geld, Frist oder Außenwirkung.“ | `TRUST_LIMIT` | English text verbatim in §17.6 |
+| Anteil falscher unbestätigter Treffer | `unconfirmed_wrong` | wrong = a person's later reject or revoke (§17.8) |
+| Bestätigen beim Gebrauch (durch den Betreiber) | attest (`attest()` in `src/decision/attest.ts`; MCP `rule_attest`, CLI `groundnote rule attest`) | person grants only; MCP needs the person's own answer by elicitation, the CLI a terminal (§17.6) |

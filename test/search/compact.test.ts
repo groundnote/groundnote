@@ -137,6 +137,7 @@ function synthetic(o: { bundles: number; kinds: string[]; title: string; quote?:
         coverage: 1,
         matched_terms: 1,
         evidence: { sources: 1, channels: ["mail"], confirmed_by: "person", last_evidence_at: "2026-11-01T00:00:00Z" },
+        trust: { level: "confirmed", basis: "person", conflicts: [] },
         why_found: "matches a",
         entities: [],
       },
