@@ -3807,7 +3807,8 @@ below (F4 and F5 by the operator).
   encryption only to pinned recipients (16.5). Residual of the first release (E-009, without PR 6; found by the
   coordinator, 2026-11-18, no change to the code): every chain names an interactive holder and no software confirms for
   it, so the always-on holder pins a new epoch signed by an online signer never; it stays at `wait-for-confirm` on the
-  epoch pinned before. Only an epoch a recovery signer signed is pinned at once, and the first epoch through
+  epoch pinned before, and one that changes the signers or removes an interactive holder is refused as before
+  (`sealed-signer-change-needs-recovery`, `sealed-interactive-removal-needs-recovery`). Only an epoch a recovery signer signed is pinned at once, and the first epoch through
   `keyholder first-use`. A new epoch of the first release is therefore signed with the recovery signer
   (`docs/release-checklist.md`).
 - P5 Full `sealed-verify` of every new `standard` blob within minutes by the always-on holder, `SealedAttest` stored as
