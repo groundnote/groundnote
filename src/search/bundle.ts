@@ -7,6 +7,7 @@ import type { Redacted } from "../domain/schemas.js";
 import { ageDays, daysBetween, formatOffset } from "../domain/time.js";
 import { entityRef } from "../graph/ids.js";
 import { pathOf } from "../graph/read.js";
+import { trustOf } from "../trust/level.js";
 import { EXCERPT_CHARS } from "./excerpt.js";
 import { isVisible, relationsOf, sharesRelation, targetDay, type Visibility } from "./filter.js";
 import {
@@ -318,6 +319,7 @@ export function buildBundle(db: Db, hit: HeadHit, ctx: BundleContext): Bundle {
     coverage: hit.coverage,
     matched_terms: hit.matchedTerms,
     evidence: evidenceOf(db, row, source.kind, adoption),
+    trust: trustOf(row.status, adoption),
     why_found: buildWhy(hit.foundVia, sourceMark === undefined ? row.quote : null),
     ...(hit.weak === true ? { weak: true as const } : {}),
     entities: entities

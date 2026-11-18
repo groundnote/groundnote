@@ -4,6 +4,7 @@ import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol
 import { afterEach, describe, expect, it } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
 import { SEARCH_RULES_DESCRIPTION } from "../../src/mcp/tools/search-rules.js";
+import { TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { CompactSearchResponse } from "../../src/search/schemas.js";
 import { accessApp, AUD, body, CHALLENGE, devApp, devEnv, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
 import { proposalBody, storeSources } from "../http/proposal-fixtures.js";
@@ -112,7 +113,8 @@ describe("MCP server", () => {
     expect(tools.map((t) => t.name).sort()).toEqual(TOOLS);
     for (const tool of tools) expect(tool.name).not.toMatch(/confirm|reject|revoke|review|decide|approve/);
     expect(tools.find((t) => t.name === "search_rules")?.description).toBe(SEARCH_RULES_DESCRIPTION);
-    expect(SEARCH_RULES_DESCRIPTION.split(". ")).toHaveLength(6);
+    expect(SEARCH_RULES_DESCRIPTION.endsWith(` ${TRUST_LIMIT}`)).toBe(true);
+    expect(SEARCH_RULES_DESCRIPTION.slice(0, -TRUST_LIMIT.length - 1).split(". ")).toHaveLength(6);
   });
 
   it("accepts the dev MCP bearer in dev-token mode", async () => {
@@ -163,7 +165,7 @@ describe("MCP server", () => {
     expect(found.stages.b.state).toBe("off");
     expect(found.bundles.map((b) => b.head.ref)).toEqual(["rule/acme-0001@1"]);
 
-    const none = CompactSearchResponse.parse(structured(await call(client, "search_rules", { scopes: ["acme"], text: "Haken" })));
+    const none = CompactSearchResponse.parse(structured(await call(client, "search_rules", { scopes: ["acme"], text: "Haken", include_proposals: false })));
     expect(none.bundles).toEqual([]);
     expect(none.stages.c.state).toBe("off");
 

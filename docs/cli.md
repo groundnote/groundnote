@@ -188,12 +188,14 @@ a request is sent.
 
 ```
 groundnote search [<text>] --scope <s>... [--cross-scope] [--term <t>]... [--relation <kind>:<name>]
-                  [--as-of <YYYY-MM-DD>] [--include-proposals] [--limit <1-50>] [--entity <id>]
-                  [--body <file|->] [--json]
+                  [--as-of <YYYY-MM-DD>] [--include-proposals | --confirmed-only] [--limit <1-50>]
+                  [--entity <id>] [--body <file|->] [--json]
 ```
 
 Searches rules in one or more scopes and prints the bundles (head with date, source and quote,
-groups, line). `<text>` is `text`; `--term` adds to `terms`. Body: `SearchRequest`
+groups, line). `<text>` is `text`; `--term` adds to `terms`. Proposals come back by default, marked
+`trust: unconfirmed, hint only`, except those held for a person (architecture.md §17.2); `--include-proposals` shows
+those too, `--confirmed-only` sets `include_proposals: false`. Body: `SearchRequest`
 (`src/search/schemas.ts`). Empty result: the CLI prints `abstained.reason` and which stages ran.
 
 ```sh

@@ -168,7 +168,7 @@ describe("E2E black hooks (cloudflare-access)", () => {
       approval_url: `${PUBLIC_URL}/approval/rules/acme-0001`,
     });
 
-    const before = await search(w.mcp, { text: CUSTOMER_TEXT });
+    const before = await search(w.mcp, { text: CUSTOMER_TEXT, include_proposals: false });
     expect(before.bundles).toEqual([]);
 
     const page = await detailPage(w.stack, w.approval, "acme-0001");

@@ -4,6 +4,7 @@ import { searchSettings } from "../../domain/rules.js";
 import { cappedFull, compactResponse } from "../../search/compact.js";
 import { SearchToolRequest, type CompactSearchResponse, type FullSearchAnswer } from "../../search/schemas.js";
 import { search } from "../../search/search.js";
+import { TRUST_LIMIT } from "../../trust/schemas.js";
 import type { ToolContext } from "../context.js";
 import { runToolAsync, toolResult } from "../result.js";
 
@@ -14,7 +15,8 @@ export const SEARCH_RULES_DESCRIPTION =
   "If a stage did not run and nothing was found, say which stages ran. " +
   "Prefer rules that state a restriction for the action you are planning. " +
   'A head with `kind: "passage"` is text of a Notion page, not a decided entry: quote it as page text with its `freshness.edited_at` and link, and say it is unchecked unless `freshness.state` is `checked`; when it is `stale`, say the page changed since and give the link; when it is `failed`, say the check failed. ' +
-  "Groups list refs, each entry once in `related`; for one full bundle call `read_rule` with its ref (`detail: \"full\"` has the same size cap), and if `truncated` is set, search narrower for the omitted bundles.";
+  "Groups list refs, each entry once in `related`; for one full bundle call `read_rule` with its ref (`detail: \"full\"` has the same size cap), and if `truncated` is set, search narrower for the omitted bundles. " +
+  TRUST_LIMIT;
 
 /** Characters the client receives: the larger of the model text and the structured JSON. */
 export function answerChars(value: CompactSearchResponse | FullSearchAnswer): number {

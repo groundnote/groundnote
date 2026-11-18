@@ -92,9 +92,12 @@ the allowed values. A hierarchy may be as deep as `graph.max_depth` (default 16)
 }
 ```
 
-`search_rules` answers compact unless you pass `detail: "full"`. Each bundle has a `head` (ref,
+`search_rules` answers compact unless you pass `detail: "full"`. It returns proposals too unless you pass
+`include_proposals: false` (those held for a person, such as payment data or a lost quote, only with `true`): their `trust.level` is `unconfirmed`, they come after the confirmed heads, and the text
+puts `trust: unconfirmed, hint only` before them. Cite such a statement with its quote, source and date, say it is
+unconfirmed, and never base money, a deadline or an action with effect outside on it alone. Each bundle has a `head` (ref,
 title, kind, status, scope, the verbatim `quote`, `source` with kind, id, timestamp and link,
-`date`, `valid_from`/`valid_until`, `recheck`, `coverage`, `why_found`, and `evidence` when more than one
+`date`, `valid_from`/`valid_until`, `recheck`, `coverage`, `why_found`, `trust`, and `evidence` when more than one
 source carries it), its `line`, and `groups` that only
 count and name entries by ref (`proposed_refs` marks those still proposed, `auto_adopted_refs` those whose link no person looked at). The entries themselves
 (title, kind, date) are listed once per answer in `related`, however many bundles name them;
