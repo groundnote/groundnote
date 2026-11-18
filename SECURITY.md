@@ -82,4 +82,16 @@ These residual risks on the host are accepted by design; each is explained in th
   bind its files.
 - Groundnote adds no hardening against root on the host beyond this contract.
 
+These residual risks on the always-on holder's machine are accepted by design too; each is explained in the holder's
+guide ([What stays risky on the always-on holder's
+machine](docs/guide/holder-release.md#what-stays-risky-on-the-always-on-holders-machine)):
+
+- Where host and always-on holder share a machine, root there decrypts every `standard` value and can withhold a
+  revocation from the holder and sign its receipt; they must run on separate machines, and `doctor` warns where it can
+  tell they do not.
+- Root on the always-on holder's own machine reads every `standard` value there; caps and `max_releases` do not bind
+  it, and `strict` values stay with the interactive holder.
+- A holder that starts in a new, empty state has no hash pins and no record of the confirmations it saw, so until it
+  sees them anew an older blob with an older confirmation passes its rollback and hash pin checks for a new operation.
+
 Report a vulnerability of the sealed store the same private way as any other (above).
