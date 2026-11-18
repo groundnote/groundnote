@@ -411,6 +411,39 @@ describe("the signed outcome (16.18 4i-4b)", () => {
     expect(h.decrypt.calls).toBe(0);
   });
 
+  it("takes both spooled outcomes after a poll with the later head came between them and the host (two heads, 4i-4a)", async () => {
+    const f = await host();
+    const first = await listener(f);
+    const channel = client(f, first.port);
+    const state = await holderState();
+    let h = holder(f, state, channel);
+    const tasks: ReleaseTask[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const id = await request(f);
+      const task = await poll(channel, state);
+      expect(task.release_id).toBe(id);
+      tasks.push(task);
+    }
+    await stop(first.listener);
+    const s = sink();
+    for (const task of tasks) expect(await h.outcomes.release(h.decisions, task, s.handOver)).toMatchObject({ verdict: "released" });
+    expect(spoolLines(state).map((line) => (JSON.parse(line.statement) as { journal_lines: number }).journal_lines)).toEqual([1, 2]);
+
+    const again = await listener(f);
+    const back = client(f, again.port);
+    const head = state.journal().head();
+    expect(head.journal_lines).toBe(2);
+    const polled = await back.request("GET", `/keyholder/v1/requests?state_id=${state.current().state_id}&journal_lines=2&journal_sha256=${head.journal_sha256}&journal_prev=${head.journal_prev}`);
+    // The host after its restart hands the open request again (residual of 4g-3); the poll's head is what counts here.
+    expect(polled).toMatchObject({ status: 200, body: { release_id: tasks[0]?.release_id } });
+    const seen = counted(back);
+    h = holder(f, state, seen.client);
+    await h.outcomes.flush();
+    expect(seen.posts).toEqual(tasks.map((task) => ({ release_id: task.release_id, status: 201 })));
+    expect(spoolLines(state)).toEqual([]);
+    for (const task of tasks) expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toMatchObject({ outcome: "released" });
+  });
+
   it("a denial without a journal line is sent once and never spooled (d7)", async () => {
     const f = await host();
     const { port } = await listener(f);
