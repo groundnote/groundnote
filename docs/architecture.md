@@ -9244,22 +9244,35 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
 - w11, w9, w15, w16, w24: `releaseEvents(task, answer, once)` maps an `EndpointRelease` or `CallerRelease` to events with
   `scope`, `op` and `ref` of the task and codes only. `sealed-release` once per entry (the ref without its version) and
   requester grant; `sealed-release-denied` with the denial's code as `reason`, and its alarm as an event of its own
-  code, each time, but `sealed-dates-pin-behind`, `sealed-blob-mismatch` and `sealed-blob-structure` once per operation
-  and code (`UNSIGNED_ALARMS`, the run's `BoundedOnce`, at most `MAX_ALARM_KEYS` keys); `sealed-endpoint-failed` and
+  code, each time, but `sealed-dates-pin-behind`, `sealed-blob-mismatch`, `sealed-blob-structure` and
+  `sealed-dates-mismatch` once per operation and code (`UNSIGNED_ALARMS`, the run's `BoundedOnce`, at most
+  `MAX_ALARM_KEYS` keys); `sealed-endpoint-failed` and
   `sealed-caller-undelivered` with the sink's code as `reason`; `sealed-release-unreported` for a delivery whose report
   the host did not take or whose signature failed. `toEndpoint` and `toCaller` send the events after the release.
 - w13, S1, S2: `refusedEvents` gives `sealed-holder-journal-behind` for `sealed-outcome-journal-behind`, and
   `sealed-release-outcome-refused` for a dropped `released` outcome with the host's code only from `REFUSED_CODES`
-  (`sealed-outcome-exists`, `sealed-outcome-journal-behind`), else `other`. `outcomePorts` sends without waiting and
+  (`sealed-outcome-exists`), else `other`. `outcomePorts` sends without waiting and
   catches any throw of the mapping or the send, logged by its class (`holder-release-event-failed`).
 - w14: `OutcomeDeps.held` (required, as `refused` is) hears every outcome answered 4xx but 409, with the host's `reason`
   (or `error`); `sealed-holder-outcome-held` once per release id, the code as `reason` only in the form of an event code
   (64 characters of `a-z`, `0-9`, `-`), else `other`.
 - w12, S4: a release that throws `sealed-holder-outcome-spool-broken` sends `sealed-holder-outcome-spool-broken` with its
   `scope`, `op` and `ref` once per release id before the error goes on, also after the value reached an endpoint.
-- Residuals, part of the contract: a hello waits in the queue for a decision in its turn, so a decision that waits for
-  the integrity gate's request holds the hello up to `REQUEST_DEADLINE_MS`; the heartbeat reads the round, not the
-  hello. The events of the ports go out without waiting, so at the run's end they may stay in the spool for the next run.
+- Residuals, entered into the contract by the orchestrator on the coordinator's order that residuals go into the
+  contract (2026-11-18): a hello waits in the queue for a decision in its turn, so a decision that waits for the
+  integrity gate's request holds the hello up to `REQUEST_DEADLINE_MS`; the heartbeat reads the round, not the hello.
+  The events of the ports go out without waiting, so at the run's end they may stay in the spool for the next run.
+- From round 1 of the 4i-6b review (decided by the orchestrator, 2026-11-18): the proposed points above confirmed. A
+  denial the memory keeps carries `checked`, the scope, `op` and `ref` of the request that was checked; its events and
+  the throttle key of w9 take these, not those of a later request with the same release id, so a host cannot send the
+  alarms out again under changing `op`s (S1). `sealed-dates-mismatch` joins `UNSIGNED_ALARMS`: a pinned version's other
+  or missing statement or days deny under an operation and a confirmation the host holds already. Checked and not
+  joined: `sealed-release-hash-pin`, since the confirmation, checked before the hash pin, must name the request's
+  `blob_sha256`, so another hash for a pinned version needs a signer's confirmation of that hash. `REFUSED_CODES` holds
+  `sealed-outcome-exists` only, since `sealed-outcome-journal-behind` has its own event before the list (R1). Tests: the
+  remembered denial in `test/holder/release-order.test.ts`, one alarm under changing `op`s and the journal behind of a
+  `released` outcome in `test/holder/release-events.test.ts`, `holder-release-off` in
+  `test/holder/release-wiring.test.ts`, each red under its mutation.
 - Tests: `test/holder/release-wiring.test.ts` (the queue with a counting fake channel, the run's signal on every request;
   without the block nothing made; S4; w18 with an unreachable listed endpoint and an unlisted one; w5 with a decision
   held in the gate; T3 with a lock held through the run's `HeldRevocations` in the gate; a broken spool after a
@@ -9285,7 +9298,9 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   stay a second line.
 - w25: at the run's signal the loop asks for nothing more, the queue's requests and the caller's wait are cut (4i-6a),
   the request in flight ends its decision turn and its pass, and `endRun` waits for the loop before the lock goes.
-- w21 (k3): the hello carries `release: "on" | "off"`, required as `integrity` is (c2 of 4i-4), host and holder in this
+- w21 (k3): the hello carries `release: "on" | "off"`, taken from `loop.release !== null`, not from `config.release`
+  (hint from round 1 of the 4i-6b review, orchestrator, 2026-11-18: with the block but without the own unwrap nothing is
+  made), required as `integrity` is (c2 of 4i-4), host and holder in this
   PR, named as breaking in the CHANGELOG; `keyholder status` shows it, and doctor's `sealed-holder-release` warns while a holder says `on`, since the block stands on the always-on
   holder only for the proof (c1 of 4i).
 - w22: the guide `docs/guide/holder-release.md` (test instance only, the block removed after the proof; in the
