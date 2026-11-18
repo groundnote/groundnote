@@ -2,7 +2,6 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ruleRef } from "../../domain/ids.js";
-import { approvalUrl } from "../../domain/proposals.js";
 import { searchSettings } from "../../domain/rules.js";
 import { RuleRefInput } from "../../domain/schemas.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
@@ -47,6 +46,11 @@ const SUPERSEDED_REMEDY =
   "The statement was replaced, retracted or revoked. Call read_rule on the ref for superseded_by and valid_until, and " +
   "ask about its successor if you still need one.";
 const SECRET_MESSAGE = "The reason contains credentials; nothing was stored.";
+
+/** The asks page of the scope (§17.6 "Approval channel", V3a-2), where a person confirms, rejects or dismisses the ask. */
+function asksUrl(publicUrl: string, scope: string): string {
+  return `${publicUrl}/approval/asks?scope=${encodeURIComponent(scope)}`;
+}
 
 function refused(refusal: Refusal): ToolError {
   switch (refusal.code) {
@@ -107,7 +111,7 @@ function ruleAskOperator(ctx: ToolContext, input: z.infer<typeof AskInput>): Ask
     asked_at: result.ask.asked_at,
     existing: result.existing,
     uses_7d: usesOf(db, id, at, zone),
-    approval_url: approvalUrl(ctx.config.public_url, id),
+    approval_url: asksUrl(ctx.config.public_url, scope),
   });
 }
 
