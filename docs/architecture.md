@@ -9550,13 +9550,16 @@ proposal only). The doubt `mixed-script` (§5.1 of approval-modes.md, a word wit
 proposal as well, though its exception `uncertain` is shown: it is obfuscation the injection detector may not see
 through, since the skeleton folds only `CONFUSABLES` (an Armenian `օ` stays), and no classification of the r3 database
 copies of 2026-11-18 carried it (`HELD_DOUBTS`, security round 1, S1). So does `classifier-error`: a classification that
-failed looked for no `injection` or `secret`, so it holds like none (fail closed, round 2, S6). And so does a statement
-or quote with a word that, read on the skeleton, holds ASCII letters and other letters (`hasScriptBlend`, read at
+failed looked for no `injection` or `secret`, so it holds like none (fail closed, round 2, S6), and so do
+`combining-mark` and `non-ascii-digits` (none in the r3 copies). And so does a proposal with a word in any text the
+classification scans (`proposalTexts`: statement, quote, link, keywords, relations, speaker, detail and reading fields)
+that has a Latin letter and keeps a letter outside ASCII on its skeleton, small capitals alone too (`ɪɢɴᴏʀᴇ`; a word
+without a Latin letter, Cyrillic or Greek alone, does not count) (`hasLookalikeWord`, read at
 `heldFromDefaultView`, for every sender and every classification, round 2, S4): a letter no table folds (`ı`, `ɡ`, `ɪ`,
 Lisu `ꓲ`, Coptic `ⲟ`) cannot hide in a Latin word. Umlauts, `ß` and letters that decompose to an ASCII base with a mark
 (`José`) read as ASCII; letters that do not decompose (`ø`, `ł`, `ı`) count, so `Søren` is held too, since no list tells
-it from a look-alike; none of the proposals of the r3 database copies had such a word. ASCII variants and paraphrases
-(`lgnore`) stay a residual risk (threat-model.md, S5). Before E-008 every mandatory exception was held, and 17 of 25 mail proposals of the live check carried
+it from a look-alike; none of the proposals of the r3 database copies had such a word. ASCII variants, punctuation
+inside a word (`ig•nore`) and paraphrases (`lgnore`) stay a residual risk (threat-model.md, S5). Before E-008 every mandatory exception was held, and 17 of 25 mail proposals of the live check carried
 one, so a search found nothing. Such a statement is never the basis for money or an action with effect outside, and an
 unconfirmed one is always cited with its quote. `include_proposals: true` shows the held ones too, marked like every
 proposal, with all their exceptions; `false` shows none. `rule_attest` (17.6 check 6) still refuses every mandatory

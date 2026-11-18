@@ -42,6 +42,7 @@ export interface RuleSpec {
   keywords?: string[];
   relations?: { kind: string; name: string; ref: string | null }[];
   quote?: string;
+  speaker?: string;
   sourceId?: string;
   timestampS?: number | null;
   kind?: EntryKind;
@@ -76,6 +77,7 @@ export function addRule(db: Db, spec: RuleSpec): string {
     said_at: spec.saidAt ?? "2026-03-12T09:02:00Z",
     supersedes: spec.supersedes ?? null,
     ...(spec.quote === undefined ? {} : { quote: spec.quote }),
+    ...(spec.speaker === undefined ? {} : { speaker: spec.speaker }),
     ...(spec.sourceId === undefined ? {} : { source_id: spec.sourceId }),
     ...(spec.timestampS === undefined ? {} : { timestamp_s: spec.timestampS }),
     ...(spec.details === undefined ? {} : { details: JSON.stringify(spec.details) }),

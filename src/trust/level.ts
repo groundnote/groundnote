@@ -1,8 +1,10 @@
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
-import { ruleRef } from "../domain/ids.js";
+import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { keyedReader, OPPOSABLE, type KeyedReader } from "../domain/keyed-opposites.js";
-import { hasScriptBlend } from "../text/skeleton.js";
+import { proposalTexts } from "../domain/kinds/proposal-texts.js";
+import { requestOf, type StoredRow } from "../domain/kinds/stored-request.js";
+import { hasLookalikeWord } from "../text/skeleton.js";
 import { CONFLICT_SCAN, type Trust, type TrustBasis, type TrustLevel } from "./schemas.js";
 
 /**
@@ -21,27 +23,30 @@ const HELD: ReadonlySet<string> = new Set(HELD_EXCEPTIONS);
  * skeleton folds only the letters of `CONFUSABLES` (an Armenian `օ` stays); no classification of the r3 database copies of
  * 2026-11-18 carried it, with up to 437 proposals with `uncertain` per copy (E-008 item 1, security round 1, S1).
  * `classifier-error`: a classification that failed has looked for no `injection` or `secret`, so it holds like none at
- * all (fail closed, security round 2, S6).
+ * all (fail closed, security round 2, S6). `combining-mark` and `non-ascii-digits`: marks the skeleton drops and digits
+ * the shapes do not read hide words and numbers the same way; neither occurred in the r3 copies (round 2, automatic check).
  */
-export const HELD_DOUBTS: readonly string[] = ["mixed-script", "classifier-error"];
+export const HELD_DOUBTS: readonly string[] = ["mixed-script", "classifier-error", "combining-mark", "non-ascii-digits"];
 
 interface HoldRow {
   /** The exceptions and patterns of the newest classification up to the version as stored; null when there is none. */
   exceptions: string | null;
   patterns: string | null;
-  statement: string | null;
-  quote: string | null;
   replaced: number;
   checked: number;
 }
 
 /**
- * Statement or quote of the version hold a word that blends ASCII letters with letters no table folds (`hasScriptBlend`):
- * read here, not in the classification, so it holds for every sender and for proposals classified before it (security
- * round 2, S4). None of the proposals of the r3 database copies of 2026-11-18 had such a word.
+ * A text of the version holds a word that imitates Latin with letters no table folds (`hasLookalikeWord`). The texts are
+ * those the classification scans (`proposalTexts`: statement, quote, link, keywords, relations, speaker, the text and
+ * reading fields of the details), read here, not in the classification, so it holds for every sender and for proposals
+ * classified before it (security round 2, S4). None of the proposals of the r3 database copies of 2026-11-18 had such a
+ * word.
  */
-function blended(row: HoldRow): boolean {
-  return hasScriptBlend(row.statement ?? "") || hasScriptBlend(row.quote ?? "");
+function blended(db: Db, ruleId: string, version: number): boolean {
+  const row = db.prepare("SELECT * FROM rule_version WHERE rule_id = ? AND version = ?").get(ruleId, version) as StoredRow | undefined;
+  if (row === undefined) return false;
+  return proposalTexts(requestOf(scopeOfRuleId(ruleId) ?? "", row)).some((scanned) => hasLookalikeWord(scanned.text));
 }
 
 /**
@@ -55,8 +60,6 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
     .prepare(
       `WITH newest AS (SELECT exceptions, patterns FROM classification WHERE rule_id = @id AND version <= @version ORDER BY id DESC LIMIT 1)
        SELECT (SELECT exceptions FROM newest) AS exceptions, (SELECT patterns FROM newest) AS patterns,
-              (SELECT statement FROM rule_version WHERE rule_id = @id AND version = @version) AS statement,
-              (SELECT quote FROM rule_version WHERE rule_id = @id AND version = @version) AS quote,
               EXISTS (SELECT 1 FROM proposal_replaced WHERE rule_id = @id) AS replaced,
               coalesce((SELECT outcome FROM rule_source_check WHERE rule_id = @id AND rule_version <= @version
                          ORDER BY id DESC LIMIT 1), '') IN ('quote-lost', 'speaker-suspect') AS checked`,
@@ -64,7 +67,7 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
     .get({ id: ruleId, version }) as HoldRow;
   return {
     exceptions: row.exceptions === null ? null : (JSON.parse(row.exceptions) as string[]),
-    obscured: (row.patterns !== null && (JSON.parse(row.patterns) as string[]).some((p) => HELD_DOUBTS.includes(p))) || blended(row),
+    obscured: (row.patterns !== null && (JSON.parse(row.patterns) as string[]).some((p) => HELD_DOUBTS.includes(p))) || blended(db, ruleId, version),
     replaced: row.replaced === 1,
     checked: row.checked === 1,
   };
@@ -73,7 +76,7 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
 /**
  * Whether the default view (no `include_proposals` given) keeps a proposal out (§17.2 "Default view"): no classification
  * up to this version (it waits for the quote check, or was replaced while waiting), the newest one raised one of
- * {@link HELD_EXCEPTIONS} or one of {@link HELD_DOUBTS}, statement or quote blend scripts in one word (`blended`), the
+ * {@link HELD_EXCEPTIONS} or one of {@link HELD_DOUBTS}, statement or quote hold a look-alike word (`blended`), the
  * proposal was replaced, or the newest source check up to it lost the quote or held a suspect speaker label back. Fail closed: only the classification finds `injection` and
  * `secret`, so what was never classified stays held until it is. Read like `trust`, never stored; an explicit
  * `include_proposals: true` shows it, marked.

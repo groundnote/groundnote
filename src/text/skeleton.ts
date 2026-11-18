@@ -104,18 +104,22 @@ export function foldLookalikes(text: string): string {
   return LOOKALIKE_STEPS.reduce((shaped, step) => SKELETON_STEP[step](shaped), text);
 }
 
-const SKELETON_WORD = /\p{L}+/gu;
-const ASCII_LETTER = /[A-Za-z]/u;
-const OTHER_LETTER = /(?![A-Za-z])\p{L}/u;
+const WORD = /[\p{L}\p{M}]+/gu;
+const LATIN_LETTER = /\p{Script=Latin}/u;
+const NON_ASCII_LETTER = /(?![A-Za-z])\p{L}/u;
 
 /**
- * Whether a word, read on the skeleton, holds ASCII letters and other letters together (`ıgnore`, `Iɡnore`, `ꓲgnore`,
- * `Ignⲟre`): a letter that no table folds hides in a Latin word. Generic, so no list of look-alikes has to keep up.
- * Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark loses the mark, so
- * `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so `Søren` counts too.
+ * Whether a word with a Latin letter keeps a letter outside ASCII on its skeleton: a letter no table folds imitates Latin
+ * (`ıgnore`, `Iɡnore`, `ꓲgnore`, `Ignⲟre`, a word entirely in small capitals `ɪɢɴᴏʀᴇ`). Generic, so no list of look-alikes
+ * has to keep up. Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark loses
+ * the mark, so `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so `Søren`
+ * counts too. A word without a Latin letter (`Счета`, `λογαριασμοί`) imitates nothing Latin and does not count, though its
+ * skeleton folds look-alikes; a Cyrillic letter inside a Latin word folds to ASCII and is the detector's and
+ * `mixed-script`'s.
  */
-export function hasScriptBlend(text: string): boolean {
-  return (skeleton(text).match(SKELETON_WORD) ?? []).some((word) => ASCII_LETTER.test(word) && OTHER_LETTER.test(word));
+export function hasLookalikeWord(text: string): boolean {
+  const words = text.replace(DEFAULT_IGNORABLE, "").normalize("NFKC").match(WORD) ?? [];
+  return words.some((word) => LATIN_LETTER.test(word) && NON_ASCII_LETTER.test(skeleton(word)));
 }
 
 /**

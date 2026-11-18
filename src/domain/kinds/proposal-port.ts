@@ -1,5 +1,5 @@
 import { quoteSupportEffect } from "../../contracts/extraction.js";
-import type { EntryKind, EntryRef } from "../../contracts/kinds.js";
+import type { EntryRef } from "../../contracts/kinds.js";
 import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
@@ -13,10 +13,9 @@ import { hasNewerOwnVersion } from "../source-read.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { quoteRefusal } from "../proposals.js";
-import { proposedOf } from "./details.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
-import { readStoredReading } from "./reading.js";
 import { statementKey } from "./same-statement.js";
+import { requestOf, sourceKindOf, type StoredRow } from "./stored-request.js";
 import { supportWindow, type WindowQuery } from "./support-window.js";
 
 /**
@@ -44,14 +43,6 @@ export interface KindsProposalDeps {
   window?: (db: Db, query: WindowQuery) => SupportWindow;
 }
 
-const SOURCE_KINDS = ["jamie", "mail", "chat", "notion", "manual"] as const;
-type SourceKind = (typeof SOURCE_KINDS)[number];
-
-function sourceKindOf(id: string): SourceKind | null {
-  const prefix = id.slice(0, id.indexOf(":"));
-  return (SOURCE_KINDS as readonly string[]).includes(prefix) ? (prefix as SourceKind) : null;
-}
-
 function inputOf(proposal: EntryProposal): ProposalInput | null {
   const { body, source, scope } = proposal;
   const kind = sourceKindOf(source.id);
@@ -75,57 +66,6 @@ function inputOf(proposal: EntryProposal): ProposalInput | null {
   return { ...head, source: { kind, id: source.id, quote: source.quote, link: source.link } };
 }
 
-interface StoredRow {
-  rule_id: string;
-  version: number;
-  kind: EntryKind;
-  statement: string;
-  source_id: string;
-  quote: string;
-  timestamp_s: number | null;
-  source_link: string | null;
-  said_at: string;
-  speaker: string | null;
-  relations: string;
-  keywords: string;
-  valid_from: string;
-  expires_on: string | null;
-  supersedes: string | null;
-  status: string;
-  details: string | null;
-  reading: string | null;
-}
-
-/** The stored proposal as a request again, for a classification after the judge answered. */
-function requestOf(scope: string, row: StoredRow): ProposalRequest {
-  const kind = sourceKindOf(row.source_id) ?? "manual";
-  const stored = readStoredReading(row.reading);
-  const reading =
-    stored?.context === null || stored?.context === undefined || stored.questions === null
-      ? null
-      : { context: stored.context.value, questions: stored.questions.value, applies_when: stored.applies_when?.value ?? null };
-  const head = {
-    scope,
-    kind: row.kind,
-    statement: row.statement,
-    said_at: row.said_at,
-    speaker: row.speaker,
-    relations: JSON.parse(row.relations) as ProposalRequest["relations"],
-    keywords: JSON.parse(row.keywords) as string[],
-    valid_from: row.valid_from,
-    expires_on: row.expires_on,
-    supersedes: row.supersedes,
-    details: proposedOf(row.kind, row.details === null ? null : JSON.parse(row.details)),
-    reading,
-  };
-  const source =
-    kind === "manual"
-      ? { kind, quote: row.quote, link: row.source_link }
-      : kind === "jamie"
-        ? { kind, id: row.source_id, quote: row.quote, timestamp_s: row.timestamp_s ?? 0, link: row.source_link }
-        : { kind, id: row.source_id, quote: row.quote, link: row.source_link };
-  return { ...head, source };
-}
 
 /** The exceptions of this phase name the newest cause first: a held quote or a red gate, then the rest. */
 const FIRST_NAMED: readonly string[] = ["quote-support", "quality-gate", "volume"];
