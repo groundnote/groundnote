@@ -4,7 +4,11 @@ import { ruleRef } from "../../domain/ids.js";
 import { readRule, searchSettings } from "../../domain/rules.js";
 import type { ToolContext } from "../context.js";
 import { runTool, ToolError } from "../result.js";
+import { TRUST_LIMIT } from "../../trust/schemas.js";
 import { parseRef, RefInput } from "./ref.js";
+
+/** Verbatim in section 9 (architecture.md), with `TRUST_LIMIT` (§17.6). */
+export const READ_RULE_DESCRIPTION = `Read one rule by ref: its bundle, every version and every decision. ${TRUST_LIMIT}`;
 
 /** `read_rule`: as `GET /v1/rules/:id`. */
 export function registerReadRule(server: McpServer, ctx: ToolContext): void {
@@ -12,7 +16,7 @@ export function registerReadRule(server: McpServer, ctx: ToolContext): void {
     "read_rule",
     {
       title: "Read rule",
-      description: "Read one rule by ref: its bundle, every version and every decision.",
+      description: READ_RULE_DESCRIPTION,
       inputSchema: RefInput,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

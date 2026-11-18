@@ -59,6 +59,7 @@ const search: Handler = async (args, io) => {
       relation: { type: "string" },
       "as-of": { type: "string" },
       "include-proposals": { type: "boolean" },
+      "confirmed-only": { type: "boolean" },
       limit: { type: "string" },
       entity: { type: "string" },
     },
@@ -74,6 +75,8 @@ const search: Handler = async (args, io) => {
   }
   setField(body, "as_of", "--as-of", values["as-of"]);
   setField(body, "include_proposals", "--include-proposals", values["include-proposals"]);
+  // Proposals come back by default (architecture.md §17.10 V1); this is the way to leave them out.
+  setField(body, "include_proposals", "--confirmed-only", values["confirmed-only"] === true ? false : undefined);
   setField(body, "limit", "--limit", intFlag(values.limit, "--limit"));
   setField(body, "entity", "--entity", values.entity);
   validate(SearchRequest, body);

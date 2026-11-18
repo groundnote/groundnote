@@ -112,6 +112,7 @@ function compactBundle(bundle: Bundle, related: Map<string, RelatedEntry>, first
       },
       coverage: head.coverage,
       ...(head.evidence.sources > 1 ? { evidence: head.evidence } : {}),
+      trust: head.trust,
       why_found: buildWhy(head.found_via, null),
       ...(head.weak === true ? { weak: true as const } : {}),
     },

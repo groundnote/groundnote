@@ -36,7 +36,11 @@ describe("CLI round trip against the HTTP app", () => {
     ]);
     expect(proposed).toMatchObject({ approval_url: expect.any(String) as unknown });
     expect(JSON.stringify(await cli(["proposals", "list", "--scope", "acme"]))).toContain("Lieferzeit");
-    await cli(["search", "Lieferzeit Haken", "--scope", "acme", "--include-proposals"]);
+    const refs = (answer: Record<string, unknown>): unknown => (answer.bundles as { head: { ref: string } }[]).map((b) => b.head.ref);
+    expect(refs(await cli(["search", "Lieferzeit Haken", "--scope", "acme", "--include-proposals"]))).toEqual(["rule/acme-0001@1"]);
+    expect(refs(await cli(["search", "Lieferzeit Haken", "--scope", "acme", "--confirmed-only"]))).toEqual([]);
+    const both = await run(["search", "Haken", "--scope", "acme", "--include-proposals", "--confirmed-only"], { env, fetch: fetchApp });
+    expect(both).toMatchObject({ code: 2, err: expect.stringContaining("--confirmed-only sets include_proposals") as unknown });
     const mail = JSON.stringify(mailRequest());
     const stored = await run(["sources", "add", "--body", "-", "--json"], { env, fetch: fetchApp, stdin: stdinOf(mail) });
     expect(stored.code).toBe(0);

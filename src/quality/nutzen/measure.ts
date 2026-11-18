@@ -58,7 +58,7 @@ export interface UseNumbers {
   by_art: { question: { top1: Fraction; top5: Fraction }; mail: { top1: Fraction; top5: Fraction } };
   reported: {
     recall_at_5: Fraction;
-    /** top5 with an agent's default request (`include_proposals: false`): what an agent sees before anything is approved. */
+    /** top5 over confirmed heads only (`include_proposals: false`); the default view of §17.2 is measured from V5 on. */
     default_top5: Fraction;
     wrong_top1_message: Fraction;
     fidelity_source_unknown: number;

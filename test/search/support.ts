@@ -124,6 +124,15 @@ export function supersede(db: Db, predecessor: string, successor: string, validU
   reindexRule(db, predecessor, SETTINGS.lexical);
 }
 
+/** A classification of version 1 with these exceptions: the default view holds a proposal without one (§17.2). */
+export function addClassification(db: Db, ruleId: string, exceptions: readonly string[] = []): void {
+  insert(db, "classification", {
+    rule_id: ruleId, version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: JSON.stringify(exceptions), patterns: "[]",
+    detector: "[]", sender: "none", sender_basis: "none", model: null, outcome: "review", reasons: '["review"]', basis: "manual",
+    classified_at: "2026-03-12T10:00:00Z",
+  });
+}
+
 export function addReview(db: Db, ruleId: string, versionNo: number, decidedAt: string): void {
   insert(db, "decision", {
     origin: "grant",

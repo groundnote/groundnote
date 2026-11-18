@@ -10,7 +10,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   search: {
     usage: [
       "groundnote search [<text>] --scope <s>... [--cross-scope] [--term <t>]... [--relation <kind>:<name>]",
-      "                  [--as-of <YYYY-MM-DD>] [--include-proposals] [--limit <1-50>] [--entity <id>] [--body <file|->] [--json]",
+      "                  [--as-of <YYYY-MM-DD>] [--include-proposals | --confirmed-only] [--limit <1-50>] [--entity <id>] [--body <file|->] [--json]",
     ],
     about: "Searches rules in one or more scopes and prints the bundles (head, groups, line). Body: SearchRequest.",
     examples: ['groundnote search "Haken in RAL 9005, tiefschwarz" --scope acme', 'groundnote search --scope acme --term lieferzeit --relation customer:"Müller GmbH" --json'],
