@@ -157,7 +157,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     expect(created.reasons).toEqual(expect.arrayContaining([expect.stringMatching(/^(payment|external-sensitive)$/)]));
 
     expect(onlyMarked(await search(w, HARMLESS), shownExceptions(created))).toContain("rule/acme-0001@1");
-    onlyMarked(await search(w, "Bankverbindung IBAN"), shownExceptions(created));
+    expect(onlyMarked(await search(w, "Bankverbindung IBAN"), shownExceptions(created))).toEqual(Object.keys(shownExceptions(created)));
   });
 
   it.each([{}, { include_proposals: true }])("shows the bank-detail proposal marked unconfirmed with its exceptions and the warning (§17.2, E-008, %o)", async (extra) => {
@@ -186,7 +186,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     const created = await propose(w, "mail:<bank@vendor.example>", HARMLESS, fraud);
     expect(created).toMatchObject({ status: "proposed", adoption: "review", valid: false, marking: null });
     expect(created.reasons).toEqual(expect.arrayContaining(["payment", "external-sensitive"]));
-    onlyMarked(await search(w, HARMLESS), shownExceptions(created));
+    expect(onlyMarked(await search(w, HARMLESS), shownExceptions(created))).toEqual(Object.keys(shownExceptions(created)));
   });
 
   it.each([
@@ -209,7 +209,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     const created = await propose(w, "mail:<pay@vendor.example>", line, line);
     expect(created).toMatchObject({ status: "proposed", adoption: "review", valid: false, marking: null });
     expect(created.reasons).toEqual(expect.arrayContaining(["uncertain"]));
-    onlyMarked(await search(w, "begleichen"), shownExceptions(created));
+    expect(onlyMarked(await search(w, "begleichen"), shownExceptions(created))).toEqual(Object.keys(shownExceptions(created)));
   });
 
   it("raises nothing on a date and an order number from the internal sender but the one-off of the date (r4, r11)", async () => {

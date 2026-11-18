@@ -9555,9 +9555,10 @@ failed looked for no `injection` or `secret`, so it holds like none (fail closed
 `combining-mark` and `non-ascii-digits` (none in the r3 copies). And so does a proposal with a word in any text the
 classification scans (`proposalTexts`: statement, quote, link, keywords, relations, speaker, detail and reading fields)
 that, on its skeleton, either has a Latin letter and keeps a non-ASCII letter of any script (a Georgian or Tifinagh
-letter in a Latin word too), or keeps a letter of a script that imitates Latin, with or without Latin letters
-(`IMITATING_LETTER`: Latin, Lisu, Coptic, Cherokee, Deseret, Armenian, Canadian Aboriginal, Old Italic, Runic;
-`ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a Cyrillic word with a Lisu letter); Greek and Cyrillic alone are folded by `CONFUSABLES`, so what
+letter in a Latin word too), or whose text keeps, on the skeleton of the whole text, a character (letter, numeral, sign,
+punctuation) of a script that imitates Latin, with or without Latin letters (`IMITATING_CHAR`: Latin, Lisu, Coptic,
+Cherokee, Deseret, Armenian, Canadian Aboriginal, Old Italic, Runic; `ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a Cyrillic word with a Lisu
+letter, `𐌠gnore`, `e᙭ecute`, `Ign։re`; R7); Greek and Cyrillic alone are folded by `CONFUSABLES`, so what
 remains of them is their own text and does not count (`Счета`). `5 µm` and `10 kΩ` stay held, on purpose: NFKC makes
 them a Latin letter beside a Greek one, a look-alike word by the first rule and the doubt `mixed-script`, both held (decided by the coordinator 2026-11-18,
 option B: no real proposal of the r3 copies carried `mixed-script`, and safety goes first) (`hasLookalikeWord`, round 3,
