@@ -3,6 +3,14 @@ import { defineConfig } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+// Typed linting holds one TypeScript program per tsconfig in memory, and the program of src, test and eval together
+// needs more than 2 GB of heap. `pnpm lint` therefore runs one ESLint process per program: src and eval
+// (tsconfig.lint-src.json), the tests in test/a* to test/h* (tsconfig.lint-test-a.json), the other tests
+// (tsconfig.lint-test-b.json) and the two configuration files, whose program holds the types of typescript-eslint.
+// A file that lands in the wrong program fails with "not included in the project".
+// The split of the tests by first letter stands in package.json, here and in both test tsconfigs; a mismatch fails.
+const testA = "test/{a,b,c,d,e,f,g,h}*/**";
+
 export default defineConfig(
   { ignores: ["dist/", "coverage/", "node_modules/", "tmp/", "site/dist/", "site/.wrangler/"] },
   js.configs.recommended,
@@ -12,7 +20,7 @@ export default defineConfig(
     languageOptions: {
       globals: globals.node,
       parserOptions: {
-        projectService: { allowDefaultProject: ["eslint.config.js", "stryker.config.mjs"] },
+        project: "./tsconfig.lint-src.json",
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -20,6 +28,21 @@ export default defineConfig(
       "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/consistent-type-imports": "error",
       eqeqeq: "error",
+    },
+  },
+  {
+    files: ["test/**"],
+    languageOptions: { parserOptions: { project: "./tsconfig.lint-test-b.json" } },
+  },
+  {
+    files: [testA],
+    languageOptions: { parserOptions: { project: "./tsconfig.lint-test-a.json" } },
+  },
+  {
+    // The two configuration files are in no tsconfig; the project service gives them a program of their own.
+    files: ["eslint.config.js", "stryker.config.mjs"],
+    languageOptions: {
+      parserOptions: { project: false, projectService: { allowDefaultProject: ["eslint.config.js", "stryker.config.mjs"] } },
     },
   },
   {

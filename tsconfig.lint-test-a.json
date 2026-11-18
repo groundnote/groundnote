@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["test/a*/**/*", "test/b*/**/*", "test/c*/**/*", "test/d*/**/*", "test/e*/**/*", "test/f*/**/*", "test/g*/**/*", "test/h*/**/*"]
+}

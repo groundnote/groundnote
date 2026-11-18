@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "lint": "eslint .",
+    "lint": "eslint --ignore-pattern \"test/**\" --ignore-pattern eslint.config.js --ignore-pattern stryker.config.mjs . && eslint \"test/{a,b,c,d,e,f,g,h}*/**\" && eslint --ignore-pattern \"test/{a,b,c,d,e,f,g,h}*/**\" test && eslint eslint.config.js stryker.config.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "dev": "tsx watch src/ops/cli.ts serve",
