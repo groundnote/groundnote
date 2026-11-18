@@ -8400,7 +8400,8 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 
 **Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 built
 (2026-11-18, "As built, 4i-2" below); 4i-3 built (2026-11-18, "As built, 4i-3" below); 4i-4 cut in 4i-4a to
-4i-4c (2026-11-18, "Cut of 4i-4" below); 4i-4 to 4i-6 proposed, not built.** 4i of 16.14 (release on the
+4i-4c (2026-11-18, "Cut of 4i-4" below); 4i-4a and 4i-4b built (2026-11-18, "As built, 4i-4a" and "As built,
+4i-4b" below); 4i-4c to 4i-6 proposed, not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -8772,6 +8773,45 @@ on ops migration `0045-sealed-holder-journal`; `Journal.head()` in `src/holder/j
 - Tests: `test/sealed/holder-journal.test.ts`, `test/db/migrations-ops-0045.test.ts`, the head of an outcome in
   `test/sealed/releases.test.ts`, hello and poll in `test/sealed/channel.test.ts`, the hello of a running holder in
   `test/holder/client.test.ts`.
+
+**As built, 4i-4b** (2026-11-18). `ReleaseOutcomes` in `src/holder/outcomes.ts`, the third parameter `record` of
+`ReleaseDecisions.release` in `src/holder/release.ts`; `src/holder/client.ts` unchanged (its `request` posts the outcome
+as JSON). No caller outside the tests, so no holder sends an outcome before 4i-6; release stays off. Choices beyond the
+cut, proposed for the review:
+
+- `record` runs in the decision's turn of the queue, after the line and the decryption, before the next decision: the
+  outcome carries the journal's head after this decision (d8, `state_id` and the three journal fields) and is spooled in
+  the journal's order. A decision journaled its release id when the id was not journaled before the turn and is after
+  it (a `release` line, also one whose decryption or envelope failed afterwards, or a `denied` line within its bound).
+- Signed over its canonical bytes with the `signing_key` under `groundnote-sealed-outcome`, parsed by the strict
+  `SealedReleaseOutcome` first, so the spool holds `{statement, signature}` and never a value. A signature that fails
+  throws `sealed-holder-outcome-unsigned` (proposed) out of `release`: the value is zeroed and never handed over, the line
+  stands, and the id is `replay` from then on (a2), as after a crash between line and spool.
+- Spooled is the outcome of a journaled id only (d7); the spool line is synced before `handOver` gets the value. A
+  `replay` whose outcome the spool still holds adds nothing: the spool sends those same bytes (condition of 4g-3). Every
+  other outcome (a denial without a line of its own, a `replay` without a stored outcome) is signed when it is sent and
+  sent once, without the spool.
+- Sending: one queue per process (`SerialWriter`), the spool from its first line, one outcome at a time; 201, 200 and
+  every 409 drop it, any other answer or a failed request keeps it and everything behind it. The lines are dropped in a
+  turn of the state's writer and read again there, so an outcome a decision appended meanwhile stays.
+- The step back (`409 sealed-outcome-journal-behind`, d4): dropped like every 409, after its one attempt. The cut keeps
+  an outcome "until the host answers 201, 200 or 409", and the host refuses that `state_id` for good (d5), so a resend
+  could never be taken and would hold up every outcome behind it; the alarm is the host's (4i-4a), the holder's event
+  joins 4i-6.
+- A denial sent once goes out only right after a pass that emptied the spool: its head is the journal's at the time of
+  sending, ahead of every outcome still spooled, which the host would then refuse as behind. Behind a spool that still
+  holds outcomes it is not sent, and the request expires on the host (fail-closed). This holds back no request: polls
+  and decisions go on whatever the spool holds (decided by the coordinator for the fix round of 4i-4a, 2026-11-18).
+- Residual: an outcome the host answers 400 (an unknown request or scope, say) stays first in the spool and holds up
+  the ones behind it until 4i-6 decides what the holder does with it; the contract keeps it until 201, 200 or 409.
+- Tests: `test/holder/outcomes.test.ts` against a fake host over the real channel listener of 4i-4a with its journal
+  check: a release signed with the head after its line and dropped after 201; kept while the host is away, without the
+  value in any form, and the same bytes stored after both restarted and the id was handed again (and 200 for them
+  again); a restart between the journal line and the outcome (`replay`, no second decryption, its denial sent once); a
+  journal emptied behind the host's head (409 `sealed-outcome-journal-behind` once, the spool empty, the poll refused);
+  a journaled denial spooled; a denial without a line sent once and never spooled; the spool in the journal's order,
+  one at a time, and a denial without a line held back behind it. `test/holder/release-content.test.ts` passes a
+  `record` that does nothing.
 
 **4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
 after `503 caller-store-full` or a lost answer and before the grace, the buffer zeroed after. Tests: `caller` end to end
