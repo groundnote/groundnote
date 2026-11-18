@@ -8821,11 +8821,15 @@ cut, proposed for the review:
   an outcome "until the host answers 201, 200 or 409", and the host marks that `state_id` for good (d5), so a resend
   could never be taken and would hold up every outcome behind it; the alarm is the host's (4i-4a), the holder's event
   joins 4i-6.
-- A denial sent once goes out only right after a pass that emptied the spool: its head is the journal's at the time of
-  sending, ahead of every outcome still spooled, and the host checks an outcome against the outcomes' head (two heads,
-  fix round of 4i-4a), so it would refuse those as behind. Behind a spool that still holds outcomes it is not sent, and
-  the request expires on the host (fail-closed). Hellos and polls do not move the outcomes' head, so they need no such
-  order: polls and decisions go on whatever the spool holds (decided by the coordinator, 2026-11-18).
+- A denial sent once goes out only right after a pass that emptied the spool: its head runs ahead of every outcome
+  still spooled, and the host checks an outcome against the outcomes' head (two heads, fix round of 4i-4a), so it would
+  refuse those as behind. Behind a spool that still holds outcomes it is not sent, and the request expires on the host
+  (fail-closed). Whether the spool is empty and which head the denial carries are read in one turn of the state's
+  writer, the turn in which `drop` takes the settled lines out and through which every outcome is spooled (S1/R1 of the
+  4i-4b review): an outcome spooled while the pass waited for the host is seen there, and every outcome spooled after
+  that turn is sent after the denial and carries its head or a later one; one whose line was written before the turn
+  but spooled after it carries the same head, which the host takes. Hellos and polls do not move the outcomes' head, so
+  they need no such order: polls and decisions go on whatever the spool holds (decided by the coordinator, 2026-11-18).
 - Residual: an outcome the host answers 400 (an unknown request or scope, say) stays first in the spool and holds up
   the ones behind it until 4i-6 decides what the holder does with it; the contract keeps it until 201, 200 or 409
   (kept as a residual for 4i-6 by the coordinator, 2026-11-18).
@@ -8834,6 +8838,16 @@ cut, proposed for the review:
   flight has written its line and recorded its outcome first, and no hello or poll carries a head below an outcome made
   already, which the host would mark as a step back (fail-closed). Condition for 4i-6: the hello of `run.ts`, which
   reads the journal directly while no `ReleaseDecisions` runs, and the poll read their head through it.
+- Conditions for 4i-6 from the review of 4i-4b (decided by the orchestrator, 2026-11-18):
+  - R10 of the 4i-4a review: hello, poll and the outcome's POST go through one queue of the channel, one request at a
+    time, so no outcome with a later head reaches the host before a hello or poll head read earlier.
+  - Exactly one `ReleaseOutcomes` per process, enforced like the one `ReleaseDecisions`: two would each `drop` the
+    same settled lines.
+  - S2 (residual, no hardening now): a last spool line cut or broken by a crash fails every later pass for good;
+    4i-6 reports it as a holder event.
+  - S3: a 409 after the grace drops a `released` outcome while the host keeps the release as `expired`; 4i-6 reports
+    it as a holder event.
+- To settle before 4j: `decide()` journals `denied` lines without `record`, so their outcome would never be spooled.
 - Tests: `test/holder/outcomes.test.ts` against a fake host over the real channel listener of 4i-4a with its journal
   check: a release signed with the head after its line and dropped after 201; kept while the host is away, without the
   value in any form, and the same bytes stored after both restarted and the id was handed again (and 200 for them
@@ -8842,8 +8856,12 @@ cut, proposed for the review:
   a journaled denial spooled; a denial without a line sent once and never spooled; the spool in the journal's order,
   one at a time, and a denial without a line held back behind it; two spooled outcomes taken after a poll with the
   later head came between them and the host; a poll's head read beside a release, after which the host hands the next
-  request and marks nothing (red with the head read outside the queue). `test/holder/release-content.test.ts` passes a
-  `record` that does nothing.
+  request and marks nothing (red with the head read outside the queue); a denial without a line beside outcomes
+  spooled while the POST before them hung, all of them taken with 201 and the denial after them or not at all (red with
+  the spool's emptiness from the pass's snapshot); a `replay` handed again while the host is away adds no spool line
+  (red without `!before`), and one POST per id after the restart (red with `spooled()` false).
+  `test/holder/release-content.test.ts` passes a `record` that does nothing, and zeroes the value when `record` throws
+  (red without the `fill(0)`).
 
 **4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
 after `503 caller-store-full` or a lost answer and before the grace, the buffer zeroed after. Tests: `caller` end to end
@@ -8861,6 +8879,11 @@ review of the 4i-2 fix round (decided by the orchestrator, 2026-11-18):
 - an operation with an invalid signature bounds the `ssh-keygen` starts it causes, for instance through a negative
   cache per hash of its bytes or through the poll rate, with a test; the same for the confirmations and the
   `SealedDates` a request carries (S2 of the 4i-3 security review).
+
+Conditions from 4i-4b ("As built, 4i-4b" above): hello and poll read their head through `ReleaseDecisions.head()`; one
+queue of the channel for hello, poll and the outcome's POST (R10 of the 4i-4a review); exactly one `ReleaseOutcomes`
+per process; holder events for a broken last spool line (S2) and for a `released` outcome dropped by a 409 after the
+grace (S3).
 
 Conditions from the security review of 4i-3 (P1–P4, 2026-11-18):
 - `ReleaseDecisions` gets the same `HeldRevocations` instance as the direct path and the relay of `run`
