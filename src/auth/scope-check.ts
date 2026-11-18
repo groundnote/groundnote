@@ -52,7 +52,8 @@ export type Operation =
   | "resolve_sealed"
   | "request_release"
   | "read_release"
-  | "audit_releases";
+  | "audit_releases"
+  | "ask_operator";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -101,6 +102,7 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   request_release: "sealed-release",
   read_release: "sealed-release",
   audit_releases: "decide",
+  ask_operator: "read",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
@@ -136,6 +138,7 @@ export const AGENT_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "read_knowledge",
   "read_timeline",
   "read_open",
+  "ask_operator",
 ]);
 
 export type AccessErrorCode =

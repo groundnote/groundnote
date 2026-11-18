@@ -550,7 +550,7 @@ describe("architecture", () => {
       [policy("sender")]: only("src/config/approval.ts", policy("ruleset")),
       [policy("classify")]: classifyMay,
       [policy("resolve")]: only("src/config/approval.ts", "src/domain/proposals.ts", policy("classify")),
-      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts"),
+      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts", "src/trust/asks.ts"),
       [policy("intake")]: (target: string): boolean =>
         classifyMay(target) ||
         target === "src/log.ts" ||

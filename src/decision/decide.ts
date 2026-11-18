@@ -8,6 +8,7 @@ import type { LexicalOptions } from "../search/lexical/options.js";
 import { Reading } from "../contracts/kinds.js";
 import { personReading } from "../domain/kinds/reading.js";
 import { releaseLinksAt, type PolicyContext } from "../structure/policy/adopt.js";
+import { closeAsks } from "../trust/asks.js";
 
 export const Change = z
   .object({
@@ -315,6 +316,14 @@ function review(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { 
   return { ok: true, decided: { ref: ruleRef(row.rule_id, next.version), status: "confirmed", refs: [ruleRef(row.rule_id, next.version)], wroteVersions: true } };
 }
 
+/** How a person's decision closes an open ask: `review` confirms an adopted rule, `revoke` ends a confirmed one. */
+const ASK_OUTCOME: Readonly<Record<DecisionRequest["decision"], "confirmed" | "rejected">> = {
+  confirm: "confirmed",
+  review: "confirmed",
+  reject: "rejected",
+  revoke: "rejected",
+};
+
 /**
  * Section 6.4 for a rule in an admitted scope: state checks in contract order, then the new
  * version(s), the `decision` row and the FTS rows. The only writer of `confirmed`, `rejected` and
@@ -323,7 +332,11 @@ function review(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { 
 export function decide(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
   return db.transaction((): DecideResult => {
     const result = decideRule(db, ruleId, request, context);
-    if (result.ok) releaseLinksAt(db, { ...context.structure, now: context.now }, ruleRef(ruleId));
+    if (!result.ok) return result;
+    releaseLinksAt(db, { ...context.structure, now: context.now }, ruleRef(ruleId));
+    // The open ask of the rule ends with this person's decision, the one just written (§17.6), also from bulk.
+    const decisionId = db.prepare("SELECT max(id) FROM decision WHERE rule_id = ?").pluck().get(ruleId) as number;
+    closeAsks(db, ruleId, { outcome: ASK_OUTCOME[request.decision], decisionId, closedBy: context.grantId, at: context.now.toISOString() });
     return result;
   })();
 }

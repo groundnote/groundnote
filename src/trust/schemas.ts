@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { RuleRef } from "../domain/schemas.js";
+import { ScopeName } from "../config/scope-name.js";
+import { Instant, RuleRef } from "../domain/schemas.js";
 
 /* Trust levels of statements (architecture.md §17.2): read on every answer, never stored (invariant 17.1.1). */
 
@@ -32,3 +33,18 @@ export type Trust = z.infer<typeof Trust>;
 export const TRUST_LIMIT =
   "A statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an " +
   "action with effect outside (a message, an order, a filing).";
+
+/** The answer of `rule_ask_operator` (§17.6): the open ask, new or the one already open (`existing`), and where a person decides. */
+export const AskOut = z
+  .object({
+    scope: ScopeName,
+    ask_id: z.number().int().min(1),
+    ref: RuleRef,
+    state: z.literal("open"),
+    asked_at: Instant,
+    existing: z.boolean(),
+    uses_7d: z.number().int().min(0),
+    approval_url: z.string(),
+  })
+  .strict();
+export type AskOut = z.infer<typeof AskOut>;

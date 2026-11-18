@@ -11,6 +11,7 @@ import { registerOpenProposals } from "./tools/open-proposals.js";
 import { registerProposeRule } from "./tools/propose-rule.js";
 import { registerProvenance } from "./tools/provenance.js";
 import { registerReadRule } from "./tools/read-rule.js";
+import { registerRuleAskOperator } from "./tools/rule-ask-operator.js";
 import { registerRuleRetract } from "./tools/rule-retract.js";
 import { registerSealedRead } from "./tools/sealed-read.js";
 import { registerSealedWrite } from "./tools/sealed-write.js";
@@ -33,6 +34,7 @@ const REGISTRARS: readonly { tools: Readonly<Record<string, Operation>>; registe
   { tools: { propose_rule: "propose" }, register: registerProposeRule },
   { tools: { open_proposals: "list_proposals" }, register: registerOpenProposals },
   { tools: { rule_retract: "retract" }, register: registerRuleRetract },
+  { tools: { rule_ask_operator: "ask_operator" }, register: registerRuleAskOperator },
   { tools: { entity_resolve: "resolve_entity", entity_tree: "read_entity", entity_path: "read_entity" }, register: registerEntityRead },
   { tools: { entity_create: "create_entity", entity_move: "move_entity", entity_update: "update_entity" }, register: registerEntityWrite },
   { tools: { link_propose: "propose_link" }, register: registerLinkPropose },
