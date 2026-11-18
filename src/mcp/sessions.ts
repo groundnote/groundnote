@@ -139,7 +139,7 @@ export class McpSessions {
   }
 
   /**
-   * No `await` before `sessions.set`: the check of `closed` in `handle`, the count per grant and the insert run as one
+   * No `await` before `sessions.set`: the check of `closed` in `post`, the count per grant and the insert run as one
    * synchronous step, so neither a parallel `initialize` of the grant nor `close()` falls between them.
    */
   private async open(caller: Caller): Promise<{ id: string; session: Session } | undefined> {
