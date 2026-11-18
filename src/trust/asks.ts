@@ -1,6 +1,7 @@
 import type { Db } from "../db/connection.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
+import { successorOf } from "../domain/replaced.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
 import { basisOf } from "./level.js";
 
@@ -64,18 +65,6 @@ interface CurrentRow {
   source_id: string;
 }
 
-/**
- * The current ref of the successor of a replaced proposal (`proposal_replaced`), null when a newer source version
- * replaced it without one, undefined when it was not replaced.
- */
-function replacedBy(db: Db, ruleId: string): string | null | undefined {
-  const row = db
-    .prepare("SELECT p.by_rule_id AS id, c.version FROM proposal_replaced p LEFT JOIN current_version c ON c.rule_id = p.by_rule_id WHERE p.rule_id = ?")
-    .get(ruleId) as { id: string | null; version: number | null } | undefined;
-  if (row === undefined) return undefined;
-  return row.id === null || row.version === null ? null : ruleRef(row.id, row.version);
-}
-
 /** Whether the current version may be asked about: proposed, or confirmed without a person (§17.6 "Ask"). */
 function askable(db: Db, input: OpenAskInput): AskRefusal | undefined {
   const row = db.prepare("SELECT version, status, source_id FROM current_version WHERE rule_id = ?").get(input.ruleId) as CurrentRow | undefined;
@@ -86,8 +75,10 @@ function askable(db: Db, input: OpenAskInput): AskRefusal | undefined {
   // Replaced, retracted or revoked: nothing of it stands to be confirmed, whichever version was read.
   if (row.status === "superseded") return { code: "superseded", current };
   // A proposal replaced by its successor (D393, D410) left the queues: nobody decides it, so it answers like a replaced rule.
-  const successor = replacedBy(db, input.ruleId);
-  if (successor !== undefined) return { code: "superseded", current: successor ?? current };
+  const successor = successorOf(db, input.ruleId);
+  if (successor !== undefined) {
+    return { code: "superseded", current: successor.id === null || successor.version === null ? current : ruleRef(successor.id, successor.version) };
+  }
   if (input.version !== row.version) return { code: "version-outdated", current };
   if (row.status === "proposed") return undefined;
   const basis = basisOf(db, { rule_id: input.ruleId, version: row.version, status: row.status });

@@ -229,6 +229,10 @@ describe("POST /approval/asks/:id/dismiss (§5.3, §17.6)", () => {
     insert(s.acme, "rule_version", version({ rule_id: "acme-0005", version: 2, status: "rejected", statement: "Statement number 5 of acme about hooks.", changed_by: s.anna.id }));
     const page = await (await s.get("/approval/asks?scope=acme")).text();
     expect(page).toContain('data-undecidable="redacted">Nobody can decide this statement any more. The statement or its source was deleted for good.');
+    const redacted = page.slice(page.indexOf('<li id="ask-1"'), page.indexOf("</li>", page.indexOf('<li id="ask-1"')));
+    expect(redacted).toContain('<p class="said" lang=""><a href="/approval/rules/acme-0001#said"');
+    expect(redacted).not.toContain("https://meet.example.org/m1");
+    expect(page).toContain('<a href="https://meet.example.org/m1" rel="noopener noreferrer">“');
     expect(page).toContain('data-undecidable="expired">Nobody can decide this statement any more. It expired, and the same quote was proposed again. Decide the successor <a href="/approval/rules/acme-0004">acme-0004</a> instead.');
     expect(page).toContain('data-undecidable="source-version">Nobody can decide this statement any more. Version 2 of its source replaced the version it was proposed from. The newer version no longer says it.');
     expect(page).toContain('data-undecidable="rejected">Nobody can decide this statement any more. The statement was rejected.');

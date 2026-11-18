@@ -131,7 +131,15 @@ export function openAsks(db: Db, now: Date, zone: string): OpenAskView[] {
     const undecidable = undecidableOf(db, row.rule_id, head);
     return {
       ...view(row),
-      current: { version: head.version, status: head.status, statement: head.statement, quote: head.quote, saidAt: head.said_at, sourceLink: head.source_link },
+      current: {
+        version: head.version,
+        status: head.status,
+        statement: head.statement,
+        quote: head.quote,
+        saidAt: head.said_at,
+        // Like the rule page, which shows only the tombstone: an erased rule or source leads nowhere outside.
+        sourceLink: undecidable?.cause === "redacted" ? null : head.source_link,
+      },
       trust: trustOfHead(db, row.rule_id, head, undecidable, keyed),
       exceptions: exceptionsOf(db, row.rule_id, head.version),
       uses7d: uses.get(row.rule_id) ?? 0,

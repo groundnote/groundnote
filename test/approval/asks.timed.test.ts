@@ -3,15 +3,18 @@ import { openAsks } from "../../src/approval/ask-queries.js";
 import { ASK_SCOPE_OPEN } from "../../src/trust/asks.js";
 import { largeScope } from "../trust/conflicts-fixtures.js";
 import { insert, NOW } from "../support/db.js";
+import { expectWithinLimit, referenceRuns, timing, wall } from "../support/reference.js";
 
 /* V3a-2 (architecture.md §17.6, review R1): the asks page reads its conflicts and uses once per page. Invented data. */
 
 const HOUR = 3_600_000;
+/** On a quiet machine, measured against the reference runs of test/support/reference.ts. */
+const LIMIT_MS = 1500;
 
 function timed<T>(run: () => T): { value: T; ms: number } {
-  const started = performance.now();
+  const started = wall();
   const value = run();
-  return { value, ms: performance.now() - started };
+  return { value, ms: wall() - started };
 }
 
 describe("the asks page takes bounded time (§17.6, §17.7)", () => {
@@ -27,9 +30,11 @@ describe("the asks page takes bounded time (§17.6, §17.7)", () => {
         insert(acme, "search_log", { id: `log-${String(i)}`, at: new Date(NOW.getTime() - (i % 150) * HOUR).toISOString(), grant_id: `agent:${String(i % 7)}`, channel: "mcp", operation: "read_rule", outcome: 200, cross_scope: 0, refs: JSON.stringify([`rule/${ruleId}@1`]), terms: null, variants: null, stages: null, input_sha256: null });
       }
     })();
+    const before = referenceRuns(wall);
     const { value, ms } = timed(() => openAsks(acme, NOW, "Europe/Berlin"));
+    const limit = timing(ms, wall, before);
     expect(value).toHaveLength(ASK_SCOPE_OPEN);
     expect(value.every((ask, i) => i === 0 || (value[i - 1]?.uses7d ?? 0) >= ask.uses7d)).toBe(true);
-    expect(ms).toBeLessThan(1500);
+    expectWithinLimit(limit, LIMIT_MS);
   });
 });
