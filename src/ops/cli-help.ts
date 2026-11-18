@@ -338,7 +338,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "keyholder run": {
     usage: ["groundnote keyholder run --config <groundnote-holder.json>"],
     about:
-      "Runs the always-on holder on its own machine, as the holder user: holds the lock of state_dir (sealed-holder-state-busy while another run holds it), checks its rights (sealed-holder-state-permissions), starts fresh in an empty state_dir and refuses a corrupt one (sealed-holder-state-corrupt), pins the host's channel key (sealed-channel-key-mismatch), says hello, pins its chains, watches stop.d/, sends notifier events and the heartbeat. Releases nothing before 4i. Ends on SIGTERM.",
+      "Runs the always-on holder on its own machine, as the holder user: holds the lock of state_dir (sealed-holder-state-busy while another run holds it), checks its rights (sealed-holder-state-permissions), starts fresh in an empty state_dir and refuses a corrupt one (sealed-holder-state-corrupt), pins the host's channel key (sealed-channel-key-mismatch), says hello, pins its chains, watches stop.d/, sends notifier events and the heartbeat. Only with the release block (test instance, guide holder-release.md) it asks the host for release requests and releases them. Ends on SIGTERM.",
     examples: ["groundnote keyholder run --config ~/holder/groundnote-holder.json"],
   },
   "keyholder first-use": {

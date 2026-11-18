@@ -276,18 +276,36 @@ export interface RequestLoopInput {
   log: Pick<Logger, "warn">;
   /** `pause` of the run; a test counts the waits. */
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** `Date.now`; a test moves it. */
+  clock?: () => number;
 }
+
+/**
+ * A `204` that came sooner than this after the poll was sent did not wait for `wait` (the host holds the poll
+ * `REQUEST_WAIT_CEILING_S` until a request opens): the next ask waits `POLL_MS`, so a host that answers at once causes
+ * one signed poll a minute, as after a denial (w8, way A, decided by the orchestrator, 2026-11-18). 5 s below the wait.
+ */
+export const EARLY_EMPTY_MS = (REQUEST_WAIT_CEILING_S - 5) * 1000;
 
 /**
  * One ask: the spool, then one request through the channel's queue with the head read in its turn, decided and handed to
  * the sink `task.sink` names (w23: the loop picks the sink object, the decision binds the sink to the operation's); the
- * wait before the next ask, `POLL_MS` after a denial (w8) or an answer other than a request or none.
+ * wait before the next ask, `POLL_MS` after a denial (w8), an early `204` or an answer other than a request or none.
  */
 async function askOnce(input: RequestLoopInput): Promise<number> {
   const { release, channel, signal, log } = input;
+  const clock = input.clock ?? Date.now;
   await release.outcomes.flush();
-  const answer = await channel.headed(() => release.decisions.head(), (head) => ({ method: "GET", path: requestsPath(head) }), signal);
-  if (answer.status === 204) return 0;
+  let sentAt = 0;
+  const answer = await channel.headed(
+    () => release.decisions.head(),
+    (head) => {
+      sentAt = clock();
+      return { method: "GET", path: requestsPath(head) };
+    },
+    signal,
+  );
+  if (answer.status === 204) return clock() - sentAt < EARLY_EMPTY_MS ? POLL_MS : 0;
   const task = answer.status === 200 ? ReleaseTask.safeParse(answer.body) : null;
   if (!task?.success) {
     log.warn("holder-release-poll", { status: answer.status });
@@ -528,7 +546,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
     if (integrity !== null) await integrity.prepare();
     if (release !== null) {
-      releasing =requestLoop({ release, channel, signal: ending, log: runtime.log }).then(
+      releasing = requestLoop({ release, channel, signal: ending, log: runtime.log }).then(
         () => null,
         (error: unknown) => {
           end.abort(runEnded());

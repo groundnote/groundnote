@@ -14,13 +14,14 @@ import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
-import { ChannelPresence, NonceWindow, REQUESTS_PATH, SpawnBudget } from "../../src/sealed/channel.js";
+import { ChannelPresence, NonceWindow, ReleaseTask, REQUESTS_PATH, SpawnBudget } from "../../src/sealed/channel.js";
 import type { EpochOut } from "../../src/sealed/chain-store.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 import { holderConfig } from "./client-fixtures.js";
 import type * as Integrity from "../../src/holder/integrity.js";
+import type * as Sinks from "../../src/holder/sinks.js";
 import { CallerStore } from "../../src/sealed/caller-store.js";
 import type { Db } from "../../src/db/connection.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
@@ -36,6 +37,16 @@ vi.mock("../../src/holder/integrity.js", async (importOriginal) => {
       checked.holderKeys.push(input.holderKeys);
       return original.checkIntegrity(input);
     },
+  };
+});
+
+// `releaseToEndpoint` as it is, unless a test makes it throw something that is no HolderError (R3 of the 4i-6c review).
+const failing = vi.hoisted(() => ({ with: null as Error | null }));
+vi.mock("../../src/holder/sinks.js", async (importOriginal) => {
+  const original = await importOriginal<typeof Sinks>();
+  return {
+    ...original,
+    releaseToEndpoint: (input: Parameters<typeof Sinks.releaseToEndpoint>[0]) => (failing.with === null ? original.releaseToEndpoint(input) : Promise.reject(failing.with)),
   };
 });
 
@@ -85,6 +96,8 @@ function namedEpoch(holder: string): EpochOut {
     confirmations: [],
   };
 }
+/** What the host hands a request poll: null answers `503 keyholder-busy`. */
+let handed: ReleaseTask | null = null;
 /** The paths the host was asked, in order. */
 const paths: string[] = [];
 /** The ops file of the host's journal heads (16.18 4i-4a). */
@@ -137,7 +150,7 @@ beforeAll(async () => {
       paths.push(path);
       // A poll for requests is counted and answered busy at once, so the holder's request loop waits and the hello
       // behind it in the channel's queue is not held for the poll's wait (16.18 4i-6c).
-      if (path === REQUESTS_PATH) return Response.json({ error: "keyholder-busy" }, { status: 503 });
+      if (path === REQUESTS_PATH) return handed === null ? Response.json({ error: "keyholder-busy" }, { status: 503 }) : Response.json(handed);
       return app.fetch(request, env);
     },
     "127.0.0.1",
@@ -349,5 +362,27 @@ describe("runHolder and the request poll (16.18 4i-6c, w1, w21)", () => {
     const holder = enroll();
     const own = { ...config(tls.spki_sha256, holder), integrity_gate: true, release: RELEASE };
     expect(await runUntilHello(own, notCalled, "on")).toContain(REQUESTS_PATH);
+  }, 60_000);
+
+  it("a throw of the request loop that is no HolderError ends the run: runHolder rejects with it and the lock is gone (R3)", async () => {
+    const holder = enroll();
+    const own = { ...config(tls.spki_sha256, holder), integrity_gate: true, release: { ...RELEASE, endpoints: [{ id: "tax-office", url: "https://127.0.0.1:9/inbox", spki_sha256: "a".repeat(64) }] } };
+    const failure = new TypeError("invented failure");
+    handed = ReleaseTask.parse({
+      scope: "acme", release_id: "rel-abcdefabcdef", asked: "groundnote:sealed/acme/s0001", ref: "groundnote:sealed/acme/s0001@1", n: 1, op: "op-aaaaaaaaaaa1", sink: "endpoint:tax-office",
+      requester: { grant: "person:1", asserted_by: "host" }, requested_at: "2026-11-05T12:00:00Z", expires_at: "2026-11-05T12:05:00Z", tier: "standard", epoch: 1, blob_sha256: "a".repeat(64), blob: "AAAA",
+      operation: { statement: "{}", signature: "invented" }, revocations: [], confirmation: null, valid_until: null, document_date: null, dates: null,
+    });
+    failing.with = failure;
+    const never = new AbortController();
+    try {
+      const running = runHolder({ config: own, signEnv: { HOME: tempDir("holder-run-home-") }, log: jsonLogger(() => undefined), transport: () => Promise.resolve({ ok: true, status: 200 }), now: () => new Date(), uid: process.getuid?.() ?? -1, decrypt: notCalled }, never.signal);
+      await expect(running).rejects.toBe(failure);
+    } finally {
+      handed = null;
+      failing.with = null;
+    }
+    expect(never.signal.aborted).toBe(false);
+    expect(existsSync(join(own.state_dir, "lock"))).toBe(false);
   }, 60_000);
 });

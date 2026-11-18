@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -14,7 +15,8 @@ import { readSpool, SerialWriter, type OpenedState } from "../../src/holder/stat
 import { addStop } from "../../src/holder/stop.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
-import { REPORTS_PATH, REQUESTS_PATH, type ReleaseTask } from "../../src/sealed/channel.js";
+import { canonicalJson } from "../../src/sealed/chain.js";
+import { REPORTS_PATH, REQUEST_WAIT_CEILING_S, REQUESTS_PATH, type ReleaseTask } from "../../src/sealed/channel.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 import { api, client, filesUnder, holderState, host, listAcme, listener, ownDecrypt, poll, releaseConfig, request, SINK, useReleaseHost, VALUE, valueForms, type Host } from "./release-host-fixtures.js";
@@ -70,7 +72,7 @@ interface Loop {
  * The wiring as `run` makes it over the run's end of `runEnd`, its channel queue over `port` (the real client to the
  * fake host by default), and the loop with a wait that records and returns at once unless `pace` is false.
  */
-async function loopOn(input: { f: Host; endpoints?: ReleaseBlock["endpoints"]; port?: (plain: ChannelPort) => ChannelPort; pace?: boolean; outer?: AbortSignal }): Promise<Loop> {
+async function loopOn(input: { f: Host; endpoints?: ReleaseBlock["endpoints"]; port?: (plain: ChannelPort) => ChannelPort; pace?: boolean; outer?: AbortSignal; keygen?: string; clock?: () => number }): Promise<Loop> {
   const { f } = input;
   const seen: Buffer[] = [];
   const { port } = await listener(f, (body) => seen.push(Buffer.from(body)));
@@ -82,7 +84,7 @@ async function loopOn(input: { f: Host; endpoints?: ReleaseBlock["endpoints"]; p
   const events: EventInput[] = [];
   const wiring = releaseWiring({
     config: releaseConfig(port, input.endpoints ?? [{ id: "tax-office", url: "https://127.0.0.1:9/inbox", spki_sha256: "a".repeat(64) }]),
-    keygen: KEYGEN,
+    keygen: input.keygen ?? KEYGEN,
     signEnv: { HOME: tempDir("holder-home-") },
     state,
     held: new HeldRevocations(state),
@@ -110,7 +112,37 @@ async function loopOn(input: { f: Host; endpoints?: ReleaseBlock["endpoints"]; p
       }, { once: true });
     });
   };
-  return { f, state, wiring, events, seen, waits, end, port, start: () => requestLoop({ release: wiring, channel, signal: end.signal, log: jsonLogger(() => undefined), wait }) };
+  return { f, state, wiring, events, seen, waits, end, port, start: () => requestLoop({ release: wiring, channel, signal: end.signal, log: jsonLogger(() => undefined), wait, ...(input.clock === undefined ? {} : { clock: input.clock }) }) };
+}
+
+/**
+ * A channel that answers each request poll with the next of `answers` (an answer, or a throw), every outcome with 201
+ * and the rest through the real client; once `answers` is used up it ends the run and fails the poll as a cut would.
+ */
+function scripted(answers: (() => Promise<ChannelAnswer>)[], end: () => AbortController | null, asks: string[] = []): (plain: ChannelPort) => ChannelPort {
+  return (plain) => ({
+    request: (method, path, body, signal, answer) => {
+      if (path.startsWith(REQUESTS_PATH)) {
+        asks.push(path);
+        const next = answers.shift();
+        if (next !== undefined) return next();
+        end()?.abort();
+        return Promise.reject(new HolderError("sealed-holder-channel-failed", "the request was cut"));
+      }
+      if (path === OUTCOMES_PATH) return Promise.resolve({ status: 201, body: { stored: true } });
+      return plain.request(method, path, body, signal, answer);
+    },
+    postFrame: () => Promise.reject(new Error("no frame in this test")),
+  });
+}
+
+/** An `ssh-keygen` that writes its mode (`sign`, `verify`) into a file of its own before it runs the real one. */
+function countingKeygen(): { path: string; verifies: () => number } {
+  const dir = tempDir("holder-keygen-");
+  const path = join(dir, "ssh-keygen");
+  const starts = join(dir, "starts");
+  writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' "$2" >> '${starts}'\nexec '${KEYGEN}' "$@"\n`, { mode: 0o755 });
+  return { path, verifies: () => (existsSync(starts) ? readFileSync(starts, "utf8").split("\n").filter((mode) => mode === "verify").length : 0) };
 }
 
 /** A request that hangs until `signal` aborts and then fails with its reason, as the client does after the signature. */
@@ -194,8 +226,8 @@ describe("the request loop end to end (w1, w2, w23)", () => {
   });
 });
 
-describe("the pace after a denial (w8)", () => {
-  it("invalid operations, confirmations and dates each wait POLL_MS before the next ask", async () => {
+describe("the pace of the loop (w8)", () => {
+  it("invalid operations, confirmations and dates each wait POLL_MS before the next ask, with their own ssh-keygen starts", async () => {
     const f = await host();
     // The host's request, polled once to have a task of the right form; the loop then sees only the tasks served here.
     const probe = await listener(f);
@@ -205,36 +237,85 @@ describe("the pace after a denial (w8)", () => {
     const forged = (n: number, change: Partial<ReleaseTask>): ReleaseTask => ({ ...base, release_id: `rel-pace${String(n).padStart(8, "0")}`, ...change });
     const confirmation = base.confirmation;
     if (confirmation === null) throw new Error("the fixture's request carries a confirmation");
-    // Each signature swapped for another valid one over other bytes, so `ssh-keygen` runs and refuses.
+    const sid = /\/(s\d+)@/.exec(base.ref)?.[1] ?? "";
+    // A `SealedDates` of the served version that parses and fits its days, under a signature over other bytes.
+    const dates = canonicalJson({ v: 1, instance: "inst-a", scope: "acme", sid, n: base.n, blob_sha256: base.blob_sha256, strict_epoch: 1, valid_until: "2027-12-31", document_date: null, at: "2026-11-01T12:00:00Z" });
+    // Each signature swapped for another valid one by the same signer over other bytes, so `ssh-keygen` runs and refuses.
     const served: ReleaseTask[] = [
       forged(1, { operation: { ...base.operation, signature: confirmation.signature } }),
       forged(2, { confirmation: { ...confirmation, signature: base.operation.signature } }),
-      forged(3, { dates: { statement: "{\"invented\":true}", signature: confirmation.signature } }),
+      forged(3, { valid_until: "2027-12-31", dates: { statement: dates, signature: confirmation.signature } }),
     ];
-    const asks: string[] = [];
+    const keygen = countingKeygen();
+    const startsAtAsk: number[] = [];
     let end: AbortController | null = null;
     const l = await loopOn({
       f,
       pace: false,
-      port: (plain) => ({
-        request: (method, path, body, signal, answer): Promise<ChannelAnswer> => {
-          if (path.startsWith(REQUESTS_PATH)) {
-            asks.push(path);
-            const next = served.shift();
-            if (next === undefined) end?.abort();
-            return Promise.resolve(next === undefined ? { status: 204, body: null } : { status: 200, body: next });
-          }
-          if (path === OUTCOMES_PATH) return Promise.resolve({ status: 201, body: { stored: true } });
-          return plain.request(method, path, body, signal, answer);
-        },
-        postFrame: () => Promise.reject(new Error("no frame in this test")),
-      }),
+      keygen: keygen.path,
+      port: scripted(
+        served.map((task) => () => {
+          startsAtAsk.push(keygen.verifies());
+          return Promise.resolve({ status: 200, body: task });
+        }),
+        () => end,
+      ),
     });
     end = l.end;
     await l.start();
-    expect(asks).toHaveLength(4);
     expect(l.waits).toEqual([POLL_MS, POLL_MS, POLL_MS]);
-    expect(l.events.filter((event) => event.code === "sealed-release-denied")).toHaveLength(3);
+    expect(l.events.filter((event) => event.code === "sealed-release-denied").map((event) => event.reason)).toEqual(["sealed-signature-invalid", "sealed-release-unconfirmed", "sealed-dates-mismatch"]);
+    // Per ask at most one start each for the operation (kept once verified), the list check of V1, the confirmation and
+    // the statement: 1 (the operation fails), 3 (operation, list, confirmation), 3 (list, confirmation, statement).
+    startsAtAsk.push(keygen.verifies());
+    expect(startsAtAsk).toEqual([0, 1, 4, 7]);
+  });
+
+  it("409, 503, a channel failure and a 200 without a request each wait POLL_MS (R3)", async () => {
+    const f = await host();
+    let end: AbortController | null = null;
+    const answers = [
+      () => Promise.resolve({ status: 409, body: { error: "sealed-holder-journal-behind" } }),
+      () => Promise.resolve({ status: 503, body: { error: "keyholder-busy" } }),
+      () => Promise.reject(new HolderError("sealed-holder-channel-failed", "invented failure")),
+      () => Promise.resolve({ status: 200, body: { invented: true } }),
+    ];
+    const l = await loopOn({ f, pace: false, port: scripted(answers, () => end) });
+    end = l.end;
+    await l.start();
+    expect(l.waits).toEqual([POLL_MS, POLL_MS, POLL_MS, POLL_MS]);
+  });
+
+  it("a 204 well before the wait waits POLL_MS; one after the wait asks again at once", async () => {
+    const f = await host();
+    let at = 0;
+    let end: AbortController | null = null;
+    const answers = [
+      () => Promise.resolve({ status: 204, body: null }),
+      () => {
+        at += REQUEST_WAIT_CEILING_S * 1000;
+        return Promise.resolve({ status: 204, body: null });
+      },
+    ];
+    const asks: string[] = [];
+    const l = await loopOn({ f, pace: false, clock: () => at, port: scripted(answers, () => end, asks) });
+    end = l.end;
+    await l.start();
+    expect(asks).toHaveLength(3);
+    expect(l.waits).toEqual([POLL_MS]);
+  });
+
+  it("a throw that is no HolderError ends the loop with it (R3)", async () => {
+    const f = await host();
+    const probe = await listener(f);
+    await request(f);
+    const task = await poll(client(f, probe.port), await holderState());
+    let end: AbortController | null = null;
+    const l = await loopOn({ f, pace: false, port: scripted([() => Promise.resolve({ status: 200, body: task })], () => end) });
+    end = l.end;
+    const failure = new TypeError("invented failure");
+    l.wiring.toEndpoint = () => Promise.reject(failure);
+    await expect(l.start()).rejects.toBe(failure);
   });
 });
 
