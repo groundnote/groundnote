@@ -1,8 +1,8 @@
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { DENIAL_MEMORY, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, RESERVED_CODES, RESERVED_LINES_PER_OP, suppressedCode, VERIFIED_OPERATIONS, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { DENIAL_MEMORY, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, RESERVED_CODES, RESERVED_LINES_PER_OP, suppressedCode, VERIFIED_CONFIRMATIONS, VERIFIED_OPERATIONS, type DecisionDeps, type Passed, type ReservedCode } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -94,6 +94,7 @@ async function rig(over: Partial<DecisionDeps> = {}, given?: Bench): Promise<Rig
     listed: () => Promise.resolve(true),
     gate: () => Promise.resolve("ok"),
     now: () => CLOCK,
+    decrypt: () => Promise.reject(new Error("the decision up to the floor never decrypts")),
     ...over,
   };
   return {
@@ -651,18 +652,37 @@ describe("what the bounds count (R10 of the review of the fix round)", () => {
     await r.close();
   });
 
-  it("the bounds as decided: 8, 32, 10, 64, the nine reserved codes and at most 229 lines per operation and day (R12)", () => {
+  it("the bounds as decided: 8, 32, 10, 64, the sixteen reserved codes and at most 306 lines per operation and day (R12, 4i-3)", () => {
     expect([DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, RESERVED_LINES_PER_OP, POT_LINES_PER_OP]).toEqual([8, 32, 10, 64]);
-    expect([...RESERVED_CODES].sort()).toEqual(["sealed-blob-floor", "sealed-holder-fresh", "sealed-holder-fresh-unlisted", "sealed-holder-stop", "sealed-integrity-gate", "sealed-integrity-gate-off", "sealed-release-deleted", "sealed-release-locked", "sealed-release-revoked"]);
-    expect(2 * (POT_LINES_PER_OP + 1) + (RESERVED_LINES_PER_OP + 1) * RESERVED_CODES.size).toBe(229);
-    expect([DENIAL_MEMORY, VERIFIED_OPERATIONS]).toEqual([1024, 64]);
+    expect([...RESERVED_CODES].sort()).toEqual([
+      "sealed-blob-floor",
+      "sealed-blob-mismatch",
+      "sealed-blob-structure",
+      "sealed-dates-mismatch",
+      "sealed-dates-pin-behind",
+      "sealed-holder-fresh",
+      "sealed-holder-fresh-unlisted",
+      "sealed-holder-stop",
+      "sealed-integrity-gate",
+      "sealed-integrity-gate-off",
+      "sealed-release-confirm-older",
+      "sealed-release-deleted",
+      "sealed-release-hash-pin",
+      "sealed-release-locked",
+      "sealed-release-revoked",
+      "sealed-release-rollback",
+    ]);
+    expect(2 * (POT_LINES_PER_OP + 1) + (RESERVED_LINES_PER_OP + 1) * RESERVED_CODES.size).toBe(306);
+    expect([DENIAL_MEMORY, VERIFIED_OPERATIONS, VERIFIED_CONFIRMATIONS]).toEqual([1024, 64, 64]);
   });
 
-  it("every code a denial carries an alarm with is one of the reserved codes (S1 of the security review of the fix round)", () => {
-    const source = readFileSync(new URL("../../src/holder/release.ts", import.meta.url), "utf8");
-    const alarmed = [...source.matchAll(/deny\("[a-z-]+", "([a-z-]+)", "[a-z-]+"\)/g)].map((match) => match[1] ?? "");
-    expect(alarmed).toEqual(["sealed-blob-floor"]);
-    for (const code of alarmed) expect(RESERVED_CODES.has(code)).toBe(true);
+  it("an alarm of a denial before the journal line is a reserved code by its type (R22/S1): the compiler refuses another", () => {
+    // @ts-expect-error a host-caused code is no reserved code
+    const hostCaused: ReservedCode = "sealed-release-sink";
+    // @ts-expect-error a cap code is no reserved code
+    const cap: ReservedCode = "sealed-release-cap-entry";
+    const reserved: ReservedCode = "sealed-blob-floor";
+    expect(RESERVED_CODES.has(reserved) && !RESERVED_CODES.has(hostCaused) && !RESERVED_CODES.has(cap)).toBe(true);
   });
 });
 
