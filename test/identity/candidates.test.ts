@@ -93,10 +93,13 @@ describe("merge clusters (D382)", () => {
     const w = world();
     const a = seedEntity(w.db, { name: "Fliesen Kurz", type: "supplier", status: "active" });
     const b = seedEntity(w.db, { name: "Dach Lang", type: "supplier", status: "active" });
-    for (const [entityId, value] of [[a, "info@gmx.de"], [b, "kontakt@gmx.de"]] as const) {
+    // A reserved domain (RFC 2606) added as freemail, so the test names no mailbox of a real provider; the
+    // built-in list is checked domain by domain in test/memory/contracts/config.test.ts.
+    for (const [entityId, value] of [[a, "info@mail.example.org"], [b, "kontakt@mail.example.org"]] as const) {
       insertIdentifier(w.db, "acme", new Date("2026-11-01T10:00:00Z"), { entityId, kind: "email", system: null, value, roleAddress: true, origin: "deterministic", evidence: "source/test", displayName: null, createdBy: "code" });
     }
-    expect(clustersOf(w.db)).toEqual([]);
+    expect(ids(clustersOf(w.db)[0])).toEqual([a, b].sort());
+    expect(mergeCandidates(w.db, IdentityConfig.parse({ freemail_domains: ["mail.example.org"] }))).toEqual([]);
   });
 
   it("counts a statement on a merged entity for the target it was merged into", () => {

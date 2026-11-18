@@ -47,7 +47,13 @@ export interface OutcomeDeps {
  * (`sealed-outcome-journal-behind`, d4), which the host keeps refusing until a new `state_id` (d5), so sending it again
  * could never be taken and would hold up every outcome behind it. Any other answer, or no answer, keeps it.
  */
-const SETTLED: ReadonlySet<number> = new Set([200, 201, 409]);
+export const SETTLED: ReadonlySet<number> = new Set([200, 201, 409]);
+
+/**
+ * What one pass of `passWith` came to: the own outcome was sent, with what it answered; or not, `held` telling whether
+ * the spool still holds it (an outcome before it was not settled) or no longer does.
+ */
+export type OwnPass<T> = { reached: true; result: T } | { reached: false; held: boolean };
 
 /** The outcome's fields but the journal's head, which is read when it is signed. */
 type Unsigned = Omit<SealedStatementOf<typeof OUTCOME_NAMESPACE>, keyof JournalHead>;
@@ -145,12 +151,36 @@ export class ReleaseOutcomes {
     return SETTLED.has(answer.status);
   }
 
-  /** One pass over the spool; the journal's head when the spool is empty after it (read as `drop` reads), else null. */
-  private async send(): Promise<JournalHead | null> {
+  /**
+   * One pass over the spool in the sending queue, in which the outcome of `releaseId` goes out through `own` instead of
+   * a plain POST: the sink `caller` sends it as a frame with the value as its part (16.18 4i-5), so the value travels
+   * beside the spooled outcome and never enters the spool. `own` answers whether the host settled it and what to report.
+   * The outcomes before it go first, in the spool's order; when one of them is not settled the pass stops before it.
+   * Nothing is sent when the spool no longer holds that outcome; only this queue drops lines, so it cannot go meanwhile.
+   */
+  passWith<T>(releaseId: string, own: (line: SignedLine) => Promise<{ settled: boolean; result: T }>): Promise<OwnPass<T>> {
+    return this.sending.run(async () => {
+      if (!this.spooled(releaseId)) return { reached: false, held: false };
+      let pass: OwnPass<T> = { reached: false, held: true };
+      await this.send(async (line, signed) => {
+        if (releaseIdOf(line) !== releaseId) return this.post(signed);
+        const sent = await own(signed);
+        pass = { reached: true, result: sent.result };
+        return sent.settled;
+      });
+      return pass;
+    });
+  }
+
+  /**
+   * One pass over the spool, each outcome through `post` unless `each` sends it; the journal's head when the spool is
+   * empty after it (read as `drop` reads), else null.
+   */
+  private async send(each: (line: string, signed: SignedLine) => Promise<boolean> = (_line, signed) => this.post(signed)): Promise<JournalHead | null> {
     const lines = readSpool(this.deps.state.dir, OUTCOME_SPOOL);
     let settled = 0;
     for (const line of lines) {
-      if (!(await this.post(SignedLine.parse(JSON.parse(line))))) break;
+      if (!(await each(line, SignedLine.parse(JSON.parse(line))))) break;
       settled += 1;
     }
     return this.drop(settled);
