@@ -128,7 +128,8 @@ describe("migration 0055 trust grounds", () => {
   });
 
   it("source_sighting: mail only, exact columns, append-only, one row per version, feeder, mailbox and folder", () => {
-    const db = emptyScope();
+    // At 0055 itself: 0056 asks a sent sighting for its proof.
+    const db = at(55);
     insert(db, "source", jamieSource());
     mailSource(db);
     insert(db, "source_sighting", sighting());

@@ -2,6 +2,23 @@ import { effectivePolicy, internalParticipantsOf, type ApprovalConfig } from "..
 import type { Finding, OpsStatus } from "../schemas.js";
 import { ok, skip, warn } from "./checks.js";
 
+/**
+ * `operator-mailboxes` (architecture.md §17.9 S2, option B of 2026-11-19): the operator's declaration that only a person
+ * sends from each listed mailbox, shown on every run, since the server cannot check it and the ground `operator-self`
+ * rests on it.
+ */
+export function checkOperatorMailboxes(config: { approval?: ApprovalConfig | undefined } | undefined): Finding {
+  if (config === undefined) return skip("operator-mailboxes", "groundnote.json unreadable (see config-file)");
+  const mailboxes = config.approval?.operator_mailboxes ?? [];
+  if (mailboxes.length === 0) return skip("operator-mailboxes", "no operator mailbox listed");
+  const scopes = Object.entries(config.approval?.scopes ?? {}).filter(([, policy]) => policy.trust.includes("operator-self")).map(([scope]) => scope);
+  const grounds = scopes.length === 0 ? "no scope uses operator-self" : `operator-self in ${scopes.join(", ")}`;
+  return ok(
+    "operator-mailboxes",
+    `declared person-only: ${mailboxes.map((mailbox) => mailbox.address).join(", ")} (${grounds}); an agent, app, delegate or rule that sends from one breaks the declaration`,
+  );
+}
+
 /** The sensitive classes an internal speaker lets the policy adopt; `access` is a mandatory exception and never is. */
 const LENT_CLASSES = ["personal-data", "legal", "pricing"] as const;
 

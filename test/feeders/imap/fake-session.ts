@@ -21,6 +21,8 @@ export class FakeImap {
   failFetch: { uid: number; error: ImapSessionError } | null = null;
   /** A size the server claims for a UID instead of the length of its message. */
   sizes = new Map<number, number>();
+  /** The paths `LIST` marks `\Sent` (RFC 6154). */
+  sentPaths = new Set<string>(["Sent"]);
 
   folder(path: string, validity = "7"): FakeFolder {
     const existing = this.folders.get(path);
@@ -87,6 +89,10 @@ export class FakeImap {
         }
         return Promise.resolve(current().messages.get(uid) ?? null);
       },
+      sentFolders: () => {
+        this.commands.push('LIST "" "*"');
+        return Promise.resolve([...this.sentPaths].filter((path) => this.folders.has(path)));
+      },
       close: () => {
         this.commands.push("LOGOUT");
         return Promise.resolve();
@@ -96,5 +102,5 @@ export class FakeImap {
   };
 }
 
-/** The only command shapes the feeder may send: read-only open, search, peek. */
-export const READ_ONLY_COMMAND = /^(?:LOGIN \S+ (?:\*\*\*|-)|EXAMINE .+|UID SEARCH UID \d+:\*|UID FETCH \d+ (?:RFC822\.SIZE|BODY\.PEEK\[\])|LOGOUT)$/;
+/** The only command shapes the feeder may send: read-only open, list, search, peek. */
+export const READ_ONLY_COMMAND = /^(?:LOGIN \S+ (?:\*\*\*|-)|LIST "" "\*"|EXAMINE .+|UID SEARCH UID \d+:\*|UID FETCH \d+ (?:RFC822\.SIZE|BODY\.PEEK\[\])|LOGOUT)$/;

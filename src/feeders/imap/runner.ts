@@ -8,6 +8,7 @@ import { buildRawMailRequest, feederName, noteReplaced, openScope, storeRequest,
 import { parseRawMail } from "../mail-parse.js";
 import { FeederCounters } from "../ops-tables.js";
 import { ImapSessionError, MAX_RAW_MAIL_BYTES, realSession, type ImapSession, type OpenSession } from "./session.js";
+import type { Sighting } from "../../trust/sightings.js";
 
 /**
  * The Proton feeder (docs/memory.md §8): IMAP over the Proton Mail Bridge, one pass per `poll_minutes`.
@@ -99,6 +100,33 @@ export function imapRunner(feeder: ImapFeederConfig, secrets: ImapSecrets, deps:
     counters.count(is ? "restored" : "deleted");
   }
 
+  /** The paths the server marked `\Sent` in this pass, read once per session. */
+  let sentFolders: ReadonlySet<string> = new Set();
+
+  /**
+   * Where the mail was found (architecture.md §17.3, §17.9 S2): only when the login is the mailbox itself, and a
+   * folder with `role: "sent"` counts as sent only when the server marks it `\Sent`; otherwise it is not sighted.
+   */
+  function sightingOf(folder: Folder): Sighting | null {
+    if (feeder.username.toLowerCase() !== feeder.mailbox) return null;
+    if (folder.role === "received") return { mailbox: feeder.mailbox, folder: "received" };
+    if (sentFolders.has(folder.path)) return { mailbox: feeder.mailbox, folder: "sent", proof: "imap-special-use" };
+    counters.count("sighting-unproven");
+    return null;
+  }
+
+  /** `LIST` only when a `sent` folder could be sighted; a failed `LIST` proves nothing and stops no pass. */
+  async function readSentFolders(session: ImapSession): Promise<void> {
+    sentFolders = new Set();
+    if (feeder.username.toLowerCase() !== feeder.mailbox || !feeder.folders.some((folder) => folder.role === "sent")) return;
+    try {
+      sentFolders = new Set(await session.sentFolders());
+    } catch (error) {
+      if (!(error instanceof ImapSessionError)) throw error;
+      counters.count(`sent-list-failed:${error.code}`);
+    }
+  }
+
   async function storeMessage(session: ImapSession, folder: Folder, db: Db, validity: string, uid: number, map: Map<string, Item[]>): Promise<void> {
     const bytes = await session.fetchRaw(uid, MAX_RAW_MAIL_BYTES);
     if (bytes === null) {
@@ -127,9 +155,8 @@ export function imapRunner(feeder: ImapFeederConfig, secrets: ImapSecrets, deps:
       return;
     }
     noteReplaced(ingest, feeder.id, "imap-mail", built.replaced);
-    // The login names the account read; only when it is the mailbox itself is the folder a fact of that mailbox (§17.3).
-    const sighting = feeder.username.toLowerCase() === feeder.mailbox ? { sighting: { mailbox: feeder.mailbox, folder: folder.role } } : {};
-    const outcome = storeRequest(ingest, feeder.id, db, built.request, sighting);
+    const sighting = sightingOf(folder);
+    const outcome = storeRequest(ingest, feeder.id, db, built.request, sighting === null ? {} : { sighting });
     if (outcome.kind === "conflict") {
       refuse("source-conflict");
       return;
@@ -203,6 +230,7 @@ export function imapRunner(feeder: ImapFeederConfig, secrets: ImapSecrets, deps:
     let skipped: string | null = null;
     try {
       const map = presenceMap();
+      await readSentFolders(session);
       for (const folder of feeder.folders) {
         try {
           await readFolder(session, folder, map);

@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
-import { checkInternalParticipants, checkProposalExpiry } from "../../src/ops/doctor/approval-checks.js";
+import { checkInternalParticipants, checkOperatorMailboxes, checkProposalExpiry } from "../../src/ops/doctor/approval-checks.js";
 import type { OpsStatus } from "../../src/ops/schemas.js";
 
 const ADDRESS = "chef@example.org";
 const approval = (input: unknown): ApprovalConfig => ApprovalConfig.parse(input);
+
+describe("doctor: operator-mailboxes (architecture.md §17.9 S2, option B)", () => {
+  it("shows the declaration and the scopes that use it; skips without a mailbox or a readable config", () => {
+    const declared = { address: ADDRESS, senders: "person-only" };
+    const found = checkOperatorMailboxes({ approval: approval({ mode: "manual", operator_mailboxes: [declared], scopes: { acme: { mode: "manual", trust: ["operator-self"] }, beta: { mode: "manual" } } }) });
+    expect(found).toMatchObject({ id: "operator-mailboxes", status: "ok" });
+    expect(found.message).toBe(`declared person-only: ${ADDRESS} (operator-self in acme); an agent, app, delegate or rule that sends from one breaks the declaration`);
+    expect(checkOperatorMailboxes({ approval: approval({ mode: "manual", operator_mailboxes: [declared] }) }).message).toContain("(no scope uses operator-self)");
+    expect(checkOperatorMailboxes({ approval: approval({ mode: "manual" }) }).status).toBe("skip");
+    expect(checkOperatorMailboxes({}).status).toBe("skip");
+    expect(checkOperatorMailboxes(undefined).status).toBe("skip");
+  });
+});
 
 describe("doctor: approval-participants (threat model FE6)", () => {
   it("warns for autonomous with internal_participants, also when the mode comes from the block", () => {

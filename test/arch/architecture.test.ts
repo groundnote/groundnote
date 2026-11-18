@@ -493,7 +493,7 @@ describe("architecture", () => {
     expect(importsRecordSighting.test('import { recordSighting, type Sighting } from "../trust/sightings.js"')).toBe(true);
     expect(importsRecordSighting.test('import type { Sighting } from "../trust/sightings.js"')).toBe(false);
     // Only a mail feeder names a sighting: the copy sighting and a store with `sighting` stay under src/feeders/.
-    const namesSighting = /\brecordCopySighting\b|\bsighting\s*:\s*\{/;
+    const namesSighting = /\brecordCopySighting\b|\{\s*sighting\s*[:}]/;
     expect(filesContaining(namesSighting).filter((file) => !file.startsWith("src/feeders/"))).toEqual([]);
     expect(filesContaining(namesSighting)).toEqual(expect.arrayContaining(["src/feeders/graph-delegated.ts", "src/feeders/graph-worker.ts", "src/feeders/gmail/runner.ts", "src/feeders/imap/runner.ts"]));
   });

@@ -208,6 +208,7 @@ describe("groundnote doctor", () => {
       "feeders-proxy": "skip",
       "feeders-delegated": "skip",
       "approval-participants": "skip",
+      "operator-mailboxes": "skip",
       "approval-expiry": "skip",
       "memory-runners": "skip",
       "extraction-overdue": "skip",

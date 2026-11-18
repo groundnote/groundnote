@@ -83,6 +83,8 @@ interface Harness {
   lifecycle(id: string, event: LifecycleEvent): void;
   mail(changes?: Record<string, unknown>, id?: string): void;
   attachments(answer?: GraphAnswerFn, id?: string): void;
+  /** The answer of the Sent folder asked for one message (architecture.md §17.9 S2): there, or 404. */
+  inSent(id: string, there?: boolean): void;
   dump(): string;
 }
 
@@ -184,6 +186,9 @@ function harness(feeders: Record<string, unknown>[] = [graphFeeder()], start: Da
     },
     attachments: (answer = () => json(recording("graph-attachments.json")), id = MESSAGE_ID) => {
       fake.on("GET", `${mailPath(id)}/attachments`, answer);
+    },
+    inSent: (id, there = true) => {
+      fake.on("GET", `/users/${encodeURIComponent(MAILBOX)}/mailFolders/sentitems/messages/${encodeURIComponent(id)}`, () => (there ? json(JSON.stringify({ id })) : new Response(JSON.stringify({ error: { code: "ErrorItemNotFound" } }), { status: 404, headers: { "content-type": "application/json" } })));
     },
     dump: () => {
       const tables = stores.ops.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'feeder_%'").all() as { name: string }[];
@@ -686,6 +691,7 @@ describe("the same mail twice (§10.4)", () => {
     h.attachments();
     h.mail({ body: { content: "Die Kopie aus dem Gesendet-Ordner hat einen anderen Text." }, hasAttachments: false, internetMessageHeaders: [] }, SENT_ID);
     h.attachments(emptyPage, SENT_ID);
+    h.inSent(SENT_ID);
     h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     h.enqueue(mailJob(MAILBOX, SENT_ID, "sentitems"));
     await h.worker.tick();
@@ -710,6 +716,7 @@ describe("the same mail twice (§10.4)", () => {
     const h = await subscribed([TWO_FOLDERS]);
     h.mail({ internetMessageHeaders: [] }, SENT_ID);
     h.attachments(undefined, SENT_ID);
+    h.inSent(SENT_ID);
     h.mail();
     h.attachments();
     h.enqueue(mailJob(MAILBOX, SENT_ID, "sentitems"));
@@ -720,6 +727,19 @@ describe("the same mail twice (§10.4)", () => {
     expect(h.versions()).toBe(1);
     // The identical Inbox copy is not stored again, but it was found there: both folders are sighted.
     expect(h.count(`SELECT count(*) AS n FROM source_sighting WHERE source_id = '${SOURCE}' AND feeder = 'feeder:graph-one' AND mailbox = '${MAILBOX}'`)).toBe(2);
+    expect(h.count("SELECT count(*) AS n FROM source_sighting WHERE folder = 'sent' AND proof = 'graph-folder'")).toBe(1);
+  });
+
+  it("a sent job whose message Sent does not hold: stored, but not sighted as sent (architecture.md §17.9 S2)", async () => {
+    const h = await subscribed([TWO_FOLDERS]);
+    h.mail({ internetMessageHeaders: [] }, SENT_ID);
+    h.attachments(undefined, SENT_ID);
+    h.inSent(SENT_ID, false);
+    h.enqueue(mailJob(MAILBOX, SENT_ID, "sentitems"));
+    await h.worker.tick();
+    expect(h.job(`${MAILBOX}/${SENT_ID}`)).toMatchObject({ state: "stored", code: null });
+    expect(h.versions()).toBe(1);
+    expect(h.count("SELECT count(*) AS n FROM source_sighting")).toBe(0);
   });
 
   it("a job queued before V6 names no folder: stored, sighted nowhere", async () => {

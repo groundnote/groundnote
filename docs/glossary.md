@@ -314,7 +314,7 @@ both readable by the service.
 | Vertrauensstufe · bestätigt · unbestätigt · Konflikt | trust level (`trust.level`) · `confirmed` · `unconfirmed` · `conflict` | read from status, decision, ask and conflicts, never stored (§17.2) |
 | Bestätigungsgrund · Bestätigung durch eine Person · Bestätigung beim Gebrauch · Betreiber selbst · zwei Quellen · Modus | trust basis (`trust.basis`) · `person` · `operator_on_use` · `operator_self` · `two_sources` · `policy` | `null` while the statement is `proposed` |
 | Auto-Bestätigungsgrund | trust ground (`approval.scopes.<s>.trust`: `operator-self`, `two-sources`; `classification.trust`) | opt-in per scope, also in mode `manual` (§17.3–§17.5) |
-| Betreiber-Postfach | operator mailbox (`approval.operator_mailboxes`) | exact addresses whose sent folder a feeder reads |
+| Betreiber-Postfach | operator mailbox (`approval.operator_mailboxes`) | exact addresses whose sent folder a feeder reads, each declared `senders: "person-only"` |
 | Sichtung | sighting (`source_sighting`, folder `sent` · `received`) | where a feeder found a mail; a feeder fact, not a header |
 | eigener Text (einer Mail) | own text (`src/trust/own-text.ts`) | the mail text before the first reply or forward marker |
 | Unabhängigkeitsprüfung · unabhängig · abhängig | independence check (`corroboration_check`) · `independent` · `dependent` | basis ids `indep-*` (§17.4) |

@@ -134,6 +134,8 @@ export interface GraphClient {
   reauthorizeSubscription(id: string): Promise<GraphLookup<null>>;
   deleteSubscription(id: string): Promise<GraphLookup<null>>;
   getMail(mailbox: string, messageId: string): Promise<GraphLookup<GraphMail>>;
+  /** Whether the message lies in the mail folder now, asked of that folder (architecture.md §17.9 S2: the proof of a sighting). */
+  messageInFolder(mailbox: string, folder: string, messageId: string): Promise<GraphAnswer<boolean>>;
   /** Every page, or a failure: a partial list never comes back. */
   listAttachments(mailbox: string, messageId: string): Promise<GraphLookup<GraphAttachment[]>>;
   /** The raw content of one file attachment (`/$value`), or `answer-too-large` past `maxBytes`; package `sources` reads PDFs with it. */
@@ -537,6 +539,13 @@ export function graphClient(options: { tokens: TokenSource; fetch: FetchLike; no
 
     getMail(mailbox, messageId) {
       return callParsed(`${messageUrl(mailbox, messageId)}?$select=${MAIL_SELECT}`, { method: "GET", prefer: MAIL_PREFER }, GraphMail);
+    },
+
+    async messageInFolder(mailbox, folder, messageId) {
+      const url = `${GRAPH_ROOT}users/${encodeURIComponent(mailbox)}/mailFolders/${encodeURIComponent(folder)}/messages/${encodeURIComponent(messageId)}?$select=id`;
+      const answer = await callParsed(url, { method: "GET", prefer: IMMUTABLE_ID }, z.object({ id: z.string() }));
+      if (answer.ok) return { ok: true, value: answer.value.id === messageId };
+      return answer.kind === "not-found" ? { ok: true, value: false } : answer;
     },
 
     async listAttachments(mailbox, messageId) {
