@@ -58,4 +58,6 @@ export interface ToolContext extends McpDeps {
    * came in: this gives the signal and the caller of the HTTP request that carried the JSON-RPC request `id`.
    */
   requestOf?: (id: RequestId) => { signal: AbortSignal; caller: Caller } | undefined;
+  /** In a session: marks it as asking its person until the returned release, so a new session of the grant never ends it. */
+  holdSession?: () => () => void;
 }

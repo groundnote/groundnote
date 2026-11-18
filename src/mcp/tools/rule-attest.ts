@@ -3,7 +3,7 @@ import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/proto
 import { ElicitResultSchema, McpError, type ElicitRequestFormParams, type ServerNotification, type ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { randomBytes } from "node:crypto";
-import { authorizeScopes, checkAccess, grantExpired, logAccess, type Caller } from "../../auth/scope-check.js";
+import { AccessError, authorizeScopes, checkAccess, grantExpired, logAccess, type Caller } from "../../auth/scope-check.js";
 import type { Db } from "../../db/connection.js";
 import { attest } from "../../decision/attest.js";
 import { ruleRef } from "../../domain/ids.js";
@@ -75,8 +75,8 @@ interface Shown {
 /** Shown as a line break inside foreign text, so the text stays on its line. */
 const LINE_BREAK = "⏎";
 
-/** Characters a client may read as Markdown (`message` rendering is the client's, S1 of the V3c security review). */
-const MARKDOWN = /[\\`*_[\]<>#|~!]/gu;
+/** Characters a client may read as Markdown or HTML, `&` for entities (`message` rendering is the client's, S1 and S5 of the V3c security review). */
+const MARKDOWN = /[\\`*_[\]<>#|~!&]/gu;
 
 /**
  * Brackets that look like a frame (`⟦⟧` of the frame itself among them, `⟪⟫` go in `neutralize`): shown as their code
@@ -145,7 +145,7 @@ function refusal(error: Refusal): ToolError {
 function admit(ctx: ToolContext, caller: Caller): void {
   if (caller.grant.kind === "person" && !ctx.agentApplicationEmails.has(caller.credential.identity)) return;
   ctx.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "channel-not-allowed" });
-  throw new ToolError("channel-not-allowed");
+  throw new AccessError(403, "channel-not-allowed");
 }
 
 /**
@@ -156,7 +156,7 @@ function stillAdmitted(ctx: ToolContext, caller: Caller, scope: string): Caller 
   const grant = ctx.ops.getGrant(caller.grant.id);
   if (grant === undefined || !grant.active || grantExpired(grant, ctx.now())) {
     ctx.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "unauthorized", reason: "grant-changed" });
-    throw new ToolError("unauthorized");
+    throw new AccessError(401, "unauthorized");
   }
   const current: Caller = { ...caller, grant };
   authorizeScopes(current, { operation: "attest", scopes: [scope], crossScope: false }, ctx.log);
@@ -170,13 +170,25 @@ async function ruleAttest(server: McpServer, ctx: ToolContext, input: z.infer<ty
   // The caller of the HTTP request that carried this call; in a session a parallel request may replace `ctx.caller`.
   const caller = ctx.requestOf?.(extra.requestId)?.caller ?? ctx.caller;
   const access = checkAccess(caller, { operation: "attest", scopes: [scope], crossScope: false }, ctx);
-  admit(ctx, caller);
   const db = access.dbs.get(scope);
   if (db === undefined) throw new Error("checked scope has no handle");
+  const logged = (status: number, ref: string): void => {
+    logAccess([db], { caller, operation: "attest", outcome: status, crossScope: false, refs: [ref], at: ctx.now() });
+  };
   const refused = (error: Refusal): ToolError => {
-    logAccess([db], { caller, operation: "attest", outcome: error.status, crossScope: false, refs: [error.current ?? ruleRef(id, version)], at: ctx.now() });
+    logged(error.status, error.current ?? ruleRef(id, version));
     return refusal(error);
   };
+  // A refusal of check 1 by this tool (not by the scope check) gets its access row, outside a rolled-back write (R2/S6).
+  const denied: (error: unknown) => never = (error) => {
+    if (error instanceof AccessError) logged(error.status, ruleRef(id, version));
+    throw error;
+  };
+  try {
+    admit(ctx, caller);
+  } catch (error) {
+    denied(error);
+  }
 
   // Nothing to ask about: an unknown or rejected rule (invariant 8) and a version that is not current are refused first.
   const shown = shownOf(db, id);
@@ -186,9 +198,14 @@ async function ruleAttest(server: McpServer, ctx: ToolContext, input: z.infer<ty
   if (server.server.getClientCapabilities()?.elicitation === undefined) {
     throw refused({ status: 409, code: "human-confirmation-unavailable", approval_url });
   }
-  if (!(await personAttests(extra, question(ruleRef(id, version), shown)))) {
-    throw refused({ status: 409, code: "not-attested" });
+  const release = ctx.holdSession?.();
+  let attested: boolean;
+  try {
+    attested = await personAttests(extra, question(ruleRef(id, version), shown));
+  } finally {
+    release?.();
   }
+  if (!attested) throw refused({ status: 409, code: "not-attested" });
 
   const settings = searchSettings(ctx.config);
   const at = ctx.now();
@@ -200,13 +217,19 @@ async function ruleAttest(server: McpServer, ctx: ToolContext, input: z.infer<ty
     structure: { approval: ctx.config.approval, scope, zone: settings.zone, log: ctx.log },
     publicUrl: ctx.config.public_url,
   };
-  const result = db.transaction(() => {
+  const write = db.transaction(() => {
     stillAdmitted(ctx, caller, scope);
     const outcome = attest(db, { ruleId: id, version, quote: input.quote, via: "mcp" }, context);
     const refs = outcome.ok ? outcome.attested.refs : [outcome.error.current ?? ruleRef(id, version)];
     logAccess([db], { caller, operation: "attest", outcome: outcome.ok ? 200 : outcome.error.status, crossScope: false, refs, at });
     return outcome;
-  })();
+  });
+  let result: ReturnType<typeof write>;
+  try {
+    result = write();
+  } catch (error) {
+    denied(error);
+  }
   if (!result.ok) throw refusal(result.error);
   if (result.attested.wroteVersions) ctx.scopes.recordWrite(scope);
   const { ref, trust, decided_at, ask_id } = result.attested;

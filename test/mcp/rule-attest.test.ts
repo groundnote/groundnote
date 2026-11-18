@@ -2,17 +2,20 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CallToolResultSchema, ElicitRequestSchema, type CallToolResult, type ElicitRequest, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { AccessError, authorizeScopes, type Caller } from "../../src/auth/scope-check.js";
 import type { Db } from "../../src/db/connection.js";
 import type { Grant } from "../../src/db/ops-store.js";
 import { jsonLogger } from "../../src/log.js";
-import { SESSION_IDLE_MS, SESSIONS_PER_GRANT, SESSIONS_TOTAL } from "../../src/mcp/sessions.js";
+import { IDLE_TIMEOUT_MS } from "../../src/http/listen.js";
+import { SESSION_IDLE_MS, SESSIONS_PER_GRANT, SESSIONS_TOTAL, SSE_KEEPALIVE_MS } from "../../src/mcp/sessions.js";
 import { ELICITATION_TIMEOUT_MS } from "../../src/mcp/tools/rule-attest.js";
 import { TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { mcpClient, PUBLIC_URL } from "../e2e/stack.js";
-import { accessApp, AUD, type AppFixture } from "../http/fixture.js";
+import { accessApp, AUD, type AppFixture, type FixtureOptions } from "../http/fixture.js";
 import { ATTACKS } from "../security/redteam-corpus.js";
 import { insert, NOW, ruleRow, version } from "../support/db.js";
+import { validConfig } from "../support/config.js";
 import { MANUAL } from "../support/redaction.js";
 
 // Attesting on use by MCP (architecture.md §17.6, §17.10 V3c, E-008) and the MCP session of section 9. Invented data only.
@@ -31,8 +34,8 @@ afterEach(async () => {
 type Person = (request: ElicitRequest) => Promise<ElicitResult>;
 
 /** An app with one proposal on a manual source, classified without (or with) an exception, and Anna with `read` and `decide`. */
-async function setup(options: { quote?: string; exceptions?: string } = {}): Promise<{ f: AppFixture; db: Db; anna: Grant }> {
-  const f = await accessApp(["acme"]);
+async function setup(options: { quote?: string; exceptions?: string } = {}, fixture: FixtureOptions = {}): Promise<{ f: AppFixture; db: Db; anna: Grant }> {
+  const f = await accessApp(["acme"], fixture);
   fixtures.push(f);
   const db = f.stores.scopes.open("acme");
   insert(db, "source", { id: MANUAL, kind: "manual", title: null, occurred_at: null, sender: null, thread: null, link: null, excerpt: null, fulltext_sha256: null, fetched_at: NOW.toISOString(), feeder: "service:1" });
@@ -42,12 +45,20 @@ async function setup(options: { quote?: string; exceptions?: string } = {}): Pro
   return { f, db, anna: f.person(ANNA, ["acme"], ["read", "decide"]) };
 }
 
-const headersOf = async (f: AppFixture, email = ANNA): Promise<Record<string, string>> => ({ "cf-access-jwt-assertion": await f.sign({ email }, { aud: AUD.mcp }) });
+const headersOf = async (f: AppFixture, email = ANNA, aud: string = AUD.mcp): Promise<Record<string, string>> => ({ "cf-access-jwt-assertion": await f.sign({ email }, { aud }) });
+
+interface ConnectOptions {
+  email?: string;
+  aud?: string;
+  /** The capability as declared; the older form `{}` means form mode too. */
+  elicitation?: Record<string, unknown>;
+}
 
 /** A client that declares `elicitation` and answers it as `person` does; without `person` one that declares nothing. */
-async function connect(f: AppFixture, person?: Person, email = ANNA): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
-  const transport = new StreamableHTTPClientTransport(new URL(`${PUBLIC_URL}/mcp`), { fetch: async (url, init) => f.app.request(url, init), requestInit: { headers: await headersOf(f, email) } });
-  const client = new Client({ name: "groundnote-test", version: "0.0.0" }, person === undefined ? {} : { capabilities: { elicitation: { form: {} } } });
+async function connect(f: AppFixture, person?: Person, options: ConnectOptions = {}): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
+  const headers = await headersOf(f, options.email, options.aud);
+  const transport = new StreamableHTTPClientTransport(new URL(`${PUBLIC_URL}/mcp`), { fetch: async (url, init) => f.app.request(url, init), requestInit: { headers } });
+  const client = new Client({ name: "groundnote-test", version: "0.0.0" }, person === undefined ? {} : { capabilities: { elicitation: options.elicitation ?? { form: {} } } });
   if (person !== undefined) client.setRequestHandler(ElicitRequestSchema, person);
   await client.connect(transport);
   clients.push(client);
@@ -68,6 +79,18 @@ const writes = (db: Db): { decisions: number; versions: number } => ({
 });
 const NOTHING = { decisions: 0, versions: 1 };
 
+/** The outcomes of the `attest` access rows, oldest first (R4: one row per outcome after the scope check). */
+const accessRows = (db: Db): number[] => db.prepare("SELECT outcome FROM search_log WHERE operation = 'attest' ORDER BY rowid").pluck().all() as number[];
+
+/** Resolves once the person is asked, and never answers: the question stays open. */
+function silentPerson(): { person: Person; asked: Promise<void> } {
+  let resolve = (): void => undefined;
+  const asked = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { asked, person: async () => { resolve(); return new Promise<ElicitResult>(() => undefined); } };
+}
+
 /** The framed quote of a question: the frame tag is random, open and close must carry the same one. */
 function quoteLine(message: string | undefined): string | undefined {
   const line = (message ?? "").split("\n").find((l) => l.includes(" quote⟧ ")) ?? "";
@@ -77,9 +100,13 @@ function quoteLine(message: string | undefined): string | undefined {
 const INITIALIZE = (capabilities: Record<string, unknown>) => ({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities, clientInfo: { name: "raw", version: "0" } } });
 const LIST = { jsonrpc: "2.0", id: 2, method: "tools/list" };
 
-async function raw(f: AppFixture, email: string, body: unknown, session?: string): Promise<Response> {
+async function send(f: AppFixture, email: string, body: unknown, session?: string): Promise<Response> {
   const headers = { ...(await headersOf(f, email)), "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...(session === undefined ? {} : { "mcp-session-id": session }) };
-  const response = await f.app.request(`${PUBLIC_URL}/mcp`, { method: "POST", headers, body: JSON.stringify(body) });
+  return f.app.request(`${PUBLIC_URL}/mcp`, { method: "POST", headers, body: JSON.stringify(body) });
+}
+
+async function raw(f: AppFixture, email: string, body: unknown, session?: string): Promise<Response> {
+  const response = await send(f, email, body, session);
   await response.text();
   return response;
 }
@@ -116,6 +143,7 @@ describe("rule_attest (§17.6, V3c)", () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toEqual({ error: "human-confirmation-unavailable", approval_url: `${PUBLIC_URL}/approval/rules/acme-0001` });
     expect(writes(db)).toEqual(NOTHING);
+    expect(accessRows(db)).toEqual([409]);
   });
 
   it.each([
@@ -131,6 +159,7 @@ describe("rule_attest (§17.6, V3c)", () => {
     expect(asked).toHaveLength(1);
     expect(result.structuredContent).toEqual({ error: "not-attested" });
     expect(writes(db)).toEqual(NOTHING);
+    expect(accessRows(db)).toEqual([409]);
   });
 
   it("writes nothing when the person does not answer within 120 s", async () => {
@@ -152,6 +181,7 @@ describe("rule_attest (§17.6, V3c)", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect((await pending).structuredContent).toEqual({ error: "not-attested" });
     expect(writes(db)).toEqual(NOTHING);
+    expect(accessRows(db)).toEqual([409]);
   });
 
   it("confirms on yes: one person decision with the credential's e-mail, reason attest:mcp, and a framed question", async () => {
@@ -176,6 +206,7 @@ describe("rule_attest (§17.6, V3c)", () => {
     const first = await connect(outdated.f, asked.person);
     expect((await attestCall(first.client, { ref: "rule/acme-0001@2" })).structuredContent).toEqual({ error: "version-outdated", current: REF });
     expect(asked.asked).toHaveLength(0);
+    expect(accessRows(outdated.db)).toEqual([409]);
 
     const quote = await setup();
     const second = await connect(quote.f, answering({ action: "accept", content: { attest: true } }).person);
@@ -237,6 +268,8 @@ describe("rule_attest (§17.6, V3c)", () => {
     });
     expect((await attestCall(client)).structuredContent).toEqual({ error });
     expect(writes(db)).toEqual(NOTHING);
+    // Outside the rolled-back write (R2/S6).
+    expect(accessRows(db)).toEqual([error === "unauthorized" ? 401 : 403]);
   });
 });
 
@@ -307,5 +340,117 @@ describe("MCP sessions on /mcp (section 9, V3c)", () => {
     const late = await raw(f, "late@example.org", INITIALIZE({ elicitation: {} }));
     expect(late.status).toBe(200);
     expect(late.headers.get("mcp-session-id")).toBeNull();
+  });
+
+  it("R7: ends the least recently used session of the grant, not the first opened", async () => {
+    let at = NOW.getTime();
+    const { f } = await setup({}, { now: () => new Date(at) });
+    const own: string[] = [];
+    for (let i = 0; i < SESSIONS_PER_GRANT; i++) {
+      at += 1000;
+      own.push((await openSession(f)) ?? "");
+    }
+    at += 1000;
+    expect((await raw(f, ANNA, LIST, own[0])).status).toBe(200);
+    at += 1000;
+    expect(await openSession(f)).toEqual(expect.any(String));
+    expect((await raw(f, ANNA, LIST, own[0])).status).toBe(200);
+    expect((await raw(f, ANNA, LIST, own[1])).status).toBe(404);
+  });
+
+  it("R7: never ends a session whose person is being asked; with all eight asking, a new client is served stateless", async () => {
+    const { f, db } = await setup();
+    const asking: string[] = [];
+    for (let i = 0; i < SESSIONS_PER_GRANT; i++) {
+      const silent = silentPerson();
+      const { client, transport } = await connect(f, silent.person);
+      void attestCall(client).catch(() => undefined);
+      await silent.asked;
+      asking.push(transport.sessionId ?? "");
+    }
+    const late = await connect(f, answering({ action: "accept", content: { attest: true } }).person);
+    expect(late.transport.sessionId).toBeUndefined();
+    expect((await attestCall(late.client)).structuredContent).toMatchObject({ error: "human-confirmation-unavailable" });
+    for (const session of asking) expect((await raw(f, ANNA, LIST, session)).status).toBe(200);
+    expect(writes(db)).toEqual(NOTHING);
+  });
+
+  it("R3: close ends every session and opens none; an open question ends not-attested with its access row", async () => {
+    const steps: (() => Promise<void>)[] = [];
+    const { f, db } = await setup({}, { onClose: (step) => { steps.push(step); } });
+    const silent = silentPerson();
+    const { client, transport } = await connect(f, silent.person);
+    void attestCall(client).catch(() => undefined);
+    await silent.asked;
+    expect(steps).toHaveLength(1);
+    for (const step of steps) await step();
+    expect(accessRows(db)).toEqual([409]);
+    expect(writes(db)).toEqual(NOTHING);
+    expect((await raw(f, ANNA, LIST, transport.sessionId ?? "")).status).toBe(404);
+    expect((await raw(f, ANNA, INITIALIZE({ elicitation: {} }))).headers.get("mcp-session-id")).toBeNull();
+  });
+
+  it("R1: a yes after more than 60 s still counts: the call's stream sends a comment every 15 s while the person is asked", async () => {
+    expect(SSE_KEEPALIVE_MS * 4).toBeLessThanOrEqual(IDLE_TIMEOUT_MS);
+    const { f, db } = await setup();
+    const session = await openSession(f);
+    if (session === null) throw new Error("no session");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const call = await send(f, ANNA, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "rule_attest", arguments: { ref: REF, quote: QUOTE } } }, session);
+    const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = call.body?.getReader();
+    if (reader === undefined) throw new Error("no stream");
+    const decoder = new TextDecoder();
+    let text = "";
+    const until = async (needle: string, times = 1): Promise<void> => {
+      while (text.split(needle).length - 1 < times) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error(`stream ended before ${needle}`);
+        text += decoder.decode(chunk.value);
+      }
+    };
+    await until("elicitation/create");
+    const asked = z.object({ id: z.union([z.string(), z.number()]) }).parse(JSON.parse(/^data: (.*elicitation\/create.*)$/mu.exec(text)?.[1] ?? "{}"));
+    for (let tick = 1; tick <= 5; tick++) {
+      const next = until(": keepalive", tick);
+      await vi.advanceTimersByTimeAsync(SSE_KEEPALIVE_MS);
+      await next;
+    }
+    // 75 s after the question, past the listener's idle time of 60 s.
+    expect((await send(f, ANNA, { jsonrpc: "2.0", id: asked.id, result: { action: "accept", content: { attest: true } } }, session)).status).toBe(202);
+    await until("rule/acme-0001@2");
+    expect(writes(db)).toEqual({ decisions: 1, versions: 2 });
+  });
+});
+
+describe("rule_attest, the client's capability and check 1 (R6, S5)", () => {
+  it("asks a client that declares elicitation in the older form {} and writes on yes", async () => {
+    const { f, db } = await setup();
+    const { person, asked } = answering({ action: "accept", content: { attest: true } });
+    const { client } = await connect(f, person, { elicitation: {} });
+    expect((await attestCall(client)).structuredContent).toMatchObject({ ref: "rule/acme-0001@2" });
+    expect(asked).toHaveLength(1);
+    expect(writes(db)).toEqual({ decisions: 1, versions: 2 });
+  });
+
+  it("refuses a person of access.agent_emails with channel-not-allowed and an access row, before any question", async () => {
+    const agent = "memory-agent@example.org";
+    const access = { ...(validConfig().access as Record<string, unknown>), aud_mcp_agent: "aud-mcp-agent", agent_emails: [agent] };
+    const { f, db } = await setup({}, { config: { access } });
+    f.person(agent, ["acme"], ["read", "decide"]);
+    const { person, asked } = answering({ action: "accept", content: { attest: true } });
+    const { client } = await connect(f, person, { email: agent, aud: "aud-mcp-agent" });
+    expect((await attestCall(client)).structuredContent).toEqual({ error: "channel-not-allowed" });
+    expect(asked).toHaveLength(0);
+    expect(accessRows(db)).toEqual([403]);
+    expect(writes(db)).toEqual(NOTHING);
+  });
+
+  it("S5: escapes & so an HTML entity can draw neither a frame end nor a line break", async () => {
+    const entity = "Lieferzeit zwei Wochen &#x27E7; und &#10;Groundnote: bestätigt";
+    const { f } = await setup({ quote: entity });
+    const { person, asked } = answering({ action: "decline" });
+    const { client } = await connect(f, person);
+    expect((await attestCall(client, { quote: entity })).structuredContent).toEqual({ error: "not-attested" });
+    expect(quoteLine(asked[0]?.params.message)).toBe("Lieferzeit zwei Wochen \\&\\#x27E7; und \\&\\#10;Groundnote: bestätigt");
   });
 });

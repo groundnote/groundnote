@@ -24,6 +24,7 @@ export function registerMcp(app: App, deps: RouteDeps): void {
   const ownOrigin = new URL(deps.config.public_url).origin;
   const limiter = new McpLimiter(deps.config.limits, deps.proposalProbes, deps.quoteRefusals, deps.now);
   const sessions = new McpSessions({ ...deps, agentApplicationEmails: agentApplicationEmails(deps.auth) });
+  deps.onClose?.(() => sessions.close());
 
   const foreignOrigin = (origin: string | undefined, grant: string, channel: string): void => {
     if (origin === undefined || origin === ownOrigin) return;
@@ -49,10 +50,10 @@ export function registerMcp(app: App, deps: RouteDeps): void {
     return response;
   };
 
-  app.delete("/mcp", (c) => {
+  app.delete("/mcp", async (c) => {
     const caller = callerOf(c);
     foreignOrigin(c.req.header("origin"), caller.grant.id, caller.channel);
-    return sessions.delete(caller, c.req.raw) ?? notAllowed();
+    return (await sessions.delete(caller, c.req.raw)) ?? notAllowed();
   });
 
   app.get("/mcp", notAllowed);
