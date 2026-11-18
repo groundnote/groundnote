@@ -376,11 +376,14 @@ export const DOCS_NAV = [
 ];
 
 // Package reports, proposals and repository administration are for contributors; they stay on GitHub.
+// guide/holder-release.md is for the operator proof of release on a test instance and stays in the repository for now
+// (architecture.md §16.18 4i-6c, decided by the coordinator, 2026-11-18).
 export const EXCLUDED = [
   "brand/research.md",
   "brand/repo-settings.md",
   "entscheidungen.md",
   "github-setup.md",
+  "guide/holder-release.md",
   "memory/README.md",
   "memory/entity-merge.md",
   "memory/extraction.md",

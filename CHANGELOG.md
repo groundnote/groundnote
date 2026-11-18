@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Release on the always-on holder (architecture.md §16.18 4i-6c, D444): with the `release` block in
+  `groundnote-holder.json` (and the integrity gate and the own unwrap) `keyholder run` asks the host for release
+  requests in a loop of its own, one at a time, decides each, journals it and hands the value to its sink, an
+  `endpoint:<id>` of the block or `caller`. After a denial it waits a minute before it asks again. Without the block it
+  asks for nothing, as before; no example or deploy file sets it. `keyholder list` shows `release on`, and doctor's
+  new row `sealed-holder-release` warns while a holder says so. The guide `docs/guide/holder-release.md` (test
+  instance only) stays in the repository.
+
 - MCP release tools of the sealed store (architecture.md §16.15 5e, D440): `sealed_release` `{ref, operation, sink,
   version?}` and `sealed_release_status` `{ref, release_id, wait?}` ask and read a release as
   `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid` do, through the same functions. A value
@@ -233,6 +241,12 @@ All notable changes to this project are documented here. The format follows
   holder's switch as `sealed-holder-integrity`.
 
 ### Breaking
+
+- The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `release` (`on` or `off`,
+  whether the holder made its wiring of release), and the host refuses a hello without it (architecture.md §16.18
+  4i-6c, k3, decided by the coordinator, 2026-11-18). Update the host and every always-on holder together: a holder
+  of an earlier version gets `400 validation-failed` on its hello from this host, and a holder of this version gets
+  the same from an earlier host, so its polls fail with `sealed-holder-channel-failed` until both run the same release.
 
 - Key-holder channel: the hello (`POST /keyholder/v1/hello`), the poll (`GET /keyholder/v1/requests`) and the signed
   `SealedReleaseOutcome` carry the head of the holder's journal (`journal_lines`, `journal_sha256`, `journal_prev`,

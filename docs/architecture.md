@@ -3956,7 +3956,9 @@ coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, st
 characters; `verify` `on` or `off`, added by 4e-2 and decided by the coordinator on 2026-11-13; `integrity` `on` or `off`,
 the holder's `integrity_gate`, required, host and holder updated together, added by 16.16 4f-1e-2b-2 and decided by the
 coordinator, 2026-11-17; `journal_lines`, `journal_sha256` and `journal_prev`, the head of the holder's journal, required,
-host and holder updated together, added by 16.18 4i-4a and decided by the coordinator, 2026-11-18); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
+host and holder updated together, added by 16.18 4i-4a and decided by the coordinator, 2026-11-18; `release` `on` or
+`off`, whether the holder made its wiring of release, required, host and holder updated together, added by 16.18 4i-6c
+and decided by the coordinator, 2026-11-18, k3); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
 `x-groundnote-channel-signature`; `since` keeps an epoch received after it or with a pin confirmation received after it.
 Body limit 64 KiB (`413 payload-too-large`), before the message is read.
 
@@ -8453,7 +8455,8 @@ head checked only after its signature, two heads per holder and `state_id` (deci
 4i-4b built 2026-11-18 ("As built, 4i-4b" below); 4i-4c built 2026-11-18 ("As built, 4i-4c" below), proposed for the
 review; 4i-5 built 2026-11-18 ("As built, 4i-5" below), proposed for the review; 4i-6 cut in 4i-6a to 4i-6c (decided
 by the coordinator, 2026-11-18, "Cut of 4i-6" below); 4i-6a built 2026-11-18 ("As built, 4i-6a" below), proposed for
-the review; 4i-6b built 2026-11-18 ("As built, 4i-6b" below), proposed for the review; 4i-6c not built.** 4i of 16.14 (release on the
+the review; 4i-6b built 2026-11-18 ("As built, 4i-6b" below), proposed for the review; 4i-6c built 2026-11-18 ("As
+built, 4i-6c" below), proposed for the review; 4i-7 open.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -9315,6 +9318,55 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   tests and 250 of docs; should it pass 1500 lines, the docs of w22 go to a fourth part 4i-6d, after which the guide
   names release.
 
+**As built, 4i-6c** (2026-11-18). `src/holder/run.ts` (`requestLoop`, `requestsPath`, `runEnd`, `endRun` with the
+loop, the hello's `release`), `src/sealed/channel.ts` (`ChannelHello.release`, `HolderPresence.release`),
+`src/ops/keyholder-app.ts` and `src/ops/cli-keyholder.ts` (`release` in `keyholder list`), `src/ops/doctor/channel-checks.ts`
+and `src/ops/schemas.ts` (`sealed-holder-release`), the code `sealed-holder-run-ended` in `src/holder/config.ts`, the
+guide `docs/guide/holder-release.md` (in `EXCLUDED` of `site/src/docs-nav.mjs`, so the site does not render it, and not
+in `llms.txt`). `src/http/keyholder-channel.ts` is unchanged: it parses the hello with `ChannelHello` and hands it to
+the presence. Release asks for requests only where the wiring of 4i-6b was made, that is with the block and the own
+unwrap. Choices beyond the cut, proposed for the review:
+
+- w1, w2: `runHolder` starts `requestLoop` after `integrity.prepare()` only when `releaseOf` made the wiring. Each ask
+  sends the spool (`ReleaseOutcomes.flush`), then asks `GET /keyholder/v1/requests?wait=30&state_id=…&journal_lines=…`
+  `&journal_sha256=…&journal_prev=…` through `ChannelQueue.headed` with `ReleaseDecisions.head()` and `CHANNEL_ANSWER`.
+  `204` asks again at once; `200` with a `ReleaseTask` releases it; a `200` that is none, any other status and a
+  `HolderError` of the channel, the spool or the release log `holder-release-poll` with the status or the code and
+  wait `POLL_MS`. A throw that is no `HolderError` ends the loop and the run: the run's end is aborted, the lock goes,
+  and `runHolder` throws it.
+- w8: `POLL_MS` after every denial, a denial the memory keeps included.
+- w21 (a, decided by the orchestrator): there is no command `keyholder status`; `keyholder list` is the host's view of
+  its holders, so it carries `release` in `--json` and `release on` in the holder's channel line.
+- w25, S3: `runEnd(signal)` makes the one controller of the run's end, whose reason is the `HolderError`
+  `sealed-holder-run-ended` both after SIGTERM and from `endRun`; the request loop, the poll loop, the poll and the
+  integrity round take its signal. `endRun` aborts it, waits for the loop, then drains the notifier and the state's
+  writer and frees the lock.
+- Residuals, entered into the contract by the orchestrator on the coordinator's order (2026-11-18): the hello waits in
+  the channel's queue behind the long poll, up to `REQUEST_WAIT_CEILING_S` plus the request's deadline, which the
+  heartbeat's bound of a round absorbs; an endpoint's attempt is not cut by the run's end, so `endRun` may wait up to
+  `HTTPS_TIMEOUT_MS` for it; a host that answers the poll `204` at once makes the holder sign one request per round
+  trip, since the cut waits only after a denial, a failure, `409` and `503`.
+- Tests: `test/holder/request-loop.test.ts` (an `endpoint` and a `caller` release end to end through the loop with the
+  wiring `run` makes: journal line, outcome stored on the host, report stored, the event, no value in the host's
+  bodies, the events or `state_dir`, the value once to the requester; a stop set while the loop runs refuses the next
+  request with `stopped`; the pace after an invalid operation, confirmation and `SealedDates`; the reason of the run's
+  end; a report cut by the run's end gives `reported: false` and `sealed-release-unreported`; the run's end while a
+  frame is sent ends the loop before the lock goes and keeps the outcome), `test/holder/client.test.ts` (`runHolder`
+  against a counting host: no request poll and `release: off` without the block and with the block but without the
+  own unwrap, a poll and `release: on` with both), `test/sealed/channel.test.ts` (a hello without `release` or with
+  another value is 400), `test/ops/doctor-channel.test.ts`, `test/ops/keyholder.test.ts`. Each red under its mutation:
+  the loop not started, the hello's `release` from `config.release`, the wait after a denial removed, `caller` sent to
+  the endpoint sink, `release` optional in `ChannelHello`, a bare abort in `runEnd`, `endRun` not waiting for the loop,
+  doctor's row always `ok`.
+- To settle before 4j (entered on the coordinator's order, 2026-11-18): should signers confirm a second hash for the
+  same version at a re-seal, the class of `sealed-release-hash-pin` (a signed alarm, not one of `UNSIGNED_ALARMS`, see
+  round 1 of the 4i-6b review) is to be looked at again.
+
+**As built, 4i** (2026-11-18): 4i-1 to 4i-6c built, each proposed for its review. With the `release` block, the
+integrity gate and the own unwrap, `keyholder run` asks for release requests one at a time, decides each on its own
+state (the steps of 4i-2 and 4i-3), journals it, spools its signed outcome, hands the value to an `endpoint` of the
+block or to `caller`, and sends its events; without the block it asks for nothing. The operator proof 4i-7 is open.
+
 Decided by the coordinator, 2026-11-18:
 - The cut in 4i-6a, 4i-6b and 4i-6c as above.
 - k1 (w14), option A: the host checks the repeat and the grace before the part; after the grace an outcome is answered
@@ -9374,6 +9426,23 @@ release checklist do not belong to this repository: they lie in the operator's o
 the orchestrator, 2026-11-17). Proposed form: a further mode of `tresor-nachweis.sh` run on the always-on holder, as
 its 4e-3 row is. Its entry: a row of the proof table in `docs/release-checklist.md` (where, command, "§16.18 4i-7"),
 and its result recorded under 4i-7 here.
+
+Made exact with 4i-6c (proposed for the review; the mode's name `--freigabe` is the orchestrator's): the mode
+`tresor-nachweis.sh --freigabe --groundnote <gn>` on the always-on holder against the test instance, in this order, each
+step ending the run with the step's name when it fails:
+1. The holder file has no `release` block and `keyholder list` on the host shows no `release on` (c1 before the run).
+2. A local test endpoint on the holder's machine with a TLS key made for the run, the block with that endpoint and the
+   default caps written into the holder file, the service restarted; `keyholder list` shows `release on` and doctor
+   warns `sealed-holder-release`.
+3. An invented `standard` value sealed in the test scope, its fixture `SealedConfirm` (R15), a signed operation with
+   the hardware key naming the requester grant and the endpoint, and one request for it: the endpoint gets the value
+   once, the journal has its `release` line, the release audit shows `released` and the report, the notifier has
+   `sealed-release`, and no form of the value (raw, base64, base64url, hex) is in `state_dir`, the holder's log or the
+   host's log.
+4. `keyholder stop --reason` while the service runs, then a new request: `release-denied`, the outcome's reason
+   `stopped`, nothing at the endpoint; then `keyholder resume`.
+5. The block removed, the service restarted; at its end the run checks that the holder file has no `release` block and
+   that `keyholder list` shows `release` `off` after the next hello, and writes its result file.
 
 **Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
 them touch `src/holder/release.ts`.
