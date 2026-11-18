@@ -7,7 +7,7 @@ import type { DatedVersion } from "../sealed/dates.js";
 import { VALUE_BUCKET, type SealedEnvelope } from "../sealed/envelope.js";
 import { operationLifetime, revocationState, verifyOperation } from "../sealed/operation.js";
 import { SEALED_REF } from "../sealed/ref.js";
-import { SealedScopeName, SealedSid, type RecipientSet, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
+import { SealedScopeName, SealedSid, type JournalHead, type RecipientSet, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import { envelopeOf, newDates, passingSshFailure, pinnedDates, withPlaintext } from "./blob-checks.js";
 import type { ReleaseBlock } from "./config.js";
 import type { DecryptCode, DecryptPort } from "./decrypt.js";
@@ -290,6 +290,15 @@ export class ReleaseDecisions {
    */
   decide<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
     return this.queue.run(() => this.inTurn(task, after));
+  }
+
+  /**
+   * The journal's head with the `state_id` for a hello or a poll, read in a turn of the queue (decision (a) of the 4i-4a
+   * security round, 2026-11-18): a release in flight has written its line and recorded its outcome first, so no hello or
+   * poll carries a head below an outcome made already, which the host would mark as a step back (fail-closed).
+   */
+  head(): Promise<JournalHead> {
+    return this.queue.run(() => ({ state_id: this.deps.state.current().state_id, ...this.deps.state.journal().head() }));
   }
 
   private async inTurn<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {

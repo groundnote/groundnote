@@ -445,6 +445,27 @@ describe("the signed outcome (16.18 4i-4b)", () => {
     for (const task of tasks) expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toMatchObject({ outcome: "released" });
   });
 
+  it("reads the head of a poll beside a release in the decisions' queue, so the host never marks the holder (decision (a) of the 4i-4a security round)", async () => {
+    const f = await host();
+    const { port } = await listener(f);
+    const channel = client(f, port);
+    const h = holder(f, await holderState(), channel);
+    const id = await request(f);
+    const task = await poll(channel, h.state);
+    const next = await request(f);
+    const releasing = h.outcomes.release(h.decisions, task, sink().handOver);
+    const reading = h.decisions.head();
+    expect(await releasing).toMatchObject({ verdict: "released" });
+    expect(readRelease(f.stores.scopes.open("acme"), id)?.outcome).toMatchObject({ outcome: "released" });
+    const head = await reading;
+    expect(head).toEqual({ state_id: h.state.current().state_id, ...h.state.journal().head() });
+    const query = (at: typeof head): string => `/keyholder/v1/requests?state_id=${at.state_id}&journal_lines=${String(at.journal_lines)}&journal_sha256=${at.journal_sha256}&journal_prev=${at.journal_prev}`;
+    const polled = await channel.request("GET", query(head));
+    expect(polled.status).toBe(200);
+    expect(ReleaseTask.parse(polled.body).release_id).toBe(next);
+    expect((await channel.request("GET", query(await h.decisions.head()))).status).toBe(204);
+  });
+
   it("a denial without a journal line is sent once and never spooled (d7)", async () => {
     const f = await host();
     const { port } = await listener(f);
