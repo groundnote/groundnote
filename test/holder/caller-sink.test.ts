@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { HolderClient, type ChannelAnswer } from "../../src/holder/client.js";
 import { HolderError } from "../../src/holder/config.js";
-import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes, SETTLED, type OwnPass, type RefusedOutcome } from "../../src/holder/outcomes.js";
+import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes, SETTLED, type HeldOutcome, type OwnPass, type RefusedOutcome } from "../../src/holder/outcomes.js";
 import { CALLER_RETRY_MS, CallerSink, releaseToCaller } from "../../src/holder/sinks.js";
 import { readSpool, SignedLine, type OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
@@ -531,11 +531,12 @@ function thrownBy(act: () => unknown): unknown {
 const TAKEN: ChannelAnswer = { status: 201, body: { stored: true } };
 
 /** The real `ReleaseOutcomes` on a holder state with `ids` spooled; plain POSTs answer from `answers`, then 201. */
-async function spooled(ids: string[], answers: number[], onPost: () => void = () => undefined): Promise<{ outcomes: ReleaseOutcomes; state: OpenedState; events: string[]; refused: RefusedOutcome[] }> {
+async function spooled(ids: string[], answers: number[], onPost: () => void = () => undefined): Promise<{ outcomes: ReleaseOutcomes; state: OpenedState; events: string[]; refused: RefusedOutcome[]; held: HeldOutcome[] }> {
   const state = await holderState();
   for (const id of ids) await state.appendSpool(OUTCOME_SPOOL, spoolLine(id));
   const events: string[] = [];
   const refused: RefusedOutcome[] = [];
+  const held: HeldOutcome[] = [];
   const outcomes = new ReleaseOutcomes({
     instance: "inst-a",
     holder: holderKeys().id,
@@ -546,15 +547,18 @@ async function spooled(ids: string[], answers: number[], onPost: () => void = ()
         events.push(`post ${SealedReleaseOutcome.parse(JSON.parse(SignedLine.parse(body).statement)).release_id}`);
         onPost();
         const status = answers.shift() ?? 201;
-        return Promise.resolve({ status, body: status === 409 ? { error: "sealed-outcome-journal-behind" } : null });
+        return Promise.resolve({ status, body: status === 409 ? { error: "sealed-outcome-journal-behind" } : status === 400 ? { error: "sealed-outcome-invalid", reason: "sealed-outcome-part" } : null });
       },
     },
     now: () => NOW,
     refused: (heard) => {
       refused.push(heard);
     },
+    held: (heard) => {
+      held.push(heard);
+    },
   });
-  return { outcomes, state, events, refused };
+  return { outcomes, state, events, refused, held };
 }
 
 const spoolIds = (state: OpenedState): string[] => readSpool(state.dir, OUTCOME_SPOOL).map((line) => SealedReleaseOutcome.parse(JSON.parse(SignedLine.parse(JSON.parse(line)).statement)).release_id);
@@ -655,6 +659,8 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
     await kept.outcomes.flush();
     expect(kept.refused).toEqual([]);
     expect(spoolIds(kept.state)).toEqual([EARLIER]);
+    // The 400 that holds up the spool reaches the port `held` with the host's reason; the 503 does not (w14, 4i-6b).
+    expect(kept.held).toEqual([{ release_id: EARLIER, status: 400, code: "sealed-outcome-part" }]);
   });
 
   it("a last spool line cut by a crash throws sealed-holder-outcome-spool-broken before anything is sent, and stays (w12)", async () => {
@@ -674,10 +680,10 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
   it("a second ReleaseOutcomes for the same state throws sealed-holder-release-twice (w4)", async () => {
     const s = await spooled([], []);
     const again = (): ReleaseOutcomes =>
-      new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: s.state, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined });
+      new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: s.state, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined, held: () => undefined });
     expect(thrownBy(again)).toMatchObject({ code: "sealed-holder-release-twice" });
     const other = await holderState();
-    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: other, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined })).not.toThrow();
+    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: other, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined, held: () => undefined })).not.toThrow();
   });
 });
 

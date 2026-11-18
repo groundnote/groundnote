@@ -183,7 +183,16 @@ export interface Denied {
   reason: Reason;
   code: string;
   alarm: ReservedCode | AfterLineAlarm | null;
+  /**
+   * Set on a denial the memory kept: scope, `op` and `ref` of the request that was checked. The memory answers by release
+   * id before any check, so a later request with the same id may name others; its events take these (S1 of the 4i-6b
+   * security review).
+   */
+  checked?: DeniedPlace;
 }
+
+/** Where a denial was decided: the checked request's scope, `op` and `ref`. */
+export type DeniedPlace = Pick<ReleaseTask, "scope" | "op" | "ref">;
 /** Every step up to the kind floor passed: the operation, its ref entry, the strict epoch and the request's revocations. */
 export interface Passed {
   verdict: "pass";
@@ -433,7 +442,7 @@ export class ReleaseDecisions {
   }
 
   private unjournaled(task: ReleaseTask, denied: Denied): Denied {
-    if (denied.reason !== "replay") this.denied.set(task.release_id, denied);
+    if (denied.reason !== "replay") this.denied.set(task.release_id, { ...denied, checked: { scope: task.scope, op: task.op, ref: task.ref } });
     return denied;
   }
 

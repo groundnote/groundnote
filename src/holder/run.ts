@@ -3,21 +3,25 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Logger } from "../log.js";
 import type { SealedContext } from "../sealed/chain.js";
 import { trustedSshKeygen } from "../sealed/keygen-path.js";
-import type { RecipientSet } from "../sealed/statements.js";
-import { HolderClient } from "./client.js";
+import type { ReleaseTask } from "../sealed/channel.js";
+import type { JournalHead, RecipientSet } from "../sealed/statements.js";
+import { ChannelQueue, HolderClient, type ChannelAnswer } from "./client.js";
 import { directListenParts } from "../sealed/direct.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
 import { signingKeyPort, startDirect, type DirectListener } from "./direct.js";
 import type { EventInput } from "./event-schema.js";
-import { alarmEvents, BoundedOnce, Notifier } from "./events.js";
+import { alarmEvents, BoundedOnce, heldEvents, Notifier, refusedEvents, releaseEvents, spoolBrokenEvents, type ReleaseAnswer } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
-import { IntegrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
+import { IntegrityGate, integrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
 import { holderHost, readMachineId } from "./lock.js";
+import { outcomeSigner, ReleaseOutcomes, type OutcomeDeps } from "./outcomes.js";
 import { ownAuthKey } from "./own-key.js";
 import type { HttpsTransport } from "./https.js";
 import { applyChains, ChainsAnswer, type PinReport } from "./pins.js";
-import { HeldRevocations, relayRound, rewindAfterPins, servedStrict, verifyBySshKeygen } from "./revocations.js";
+import { ReleaseDecisions } from "./release.js";
+import { HeldRevocations, relayRound, rewindAfterPins, servedStrict, unlistedScopes, verifyBySshKeygen } from "./revocations.js";
+import { CallerSink, deliverySigner, EndpointSink, releaseToCaller, releaseToEndpoint, type CallerRelease, type EndpointRelease } from "./sinks.js";
 import { openState, type OpenedState } from "./state.js";
 import { StopWatch } from "./stop.js";
 import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./verify.js";
@@ -107,9 +111,152 @@ interface Loop {
   verify: { deps: VerifyDeps; deferred: DeferredBlobs } | null;
   /** Null unless the holder's file sets `integrity_gate`: then the holder neither asks nor writes nor stops for it. */
   integrity: IntegrityGate | null;
-  /** The revocations held, shared with the direct listener, and the relay's cursor (R14). */
+  /** The revocations held, shared with the direct listener and the decisions of release, and the relay's cursor (R14). */
   held: HeldRevocations;
   relay: { since: string | null };
+  /** The one queue of hello, poll, outcome, frame and report (16.18 4i-6b, w6). */
+  channel: ChannelQueue;
+  /** Null without the `release` block: then nothing of release is made. */
+  release: ReleaseWiring | null;
+}
+
+/** What a hello says besides the journal's head. */
+export interface HelloFields {
+  machine: string;
+  process: string;
+  verify: "on" | "off";
+  integrity: "on" | "off";
+}
+
+/** The hello through the channel's queue, its head read in the queue's turn right before it is sent (w5, w6). */
+export function hello(channel: Pick<ChannelQueue, "headed">, fields: HelloFields, head: () => Promise<JournalHead>, signal: AbortSignal): Promise<ChannelAnswer> {
+  return channel.headed(head, (read) => ({ method: "POST", path: "/keyholder/v1/hello", body: { ...fields, ...read } }), signal);
+}
+
+/**
+ * The head a hello carries (w5): with release through `ReleaseDecisions.head()`, in the decisions' turn, so it never lies
+ * below an outcome made already (decision (a) of the 4i-4a security round); without it from the state, as before.
+ */
+export function helloHead(state: Pick<OpenedState, "current" | "journal">, release: Pick<ReleaseWiring, "decisions"> | null): () => Promise<JournalHead> {
+  if (release !== null) return () => release.decisions.head();
+  return () => Promise.resolve({ state_id: state.current().state_id, ...state.journal().head() });
+}
+
+/** The one wiring of release under `run` (16.18 4i-6b): made only with the `release` block. */
+export interface ReleaseWiring {
+  decisions: ReleaseDecisions;
+  outcomes: ReleaseOutcomes;
+  endpoint: EndpointSink;
+  caller: CallerSink;
+  /** One release into an `endpoint` sink, its events sent (4i-6c picks the sink by `task.sink`). */
+  toEndpoint: (task: ReleaseTask) => Promise<EndpointRelease>;
+  /** One release into `caller`, its events sent. */
+  toCaller: (task: ReleaseTask) => Promise<CallerRelease>;
+}
+
+/**
+ * What the wiring takes. Nothing of the test seam of both sinks: it has no way in from `run` (w19). `state` is the
+ * opened state itself, never a copy, so the one-per-state check of `ReleaseDecisions` and `ReleaseOutcomes` holds (S4 of
+ * the 4i-6a security review).
+ */
+export interface ReleaseWiringInput {
+  config: HolderConfig;
+  keygen: string;
+  signEnv: HolderRuntime["signEnv"];
+  state: OpenedState;
+  /** The run's `HeldRevocations`, through which the relay and the direct path hold revocations (w7). */
+  held: HeldRevocations;
+  channel: ChannelQueue;
+  /** The own unwrap of 4e-2. */
+  decrypt: DecryptPort;
+  /** `integrityGate()` of 16.16 with the run's gate. */
+  gate: () => Promise<"ok" | "off" | "refused">;
+  now: () => Date;
+  /** The run's end, for the wait of `caller` (w25). */
+  signal: AbortSignal;
+  /** Spools and sends events; never rejects (`send` of the run). */
+  send: (events: readonly EventInput[]) => Promise<void>;
+  /** The run's `BoundedOnce`. */
+  once: Pick<BoundedOnce, "first">;
+  log: Pick<Logger, "error">;
+}
+
+/**
+ * The ports `refused` and `held` of `ReleaseOutcomes`: each maps what it hears to events and sends them without waiting.
+ * Neither throws, whatever the mapping or the send does (S2 of the 4i-6a security review): `refused` runs before the
+ * outcome is dropped, and a throw there would keep it in the spool.
+ */
+export function outcomePorts(input: Pick<ReleaseWiringInput, "send" | "once" | "log">): Pick<OutcomeDeps, "refused" | "held"> {
+  const emit = (events: () => EventInput[]): void => {
+    try {
+      void input.send(events());
+    } catch (error) {
+      input.log.error("holder-release-event-failed", { name: error instanceof Error ? error.name : "unknown" });
+    }
+  };
+  return {
+    refused: (refused) => {
+      emit(() => refusedEvents(refused));
+    },
+    held: (held) => {
+      emit(() => heldEvents(held, input.once));
+    },
+  };
+}
+
+/**
+ * Runs one release and sends its events. A spool found broken (w12) is sent as its event before the error goes on, also
+ * when the value was delivered to an endpoint already and the answer that would say so is lost (S4 of the 4i-6a
+ * security review).
+ */
+async function evented<R>(input: Pick<ReleaseWiringInput, "send" | "once">, task: ReleaseTask, run: () => Promise<R>, as: (result: R) => ReleaseAnswer): Promise<R> {
+  let result: R;
+  try {
+    result = await run();
+  } catch (error) {
+    if (error instanceof HolderError && error.code === "sealed-holder-outcome-spool-broken") await input.send(spoolBrokenEvents(task, input.once));
+    throw error;
+  }
+  await input.send(releaseEvents(task, as(result), input.once));
+  return result;
+}
+
+/**
+ * Makes, only with the `release` block, the one `ReleaseDecisions` (with the run's `HeldRevocations`, `release.caps`,
+ * `release.endpoints`, the gate, the list check of V1 and the own unwrap), the one `ReleaseOutcomes`, the `EndpointSink`
+ * with the same `release.endpoints` (w18) and the `CallerSink`, all sending through the channel's queue (w6, w7). Without
+ * the block it makes nothing.
+ */
+export function releaseWiring(input: ReleaseWiringInput): ReleaseWiring | null {
+  const { config, state, held, keygen, channel, now } = input;
+  const { release } = config;
+  if (release === undefined) return null;
+  const listCheck = { state, held, keygen, instance: config.instance, holder: config.holder };
+  const decisions = new ReleaseDecisions({
+    instance: config.instance,
+    keygen,
+    state,
+    held,
+    caps: release.caps,
+    endpoints: release.endpoints,
+    verifyRevocation: verifyBySshKeygen,
+    listed: async (scope) => (await unlistedScopes(listCheck, [scope])).length === 0,
+    gate: input.gate,
+    now,
+    decrypt: input.decrypt,
+  });
+  const signing = { keygen, signingKey: config.signing_key, signEnv: input.signEnv };
+  const outcomes = new ReleaseOutcomes({ instance: config.instance, holder: config.holder, state, sign: outcomeSigner(signing), client: channel, now, ...outcomePorts(input) });
+  const endpoint = new EndpointSink({ instance: config.instance, holder: config.holder, endpoints: release.endpoints, sign: deliverySigner(signing), client: channel, now });
+  const caller = new CallerSink({ client: channel, outcomes, now, signal: input.signal });
+  return {
+    decisions,
+    outcomes,
+    endpoint,
+    caller,
+    toEndpoint: (task) => evented(input, task, () => releaseToEndpoint({ decisions, outcomes, sink: endpoint, task }), (result) => ({ sink: "endpoint", result })),
+    toCaller: (task) => evented(input, task, () => releaseToCaller({ decisions, outcomes, sink: caller, task }), (result) => ({ sink: "caller", result })),
+  };
 }
 
 /** The host's relay of revocations (R14), after the pins, so a scope pinned this round is served at once. */
@@ -143,13 +290,9 @@ function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventIn
 async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
   const { runtime } = loop;
   try {
-    const hello = await loop.client.request(
-      "POST",
-      "/keyholder/v1/hello",
-      { machine: loop.machine, process: loop.process, state_id: loop.state.current().state_id, verify: loop.verify === null ? "off" : "on", integrity: loop.integrity === null ? "off" : "on", ...loop.state.journal().head() },
-      signal,
-    );
-    if (hello.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(hello.status)}`);
+    const fields: HelloFields = { machine: loop.machine, process: loop.process, verify: loop.verify === null ? "off" : "on", integrity: loop.integrity === null ? "off" : "on" };
+    const said = await hello(loop.channel, fields, helloHead(loop.state, loop.release), signal);
+    if (said.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(said.status)}`);
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
     if (report.ignored > 0) runtime.log.warn("holder-scopes-ignored", { count: report.ignored });
     await send(loop, [...report.pinned.map((pin): EventInput => ({ code: "sealed-epoch-pinned", scope: pin.scope, reason: pin.ground })), ...alarmEvents(report.alarms, loop.alarmed)]);
@@ -224,6 +367,20 @@ function decryptOf(runtime: HolderRuntime): DecryptPort | { code: "sealed-age-mi
   return ageDecrypter(age.age);
 }
 
+/**
+ * The wiring of release under `run`, with the runtime's parts. With the block but without the own unwrap (`age` did not
+ * pass its check) nothing of release is made, since nothing could be opened, and the run logs why.
+ */
+export function releaseOf(input: Omit<ReleaseWiringInput, "config" | "signEnv" | "now" | "log" | "decrypt"> & { runtime: HolderRuntime; decrypt: ReturnType<typeof decryptOf> }): ReleaseWiring | null {
+  const { runtime, decrypt, ...rest } = input;
+  if (runtime.config.release === undefined) return null;
+  if (typeof decrypt !== "function") {
+    runtime.log.warn("holder-release-off", { code: decrypt.code });
+    return null;
+  }
+  return releaseWiring({ ...rest, config: runtime.config, signEnv: runtime.signEnv, now: runtime.now, log: runtime.log, decrypt });
+}
+
 /** Whether the alarm `sealed-holder-verify-off` is due again: once per heartbeat period while verification is off. */
 export function verifyOffDue(lastAt: number | null, now: number): boolean {
   return lastAt === null || now - lastAt >= HEARTBEAT_INTERVAL_MS;
@@ -252,7 +409,8 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   });
   // SIGTERM cuts a send at once; `end` also where the run ends by an error.
   const end = new AbortController();
-  const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now, signal: AbortSignal.any([signal, end.signal]) });
+  const ending = AbortSignal.any([signal, end.signal]);
+  const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now, signal: ending });
   const verify =
     typeof decrypt === "function"
       ? { deps: { keygen: ctx.keygen, instance: config.instance, holder: config.holder, signingKey: config.signing_key, signEnv: runtime.signEnv, state, decrypt, memory: new VerifyMemory(), now: runtime.now }, deferred: new DeferredBlobs() }
@@ -264,7 +422,10 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     config.integrity_gate === true
       ? new IntegrityGate({ state, instance: config.instance, keygen: ctx.keygen, now: runtime.now, log: runtime.log, fetch: (cut) => client.request("GET", INTEGRITY_PATH, undefined, cut), send: sendTo, first: (key) => alarmed.first(key), holderKeys })
       : null;
-  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client, held: new HeldRevocations(state), relay: { since: null } };
+  const held = new HeldRevocations(state);
+  const channel = new ChannelQueue({ client, signal: ending });
+  const release = releaseOf({ runtime, state, held, channel, decrypt, keygen: ctx.keygen, gate: () => integrityGate(integrity, ending), signal: ending, send: sendTo, once: alarmed });
+  const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client, held, relay: { since: null }, channel, release };
   const stopWatching = watchStops(loop, () => {
     stopCheckAt = Date.now();
   });

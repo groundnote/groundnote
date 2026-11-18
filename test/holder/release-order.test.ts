@@ -303,6 +303,15 @@ describe("a flood of one operation (S1 of the 4i-2 review)", () => {
     expect(r.state.journal().has(unsigned.release_id)).toBe(false);
     await r.close();
   });
+
+  it("a denial from the memory carries scope, op and ref of the request that was checked, whatever a request with its id names later (S1 of the 4i-6b security review)", async () => {
+    const r = await rig();
+    const unsigned = task(operationOf(r.b, {}, r.b.other.online));
+    expect(await decide(r, unsigned)).toMatchObject({ code: "sealed-operation-signer" });
+    const checked = { scope: unsigned.scope, op: unsigned.op, ref: unsigned.ref };
+    expect(await decide(r, { ...unsigned, op: "op-bbbbbbbbbbb2", ref: "groundnote:sealed/acme/s0002@1" })).toMatchObject({ code: "sealed-operation-signer", checked });
+    await r.close();
+  });
 });
 
 describe("replay, counts and caps from the journal (B1, B2, proposal §5.7)", () => {
