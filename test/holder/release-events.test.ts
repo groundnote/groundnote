@@ -71,7 +71,7 @@ describe("the events of a release (w11, w9, w15, w16, w24)", () => {
 
   it("an alarm a host raises without a signature goes out once per operation and code; every other alarm each time (w9)", () => {
     const once = new BoundedOnce();
-    const unsigned = ["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure", "sealed-dates-mismatch"] as const;
+    const unsigned = ["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure", "sealed-dates-mismatch", "sealed-release-hash-pin"] as const;
     expect(new Set(unsigned)).toEqual(UNSIGNED_ALARMS);
     for (const alarm of unsigned) {
       const answer = denied(alarm, alarm);
