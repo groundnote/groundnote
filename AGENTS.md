@@ -12,6 +12,8 @@ commands, the expected output, a check and a way back for every step.
 - Never publish the port of a `dev-token` instance on a public interface.
 - Never print, log or commit a token, a key from the key directory or the content of an `.env` file.
 - Ask the operator before anything that leaves the machine: a provider, a connector, a public URL.
+- Never run `groundnote rule attest` and never call `/ops/rules/*/attest`: only the operator confirms a statement, in
+  person at their own terminal.
 - `groundnote doctor` is the check after every change; a red line names its own fix.
 
 ## If you are changing the code

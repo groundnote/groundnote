@@ -42,6 +42,8 @@ export interface OpsFixtureOptions {
   channel?: KeyholderChannelView;
   /** Defaults to `dev-token`. */
   authMode?: OpsDeps["authMode"];
+  /** `access.agent_emails` for `rule attest`; none unless set. */
+  agentApplicationEmails?: ReadonlySet<string>;
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -80,6 +82,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
     memory: options.memory ?? NO_MEMORY,
     sealed: options.sealed ?? null,
     channel: options.channel,
+    trust: { lexical: DEFAULT_OPTIONS, approval: undefined, publicUrl: "https://groundnote.example.org", agentApplicationEmails: options.agentApplicationEmails ?? new Set() },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
     probe: options.probe ?? ((scopes) => probeBackups({ ...base, snapshot: vacuumInto }, scopes)),
