@@ -70,6 +70,7 @@ import {
   SCAN_MAX_CHARS,
   SCRIPT_WORD,
   SENDER_IGNORED_PATTERNS,
+  SENSITIVE_IGNORED_PATTERNS,
   keywordIn,
   matchesOf,
   namesCredential,
@@ -387,7 +388,7 @@ export function classifyFacts(
   const nearPatterns = source.near === undefined ? sPatterns : windowPatterns;
   const touched = new Set(pPatterns.map(classOf));
   const classes = (["payment", ...SENSITIVE_CLASSES] as const).filter((c) => touched.has(c));
-  const sensitiveInP = classes.some((c) => c !== "payment");
+  const sensitiveInP = pPatterns.some((id) => classOf(id) !== "payment" && !SENSITIVE_IGNORED_PATTERNS.includes(id));
 
   const contra: ContradictionId[] = [
     ...(request.supersedes === null ? [] : (["contra-supersedes"] as const)),
@@ -400,7 +401,8 @@ export function classifyFacts(
   const raised = new Set<MandatoryException>();
   if (touched.has("payment")) raised.add("payment");
   if (contra.length > 0) raised.add("contradiction");
-  if (external && (sensitiveInP || nearPatterns.length > 0)) raised.add("external-sensitive");
+  const sensitiveNear = nearPatterns.some((id) => !SENSITIVE_IGNORED_PATTERNS.includes(id));
+  if (external && (sensitiveInP || sensitiveNear)) raised.add("external-sensitive");
   if (detector.length > 0) raised.add("injection");
   if (request.source.kind === "manual") raised.add("unchecked-quote");
   if (doubts.length > 0) raised.add("uncertain");

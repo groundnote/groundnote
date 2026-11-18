@@ -67,9 +67,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r14", () => {
+describe("ruleset r15", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r14");
+    expect(RULESET).toBe("r15");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -950,6 +950,28 @@ describe("r12: external-sensitive on the quoted window (practice test 3, Q1)", (
     expect(whole.exceptions).toContain("external-sensitive");
     expect(whole.patterns.some((p) => p.endsWith("@N"))).toBe(false);
   });
+
+  it("r15: an address alone, beside the quote or in the proposal, raises no external-sensitive; other personal data still does (D448)", () => {
+    const db = scope();
+    const id = "mail:<address@vendor.example>";
+    mail(db, id, [QUOTE, "Rückfragen bitte an einkauf@vendor.example", ...FILLER].join("\n"));
+    const beside = ofMail(db, id);
+    expect(beside.sender).toBe("external");
+    expect(beside.exceptions).not.toContain("external-sensitive");
+    expect(beside.patterns).toEqual(expect.arrayContaining(["pd-email@S", "pd-email@N"]));
+
+    const inProposal = classify(db, proposal({ statement: "Bestellungen gehen an einkauf@vendor.example.", source: { kind: "mail", id, quote: QUOTE, link: null } }), EXTERNAL_CONTEXT);
+    expect(inProposal.exceptions).not.toContain("external-sensitive");
+    expect(inProposal.classes).toEqual(["personal-data"]);
+    expect(inProposal.patterns).toContain("pd-email@P");
+
+    const withSickNote = classify(db, proposal({ statement: "Die Krankmeldung geht an einkauf@vendor.example.", source: { kind: "mail", id, quote: QUOTE, link: null } }), EXTERNAL_CONTEXT);
+    expect(withSickNote.exceptions).toContain("external-sensitive");
+    expect(withSickNote.patterns).toEqual(expect.arrayContaining(["pd-email@P", "pd-kw@P"]));
+
+    mail(db, "mail:<both@vendor.example>", [QUOTE, "Rückfragen bitte an einkauf@vendor.example", SICK, ...FILLER].join("\n"));
+    expect(ofMail(db, "mail:<both@vendor.example>").exceptions).toContain("external-sensitive");
+  });
 });
 
 describe("classify over the scope", () => {
@@ -1044,7 +1066,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r14",
+      ruleset: "r15",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],
