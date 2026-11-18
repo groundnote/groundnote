@@ -3804,7 +3804,12 @@ below (F4 and F5 by the operator).
   with itself as holder (the always-on holder waits for an interactive holder's `SealedPinConfirm`, a recovery
   signer's epoch is pinned at once), a bootstrap only after a person compared it on the holder's machine,
   `sealed-chain-fork` as an alarm with the pin unchanged (the holder side named for PR 4 in 16.5), scope binding, and
-  encryption only to pinned recipients (16.5).
+  encryption only to pinned recipients (16.5). Residual of the first release (E-009, without PR 6; found by the
+  coordinator, 2026-11-18, no change to the code): every chain names an interactive holder and no software confirms for
+  it, so the always-on holder pins a new epoch signed by an online signer never; it stays at `wait-for-confirm` on the
+  epoch pinned before. Only an epoch a recovery signer signed is pinned at once, and the first epoch through
+  `keyholder first-use`. A new epoch of the first release is therefore signed with the recovery signer
+  (`docs/release-checklist.md`).
 - P5 Full `sealed-verify` of every new `standard` blob within minutes by the always-on holder, `SealedAttest` stored as
   `sealed_blob_check`, `verified` of `SealedMeta`, doctor `sealed-unverified` (warn after 24 h, fail after 7 days),
   the alarm for a row without `ok` (16.6, proposal §17).
