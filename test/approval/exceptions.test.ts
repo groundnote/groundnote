@@ -192,11 +192,11 @@ describe("GET /approval/exceptions", () => {
     const debtor = `entity/${createEntity(deps, { type: "department", name: "Buchhaltung", parent_id: null }).entity.id}`;
     const commitment = (due: string) => ({ kind: "commitment", details: { debtor, creditor: null, due, due_basis: "stated" } });
     // Filed in reverse of the expected order, so the order of filing (r.seq) cannot pass the test by itself.
-    // The IBANs are published examples (GB82 and AT61 from the SWIFT IBAN registry), never an account of anyone.
+    // The IBANs are published examples (GB29 and AT61 from the SWIFT IBAN registry), never an account of anyone.
     const filed = [
       ["note", { ...neutral("Zahlungen an DE89 3704 0044 0532 0130 00 laufen über die Hausbank.", "hausbank"), kind: "note" }],
       ["rule", neutral("Zahlbar auf DE12 5001 0517 0648 4898 90 nur nach Freigabe.", "freigabe")],
-      ["contradiction", { statement: "Zahlbar auf GB82 WEST 1234 5698 7654 32, vorher die Lieferzeit der Haken erfragen.", supersedes: adopted.id }],
+      ["contradiction", { statement: "Zahlbar auf GB29 NWBK 6016 1331 9268 19, vorher die Lieferzeit der Haken erfragen.", supersedes: adopted.id }],
       ["due-later", { ...neutral("Einkauf überweist bis Dezember auf DE02 1203 0000 0000 2020 51.", "dezember"), ...commitment("2026-12-15") }],
       ["due-soon", { ...neutral("Einkauf überweist bis Mitte November auf AT61 1904 3002 3457 3201.", "november"), ...commitment("2026-11-16") }],
     ] as const;
