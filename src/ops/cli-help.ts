@@ -42,6 +42,12 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     about: "Retracts a rule version that the policy adopted automatically; a new superseded version ends it. Anything else answers not-auto-adopted: a person revokes it on the approval page.",
     examples: ['groundnote rule retract rule/acme-0012@2 --reason "the person says this was a joke"'],
   },
+  "rule attest": {
+    usage: ["groundnote rule attest <scope> <id>@<n> --as <email>"],
+    about:
+      "Confirms one statement on use as the named person grant (decide and the scope): shows statement, quote, source, date and the hint limit, then asks you to type the rule id. Needs a terminal on stdin and stdout (exit 64 attest-needs-terminal otherwise); no --yes, no --json. A payment exception or a conflict goes to the approval page.",
+    examples: ["groundnote rule attest acme acme-0012@2 --as anna@example.org"],
+  },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
   "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },
   "entity tree": { usage: ["groundnote entity tree <entity-id> [--depth <1-3>] [--page <n>] [--json]"], about: "Shows an entity with its children.", examples: ["groundnote entity tree acme-e0002 --depth 2"] },

@@ -7,6 +7,7 @@ try {
     env: process.env,
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
+    stdoutIsTTY: process.stdout.isTTY,
     // The bin entry is the composition root for `serve`; ops code itself never imports main.
     serve: async () => {
       const { serve } = await import("../main.js");

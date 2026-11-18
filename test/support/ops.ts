@@ -80,6 +80,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
     memory: options.memory ?? NO_MEMORY,
     sealed: options.sealed ?? null,
     channel: options.channel,
+    trust: { lexical: DEFAULT_OPTIONS, approval: undefined, publicUrl: "https://groundnote.example.org" },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
     probe: options.probe ?? ((scopes) => probeBackups({ ...base, snapshot: vacuumInto }, scopes)),

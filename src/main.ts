@@ -278,6 +278,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       feeders,
       sealed,
       channel: channelView,
+      trust: { lexical, approval: config.approval, publicUrl: config.public_url },
       memory: memoryOps({
         config,
         ops: ops.db,

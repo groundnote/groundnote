@@ -57,6 +57,8 @@ export interface CommandIo {
   cwd: string;
   home: string;
   stdin: Stdin;
+  /** Whether stdout is a terminal; absent counts as none (`rule attest` refuses then). */
+  stdoutIsTTY?: boolean;
   /** Injected in tests; a real timer otherwise. */
   sleep?: (ms: number) => Promise<void>;
 }

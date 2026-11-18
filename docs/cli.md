@@ -83,6 +83,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `grants list` | `GET /ops/grants` (new) | ops token | ops |
 | `grants add` | `POST /ops/grants` | ops token | ops |
 | `grants disable` | `POST /ops/grants/:id/disable` | ops token | ops |
+| `rule attest` | `GET /v1/rules/:id`, then `POST /ops/rules/:scope/:id/attest` | api, then ops token | read; the named person grant needs `decide` |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -261,6 +262,21 @@ Thin client of `POST /v1/rules/:id/retract` (docs/approval-modes.md §8). It end
 policy adopted automatically with a new `superseded` version; for anything else the service answers
 `not-auto-adopted` (exit 1), and a person revokes the rule on the approval page. Body:
 `{version, reason}` from the ref and `--reason`.
+
+### `rule attest`
+
+```
+groundnote rule attest <scope> <id>@<n> --as <email>
+```
+
+The operator confirms one statement on use (architecture.md §17.6, V3b). The command reads version `n` with the api
+credential and shows its reference, kind, date, source, statement and quote (foreign text, every control, bidi or
+invisible code point as `[U+XXXX]`) and the hint limit, then asks to type the rule id. Only the typed id sends
+`{version, quote, as}` to `POST /ops/rules/:scope/:id/attest`; `--as` names an active person grant with `decide` and
+the scope. Without a terminal on stdin and on stdout it exits 64 with `attest-needs-terminal` and reads and writes
+nothing; a typed id that does not match is `not-attested` (exit 1). There is no `--yes` and no `--json`. A statement
+with a mandatory exception (payment data among them) or an open conflict is refused with its `approval_url`: decide it
+on the approval page. At most 20 attests per grant and zone day (`attest-limit`, MCP and CLI together).
 
 ### `entity …`
 
