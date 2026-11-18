@@ -434,8 +434,9 @@ describe("the signed outcome (16.18 4i-4b)", () => {
     const head = state.journal().head();
     expect(head.journal_lines).toBe(2);
     const polled = await back.request("GET", `/keyholder/v1/requests?state_id=${state.current().state_id}&journal_lines=2&journal_sha256=${head.journal_sha256}&journal_prev=${head.journal_prev}`);
-    // The host after its restart hands the open request again (residual of 4g-3); the poll's head is what counts here.
-    expect(polled).toMatchObject({ status: 200, body: { release_id: tasks[0]?.release_id } });
+    // The host after its restart hands an open request again (residual of 4g-3); the poll's head is what counts here.
+    expect(polled.status).toBe(200);
+    expect(tasks.map((task) => task.release_id)).toContain(ReleaseTask.parse(polled.body).release_id);
     const seen = counted(back);
     h = holder(f, state, seen.client);
     await h.outcomes.flush();

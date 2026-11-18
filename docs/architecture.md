@@ -8809,13 +8809,14 @@ cut, proposed for the review:
   every 409 drop it, any other answer or a failed request keeps it and everything behind it. The lines are dropped in a
   turn of the state's writer and read again there, so an outcome a decision appended meanwhile stays.
 - The step back (`409 sealed-outcome-journal-behind`, d4): dropped like every 409, after its one attempt. The cut keeps
-  an outcome "until the host answers 201, 200 or 409", and the host refuses that `state_id` for good (d5), so a resend
+  an outcome "until the host answers 201, 200 or 409", and the host marks that `state_id` for good (d5), so a resend
   could never be taken and would hold up every outcome behind it; the alarm is the host's (4i-4a), the holder's event
   joins 4i-6.
 - A denial sent once goes out only right after a pass that emptied the spool: its head is the journal's at the time of
-  sending, ahead of every outcome still spooled, which the host would then refuse as behind. Behind a spool that still
-  holds outcomes it is not sent, and the request expires on the host (fail-closed). This holds back no request: polls
-  and decisions go on whatever the spool holds (decided by the coordinator for the fix round of 4i-4a, 2026-11-18).
+  sending, ahead of every outcome still spooled, and the host checks an outcome against the outcomes' head (two heads,
+  fix round of 4i-4a), so it would refuse those as behind. Behind a spool that still holds outcomes it is not sent, and
+  the request expires on the host (fail-closed). Hellos and polls do not move the outcomes' head, so they need no such
+  order: polls and decisions go on whatever the spool holds (decided by the coordinator, 2026-11-18).
 - Residual: an outcome the host answers 400 (an unknown request or scope, say) stays first in the spool and holds up
   the ones behind it until 4i-6 decides what the holder does with it; the contract keeps it until 201, 200 or 409.
 - Tests: `test/holder/outcomes.test.ts` against a fake host over the real channel listener of 4i-4a with its journal
@@ -8824,7 +8825,8 @@ cut, proposed for the review:
   again); a restart between the journal line and the outcome (`replay`, no second decryption, its denial sent once); a
   journal emptied behind the host's head (409 `sealed-outcome-journal-behind` once, the spool empty, the poll refused);
   a journaled denial spooled; a denial without a line sent once and never spooled; the spool in the journal's order,
-  one at a time, and a denial without a line held back behind it. `test/holder/release-content.test.ts` passes a
+  one at a time, and a denial without a line held back behind it; two spooled outcomes taken after a poll with the
+  later head came between them and the host. `test/holder/release-content.test.ts` passes a
   `record` that does nothing.
 
 **4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
