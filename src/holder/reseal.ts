@@ -1,4 +1,6 @@
 import { randomInt } from "node:crypto";
+import { checkBlobStructure } from "../sealed/blob-structure.js";
+import { parseEnvelope } from "../sealed/envelope.js";
 import { canonicalJson, encryptionRecipients, type PinnedEpoch } from "../sealed/chain.js";
 import { RESEAL_BLOB_PATH, RESEAL_END, RESEAL_END_PATH, RESEAL_MAP, RESEAL_START, RESEAL_START_PATH, ResealAnswer, sha256Hex, type ResealItem } from "../sealed/channel.js";
 import type { DatedVersion } from "../sealed/dates.js";
@@ -21,7 +23,8 @@ import { readStops } from "./stop.js";
  * (j9), only while `fresh` is false, no stop stands and `integrityGate()` answers `ok`. These are read again before every
  * blob; a change halts the run with `sealed-reseal-halted` and sends no end (S5). Each item runs in one turn of the
  * decisions' queue (j1, R13): blob hash, chain of maps, hash pin and date pin before the decryption (a mismatch is a skip
- * the host is told of, j4), then the own unwrap, the encryption to the own pinned set, the plaintext zeroed, the
+ * the host is told of, j4), then the own unwrap, the envelope bound to the item's scope, sid and version, the
+ * encryption to the own pinned set, the plaintext zeroed, the
  * `SealedResealMap` signed with the `signing_key`, the hash pin followed through the serial writer and synced, and only
  * then the upload. The host's answer carries the next item. Requests go through the plain client, never the channel's
  * queue: a hello in that queue waits for a turn of the decisions' queue, which an item holds. No caller before 4j-4.
@@ -147,6 +150,9 @@ async function beforeDecryption(deps: ResealDeps, run: Run, item: ResealItem, bl
   if (item.dates !== null) {
     const set = deps.state.pinStore(run.scope).history("standard").find((known) => known.set.epoch === item.epoch)?.set;
     if (set === undefined) return { skip: "sealed-release-set-unpinned" };
+    // As in verify (S5 of 4e-1b): the set the host names by `item.epoch` counts for the statement only once the blob
+    // passes the structural check against it, so a host cannot pick an epoch of a lower strict floor for an old blob.
+    if (!checkBlobStructure(blob, set).ok) return { skip: "sealed-blob-structure" };
     const checked = await newDates({ keygen: deps.keygen, instance: deps.config.instance, state: deps.state }, dated, set, item.dates);
     if (checked.ok === "retry") return { halted: "keygen" };
     if (checked.ok === "defer") return { skip: "sealed-dates-pin-behind" };
@@ -156,13 +162,34 @@ async function beforeDecryption(deps: ResealDeps, run: Run, item: ResealItem, bl
   return { from: pin?.sha256 ?? null };
 }
 
-/** The own unwrap and the encryption to the run's set; the plaintext is zeroed whatever the outcome. */
-async function resealed(deps: ResealDeps, run: Run, blob: Buffer): Promise<{ blob: Buffer } | { skip: string } | { halted: HaltReason }> {
+/** A call, not the property: the run's end may come while a port works, and the check after it must read it anew. */
+const runEnded = (deps: ResealDeps): boolean => deps.signal?.aborted === true;
+
+/**
+ * The envelope names the item's scope, sid and version (16.6 "Scope", as on release and verify): otherwise the host
+ * offered a blob of another entry or scope under this item, and its value must not reach the recipients of this one.
+ */
+function envelopeBinds(plain: Buffer, item: ResealItem): boolean {
+  const parsed = parseEnvelope(plain);
+  return parsed.ok && parsed.envelope.scope === item.scope && parsed.envelope.sid === item.sid && parsed.envelope.version === item.n;
+}
+
+/**
+ * The own unwrap, the envelope's binding and the encryption to the run's set; the plaintext is zeroed whatever the
+ * outcome. A failure after the run's end aborted is the run's end, not a failure of the port.
+ */
+async function resealed(deps: ResealDeps, run: Run, item: ResealItem, blob: Buffer): Promise<{ blob: Buffer } | { skip: string } | { halted: HaltReason }> {
   // The padded plaintext of an age file is shorter than the file, so the blob's length bounds it.
   const opened = await deps.decrypt(blob, blob.length, deps.signal);
+  if (runEnded(deps)) {
+    if (opened.ok) opened.plain.fill(0);
+    return { halted: "ended" };
+  }
   if (!opened.ok) return opened.code === "sealed-blob-decrypt-transient" ? { halted: "decrypt" } : { skip: opened.code };
   try {
+    if (!envelopeBinds(opened.plain, item)) return { skip: "sealed-release-envelope" };
     const encrypted = await deps.encrypt(opened.plain, encryptionRecipients(run.head), deps.signal);
+    if (runEnded(deps)) return { halted: "ended" };
     return encrypted.ok ? { blob: encrypted.blob } : { halted: "encrypt" };
   } finally {
     opened.plain.fill(0);
@@ -178,7 +205,7 @@ async function oneItem(deps: ResealDeps, run: Run, item: ResealItem): Promise<St
   const checked = await beforeDecryption(deps, run, item, old);
   if ("halted" in checked) return checked;
   if ("skip" in checked) return skip(deps, run, item, checked.skip);
-  const done = await resealed(deps, run, old);
+  const done = await resealed(deps, run, item, old);
   if ("halted" in done) return done;
   if ("skip" in done) return skip(deps, run, item, done.skip);
   const newSha256 = sha256Hex(done.blob);
@@ -205,8 +232,10 @@ function refusedCode(body: unknown): string | null {
 
 /**
  * One run of `scope` (16.19 4j-3, j6: the caller of 4j-4 calls it at the start and after each pin of a standard epoch).
- * A channel failure (`HolderError`) halts the run as a refusal of the host does; the run stays on the host without an
- * end, and the next run takes what is left (j6).
+ * A channel failure (`HolderError` `sealed-holder-channel-failed`) halts the run with `host`, the run's end
+ * (`sealed-holder-run-ended`) with `ended`; the run then stays on the host without an end, and the next run takes what
+ * is left (j6). Any other error is thrown to the caller (a write of the state, `sealed-hash-pin-conflict`), which 4j-4
+ * must catch.
  */
 export async function resealScope(deps: ResealDeps, scope: string): Promise<ResealReport> {
   if (deps.config.release === undefined) return { verdict: "off", reason: "release-off" };

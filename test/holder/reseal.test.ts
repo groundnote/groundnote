@@ -1,14 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { RESEAL_ANSWER, type HolderClient } from "../../src/holder/client.js";
+import { RESEAL_ANSWER, type ChannelAnswer, type HolderClient } from "../../src/holder/client.js";
 import type { DecryptPort } from "../../src/holder/decrypt.js";
 import type { EncryptPort } from "../../src/holder/encrypt.js";
 import { resealScope, resealSigner, type ResealDeps } from "../../src/holder/reseal.js";
 import { signedSha256 } from "../../src/holder/revocations.js";
 import type { OpenedState } from "../../src/holder/state.js";
 import { encryptToRecipients } from "../../src/keys/age.js";
-import { RESEAL_BLOB_PATH, RESEAL_END_PATH, RESEAL_START_PATH } from "../../src/sealed/channel.js";
+import { RESEAL_BLOB_PATH, RESEAL_END_PATH, RESEAL_START_PATH, ResealAnswer, sha256Hex, type ResealItem } from "../../src/sealed/channel.js";
+import { sealEnvelope } from "../../src/sealed/envelope.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { insert, tempDir } from "../support/db.js";
 import {
@@ -25,6 +26,7 @@ import {
   listAcme,
   listener,
   ownDecrypt,
+  ownRecipient,
   poll,
   releaseConfig,
   request,
@@ -57,6 +59,7 @@ interface Rig {
   bodies: Buffer[];
   gate: { answer: "ok" | "off" | "refused" };
   decrypts: { count: number };
+  encrypts: { count: number };
   deps: ResealDeps;
 }
 
@@ -70,6 +73,7 @@ async function rig(): Promise<Rig> {
   const h = holder(f, state, c);
   const gate = { answer: "ok" as "ok" | "off" | "refused" };
   const decrypts = { count: 0 };
+  const encrypts = { count: 0 };
   const own = ownDecrypt();
   const decrypt: DecryptPort = (blob, bucket, signal) => {
     decrypts.count += 1;
@@ -82,12 +86,15 @@ async function rig(): Promise<Rig> {
     decisions: h.decisions,
     gate: () => Promise.resolve(gate.answer),
     decrypt,
-    encrypt,
+    encrypt: (plain, recipients, signal) => {
+      encrypts.count += 1;
+      return encrypt(plain, recipients, signal);
+    },
     sign: resealSigner({ keygen: KEYGEN, signingKey: holderKeys().signing.path, signEnv: { HOME: tempDir("holder-home-") } }),
     channel: c,
     now: () => f.clock.now,
   };
-  return { f, port, c, state, h, bodies, gate, decrypts, deps };
+  return { f, port, c, state, h, bodies, gate, decrypts, encrypts, deps };
 }
 
 /** Releases the next request the host hands through the holder, its outcome posted; the value as text. */
@@ -196,12 +203,76 @@ describe("a run re-seals to the own pinned set (16.19 4j-3)", () => {
     const second = await secondValue(r.f);
     await r.state.pinHash({ scope: "acme", sid: r.f.sid, n: 1, sha256: "b".repeat(64) });
     await newEpoch(r);
+    const skipBounds: unknown[] = [];
+    r.deps.channel = {
+      request: (method, path, payload, signal, answer) => {
+        if (path === RESEAL_BLOB_PATH) skipBounds.push(answer);
+        return r.c.request(method, path, payload, signal, answer);
+      },
+      postFrame: (...args) => r.c.postFrame(...args),
+    };
     const report = await resealScope(r.deps, "acme");
     expect(report).toMatchObject({ verdict: "ended", resealed: 1, skipped: [{ sid: r.f.sid, n: 1, code: "sealed-release-hash-pin" }] });
+    expect(skipBounds).toEqual([RESEAL_ANSWER]);
     expect(r.decrypts.count).toBe(1);
     expect(current(r, r.f.sid).gen).toBe(1);
     expect(current(r, second)).toMatchObject({ gen: 2, epoch: 2 });
     expect(db(r).prepare("SELECT count FROM sealed_reseal_run_end").all()).toEqual([{ count: 1 }]);
+  });
+});
+
+/** The holder's channel with every served item of `sid` rewritten by `change`, as a host could serve it. */
+function rewriting(r: Rig, sid: string, change: (item: ResealItem) => ResealItem): void {
+  const rewrite = (answer: ChannelAnswer): ChannelAnswer => {
+    const parsed = ResealAnswer.safeParse(answer.body);
+    if (!parsed.success || parsed.data.next?.sid !== sid) return answer;
+    return { ...answer, body: { ...parsed.data, next: change(parsed.data.next) } };
+  };
+  r.deps.channel = {
+    request: async (...args) => rewrite(await r.c.request(...args)),
+    postFrame: async (...args) => rewrite(await r.c.postFrame(...args)),
+  };
+}
+
+/** An item carrying `blob` instead of its own, with its hash and no maps, so every check before the decryption passes. */
+const carrying = (blob: Buffer) => (item: ResealItem): ResealItem => ({ ...item, blob: blob.toString("base64"), blob_sha256: sha256Hex(blob), dates: null, maps: [] });
+
+describe("the envelope binds the item before anything is encrypted (16.6 Scope, S1 of the 4j-3 security review)", () => {
+  it("a blob of another entry served under an item is skipped with sealed-release-envelope, nothing encrypted", async () => {
+    const r = await rig();
+    const second = await secondValue(r.f);
+    const firstBlob = (db(r).prepare("SELECT blob FROM sealed_blob WHERE entry_id = ? AND n = 1 AND gen = 1").get(`acme-${r.f.sid}`) as { blob: Buffer }).blob;
+    await newEpoch(r);
+    rewriting(r, second, carrying(firstBlob));
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 1, skipped: [{ sid: second, n: 1, code: "sealed-release-envelope" }] });
+    expect(r.encrypts.count).toBe(1);
+    expect(current(r, second).gen).toBe(1);
+  });
+
+  it("a blob whose envelope names another scope, or another version, is skipped; nothing encrypted", async () => {
+    for (const other of [{ scope: "beta", version: 1 }, { scope: "acme", version: 2 }]) {
+      const r = await rig();
+      await newEpoch(r);
+      const envelope = sealEnvelope({ v: 1, scope: other.scope, sid: r.f.sid, version: other.version, kind: "note-id", subject: { type: "entity", ref: `entity/${r.f.entity}` }, form: "value", value: "ERFUNDENER-FREMDWERT-2207" });
+      rewriting(r, r.f.sid, carrying(await encryptToRecipients(envelope, [ownRecipient()])));
+      expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 0, skipped: [{ sid: r.f.sid, n: 1, code: "sealed-release-envelope" }] });
+      expect(r.decrypts.count).toBe(1);
+      expect(r.encrypts.count).toBe(0);
+      expect(current(r, r.f.sid).gen).toBe(1);
+    }
+  });
+});
+
+describe("a new SealedDates counts against the blob's own set (S5 of 4e-1b, S2 of the 4j-3 security review)", () => {
+  it("an item naming another epoch than its blob's is skipped with sealed-blob-structure before its statement is pinned", async () => {
+    const r = await rig();
+    await newEpoch(r);
+    const dates = signedDates(r.f.sid, current(r, r.f.sid).blob_sha256, { valid_until: "2030-01-31", document_date: null });
+    rewriting(r, r.f.sid, (item) => ({ ...item, epoch: 2, valid_until: "2030-01-31", dates }));
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 0, skipped: [{ sid: r.f.sid, n: 1, code: "sealed-blob-structure" }] });
+    expect(r.state.datePins()).toEqual([]);
+    expect(r.decrypts.count).toBe(0);
+    expect(current(r, r.f.sid).gen).toBe(1);
   });
 });
 
@@ -281,6 +352,21 @@ describe("nothing is re-sealed outside its conditions (j9, S5)", () => {
     expect(count(r, "sealed_reseal_run_end")).toBe(0);
   }, 60_000);
 
+  it("the run's end during the decryption halts with ended, not as a failure of the port; nothing encrypted", async () => {
+    const r = await rig();
+    await newEpoch(r);
+    const end = new AbortController();
+    const decrypt = r.deps.decrypt;
+    r.deps.signal = end.signal;
+    r.deps.decrypt = (blob, bucket, signal) => {
+      end.abort();
+      return decrypt(blob, bucket, signal);
+    };
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "halted", reason: "ended", resealed: 0 });
+    expect(r.encrypts.count).toBe(0);
+    expect(current(r, r.f.sid).gen).toBe(1);
+  });
+
   it("an integrity deviation halts the run at its next blob", async () => {
     const r = await rig();
     const second = await secondValue(r.f);
@@ -341,6 +427,7 @@ describe("a release and a re-seal of the same blob at once (R13)", () => {
       expect(before || after).toBe(true);
     }
     // Generation 1 served after the pin followed is the hash pin's denial; before it, a release.
+    expect(["released", "denied"]).toContain(released.verdict);
     if (released.verdict === "denied") expect(released.code).toBe("sealed-release-hash-pin");
   });
 });
