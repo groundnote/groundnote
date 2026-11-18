@@ -147,6 +147,8 @@ const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
   // The host's integrity manifest (16.16, 4f-1c): host facts and scope names, never content of a target.
   sealed_manifest: ["statement", "statement_sha256", "submitted_at"],
   sealed_manifest_signature: ["scope", "signature"],
+  // The journal heads of the holders (16.18 4i-4a): ids and hashes of the holder's journal, never content of a target.
+  sealed_holder_journal: ["holder_id", "state_id", "outcome_sha256", "channel_sha256", "behind_at", "updated_at"],
   schema_applied: ["applied_at"],
 };
 
@@ -259,7 +261,7 @@ describe("P6 classification of the scope file", () => {
       "source_version.sender": "NULLIFY", "source_version.link": "NULLIFY", "source_version_segment.speaker": "NULLIFY", "source_version_segment.heading_path": "NULLIFY", "source_version_attachment.external": "NULLIFY", "source_participant.address": "NULLIFY",
       "source_version.title": "MARK", "source_version.excerpt": "MARK", "source_version_segment.text": "MARK", "source_version_attachment.filename": "MARK", "source_version_attachment.text": "MARK", "source_participant.name": "MARK", "source_lane.request_json": "MARK",
       "source_version.fulltext_sha256": "EMPTY", "source_lane.fulltext_sha256": "EMPTY",
-      "rule_version.relations": "EMPTY_ARRAY", "rule_version.keywords": "EMPTY_ARRAY", "entity_version.aliases": "EMPTY_ARRAY", "sealed_version_subject.subject_label": "MARK",
+      "rule_version.relations": "EMPTY_ARRAY", "rule_version.keywords": "EMPTY_ARRAY", "entity_version.aliases": "EMPTY_ARRAY", "sealed_version_subject.subject_label": "MARK", "trust_ask.reason": "MARK",
       "source.fulltext_sha256": "EMPTY", "source_auth.from_address": "ADDRESS", "source_auth.authentication_results": "RESULTS",
     });
   });

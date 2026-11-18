@@ -55,6 +55,24 @@ const lines = (dir: string): Record<string, unknown>[] =>
     .split("\n")
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 
+describe("the journal's head (16.18 4i-4a, d8)", () => {
+  it("names the length, the SHA-256 of the last line and its prev, after appending and after a new open", async () => {
+    const dir = stateDir();
+    const state = openState(input(dir));
+    expect(state.journal().head()).toEqual({ journal_lines: 0, journal_sha256: JOURNAL_GENESIS, journal_prev: JOURNAL_GENESIS });
+    await state.appendJournal(entry(1));
+    await state.appendJournal(entry(2, { sid: "s0002" }));
+    await state.appendJournal(entry(3, { kind: "denied", reason: "cap", code: "sealed-holder-cap" }));
+    const text = journalText(dir).slice(0, -1).split("\n");
+    const expected = { journal_lines: 3, journal_sha256: sha256(text[2] ?? ""), journal_prev: sha256(text[1] ?? "") };
+    expect(state.journal().head()).toEqual(expected);
+    state.release();
+    const again = openState(input(dir));
+    expect(again.journal().head()).toEqual(expected);
+    again.release();
+  });
+});
+
 describe("the journal's chain (B2)", () => {
   it("chains each line to the SHA-256 of the line before it, the first to 64 zeros", async () => {
     const dir = stateDir();

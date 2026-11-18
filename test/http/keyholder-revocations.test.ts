@@ -11,6 +11,7 @@ import { ScopeLockedError } from "../../src/db/scope-store.js";
 import { holderId, KEYGEN, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { closeStores, openStores, tempDir, type Stores } from "../support/db.js";
 import { CallerStore } from "../../src/sealed/caller-store.js";
+import { testJournals } from "../support/journals.js";
 
 // `GET /keyholder/v1/revocations?since=` of the host's channel (16.14 4h, R14) with invented holders, scopes and rows.
 const NOW = new Date("2026-11-17T10:00:00.000Z");
@@ -58,7 +59,7 @@ function app(stores: Stores, locked: readonly string[] = []) {
     if (locked.includes(scope)) throw new ScopeLockedError(scope, "quick-check-failed");
     return stores.scopes.open(scope);
   };
-  return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes: ["acme", "beta", "gamma", "delta"], epochs: (scope) => chains[scope] ?? [], scopeDb, peer: () => "10.0.0.7", callers: new CallerStore(30_000), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
+  return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes: ["acme", "beta", "gamma", "delta"], epochs: (scope) => chains[scope] ?? [], scopeDb, peer: () => "10.0.0.7", callers: new CallerStore(30_000), journals: testJournals(), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
 }
 
 function headers(key: SshTestKey, holder: string, path: string): Record<string, string> {

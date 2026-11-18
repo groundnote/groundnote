@@ -246,7 +246,7 @@ describe("a release (16.18 4i-3)", () => {
     expect(await release(r, { ...t })).toMatchObject({ verdict: "denied", reason: "replay", code: "sealed-release-replay" });
     const blind = await rig();
     const real = blind.state.journal();
-    blind.deps.state = { ...blind.state, journal: () => ({ has: () => false, releaseCount: (filter) => real.releaseCount(filter), deniedCount: (filter) => real.deniedCount(filter) }) };
+    blind.deps.state = { ...blind.state, journal: () => ({ has: () => false, releaseCount: (filter) => real.releaseCount(filter), deniedCount: (filter) => real.deniedCount(filter), head: () => real.head() }) };
     const twice = task(await seal());
     expect(await release(blind, twice)).toMatchObject({ verdict: "released" });
     expect(await release(blind, { ...twice })).toMatchObject({ verdict: "denied", reason: "replay", code: "sealed-release-replay" });

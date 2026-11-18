@@ -15,6 +15,7 @@ import { KEYGEN, recipientEntry, sshKey, sshSign, tagRecipient, type SshTestKey 
 import { chainKeys, pinEpoch, strictSet } from "../support/sealed-chain.js";
 import { tempDir } from "../support/db.js";
 import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
+import { EMPTY_HEAD } from "../support/journals.js";
 
 // `groundnote keyholder …` over the ops socket (D425). Keys by ssh-keygen and typage in a tmpdir; every value is invented.
 
@@ -391,7 +392,7 @@ describe("keyholder list with the key-holder channel (16.14 4d-1)", () => {
 
   function channelView(): KeyholderChannelView {
     const presence = new ChannelPresence();
-    const hello = (process: string) => ({ machine: "machine-host-1", process: process.repeat(32), state_id: "e".repeat(32), verify: "off" as const, integrity: "on" as const });
+    const hello = (process: string) => ({ machine: "machine-host-1", process: process.repeat(32), state_id: "e".repeat(32), verify: "off" as const, integrity: "on" as const, ...EMPTY_HEAD });
     presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-3));
     presence.hello("h-test0002", hello("2"), "10.0.0.9", seen(-2));
     presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-1));
