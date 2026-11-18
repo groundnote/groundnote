@@ -4154,6 +4154,8 @@ review):
   alarms. An alarm is sent once per process for its code, scope and tier (not its epoch, which the host chooses), at
   most 1024 such keys remembered; several alarms of one code in a poll are one event with `count`, and beyond 8 codes
   the rest is one `sealed-holder-alarms` event with its count. The event form gains `count` (null for a single event).
+  Since 16.19 4j-4 the schema admits a `count` of 0 or more for every code, so the re-seal's events can carry theirs;
+  alarms keep null for a single alarm and a count of at least 2 for a group, by the code that groups them.
 - Events: a new stop is `sealed-holder-stop` (reason `set` or `unreadable`), a pinned epoch `sealed-epoch-pinned`
   (reason the ground of `pinDecision`), a fresh state `sealed-holder-fresh`. That event is spooled in the step that
   makes the fresh state (a fresh start in `openState`, also under `first-use` or `resume`, and `reset-state`), before
@@ -9627,7 +9629,7 @@ holder file sets `release`; the guide names it for the test instance only.
 
 ### 16.19 Cut of 4j (D444)
 
-**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), 4j-3 built 2026-11-18 ("As built, 4j-3" below), each proposed for the review.** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
+**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), 4j-3 built 2026-11-18 ("As built, 4j-3" below), 4j-4 built 2026-11-18 ("As built, 4j-4" below), each proposed for the review; the operator proof 4j-5 is open.** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
 and the operator proof 4j-5, each sub-PR ending like a sub-PR of 16.13 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its
 docs, a security review before the code review). Read against `b1cd8c02` (the branch of 4j on 4i-6c; 4i-6b and 4i-6c
 not yet on `main`) and `origin/main` with scope migrations up to 0053. Line numbers below are those of this file at
@@ -9783,6 +9785,30 @@ CHANGELOG (as c2 and k3).
 **4j-5 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-7: an invented `standard` value
 sealed to epoch k; a new standard epoch pinned; the run; generation 2 verified and released through the map into a
 local endpoint; a stop halts a run; after `reset-state` the chain the host serves.
+
+Made exact with 4j-4 (proposed for the review; the script lies in the operator's repository beside
+`tresor-nachweis.sh`, as for 4i-7, and the mode's name is proposed): `tresor-nachweis.sh --neu-versiegeln --groundnote
+<gn> --host <ssh target> --host-groundnote <gn on the host>` on the always-on holder against the test instance,
+reaching the host over ssh as `--freigabe` does. In this order, each step ending the run with the step's name when it
+fails:
+1. As step 1 of 4i-7: no `release` block, no `release on`.
+2. As step 2 of 4i-7: the test endpoint, the block, the service restarted, `release on`.
+3. An invented `standard` value sealed in the test scope to standard epoch k, its fixture `SealedConfirm` (R15), and one
+   release into the endpoint, so the holder's hash pin names generation 1.
+4. A standard epoch k + 1 that keeps the always-on holder, signed with the recovery signer (pinned at once, residual
+   P4) and stored on the host; at its next poll the holder pins it, and the run ends: the notifier has
+   `sealed-reseal-started` and `sealed-reseal-ended` with `count` 1, the host has generation 2 of the version in
+   epoch k + 1 with its map, `hash-pins.json` names its hash, and no form of the value (raw, base64, base64url, hex) is
+   in `state_dir`, the holder's log or the host's log. The run's time is recorded (the upload's 10 s, 4j-3).
+5. Generation 2 verified (the attestation through the map) and released again into the endpoint, its journal line and
+   the release audit as in step 3 of 4i-7.
+6. A second value sealed to epoch k + 1, `keyholder stop --config <holder file> --reason <text>` while the service
+   runs, then a standard epoch k + 2 stored and pinned: the host stores no run for it. The service stopped,
+   `keyholder resume`, the service started: the start's run re-seals both values to k + 2 (a halted run is not
+   continued, the next start takes what is left, j6).
+7. The service stopped, `keyholder reset-state`, the lists sent again (`sealed revocations resend`), `keyholder
+   resume`, the service started: both values verify through the chains the host serves, the first through two maps.
+8. As step 5 of 4i-7: the block removed, `release` `off` after the next hello, the result file written.
 
 **Decided by the coordinator** (2026-11-18):
 
@@ -9998,12 +10024,100 @@ No holder code and no caller; nothing switches on.
   follows before the upload, so an upload that fails, a refusal of the host (its head changed during the run,
   `409 sealed-reseal-not-pinned`), the channel's `requestTimeout` of 10 s, or a crash between the pin's sync and the
   upload leaves the pin on a hash the host does not hold; that version is then denied with the hash pin's alarm, which
-  is laid to the host later, and later runs skip it until `reset-state` (availability, fail-closed; S4); `checkChain`
+  is laid to the host later, and later runs skip it until the holder runs on a new, empty `state_dir`, with the limits
+  of a fresh holder state; `reset-state` keeps `hash-pins.json` and does not lift it (corrected in 4j-4, decided by the
+  coordinator, 2026-11-18, option A: S4 stays a residual, no code; since 4j-4 an upload answered
+  `503 keyholder-busy` is sent again, "As built, 4j-4") (availability, fail-closed; S4); `checkChain`
   in the re-seal keeps no `VerifiedMaps`, so the pace of w8 does not hold there (availability; S5); revocations
   (`lock`, `delete`) are not read before a blob is re-sealed: a release still refuses, the new blob reaches only the
   recipients of the scope's head, and against a host that keeps generation 1 a deletion holds nothing anyway (S3); a
   host that keeps serving items keeps a run going, each item a turn between releases (availability); `maps` of an item
   without bound, as for 4j-2 (S1).
+
+**As built, 4j-4** (2026-11-18, proposed for the review). `src/holder/run.ts` (`ResealRuns`, the wiring in
+`runHolder`, `HolderRuntime.encrypt`), `src/holder/events.ts` (`resealEvents`, `resealFailedEvents`),
+`src/holder/event-schema.ts` (`count`), the guide `docs/guide/holder-release.md` ("Re-seal", "What stays risky on the
+always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/release-checklist.md`.
+
+- Wiring (j9): `runHolder` makes the re-seal only where it made the wiring of release (the `release` block and the own
+  unwrap), with that wiring's `ReleaseDecisions` (one queue, j1), the run's gate (`integrityGate`, so `off` does not
+  pass), the own unwrap, the encryption (`ageEncrypter` over the same checked `age`; without it `holder-reseal-off` with
+  the code and nothing re-sealed), `resealSigner` with the `signing_key`, the plain client and the run's end as signal
+  (w25). The loop starts after `integrity.prepare()`, beside the request loop.
+- Runs (j6): each scope the state serves is due at the start, and a scope again after each pin of a standard epoch
+  (`PinReport.pinned`, a strict pin starts nothing); the runs due start one after another once a poll round ended
+  (after the integrity round), and a scope due twice runs once. A halted or refused run is not continued; the next pin
+  or start takes what is left. `endRun` waits for the loop before the notifier, the writer and the lock (w25), so a
+  blob in flight leaves `hash-pins.json` whole, its pin synced before the upload, and the host map and generation 2
+  together or neither.
+- Errors of `resealScope` (the note of 4j-3): a `HolderError` (a write of the state, `sealed-hash-pin-conflict`) halts
+  that run with `holder-reseal-failed` and the event `sealed-reseal-halted` with its code as reason, and the loop goes
+  on; any other error ends the loop and the run as in the request loop (the run's end aborted, the lock given back,
+  `runHolder` throws it). A refused start is logged `holder-reseal-refused` with its status.
+- Events (a6), from the report after the run, content-free: `sealed-reseal-started`, per skip code one
+  `sealed-reseal-skipped` with the code as `reason` and the number of blobs as `count`, then `sealed-reseal-ended` with
+  the re-sealed blobs as `count` or `sealed-reseal-halted` with the halt reason; a skip code of `UNSIGNED_ALARMS` is
+  also its alarm (16.14 4j: "skipped … with the alarm"), once per scope and code in the process. An off or refused run
+  has none.
+- Proposed for the review: (1) the runs start at the end of a poll round, not at once: the host's `SpawnBudget` gives
+  one place per holder, so a start beside the round's requests through the plain client is answered
+  `503 keyholder-busy` (seen in the tests: the start beside the first hello was refused); (2) the event's `count`
+  admits 0 and 1 (it was at least 2, for alarms grouped), so the end can carry its count, `v` stays 1; an additive
+  field instead would need its own decision; (3) the skip events grouped per code with a count, so a host cannot turn
+  each item into an event; (4) the alarm of a skip code once per scope and code.
+- Proposals (1) to (4) and the name `--neu-versiegeln` of 4j-5 confirmed as built (orchestrator, 2026-11-18).
+- `keyholder reset-state` keeps `hash-pins.json` (`resetState` writes `state.json` and empties `manifest.json` only),
+  so it does not lift the hanging pin of S4 of 4j-3, which said so before this correction. Decided by the coordinator
+  (2026-11-18, option A): S4 stays a residual, the way out is a new, empty `state_dir` with the limits of a fresh holder
+  state (V7), no code; the guide names it, with leaving the version denied as the first choice.
+- From round 1 of the 4j-4 review (2026-11-18): the poll's hand-over of a standard pin is tested (R1); the loop takes
+  what was due when the round ended and clears it, so a scope pinned during a run waits for a later round's end (R2,
+  built on the orchestrator's word); a failure of its own after the run's end is logged `holder-reseal-failed`, the
+  run's end itself is not (R4); `count` admits 0 for every code in the schema, while 4d-2 groups alarms with a `count`
+  of at least 2 only (R6, documented at 4d-2 instead of a refinement per code).
+- S1 of the 4j-4 security review, decided by the coordinator (2026-11-18, option A): an upload answered
+  `503 keyholder-busy` goes again as the same signed frame (same map and blob, nothing encrypted, signed or pinned
+  anew) after `BUSY_WAIT_MS` (60 s, as `POLL_MS` of w8), until the run's end, which halts it with `ended`; every other
+  answer as before. The host stores the same map again as nothing (`stored: false`, `src/sealed/reseal.ts`) and answers
+  with the next item, so a frame whose answer was lost counts as uploaded.
+- Round 2 (decided by the coordinator, 2026-11-18, option X): the wait stays in the item's turn (j1 unchanged); before
+  each further attempt stop, `fresh` and the gate are read anew (`blocked`), and a change halts the run with its reason,
+  the turn freed and nothing sent after it. Test: a stop by `keyholder stop` during the wait halts with `stopped` and
+  no second frame (red without the reading). This covers R7 of the review and S5 of the security review.
+- Residuals (named, not hardened): the hanging pin of S4 remains for a crash between the pin's sync and the upload,
+  every refusal other than `503 keyholder-busy`, the request time of 10 s, and a halt during the wait after a `503`
+  (a stop, `fresh`, the gate or the run's end; R8 of the review, S6 of the security review, round 3): the pin followed
+  before the first attempt, so it stays on a hash never uploaded and the version is denied with
+  `sealed-release-hash-pin` until a new `state_dir`; the gate fetches the manifest over the same channel, and a `503`
+  there ends the run with `integrity` the same way, so under lasting load S4 partly comes back; a host that answers `503 keyholder-busy`
+  for good holds the holder until the run's end or a stop: the item's turn of the decisions' queue stays taken, so
+  releases, the poll round (its hello reads the journal's head in a turn), pins, the relay and the integrity round
+  rest meanwhile, and after `ROUND_ALIVE_MS` the dead-man heartbeat falls silent and its check raises the alarm;
+  confidentiality is untouched and the direct path stays open, and the host holds availability anyway (it can
+  withhold maps or answers); a start refused
+  `503 keyholder-busy` beside a request of the request loop waits for the next pin or start; a run longer than
+  `POLL_MS` meets the next round the same way. From S3 of the security review: the events come from the report after
+  the run, so a run the host keeps going (it decides how many items it serves) stays silent until it ends, a crash
+  leaves no event (only the run without an end on the host), the report's `skipped` grows in memory without a bound
+  meanwhile, and other scopes wait their turn (availability).
+- Tests: `test/holder/reseal-run.test.ts`, `runHolder` against the fake host over the real listener of 4j-1, which
+  counts the runs it stores, with `resealScope` recorded: no re-seal with `integrity_gate: true` and without the block,
+  none with the block but without the own unwrap, none with the gate `off` (a config past the file's check); a pin of
+  standard epoch 2 in the first round gives one run that re-seals to it and no other; the run's end while the frame of
+  a blob is in flight leaves the pin moved and whole, map and generation 2 together or neither, no end, no further run,
+  and the event `sealed-reseal-halted` `ended`; an error that is no `HolderError` rejects `runHolder` with the lock
+  gone. `ResealRuns` alone: the runs after the round, after a standard pin and none after a strict one, a halted run
+  not continued, a `HolderError` halting one run and the loop going on, any other error ending the loop; the events'
+  form. The fake host gives every message a place (`OpenBudget`), so the first round's pins do not depend on timing.
+  From round 1: the pin of standard epoch 2 handed to `ResealRuns.pinned` in the integration test; a scope pinned
+  during a run not run before a later round's end; a failure after the run's end logged, the run's end not;
+  `test/holder/reseal.test.ts`: an upload answered `503 keyholder-busy` sent again as the same frame (map, generation 2
+  and the pin on its hash), the run's end during the wait halting with `ended` and nothing sent again, a frame sent
+  twice stored once and counted as uploaded.
+  Each red under its mutation: the wiring without the block, no start after the round, a strict pin starting a run,
+  a `HolderError` ending the loop, every error taken as one, `endRun` not waiting for the loop, the `count` at least 2,
+  the skip's alarm without its once; from round 1 the poll's `pinned` call removed, `due` read anew after each run, no
+  log after the run's end, no resend after `503`, and the wait not ended by the run's end (the run hangs).
 
 ## 17. Trust levels of statements (E-008, V1–V6 built, rest proposed)
 

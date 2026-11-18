@@ -161,16 +161,16 @@ export async function request(f: Host, sink = SINK): Promise<string> {
 
 /**
  * The host's channel listener, a new one standing for a host after its restart: it has handed nothing yet (4g-3).
- * `observeBody` sees every request body the listener read.
+ * `observeBody` sees every request body the listener read; `budget` takes the place of the host's spawn places.
  */
-export async function listener(f: Host, observeBody?: (body: Uint8Array) => void): Promise<{ port: number; listener: Listener }> {
+export async function listener(f: Host, observeBody?: (body: Uint8Array) => void, budget: SpawnBudget = new SpawnBudget()): Promise<{ port: number; listener: Listener }> {
   const deps: KeyholderChannelDeps = {
     gate: {
       instance: "inst-a",
       keygen: KEYGEN,
       holder: (id) => (id === alwaysOn.id ? { auth_key: alwaysOn.auth.publicKey, revoked: false } : undefined),
       nonces: new NonceWindow(),
-      budget: new SpawnBudget(),
+      budget,
       verify: verifySshSignature,
       now: () => f.clock.now,
       startedAt: new Date(NOW.getTime() - 60 * 60_000),
