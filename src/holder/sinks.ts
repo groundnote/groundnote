@@ -1,13 +1,13 @@
 import { request } from "node:http";
 import type { TLSSocket } from "node:tls";
-import { canonicalJson } from "../sealed/chain.js";
-import { EXPIRY_GRACE_MS, REPORTS_PATH, type ReleaseTask } from "../sealed/channel.js";
+import { canonicalJson, FUTURE_SKEW_MS } from "../sealed/chain.js";
+import { EXPIRY_GRACE_MS, REPORTS_PATH, REQUEST_TTL_MS, type ReleaseTask } from "../sealed/channel.js";
 import { sshSign, type SshSignResult } from "../sealed/ssh-signature.js";
 import { SealedDelivery } from "../sealed/statements.js";
 import { pinnedConnect, type ChannelAnswer, type HolderClient } from "./client.js";
 import { HolderError, type ReleaseBlock } from "./config.js";
 import { HTTPS_TIMEOUT_MS } from "./https.js";
-import { OUTCOMES_PATH, SETTLED, type ReleaseOutcomes } from "./outcomes.js";
+import { OUTCOMES_PATH, type ReleaseOutcomes } from "./outcomes.js";
 import type { Denied, ReleasedKind, ReleaseDecisions } from "./release.js";
 import type { SignedLine } from "./state.js";
 
@@ -189,14 +189,23 @@ export type EndpointRelease = Denied | { verdict: "released"; delivery: Delivery
 /**
  * One release into an `endpoint`: the decision, its outcome recorded and the value handed to the endpoint once, then the
  * spool sent (`ReleaseOutcomes.release`), and only then the report of a reached endpoint, so the host holds `released`
- * before it.
+ * before it. A report that throws a `HolderError` (its signature failed) is `reported: false` beside the delivery, so a
+ * value delivered and not reported is never lost from the answer (16.18 4i-6a, w16); its event is 4i-6b's.
  */
 export async function releaseToEndpoint(input: { decisions: Pick<ReleaseDecisions, "release">; outcomes: Pick<ReleaseOutcomes, "release">; sink: Pick<EndpointSink, "handOver" | "report">; task: ReleaseTask }): Promise<EndpointRelease> {
   const result = await input.outcomes.release(input.decisions, input.task, input.sink.handOver(input.task));
   if (result.verdict === "denied") return result;
   const delivery = result.handed;
-  const reported = delivery.delivered ? await input.sink.report(input.task, delivery.at) : false;
-  return { verdict: "released", delivery, reported };
+  return { verdict: "released", delivery, reported: delivery.delivered ? await reportOf(input.sink, input.task, delivery.at) : false };
+}
+
+async function reportOf(sink: Pick<EndpointSink, "report">, task: ReleaseTask, at: string): Promise<boolean> {
+  try {
+    return await sink.report(task, at);
+  } catch (error) {
+    if (error instanceof HolderError) return false;
+    throw error;
+  }
 }
 
 /*
@@ -224,6 +233,8 @@ export interface CallerSinkDeps {
   client: Pick<HolderClient, "postFrame">;
   outcomes: Pick<ReleaseOutcomes, "passWith">;
   now: () => Date;
+  /** The run's end (16.18 4i-6a, w25): once aborted no frame goes again, the wait ends, and the outcome stays spooled. */
+  signal: AbortSignal;
   /** `CALLER_RETRY_MS`; a test shortens it. */
   retryMs?: number;
   /** Test seam: sees each frame before it is sent, so a test can check that it is zeroed after the attempt. */
@@ -244,50 +255,83 @@ function storeFull(answer: ChannelAnswer): boolean {
   return answer.status === 503 && typeof body === "object" && body !== null && "error" in body && body.error === "caller-store-full";
 }
 
+/** Waits `ms`, or less when `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done) => {
+    if (signal.aborted) {
+      done();
+      return;
+    }
+    const end = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", end);
+      done();
+    };
+    const timer = setTimeout(end, ms);
+    signal.addEventListener("abort", end, { once: true });
+  });
+}
+
+/** Not sent: the outcome stays in the spool, and the frame does not go again. */
+const UNSENT: { answer: null; result: Attempt } = { answer: null, result: { delivered: false, code: "sealed-caller-unsent", again: false } };
+
 export class CallerSink {
   constructor(private readonly deps: CallerSinkDeps) {}
 
   /**
    * The hand-over of `task`'s value to the host, for `ReleaseDecisions.release`: the frame in the spool's order, through
    * `ReleaseOutcomes.passWith`. Again after `503 caller-store-full`, a lost answer, or while an outcome before it is not
-   * settled, as long as the wait ends before `expires_at` plus the grace; never after another answer. The value itself
-   * is zeroed by `release`.
+   * settled, as long as the wait ends before the bound plus the grace; never after another answer, and never once the
+   * run's signal aborted. The bound is the earlier of `expires_at` and the hand-over on the holder's own clock plus
+   * `REQUEST_TTL_MS` and `FUTURE_SKEW_MS` (16.18 4i-6a, w20, k2): b3 of 4g bounds an honest `expires_at` by the request
+   * plus `REQUEST_TTL_MS`, so no honest request is cut, and a host that names a far `expires_at` cannot hold the holder
+   * longer. The value itself is zeroed by `release`.
    */
   handOver(task: ReleaseTask): (value: Buffer) => Promise<CallerDelivery> {
-    const until = Date.parse(task.expires_at) + EXPIRY_GRACE_MS;
+    const until = Math.min(Date.parse(task.expires_at), this.deps.now().getTime() + REQUEST_TTL_MS + FUTURE_SKEW_MS) + EXPIRY_GRACE_MS;
     return async (value) => {
       if (task.sink !== "caller") return { delivered: false, code: "sealed-caller-sink" };
       for (;;) {
+        if (this.ended()) return { delivered: false, code: "sealed-caller-unsent" };
         const pass = await this.deps.outcomes.passWith(task.release_id, (line) => this.attempt(line, value, until));
         const attempt: Attempt = pass.reached ? pass.result : { delivered: false, code: "sealed-caller-unsent", again: pass.held };
         if (attempt.delivered) return attempt;
         const given: CallerDelivery = { delivered: false, code: attempt.code };
-        if (!attempt.again) return given;
-        await new Promise((done) => setTimeout(done, this.deps.retryMs ?? CALLER_RETRY_MS));
-        if (this.deps.now().getTime() >= until) return given;
+        if (!attempt.again || this.ended()) return given;
+        await pause(this.deps.retryMs ?? CALLER_RETRY_MS, this.deps.signal);
+        if (this.ended() || this.deps.now().getTime() >= until) return given;
       }
     };
   }
 
+  /** Whether the run's signal aborted; read anew after every wait, since it may abort while one runs. */
+  private ended(): boolean {
+    return this.deps.signal.aborted;
+  }
+
   /**
-   * One frame, unless the grace was reached meanwhile: the outcomes before it in the pass may have taken until then, and
-   * the frame goes only before the grace. Not sent, the outcome stays in the spool.
+   * One frame, unless the grace was reached or the run's signal aborted meanwhile: the outcomes before it in the pass may
+   * have taken until then, and the frame goes only before the grace. Not sent, the outcome stays in the spool. The answer
+   * goes back to `passWith`, which settles the outcome by it.
    */
-  private async attempt(line: SignedLine, value: Buffer, until: number): Promise<{ settled: boolean; result: Attempt }> {
-    if (this.deps.now().getTime() >= until) return { settled: false, result: { delivered: false, code: "sealed-caller-unsent", again: false } };
+  private async attempt(line: SignedLine, value: Buffer, until: number): Promise<{ answer: ChannelAnswer | null; result: Attempt }> {
+    if (this.ended() || this.deps.now().getTime() >= until) return UNSENT;
     const body = callerFrame(line, value);
     try {
       this.deps.observeBody?.(body);
       let answer: ChannelAnswer;
       try {
-        answer = await this.deps.client.postFrame(OUTCOMES_PATH, body);
+        answer = await this.deps.client.postFrame(OUTCOMES_PATH, body, this.deps.signal);
       } catch (error) {
-        if (error instanceof HolderError) return { settled: false, result: { delivered: false, code: "sealed-caller-unreachable", again: true } };
+        // The run ended while the frame was signed or sent: `postFrame` throws the signal's reason, which need not be a
+        // `HolderError` (R1 of the 4i-6a review); the frame counts as not sent and the outcome stays in the spool.
+        if (this.ended()) return UNSENT;
+        if (error instanceof HolderError) return { answer: null, result: { delivered: false, code: "sealed-caller-unreachable", again: true } };
         throw error;
       }
-      if (answer.status === 200 || answer.status === 201) return { settled: true, result: { delivered: true } };
-      if (storeFull(answer)) return { settled: false, result: { delivered: false, code: "sealed-caller-store-full", again: true } };
-      return { settled: SETTLED.has(answer.status), result: { delivered: false, code: "sealed-caller-status", again: false } };
+      if (answer.status === 200 || answer.status === 201) return { answer, result: { delivered: true } };
+      if (storeFull(answer)) return { answer, result: { delivered: false, code: "sealed-caller-store-full", again: true } };
+      return { answer, result: { delivered: false, code: "sealed-caller-status", again: false } };
     } finally {
       body.fill(0);
     }
