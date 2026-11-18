@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { format } from "node:util";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { DecryptPort } from "../../src/holder/decrypt.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
@@ -81,6 +82,7 @@ async function rig(over: Partial<DecisionDeps> = {}): Promise<Rig> {
     state,
     held,
     caps: { entry: 10, scope: 100 },
+    endpoints: [{ id: "tax-office", url: "https://127.0.0.1/inbox", spki_sha256: "a".repeat(64) }],
     verifyRevocation: verifyBySshKeygen,
     listed: () => Promise.resolve(true),
     gate: () => Promise.resolve("ok"),
@@ -549,6 +551,12 @@ describe("no value outside the sink (16.14 4i)", () => {
     process.env.TMPDIR = temp;
     process.stdout.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
     process.stderr.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
+    // Vitest takes `console.*` past `process.stdout.write`, so each method is caught on its own.
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        written.push(format(...args));
+      }),
+    );
     try {
       const result = await r.decisions.release(task(await seal()), (value) => {
         handed = value;
@@ -558,6 +566,7 @@ describe("no value outside the sink (16.14 4i)", () => {
     } finally {
       process.stdout.write = out;
       process.stderr.write = err;
+      for (const spy of spies) spy.mockRestore();
       if (before === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = before;
     }

@@ -2095,6 +2095,18 @@ Binding from the PR named; section 1 takes them over when that PR merges.
 | S6 | **Set only in `groundnote.json`.** Tier and detection level of a scope; no MCP tool, route or form changes them, and no MCP tool signs, locks or deletes | 2, 5 |
 | S7 | **Identifier rule** (O13 decided (a), 16.12; glossary "Sealed entries"): every identifier of the feature begins with `sealed`; the bare words `seal`, `unsealed`, `redaction_seal` stay the tombstone's (Q7) | 2 |
 
+**Residual: plaintext through the host's own seal path** (named 2026-11-18 after the operator guide's review; no
+change to code). A value or document the host seals itself, every origin but `client` (`sealed_create`, a value or a
+multipart document on `POST /v1/sealed`, later intake and DMS, 16.11), arrives in plain text and stays in the host's
+memory until `prepareSeal` has encrypted it. `POST /v1/sealed` zeroes its raw body and a document's bytes and
+`prepareSeal` the padded plaintext; the other copies are left to the garbage collector (16.13 3d, "Plaintext copies"),
+and how long a string lives in Node is the open spike point S6 (16.12). Root on a running host, which is in scope
+(16.12), reads the value there. S2 binds what is at rest, not this window, and S1 is untouched, since no key is
+involved. Only a client seal (`groundnote sealed create`, 16.13 3e) keeps a value off the host's seal path; a release
+to `caller` or `restore` passes the host in plain text all the same (16.8). The operator guide
+(`docs/guide/security.md`) and `SECURITY.md` both name this residual; the guide names the client seal as the way
+around it.
+
 ### 16.2 Module `src/sealed/` and import boundary
 
 | Path | Owns | PR |
@@ -8482,7 +8494,8 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 4i-4c (2026-11-18, "Cut of 4i-4" below); 4i-4a built 2026-11-18 (§16.18 "As built, 4i-4a"), proposed for the review:
 one check for outcome, hello and poll, a step back marking its `state_id` for good with one logged alarm, an outcome's
 head checked only after its signature, two heads per holder and `state_id` (decided by the orchestrator, 2026-11-18);
-4i-4b built 2026-11-18 ("As built, 4i-4b" below); 4i-4c to 4i-6 proposed, not built.** 4i of 16.14 (release on the
+4i-4b built 2026-11-18 ("As built, 4i-4b" below); 4i-4c built 2026-11-18 ("As built, 4i-4c" below), proposed for the
+review; 4i-5 and 4i-6 proposed, not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -8941,6 +8954,68 @@ cut, proposed for the review:
   (red without `!before`), and one POST per id after the restart (red with `spooled()` false).
   `test/holder/release-content.test.ts` passes a `record` that does nothing, and zeroes the value when `record` throws
   (red without the `fill(0)`).
+
+**As built, 4i-4c** (2026-11-18). `EndpointSink` and `releaseToEndpoint` in `src/holder/sinks.ts`; the hand-over of
+`ReleaseDecisions.release` (`HandOver` in `src/holder/release.ts`) gets the kind of the signed ref entry beside the
+value, since `ReleaseTask` carries none (item 5 of the read above); `HTTPS_TIMEOUT_MS` exported from
+`src/holder/https.ts`. No caller outside the tests, so release stays off until 4i-6. Choices beyond the cut, proposed
+for the review:
+
+- The body `groundnote-sealed-endpoint/1` (a5): the canonical JSON head `{contract, release_id, op, ref, kind, form}`
+  (`ref` the version ref of the request, `form` always `value`, since a `standard` blob is a value), a newline and the
+  value's raw bytes, built in a buffer of the sink's own and zeroed once the attempt ended, also after a failure; the
+  value itself is zeroed by `release`. `POST` to the URL's path and query, `content-type: application/octet-stream`.
+- The connection through `pinnedConnect` of `src/holder/client.ts`: TLS 1.3, the SHA-256 of the SPKI the endpoint shows
+  against `spki_sha256`, no CA; with another key the socket goes before a byte of the body is written. Only the server
+  pin, no client certificate: the residual c3 (the endpoint cannot tell the holder from another sender) stands as
+  decided under "Cut of 4i-4".
+- d9: one deadline of `HTTPS_TIMEOUT_MS` (10 s) over handshake, body and the whole answer, so an endpoint that answers
+  one byte at a time cannot hold the attempt (decided by the orchestrator, 2026-11-18); the answer is read up to `ENDPOINT_ANSWER_BYTES` (16 KiB) and dropped,
+  read only to see the endpoint finish. Reached is only a 2xx whose answer ended within the bound and the deadline;
+  `node:http` follows no redirect.
+- Codes (proposed), returned as the hand-over's answer `Delivery` and never thrown: `sealed-endpoint-unknown` (an id
+  outside `release.endpoints`, nothing built or sent), `-key-mismatch`, `-unreachable`, `-redirect`, `-status`,
+  `-timeout`, `-answer`. Their events come with 4i-6.
+- c1: one attempt; a failure leaves the outcome `released`, its count and caps spent, and sends no report.
+- The allowlist in the decision (decided by the orchestrator, 2026-11-18, as part of the contract, since the holder
+  file's endpoints are the allowlist): `DecisionDeps.endpoints` is `release.endpoints`, and the sink step of
+  `src/holder/release.ts` denies an `endpoint:<id>` the operation names and the holder file does not, reason `operation`,
+  code `sealed-release-endpoint-unlisted`, before the journal line, so no count or cap is spent and nothing is
+  decrypted. The code is host-caused (`HOST_CAUSED`: the host picks the sink among the operation's), 8 lines per
+  operation and code in 24 hours and one summary line, in the host pot; the bound stays 2 × 65 + 11 × 16 = 306 `denied`
+  lines per operation and day, since the pot holds 64 lines and its summary whatever its codes. The sink's own check
+  (`sealed-endpoint-unknown`) stays as a second line.
+- The report: `SealedDelivery` (holder, release id, op, sink, `delivered_at` when the endpoint's answer ended), signed
+  with the `signing_key` under `groundnote-sealed-delivery`, posted once to `/keyholder/v1/deliveries` after
+  `ReleaseOutcomes.release` returned, so its spool, which holds the `released` outcome, was sent first; `reported` is
+  true at 201 or 200. A signature that fails throws `sealed-holder-delivery-unsigned` (proposed). Residual and
+  condition for 4i-6 (decided by the orchestrator, 2026-11-18): the report has no spool, so when the host did not take the outcome first (away, or the outcome still in the spool)
+  the host refuses the report (`sealed-report-not-released`) and it is not sent again.
+- Residual (spike S6): the socket's and TLS buffers hold copies of the body until they are collected or overwritten.
+- Conditions for 4i-6 from the review and the security review of 4i-4c (decided by the orchestrator, 2026-11-18; the
+  code of 4i-4c stays as it is): a value delivered but not reported (`delivery.delivered` with `reported` false) is
+  made visible, as a holder event at least, since the host shows such a release as `released` without a delivery
+  (residual until then); `DecisionDeps.endpoints` and `EndpointSinkDeps.endpoints` are both read from the one
+  `config.release.endpoints`, so the decision and the sink never hold two lists; `observeBody` is a test seam only and
+  is never set outside the tests.
+- Tests: `test/holder/sinks.test.ts` against a local TLS endpoint with a key made in the test (no network): the body,
+  its head and the raw value over the pinned TLS, the body zeroed; an id outside the allowlist sends nothing (red with
+  the id not compared); a wrong pin writes nothing (red without the pin check); a redirect is no delivery and its target
+  sees no connection (red with 3xx counted as reached); 400, 500 and 503 are no delivery after one attempt (red with a
+  second attempt); a silent endpoint ends at the deadline (red without the deadline: the test times out); an answer
+  beyond its bound (red with the bound raised); and against the fake host over the real channel listener of 4i-4a, whose
+  every request body is searched: the endpoint gets the value, the host the outcome and the stored report and never the
+  plaintext, no value in the process's output, `state_dir` or the temp directory, every body and value zeroed (red
+  without the body's `fill(0)`); a failing endpoint gets one attempt, the outcome stays `released`, the count is spent,
+  no report. From the review round: the process's output is caught for every `console` method too, here and in
+  `test/holder/release-content.test.ts` (red with a `console.log` of the value); the host's bodies are searched for the
+  value raw, as base64, base64url and hex (red with the value sent to the host as base64); the head the endpoint got
+  names `kind: "note-id"` (red with another kind); an endpoint that drops the connection before TLS is
+  `sealed-endpoint-unreachable`; the report counts 201 and 200 only, a failed channel request is not taken, a failed
+  signature throws `sealed-holder-delivery-unsigned` and posts nothing. In `test/holder/release-order.test.ts`: an endpoint outside `release.endpoints` denied before the line,
+  nothing spent, 8 lines and one summary line (red with the check gone, and red with the code outside `HOST_CAUSED`).
+  The fake host of `test/holder/outcomes.test.ts` moved to `test/holder/release-host-fixtures.ts`, shared by
+  both.
 
 **4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
 after `503 caller-store-full` or a lost answer and before the grace, the buffer zeroed after. Tests: `caller` end to end

@@ -109,6 +109,12 @@ since 2026-11-18; the holder's three follow with 4j. Check per item: the guide n
   release, section 1): `doctor` does not show whether the journal service runs, and the manifest
   does not bind its files, so a root that stops or swaps it is noticed only by the missing push at
   the dead-man check (S5 of 4f-2, open until 4f-2b).
+- [x] **Plaintext through the host's own seal path** (§16.1, residual below the table): a value or
+  document the host seals itself (`sealed_create`, `POST /v1/sealed`) passes the host's memory in plain
+  text, where root reads it; only a client seal with `groundnote sealed create` keeps it off the host's seal
+  path (a release to `caller` or `restore` passes the host all the same, §16.8).
+  Guide: [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host), the item on
+  hardening against root.
 - [x] **No hardening against root on the host beyond the contract** (decided 2026-11-17): the guide
   says what the host's root can do and that the holder stop is the answer.
 - [ ] SECURITY.md gains a section on the sealed store: what it protects (S1–S3 of §16.1), the
@@ -187,7 +193,9 @@ since 2026-11-18; the holder's three follow with 4j. Check per item: the guide n
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
-  maintainers have looked at `eval/` and `test/` for real data.
+  maintainers have looked at `eval/` and `test/` for real data. Scanned on 2026-11-18 with gitleaks
+  and `scripts/scan-test-data.mjs` over all refs: [test-data-scan.md](test-data-scan.md) lists the hits
+  without their values and what the operator decides; the maintainers' look is still to do.
 
 ## 5. GitHub, CI and the release workflow
 
