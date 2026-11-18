@@ -47,11 +47,16 @@ function levelOf(lines: number | null, sha256: string | null): Level | null {
   return lines === null || sha256 === null ? null : { lines, sha256 };
 }
 
-/** The stored heads a head of `source` is checked against: the outcomes' for an outcome, the greater of both otherwise. */
-function againstOf(row: Row, source: HeadSource): Level[] {
+/**
+ * The stored heads a head of `source` is checked against: for an outcome the outcomes' head, and the channel's head too
+ * once the outcome is at least as long (S2 of the second security review: a spooled outcome below it stays untouched);
+ * the greater of both otherwise.
+ */
+function againstOf(row: Row, source: HeadSource, head: JournalHead): Level[] {
   const outcome = levelOf(row.outcome_lines, row.outcome_sha256);
-  if (source === "outcome") return outcome === null ? [] : [outcome];
-  const levels = [outcome, levelOf(row.channel_lines, row.channel_sha256)].filter((level): level is Level => level !== null);
+  const channel = levelOf(row.channel_lines, row.channel_sha256);
+  if (source === "outcome") return [outcome, channel !== null && head.journal_lines >= channel.lines ? channel : null].filter((level): level is Level => level !== null);
+  const levels = [outcome, channel].filter((level): level is Level => level !== null);
   const greatest = Math.max(...levels.map((level) => level.lines));
   return levels.filter((level) => level.lines === greatest);
 }
@@ -87,8 +92,10 @@ export class HolderJournals {
             .run(holder, head.state_id, head.journal_lines, head.journal_sha256, seq, at);
           return { verdict: "ok", changedFrom, marked: false };
         }
-        if (stored.behind_at !== null || changedFrom !== null || againstOf(stored, source).some((level) => stepsBack(level, head))) {
-          this.db.prepare("UPDATE sealed_holder_journal SET seq = ?, behind_at = coalesce(behind_at, ?), updated_at = ? WHERE holder_id = ? AND state_id = ?").run(seq, at, at, holder, head.state_id);
+        // A return to an earlier `state_id` marks only that one: its `seq` stays, so the newest stays current (R8 of the
+        // second review).
+        if (stored.behind_at !== null || changedFrom !== null || againstOf(stored, source, head).some((level) => stepsBack(level, head))) {
+          this.db.prepare("UPDATE sealed_holder_journal SET behind_at = coalesce(behind_at, ?), updated_at = ? WHERE holder_id = ? AND state_id = ?").run(at, at, holder, head.state_id);
           return { verdict: "behind", changedFrom, marked: stored.behind_at === null };
         }
         const own = levelOf(source === "outcome" ? stored.outcome_lines : stored.channel_lines, source === "outcome" ? stored.outcome_sha256 : stored.channel_sha256);

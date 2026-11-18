@@ -227,10 +227,12 @@ All notable changes to this project are documented here. The format follows
   `SealedReleaseOutcome` carry the head of the holder's journal (`journal_lines`, `journal_sha256`, `journal_prev`,
   with `state_id`), required (architecture.md §16.18 4i-4a, decided by the coordinator, 2026-11-18). Update host and
   holder together: a holder of an earlier version gets `400 validation-failed` on its hello from this host, and a holder
-  of this version gets the same from an earlier host. Ops migration 0045 keeps the greatest head per holder and
-  `state_id`; a head that steps back is logged as `sealed-holder-journal-behind`, refuses the holder's outcomes with
-  `409 sealed-outcome-journal-behind` and its polls with `409 sealed-holder-journal-behind` until it comes with a new
-  `state_id`, and every change of a holder's `state_id` is logged as `sealed-holder-state-changed`.
+  of this version gets the same from an earlier host. Ops migration 0045 keeps two heads per holder and `state_id`,
+  the greatest of its outcomes and the greatest of its hellos and polls: an outcome from the spool below a later poll's
+  head is taken, a hello or poll is checked against the greater of both. A head that steps back, and a head of a
+  `state_id` the holder had before another, is logged as `sealed-holder-journal-behind`, refuses the holder's outcomes
+  with `409 sealed-outcome-journal-behind` and its polls with `409 sealed-holder-journal-behind` under that `state_id`
+  for good, and every change of a holder's `state_id` is logged as `sealed-holder-state-changed`.
 
 - Stage b offers only IBM's granite-embedding r2 (Apache-2.0); `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) are
   removed without transition (models of Chinese origin, D443). The default of `search.semantic.model` is now

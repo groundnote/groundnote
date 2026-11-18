@@ -8730,8 +8730,10 @@ Decided by the orchestrator, 2026-11-18 (technical, as proposed):
   `sealed-outcome-exists`, and raises an alarm on the host.
 - d5 A step back in a hello: the hello is taken (presence and doctor need it) and the alarm raised; a poll then answers
   `409 sealed-holder-journal-behind` and hands nothing until the holder comes with a new `state_id`.
-- d6 Order of an outcome: check its head against the outcomes' head only, advance that head, then insert the outcome
-  into the scope file (corrected after R1 of the 4i-4a review, decided by the orchestrator, 2026-11-18: a hello or poll
+- d6 Order of an outcome: check its head against the outcomes' head, and against the channel's head as well once it is
+  at least as long (S2 of the second security review, decided by the orchestrator, 2026-11-18), advance the outcomes'
+  head, then insert the outcome into the scope file (corrected after R1 of the 4i-4a review, decided by the
+  orchestrator, 2026-11-18: a hello or poll
   may have moved the other head beyond an outcome still in the spool). The heads lie in the ops file and the outcome in
   the scope file, so the two are not one transaction; a head advanced before a failed insert is harmless, since the
   holder sends the same bytes again and an equal length with the same hash passes.
@@ -8769,7 +8771,14 @@ on ops migration `0045-sealed-holder-journal`; `Journal.head()` in `src/holder/j
   sends an outcome decided before a later hello or poll; a hello or poll against the greater of both (both where they
   are equally long).
 - A head of a `state_id` the holder had before another is a step back and marks it (S1 of the security review, decided
-  by the orchestrator, 2026-11-18): only a new `state_id` starts anew (d5).
+  by the orchestrator, 2026-11-18): only a new `state_id` starts anew (d5). It marks only that one and leaves its
+  `seq`, so the newest `state_id` stays current and its next head passes (R8 of the second review, decided by the
+  orchestrator, 2026-11-18).
+- An outcome at least as long as the channel's head is checked against that head too, an equal length by its hash, one
+  more by `prev`; a spooled outcome below it stays untouched (S2 of the second security review, decided by the
+  orchestrator, 2026-11-18).
+- Condition for 4i-4b and 4i-6 (decided by the orchestrator, 2026-11-18): the holder reads the head for hello and poll
+  in the same queue as its decisions, so no hello or poll head lies below an outcome already made.
 - A step back sets `behind_at` once and logs `sealed-holder-journal-behind` once (holder, `state_id`, source, length);
   every later head of that `state_id` is `behind`, so a holder that writes past the stored length after a cut is not
   taken again (d5). The host's alarm is that error line, as for the other host-side findings of the channel; an event
