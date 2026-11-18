@@ -90,6 +90,7 @@ async function rig(over: Partial<DecisionDeps> = {}, given?: Bench): Promise<Rig
     state,
     held,
     caps: { entry: 3, scope: 20 },
+    endpoints: [{ id: "tax-office", url: "https://127.0.0.1/inbox", spki_sha256: "a".repeat(64) }],
     verifyRevocation: verifyBySshKeygen,
     listed: () => Promise.resolve(true),
     gate: () => Promise.resolve("ok"),
@@ -241,6 +242,19 @@ describe("a flood of one operation (S1 of the 4i-2 review)", () => {
     const stopped = task(op);
     expect(await decide(r, stopped)).toMatchObject({ reason: "stopped", code: "sealed-holder-stop" });
     expect(journal.has(stopped.release_id)).toBe(true);
+    await r.close();
+  });
+
+  it("an endpoint the operation names and release.endpoints does not is a host-caused denial before the line, spending nothing (4i-4c)", async () => {
+    const r = await rig();
+    const op = operationOf(r.b, { sinks: ["endpoint:tax-office", "endpoint:side-office"] });
+    const unlisted = Array.from({ length: DENIED_LINES_PER_OP + 3 }, () => task(op, { sink: "endpoint:side-office" }));
+    for (const t of unlisted) expect(await decide(r, t)).toMatchObject({ verdict: "denied", reason: "operation", code: "sealed-release-endpoint-unlisted" });
+    const journal = r.state.journal();
+    expect(journal.releaseCount({ op: "op-aaaaaaaaaaa1" })).toBe(0);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-endpoint-unlisted"]) })).toBe(DENIED_LINES_PER_OP);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([suppressedCode("sealed-release-endpoint-unlisted")]) })).toBe(1);
+    expect(await decide(r, task(op))).toMatchObject({ verdict: "pass" });
     await r.close();
   });
 
