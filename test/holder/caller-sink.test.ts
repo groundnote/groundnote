@@ -1,0 +1,376 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { ChannelAnswer, HolderClient } from "../../src/holder/client.js";
+import { HolderError } from "../../src/holder/config.js";
+import { OUTCOME_SPOOL, OUTCOMES_PATH, type OwnPass, type ReleaseOutcomes } from "../../src/holder/outcomes.js";
+import { CallerSink, releaseToCaller } from "../../src/holder/sinks.js";
+import { readSpool, type OpenedState, type SignedLine } from "../../src/holder/state.js";
+import { ReleaseTask } from "../../src/sealed/channel.js";
+import { callerKey } from "../../src/sealed/caller-store.js";
+import { EXPIRY_GRACE_MS } from "../../src/sealed/releases.js";
+import { SealedReleaseOutcome } from "../../src/sealed/statements.js";
+import { NOW, tempDir } from "../support/db.js";
+import { api, capturing, client, close, filesUnder, holder, holderState, host, listener, poll, request, SINK, useReleaseHost, VALUE, valueForms, type Holder, type Host } from "./release-host-fixtures.js";
+
+// The sink `caller` of the always-on holder (architecture.md §16.18 4i-5): the value only as the part of one frame beside
+// its `released` outcome, against the fake host of 4g-4 over the real channel listener and the public app sharing one
+// caller store; and the sink's rules for sending again against stubs. Names, grants, ids and values are invented.
+
+useReleaseHost();
+
+const zeroed = (buffer: Buffer): boolean => buffer.length > 0 && buffer.every((byte) => byte === 0);
+const VALUE_BYTES = Buffer.from(VALUE, "utf8");
+const FILLER = Buffer.from("ERFUNDENER-FUELLWERT", "utf8");
+const NONE = [0, 0, 0, 0];
+
+/** How many of `bodies` hold each form of the value: raw, base64, base64url, hex. */
+const formsIn = (bodies: Buffer[]): number[] => valueForms(VALUE).map((form) => bodies.filter((body) => body.includes(form)).length);
+
+/** The bodies that hold the raw value: the frames the holder posted. */
+const framesIn = (bodies: Buffer[]): Buffer[] => bodies.filter((body) => body.includes(VALUE_BYTES));
+
+/** Fills Anna's four places in the caller store, so the host answers `503 caller-store-full`; `free` gives one back. */
+function fill(f: Host): { free: () => void } {
+  for (let i = 0; i < 4; i += 1) expect(f.callers.hold(callerKey("acme", `rel-fuell0000${String(i)}00`), f.anna, FILLER, f.clock.now)).toBe(true);
+  return {
+    free: () => {
+      f.callers.take(callerKey("acme", "rel-fuell0000000"), f.anna, f.clock.now)?.fill(0);
+    },
+  };
+}
+
+interface Rig {
+  f: Host;
+  h: Holder;
+  channel: HolderClient;
+  /** What the holder's spool sends and what the host answered, by status and error. */
+  plain: { status: number; body: unknown }[];
+  /** Every request body the host's channel read, copied before the channel zeroes it. */
+  seen: Buffer[];
+  /** Every frame the sink built, kept to see it zeroed. */
+  bodies: Buffer[];
+  /** The value as `release` handed it, kept to see it zeroed. */
+  values: Buffer[];
+  /** The spool as it stood when the sink got the value. */
+  spoolAtHandOver: string[];
+  state: OpenedState;
+  id: string;
+  task: ReleaseTask;
+  run: () => ReturnType<typeof releaseToCaller>;
+}
+
+/**
+ * The fake host with an operation naming `caller`, its listener, the holder and the sink, with a request handed. `frames`
+ * wraps the channel's `postFrame`, `now` is the sink's clock (the host's by default).
+ */
+async function rig(options: { frames?: (inner: HolderClient) => Pick<HolderClient, "postFrame">; now?: () => Date; before?: (f: Host) => void } = {}): Promise<Rig> {
+  const f = await host({ sinks: ["caller", SINK] });
+  options.before?.(f);
+  const seen: Buffer[] = [];
+  const { port } = await listener(f, (body) => seen.push(Buffer.from(body)));
+  const channel = client(f, port);
+  const plain: { status: number; body: unknown }[] = [];
+  const counting: Pick<HolderClient, "request"> = {
+    request: async (...args) => {
+      const answer = await channel.request(...args);
+      if (args[1] === OUTCOMES_PATH) plain.push({ status: answer.status, body: answer.body });
+      return answer;
+    },
+  };
+  const h = holder(f, await holderState(), counting);
+  const bodies: Buffer[] = [];
+  const values: Buffer[] = [];
+  const spoolAtHandOver: string[] = [];
+  const sink = new CallerSink({ client: options.frames?.(channel) ?? channel, outcomes: h.outcomes, now: options.now ?? (() => f.clock.now), retryMs: 0, observeBody: (body) => bodies.push(body) });
+  const id = await request(f, "caller");
+  const task = await poll(channel, h.state);
+  const watched: Pick<CallerSink, "handOver"> = {
+    handOver: (t) => {
+      const inner = sink.handOver(t);
+      return (value) => {
+        values.push(value);
+        spoolAtHandOver.push(...readSpool(h.state.dir, OUTCOME_SPOOL));
+        return inner(value);
+      };
+    },
+  };
+  return { f, h, channel, plain, seen, bodies, values, spoolAtHandOver, state: h.state, id, task, run: () => releaseToCaller({ decisions: h.decisions, outcomes: h.outcomes, sink: watched, task }) };
+}
+
+const fetchValue = (f: Host, id: string): Promise<Response> => api(f, "GET", `/v1/sealed/releases/${id}?scope=acme`);
+
+/** Whether `text` holds the value in any of its forms. */
+const anyForm = (text: string): boolean => valueForms(VALUE).some((form) => text.includes(form.toString("utf8")));
+
+describe("a caller release end to end with the host of 4g-4 (16.14 4i, 16.18 4i-5)", () => {
+  it("the host takes the frame, the requester gets the value exactly once; no value in logs, state_dir, temp or the spool", async () => {
+    const r = await rig();
+    const temp = tempDir("holder-caller-tmp-");
+    const before = process.env.TMPDIR;
+    const written: string[] = [];
+    process.env.TMPDIR = temp;
+    let result: Awaited<ReturnType<typeof r.run>>;
+    try {
+      result = await capturing(written, r.run);
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = before;
+    }
+    expect(result).toEqual({ verdict: "released", delivery: { delivered: true } });
+    // The value went out once, as the part after the first newline, with the spooled outcome as the head.
+    const frames = framesIn(r.seen);
+    expect(frames).toHaveLength(1);
+    const [frame] = frames;
+    if (frame === undefined) throw new Error("no frame");
+    const newline = frame.indexOf(0x0a);
+    expect(frame.subarray(newline + 1).equals(VALUE_BYTES)).toBe(true);
+    expect(r.spoolAtHandOver).toEqual([frame.subarray(0, newline).toString("utf8")]);
+    const line = JSON.parse(r.spoolAtHandOver[0] ?? "") as SignedLine;
+    expect(SealedReleaseOutcome.parse(JSON.parse(line.statement))).toMatchObject({ release_id: r.id, outcome: "released", sink: "caller" });
+    // Only that frame holds the value, and no body holds it in another form.
+    expect(formsIn(r.seen)).toEqual([1, 0, 0, 0]);
+    expect(r.plain).toEqual([]);
+    expect(readSpool(r.state.dir, OUTCOME_SPOOL)).toEqual([]);
+    expect(r.spoolAtHandOver.some(anyForm)).toBe(false);
+    expect(anyForm(written.join(""))).toBe(false);
+    for (const file of [...filesUnder(r.state.dir), ...filesUnder(temp)]) expect(formsIn([readFileSync(file)])).toEqual(NONE);
+    expect(r.bodies).toHaveLength(1);
+    expect(r.bodies.every(zeroed)).toBe(true);
+    expect(r.values.every(zeroed)).toBe(true);
+    const first = await fetchValue(r.f, r.id);
+    expect(first.status).toBe(200);
+    expect(Buffer.from(await first.arrayBuffer()).equals(VALUE_BYTES)).toBe(true);
+    const second = await fetchValue(r.f, r.id);
+    expect(second.status).toBe(410);
+    expect(await second.json()).toMatchObject({ error: "release-consumed" });
+  });
+
+  it("a full store: the frame goes again after 503 caller-store-full and is taken once a place is free", async () => {
+    let full = { free: (): void => undefined };
+    const answers: number[] = [];
+    const r = await rig({
+      before: (f) => {
+        full = fill(f);
+      },
+      frames: (inner) => ({
+        postFrame: async (path, frame) => {
+          const answer = await inner.postFrame(path, frame);
+          answers.push(answer.status);
+          if (answer.status === 503) full.free();
+          return answer;
+        },
+      }),
+    });
+    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: true } });
+    expect(answers).toEqual([503, 201]);
+    expect(r.bodies).toHaveLength(2);
+    expect(r.bodies.every(zeroed)).toBe(true);
+    expect(r.values.every(zeroed)).toBe(true);
+    const fetched = await fetchValue(r.f, r.id);
+    expect(Buffer.from(await fetched.arrayBuffer()).equals(VALUE_BYTES)).toBe(true);
+  });
+
+  it("a lost answer: the frame goes again, the host answers 200 for the same bytes and holds one copy", async () => {
+    const answers: number[] = [];
+    const r = await rig({
+      frames: (inner) => ({
+        postFrame: async (path, frame) => {
+          const answer = await inner.postFrame(path, frame);
+          answers.push(answer.status);
+          if (answers.length === 1) throw new HolderError("sealed-holder-channel-failed", "invented: the answer was lost");
+          return answer;
+        },
+      }),
+    });
+    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: true } });
+    expect(answers).toEqual([201, 200]);
+    expect(r.bodies).toHaveLength(2);
+    expect(r.bodies.every(zeroed)).toBe(true);
+    const first = await fetchValue(r.f, r.id);
+    expect(Buffer.from(await first.arrayBuffer()).equals(VALUE_BYTES)).toBe(true);
+    expect((await fetchValue(r.f, r.id)).status).toBe(410);
+  });
+
+  it("no repeat after the grace: a full store at the grace ends the attempts, and the spool sends the outcome without the value", async () => {
+    let full = { free: (): void => undefined };
+    const answers: number[] = [];
+    const sinkClock = { now: NOW };
+    const r = await rig({
+      now: () => sinkClock.now,
+      before: (f) => {
+        full = fill(f);
+      },
+      frames: (inner) => ({
+        postFrame: async (path, frame) => {
+          // A second attempt would find a place, so one after the grace would show as delivered.
+          if (answers.length > 0) full.free();
+          const answer = await inner.postFrame(path, frame);
+          answers.push(answer.status);
+          sinkClock.now = new Date(Date.parse(r.task.expires_at) + EXPIRY_GRACE_MS);
+          return answer;
+        },
+      }),
+    });
+    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: false, code: "sealed-caller-store-full" } });
+    expect(answers).toEqual([503]);
+    expect(r.bodies.every(zeroed)).toBe(true);
+    expect(r.values.every(zeroed)).toBe(true);
+    // The outcome stays in the spool; the pass after the hand-over sends it without a part, which the host refuses.
+    expect(framesIn(r.seen)).toHaveLength(1);
+    expect(r.plain).toEqual([{ status: 400, body: { error: "sealed-outcome-invalid", reason: "sealed-outcome-part" } }]);
+    expect(readSpool(r.state.dir, OUTCOME_SPOOL)).toHaveLength(1);
+    expect(formsIn(r.seen)).toEqual([1, 0, 0, 0]);
+  });
+
+  it("a2: a value lost by a crash lets the request expire; the outcome sent again from the spool carries no value", async () => {
+    const r = await rig();
+    // The crash: the outcome is spooled and synced, the process ends before the frame goes out.
+    const crash = {
+      handOver: () => (value: Buffer): Promise<never> => {
+        r.values.push(value);
+        return Promise.reject(new Error("invented crash"));
+      },
+    };
+    await expect(releaseToCaller({ decisions: r.h.decisions, outcomes: r.h.outcomes, sink: crash, task: r.task })).rejects.toThrow("invented crash");
+    expect(r.values.every(zeroed)).toBe(true);
+    expect(readSpool(r.state.dir, OUTCOME_SPOOL)).toHaveLength(1);
+    for (const file of filesUnder(r.state.dir)) expect(formsIn([readFileSync(file)])).toEqual(NONE);
+    // The restart: the spool sends the outcome without a part, the host refuses it and nothing of the value goes out.
+    const dir = r.state.dir;
+    await close(r.state);
+    const again = holder(r.f, await holderState(dir), { request: async (...args) => {
+      const answer = await r.channel.request(...args);
+      r.plain.push({ status: answer.status, body: answer.body });
+      return answer;
+    } });
+    await again.outcomes.flush();
+    expect(r.plain).toEqual([{ status: 400, body: { error: "sealed-outcome-invalid", reason: "sealed-outcome-part" } }]);
+    expect(formsIn(r.seen)).toEqual(NONE);
+    // Past the grace the request is expired; nothing was ever held for the requester.
+    r.f.clock.now = new Date(Date.parse(r.task.expires_at) + EXPIRY_GRACE_MS);
+    const status = await fetchValue(r.f, r.id);
+    expect(status.status).toBe(410);
+    expect(await status.json()).toMatchObject({ error: "release-expired" });
+    // Residual for 4i-6: the host checks the part before the grace, so the outcome stays refused and in the spool.
+    await again.outcomes.flush();
+    expect(r.plain.map((answer) => answer.status)).toEqual([400, 400]);
+    expect(readSpool(dir, OUTCOME_SPOOL)).toHaveLength(1);
+    expect(formsIn(r.seen)).toEqual(NONE);
+  });
+});
+
+/** A spool line for the stubs; its content is not read by the sink. */
+const LINE: SignedLine = { statement: '{"invented":true}', signature: "invented-signature" };
+
+const task = (): ReleaseTask =>
+  ReleaseTask.parse({
+    scope: "acme",
+    release_id: "rel-abcdefabcdef",
+    asked: "groundnote:sealed/acme/s0001",
+    ref: "groundnote:sealed/acme/s0001@1",
+    n: 1,
+    op: "op-aaaaaaaaaaa1",
+    sink: "caller",
+    requester: { grant: "person:1", asserted_by: "host" },
+    requested_at: "2026-11-05T12:00:00Z",
+    expires_at: "2026-11-05T12:05:00Z",
+    tier: "standard",
+    epoch: 1,
+    blob_sha256: "a".repeat(64),
+    blob: "AAAA",
+    operation: { statement: "{}", signature: "invented" },
+    revocations: [],
+    confirmation: null,
+    valid_until: null,
+    document_date: null,
+    dates: null,
+  });
+
+/**
+ * The sink against stubbed passes and answers: `passes` lists what each pass does (`own` sends the frame, the others
+ * stand for a pass that did not reach it), `answers` what each frame gets.
+ */
+function stubbed(input: { passes: ("own" | "behind" | "absent")[]; answers: (() => Promise<ChannelAnswer>)[]; now?: () => Date }): { sink: CallerSink; frames: Buffer[]; settled: boolean[]; bodies: Buffer[] } {
+  const frames: Buffer[] = [];
+  const settled: boolean[] = [];
+  const bodies: Buffer[] = [];
+  let pass = 0;
+  let answer = 0;
+  const outcomes: Pick<ReleaseOutcomes, "passWith"> = {
+    passWith: async <T>(_id: string, own: (line: SignedLine) => Promise<{ settled: boolean; result: T }>): Promise<OwnPass<T>> => {
+      const step = input.passes[Math.min(pass, input.passes.length - 1)];
+      pass += 1;
+      if (step === "absent") return { reached: false, held: false };
+      if (step === "behind") return { reached: false, held: true };
+      const sent = await own(LINE);
+      settled.push(sent.settled);
+      return { reached: true, result: sent.result };
+    },
+  };
+  const client: Pick<HolderClient, "postFrame"> = {
+    postFrame: (path, frame) => {
+      expect(path).toBe(OUTCOMES_PATH);
+      frames.push(Buffer.from(frame));
+      const next = input.answers[Math.min(answer, input.answers.length - 1)];
+      answer += 1;
+      if (next === undefined) throw new Error("no answer in this test");
+      return next();
+    },
+  };
+  return { sink: new CallerSink({ client, outcomes, now: input.now ?? (() => NOW), retryMs: 0, observeBody: (body) => bodies.push(body) }), frames, settled, bodies };
+}
+
+const answering = (status: number, body: unknown = null) => (): Promise<ChannelAnswer> => Promise.resolve({ status, body });
+
+describe("the sink caller's rules for sending again (16.17 4g-4, 16.18 4i-5)", () => {
+  it("the frame is the spool line as compact JSON, a newline and the raw value, zeroed after the attempt", async () => {
+    const s = stubbed({ passes: ["own"], answers: [answering(201)] });
+    expect(await s.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: true });
+    expect(s.frames).toEqual([Buffer.concat([Buffer.from(`${JSON.stringify(LINE)}\n`, "utf8"), VALUE_BYTES])]);
+    expect(s.settled).toEqual([true]);
+    expect(s.bodies.every(zeroed)).toBe(true);
+  });
+
+  it("any other answer ends the attempts after one frame: 409 settles the outcome, 400, 413 and another 503 keep it", async () => {
+    for (const [status, body, settled] of [[409, { error: "sealed-outcome-exists" }, true], [400, { error: "sealed-outcome-invalid" }, false], [413, { error: "payload-too-large" }, false], [503, { error: "keyholder-busy" }, false], [503, { error: "scope-locked" }, false]] as const) {
+      const s = stubbed({ passes: ["own"], answers: [answering(status, body), answering(201)] });
+      expect(await s.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-status" });
+      expect(s.frames).toHaveLength(1);
+      expect(s.settled).toEqual([settled]);
+      expect(s.bodies.every(zeroed)).toBe(true);
+    }
+  });
+
+  it("503 caller-store-full and a lost answer go again before the grace, and never once the grace is reached", async () => {
+    const full = stubbed({ passes: ["own"], answers: [answering(503, { error: "caller-store-full" }), answering(201)] });
+    expect(await full.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: true });
+    expect(full.frames).toHaveLength(2);
+    const lost = stubbed({ passes: ["own"], answers: [() => Promise.reject(new HolderError("sealed-holder-channel-failed", "invented")), answering(201)] });
+    expect(await lost.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: true });
+    expect(lost.frames).toHaveLength(2);
+    expect(lost.bodies.every(zeroed)).toBe(true);
+    const grace = new Date(Date.parse(task().expires_at) + EXPIRY_GRACE_MS);
+    const late = stubbed({ passes: ["own"], answers: [() => Promise.reject(new HolderError("sealed-holder-channel-failed", "invented")), answering(201)], now: () => grace });
+    expect(await late.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unreachable" });
+    expect(late.frames).toHaveLength(1);
+    const before = new Date(grace.getTime() - 1);
+    const justBefore = stubbed({ passes: ["own"], answers: [answering(503, { error: "caller-store-full" }), answering(201)], now: () => before });
+    expect(await justBefore.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: true });
+  });
+
+  it("an outcome before it not settled holds the frame back until it is, and an outcome gone from the spool sends nothing", async () => {
+    const behind = stubbed({ passes: ["behind", "behind", "own"], answers: [answering(201)] });
+    expect(await behind.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: true });
+    expect(behind.frames).toHaveLength(1);
+    const absent = stubbed({ passes: ["absent", "own"], answers: [answering(201)] });
+    expect(await absent.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unsent" });
+    expect(absent.frames).toEqual([]);
+  });
+
+  it("a request that throws something other than a channel failure is passed on, and the frame is zeroed", async () => {
+    const s = stubbed({ passes: ["own"], answers: [() => Promise.reject(new Error("invented fault"))] });
+    await expect(s.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).rejects.toThrow("invented fault");
+    expect(s.bodies).toHaveLength(1);
+    expect(s.bodies.every(zeroed)).toBe(true);
+  });
+});

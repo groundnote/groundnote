@@ -1,14 +1,17 @@
 import { request } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import type { TLSSocket } from "node:tls";
 import { canonicalJson } from "../sealed/chain.js";
 import { REPORTS_PATH, type ReleaseTask } from "../sealed/channel.js";
+import { EXPIRY_GRACE_MS } from "../sealed/releases.js";
 import { sshSign, type SshSignResult } from "../sealed/ssh-signature.js";
 import { SealedDelivery } from "../sealed/statements.js";
 import { pinnedConnect, type ChannelAnswer, type HolderClient } from "./client.js";
 import { HolderError, type ReleaseBlock } from "./config.js";
 import { HTTPS_TIMEOUT_MS } from "./https.js";
-import type { ReleaseOutcomes } from "./outcomes.js";
+import { OUTCOMES_PATH, SETTLED, type ReleaseOutcomes } from "./outcomes.js";
 import type { Denied, ReleasedKind, ReleaseDecisions } from "./release.js";
+import type { SignedLine } from "./state.js";
 
 /**
  * The sink `endpoint:<id>` of the always-on holder (docs/architecture.md §16.18 4i-4c). The value goes to the endpoint
@@ -196,4 +199,103 @@ export async function releaseToEndpoint(input: { decisions: Pick<ReleaseDecision
   const delivery = result.handed;
   const reported = delivery.delivered ? await input.sink.report(input.task, delivery.at) : false;
   return { verdict: "released", delivery, reported };
+}
+
+/*
+ * The sink `caller` of the always-on holder (docs/architecture.md §16.18 4i-5, the host's side in §16.17 4g-4). The
+ * value goes to the host only as the part of one frame beside its `released` outcome: the outcome's spool line as the
+ * JSON head, a newline and the value's raw bytes, built in a buffer of the sink's own and zeroed once the attempt ended,
+ * also after a failure. The spool keeps the outcome only, never the value, so an outcome sent again from the spool, after
+ * a restart say, carries no part; the host refuses it until the grace and then marks the request `expired` (a2). The
+ * frame goes again only after `503 caller-store-full` or a lost answer, and only before the grace. No caller outside the
+ * tests before 4i-6.
+ */
+
+/** The wait before the frame goes again after `503 caller-store-full` or a lost answer. */
+export const CALLER_RETRY_MS = 5_000;
+
+export type CallerCode = "sealed-caller-store-full" | "sealed-caller-unreachable" | "sealed-caller-status" | "sealed-caller-unsent";
+
+/** Whether the host took the value (201, or 200 for a frame it stored before), or why not. */
+export type CallerDelivery = { delivered: true } | { delivered: false; code: CallerCode };
+
+/** One attempt's answer, and whether the contract lets the frame go again. */
+type Attempt = { delivered: true } | { delivered: false; code: CallerCode; again: boolean };
+
+export interface CallerSinkDeps {
+  client: Pick<HolderClient, "postFrame">;
+  outcomes: Pick<ReleaseOutcomes, "passWith">;
+  now: () => Date;
+  /** `CALLER_RETRY_MS`; a test shortens it. */
+  retryMs?: number;
+  /** Test seam: sees each frame before it is sent, so a test can check that it is zeroed after the attempt. */
+  observeBody?: (body: Buffer) => void;
+}
+
+/** The frame of 16.17 4g-4: the outcome as compact JSON, which holds no raw newline, a newline and the raw value. */
+function callerFrame(line: SignedLine, value: Buffer): Buffer {
+  const head = Buffer.from(`${JSON.stringify(line)}\n`, "utf8");
+  const body = Buffer.alloc(head.length + value.length);
+  head.copy(body);
+  value.copy(body, head.length);
+  return body;
+}
+
+function storeFull(answer: ChannelAnswer): boolean {
+  const body = answer.body;
+  return answer.status === 503 && typeof body === "object" && body !== null && "error" in body && body.error === "caller-store-full";
+}
+
+export class CallerSink {
+  constructor(private readonly deps: CallerSinkDeps) {}
+
+  /**
+   * The hand-over of `task`'s value to the host, for `ReleaseDecisions.release`: the frame in the spool's order, through
+   * `ReleaseOutcomes.passWith`. Again after `503 caller-store-full`, a lost answer, or while an outcome before it is not
+   * settled, as long as the wait ends before `expires_at` plus the grace; never after another answer. The value itself
+   * is zeroed by `release`.
+   */
+  handOver(task: ReleaseTask): (value: Buffer) => Promise<CallerDelivery> {
+    const until = Date.parse(task.expires_at) + EXPIRY_GRACE_MS;
+    return async (value) => {
+      for (;;) {
+        const pass = await this.deps.outcomes.passWith(task.release_id, (line) => this.attempt(line, value));
+        const attempt: Attempt = pass.reached ? pass.result : { delivered: false, code: "sealed-caller-unsent", again: pass.held };
+        if (attempt.delivered) return attempt;
+        const given: CallerDelivery = { delivered: false, code: attempt.code };
+        if (!attempt.again) return given;
+        await delay(this.deps.retryMs ?? CALLER_RETRY_MS);
+        if (this.deps.now().getTime() >= until) return given;
+      }
+    };
+  }
+
+  private async attempt(line: SignedLine, value: Buffer): Promise<{ settled: boolean; result: Attempt }> {
+    const body = callerFrame(line, value);
+    try {
+      this.deps.observeBody?.(body);
+      let answer: ChannelAnswer;
+      try {
+        answer = await this.deps.client.postFrame(OUTCOMES_PATH, body);
+      } catch (error) {
+        if (error instanceof HolderError) return { settled: false, result: { delivered: false, code: "sealed-caller-unreachable", again: true } };
+        throw error;
+      }
+      if (answer.status === 200 || answer.status === 201) return { settled: true, result: { delivered: true } };
+      if (storeFull(answer)) return { settled: false, result: { delivered: false, code: "sealed-caller-store-full", again: true } };
+      return { settled: SETTLED.has(answer.status), result: { delivered: false, code: "sealed-caller-status", again: false } };
+    } finally {
+      body.fill(0);
+    }
+  }
+}
+
+/** What a `caller` release came to: the denial, or whether the host took the value. */
+export type CallerRelease = Denied | { verdict: "released"; delivery: CallerDelivery };
+
+/** One release into `caller`: the decision, its outcome spooled, and the value to the host beside it; then the spool. */
+export async function releaseToCaller(input: { decisions: Pick<ReleaseDecisions, "release">; outcomes: Pick<ReleaseOutcomes, "release">; sink: Pick<CallerSink, "handOver">; task: ReleaseTask }): Promise<CallerRelease> {
+  const result = await input.outcomes.release(input.decisions, input.task, input.sink.handOver(input.task));
+  if (result.verdict === "denied") return result;
+  return { verdict: "released", delivery: result.handed };
 }
