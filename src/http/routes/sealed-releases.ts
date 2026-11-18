@@ -8,8 +8,8 @@ import type { Db } from "../../db/connection.js";
 import { Instant } from "../../domain/schemas.js";
 import { sealedRef } from "../../sealed/ref.js";
 import { answeredReleaseCode } from "../../sealed/refusals.js";
-import { checkRelease, WaitPlaces, withdrawnSince, type ReleaseRefusal } from "../../sealed/release-requests.js";
-import { EXPIRY_GRACE_MS, markExpired, openRelease, outcomeKey, releaseOfGrant, releasesBetween, releaseSignals, REQUEST_TTL_MS, takeCallerValue, type ReleaseView } from "../../sealed/releases.js";
+import { API_CALLER_FORMS, checkRelease, settled, waitHeld, withdrawnSince, type ReleaseRefusal } from "../../sealed/release-requests.js";
+import { openRelease, releaseOfGrant, releasesBetween, REQUEST_TTL_MS, takeCallerValue, type ReleaseView } from "../../sealed/releases.js";
 import { N, OpId, Sid, Sink } from "../../sealed/statements.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
 import { ApiError, rateLimited } from "../errors.js";
@@ -58,28 +58,9 @@ function logged(s: Scoped, operation: Operation, outcome: number, deps: RouteDep
 
 function refusal(code: ReleaseRefusal, canRead: boolean): ApiError {
   const answer = answeredReleaseCode(code, canRead);
+  // This route delivers both forms (`API_CALLER_FORMS`), so the MCP-only code never reaches it.
+  if (answer.code === "sealed-document-not-mcp") throw new Error("sealed: the api route refused a form it delivers");
   return new ApiError(answer.status, answer.code, answer.reason === undefined ? {} : { reason: answer.reason });
-}
-
-/**
- * Waits until the request has an outcome, `seconds` passed or the caller went away. Every writer of an outcome wakes it
- * at once (`releaseSignals`, 4g-3), so an outcome over the channel ends the wait without a poll interval.
- */
-async function waitForOutcome(db: Db, id: string, grant: string, seconds: number, signal: AbortSignal): Promise<ReleaseView | undefined> {
-  const deadline = Date.now() + seconds * 1000;
-  for (;;) {
-    const release = releaseOfGrant(db, id, grant);
-    const left = deadline - Date.now();
-    if (release?.outcome !== null || left <= 0 || signal.aborted) return release;
-    await releaseSignals.wait(outcomeKey(id), left, signal);
-  }
-}
-
-/** An open request past `expires_at` plus the grace is marked `expired` here, as far as the status route needs it (a6, b3). */
-function settled(db: Db, release: ReleaseView, now: Date): ReleaseView {
-  if (release.outcome !== null || now.getTime() < Date.parse(release.expiresAt) + EXPIRY_GRACE_MS) return release;
-  markExpired(db, release.id, now);
-  return releaseOfGrant(db, release.id, release.requesterGrant) ?? release;
 }
 
 /** The status of a request: 200 released, 403 denied with the holder's reason, 410 expired, 202 still open. */
@@ -164,15 +145,8 @@ function statusOf(error: unknown): number {
  * in the first of these answers after the outcome (4g-4).
  */
 export function registerSealedReleases(app: App, deps: RouteDeps): void {
-  const waiting = new WaitPlaces();
-
-  async function waited(s: Scoped, release: ReleaseView, seconds: number, signal: AbortSignal): Promise<ReleaseView> {
-    try {
-      return (await waitForOutcome(s.db, release.id, s.caller.grant.id, seconds, signal)) ?? release;
-    } finally {
-      waiting.release(s.caller.grant.id);
-    }
-  }
+  const waiting = deps.releaseWaits;
+  const waited = (s: Scoped, release: ReleaseView, seconds: number, signal: AbortSignal): Promise<ReleaseView> => waitHeld(s.db, waiting, release, seconds, signal);
 
   app.post(`${SEALED_PATH}/:scope/:sid/releases`, async (c) => {
     const sealed = sealedOf(deps);
@@ -186,7 +160,7 @@ export function registerSealedReleases(app: App, deps: RouteDeps): void {
     const now = deps.now();
     try {
       const opened = s.db.transaction((): ReleaseView => {
-        const checked = checkRelease(s.db, { scope, sid, operation: asked.operation, sink: asked.sink, version: asked.version, grant }, now);
+        const checked = checkRelease(s.db, { scope, sid, operation: asked.operation, sink: asked.sink, version: asked.version, grant, callerForms: API_CALLER_FORMS }, now);
         if (!checked.ok) throw refusal(checked.code, s.caller.grant.rights.includes("read"));
         const ref = asked.version === undefined ? `groundnote:sealed/${scope}/${sid}` : sealedRef(scope, sid, checked.n);
         const expiresAt = new Date(Math.min(checked.notAfter, now.getTime() + REQUEST_TTL_MS));

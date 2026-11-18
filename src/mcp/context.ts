@@ -4,6 +4,8 @@ import type { ScopeStore } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import type { KnowledgeReadPort, QualityGatePort } from "../contracts/ports.js";
 import type { ReleaseLinks } from "../domain/release-links.js";
+import type { CallerStore } from "../sealed/caller-store.js";
+import type { WaitPlaces } from "../sealed/release-requests.js";
 import type { SealDeps } from "../sealed/store.js";
 import type { SearchOutput, SearchStages } from "../search/search.js";
 
@@ -24,6 +26,10 @@ export interface McpDeps {
   sealEncrypt: SealDeps["encrypt"];
   /** The checked `ssh-keygen` a draft needs; null without the `sealed` block. */
   sshKeygen: string | null;
+  /** The values released to `caller` (4g-4), the store the api route takes from too. */
+  callerStore: CallerStore;
+  /** The places of waiting release requests, shared with the release routes (16.15 5e). */
+  releaseWaits: WaitPlaces;
 }
 
 /** The part of `MemoryRuntime` the tools use; typed by ports, so the MCP closure stays inside its cut (AT1). */

@@ -36,6 +36,7 @@ import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
 import { isOperationsPath, registerSealedOperations } from "./routes/sealed-operations.js";
 import { isReleaseRequestPath, registerSealedReleases, RELEASES_PATH } from "./routes/sealed-releases.js";
 import { callerStoreFor, type CallerStore } from "../sealed/caller-store.js";
+import { WaitPlaces } from "../sealed/release-requests.js";
 import type { SpawnBudget } from "../sealed/channel.js";
 import type { verifySshSignature } from "../sealed/ssh-signature.js";
 import type { SealDeps } from "../sealed/store.js";
@@ -120,6 +121,8 @@ export interface RouteDeps extends AppDeps {
   openExports: OpenAnswers;
   exportBuilds: OpenAnswers;
   callerStore: CallerStore;
+  /** The places of waiting release requests, shared by the release routes and the MCP tools of 5e (16.15). */
+  releaseWaits: WaitPlaces;
 }
 
 export const BODY_LIMIT = 256 * 1024;
@@ -231,6 +234,7 @@ export function createApp(deps: AppDeps): App {
     openExports: deps.openExports ?? new OpenAnswers(1),
     exportBuilds: deps.exportBuilds ?? new OpenAnswers(1, 1),
     callerStore: deps.callerStore ?? callerStoreFor(deps.config.sealed),
+    releaseWaits: new WaitPlaces(),
   };
   const app = new Hono<AppEnv>();
   app.use("*", authenticate(routeDeps));

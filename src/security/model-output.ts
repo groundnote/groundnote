@@ -2,6 +2,7 @@ import { PASSAGE_REF, RULE_ID, RULE_REF, SCOPE_NAME } from "../domain/ids.js";
 import { STRUCTURE_EXCEPTIONS } from "../config/approval.js";
 import { CHANNELS, Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
 import { REMEDY } from "../graph/errors.js";
+import { SEALED_REF } from "../sealed/ref.js";
 import { ENTITY_ID, ENTITY_REF, LINK_ID, LINK_REF, REVIEW_ID } from "../graph/ids.js";
 import { detectInjectionSignals, type Signal } from "./injection-signals.js";
 import { newBoundary, renderForModel, splitSentences, UNTRUSTED_PREAMBLE, untrustedUnits, type TextUnit } from "./untrusted.js";
@@ -116,7 +117,8 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   why: GRAPH_WHY,
   remedy: GRAPH_REMEDY,
   valid_to: INSTANT,
-  ref: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${LINK_REF.source}|${PASSAGE_REF.source}`),
+  // A sealed ref (16.15 5e, S3.5): scope, sid and version only, never a label.
+  ref: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${LINK_REF.source}|${PASSAGE_REF.source}|${SEALED_REF.source}`),
   category: /^(?:erasure-request|confidential|capture-error|other)$/,
   refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${PASSAGE_REF.source}`),
   proposed_refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}`),
@@ -177,6 +179,12 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   edited_at: INSTANT,
   checked_at: INSTANT,
   reason: /^(?:off|beyond-limit|proactive|settling|timeout|budget|rate-limited|unreachable|auth-failed|token-missing|gone|untracked|no-connector|invalid|internal|http-[45]\d\d)$/,
+  // The release answers of 16.15 5e and the frame of a `sealed-value` block; never the value.
+  release_id: /^rel-[a-z0-9]{12}$/,
+  sink: /^(?:display|caller|restore|endpoint:[a-z][a-z0-9-]{1,39})$/,
+  expires_at: INSTANT,
+  sealed_kind: /^[a-z][a-z0-9-]{1,39}$/,
+  handling: /^do-not-store$/,
 };
 
 /** Objects whose keys are data (query terms), not field names. */
