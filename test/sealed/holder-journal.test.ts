@@ -129,6 +129,29 @@ describe("HolderJournals.check (16.18 4i-4a)", () => {
     expect(r.alarms("sealed-holder-state-changed")).toEqual([]);
   });
 
+  it("a return to an earlier state_id marks only that one: the newest stays current (R8 of the second review)", () => {
+    const r = rig();
+    expect(r.check(H1, head(0, ZERO, ZERO, "a"))).toBe("ok");
+    expect(r.check(H1, head(0, ZERO, ZERO, "b"))).toBe("ok");
+    expect(r.check(H1, head(1, L1, ZERO, "a"), "outcome")).toBe("behind");
+    expect(r.check(H1, head(0, ZERO, ZERO, "b"))).toBe("ok");
+    expect(r.check(H1, head(1, L1, ZERO, "b"))).toBe("ok");
+    expect(r.alarms("sealed-holder-journal-behind")).toHaveLength(1);
+  });
+
+  it("checks an outcome at least as long as the channel's head against it too (S2 of the second security review)", () => {
+    const wrongPrev = rig();
+    wrongPrev.check(H1, head(5, L1, L4));
+    expect(wrongPrev.check(H1, head(6, L2, L3), "outcome")).toBe("behind");
+    const otherHash = rig();
+    otherHash.check(H1, head(5, L1, L4));
+    expect(otherHash.check(H1, head(5, L2, L4), "outcome")).toBe("behind");
+    const right = rig();
+    right.check(H1, head(5, L1, L4));
+    expect(right.check(H1, head(6, L2, L1), "outcome")).toBe("ok");
+    expect(right.check(H1, head(4, L4, L3), "outcome")).toBe("behind");
+  });
+
   it("holds over a restart of the host: the heads lie in the ops file", () => {
     const r = rig();
     r.check(H1, head(3, L3, L2));
