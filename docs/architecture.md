@@ -8901,6 +8901,12 @@ for the review:
   condition for 4i-6 (decided by the orchestrator, 2026-11-18): the report has no spool, so when the host did not take the outcome first (away, or the outcome still in the spool)
   the host refuses the report (`sealed-report-not-released`) and it is not sent again.
 - Residual (spike S6): the socket's and TLS buffers hold copies of the body until they are collected or overwritten.
+- Conditions for 4i-6 from the review and the security review of 4i-4c (decided by the orchestrator, 2026-11-18; the
+  code of 4i-4c stays as it is): a value delivered but not reported (`delivery.delivered` with `reported` false) is
+  made visible, as a holder event at least, since the host shows such a release as `released` without a delivery
+  (residual until then); `DecisionDeps.endpoints` and `EndpointSinkDeps.endpoints` are both read from the one
+  `config.release.endpoints`, so the decision and the sink never hold two lists; `observeBody` is a test seam only and
+  is never set outside the tests.
 - Tests: `test/holder/sinks.test.ts` against a local TLS endpoint with a key made in the test (no network): the body,
   its head and the raw value over the pinned TLS, the body zeroed; an id outside the allowlist sends nothing (red with
   the id not compared); a wrong pin writes nothing (red without the pin check); a redirect is no delivery and its target
@@ -8910,7 +8916,12 @@ for the review:
   every request body is searched: the endpoint gets the value, the host the outcome and the stored report and never the
   plaintext, no value in the process's output, `state_dir` or the temp directory, every body and value zeroed (red
   without the body's `fill(0)`); a failing endpoint gets one attempt, the outcome stays `released`, the count is spent,
-  no report. In `test/holder/release-order.test.ts`: an endpoint outside `release.endpoints` denied before the line,
+  no report. From the review round: the process's output is caught for every `console` method too, here and in
+  `test/holder/release-content.test.ts` (red with a `console.log` of the value); the host's bodies are searched for the
+  value raw, as base64, base64url and hex (red with the value sent to the host as base64); the head the endpoint got
+  names `kind: "note-id"` (red with another kind); an endpoint that drops the connection before TLS is
+  `sealed-endpoint-unreachable`; the report counts 201 and 200 only, a failed channel request is not taken, a failed
+  signature throws `sealed-holder-delivery-unsigned` and posts nothing. In `test/holder/release-order.test.ts`: an endpoint outside `release.endpoints` denied before the line,
   nothing spent, 8 lines and one summary line (red with the check gone, and red with the code outside `HOST_CAUSED`).
   The fake host of `test/holder/outcomes.test.ts` moved to `test/holder/release-host-fixtures.ts`, shared by
   both.

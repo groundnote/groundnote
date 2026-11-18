@@ -1,12 +1,15 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { format } from "node:util";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ChannelAnswer } from "../../src/holder/client.js";
+import { HolderError } from "../../src/holder/config.js";
 import { deliverySigner, ENDPOINT_ANSWER_BYTES, ENDPOINT_CONTRACT, EndpointSink, releaseToEndpoint, type EndpointSinkDeps } from "../../src/holder/sinks.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
-import { ReleaseTask } from "../../src/sealed/channel.js";
+import { REPORTS_PATH, ReleaseTask } from "../../src/sealed/channel.js";
 import { readRelease } from "../../src/sealed/releases.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
@@ -102,7 +105,7 @@ const task = (sink = SINK): ReleaseTask =>
 function sink(endpoints: EndpointSinkDeps["endpoints"], bodies: Buffer[], timeoutMs?: number): EndpointSink {
   return new EndpointSink({
     instance: "inst-a",
-    holder: "holder-invented",
+    holder: "h-invented",
     endpoints,
     sign: () => Promise.reject(new Error("not signed in this test")),
     client: { request: () => Promise.reject(new Error("no host in this test")) },
@@ -187,7 +190,99 @@ describe("the sink endpoint against a local TLS endpoint (16.18 4i-4c)", () => {
     expect(await sink([{ id: ID, url: e.url, spki_sha256: e.pin }], bodies).handOver(task())(Buffer.from(VALUE, "utf8"), "note-id")).toEqual({ delivered: false, code: "sealed-endpoint-answer" });
     expect(bodies.map(zeroed)).toEqual([true]);
   });
+
+  it("an endpoint that ends the connection before TLS is unreachable, and the body is zeroed", async () => {
+    const server = createTcpServer((socket) => socket.destroy());
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const port = (server.address() as AddressInfo).port;
+    const bodies: Buffer[] = [];
+    try {
+      expect(await sink([{ id: ID, url: `https://127.0.0.1:${String(port)}/inbox`, spki_sha256: tls.spki_sha256 }], bodies).handOver(task())(Buffer.from(VALUE, "utf8"), "note-id")).toEqual({ delivered: false, code: "sealed-endpoint-unreachable" });
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+    expect(bodies.map(zeroed)).toEqual([true]);
+  });
 });
+
+/** The sink's report against a stubbed channel: what it posted, and the answer or failure the test chose. */
+function reporter(input: { signed: boolean; answer: () => Promise<ChannelAnswer> }): { sink: EndpointSink; posts: { path: string; body: unknown }[] } {
+  const posts: { path: string; body: unknown }[] = [];
+  const reportSink = new EndpointSink({
+    instance: "inst-a",
+    holder: "h-invented",
+    endpoints: [],
+    sign: () => Promise.resolve(input.signed ? { ok: true, signature: "invented-signature" } : { ok: false, started: true, exit: 1, stderr: "" }),
+    client: {
+      request: (_method, path, body) => {
+        posts.push({ path, body });
+        return input.answer();
+      },
+    },
+    now: () => NOW,
+  });
+  return { sink: reportSink, posts };
+}
+
+describe("the report of a reached endpoint (16.18 4i-4c)", () => {
+  it("posts the signed SealedDelivery to /keyholder/v1/deliveries and counts 201 and 200 as taken", async () => {
+    for (const code of [201, 200]) {
+      const r = reporter({ signed: true, answer: () => Promise.resolve({ status: code, body: null }) });
+      expect(await r.sink.report(task(), NOW.toISOString())).toBe(true);
+      expect(r.posts.map((post) => post.path)).toEqual([REPORTS_PATH]);
+      const sent = r.posts[0]?.body as { statement: string; signature: string };
+      expect(JSON.parse(sent.statement)).toEqual({ v: 1, instance: "inst-a", scope: "acme", holder: "h-invented", release_id: "rel-abcdefabcdef", op: "op-aaaaaaaaaaa1", sink: SINK, delivered_at: NOW.toISOString() });
+      expect(sent.signature).toBe("invented-signature");
+    }
+  });
+
+  it("any other answer is not taken", async () => {
+    for (const code of [400, 409, 503]) {
+      const r = reporter({ signed: true, answer: () => Promise.resolve({ status: code, body: null }) });
+      expect(await r.sink.report(task(), NOW.toISOString())).toBe(false);
+    }
+  });
+
+  it("a request that fails on the channel is not taken", async () => {
+    const r = reporter({ signed: true, answer: () => Promise.reject(new HolderError("sealed-holder-channel-failed", "invented")) });
+    expect(await r.sink.report(task(), NOW.toISOString())).toBe(false);
+    expect(r.posts).toHaveLength(1);
+  });
+
+  it("a signature that fails throws sealed-holder-delivery-unsigned and posts nothing", async () => {
+    const r = reporter({ signed: false, answer: () => Promise.resolve({ status: 201, body: null }) });
+    await expect(r.sink.report(task(), NOW.toISOString())).rejects.toMatchObject({ code: "sealed-holder-delivery-unsigned" });
+    expect(r.posts).toEqual([]);
+  });
+});
+
+/** The value as bytes and in the encodings a careless copy would take on the way: raw, base64, base64url and hex. */
+const valueForms = (value: string): Buffer[] => {
+  const raw = Buffer.from(value, "utf8");
+  return [raw, Buffer.from(raw.toString("base64"), "utf8"), Buffer.from(raw.toString("base64url"), "utf8"), Buffer.from(raw.toString("hex"), "utf8")];
+};
+
+const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
+
+/** Runs `act` with `process.stdout`, `process.stderr` and every `console` method written into `written`. */
+async function capturing<T>(written: string[], act: () => Promise<T>): Promise<T> {
+  const out = process.stdout.write.bind(process.stdout);
+  const err = process.stderr.write.bind(process.stderr);
+  process.stdout.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
+  process.stderr.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
+  const spies = CONSOLE.map((method) =>
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      written.push(format(...args));
+    }),
+  );
+  try {
+    return await act();
+  } finally {
+    process.stdout.write = out;
+    process.stderr.write = err;
+    for (const spy of spies) spy.mockRestore();
+  }
+}
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
@@ -248,26 +343,24 @@ describe("an endpoint release against the fake host (16.14 4i, 16.18 4i-4c)", ()
     const temp = tempDir("holder-sink-tmp-");
     const before = process.env.TMPDIR;
     const written: string[] = [];
-    const out = process.stdout.write.bind(process.stdout);
-    const err = process.stderr.write.bind(process.stderr);
     process.env.TMPDIR = temp;
-    process.stdout.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
-    process.stderr.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
     let result: Awaited<ReturnType<typeof r.run>>;
     try {
-      result = await r.run();
+      result = await capturing(written, r.run);
     } finally {
-      process.stdout.write = out;
-      process.stderr.write = err;
       if (before === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = before;
     }
     expect(result).toEqual({ verdict: "released", delivery: { delivered: true, at: NOW.toISOString() }, reported: true });
-    expect(e.received.map((got) => got.body.includes(Buffer.from(VALUE, "utf8")))).toEqual([true]);
+    const [got] = e.received;
+    if (got === undefined || e.received.length !== 1) throw new Error("the endpoint did not get exactly one body");
+    const newline = got.body.indexOf(0x0a);
+    expect(JSON.parse(got.body.subarray(0, newline).toString("utf8"))).toEqual({ contract: ENDPOINT_CONTRACT, release_id: r.id, op: r.f.op, ref: `groundnote:sealed/acme/${r.f.sid}@1`, kind: "note-id", form: "value" });
+    expect(got.body.subarray(newline + 1).toString("utf8")).toBe(VALUE);
     expect(JSON.parse(deliveryRow(r.f, r.id)?.statement ?? "{}")).toMatchObject({ holder: holderKeys().id, release_id: r.id, op: r.f.op, sink: SINK, delivered_at: NOW.toISOString() });
     const atHost = Buffer.concat(r.seen);
     expect(atHost.includes(Buffer.from("delivered_at", "utf8"))).toBe(true);
-    expect(atHost.includes(Buffer.from(VALUE, "utf8"))).toBe(false);
+    expect(valueForms(VALUE).map((form) => atHost.includes(form))).toEqual([false, false, false, false]);
     expect(written.join("")).not.toContain(VALUE);
     for (const file of [...filesUnder(r.dir), ...filesUnder(temp)]) expect(readFileSync(file).includes(VALUE)).toBe(false);
     expect(r.bodies.every(zeroed)).toBe(true);
@@ -283,7 +376,7 @@ describe("an endpoint release against the fake host (16.14 4i, 16.18 4i-4c)", ()
     expect(readRelease(r.f.stores.scopes.open("acme"), r.id)?.outcome).toMatchObject({ outcome: "released", holder: holderKeys().id });
     expect(deliveryRow(r.f, r.id)).toBeUndefined();
     expect(Buffer.concat(r.seen).includes(Buffer.from("delivered_at", "utf8"))).toBe(false);
-    expect(Buffer.concat(r.seen).includes(Buffer.from(VALUE, "utf8"))).toBe(false);
+    expect(valueForms(VALUE).map((form) => Buffer.concat(r.seen).includes(form))).toEqual([false, false, false, false]);
     expect(r.bodies.every(zeroed)).toBe(true);
     expect(r.values.every(zeroed)).toBe(true);
   });
