@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Logger } from "../log.js";
 import type { SealedContext } from "../sealed/chain.js";
 import { trustedSshKeygen } from "../sealed/keygen-path.js";
-import type { ReleaseTask } from "../sealed/channel.js";
+import { REQUEST_WAIT_CEILING_S, REQUESTS_PATH, ReleaseTask } from "../sealed/channel.js";
 import type { JournalHead, RecipientSet } from "../sealed/statements.js";
 import { ChannelQueue, HolderClient, type ChannelAnswer } from "./client.js";
 import { directListenParts } from "../sealed/direct.js";
@@ -32,8 +32,8 @@ import { DeferredBlobs, VerifyMemory, verifyRound, type VerifyDeps } from "./ver
  * timer of its own, sends events and its heartbeat, and verifies the `standard` blobs the host serves (4e-2), also
  * while a stop stands; with `integrity_gate` set it runs the integrity gate (16.16 4f-1e-2). It takes revocations from
  * the host's relay in every poll and, with `direct` set, over the direct path (4h), in a fresh state and under a stop
- * too. It releases and re-seals nothing yet: those gates come with 4i and 4j, and while `fresh` is true
- * or a stop stands they stay shut.
+ * too. Only with the `release` block it asks the host for requests and releases them (16.18 4i-6c); it re-seals
+ * nothing yet (4j). While `fresh` is true or a stop stands no release passes.
  */
 
 export const POLL_MS = 60_000;
@@ -126,6 +126,8 @@ export interface HelloFields {
   process: string;
   verify: "on" | "off";
   integrity: "on" | "off";
+  /** Whether the wiring of release was made, not whether the holder file has the block (w21, k3). */
+  release: "on" | "off";
 }
 
 /** The hello through the channel's queue, its head read in the queue's turn right before it is sent (w5, w6). */
@@ -259,6 +261,102 @@ export function releaseWiring(input: ReleaseWiringInput): ReleaseWiring | null {
   };
 }
 
+/** The path of the request poll: the longest wait and the journal's head the host checks (4i-4a). */
+export function requestsPath(head: JournalHead): string {
+  const query = new URLSearchParams({ wait: String(REQUEST_WAIT_CEILING_S), state_id: head.state_id, journal_lines: String(head.journal_lines), journal_sha256: head.journal_sha256, journal_prev: head.journal_prev });
+  return `${REQUESTS_PATH}?${query.toString()}`;
+}
+
+/** What the request loop takes (16.18 4i-6c). */
+export interface RequestLoopInput {
+  release: Pick<ReleaseWiring, "decisions" | "outcomes" | "toEndpoint" | "toCaller">;
+  channel: Pick<ChannelQueue, "headed">;
+  /** The run's end (w25): no ask after it. */
+  signal: AbortSignal;
+  log: Pick<Logger, "warn">;
+  /** `pause` of the run; a test counts the waits. */
+  wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** `Date.now`; a test moves it. */
+  clock?: () => number;
+}
+
+/**
+ * A `204` that came sooner than this after the poll was sent did not wait for `wait` (the host holds the poll
+ * `REQUEST_WAIT_CEILING_S` until a request opens): the next ask waits `POLL_MS`, so a host that answers at once causes
+ * one signed poll a minute, as after a denial (w8, way A, decided by the orchestrator, 2026-11-18). 5 s below the wait.
+ */
+export const EARLY_EMPTY_MS = (REQUEST_WAIT_CEILING_S - 5) * 1000;
+
+/**
+ * One ask: the spool, then one request through the channel's queue with the head read in its turn, decided and handed to
+ * the sink `task.sink` names (w23: the loop picks the sink object, the decision binds the sink to the operation's); the
+ * wait before the next ask, `POLL_MS` after a denial (w8), an early `204` or an answer other than a request or none.
+ */
+async function askOnce(input: RequestLoopInput): Promise<number> {
+  const { release, channel, signal, log } = input;
+  const clock = input.clock ?? Date.now;
+  await release.outcomes.flush();
+  let sentAt = 0;
+  const answer = await channel.headed(
+    () => release.decisions.head(),
+    (head) => {
+      sentAt = clock();
+      return { method: "GET", path: requestsPath(head) };
+    },
+    signal,
+  );
+  if (answer.status === 204) return clock() - sentAt < EARLY_EMPTY_MS ? POLL_MS : 0;
+  const task = answer.status === 200 ? ReleaseTask.safeParse(answer.body) : null;
+  if (!task?.success) {
+    log.warn("holder-release-poll", { status: answer.status });
+    return POLL_MS;
+  }
+  const result = task.data.sink === "caller" ? await release.toCaller(task.data) : await release.toEndpoint(task.data);
+  return result.verdict === "denied" ? POLL_MS : 0;
+}
+
+/**
+ * The request loop beside the poll loop (w1, w2), so a release never holds the round the heartbeat reads: one request at
+ * a time until the run's signal. A channel failure, `409 sealed-holder-journal-behind` or `503 keyholder-busy` wait
+ * `POLL_MS`; a throw that is no `HolderError` ends the loop and the run.
+ */
+export async function requestLoop(input: RequestLoopInput): Promise<void> {
+  const wait = input.wait ?? pause;
+  // A call, not the property: the signal may abort during an ask, and the check after it must read it anew.
+  const ended = (): boolean => input.signal.aborted;
+  while (!ended()) {
+    let rest: number;
+    try {
+      rest = await askOnce(input);
+    } catch (error) {
+      if (ended()) return;
+      if (!(error instanceof HolderError)) throw error;
+      input.log.warn("holder-release-poll", { code: error.code });
+      rest = POLL_MS;
+    }
+    if (rest > 0) await wait(rest, input.signal);
+  }
+}
+
+/**
+ * The run's end as one controller whose reason is always a `HolderError` (S3 of the 4i-6a security review): an outcome's
+ * POST or a report cut by it fails as a channel failure does and keeps the outcome, instead of throwing a bare
+ * `AbortError` past the events of a value already delivered.
+ */
+export function runEnd(signal: AbortSignal): AbortController {
+  const end = new AbortController();
+  const stop = (): void => {
+    end.abort(runEnded());
+  };
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
+  return end;
+}
+
+function runEnded(): HolderError {
+  return new HolderError("sealed-holder-run-ended", "the run ended");
+}
+
 /** The host's relay of revocations (R14), after the pins, so a scope pinned this round is served at once. */
 function relay(loop: Loop, signal: AbortSignal): Promise<void> {
   const { config } = loop.runtime;
@@ -290,7 +388,7 @@ function send(loop: Pick<Loop, "notifier" | "runtime">, events: readonly EventIn
 async function poll(loop: Loop, signal: AbortSignal): Promise<void> {
   const { runtime } = loop;
   try {
-    const fields: HelloFields = { machine: loop.machine, process: loop.process, verify: loop.verify === null ? "off" : "on", integrity: loop.integrity === null ? "off" : "on" };
+    const fields: HelloFields = { machine: loop.machine, process: loop.process, verify: loop.verify === null ? "off" : "on", integrity: loop.integrity === null ? "off" : "on", release: loop.release === null ? "off" : "on" };
     const said = await hello(loop.channel, fields, helloHead(loop.state, loop.release), signal);
     if (said.status !== 204) throw new HolderError("sealed-holder-channel-failed", `hello answered ${String(said.status)}`);
     const report = await applyChains({ ctx: loop.ctx, holder: runtime.config.holder, state: loop.state, answer: await fetchChains(loop.client, signal), signal });
@@ -339,12 +437,13 @@ function watchStops(loop: Pick<Loop, "notifier" | "runtime">, onCheck: () => voi
 }
 
 /**
- * The end of a run (S9/R7 of the 4d-2 review): `end` cuts every send in flight, the notifier's queue and the state's
- * writer are drained while the lock is held, then `release` closes the writer and frees the lock, so no send that
- * finishes later writes the spool without it.
+ * The end of a run (S9/R7 of the 4d-2 review): `end` cuts every send in flight, the request loop ends its release in
+ * flight (w25), the notifier's queue and the state's writer are drained while the lock is held, then `release` closes
+ * the writer and frees the lock, so no send that finishes later writes the spool without it. `loop` never rejects.
  */
-export async function endRun(input: { end: AbortController; notifier: Pick<Notifier, "drain">; state: OpenedState }): Promise<void> {
-  input.end.abort();
+export async function endRun(input: { end: AbortController; notifier: Pick<Notifier, "drain">; state: Pick<OpenedState, "writer" | "release">; loop?: Promise<unknown> }): Promise<void> {
+  input.end.abort(runEnded());
+  await input.loop;
   await input.notifier.drain();
   await input.state.writer.run(() => undefined);
   input.state.release();
@@ -407,9 +506,9 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     alive: () => Date.now() - roundAt <= ROUND_ALIVE_MS && Date.now() - stopCheckAt <= STOP_ALIVE_MS,
     degraded: () => typeof decrypt !== "function",
   });
-  // SIGTERM cuts a send at once; `end` also where the run ends by an error.
-  const end = new AbortController();
-  const ending = AbortSignal.any([signal, end.signal]);
+  // SIGTERM cuts a send at once; `end` also where the run ends by an error or the request loop failed.
+  const end = runEnd(signal);
+  const ending = end.signal;
   const notifier = new Notifier({ url: config.notifier_url, instance: config.instance, holder: config.holder, transport: runtime.transport, state, now: runtime.now, signal: ending });
   const verify =
     typeof decrypt === "function"
@@ -430,6 +529,8 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     stopCheckAt = Date.now();
   });
   let direct: DirectListener | null = null;
+  // The request loop's failure, if it ended by one; it never rejects, so `endRun` can wait for it before the lock goes.
+  let releasing: Promise<{ error: unknown } | null> = Promise.resolve(null);
   try {
     runtime.log.info("holder-started", { state_id: state.current().state_id, fresh: state.current().fresh, start: state.started });
     if (config.direct !== undefined) {
@@ -444,23 +545,32 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     if (same === null) runtime.log.warn("holder-self-check-unresolved", {});
     if (same === true) await send(loop, [{ code: "sealed-holder-same-machine" }]);
     if (integrity !== null) await integrity.prepare();
+    if (release !== null) {
+      releasing = requestLoop({ release, channel, signal: ending, log: runtime.log }).then(
+        () => null,
+        (error: unknown) => {
+          end.abort(runEnded());
+          return { error };
+        },
+      );
+    }
     let offAlarmAt: number | null = null;
     // A call, not the property: SIGTERM may come during the poll, and the check after it must read it anew.
-    const ended = (): boolean => signal.aborted;
+    const ended = (): boolean => ending.aborted;
     while (!ended()) {
       if (typeof decrypt !== "function" && verifyOffDue(offAlarmAt, Date.now())) {
         offAlarmAt = Date.now();
         await send(loop, [{ code: "sealed-holder-verify-off", reason: decrypt.code }]);
       }
-      await poll(loop, signal);
+      await poll(loop, ending);
       if (ended()) break;
       // After the poll, so the pins the check reads are the newest; the check runs while a stop stands, as verification does.
-      if (loop.integrity !== null) await loop.integrity.round(signal);
+      if (loop.integrity !== null) await loop.integrity.round(ending);
       if (ended()) break;
       await notifier.flush();
       await notifier.digestIfDue();
       roundAt = Date.now();
-      await pause(POLL_MS, signal);
+      await pause(POLL_MS, ending);
     }
   } finally {
     // No send at the end: unsent events stay in the spool for the next run, so the lock goes before launchd's SIGKILL.
@@ -468,9 +578,11 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
     heartbeat.stop();
     // Before the lock goes: no message is taken that the state could no longer hold.
     await direct?.close();
-    await endRun({ end, notifier, state });
+    await endRun({ end, notifier, state, loop: releasing });
     runtime.log.info("holder-stopped", {});
   }
+  const failed = await releasing;
+  if (failed !== null) throw failed.error;
 }
 
 /**

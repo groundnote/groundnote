@@ -27,6 +27,7 @@ export type HolderCode =
   | "sealed-holder-delivery-unsigned"
   | "sealed-holder-release-twice"
   | "sealed-holder-outcome-spool-broken"
+  | "sealed-holder-run-ended"
   | "sealed-hash-pin-conflict"
   | "sealed-holder-fresh-unlisted"
   | "sealed-first-use-mismatch"

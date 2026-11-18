@@ -29,7 +29,7 @@ import { client, holderKeys, holderState, host, listAcme, listener, lockOf, ownD
 useReleaseHost();
 
 const HEAD: JournalHead = { state_id: `st-${"a".repeat(32)}`, journal_lines: 0, journal_sha256: "0".repeat(64), journal_prev: "0".repeat(64) };
-const FIELDS = { machine: "machine-a", process: "b".repeat(32), verify: "on", integrity: "on" } as const;
+const FIELDS = { machine: "machine-a", process: "b".repeat(32), verify: "on", integrity: "on", release: "on" } as const;
 const UNREACHABLE: ReleaseBlock["endpoints"] = [{ id: "tax-office", url: "https://127.0.0.1:9/inbox", spki_sha256: "a".repeat(64) }];
 
 const turns = (): Promise<void> => new Promise((done) => setImmediate(done));
