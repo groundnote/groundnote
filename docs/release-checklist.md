@@ -193,7 +193,9 @@ since 2026-11-18; the holder's three follow with 4j. Check per item: the guide n
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
-  maintainers have looked at `eval/` and `test/` for real data.
+  maintainers have looked at `eval/` and `test/` for real data. Scanned on 2026-11-18 with gitleaks
+  and `scripts/scan-test-data.mjs` over all refs: [test-data-scan.md](test-data-scan.md) lists the hits
+  without their values and what the operator decides; the maintainers' look is still to do.
 
 ## 5. GitHub, CI and the release workflow
 
