@@ -161,6 +161,12 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
   docker buildx build --platform linux/arm64 --sbom=true --output type=local,dest=<dir> .
   .github/scripts/check-image-licenses.sh <dir>/sbom.spdx.json licenses
   ```
+- [ ] **Open dependency alerts.** Dependabot #9 (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7,
+  high) stays open on purpose (decided by the coordinator, 2026-11-18): no fixed version exists yet,
+  and `picomatch` is a development dependency only (typescript-eslint, vite, vitest; `pnpm why
+  picomatch --prod` is empty), its patterns come from the repository's own configuration. Once
+  4.0.8 is out, merge Dependabot's update. Check: `gh api repos/groundnote/groundnote/dependabot/alerts
+  --jq '.[] | select(.state == "open") | .number'` names no alert other than one recorded here.
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.

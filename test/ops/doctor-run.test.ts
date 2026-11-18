@@ -231,6 +231,7 @@ describe("groundnote doctor", () => {
       "sealed-integrity-report": "skip",
       "sealed-manifest": "skip",
       "agent-grants": "ok",
+      "sealed-release-mcp": "ok",
     });
     expect(report.checks.find((f) => f.id === "stage-b-model")?.message).toBe("stage b is disabled");
     expect(report.checks.find((f) => f.id === "stage-c-budget")?.message).toBe("stage c is disabled");

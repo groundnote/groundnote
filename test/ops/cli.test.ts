@@ -250,6 +250,8 @@ describe("groundnote CLI", () => {
 
   it.each([
     [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7", "--rights", "read"]],
+    // Agents ask, a person releases (16.15 5e, decided by the coordinator, 2026-11-18).
+    [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "7", "--rights", "sealed-release-mcp"]],
     [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "0"]],
     [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "91"]],
     [["grants", "add", "--kind", "agent", "--scope", "acme", "--expires-in", "1.5"]],
