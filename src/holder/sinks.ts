@@ -1,8 +1,7 @@
 import { request } from "node:http";
 import type { TLSSocket } from "node:tls";
 import { canonicalJson, FUTURE_SKEW_MS } from "../sealed/chain.js";
-import { EXPIRY_GRACE_MS, REPORTS_PATH, type ReleaseTask } from "../sealed/channel.js";
-import { REQUEST_TTL_MS } from "../sealed/releases.js";
+import { EXPIRY_GRACE_MS, REPORTS_PATH, REQUEST_TTL_MS, type ReleaseTask } from "../sealed/channel.js";
 import { sshSign, type SshSignResult } from "../sealed/ssh-signature.js";
 import { SealedDelivery } from "../sealed/statements.js";
 import { pinnedConnect, type ChannelAnswer, type HolderClient } from "./client.js";

@@ -29,8 +29,6 @@ export const REPORT_NAMESPACE = "groundnote-sealed-delivery";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** b1: the host cap, every stored request of a grant in one scope within 24 hours; a constant, never raised by config. */
 export const HOST_CAP = 20;
-/** b3: a request stays open until the earlier of the operation's `not_after` and 5 minutes after it was made. */
-export const REQUEST_TTL_MS = 5 * 60 * 1000;
 
 export interface ReleaseContext {
   instance: string;
