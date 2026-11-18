@@ -15,13 +15,13 @@ import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs } from "../../src/sealed/chain-store.js";
 import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, EXPIRY_GRACE_MS, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
 import { readOperation } from "../../src/sealed/operations.js";
-import { readRelease } from "../../src/sealed/releases.js";
+import { readRelease, releaseTask } from "../../src/sealed/releases.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { SEALED_CHANNEL_NAMESPACE, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { seedEntity } from "../graph/support.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { insert, NOW } from "../support/db.js";
-import { SEALED_AT, sealedInsert, SIGNATURE } from "../support/sealed.js";
+import { ageBlob, SEALED_AT, sealedInsert, seedResealed, SIGNATURE } from "../support/sealed.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
@@ -206,9 +206,28 @@ describe("GET /keyholder/v1/requests", () => {
       requester: { grant: f.anna.id, asserted_by: "host" }, requested_at: NOW.toISOString(), expires_at: new Date(NOW.getTime() + 5 * 60_000).toISOString(),
       tier: "standard", epoch: 1, blob_sha256: blob.blob_sha256, blob: blob.blob.toString("base64"), operation: op,
       revocations: [{ statement: revoke, signature: "sig-erfunden", received_at: NOW.toISOString() }], confirmation: confirm,
-      valid_until: null, document_date: null, dates: { statement: dates, signature: "sig-dates" },
+      valid_until: null, document_date: null, dates: { statement: dates, signature: "sig-dates" }, maps: [],
     });
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
+  });
+
+  it("serves a request's maps verbatim up to the generation of the blob it serves, not the current one (16.19 4j-2)", async () => {
+    const f = await ready();
+    const db = f.stores.scopes.open("acme");
+    const entryId = `acme-${f.sid}`;
+    const first = await request(f);
+    const second = ageBlob("erfunden neu versiegelt");
+    const third = ageBlob("erfunden zweimal neu versiegelt");
+    seedResealed(db, entryId, 1, second);
+    seedResealed(db, entryId, 1, third);
+    const before = readRelease(db, first);
+    if (before === undefined) throw new Error("the request of generation 1 is stored");
+    expect(releaseTask(db, "acme", before).maps).toEqual([]);
+    const later = readRelease(db, await request(f));
+    if (later === undefined) throw new Error("the request of generation 3 is stored");
+    expect(later.blobSha256).toBe(sha256Hex(third));
+    const stored = (sha: string): unknown => db.prepare("SELECT statement, signature FROM sealed_reseal_map WHERE new_sha256 = ?").get(sha);
+    expect(releaseTask(db, "acme", later).maps).toEqual([stored(sha256Hex(second)), stored(sha256Hex(third))]);
   });
 
   it("hands nothing to a holder the epoch names as interactive, nor to one it does not name, nor after expires_at; dates null without a row", async () => {

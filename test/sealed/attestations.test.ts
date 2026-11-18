@@ -188,6 +188,20 @@ describe("submitAttestation (16.14 4e-1)", () => {
 });
 
 describe("nextVerifyTask and verificationReport (16.14 4e-1)", () => {
+  it("serves the stored maps verbatim from generation 1 to the served blob, none for generation 1 (16.19 4j-2)", async () => {
+    const s = await scope();
+    expect(nextVerifyTask(s.db, "acme", alwaysOn)?.task.maps).toEqual([]);
+    const second = ageBlob("erfunden neu versiegelt");
+    const third = ageBlob("erfunden zweimal neu versiegelt");
+    seedResealed(s.db, s.standard.entryId, 1, second);
+    seedResealed(s.db, s.standard.entryId, 1, third);
+    const task = nextVerifyTask(s.db, "acme", alwaysOn)?.task;
+    expect(task?.blob_sha256).toBe(sha256Hex(third));
+    const stored = (sha: string): unknown => s.db.prepare("SELECT statement, signature FROM sealed_reseal_map WHERE new_sha256 = ?").get(sha);
+    expect(task?.maps).toEqual([stored(sha256Hex(second)), stored(sha256Hex(third))]);
+    expect(task?.maps.map((map) => (JSON.parse(map.statement) as { old_sha256: string }).old_sha256)).toEqual([s.standard.sha256, sha256Hex(second)]);
+  });
+
   it("answers the oldest blob of the holder's chains with the fields of P6, never one it attested", async () => {
     const s = await scope();
     const first = nextVerifyTask(s.db, "acme", alwaysOn);

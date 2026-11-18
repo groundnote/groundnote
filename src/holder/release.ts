@@ -12,6 +12,7 @@ import { envelopeOf, newDates, passingSshFailure, pinnedDates, withPlaintext } f
 import { HolderError, type ReleaseBlock } from "./config.js";
 import type { DecryptCode, DecryptPort } from "./decrypt.js";
 import { MAX_ALARM_KEYS } from "./events.js";
+import { checkChain, datedHash, VerifiedMaps } from "./maps.js";
 import { precheck, REVOKE_NAMESPACE, servedStrict, signedSha256, type HeldRevocations, type Prechecked, type VerifyPort } from "./revocations.js";
 import { SerialWriter, type DatePin, type OpenedState, type ReleaseCommit } from "./state.js";
 import { readStops } from "./stop.js";
@@ -237,6 +238,10 @@ function deny(reason: Reason, code: string, alarm: ReservedCode | null = null): 
   return { verdict: "denied", reason, code, alarm };
 }
 
+function isDenied(result: unknown): result is Denied {
+  return typeof result === "object" && result !== null && "verdict" in result && result.verdict === "denied";
+}
+
 /** A failure after the journal line: the release id is spent, the answer is a denial with its reason. */
 const afterLine = (reason: Reason, code: string, alarm: AfterLineAlarm | null): Denied => ({ verdict: "denied", reason, code, alarm });
 
@@ -268,15 +273,16 @@ const decided = new WeakSet<object>();
 /**
  * The decisions of one holder process. Its queue is its own `SerialWriter`, never the state's writer (S3 of the 4i-2
  * review): a decision waits for state writes through `state.writer`, so sharing one queue would stall it on itself.
- * 4j's re-seal runs its blobs through `decide` of the same instance (R13). One instance per `OpenedState` (16.18 4i-6a,
- * w3): a second queue would let two decisions run at once; one process holds the lock of one `state_dir`, so this is
- * one per process.
+ * 4j's re-seal runs its blobs through `turn` of the same instance, one turn per item (R13, j1 of 16.19): a turn that
+ * takes no `ReleaseTask` and writes no journal line. One instance per `OpenedState` (16.18 4i-6a, w3): a second queue
+ * would let two decisions run at once; one process holds the lock of one `state_dir`, so this is one per process.
  */
 export class ReleaseDecisions {
   private readonly queue = new SerialWriter();
   private readonly denied = new Recent<Denied>(DENIAL_MEMORY);
   private readonly operations = new Recent<SealedOperation>(VERIFIED_OPERATIONS);
   private readonly confirmations = new Recent<true>(VERIFIED_CONFIRMATIONS);
+  private readonly maps = new VerifiedMaps();
 
   constructor(private readonly deps: DecisionDeps) {
     if (decided.has(deps.state)) throw new HolderError("sealed-holder-release-twice", "a second ReleaseDecisions for the same state");
@@ -291,18 +297,10 @@ export class ReleaseDecisions {
    * the error goes to the caller, while the line stands (a repeat is `replay`). No caller outside the tests before 4i-6.
    */
   async release<T>(task: ReleaseTask, handOver: HandOver<T>, record: RecordOutcome): Promise<Denied | Released<T>> {
-    const opened = await this.queue.run(async () => {
-      const before = this.deps.state.journal().has(task.release_id);
-      const result = await this.inTurn(task, (passed) => this.content(task, passed));
-      const journaled = !before && this.deps.state.journal().has(task.release_id);
-      try {
-        await record({ task, verdict: result.verdict === "opened" ? { verdict: "released" } : result, journaled });
-      } catch (error) {
-        if (result.verdict === "opened") result.value.fill(0);
-        throw error;
-      }
-      return result;
-    });
+    const zero = (result: Denied | Opened): void => {
+      if (result.verdict === "opened") result.value.fill(0);
+    };
+    const opened = await this.queue.run(() => this.inTurn(task, (passed) => this.content(task, passed), record, zero));
     if (opened.verdict === "denied") return opened;
     try {
       return { verdict: "released", handed: await handOver(opened.value, opened.kind) };
@@ -313,10 +311,19 @@ export class ReleaseDecisions {
 
   /**
    * Decides `task` in the queue: the steps of 4i-2, then `after` with the passed decision in the same turn of the queue,
-   * so the steps of 4i-3 and the journal line come before the next decision starts (B1).
+   * so the steps of 4i-3 and the journal line come before the next decision starts (B1); `record` gets the outcome in
+   * that turn, as for `release`, so a journaled `denied` line never goes without its outcome (j1 of 16.19).
    */
-  decide<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
-    return this.queue.run(() => this.inTurn(task, after));
+  decide<T>(task: ReleaseTask, after: (passed: Passed) => Promise<Denied | T>, record: RecordOutcome): Promise<Denied | T> {
+    return this.queue.run(() => this.inTurn(task, after, record));
+  }
+
+  /**
+   * One turn of the decisions' queue for work that is no release (the re-seal of 4j, one turn per item, R13): it takes
+   * no `ReleaseTask`, writes no journal line and records no outcome; a decision never runs beside it.
+   */
+  turn<T>(work: () => Promise<T>): Promise<T> {
+    return this.queue.run(work);
   }
 
   /**
@@ -328,7 +335,25 @@ export class ReleaseDecisions {
     return this.queue.run(() => ({ state_id: this.deps.state.current().state_id, ...this.deps.state.journal().head() }));
   }
 
-  private async inTurn<T>(task: ReleaseTask, after: (passed: Passed) => Promise<T>): Promise<Denied | T> {
+  /**
+   * One decision in the queue's turn and `record` with its outcome (4i-4b, j1): the one place that tells whether this
+   * decision wrote the line of `task.release_id`. A `record` that throws hands the result to `lost` first (the value of
+   * a release is zeroed there), then the error goes to the caller, while the line stands (a repeat is `replay`).
+   */
+  private async inTurn<T>(task: ReleaseTask, after: (passed: Passed) => Promise<Denied | T>, record: RecordOutcome, lost?: (result: Denied | T) => void): Promise<Denied | T> {
+    const before = this.deps.state.journal().has(task.release_id);
+    const result = await this.decided(task, after);
+    const journaled = !before && this.deps.state.journal().has(task.release_id);
+    try {
+      await record({ task, verdict: isDenied(result) ? result : { verdict: "released" }, journaled });
+    } catch (error) {
+      lost?.(result);
+      throw error;
+    }
+    return result;
+  }
+
+  private async decided<T>(task: ReleaseTask, after: (passed: Passed) => Promise<Denied | T>): Promise<Denied | T> {
     const remembered = this.denied.get(task.release_id);
     if (remembered !== undefined) return remembered;
     const decision = await this.upToFloor(task);
@@ -361,7 +386,7 @@ export class ReleaseDecisions {
   private async content(task: ReleaseTask, passed: Passed): Promise<Denied | Opened> {
     const checked = await this.beforeLine(task, passed);
     if ("verdict" in checked) return this.journaled(task, checked);
-    const committed = await this.deps.state.commitRelease(checked.commit, () => lateDenial(this.deps, task, passed));
+    const committed = await this.deps.state.commitRelease(checked.commit, () => lateDenial(this.deps, task, passed, checked.dated));
     if ("guarded" in committed) return this.journaled(task, committed.guarded);
     // The release id is journaled already: never a second decryption (condition from 4i-1).
     if (!committed.journaled) return deny("replay", "sealed-release-replay");
@@ -372,29 +397,48 @@ export class ReleaseDecisions {
   private async beforeLine(task: ReleaseTask, passed: Passed): Promise<Denied | Checked> {
     const confirm = await this.confirmation(task, passed);
     if ("verdict" in confirm) return confirm;
+    const hashes = await this.chain(task, confirm);
+    if ("verdict" in hashes) return hashes;
     const blob = Buffer.from(task.blob, "base64");
-    const pinned = hashDenial(this.deps, task, passed, blob);
-    if (pinned !== null) return pinned;
-    const dated = await datesAndSet(this.deps, task);
+    const pinned = hashDenial(this.deps, task, passed, blob, hashes);
+    if ("verdict" in pinned) return pinned;
+    const datedSha = datedHash(task.dates, task.blob_sha256, hashes);
+    const dated = await datesAndSet(this.deps, task, datedSha);
     if ("verdict" in dated) return dated;
     const structure = checkBlobStructure(blob, dated.set);
     if (!structure.ok) return deny("blob-mismatch", "sealed-blob-structure", "sealed-blob-structure");
     const version = { scope: task.scope, sid: sidOf(task), n: task.n };
     const commit: ReleaseCommit = {
       hashPin: { ...version, sha256: task.blob_sha256 },
+      hashPinFrom: pinned.from,
       highestN: version,
       confirmAt: { ...version, at: confirm.at },
       datePin: dated.datePin,
       line: { ...lineOf(this.deps, task), kind: "release" },
     };
-    return { commit, blob, confirm };
+    return { commit, blob, confirm, dated: datedSha };
   }
 
   /**
-   * A signer's `SealedConfirm` of exactly this version and blob (`unconfirmed`), dated no later than the clock plus 5
-   * minutes, signed by the pinned current strict epoch of the scope; then its label against the operation's signed one
-   * and its `at` against the greatest the holder saw (`label-mismatch`, 16.8). A verified confirmation is kept by its
-   * bytes, signature and the signers, as an operation is.
+   * The served chain of maps (16.19 4j-2), walked only once the confirmation verified, so a host without one spawns
+   * nothing for maps: the confirmation's hash must reach the served hash through it (a confirmation carries over only
+   * through the map, Q13), else it confirms another blob (`unconfirmed`, as before 4j). A chain that does not hold (a
+   * missing, foreign or not holder-signed map) is a hash the host maps without the holder: `sealed-release-hash-pin`
+   * with its alarm (16.6). An `ssh-keygen` that could not be started gives no verdict, as for the confirmation.
+   */
+  private async chain(task: ReleaseTask, confirm: Confirmation): Promise<Denied | readonly string[]> {
+    const version = { instance: this.deps.instance, scope: task.scope, sid: sidOf(task), n: task.n };
+    const checked = await checkChain({ keygen: this.deps.keygen, store: this.deps.state.pinStore(task.scope), version, served: task.blob_sha256, maps: task.maps, verified: this.maps });
+    if (checked.ok === "retry") return deny("unconfirmed", "sealed-release-confirm-unverified");
+    if (!checked.ok) return deny("blob-mismatch", "sealed-release-hash-pin", "sealed-release-hash-pin");
+    return checked.hashes.includes(confirm.blob_sha256) ? checked.hashes : deny("unconfirmed", "sealed-release-unconfirmed");
+  }
+
+  /**
+   * A signer's `SealedConfirm` of exactly this version (`unconfirmed`), dated no later than the clock plus 5 minutes,
+   * signed by the pinned current strict epoch of the scope; then its label against the operation's signed one and its
+   * `at` against the greatest the holder saw (`label-mismatch`, 16.8). Its blob is the served one or one the chain leads
+   * from (`chain`, 16.19 4j-2). A verified confirmation is kept by its bytes, signature and the signers, as an operation is.
    */
   private async confirmation(task: ReleaseTask, passed: Passed): Promise<Denied | Confirmation> {
     if (task.confirmation === null) return deny("unconfirmed", "sealed-release-unconfirmed");
@@ -403,7 +447,7 @@ export class ReleaseDecisions {
     if (!parsed.ok) return deny("unconfirmed", "sealed-release-unconfirmed");
     const confirm = parsed.statement;
     const version = { scope: task.scope, sid: sidOf(task), n: task.n };
-    if (confirm.instance !== this.deps.instance || confirm.scope !== version.scope || confirm.sid !== version.sid || confirm.n !== version.n || confirm.blob_sha256 !== task.blob_sha256) return deny("unconfirmed", "sealed-release-unconfirmed");
+    if (confirm.instance !== this.deps.instance || confirm.scope !== version.scope || confirm.sid !== version.sid || confirm.n !== version.n) return deny("unconfirmed", "sealed-release-unconfirmed");
     if (Date.parse(confirm.at) > this.deps.now().getTime() + FUTURE_SKEW_MS) return deny("unconfirmed", "sealed-release-confirm-future");
     // A confirmation of another subject confirms nothing the operation names (S1 of the 4i-3 security review).
     if (canonicalJson(confirm.subject) !== canonicalJson(passed.entry.subject)) return deny("unconfirmed", "sealed-release-confirm-subject");
@@ -600,6 +644,8 @@ interface Checked {
   commit: ReleaseCommit;
   blob: Buffer;
   confirm: Confirmation;
+  /** The hash the version's `SealedDates` is compared with (`datedHash`), again in the line's turn. */
+  dated: string;
 }
 
 /** The decryption and the envelope passed: the value and the signed entry's kind, for the sink after the turn of the queue. */
@@ -629,17 +675,20 @@ async function confirmSignatureDenial(deps: DecisionDeps, task: ReleaseTask, pas
 }
 
 /**
- * The blob's own hash against the request's (alarm), the hash pin of 16.6 (another hash for a pinned version, alarm),
- * and the rollback rule: a ref the operation signed without `@n` admits no `n` below the highest the holder saw.
+ * The blob's own hash against the request's (alarm), the hash pin of 16.6 and the rollback rule: a ref the operation
+ * signed without `@n` admits no `n` below the highest the holder saw. A pin on the served chain (`hashes`, generation 1
+ * first) follows to the served hash in the release's commit (`from`, 16.19 4j-2); a served hash before the pin on the
+ * chain or off it is another hash for a pinned version (alarm).
  */
-function hashDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, blob: Buffer): Denied | null {
+function hashDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, blob: Buffer, hashes: readonly string[]): Denied | { from: string | null } {
   if (sha256Hex(blob) !== task.blob_sha256) return deny("blob-mismatch", "sealed-blob-mismatch", "sealed-blob-mismatch");
   const sid = sidOf(task);
   const pin = deps.state.hashPins().find((known) => known.scope === task.scope && known.sid === sid && known.n === task.n);
-  if (pin !== undefined && pin.sha256 !== task.blob_sha256) return deny("blob-mismatch", "sealed-release-hash-pin", "sealed-release-hash-pin");
+  if (pin !== undefined && !hashes.includes(pin.sha256)) return deny("blob-mismatch", "sealed-release-hash-pin", "sealed-release-hash-pin");
   const unversioned = SEALED_REF.exec(passed.entry.ref)?.[3] === undefined;
   const highest = deps.state.highestN().find((known) => known.scope === task.scope && known.sid === sid)?.n ?? 0;
-  return unversioned && task.n < highest ? deny("blob-mismatch", "sealed-release-rollback") : null;
+  if (unversioned && task.n < highest) return deny("blob-mismatch", "sealed-release-rollback");
+  return { from: pin === undefined || pin.sha256 === task.blob_sha256 ? null : pin.sha256 };
 }
 
 /**
@@ -648,8 +697,8 @@ function hashDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, blob:
  * release's state changes, one naming a strict epoch above the own pin denied with its own alarm; a version without a
  * pin and without a statement passes unbound. Every date failure is reason `envelope-mismatch` (16.14 4i).
  */
-async function datesAndSet(deps: DecisionDeps, task: ReleaseTask): Promise<Denied | { set: RecipientSet; datePin: DatePin | null }> {
-  const { version, pin } = datePinOf(deps, task);
+async function datesAndSet(deps: DecisionDeps, task: ReleaseTask, dated: string): Promise<Denied | { set: RecipientSet; datePin: DatePin | null }> {
+  const { version, pin } = datePinOf(deps, task, dated);
   const mismatch = datePinDenial(version, task, pin);
   if (mismatch !== null) return mismatch;
   const set = deps.state.pinStore(task.scope).history("standard").find((known) => known.set.epoch === task.epoch)?.set;
@@ -662,9 +711,9 @@ async function datesAndSet(deps: DecisionDeps, task: ReleaseTask): Promise<Denie
   return { set, datePin: { scope: version.scope, sid: version.sid, n: version.n, sha256: signedSha256(task.dates.statement) } };
 }
 
-/** The request's version as the date checks read it, and its date pin as the state holds it now. */
-function datePinOf(deps: DecisionDeps, task: ReleaseTask): { version: DatedVersion; pin: DatePin | undefined } {
-  const version: DatedVersion = { instance: deps.instance, scope: task.scope, sid: sidOf(task), n: task.n, blobSha256: task.blob_sha256, validUntil: task.valid_until, documentDate: task.document_date };
+/** The request's version as the date checks read it, with the hash of `datedHash`, and its date pin as the state holds it now. */
+function datePinOf(deps: DecisionDeps, task: ReleaseTask, dated: string): { version: DatedVersion; pin: DatePin | undefined } {
+  const version: DatedVersion = { instance: deps.instance, scope: task.scope, sid: sidOf(task), n: task.n, blobSha256: dated, validUntil: task.valid_until, documentDate: task.document_date };
   return { version, pin: deps.state.datePins().find((known) => known.scope === version.scope && known.sid === version.sid && known.n === version.n) };
 }
 
@@ -680,12 +729,12 @@ function datePinDenial(version: DatedVersion, task: ReleaseTask, pin: DatePin | 
  * holds it (16.18 4i-6a, w10): `verify` pins through the same writer outside the decisions' queue, so another statement
  * it pinned since the date step denies the release here, and the release never goes on with the statement it checked.
  */
-function lateDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed): Denied | null {
+function lateDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, dated: string): Denied | null {
   const stops = readStops(deps.state.dir);
   if (stops.unreadable || stops.stops.size > 0) return deny("stopped", "sealed-holder-stop");
   const revoked = revocationDenial([...deps.held.statementsOf(task.scope), ...passed.revocations], task);
   if (revoked !== null) return revoked;
-  const { version, pin } = datePinOf(deps, task);
+  const { version, pin } = datePinOf(deps, task, dated);
   return datePinDenial(version, task, pin);
 }
 

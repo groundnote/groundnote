@@ -11,6 +11,7 @@ import { envelopeOf, newDates, pinnedDates, withPlaintext } from "./blob-checks.
 import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer } from "./client.js";
 import { HolderError } from "./config.js";
 import type { DecryptPort } from "./decrypt.js";
+import { checkChain, datedHash, linkedHashes } from "./maps.js";
 import type { EventInput } from "./event-schema.js";
 import { signedSha256 } from "./revocations.js";
 import type { DatePin, OpenedState } from "./state.js";
@@ -152,19 +153,22 @@ async function sign(deps: VerifyDeps, task: VerifyTask, ok: boolean): Promise<At
 type Check = { ok: true } | { ok: false; alarm: VerifyAlarm } | { ok: "defer"; waiting: PinWait } | { ok: "retry" };
 const failed = (alarm: VerifyAlarm): { ok: false; alarm: VerifyAlarm } => ({ ok: false, alarm });
 
-/** The version as served: what a `SealedDates` must name. */
-function servedVersion(deps: VerifyDeps, task: VerifyTask): DatedVersion {
-  return { instance: deps.instance, scope: task.scope, sid: task.sid, n: task.n, blobSha256: task.blob_sha256, validUntil: task.fields.valid_until, documentDate: task.fields.document_date };
+/**
+ * The version as served: what a `SealedDates` must name, with the hash of `datedHash` (generation 1 for a re-sealed
+ * version, 16.19 4j-2).
+ */
+function servedVersion(deps: VerifyDeps, task: VerifyTask, dated: string): DatedVersion {
+  return { instance: deps.instance, scope: task.scope, sid: task.sid, n: task.n, blobSha256: dated, validUntil: task.fields.valid_until, documentDate: task.fields.document_date };
 }
 
 /** S11: a pinned version needs exactly the pinned statement and its days, before anything else is looked at. */
-function pinnedDatesCheck(deps: VerifyDeps, task: VerifyTask, pin: DatePin): Check {
-  return pinnedDates(servedVersion(deps, task), task.dates, pin) ? { ok: true } : failed("sealed-dates-mismatch");
+function pinnedDatesCheck(deps: VerifyDeps, task: VerifyTask, pin: DatePin, dated: string): Check {
+  return pinnedDates(servedVersion(deps, task, dated), task.dates, pin) ? { ok: true } : failed("sealed-dates-mismatch");
 }
 
 /** `newDates` of 4e-1b: a finding is `sealed-dates-mismatch`, an epoch above the own strict pin defers the blob. */
-async function newDatesCheck(deps: VerifyDeps, task: VerifyTask, set: RecipientSet, dates: NonNullable<VerifyTask["dates"]>): Promise<Check> {
-  const checked = await newDates(deps, servedVersion(deps, task), set, dates);
+async function newDatesCheck(deps: VerifyDeps, task: VerifyTask, set: RecipientSet, dates: NonNullable<VerifyTask["dates"]>, dated: string): Promise<Check> {
+  const checked = await newDates(deps, servedVersion(deps, task, dated), set, dates);
   if (checked.ok === "defer") return { ok: "defer", waiting: { tier: "strict", epoch: checked.epoch, dates: true } };
   if (checked.ok === false) return failed("sealed-dates-mismatch");
   return checked;
@@ -200,12 +204,30 @@ async function unwrap(deps: VerifyDeps, task: VerifyTask, blob: Buffer, signal: 
   return result.value ? { ok: true } : failed("envelope-mismatch");
 }
 
-/** Every check before the decryption, in the order of 4e-2 and S11; `pin` is the date pin to write once they passed. */
+/**
+ * The served chain of maps (16.19 4j-2) with its signatures, once the blob's set is pinned, so the maps' signers can
+ * be: a later generation verifies through it, a broken chain is `sealed-dates-mismatch` (16.14 4j); an `ssh-keygen`
+ * that could not be started is a passing failure.
+ */
+async function chainCheck(deps: VerifyDeps, task: VerifyTask): Promise<Check> {
+  const version = { instance: deps.instance, scope: task.scope, sid: task.sid, n: task.n };
+  const checked = await checkChain({ keygen: deps.keygen, store: deps.state.pinStore(task.scope), version, served: task.blob_sha256, maps: task.maps });
+  if (checked.ok === "retry") return { ok: "retry" };
+  return checked.ok ? { ok: true } : failed("sealed-dates-mismatch");
+}
+
+/**
+ * Every check before the decryption, in the order of 4e-2 and S11; `pin` is the date pin to write once they passed. The
+ * chain's form comes first, as the date pin needs the hash its statement names; its signatures after the set lookup.
+ */
 async function beforeDecryption(deps: VerifyDeps, task: VerifyTask, blob: Buffer): Promise<{ check: Check; pin: DatePin | null }> {
   const none = (check: Check): { check: Check; pin: null } => ({ check, pin: null });
+  const hashes = linkedHashes({ instance: deps.instance, scope: task.scope, sid: task.sid, n: task.n }, task.blob_sha256, task.maps);
+  if (hashes === null) return none(failed("sealed-dates-mismatch"));
+  const dated = datedHash(task.dates, task.blob_sha256, hashes);
   const datePin = deps.state.datePins().find((pin) => pin.scope === task.scope && pin.sid === task.sid && pin.n === task.n);
   if (datePin !== undefined) {
-    const pinned = pinnedDatesCheck(deps, task, datePin);
+    const pinned = pinnedDatesCheck(deps, task, datePin, dated);
     if (pinned.ok !== true) return none(pinned);
   }
   // A scope not yet served, or a set above the own pin: an honest host may run ahead, so the blob waits for the pin.
@@ -217,12 +239,14 @@ async function beforeDecryption(deps: VerifyDeps, task: VerifyTask, blob: Buffer
     if (task.epoch > newestPin(deps.state, task.scope, task.tier)) return none({ ok: "defer", waiting: { tier: task.tier, epoch: task.epoch, dates: false } });
     return none(failed("sealed-blob-set-unpinned"));
   }
+  const chain = await chainCheck(deps, task);
+  if (chain.ok !== true) return none(chain);
   if (sha256Hex(blob) !== task.blob_sha256) return none(failed("sealed-blob-mismatch"));
   const structure = checkBlobStructure(blob, set);
   if (!structure.ok) return none(failed(structure.code));
   if (!blobTierAllowed(strict, task.fields.kind, task.tier).ok) return none(failed("sealed-blob-floor"));
   if (datePin !== undefined || task.dates === null) return none({ ok: true });
-  const dates = await newDatesCheck(deps, task, set, task.dates);
+  const dates = await newDatesCheck(deps, task, set, task.dates, dated);
   return { check: dates, pin: dates.ok === true ? { scope: task.scope, sid: task.sid, n: task.n, sha256: signedSha256(task.dates.statement) } : null };
 }
 
