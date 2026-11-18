@@ -84,6 +84,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `grants add` | `POST /ops/grants` | ops token | ops |
 | `grants disable` | `POST /ops/grants/:id/disable` | ops token | ops |
 | `rule attest` | `GET /v1/rules/:id`, then `POST /ops/rules/:scope/:id/attest` | api, then ops token | read; the named person grant needs `decide` |
+| `trust weekly` | `GET /ops/trust/weekly?scope=` | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -281,6 +282,19 @@ direct call of the ops socket passes it, and the ops token makes its holder the 
 command; an agent never does. A statement
 with a mandatory exception (payment data among them) or an open conflict is refused with its `approval_url`: decide it
 on the approval page. At most 20 attests per grant and zone day (`attest-limit`, MCP and CLI together).
+
+### `trust weekly`
+
+```
+groundnote trust weekly <scope> [--json]
+```
+
+The weekly list of one scope (architecture.md §17.7, V4) through `GET /ops/trust/weekly?scope=`: at most ten statements
+of level `unconfirmed` or `conflict` that agents or people used in the last seven zone days, most used first (grant-days,
+then accesses, then the oldest statement, then the ref), each with trust, statement, quote, source, date, uses, whether
+an ask is open and its `approval_url`. A statement the default view holds for a person, a redacted one and one nobody
+used are not listed. Without `--json` the list is printed framed like an MCP answer, statement, quote and source as
+foreign text. The list confirms nothing: confirm on the approval page or with `rule attest`.
 
 ### `entity …`
 

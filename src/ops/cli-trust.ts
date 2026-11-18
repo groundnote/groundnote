@@ -2,11 +2,14 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { parseRuleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleRefInput, ScopeName } from "../domain/schemas.js";
+import { annotateForeign } from "../security/model-output.js";
 import { TRUST_LIMIT } from "../trust/schemas.js";
+import { WeeklyList } from "../trust/weekly-schemas.js";
+import { JSON_FLAG, one } from "./cli-args.js";
 import { apiCredential } from "./cli-credentials.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { callApi } from "./cli-http.js";
-import { CommandError, CommandUsageError, EXIT, visible, type CommandIo } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, renderHuman, visible, type CommandIo } from "./cli-io.js";
 
 /*
  * `groundnote rule attest` (architecture.md §17.6 "CLI (V3b)", check 2): the operator confirms one statement on use at a
@@ -103,6 +106,23 @@ const ruleAttest: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
+/**
+ * `groundnote trust weekly <scope> [--json]` (§17.7, V4): the weekly list of one scope through the ops route. The human
+ * form frames statement, quote and source as foreign text, as on MCP (invariant 11).
+ */
+const trustWeekly: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
+  const scope = ScopeName.safeParse(one(positionals, "<scope>"));
+  if (!scope.success) throw new CommandUsageError("a valid scope name is required");
+  const list = WeeklyList.parse(await callOps(ops, "trustWeekly", { query: { scope: scope.data } }));
+  emit(io, values.json, list, () => {
+    if (list.items.length === 0) io.stderr(`no unconfirmed statement of ${scope.data} was used since ${list.since}\n`);
+    else renderHuman(io, annotateForeign(list));
+  });
+  return EXIT.ok;
+};
+
 export const TRUST_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "rule attest": ruleAttest,
+  "trust weekly": trustWeekly,
 };

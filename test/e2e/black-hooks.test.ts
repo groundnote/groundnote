@@ -49,6 +49,7 @@ const TOOLS = [
   "sealed_resolve",
   "search_rules",
   "timeline",
+  "trust_weekly",
 ];
 const RESOURCE_METADATA = `resource_metadata="${PUBLIC_URL}/.well-known/oauth-protected-resource"`;
 

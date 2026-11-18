@@ -1,6 +1,7 @@
 import { html } from "hono/html";
 import { neutralize } from "../security/untrusted.js";
 import type { TrustBasis, TrustLevel } from "../trust/schemas.js";
+import type { WeeklyItem, WeeklyList } from "../trust/weekly-schemas.js";
 import type { AskOutcome, AskView, OpenAskView, Undecidable } from "./ask-queries.js";
 import { crumbs, injectionNotice, layout, ruleHref, safeHref, when, type Html, type Viewer } from "./views.js";
 
@@ -97,15 +98,40 @@ ${decide}
 ${dismissForm(viewer, scope, ask)}</li>`;
 }
 
-/** `GET /approval/asks?scope=`: the open asks of one scope, most used first, then oldest. */
-export function asksPage(viewer: Viewer, scope: string, asks: readonly OpenAskView[]): Html {
+function weeklyItem(viewer: Viewer, item: WeeklyItem): Html {
+  const id = item.ref.slice("rule/".length, item.ref.indexOf("@"));
+  const ask = item.ask.open ? html` An agent or a person asked about it.` : html``;
+  const opposed = item.trust.conflicts.length > 0 || item.trust.held_conflicts !== undefined || item.trust.more_conflicts === true ? html` Other statements oppose it.` : html``;
+  const exceptions = item.trust.exceptions === undefined ? html`` : html` Mandatory exceptions: ${item.trust.exceptions.join(", ")}, never on its own the basis for money, a deadline or an action with effect outside.`;
+  return html`<li data-rule="${id}" data-trust="${item.trust.level}"><p><a href="${ruleHref(id)}">${item.statement}</a></p>
+<p class="said" lang=""><a href="${safeHref(item.source.link) ?? `${ruleHref(id)}#said`}" rel="noopener noreferrer">“${item.quote}”</a></p>
+${injectionNotice("quote", [item.quote])}
+<p class="meta">Said on ${when(item.date, viewer.zone)}. Trust: <strong>${LEVEL[item.trust.level]}</strong>. Used on ${item.uses.days} ${
+    item.uses.days === 1 ? "grant-day" : "grant-days"
+  } by ${item.uses.grants} ${item.uses.grants === 1 ? "access" : "accesses"}.${opposed}${exceptions}${ask}</p></li>`;
+}
+
+/** The weekly list of §17.7 below the asks: what was used most and is not confirmed. */
+function weeklySection(viewer: Viewer, scope: string, weekly: WeeklyList): Html {
+  const list =
+    weekly.items.length === 0
+      ? html`<p class="empty">No unconfirmed statement of ${scope} was used in the last 7 days.</p>`
+      : html`<ol class="list">${weekly.items.map((item) => weeklyItem(viewer, item))}</ol>`;
+  return html`<section id="weekly" aria-labelledby="weekly-h"><h2 id="weekly-h">Used most this week, not confirmed</h2>
+<p class="meta">At most ten unconfirmed or disputed statements, most used in the last 7 days first. The list confirms nothing.</p>
+${list}</section>`;
+}
+
+/** `GET /approval/asks?scope=`: the open asks of one scope, most used first, then oldest, and below them the weekly list. */
+export function asksPage(viewer: Viewer, scope: string, asks: readonly OpenAskView[], weekly: WeeklyList): Html {
   const intro =
     asks.length === 0
       ? "Nobody is waiting for a confirmation."
       : `${String(asks.length)} ${asks.length === 1 ? "statement is" : "statements are"} waiting for your confirmation, most used first, then oldest. Asking confirms nothing.`;
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Requests to confirm in ${scope}` }])}
 <div class="claim"><h1>Requests to confirm in ${scope}</h1><p class="meta">${intro}</p></div>
-${asks.length === 0 ? html`<p class="empty">No open requests in ${scope}.</p>` : html`<ul class="list">${asks.map((ask) => openItem(viewer, scope, ask))}</ul>`}`;
+${asks.length === 0 ? html`<p class="empty">No open requests in ${scope}.</p>` : html`<ul class="list">${asks.map((ask) => openItem(viewer, scope, ask))}</ul>`}
+${weeklySection(viewer, scope, weekly)}`;
   return layout(`Requests to confirm in ${scope}`, viewer, body);
 }
 
