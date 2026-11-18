@@ -50,3 +50,36 @@ security fixes.
 - **Links** on sources are limited to `http` and `https`.
 - **Data at rest is not encrypted by Groundnote.** Use disk encryption and an encrypted backup
   target.
+
+## Sealed store
+
+The sealed store keeps single values and documents (a tax id, a contract) encrypted to key holders the host does not
+control, and releases a value only under an operation a person signed
+([architecture.md §16](docs/architecture.md)). What it protects:
+
+- **No private key on the host (S1).** Holder identities, signer keys and the recovery key never reach the host; it
+  holds public recipients, signed statements and ciphertext.
+- **No value at rest, no hash of a value (S2).** Outside a holder a value exists only inside an age file; no table,
+  log, index, export or search log holds it or a hash of it.
+- **No standing access (S3).** Plaintext leaves a holder only in a release inside an operation a signer signed, which
+  the holder checks on its own state, and outside `display` only for a version a signer confirmed.
+
+For `standard` values S1 and S3 hold only while the host and the always-on holder run on separate machines;
+`strict` values stay with the interactive holder. A value or document the host seals itself passes through its
+memory in plain text.
+
+These residual risks on the host are accepted by design; each is explained in the operator guide
+([Security for operators](docs/guide/security.md#sealed-store-what-stays-risky-on-the-host)):
+
+- A `revoke-op` the host withholds and the direct path does not deliver binds at the latest when its operation
+  expires (7 days); a `lock` or `delete` a holder never got does not bind operations signed before it; against an
+  active root on the host only the holder stop and switching the host off work.
+- A rename of a sealed value's subject binds only through two acts of a person, and a person who accepts a misleading
+  name twice is not caught.
+- The integrity manifest sees only what it covers, and its report is the host's word
+  ([Report the host's integrity](docs/guide/host-integrity.md#what-the-report-does-not-show)).
+- In the first release `doctor` does not show whether the root-session journal service runs, and the manifest does not
+  bind its files.
+- Groundnote adds no hardening against root on the host beyond this contract.
+
+Report a vulnerability of the sealed store the same private way as any other (above).
