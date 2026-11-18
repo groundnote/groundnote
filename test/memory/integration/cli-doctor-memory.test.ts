@@ -74,10 +74,14 @@ describe("the memory commands of the CLI go over the ops routes the integration 
     expect(cut.calls).toEqual([{ method: "POST", path: "/ops/extraction/acme/backfill", body: { cut: true } }]);
     expect(JSON.parse(cut.out)).toEqual(answer);
     expect(expired.code).toBe(0);
-    const preview = { ...answer, dry_run: { versions_without_job: 1, queued_again: 1, over_limit: 0, need_tokens: 30_000, max_usd: 0.6 } };
+    const preview = { ...answer, dry_run: { versions_without_job: 1, queued_again: 1, over_limit: 0, need_tokens: 30_000, max_usd: 0.6, estimate_usd: 0.2 } };
     const dry = await run(["extraction", "backfill", "acme", "--cut", "--dry-run", "--json"], preview);
     expect(dry.calls).toEqual([{ method: "POST", path: "/ops/extraction/acme/backfill", body: { cut: true, dry_run: true } }]);
     expect(JSON.parse(dry.out)).toEqual(preview);
+    // Without --json the person sees the bound and the estimate side by side (D446).
+    const shown = await run(["extraction", "backfill", "acme", "--cut", "--dry-run"], preview);
+    expect(shown.err).toContain("max_usd");
+    expect(shown.err).toContain("estimate_usd");
     const both = await run(["extraction", "backfill", "acme", "--cut", "--expired"], answer);
     expect(both.calls).toEqual([]);
     expect(both.code).not.toBe(0);
