@@ -29,6 +29,7 @@ import { devApp, devEnv } from "../http/fixture.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { closeStores } from "../support/db.js";
 import { CHAIN_CTX, chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { ageBlob, seedResealed } from "../support/sealed.js";
 import { CallerStore } from "../../src/sealed/caller-store.js";
 import { testJournals } from "../support/journals.js";
 
@@ -229,7 +230,7 @@ describe("nextVerifyTask and verificationReport (16.14 4e-1)", () => {
     expect(report.partly_readable).toEqual([{ ref: ref(s.standard), readable: [alwaysOn], unreadable: [keys.interactive.holder] }]);
     expect(report.failed.map((row) => row.ref)).toEqual([ref(s.standard)]);
     // Sealed again (a further generation): what was reported of the old one no longer counts, so the remedy turns doctor green.
-    s.db.prepare("INSERT INTO sealed_blob (entry_id, n, gen, tier, epoch, blob, blob_sha256) SELECT entry_id, n, 2, tier, epoch, blob, blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = 1").run(s.standard.entryId);
+    seedResealed(s.db, s.standard.entryId, 1, ageBlob("erfunden neu versiegelt"));
     const after = verificationReport(s.db, "acme");
     expect(after.failed).toEqual([]);
     expect(after.partly_readable).toEqual([]);

@@ -7,7 +7,7 @@ import { clientBlobLimit } from "./blob-structure.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
 import { MediaType } from "./envelope.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
-import { GrantId, HolderId, JournalHead, N, Nonce, OpId, ReleaseId, SealedKind, SealedRef, SealedVersionRef, Sha256, Sid, Sink, sshKeyBlob, Subject, type SshPublicKey } from "./statements.js";
+import { GrantId, HolderId, JournalHead, N, Nonce, OpId, ReleaseId, ResealRunId, SealedKind, SealedRef, SealedVersionRef, Sha256, Sid, Sink, sshKeyBlob, Subject, type SshPublicKey } from "./statements.js";
 
 /**
  * The key-holder channel on the host (docs/architecture.md §16.9, §16.14 4d-1): every message signs the canonical
@@ -101,7 +101,11 @@ export interface ChannelRequest {
   method: string;
   /** Path and query as the request line names them. */
   path: string;
-  body: Uint8Array;
+  /**
+   * The body, or `null` for a re-seal upload (16.19 4j-1), whose body is read only after this check: its caller then
+   * compares `message.body_sha256` with the bytes it reads, before anything else sees them.
+   */
+  body: Uint8Array | null;
   message: string | undefined;
   signature: string | undefined;
 }
@@ -129,7 +133,7 @@ function precheck(gate: ChannelGate, request: ChannelRequest, bytes: Buffer): { 
   if (!parsed.success || canonicalJson(parsed.data) !== bytes.toString("utf8")) return null;
   const message = parsed.data;
   if (message.instance !== gate.instance || message.method !== request.method || message.path !== request.path) return null;
-  if (message.body_sha256 !== sha256Hex(request.body)) return null;
+  if (request.body !== null && message.body_sha256 !== sha256Hex(request.body)) return null;
   const holder = gate.holder(message.holder);
   if (holder === undefined || holder.revoked) return null;
   const at = Date.parse(message.at);
@@ -355,6 +359,48 @@ export const ReleaseTask = z
   })
   .strict();
 export type ReleaseTask = z.infer<typeof ReleaseTask>;
+
+/** The sub-paths of a re-seal run (16.14 4j, 16.19 4j-1): start, one blob post per item, end. */
+export const RESEAL_START_PATH = "/keyholder/v1/reseal/start";
+export const RESEAL_BLOB_PATH = "/keyholder/v1/reseal/blob";
+export const RESEAL_END_PATH = "/keyholder/v1/reseal/end";
+
+/**
+ * One item of a re-seal run (16.19 j4): a current `standard` blob of an epoch below the run's that the run's holder is
+ * named in, with its two columns, its `SealedDates` verbatim or null, and the stored maps verbatim from generation 1 to
+ * this blob, empty for generation 1 (4e-1b).
+ */
+export const ResealItem = z
+  .object({
+    scope: ScopeName,
+    sid: Sid,
+    n: N,
+    epoch: z.number().int().min(1),
+    blob_sha256: Sha256,
+    blob: z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    valid_until: Day.nullable(),
+    document_date: Day.nullable(),
+    dates: Verbatim.nullable(),
+    maps: z.array(Verbatim),
+  })
+  .strict();
+export type ResealItem = z.infer<typeof ResealItem>;
+
+/** The answer of `start` and of every `blob` post: whether this request stored, and the next item or null (j4). */
+export const ResealAnswer = z.object({ run: ResealRunId, stored: z.boolean(), next: ResealItem.nullable() }).strict();
+export type ResealAnswer = z.infer<typeof ResealAnswer>;
+
+/** The answer of `end`. */
+export const ResealEndAnswer = z.object({ run: ResealRunId, stored: z.boolean() }).strict();
+
+/**
+ * A `blob` post without an upload (j4): the item the holder skipped and its code, so the run's next answer passes over
+ * it. The host keeps it in memory for the run only and stores nothing.
+ */
+export const ResealSkip = z
+  .object({ run: ResealRunId, scope: ScopeName, sid: Sid, n: N, code: z.string().regex(/^[a-z][a-z0-9-]{1,63}$/) })
+  .strict();
+export type ResealSkip = z.infer<typeof ResealSkip>;
 
 /**
  * The body of `POST /keyholder/v1/outcomes` and `/deliveries`: a `SealedReleaseOutcome` or `SealedDelivery` as signed and

@@ -45,6 +45,11 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   `unreachable` or `mismatch`), as [Security for operators](guide/security.md) says. Check (each file prints 1, on `0f79475c` 0):
   `rg -c "without the interactive holder" README.md CHANGELOG.md docs/guide/keyholder-channel.md`.
   The site's line "release on the holder in progress" goes when 4i and 4j are merged.
+- [ ] Residual without the interactive holder (§16.14 P4, found by the coordinator, 2026-11-18, no change to the
+  code): the always-on holder pins a new epoch only with an interactive holder's `SealedPinConfirm`, which no software
+  gives before PR 6, so an epoch signed by an online signer stays unpinned and the holder keeps the one before. A new
+  epoch of the first release is signed with the recovery signer, which the holder pins at once. The release notes name
+  this beside "without the interactive holder".
 
 After the release (proposed by the coordinator, 2026-11-17; decided by the operator the same day, E-009):
 
