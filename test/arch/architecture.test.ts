@@ -243,6 +243,8 @@ describe("architecture", () => {
       "src/feeders/ingest.ts",
       "src/mcp/tools/propose-rule.ts",
       "src/mcp/tools/rule-retract.ts",
+      // architecture.md §17.6 (V3a-1, S1): an ask's reason passes the same secret scan as rule_retract before it is stored.
+      "src/mcp/tools/rule-ask-operator.ts",
       // docs/memory.md §12: ProposalPort is the proposal surface of extraction and agents, and the
       // judge's window passes the same secret scan before any text leaves the server.
       "src/domain/kinds/proposal-port.ts",
@@ -550,7 +552,7 @@ describe("architecture", () => {
       [policy("sender")]: only("src/config/approval.ts", policy("ruleset")),
       [policy("classify")]: classifyMay,
       [policy("resolve")]: only("src/config/approval.ts", "src/domain/proposals.ts", policy("classify")),
-      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts"),
+      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts", "src/trust/asks.ts"),
       [policy("intake")]: (target: string): boolean =>
         classifyMay(target) ||
         target === "src/log.ts" ||

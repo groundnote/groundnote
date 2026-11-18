@@ -1,7 +1,7 @@
 import type { KindsConfig } from "../../config/memory/kinds.js";
 import type { EntryKind, EntryRef } from "../../contracts/kinds.js";
 import { EntryLine, SourceKind } from "../../contracts/output.js";
-import { conflictsOf, heldFromDefaultView, trustOf, type ConflictView, type HeadStatus } from "../../trust/level.js";
+import { basisOf, conflictsOf, heldFromDefaultView, trustOf, type ConflictView, type HeadStatus } from "../../trust/level.js";
 import type { EntryFilter, EntryReadPort, RenderableEntry } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
@@ -195,7 +195,7 @@ export class KindsEntryReadPort implements EntryReadPort {
         .pluck()
         .get(row.rule_id, row.rule_id) as number,
       via,
-      trust: trustOf(row.status, decided === undefined ? null : { kind: decided === "auto" ? "auto" : "person" }, conflictsOf(db, row.rule_id, view)),
+      trust: trustOf(row.status, basisOf(db, row), conflictsOf(db, row.rule_id, view)),
     });
     return {
       line,

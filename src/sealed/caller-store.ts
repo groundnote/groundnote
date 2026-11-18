@@ -106,6 +106,16 @@ export class CallerStore {
     return entry.value;
   }
 
+  /**
+   * Whether the value held for `grant` passes `test`, read in place and left held; undefined when none is held. For a
+   * check that must not take the value (whether the MCP tool can carry it, 16.15 5e); `test` keeps no reference.
+   */
+  passes(key: string, grant: string, now: Date, test: (value: Uint8Array) => boolean): boolean | undefined {
+    this.sweep(now);
+    const entry = this.held.get(key);
+    return entry?.grant === grant ? test(entry.value) : undefined;
+  }
+
   /** Zeroes every held value; at the end of the process. */
   clear(): void {
     for (const key of [...this.held.keys()]) this.drop(key);

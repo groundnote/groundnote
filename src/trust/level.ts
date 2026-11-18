@@ -1,9 +1,8 @@
 import { MANDATORY_EXCEPTIONS } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
-import type { Adoption } from "../domain/adoption.js";
 import { ruleRef } from "../domain/ids.js";
 import { keyedReader, OPPOSABLE, type KeyedReader } from "../domain/keyed-opposites.js";
-import { CONFLICT_SCAN, type Trust, type TrustLevel } from "./schemas.js";
+import { CONFLICT_SCAN, type Trust, type TrustBasis, type TrustLevel } from "./schemas.js";
 
 /**
  * Every mandatory exception (docs/approval-modes.md §5.4) blocks adoption, so each keeps its proposal out of the default
@@ -128,18 +127,38 @@ export function conflictsOf(db: Db, ruleId: string, view: ConflictView, keyed: K
 }
 
 /**
- * The trust of a head (architecture.md §17.2), from its status, the newest `confirm`/`review` decision (`adoptionOf`)
- * and its open conflicts (`conflictsOf`). Until V3/V6 a decision reads only as `person` (origin `grant`) or `policy`
- * (origin `auto`). A person's confirmation outranks a conflict: the head stays `confirmed` and lists `conflicts`, so a
- * proposal or a link from foreign text never lowers what a person decided. More opposing statements than were read
- * (`more`) count as a conflict, fail closed. A superseded head is still confirmed: a
+ * `basis` of a version (§17.2), from the newest `confirm`/`review` decision up to it, as `adoptionOf` reads it: `policy`
+ * for origin `auto` (until V6 names its ground), for a person's decision `operator_on_use` when it closed a `trust_ask`
+ * (scope 0052) or its reason starts `attest:` (§17.6), else `person`; null for a proposal, a rejected version and a
+ * version no decision led to. Neither the ask's reason nor any other text is read (invariant 17.1.5).
+ */
+export function basisOf(db: Db, row: { rule_id: string; version: number; status: string }): TrustBasis | null {
+  if (row.status === "proposed" || row.status === "rejected") return null;
+  const decision = db
+    .prepare(
+      `SELECT d.origin, d.decided_by GLOB 'person:*' AND (d.reason GLOB 'attest:*' OR EXISTS (SELECT 1 FROM trust_ask a WHERE a.decision_id = d.id)) AS on_use
+         FROM decision d WHERE d.rule_id = ? AND d.kind IN ('confirm', 'review') AND coalesce(d.new_version, d.version) <= ?
+        ORDER BY d.id DESC LIMIT 1`,
+    )
+    .get(row.rule_id, row.version) as { origin: "grant" | "auto"; on_use: number } | undefined;
+  if (decision === undefined) return null;
+  if (decision.origin === "auto") return "policy";
+  return decision.on_use === 1 ? "operator_on_use" : "person";
+}
+
+/**
+ * The trust of a head (architecture.md §17.2), from its status, its `basis` (`basisOf`) and its open conflicts
+ * (`conflictsOf`). A person's confirmation (`person`, `operator_on_use`) outranks a conflict: the head stays `confirmed`
+ * and lists `conflicts`, so a proposal or a link from foreign text never lowers what a person decided. More opposing
+ * statements than were read (`more`) count as a conflict, fail closed. A superseded head is still confirmed: a
  * search shows it only while it is in force (`isVisible`), and `read_rule` shows its `superseded_by` beside it.
  */
-export function trustOf(status: HeadStatus, adoption: Pick<Adoption, "kind"> | null, conflicts: OpenConflicts): Trust {
-  const basis = status === "proposed" || adoption === null ? null : adoption.kind === "person" ? "person" : "policy";
+export function trustOf(status: HeadStatus, decided: TrustBasis | null, conflicts: OpenConflicts): Trust {
+  const basis = status === "proposed" ? null : decided;
+  const byPerson = basis === "person" || basis === "operator_on_use";
   // Fail closed: what was not read may disagree, so `more` alone is a conflict (V2 R10).
   const opposed = conflicts.refs.length > 0 || conflicts.held > 0 || conflicts.more;
-  const level = opposed && basis !== "person" ? "conflict" : status === "proposed" ? "unconfirmed" : "confirmed";
+  const level = opposed && !byPerson ? "conflict" : status === "proposed" ? "unconfirmed" : "confirmed";
   return {
     level,
     basis,

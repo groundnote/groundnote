@@ -16,6 +16,8 @@ import { accessApp, AUD, body, testMemory, type AppFixture } from "../http/fixtu
 import { validConfig } from "../support/config.js";
 import { insert, NOW } from "../support/db.js";
 import { chainKeys, pinEpoch, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
+import { WaitPlaces } from "../../src/sealed/release-requests.js";
 
 // The MCP drafting tools of the sealed store (architecture.md §16.15 5d). Names, notes and values are invented.
 
@@ -123,7 +125,7 @@ function agentContext(f: AppFixture, grant: Grant): Parameters<typeof mcpWith>[0
   const log = jsonLogger((line) => f.logs.push(line), () => NOW);
   const caller: Caller = { channel: "mcp", grant, credential: { auth: grant.auth, identity: grant.identity } };
   const memory = testMemory({ config, ops: f.stores.ops, scopes: f.stores.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
-  return { config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: "ssh-keygen" };
+  return { config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: "ssh-keygen" , callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces() };
 }
 
 describe("MCP sealed_create and sealed_operation_propose (§16.15 5d)", () => {
@@ -247,7 +249,8 @@ describe("MCP sealed_create and sealed_operation_propose (§16.15 5d)", () => {
     expect(answer).toMatchObject({ scope: "acme", refs: unlabelled, not_after: routed.not_after, created_at: routed.created_at });
     // Beside the view only the markers every MCP answer carries (`annotateForeign`, §9).
     expect(Object.keys(answer).sort()).toEqual(["created_at", "not_after", "op", "refs", "scope", "untrusted"]);
-    expect(Object.keys((answer.refs as Record<string, unknown>[])[0] ?? {}).sort()).toEqual(["kind", "ref", "signals", "subject", "untrusted"]);
+    // A sealed ref is server text since 5e (S3.5), so a ref entry of only server text carries no `untrusted`.
+    expect(Object.keys((answer.refs as Record<string, unknown>[])[0] ?? {}).sort()).toEqual(["kind", "ref", "signals", "subject"]);
     const seen = JSON.stringify(result);
     for (const label of ["Erika Muster", "Erika Beispiel", "subject_label", "sealed_label", "named", NOTE]) expect(seen, label).not.toContain(label);
 
@@ -260,7 +263,7 @@ describe("MCP sealed_create and sealed_operation_propose (§16.15 5d)", () => {
     const blind = await callTool(await mcp(f, BERTA), "sealed_operation_propose", draft(ref));
     const blindRefs = structured(blind).refs as Record<string, unknown>[];
     expect(blindRefs).toMatchObject([{ ref }]);
-    expect(Object.keys(blindRefs[0] ?? {}).sort()).toEqual(["ref", "signals", "untrusted"]);
+    expect(Object.keys(blindRefs[0] ?? {}).sort()).toEqual(["ref", "signals"]);
     const rows = f.stores.scopes.open("acme").prepare("SELECT refs FROM search_log WHERE operation = 'draft_operation'").pluck().all();
     expect(rows).toEqual(["[]", "[]", "[]"]);
   });
