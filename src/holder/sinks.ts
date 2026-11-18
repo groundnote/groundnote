@@ -324,6 +324,9 @@ export class CallerSink {
       try {
         answer = await this.deps.client.postFrame(OUTCOMES_PATH, body, this.deps.signal);
       } catch (error) {
+        // The run ended while the frame was signed or sent: `postFrame` throws the signal's reason, which need not be a
+        // `HolderError` (R1 of the 4i-6a review); the frame counts as not sent and the outcome stays in the spool.
+        if (this.ended()) return UNSENT;
         if (error instanceof HolderError) return { answer: null, result: { delivered: false, code: "sealed-caller-unreachable", again: true } };
         throw error;
       }

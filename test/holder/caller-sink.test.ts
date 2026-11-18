@@ -479,6 +479,25 @@ describe("the sink caller's rules for sending again (16.17 4g-4, 16.18 4i-5)", (
     expect(Date.now() - started).toBeLessThan(CALLER_RETRY_MS);
     expect(cut.frames).toHaveLength(1);
 
+    // As the run aborts (R1 of the review): no HolderError as the reason, while the frame is signed or sent.
+    const signing = new AbortController();
+    const mid = stubbed({
+      passes: ["own"],
+      answers: [
+        () => {
+          signing.abort();
+          // What `postFrame` throws then: the signal's reason, here the bare AbortError of `abort()`.
+          return Promise.reject(new DOMException("This operation was aborted", "AbortError"));
+        },
+        answering(201),
+      ],
+      signal: signing.signal,
+    });
+    expect(await mid.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unsent" });
+    expect(mid.frames).toHaveLength(1);
+    expect(mid.settled).toEqual([false]);
+    expect(mid.bodies.every(zeroed)).toBe(true);
+
     const gone = stubbed({ passes: ["own"], answers: [answering(201)], signal: AbortSignal.abort() });
     expect(await gone.sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unsent" });
     expect(gone.passes()).toBe(0);
@@ -590,6 +609,30 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
       outcomes: s.outcomes,
       now: () => clock.now,
       signal: new AbortController().signal,
+      retryMs: 0,
+    });
+    expect(await sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unsent" });
+    expect(frames).toEqual([]);
+    expect(s.events).toEqual([`post ${EARLIER}`]);
+    expect(spoolIds(s.state)).toEqual([OWN]);
+  });
+
+  it("the run's signal aborted while an earlier outcome was sent: no frame goes out, and the own outcome stays spooled (R2 of the 4i-6a review)", async () => {
+    const run = new AbortController();
+    const s = await spooled([EARLIER, OWN], [], () => {
+      run.abort();
+    });
+    const frames: Buffer[] = [];
+    const sink = new CallerSink({
+      client: {
+        postFrame: (_path, frame) => {
+          frames.push(Buffer.from(frame));
+          return Promise.resolve({ status: 201, body: null });
+        },
+      },
+      outcomes: s.outcomes,
+      now: () => NOW,
+      signal: run.signal,
       retryMs: 0,
     });
     expect(await sink.handOver(task())(Buffer.from(VALUE, "utf8"))).toEqual({ delivered: false, code: "sealed-caller-unsent" });
