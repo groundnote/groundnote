@@ -5315,7 +5315,7 @@ never touch the same files at the same time.
 | 5c MCP `sealed_list`, `sealed_resolve` (built 2026-11-18, "As built, 5c") | 5b | – | – | – |
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` (built 2026-11-18, "As built, 5e") | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
-| 5f contract test per error code | 5b–5e | – | – | – |
+| 5f contract test per error code (built 2026-11-18, "As built, 5f") | 5b–5e | – | – | – |
 | 5g documents through MCP (built 2026-11-18, option A) | spike S7 (measured 2026-11-17), 5d; its part (1), the refusal, is built in 5e | – | – | – |
 
 5b, 5c, 5e, 5f and 5g come before the first release (E-009, decided by the operator through the coordinator, 2026-11-17).
@@ -5633,6 +5633,16 @@ is open.** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
   it reads the table from this file and fails when a code marked PR 5 or lower has no case, so a code added later
   without its test fails. The codes of PR 8–12 come with those PRs.
 - Files: the test only. Proof: the test.
+- **As built, 5f** (2026-11-18): one case per code, not per code and route; a code of several rows is checked in its
+  case through each of their routes, so a failing first route hides the next. Besides the reasons of `release-denied`,
+  the reader takes `` `<code>` with `reason: <reason>` `` (`sealed-outcome-part`) as a case of its own, and fails on a row
+  whose PR cell starts with no number. The row marked "MCP only" has tool cases alone (5g, placement). Every refusal
+  body is parsed as a strict `ErrorBody` with `reason` and `release_id`; the reasons come from denied outcomes over the
+  key-holder channel. `sealed-busy` is reached through both sources, the spawn place of signed days (`Retry-After`
+  10) and a document being read (90). `sealed-head-moved` is reached through `POST /v1/sealed` and `sealed_create`
+  only: the signature route of an operation calls ssh-keygen through no seam a test holds, so its reread stays proved
+  at the function (`test/http/sealed-operations.test.ts`). `sealed-no-sealing-head` on the signature route uses a
+  draft row put into a scope without a strict head, as the operation tests do.
 
 **5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7 and 5d; part (1) is built in 5e).
 **Status: built (2026-11-18), option A (decided by the coordinator, 2026-11-18): part (2) below; part (1), the refusal,
@@ -5677,7 +5687,7 @@ built with 5e (2026-11-18, "As built, 5e").**
   cut on 2026-11-14). So the refusal below, part (1), with its code, its row in 16.10, its entry in `docs/abweichungen.md` and its tests, is built
   in 5e, and 5f's table reader takes a row marked "MCP only" with a tool case alone; 5g keeps part (2). The 5e and 16.10
   texts that still read "comes with 5g" and "up to the cap of spike S7", and the 5f text "each reached through a real
-  route", are given a pointer here by the child that builds 5e or 5f.
+  route", are given a pointer here by the child that builds 5e or 5f (5f: "As built, 5f").
 - **(1) The refusal, built in 5e.** `sealed_release` with `sink: "caller"` for an entry of form `document` is refused
   **in the host order of 16.8, at the step of the entry and version state**: after `sealed-release`, the operation, the
   ref in it, the requester, the sink and the host cap, and before a `sealed_release` row is written, a holder is asked
