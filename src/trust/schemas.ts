@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { RuleRef } from "../domain/schemas.js";
+import { ScopeName } from "../config/scope-name.js";
+import { Instant, RuleRef } from "../domain/schemas.js";
+import { isInvisible } from "../security/untrusted.js";
 
 /* Trust levels of statements (architecture.md §17.2): read on every answer, never stored (invariant 17.1.1). */
 
@@ -32,3 +34,35 @@ export type Trust = z.infer<typeof Trust>;
 export const TRUST_LIMIT =
   "A statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an " +
   "action with effect outside (a message, an order, a filing).";
+
+/** Whatever `isInvisible` hides (zero-width, bidi, tag characters, separators, controls), and tab and line feed, which it lets through for page text. */
+const hidden = (reason: string): boolean =>
+  Array.from(reason).some((ch) => {
+    const codePoint = ch.codePointAt(0) ?? 0;
+    return codePoint === 0x09 || codePoint === 0x0a || isInvisible(codePoint);
+  });
+
+/**
+ * The reason of an ask (§17.6, S2): one sentence of foreign text, trimmed, 10 to 300 characters counted as the CHECK of
+ * scope 0052 counts them (code points, not UTF-16 units), without characters that hide or reorder text.
+ */
+export const AskReason = z
+  .string()
+  .trim()
+  .refine((reason) => !hidden(reason), { message: "reason holds an invisible, control or bidi character" })
+  .refine((reason) => Array.from(reason).length >= 10 && Array.from(reason).length <= 300, { message: "reason needs 10 to 300 characters" });
+
+/** The answer of `rule_ask_operator` (§17.6): the open ask, new or the one already open (`existing`), and where a person decides. */
+export const AskOut = z
+  .object({
+    scope: ScopeName,
+    ask_id: z.number().int().min(1),
+    ref: RuleRef,
+    state: z.literal("open"),
+    asked_at: Instant,
+    existing: z.boolean(),
+    uses_7d: z.number().int().min(0),
+    approval_url: z.string(),
+  })
+  .strict();
+export type AskOut = z.infer<typeof AskOut>;

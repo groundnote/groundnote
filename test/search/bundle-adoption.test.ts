@@ -174,10 +174,10 @@ describe("adoption marking in every answer (docs/approval-modes.md §9)", () => 
     expect(text).not.toContain("auto-adopted");
   });
 
-  it("lists rule_retract among exactly 22 tools with its verbatim description (AT4)", async () => {
+  it("lists rule_retract among exactly 25 tools with its verbatim description (AT4)", async () => {
     const s = await setup();
     const { tools } = await s.mcp.listTools();
-    expect(tools).toHaveLength(22);
+    expect(tools).toHaveLength(25);
     expect(tools.find((t) => t.name === "rule_retract")?.description).toBe(RULE_RETRACT_DESCRIPTION);
     expect(tools.map((t) => t.name).filter((n) => /confirm|reject|revoke|review|decide|approve|archive|revert/.test(n))).toEqual([]);
     for (const tool of tools) {

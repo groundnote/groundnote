@@ -438,7 +438,9 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
  * unsigned `sealed_release_delivery` row in one turn, so of two fetches at once exactly one gets it. `release-consumed`
  * once the row exists, `release-expired` when the value is gone without one (`delivery_ttl_s`, a restart). `withdrawn`
  * names what changed since the outcome (`withdrawnSince`); then the value is taken out, zeroed and dropped, and its code
- * answers. The caller builds its answer from the returned buffer and zeroes it.
+ * answers. `carries` is what the asking surface can hand out: a held value it cannot carry is refused with
+ * `sealed-value-not-text` and left held for another surface, never taken (16.15 5e). The caller builds its answer from
+ * the returned buffer and zeroes it.
  */
 export function takeCallerValue(
   db: Db,
@@ -447,11 +449,14 @@ export function takeCallerValue(
   release: ReleaseView,
   now: Date,
   withdrawn: (db: Db, release: ReleaseView) => ReleaseRefusal | undefined,
-): { ok: true; value: Buffer } | Failure<"release-consumed" | "release-expired" | ReleaseRefusal> {
+  carries: (value: Uint8Array) => boolean,
+): { ok: true; value: Buffer } | Failure<"release-consumed" | "release-expired" | "sealed-value-not-text" | ReleaseRefusal> {
   if (release.sink !== "caller" || release.outcome?.outcome !== "released") throw new Error("sealed: a caller fetch of a request not released to caller");
   if (storedReport(db, release.id) !== undefined) return failure("release-consumed");
   const refusal = withdrawn(db, release);
-  const value = callers.take(callerKey(scope, release.id), release.requesterGrant, now);
+  const key = callerKey(scope, release.id);
+  if (refusal === undefined && callers.passes(key, release.requesterGrant, now, carries) === false) return failure("sealed-value-not-text");
+  const value = callers.take(key, release.requesterGrant, now);
   if (refusal !== undefined) {
     value?.fill(0);
     return failure(refusal);

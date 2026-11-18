@@ -16,6 +16,8 @@ import { mcpCaller, mcpWith, type McpHarness } from "../../helpers/mcp-with.js";
 import { opsDbWith, scopeDbWith, upgradeOps, upgradeScope } from "../../helpers/migrate-with.js";
 import { validConfig } from "../../support/config.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
+import { CallerStore } from "../../../src/sealed/caller-store.js";
+import { WaitPlaces } from "../../../src/sealed/release-requests.js";
 
 const TOOLS = [
   "entity_create",
@@ -32,11 +34,14 @@ const TOOLS = [
   "propose_rule",
   "provenance",
   "read_rule",
+  "rule_ask_operator",
   "rule_retract",
   "scopes",
   "sealed_create",
   "sealed_list",
   "sealed_operation_propose",
+  "sealed_release",
+  "sealed_release_status",
   "sealed_resolve",
   "search_rules",
   "timeline",
@@ -168,6 +173,8 @@ function context(): ToolContext {
     caller: mcpCaller(grant),
     sealEncrypt: encryptToRecipients,
     sshKeygen: null,
+    callerStore: new CallerStore(30_000),
+    releaseWaits: new WaitPlaces(),
   };
 }
 

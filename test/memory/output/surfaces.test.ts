@@ -23,6 +23,8 @@ import { serviceBearer } from "../../http/proposal-fixtures.js";
 import { mcpCaller, mcpWith, type McpHarness } from "../../helpers/mcp-with.js";
 import { validConfig } from "../../support/config.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
+import { CallerStore } from "../../../src/sealed/caller-store.js";
+import { WaitPlaces } from "../../../src/sealed/release-requests.js";
 
 const page = validFixture("output/knowledge-page", "page", KnowledgePage);
 const items = validFixture("output/open-items", "everything", OpenItems);
@@ -62,7 +64,7 @@ async function tools(port: FakeKnowledgeReadPort, scopes = ["acme"]): Promise<{ 
   const config = parseConfig(validConfig());
   const log = jsonLogger(() => undefined, () => NOW);
   const memory = testMemory({ config, ops: s.ops, scopes: s.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log }, { knowledge: port });
-  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller: mcpCaller(grant), memory, sealEncrypt: encryptToRecipients, sshKeygen: null };
+  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller: mcpCaller(grant), memory, sealEncrypt: encryptToRecipients, sshKeygen: null , callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces() };
   const h = await mcpWith(ctx);
   harnesses.push(h);
   return { h, s };

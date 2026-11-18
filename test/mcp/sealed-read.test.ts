@@ -19,6 +19,8 @@ import { accessApp, AUD, testMemory, type AppFixture } from "../http/fixture.js"
 import { validConfig } from "../support/config.js";
 import { NOW } from "../support/db.js";
 import { ageBlob, blob, entry, FINGERPRINT, sealedInsert, sealedVersion, seedSealed, sha256, SIGNATURE, subject } from "../support/sealed.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
+import { WaitPlaces } from "../../src/sealed/release-requests.js";
 
 // The MCP read tools of the sealed store (architecture.md §16.15 5c). Names, values, grants and signatures are invented.
 
@@ -102,7 +104,7 @@ function agentContext(f: AppFixture, grant: Grant): Parameters<typeof mcpWith>[0
   const log = jsonLogger((line) => f.logs.push(line), () => NOW);
   const caller: Caller = { channel: "mcp", grant, credential: { auth: grant.auth, identity: grant.identity } };
   const memory = testMemory({ config, ops: f.stores.ops, scopes: f.stores.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
-  return { config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: "ssh-keygen" };
+  return { config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: "ssh-keygen" , callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces() };
 }
 
 describe("MCP sealed_list and sealed_resolve (§16.15 5c)", () => {

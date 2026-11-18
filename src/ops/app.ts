@@ -131,7 +131,7 @@ const CreateGrant = z.union([
       kind: z.literal("person"),
       email: z.email(),
       scopes: Scopes,
-      rights: z.array(z.enum(["read", "propose", "decide", "redact", "sealed-write", "sealed-release"])).min(1),
+      rights: z.array(z.enum(["read", "propose", "decide", "redact", "sealed-write", "sealed-release", "sealed-release-mcp"])).min(1),
       label: Label,
     })
     .strict(),

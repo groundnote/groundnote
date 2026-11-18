@@ -3,6 +3,7 @@ import { reindexRule } from "../../db/fts.js";
 import { ruleRef } from "../../domain/ids.js";
 import type { ReleaseLinks } from "../../domain/release-links.js";
 import type { LexicalOptions } from "../../search/lexical/options.js";
+import { closeAsks } from "../../trust/asks.js";
 
 export interface Adoptable {
   /** `classification.id` of the `auto` row the decision rests on. */
@@ -43,6 +44,8 @@ export function adopt(db: Db, ruleId: string, classification: Adoptable, context
        new_version, mode, classification_id)
      VALUES (?, ?, 'confirm', 'auto', ?, NULL, ?, NULL, ?, ?, ?)`,
   ).run(ruleId, proposed.version, by, at, next, classification.mode, classification.id);
+  // An open ask ends with the adoption; the rule now reads as `policy` and may be asked about again (§17.6).
+  closeAsks(db, ruleId, { outcome: "adopted", at });
   reindexRule(db, ruleId, context.lexical);
   // As after a person's confirm (decide.ts): an adoption without a person is a confirm too.
   context.release?.(db, ruleRef(ruleId), context.now);

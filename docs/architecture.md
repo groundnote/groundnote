@@ -672,7 +672,8 @@ An agent grant (D433, section 5.4) is a program's own read-only identity on `mcp
 on `mcp`.
 
 The sealed store (sections 16.7 and 16.9, not built) adds the rights `sealed-write` (`mcp`, `api`,
-`approval`) and `sealed-release` (`mcp`, `api`), the approval paths `/approval/sealed/*` and
+`approval`), `sealed-release` (`mcp`, `api`) and `sealed-release-mcp` (`mcp` only, given by name, never to an agent
+grant, 16.15 5e), the approval paths `/approval/sealed/*` and
 `GET /v1/sealed/releases`, and the key-holder channel `/keyholder/v1/*` (O3 decided: HTTPS), authenticated by holder
 signatures, not by grants.
 
@@ -843,6 +844,7 @@ writes for a person only, the check before quoting runs for a person or a servic
 | `link_list` | `list_links` | — | yes |
 | `entity_knowledge` | `read_knowledge` | for persons: the page cache, `knowledge_page` and `knowledge_page_ref` (insert, and delete of a stale row; `src/knowledge/service.ts` `cached`, `remember`), and with `memory.knowledge_page.summary` a model call in the background booked to no grant (not wired today: `new KnowledgeService` in `src/memory/runtime.ts` and `src/memory/ops.ts` passes no summary writer); **for an agent: nothing**, the read-only path below | yes (G4) |
 | `timeline`, `open_items` | `read_timeline`, `read_open` | — (`timeline` and `open` in `src/knowledge/service.ts` write nothing) | yes |
+| `rule_ask_operator` | `ask_operator` | one `trust_ask` row (section 17.6, V3a-1): a request for a person to confirm one statement, nothing else; within the limits of 17.6 (an agent: 10 open, 10 a zone day) | yes (V3a-1, D445; right `read`, D433 stays) |
 | `propose_rule`, `rule_retract`, `entity_create`, `entity_move`, `entity_update`, `link_propose`; the `sealed_*` tools (16.10) | `propose`, `retract`, `create_entity`, `move_entity`, `update_entity`, `propose_link`; `sealed-*` | proposals, entities, links, sealed values | no: right |
 | — (`POST /v1/feedback`, `api`) | `feedback` | a `feedback` row: a verdict on search results in the grant's name | no: right `read`, but it writes a judgment |
 | — (`GET /v1/sources/:id`, `api`) | `read_source` | its access row | no: right `propose` (D92) |
@@ -874,9 +876,9 @@ The MCP server of an agent registers only the tools of the list and only the pro
 an unknown tool. Step 4 of the scope check stays the guard. Nothing an agent does is a proposal, a decision or a
 change of structure, so nothing it does appears as a person's act. Built in G4: `src/mcp/server.ts` names every tool
 with its operation (`TOOL_OPERATION`) and registers every registrar for a person only, for every other kind only the
-registrars whose tools all run an operation of `AGENT_OPERATIONS` (`servedTo`, `test/mcp/served-kinds.test.ts`), which are the twelve tools `scopes`, `search_rules`, `read_rule`, `provenance`,
+registrars whose tools all run an operation of `AGENT_OPERATIONS` (`servedTo`, `test/mcp/served-kinds.test.ts`), which are the thirteen tools `scopes`, `search_rules`, `read_rule`, `provenance`,
 `open_proposals`, `entity_resolve`, `entity_tree`, `entity_path`, `link_list`, `entity_knowledge`, `timeline`,
-`open_items` (`link_propose` and `link_list` therefore have registrars of their own). `src/mcp/prompts.ts` names the
+`open_items`, `rule_ask_operator` (`link_propose` and `link_list` therefore have registrars of their own). `src/mcp/prompts.ts` names the
 tools of every prompt text (`PROMPT_TOOLS`) and registers a prompt only with all of them, so an agent is offered
 `prepare_reply` only; the texts are not changed. Another tool name answers the SDK's tool error `MCP error -32602:
 Tool <name> not found` (`isError`, no `structuredContent`) before any scope check, so it writes no `search_log` row.
@@ -1542,14 +1544,16 @@ names are foreign text. The CLI prints through the same renderer.
 | `link_propose` | propose | graph.md §9.2 | guidance envelope plus the `proposed` link |
 | `link_list` | read | graph.md §9.2 | guidance envelope plus links or groups |
 | `rule_retract` | propose | `{ref: "rule/<id>@<n>", reason}` | as `POST /v1/rules/:id/retract`; only auto-adopted rules (approval-modes.md §8) |
+| `rule_ask_operator` | read | `{ref: "rule/<id>@<n>", reason}` | `AskOut` (section 17.6, V3a-1): a request for a person to confirm one statement; it confirms nothing |
 | `entity_knowledge`, `timeline`, `open_items` | read | memory.md §9 | the knowledge page, the timeline and the open items of an entity |
 | `sealed_create` | sealed-write | `{scope, kind, subject, value, valid_until?}` | `SealedMeta`, `pending`, origin `agent` (16.15 5d) |
 | `sealed_operation_propose` | sealed-release | `{scope, purpose, refs, requesters, sinks, max_releases, not_after}` | `{op, scope, refs, not_after, created_at}`, refs without labels (16.15 5d) |
 | `sealed_list`, `sealed_resolve` | read | `{scope, subject?, kind?, after?}` · `{ref}` (the scope from the ref) | as `GET /v1/sealed` and `GET /v1/sealed/resolve` (16.15 5c) |
+| `sealed_release`, `sealed_release_status` | sealed-release and sealed-release-mcp | `{ref, operation, sink, version?}` · `{ref, release_id, wait?}` (the scope from the ref) | as `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid`; a `caller` value only in the `sealed-value` block, never a document (16.15 5e, 5g) |
 
-That is **22 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
-An agent grant (D433, slice G4) is served only the twelve tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
-The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; four are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), `sealed_list` and `sealed_resolve` (16.15 5c), the other three are not.
+That is **25 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d, 22 with 5c, 24 with 5e, 25 with `rule_ask_operator`, V3a-1); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
+An agent grant (D433, slice G4) is served only the thirteen tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
+The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; six are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), `sealed_list` and `sealed_resolve` (16.15 5c), `sealed_release` and `sealed_release_status` (16.15 5e); `sealed_dms_report` (PR 12) is not.
 Trust levels (section 17, D445) add `rule_ask_operator` (right `read`, in `AGENT_OPERATIONS`), `rule_attest` (right `decide` for person grants only, with MCP session and elicitation, V3c; not stateless then) and `trust_weekly` (right `read`, not in `AGENT_OPERATIONS`), none matching AT4, and the sentence `TRUST_LIMIT` (17.6) in the descriptions of every tool that returns statements.
 `search_rules` description, verbatim six sentences followed by `TRUST_LIMIT` (17.6; `read_rule`: "Read one rule by ref:
 its bundle, every version and every decision." followed by `TRUST_LIMIT`): "Cite every bundle with its date and source.
@@ -2715,6 +2719,7 @@ newer `pending` version does not displace it, and an operation keeps releasing t
 |---|---|---|---|
 | `sealed-write` | `mcp`, `api`, `approval` | create an entry or a version; DMS reports and hints | 3, 8, 12 |
 | `sealed-release` | `mcp`, `api` | draft operations, request releases inside them, read the own release | 4 |
+| `sealed-release-mcp` | `mcp` | beside `sealed-release`: request and read a release through the MCP tools `sealed_release` and `sealed_release_status`; given to a person grant by name only, held by no grant by default, never by an agent grant (whose rights are exactly `read`) or a service grant; `doctor` names each grant that holds it (decided by the coordinator, 2026-11-18) | 5 (5e) |
 | `read`, `decide`, `redact` (existing) | as today | `read`: list, resolve, read an operation; `decide` (person, approval): lock, unlock, dismiss, each with a signer signature; release audit; `redact` (person): shred, delete | 4, 5, 8, 10 |
 
 Signing needs a signer key, not a right. A service grant may hold `sealed-release` and still needs a signed
@@ -2960,8 +2965,8 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 | `GET /v1/sealed/events?scope=&since=` · `/v1/sealed/dms/{tasks,reports,hints}` | api, `read` · `sealed-write` | deletion events · DMS executor and hints | 8 · 12 |
 
 MCP tools (scope in every call: a tool with a `ref` takes it from the ref and has no `scope` field, 16.15), none matching AT4: `sealed_list`, `sealed_resolve` (`read`; built in 16.15 5c through the functions of the two read routes, input before right as every MCP tool),
-`sealed_create` (`sealed-write`), `sealed_operation_propose`, `sealed_release` (needs `operation`),
-`sealed_release_status` (`sealed-release`), all PR 5 (cut in 16.15, D440); `sealed_dms_report` (`sealed-write`, PR 12). A
+`sealed_create` (`sealed-write`), `sealed_operation_propose` (`sealed-release`), `sealed_release` (needs `operation`),
+`sealed_release_status` (both `sealed-release` and `sealed-release-mcp`, built in 16.15 5e), all PR 5 (cut in 16.15, D440); `sealed_dms_report` (`sealed-write`, PR 12). A
 `caller` value comes in its own structured field `{kind: "sealed-value", ref, sealed_kind, origin, untrusted: true,
 hidden_characters, signals, handling: "do-not-store", value}`, the value byte for byte as a JSON string, beside a text
 framed as untrusted content that names ref, kind, origin and the signal ids and never the value (invariant 11; 16.15
@@ -2982,6 +2987,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | 400 · 409 | `POST /v1/sealed` with a day: `sealed-dates-unsigned`, `sealed-dates-mismatch`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-statement-future`, `sealed-not-a-signer`, `sealed-signature-invalid`, `sealed-signature-malformed` · `sealed-dates-epoch` | 4 (16.14 4e-1b) |
 | 400 · 403 · 404 · 409 · 422 | the operation routes: `sealed-purpose-unknown`, `sealed-operation-ref-scope`, `sealed-statement-not-canonical`, `sealed-statement-invalid`, `sealed-signature-malformed` · `sealed-operation-signer` · `sealed-operation-unknown` (and `sealed-unknown` for `version-unknown`, `sealed-pending` and `sealed-subject-archived` to a grant without `read`) · `sealed-purpose-not-allowed`, `sealed-pending` (the draft of a ref without `@n` whose entry has no confirmed version, 16.17 4g-1), `sealed-subject-archived` (also P12 in a release, 4g), `sealed-operation-signed`, `sealed-operation-revoke-exists`, `sealed-no-sealing-head`, `sealed-head-moved` · `sealed-operation-lifetime`, `sealed-operation-revoke-target`, `sealed-statement-future`, `sealed-wrong-instance`, `sealed-wrong-scope`, `sealed-signature-invalid`. `sealed-statement-future` and `sealed-signature-invalid` answer 400 on `POST /v1/sealed` and 422 here; 5f tests each route's status as it is | 4 (16.14 4b) |
 | 404 | `release-unknown` (a `rid` of another grant or scope, or malformed, before any wait, 16.17 4g-2; through `sealed_release_status` also of another ref, 16.15 5e) | 4 (16.14 4g, built in 4g-2); 5 |
+| MCP | `sealed-document-not-mcp` (a `caller` release of a document through `sealed_release`, with `read`, at the entry step before any holder step; without `read` `release-denied`; through `sealed_release_status` for a `caller` document release of the same grant made over the api route, also without `read`; 16.15 5g part (1)) · `sealed-value-not-text` (a released `caller` value that is not UTF-8, which a client-sealed value may be: refused after the withdrawal checks and before it is taken, with its `release_id`, so it stays for the api fetch until `delivery_ttl_s`); both with a `remedy` that names `endpoint` and `display` only | 5 (5e), MCP only |
 | 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (`GET …?wait=` while 4 requests of the grant or 64 on the instance wait; a `POST` then answers 202 at once); `ref-not-in-operation` from the comparison with the last signer-confirmed version, and `holder-unavailable` from the epoch of a version that comparison chose, are `403 release-denied` without `read` (decided by the orchestrator, 2026-11-17); the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
 | 400 · 409 · 503 | the channel paths `POST /keyholder/v1/outcomes` and `/deliveries`: `sealed-outcome-invalid`, `sealed-report-invalid` with the code of `releases.ts` or of the signature check as `reason`, `validation-failed` (a part beside the statement inside the JSON, an empty part, any part of a report) · `sealed-outcome-exists` (also for an outcome after the grace), `sealed-report-exists` · `scope-locked`; `GET /keyholder/v1/requests`: `503 keyholder-busy` for a second open poll of the holder (16.17 4g-3); since 4g-4 an outcome may come as a frame (JSON head, newline, raw part): `sealed-outcome-invalid` with `reason: sealed-outcome-part` for a `released` outcome for `caller` without a part or a part beside any other, `413 payload-too-large` for a part beyond 2048 bytes, `503 caller-store-full` when the grant (4) or the instance (64) holds no further value; since 4i-4a `409 sealed-outcome-journal-behind` for an outcome whose journal head stepped back, now or before, under its `state_id`, and on `GET /keyholder/v1/requests` `400 validation-failed` without the journal head in the query and `409 sealed-holder-journal-behind` after a step back under that `state_id` (16.18 4i-4a) | 4 (built in 4g-3, 4g-4, 4i-4a) |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
@@ -5308,7 +5314,7 @@ never touch the same files at the same time.
 | 5b host readers: list, resolve (built 2026-11-17, "As built, 5b") | 4g | – | – | – |
 | 5c MCP `sealed_list`, `sealed_resolve` (built 2026-11-18, "As built, 5c") | 5b | – | – | – |
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
-| 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
+| 5e MCP `sealed_release`, `sealed_release_status` (built 2026-11-18, "As built, 5e") | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
 | 5f contract test per error code | 5b–5e | – | – | – |
 | 5g documents through MCP (built 2026-11-18, option A) | spike S7 (measured 2026-11-17), 5d; its part (1), the refusal, is built in 5e | – | – | – |
 
@@ -5518,7 +5524,8 @@ of `src/mcp/result.ts`. Choices beyond the cut, proposed for the review:
 - Security review: the value's path through MCP (it comes from the model); no release from a draft.
 
 **5e MCP release tools** `sealed_release` (`sealed-release`, needs `operation`), `sealed_release_status` (`sealed-release`,
-the same grant; needs 4g and 5d, the proof 4i).
+the same grant; needs 4g and 5d, the proof 4i). **Status: built (2026-11-18), with part (1) of 5g; the manual proof after 4i
+is open.** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
 
 - `sealed_release` `{ref, operation, sink, version?}` → the answer of `POST /v1/sealed/:scope/:sid/releases` (4g), scope
   and sid from the ref (S1). A ref with `@n` beside `version`, equal or not, is `400 ref-invalid`, S4 (security review
@@ -5527,7 +5534,7 @@ the same grant; needs 4g and 5d, the proof 4i).
   /v1/sealed/releases/:rid`, the scope from the ref (S1); a `release_id` of another ref or another grant answers the
   same `404 release-unknown`, checked against the ref 4g stores with the release (16.14 4g): the sid always, `n` only
   where the ref names `@n`, R9 of the PR 5 cut review (review condition, decided by the orchestrator, 2026-11-14). A document through
-  `caller` comes with 5g.
+  `caller` is refused (5g part (1), built here).
 - **The `sealed-value` block**, S3 (security review condition, decided by the orchestrator, 2026-11-14; option B after
   the review of the cut, judged safe by the second security review with the conditions S3.1–S3.5 below), invariant 11.
   A `caller` answer has two parts. (1) The block in the structured content, `{kind: "sealed-value", ref, sealed_kind,
@@ -5575,6 +5582,46 @@ the same grant; needs 4g and 5d, the proof 4i).
   in 16.12 with whether and how the value reached the model (S3.1).
 - Files: `src/mcp/tools/sealed-release.ts` (new, with the builder `sealedValueResult`), `src/mcp/server.ts`,
   `src/security/model-output.ts` (`SERVER_FIELDS.ref` with the sealed refs).
+- **As built, 5e** (2026-11-18):
+  - **Right `sealed-release-mcp`** (decided by the coordinator, 2026-11-18: "Eigenes Recht sealed-release-mcp, nur
+    ausdrücklich je Grant, nirgends Standard, nur Kanal mcp, beide 5e-Tools verlangen es zusätzlich zu sealed-release;
+    doctor-Hinweis je Grant […] Agent-Grants dürfen es NICHT bekommen, auch nicht ausdrücklich"). A person who holds
+    `sealed-release` to sign over `api` would otherwise hand every value of her operations to the MCP client acting for
+    her (Claude Code, an agent application of D431). `MCP_RELEASE_RIGHT` in `src/auth/scope-check.ts` makes
+    `request_release` and `read_release` need it on `mcp` only, so no operation and no `search_log` value is new; the ops
+    route admits it for a person only (`grants add --kind person --rights …,sealed-release-mcp`); an agent grant cannot
+    name rights (CLI, ops body) and its row is held to `["read"]` (§5.4). `doctor` line `sealed-release-mcp` (warn) names
+    each active grant that holds it, by id. No instance switch beside it: a second lock without a new protection.
+  - **One core for route and tool**: `checkRelease`, `waitHeld` and `settled` (`src/sealed/release-requests.ts`) and one
+    `WaitPlaces` in the app's dependencies, so a grant's waiting requests count together on both surfaces.
+    `checkRelease` takes `callerForms` with no default: the route passes `API_CALLER_FORMS`, the tools `MCP_CALLER_FORMS`.
+  - **Place of the form check** (part (1) of 5g): first in the entry step, right after the version exists, not after
+    the holder step. A document is strict, and no always-on holder serves a strict blob: after the holder step the tool
+    would answer `holder-unavailable` and invite a retry. The api route reaches that holder step for a document, so
+    until PR 6 brings the interactive holder no document is released on any surface (`503 holder-unavailable`).
+  - **Sealed refs are server text** (`SERVER_FIELDS.ref`, S3.5): a ref entry of `sealed_operation_propose` (5d) that
+    holds only server text now carries no `untrusted` marker.
+  - The value travels as a JSON string, so it must be UTF-8. `sealed create` and the host form of `POST /v1/sealed`
+    seal text, but a client may seal any bytes as a value. `takeCallerValue` takes what the surface `carries` (the route
+    any bytes, the tool `isUtf8`, which checks in place without a copy); after the withdrawal checks, a held value the
+    surface cannot carry is refused with `sealed-value-not-text` and the `release_id`, never taken, so it stays for the api
+    fetch until `delivery_ttl_s` (security review S1; R8 of the follow-up review: a withdrawal still answers its own code
+    and drops the value).
+    `sealedValueResult` lists `signals` as ids only and sets `hidden_characters` from `isInvisible`.
+  - **A caller that went away takes nothing** (S2 of the 4g-4 review, security review S2): `ctx.signal` is the HTTP
+    request's signal, joined with the SDK's cancellation, because in stateless JSON mode the SDK's signal does not see a
+    dropped connection. An aborted call answers the status without the value, which stays for the next fetch.
+  - **Remedy**: `sealed-document-not-mcp` and `sealed-value-not-text` carry one fixed `remedy` that names `endpoint` and
+    `display` only. Without `read`, `sealed_release` answers a document with the bare `release-denied` of every
+    entry-level code; `sealed_release_status` answers its own `caller` document release with the code and the remedy
+    also without `read` (part (1) of 5g).
+  - **Agent applications of D431** log in as a person and hold a person grant: they get `sealed-release-mcp` only when
+    it is named for that grant, like any person ("auch für Person-Grants von Agent-Apps"); agent grants (D433) never.
+  - **Tests**: `test/mcp/sealed-release.test.ts` takes the codes of 4g through the tool where the tool adds an order of
+    its own (input and S4, `sealed-off`, `sealed-scope-off`, the scope and both rights, R9, the document and the text
+    checks, the abort) and a sample of the host order (operation unsigned, exhausted, requester, sink, ref, pending and
+    `release-denied` without `read`, the holder's denial with reason, expired). Every code of 16.10 through route and
+    tool is the contract test of 5f.
 
 **5f Contract test per error code** (16.10; needs 5b–5e).
 
@@ -5589,7 +5636,7 @@ the same grant; needs 4g and 5d, the proof 4i).
 
 **5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7 and 5d; part (1) is built in 5e).
 **Status: built (2026-11-18), option A (decided by the coordinator, 2026-11-18): part (2) below; part (1), the refusal,
-comes with 5e.**
+built with 5e (2026-11-18, "As built, 5e").**
 
 - **What S7 left open** (16.12: "S7 document round trip and MCP blobs (cap in 16.10)"; 16.10: "a document as an
   embedded resource up to the cap of spike S7"): how large a document may be that travels through MCP, inbound as
@@ -9044,9 +9091,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1, V1b and V2 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a-1 built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`; the asks page and dismiss route are V3a-2), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -9369,6 +9416,8 @@ runs commands without one, an agent's among them, cannot attest.
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
 | `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
+| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1) |
+| `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |
 | `ask-cooling` | 409 | the operator dismissed an ask of this rule less than 7 days ago; `retry_after_days` |
 | `ask-limit` | 429 | a limit of the table above; `limit`, `retry_after_s` |
