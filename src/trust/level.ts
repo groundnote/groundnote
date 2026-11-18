@@ -43,7 +43,7 @@ export type HeadStatus = "confirmed" | "proposed" | "superseded";
  * `grant`) or `policy` (origin `auto`). A superseded head is still confirmed: a search shows it only while it is in
  * force (`isVisible`), and `read_rule` shows its `superseded_by` beside it.
  */
-export function trustOf(status: HeadStatus, adoption: Adoption | null): Trust {
+export function trustOf(status: HeadStatus, adoption: Pick<Adoption, "kind"> | null): Trust {
   if (status === "proposed") return { level: "unconfirmed", basis: null, conflicts: [] };
   const basis = adoption === null ? null : adoption.kind === "person" ? "person" : "policy";
   return { level: "confirmed", basis, conflicts: [] };

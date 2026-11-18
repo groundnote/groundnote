@@ -1,6 +1,7 @@
 import type { KindsConfig } from "../../config/memory/kinds.js";
 import type { EntryKind, EntryRef } from "../../contracts/kinds.js";
-import { EntryLine, SourceKind, type EntryOrigin } from "../../contracts/output.js";
+import { EntryLine, SourceKind } from "../../contracts/output.js";
+import { heldFromDefaultView, trustOf, type HeadStatus } from "../../trust/level.js";
 import type { EntryFilter, EntryReadPort, RenderableEntry } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
@@ -40,6 +41,9 @@ interface VersionRow {
   source_title: string | null;
 }
 
+/** A version a list or `get` renders: a rejected one never heads (invariant 8), `get` answers null for it. */
+type ShownRow = VersionRow & { status: HeadStatus };
+
 const VERSION_COLUMNS = `v.rule_id, v.version, v.kind, v.statement, v.said_at, v.status, v.details, v.reading, v.speaker, v.source_id,
   s.kind AS source_kind, s.title AS source_title`;
 
@@ -70,13 +74,14 @@ export class KindsEntryReadPort implements EntryReadPort {
         `SELECT ${VERSION_COLUMNS} FROM rule r JOIN current_version v ON v.rule_id = r.id JOIN current_source s ON s.id = v.source_id
           WHERE v.status IN ${statuses}${open} ORDER BY v.said_at, r.seq`,
       )
-      .all() as VersionRow[];
+      .all() as ShownRow[];
     const below = filter.entity === undefined ? null : this.descendants(db, filter.entity);
     const current = currentResolver(db);
     const out: RenderableEntry[] = [];
     for (const row of rows) {
       if (out.length >= filter.limit) break;
       if (redacted.has(row.rule_id) || !this.matches(db, filter, row)) continue;
+      if (filter.defaultView === true && row.status === "proposed" && heldFromDefaultView(db, row.rule_id, row.version)) continue;
       let via: string[] | null = null;
       if (below !== null && filter.entity !== undefined) {
         const hit = this.entityHit(db, row, below, current);
@@ -101,7 +106,7 @@ export class KindsEntryReadPort implements EntryReadPort {
       .get(parsed.id, version) as VersionRow | undefined;
     // A rejected version was never a statement of the scope; `EntryOrigin` has no word for it.
     if (row === undefined || row.status === "rejected") return Promise.resolve(null);
-    return Promise.resolve(this.renderable(db, row, null));
+    return Promise.resolve(this.renderable(db, { ...row, status: row.status }, null));
   }
 
   private matches(db: Db, filter: EntryFilter, row: VersionRow): boolean {
@@ -171,21 +176,23 @@ export class KindsEntryReadPort implements EntryReadPort {
     return names;
   }
 
-  private renderable(db: Db, row: VersionRow, via: string[] | null): RenderableEntry {
+  private renderable(db: Db, row: ShownRow, via: string[] | null): RenderableEntry {
     const sourceRedacted = tombstoneOf(db, `source/${row.source_id}`) !== undefined;
+    const decided = this.decisionOf(db, row);
     const line = EntryLine.parse({
       ref: ruleRef(row.rule_id, row.version),
       kind: row.kind,
       statement: row.statement,
       said_at: row.said_at,
       source_kind: SourceKind.parse(row.source_kind),
-      origin: this.originOf(db, row),
+      origin: row.status === "proposed" ? "proposed" : decided === "auto" ? "auto-adopted" : "person-confirmed",
       recheck: this.recheck(db, row),
       corroborated_by: db
         .prepare(`SELECT count(*) FROM link l WHERE l.type = 'corroborates' AND ${POINTS_AT} AND ${CONFIRMED_LINK}`)
         .pluck()
         .get(row.rule_id, row.rule_id) as number,
       via,
+      trust: trustOf(row.status, decided === undefined ? null : { kind: decided === "auto" ? "auto" : "person" }),
     });
     return {
       line,
@@ -205,13 +212,13 @@ export class KindsEntryReadPort implements EntryReadPort {
     return redactedRead(db, `source/${row.source_id}`) ?? null;
   }
 
-  private originOf(db: Db, row: VersionRow): EntryOrigin {
-    if (row.status === "proposed") return "proposed";
-    const origin = db
+  /** The origin of the newest `confirm` or `review` decision up to this version; none for a proposal. */
+  private decisionOf(db: Db, row: ShownRow): "grant" | "auto" | undefined {
+    if (row.status === "proposed") return undefined;
+    return db
       .prepare("SELECT origin FROM decision WHERE rule_id = ? AND kind IN ('confirm','review') AND coalesce(new_version, version) <= ? ORDER BY id DESC LIMIT 1")
       .pluck()
-      .get(row.rule_id, row.version) as string | undefined;
-    return origin === "auto" ? "auto-adopted" : "person-confirmed";
+      .get(row.rule_id, row.version) as "grant" | "auto" | undefined;
   }
 
   private recheck(db: Db, row: VersionRow): boolean {

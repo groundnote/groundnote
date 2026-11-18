@@ -208,6 +208,8 @@ export interface EntryFilter {
   includeProposed: boolean;
   /** With `includeProposed`: only proposals still in the queues (`open_proposal`), not the expired ones (D393). */
   openProposalsOnly?: boolean;
+  /** With `includeProposed`: the default view of architecture.md §17.2 (D444), without the proposals it holds for a person. */
+  defaultView?: boolean;
   limit: number;
 }
 

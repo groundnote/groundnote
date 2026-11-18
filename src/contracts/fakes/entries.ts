@@ -45,6 +45,8 @@ export interface FakeEntryFacts {
   entities?: readonly EntityRef[];
   state?: string;
   handedOff?: boolean;
+  /** A proposal the default view holds for a person (architecture.md §17.2). */
+  held?: boolean;
 }
 
 /** Entries in memory, with every filter of `EntryFilter`; a scope sees only its own. */
@@ -65,6 +67,7 @@ export class FakeEntryReadPort implements EntryReadPort {
     const { line } = item.entry;
     if (item.scope !== filter.scope || this.redacted.has(`${item.scope} ${unversioned(line.ref)}`)) return false;
     if (!filter.includeProposed && line.origin === "proposed") return false;
+    if (filter.defaultView === true && item.facts.held === true) return false;
     if (filter.kinds !== undefined && !filter.kinds.includes(line.kind)) return false;
     if (filter.entity !== undefined && item.facts.entities?.includes(filter.entity) !== true) return false;
     if (filter.states !== undefined && (item.facts.state === undefined || !filter.states.includes(item.facts.state))) return false;

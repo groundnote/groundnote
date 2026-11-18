@@ -75,7 +75,8 @@ function roleRefs(entry: RenderableEntry): EntityRef[] {
 /**
  * Knowledge page, timeline and open items (docs/memory.md §5, §9), built on read from the ports of
  * packages 1 and 2 and from the graph of the scope file. Nothing here is a truth: every line is an
- * `EntryLine` of an existing entry, and a redacted entry is not in the lists the port gives.
+ * `EntryLine` of an existing entry, and a redacted entry is not in the lists the port gives. Proposals come in the
+ * default view of architecture.md §17.2: one held for a person is listed only by `open_proposals` (§17.10 V1b).
  */
 export class KnowledgeService implements KnowledgeReadPort {
   constructor(private readonly deps: KnowledgeDeps) {}
@@ -106,7 +107,7 @@ export class KnowledgeService implements KnowledgeReadPort {
     const row = loadEntity(db, target.id);
     if (row === undefined || tombstoneOf(db, entityRef(target.id)) !== undefined) return null;
     const limit = this.deps.config.memory.knowledge_page.section_limit;
-    const entries = [...(await this.list({ scope, entity: current, includeProposed: true }))].sort(newestFirst);
+    const entries = [...(await this.list({ scope, entity: current, includeProposed: true, defaultView: true }))].sort(newestFirst);
     const scanned = entries.length >= SECTION_SCAN;
     const sections = this.sections(db, target.id, entries, limit, scanned);
     const identifiers = (await this.deps.identity.identifiersOf(scope, current)).filter((i) => i.origin !== "proposed" && i.valid_until === null);
@@ -208,7 +209,7 @@ export class KnowledgeService implements KnowledgeReadPort {
     const found = await this.standing(scope, query.entity);
     if (found === null) return { ...(await this.envelope(scope, [], 0, false)), items: [], truncated: false };
     const { ref: current, id, db } = found;
-    const entries = await this.list({ scope, entity: current, includeProposed: true, ...(query.from === undefined ? {} : { from: query.from }), ...(query.to === undefined ? {} : { to: query.to }) });
+    const entries = await this.list({ scope, entity: current, includeProposed: true, defaultView: true, ...(query.from === undefined ? {} : { from: query.from }), ...(query.to === undefined ? {} : { to: query.to }) });
     const items: Timeline["items"] = [...this.sourcesOf(db, id, query), ...entries.map((entry) => timelineEntry(entry))];
     items.sort((a, b) => a.at.localeCompare(b.at));
     const limit = query.limit ?? TIMELINE_DEFAULT_LIMIT;
@@ -273,7 +274,7 @@ export class KnowledgeService implements KnowledgeReadPort {
       return [{ line: e.line, asked_by: d.asked_by, asked_of: d.asked_of }];
     });
     const confirmed = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: false });
-    const all = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: true, openProposalsOnly: true });
+    const all = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: true, openProposalsOnly: true, defaultView: true });
     const proposed = all.filter((e) => e.line.origin === "proposed");
     const out = {
       commitments: paged(commitments, limit, scanned(commitmentList)),

@@ -8,7 +8,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "mail",
-        "origin": "person-confirmed",
+        "origin": "person-confirmed", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -22,7 +22,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "mail",
-        "origin": "auto-adopted",
+        "origin": "auto-adopted", "trust": { "level": "confirmed", "basis": "policy", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": [
@@ -38,7 +38,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "mail",
-        "origin": "proposed",
+        "origin": "proposed", "trust": { "level": "unconfirmed", "basis": null, "conflicts": [] },
         "recheck": true,
         "corroborated_by": 0,
         "via": null
@@ -55,7 +55,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "mail",
-        "origin": "person-confirmed",
+        "origin": "person-confirmed", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -70,7 +70,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "mail",
-        "origin": "person-confirmed",
+        "origin": "person-confirmed", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -85,7 +85,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "fax",
-        "origin": "person-confirmed",
+        "origin": "person-confirmed", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -100,7 +100,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "mail",
-        "origin": "rumour",
+        "origin": "rumour", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -114,7 +114,7 @@
         "kind": "commitment",
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "source_kind": "mail",
-        "origin": "person-confirmed",
+        "origin": "person-confirmed", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -128,7 +128,7 @@
         "kind": "commitment",
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
-        "origin": "person-confirmed",
+        "origin": "person-confirmed", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -142,7 +142,7 @@
         "kind": "commitment",
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
-        "source_kind": "mail",
+        "source_kind": "mail", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": 2,
         "via": null
@@ -157,7 +157,7 @@
         "statement": "Bernd schickt die Preisliste an den Einkauf.",
         "said_at": "2026-03-12T09:00:00.000Z",
         "source_kind": "mail",
-        "origin": "person-confirmed",
+        "origin": "person-confirmed", "trust": { "level": "confirmed", "basis": "person", "conflicts": [] },
         "recheck": false,
         "corroborated_by": -1,
         "via": null

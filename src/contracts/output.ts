@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ENTITY_ID } from "../graph/ids.js";
 import { Day, Instant, ScopeName } from "../domain/schemas.js";
+import { Trust } from "../trust/schemas.js";
 import { LiveHint } from "./connector.js";
 import { IdentifierKind } from "./identity.js";
 import { AT_PRECISION, EntityRef, EntryKind } from "./kinds.js";
@@ -60,6 +61,8 @@ export const EntryLine = z
     corroborated_by: z.number().int().min(0),
     /** Set when the entry hangs on a descendant of the page's entity. */
     via: z.array(z.string().min(1).max(200)).max(32).nullable(),
+    /** Read like `origin`, never stored (architecture.md §17.2); a level other than `confirmed` makes the line a hint. */
+    trust: Trust,
   })
   .strict();
 export type EntryLine = z.infer<typeof EntryLine>;

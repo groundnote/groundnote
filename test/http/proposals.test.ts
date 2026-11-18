@@ -189,6 +189,7 @@ describe("GET /v1/proposals", () => {
         created_at: "2026-11-05T12:00:00.000Z",
         approval_url: "https://groundnote.example.org/approval/rules/acme-0002",
         reasons: ["mode"],
+        trust: { level: "unconfirmed", basis: null, conflicts: [] },
       },
     ]);
     expect(logRows(f).at(-1)).toEqual({ operation: "list_proposals", outcome: 200, refs: '["rule/acme-0002@1"]' });

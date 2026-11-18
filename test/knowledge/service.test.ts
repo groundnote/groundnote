@@ -16,7 +16,8 @@ const SCOPE = "acme";
 const STALE = "0".repeat(64);
 
 function line(n: number, kind: EntryKind, said: string, extra: Partial<EntryLine> = {}): EntryLine {
-  return { ref: `rule/acme-${String(n).padStart(4, "0")}@1`, kind, statement: `Statement number ${String(n)}.`, said_at: said, source_kind: "mail", origin: "person-confirmed", recheck: false, corroborated_by: 0, via: null, ...extra };
+  const trust: EntryLine["trust"] = extra.origin === "proposed" ? { level: "unconfirmed", basis: null, conflicts: [] } : { level: "confirmed", basis: "person", conflicts: [] };
+  return { ref: `rule/acme-${String(n).padStart(4, "0")}@1`, kind, statement: `Statement number ${String(n)}.`, said_at: said, source_kind: "mail", origin: "person-confirmed", recheck: false, corroborated_by: 0, via: null, trust, ...extra };
 }
 
 function entry(l: EntryLine, details: unknown = null): RenderableEntry {

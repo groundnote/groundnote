@@ -324,8 +324,8 @@ function lineUnits(path: string, line: string, head: Json, origin: string, out: 
 }
 
 /**
- * The server line before a bundle whose head is not confirmed (§17.2 "Marking"); null for a confirmed head and for a
- * head without `trust` (a passage carries its own `freshness`). Any level other than `confirmed` fails closed to a hint.
+ * The server line before a bundle whose head is not confirmed, or before such a statement outside a bundle (§17.2
+ * "Marking"); null for a confirmed one and for a record without `trust` (a passage carries its own `freshness`). Any level other than `confirmed` fails closed to a hint.
  */
 function trustLine(head: Json): string | null {
   const trust = head.trust;
@@ -356,7 +356,8 @@ function walk(value: unknown, path: string, field: string, parent: Json, origin:
   }
   if (isRecord(value)) {
     const own = field === "query" ? "query" : originOf(value, origin);
-    const hint = isRecord(value.head) ? trustLine(value.head) : null;
+    // A bundle is marked before its head; a statement without a bundle (an `EntryLine`, an open proposal) before itself.
+    const hint = isRecord(value.head) ? trustLine(value.head) : field === "head" ? null : trustLine(value);
     if (hint !== null) out.push(plain(hint));
     if (isDataMap(field, value)) {
       Object.entries(value).forEach(([k, v], i) => {

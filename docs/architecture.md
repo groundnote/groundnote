@@ -1133,6 +1133,7 @@ const ProposalCreated = z.object({ ref: RuleRef, status: z.literal("proposed"),
 const ProposalSummary = z.object({ ref: RuleRef, kind: z.enum(["rule", "note"]), statement: z.string(),
   said_at: Instant, source: z.object({ kind: z.string(), id: z.string() }), supersedes: RuleId.nullable(),
   created_at: Instant, approval_url: z.string().url() });
+// + trust: Trust (17.2, V1b): always unconfirmed, so the model text marks every proposal of the list
 ```
 
 Order: `jamie`/`mail` source must exist in the scope (**422 source-unknown**); quote check (**422
@@ -8360,9 +8361,9 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 `takeCallerValue`, so the tool and the route hand it out once between them.
 
 
-## 17. Trust levels of statements (E-008, V1 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1 and V1b built, rest proposed)
 
-**Status: proposed 2026-11-17 (D444); V1 built 2026-11-18, V2–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D444); V1 and V1b built 2026-11-18, V2–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -8460,8 +8461,12 @@ The limit chooses by relevance and trust orders, so a weak confirmed hit never p
 has one. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation and renders `human-confirmed`;
 `operator_self` and `two_sources` render like an auto-adopted statement (framed, marked `auto-adopted`). `Head.status`
 and `Head.unconfirmed` stay. `POST /v1/search`, `search_rules` (both forms), `read_rule` and `GET /v1/rules/:id` carry
-`trust`; `entity_knowledge`, `timeline` and `open_items` carry it on every statement they return, while which
-statements they list stays as memory.md §9 says.
+`trust`; `entity_knowledge`, `timeline` and `open_items` carry it on every statement they return (`EntryLine.trust`,
+V1b), and the model text puts the same marker line before every such line. They know only the default view: which
+statements they list stays as memory.md §9 says, except that a proposal held by the default view is left out (in
+`open_items` too; `open_proposals` stays the full list of what waits, each proposal with `trust`). A line has date and
+source kind but no quote: their descriptions tell the agent to read quote and source with `provenance` before citing an
+unconfirmed line.
 
 ### 17.3 Ground `operator-self`
 
@@ -8667,7 +8672,7 @@ Name check: AT4 (`/confirm|reject|revoke|review|decide|approve|archive|revert/`)
 "confirm", also `unconfirmed`; `rule_ask_operator` and `rule_attest` pass. Error codes are no tool names.
 
 `TRUST_LIMIT`, verbatim, in the descriptions of `search_rules`, `read_rule`, `entity_knowledge`, `timeline`,
-`open_items`, `trust_weekly`, `rule_ask_operator` and `rule_attest`, and appended to the server instructions (graph.md §9.1): "A
+`open_items`, `open_proposals`, `provenance`, `trust_weekly`, `rule_ask_operator` and `rule_attest`, and appended to the server instructions (graph.md §9.1): "A
 statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an
 action with effect outside (a message, an order, a filing)." German original in the glossary (Hinweis-Grenze).
 
@@ -8780,6 +8785,7 @@ watch (V5) measures before any ground adopts (V7, V9).
 | Sub-PR | Needs | Migration | Security review |
 |---|---|---|---|
 | V1 default view and marking | – | – | yes |
+| V1b lines of the memory tools | V1 | – | yes |
 | V2 conflicts | V1 | – | yes |
 | V3a asking (person and agent grants) | V1 | A: `trust_ask` | yes |
 | V3b attesting by CLI, `attest()` | V3a | – | yes |
@@ -8799,6 +8805,17 @@ V3/V6); `src/search/schemas.ts:24` (optional; absent means the default view of 1
 `src/quality/nutzen/probe.ts:37` pass `include_proposals` explicitly. Docs: §6.5 schema line, graph.md §9.1,
 agents.md §3. Proof: a scope with confirmed, proposed and auto-adopted heads; the default request returns all three,
 order after the limit, each level and basis; model text with marker line and `TRUST_LIMIT`; descriptions verbatim.
+
+**V1b Lines of the memory tools (built, `test/trust/trust-lines.test.ts`).** Finding H1 of the security review of V1:
+`entity_knowledge` and `timeline` listed every proposal, held ones too, as an `EntryLine` without trust. Now
+`EntryLine.trust` (`src/contracts/output.ts`, read in `src/domain/kinds/read-port.ts` with `trustOf`), `EntryFilter.defaultView`
+(`src/contracts/ports.ts`, `heldFromDefaultView` in the port, set by `src/knowledge/service.ts` for page, timeline and the
+proposals of `open_items`), `ProposalSummary.trust` (`src/domain/proposals.ts`), the marker line before any record with
+`trust` outside a bundle (`src/security/model-output.ts`), and `TRUST_LIMIT` plus the `provenance` hint in the
+descriptions of `entity_knowledge`, `timeline`, `open_items`, `TRUST_LIMIT` in those of `open_proposals` and
+`provenance`. Proof: a held `payment` proposal is missing from all three tools and stays in `open_proposals`, an
+classified waiting one without exception is listed with `trust` and marked, the same for a person and an agent grant; the five
+descriptions carry `TRUST_LIMIT` verbatim.
 
 **V2 Conflicts.** `src/decision/policy/classify.ts:95-96,674-690` (contra-key over open proposals);
 `src/trust/level.ts` (c1–c3). Proof: contra-key pair of two proposals → both `conflict`, never adopted in mode

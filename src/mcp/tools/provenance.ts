@@ -3,6 +3,7 @@ import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ruleRef } from "../../domain/ids.js";
 import { provenance } from "../../domain/provenance.js";
 import type { ToolContext } from "../context.js";
+import { TRUST_LIMIT } from "../../trust/schemas.js";
 import { runTool, ToolError } from "../result.js";
 import { parseRef, RefInput } from "./ref.js";
 
@@ -12,7 +13,7 @@ export function registerProvenance(server: McpServer, ctx: ToolContext): void {
     "provenance",
     {
       title: "Provenance",
-      description: "Read where a rule comes from: the source, the quote with its context, thread and attachments.",
+      description: `Read where a rule comes from: the source, the quote with its context, thread and attachments. ${TRUST_LIMIT}`,
       inputSchema: RefInput,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
