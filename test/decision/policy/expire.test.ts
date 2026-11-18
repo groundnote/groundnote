@@ -137,15 +137,14 @@ describe("expiry of untouched proposals (D393)", () => {
     expect(expireProposals(s.db, APPROVAL, s.after(p.id, 30))).toBe(0);
   });
 
-  // The default view holds this proposal for a person (§17.2), so `open_items` never shows it; `open_proposals` does.
-  it("MCP open_proposals lists an expired proposal no longer as waiting", async () => {
+  it("MCP open_items lists an expired proposal no longer as waiting", async () => {
     const s = await setup();
     const p = await s.propose(PALLETS);
     const client = await mcpClient(s.f.app, { "cf-access-jwt-assertion": await s.f.sign({ email: ANNA }, { aud: AUD.mcp }) });
-    const waiting = async (): Promise<string> => JSON.stringify((structured(await callTool(client, "open_proposals", { scope: "acme" })) as { proposals: unknown }).proposals);
+    const waiting = async (): Promise<string> => JSON.stringify((structured(await callTool(client, "open_items", { scope: "acme" })) as { proposals: unknown }).proposals);
     try {
-      expect(JSON.stringify((structured(await callTool(client, "open_items", { scope: "acme" })) as { proposals: unknown }).proposals)).not.toContain(p.id);
       expect(await waiting()).toContain(p.id);
+      expect(await waiting()).toContain('"level":"unconfirmed"');
       expireProposals(s.db, APPROVAL, s.after(p.id, 14));
       expect(await waiting()).not.toContain(p.id);
       expect(await s.search(true)).toContain(p.id);

@@ -8462,9 +8462,11 @@ has one. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation
 `operator_self` and `two_sources` render like an auto-adopted statement (framed, marked `auto-adopted`). `Head.status`
 and `Head.unconfirmed` stay. `POST /v1/search`, `search_rules` (both forms), `read_rule` and `GET /v1/rules/:id` carry
 `trust`; `entity_knowledge`, `timeline` and `open_items` carry it on every statement they return (`EntryLine.trust`,
-V1b), and the model text puts the same marker line before every such line. They know only the default view: which
-statements they list stays as memory.md §9 says, except that a proposal held by the default view is left out (in
-`open_items` too; `open_proposals` stays the full list of what waits, each proposal with `trust`). A line has date and
+V1b), and the model text puts the same marker line before every such line. Which statements they list stays as
+memory.md §9 says, except that `entity_knowledge`, `timeline` and the sections of `open_items` other than its waiting
+proposals show the default view and leave out a proposal it holds. The waiting proposals of `open_items`, like
+`open_proposals`, list every proposal that waits, held ones too, each with `trust` and marked: they are what a person
+decides. A line has date and
 source kind but no quote: their descriptions tell the agent to read quote and source with `provenance` before citing an
 unconfirmed line.
 
@@ -8809,12 +8811,12 @@ order after the limit, each level and basis; model text with marker line and `TR
 **V1b Lines of the memory tools (built, `test/trust/trust-lines.test.ts`).** Finding H1 of the security review of V1:
 `entity_knowledge` and `timeline` listed every proposal, held ones too, as an `EntryLine` without trust. Now
 `EntryLine.trust` (`src/contracts/output.ts`, read in `src/domain/kinds/read-port.ts` with `trustOf`), `EntryFilter.defaultView`
-(`src/contracts/ports.ts`, `heldFromDefaultView` in the port, set by `src/knowledge/service.ts` for page, timeline and the
-proposals of `open_items`), `ProposalSummary.trust` (`src/domain/proposals.ts`), the marker line before any record with
+(`src/contracts/ports.ts`, `heldFromDefaultView` in the port, set by `src/knowledge/service.ts` for page and timeline; the
+waiting proposals of `open_items` stay unfiltered, decided by the coordinator 2026-11-18), `ProposalSummary.trust` (`src/domain/proposals.ts`), the marker line before any record with
 `trust` outside a bundle (`src/security/model-output.ts`), and `TRUST_LIMIT` plus the `provenance` hint in the
 descriptions of `entity_knowledge`, `timeline`, `open_items`, `TRUST_LIMIT` in those of `open_proposals` and
-`provenance`. Proof: a held `payment` proposal is missing from all three tools and stays in `open_proposals`, an
-classified waiting one without exception is listed with `trust` and marked, the same for a person and an agent grant; the five
+`provenance`. Proof: a held `payment` proposal is missing from `entity_knowledge` and `timeline` and is listed, marked, among
+the waiting proposals of `open_items` and in `open_proposals`; a classified waiting one without exception is listed with `trust` and marked, the same for a person and an agent grant; the five
 descriptions carry `TRUST_LIMIT` verbatim.
 
 **V2 Conflicts.** `src/decision/policy/classify.ts:95-96,674-690` (contra-key over open proposals);

@@ -71,15 +71,22 @@ const CALLS = (w: World): [string, Record<string, unknown>][] => [
 ];
 
 describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §17.10 V1b)", () => {
-  it.each(["person", "agent"] as const)("a %s grant sees the unconfirmed line marked with trust and never the held one", async (who) => {
+  it.each(["person", "agent"] as const)("a %s grant sees the unconfirmed line marked with trust, the held one only among the waiting proposals", async (who) => {
     const w = await world();
     for (const [tool, args] of CALLS(w)) {
       const result = await callTool(w[who], tool, args);
       const lines = linesOf(structured(result));
       const refs = lines.map((l) => l.ref);
       expect(refs, tool).toContain(`rule/${w.open}@1`);
-      expect(refs.some((r) => r.startsWith(`rule/${w.held}@`)), tool).toBe(false);
       expect(lines.find((l) => l.ref === `rule/${w.open}@1`)?.trust, tool).toEqual(UNCONFIRMED);
+      if (tool === "open_items") {
+        // The waiting proposals are what a person decides: held ones stay there, marked (§17.2 Marking).
+        const waiting = linesOf((structured(result) as { proposals: unknown }).proposals);
+        expect(waiting.map((l) => [l.ref, l.trust])).toEqual(expect.arrayContaining([[`rule/${w.held}@1`, UNCONFIRMED], [`rule/${w.open}@1`, UNCONFIRMED]]));
+        expect(refs.filter((r) => r.startsWith(`rule/${w.held}@`))).toHaveLength(1);
+      } else {
+        expect(refs.some((r) => r.startsWith(`rule/${w.held}@`)), tool).toBe(false);
+      }
       if (tool !== "open_items") expect(lines.find((l) => l.ref === `rule/${w.confirmed}@2`)?.trust, tool).toEqual({ level: "confirmed", basis: "person", conflicts: [] });
       const text = (result.content[0] as { text: string }).text.split("\n");
       expect(text[1], tool).toBe(TRUST_LIMIT);

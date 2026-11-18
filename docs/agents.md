@@ -97,8 +97,8 @@ the allowed values. A hierarchy may be as deep as `graph.max_depth` (default 16)
 puts `trust: unconfirmed, hint only` before them. Cite such a statement with its quote, source and date, say it is
 unconfirmed, and never base money, a deadline or an action with effect outside on it alone. The same holds for the lines of
 `entity_knowledge`, `timeline` and `open_items`: each carries `trust`, an unconfirmed one is marked the same way (read its
-quote and source with `provenance` before you cite it), and a proposal held for a person is not listed there; `open_proposals`
-lists every waiting proposal, each with `trust`. Each bundle has a `head` (ref,
+quote and source with `provenance` before you cite it), and a proposal held for a person is not listed there, except
+among the waiting proposals of `open_items`, which like `open_proposals` list every waiting proposal, each with `trust`. Each bundle has a `head` (ref,
 title, kind, status, scope, the verbatim `quote`, `source` with kind, id, timestamp and link,
 `date`, `valid_from`/`valid_until`, `recheck`, `coverage`, `why_found`, `trust`, and `evidence` when more than one
 source carries it), its `line`, and `groups` that only

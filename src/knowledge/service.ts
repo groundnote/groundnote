@@ -75,8 +75,9 @@ function roleRefs(entry: RenderableEntry): EntityRef[] {
 /**
  * Knowledge page, timeline and open items (docs/memory.md §5, §9), built on read from the ports of
  * packages 1 and 2 and from the graph of the scope file. Nothing here is a truth: every line is an
- * `EntryLine` of an existing entry, and a redacted entry is not in the lists the port gives. Proposals come in the
- * default view of architecture.md §17.2: one held for a person is listed only by `open_proposals` (§17.10 V1b).
+ * `EntryLine` of an existing entry, and a redacted entry is not in the lists the port gives. Page and timeline show
+ * the default view of architecture.md §17.2 (§17.10 V1b): a proposal held for a person is left out there, while the
+ * waiting proposals of `open_items` list every one, held ones too, each marked by its `trust`.
  */
 export class KnowledgeService implements KnowledgeReadPort {
   constructor(private readonly deps: KnowledgeDeps) {}
@@ -274,7 +275,7 @@ export class KnowledgeService implements KnowledgeReadPort {
       return [{ line: e.line, asked_by: d.asked_by, asked_of: d.asked_of }];
     });
     const confirmed = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: false });
-    const all = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: true, openProposalsOnly: true, defaultView: true });
+    const all = pending || person !== undefined ? [] : await this.list({ ...base, includeProposed: true, openProposalsOnly: true });
     const proposed = all.filter((e) => e.line.origin === "proposed");
     const out = {
       commitments: paged(commitments, limit, scanned(commitmentList)),
