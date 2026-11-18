@@ -9,7 +9,7 @@ import { DeferredBlobs, PIN_OVERDUE_MS, SLOW_SKIP_AFTER, VerifyMemory, verifyRou
 import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer, type UnreadReason } from "../../src/holder/client.js";
 import { encryptToRecipients, generateKey, type KeyIdentity } from "../../src/keys/age.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
-import { parseVerifySkip, sha256Hex, type AttestationBody, type VerifyTask } from "../../src/sealed/channel.js";
+import { parseVerifySkip, RESEAL_MAP, sha256Hex, type AttestationBody, type VerifyTask } from "../../src/sealed/channel.js";
 import { sealEnvelope, type EnvelopeContent } from "../../src/sealed/envelope.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
@@ -111,7 +111,7 @@ async function sealed(input: Seal = {}): Promise<VerifyTask> {
     const signed = signStatement(input.signer ?? keys.online, "groundnote-sealed-dates", statement);
     dates = { statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature };
   }
-  return { scope: "acme", sid, n: 1, tier: "standard", epoch, blob_sha256: blobSha256, blob: blob.toString("base64"), fields, dates };
+  return { scope: "acme", sid, n: 1, tier: "standard", epoch, blob_sha256: blobSha256, blob: blob.toString("base64"), fields, dates, maps: [] };
 }
 
 function deps(state: OpenedState, decrypt = x25519Decrypter(own), memory = new VerifyMemory()): VerifyDeps & { decrypt: ReturnType<typeof x25519Decrypter> } {
@@ -290,6 +290,56 @@ describe("verifyTask: the signer's SealedDates and the date pin (4e-1b)", () => 
       expect(attested(await verifyTask(deps(fresh), old))).toMatchObject({ ok: true, alarm: null });
     }
     fresh.release();
+  });
+});
+
+describe("a later generation through the chain of maps (16.19 4j-2)", () => {
+  /** A `SealedResealMap` of `from` to `to` by the always-on holder's `signing_key` unless `signer` is given. */
+  function resealMap(from: VerifyTask, to: VerifyTask, over: Record<string, unknown> = {}, signer: SshTestKey = signing): NonNullable<VerifyTask["maps"]>[number] {
+    const statement = { v: 1, instance: "inst-a", scope: "acme", holder, run: "rs-abcdef123456", sid: from.sid, n: from.n, old_sha256: from.blob_sha256, new_sha256: to.blob_sha256, at: "2026-11-12T09:00:00.000Z", ...over };
+    const signed = signStatement(signer, RESEAL_MAP, statement);
+    return { statement: Buffer.from(signed.bytes).toString("utf8"), signature: signed.signature };
+  }
+
+  /** Generation 2 of `first`: a new blob of the same content, served with the statement of generation 1 and `maps`. */
+  async function regenerated(first: VerifyTask, maps: (second: VerifyTask) => VerifyTask["maps"]): Promise<VerifyTask> {
+    const second = await sealed();
+    return { ...second, dates: first.dates, maps: maps(second) };
+  }
+
+  it("generation 2 verifies through the map with its pinned statement, also after reset-state with the maps the host serves", async () => {
+    const state = await pinned();
+    const first = await sealed();
+    expect(attested(await verifyTask(deps(state), first))).toMatchObject({ ok: true });
+    const second = await regenerated(first, (next) => [resealMap(first, next)]);
+    expect(attested(await verifyTask(deps(state), second))).toMatchObject({ ok: true, alarm: null, statement: { blob_sha256: second.blob_sha256 } });
+    state.release();
+    // `reset-state`: a fresh `state_dir`, the same `signing_key`; no date pin, only the chain the host serves.
+    const fresh = await pinned();
+    const d = deps(fresh);
+    expect(attested(await verifyTask(d, second))).toMatchObject({ ok: true, alarm: null });
+    expect(fresh.datePins()).toEqual([expect.objectContaining({ scope: "acme", sid: "s0001", n: 1 })]);
+    expect(d.decrypt.calls).toBe(1);
+    fresh.release();
+  });
+
+  it("a missing, foreign or auth_key-signed map is sealed-dates-mismatch, without a decryption", async () => {
+    const state = await pinned();
+    const first = await sealed();
+    expect(attested(await verifyTask(deps(state), first))).toMatchObject({ ok: true });
+    const cases: [string, (second: VerifyTask) => VerifyTask["maps"]][] = [
+      ["no map", () => []],
+      ["a gap", (second) => [resealMap(first, first, { new_sha256: "e".repeat(64) }), resealMap(first, second)]],
+      ["foreign version", (second) => [resealMap(first, second, { sid: "s0002" })]],
+      ["foreign holder", (second) => [resealMap(first, second, { holder: keys.interactive.holder }, keys.interactiveKey)]],
+      ["auth_key", (second) => [resealMap(first, second, {}, sshKey("ed25519"))]],
+    ];
+    for (const [name, maps] of cases) {
+      const d = deps(state);
+      expect(attested(await verifyTask(d, await regenerated(first, maps))), name).toMatchObject({ ok: false, alarm: "sealed-dates-mismatch" });
+      expect(d.decrypt.calls, name).toBe(0);
+    }
+    state.release();
   });
 });
 

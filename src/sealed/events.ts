@@ -7,10 +7,10 @@ import { currentSubject, labelConfirmed } from "./subjects.js";
  * The signer events of sealed versions, read only (architecture.md §16.6, §16.14 4g, §16.17 4g-1): the status of a
  * version, its signer `SealedConfirm` with the greatest `at`, whether that confirmation still matches the current subject
  * and its confirmed label, and the last confirmed versions of an entry. PR 4 has no writer of `sealed_event` (R8); the
- * rows come from tests until the confirmation flow of PR 5 and 6 stores what a signer signed. A confirmation counts only
- * for the blob it names when that is the version's current blob: a re-sealed blob keeps it only through a holder-signed
- * map (Q13), which 4j brings, so until then it fails closed. A policy confirmation makes a version active, never
- * releasable outside `display`.
+ * rows come from tests until the confirmation flow of PR 5 and 6 stores what a signer signed. A confirmation counts for
+ * the version's current blob when it names that blob or an earlier blob of the version the stored chain of maps links to
+ * it (Q13, 16.19 4j-2): the host checked each map with the holder's `signing_key` when it stored it (4j-1), so this read
+ * spawns no process. A policy confirmation makes a version active, never releasable outside `display`.
  */
 
 export type SealedConfirm = SealedStatementOf<"groundnote-sealed-confirm">;
@@ -33,7 +33,11 @@ export interface StoredConfirm {
 
 /** The hash of the version's current blob (the highest generation). */
 const CURRENT_BLOB = "(SELECT b.blob_sha256 FROM sealed_blob b WHERE b.entry_id = e.entry_id AND b.n = e.n ORDER BY b.gen DESC LIMIT 1)";
-const CONFIRM_OF_CURRENT = `e.kind = 'confirm' AND e.blob_sha256 = ${CURRENT_BLOB}`;
+/** The current blob and every hash of the version the stored maps lead from to it, walked back map by map. */
+const LINKED_BLOBS = `(WITH RECURSIVE linked(sha) AS (SELECT ${CURRENT_BLOB}
+    UNION SELECT m.old_sha256 FROM sealed_reseal_map m JOIN linked ON m.new_sha256 = linked.sha WHERE m.entry_id = e.entry_id AND m.n = e.n)
+  SELECT sha FROM linked)`;
+const CONFIRM_OF_CURRENT = `e.kind = 'confirm' AND e.blob_sha256 IN ${LINKED_BLOBS}`;
 /**
  * Greatest `at` first. `julianday` is exact to the millisecond, and migration 0051 admits no finer `at`, so the order
  * is that of the instants; only two equal instants fall back to the insert order (`seq`).
@@ -49,6 +53,11 @@ export function entryLocked(db: Db, entryId: string): boolean {
     )
     .get({ entry: entryId }) as { locked: number | null; unlocked: number | null };
   return row.locked !== null && (row.unlocked === null || row.locked >= row.unlocked);
+}
+
+/** Whether the stored chain links `sha` to the version's current blob, or `sha` is that blob. */
+function linkedToCurrent(db: Db, entryId: string, n: number, sha: string): boolean {
+  return db.prepare(`SELECT 1 FROM (SELECT ? AS entry_id, ? AS n) e WHERE ? IN ${LINKED_BLOBS}`).get(entryId, n, sha) !== undefined;
 }
 
 /** `pending` until a `confirm` of the current blob, then `active` by a signer (which wins) or by policy (16.6). */
@@ -97,15 +106,14 @@ function subjectRefOf(subject: SealedConfirm["subject"]): string | null {
 }
 
 /**
- * The confirmation still holds for the version as it stands (16.4, 16.6): it names the current blob and the current
- * subject, and for an entity the current row's label is confirmed and equal to the confirmation's label. So after A, B
+ * The confirmation still holds for the version as it stands (16.4, 16.6): it names the current blob, or one the stored
+ * chain links to it (16.19 4j-2), and the current subject, and for an entity the current row's label is confirmed and equal to the confirmation's label. So after A, B
  * and A again without a confirmation of B the confirmation of A counts; with one of B, B is the newest and A needs a new
  * one. An `unresolved` current subject never matches.
  */
 export function confirmMatches(db: Db, entryId: string, n: number, confirm: SealedConfirm): boolean {
   const current = currentSubject(db, entryId, n);
-  const blob = db.prepare("SELECT blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = ? ORDER BY gen DESC LIMIT 1").get(entryId, n) as { blob_sha256: string } | undefined;
-  if (current === undefined || blob?.blob_sha256 !== confirm.blob_sha256) return false;
+  if (current === undefined || !linkedToCurrent(db, entryId, n, confirm.blob_sha256)) return false;
   if (current.type === "unresolved" || current.type !== confirm.subject.type || current.ref !== subjectRefOf(confirm.subject)) return false;
   if (current.type === "external") return true;
   return labelConfirmed(db, current) && current.label === confirm.subject_label;

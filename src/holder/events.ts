@@ -75,10 +75,12 @@ export function alarmEvents(alarms: readonly PinAlarm[], once: BoundedOnce): Eve
 /**
  * The alarms a host can raise without a signature (16.18 4i-6b, w9): a blob, a structure or dates it serves differently
  * under an operation and a confirmation it holds already; `sealed-dates-mismatch` needs no signature at all, since a
- * pinned version's other or missing statement or days deny. Each goes out once per operation and code in the process;
- * every other alarm of a denial goes out each time.
+ * pinned version's other or missing statement or days deny. `sealed-release-hash-pin` since 4j (j2 of 16.19): once the
+ * pin followed a map, the host still holds generation 1 and the confirmation naming it, so it can serve that blob under
+ * every operation it holds. Each goes out once per operation and code in the process; every other alarm of a denial
+ * goes out each time.
  */
-export const UNSIGNED_ALARMS: ReadonlySet<string> = new Set(["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure", "sealed-dates-mismatch"]);
+export const UNSIGNED_ALARMS: ReadonlySet<string> = new Set(["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure", "sealed-dates-mismatch", "sealed-release-hash-pin"]);
 
 /**
  * The host's codes of a 409 for an outcome that an event names as they are (S1 of the 4i-6a security review);

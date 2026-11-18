@@ -2,8 +2,8 @@ import type { Db } from "../db/connection.js";
 import { checkBlobStructure, type BlobStructureCode } from "./blob-structure.js";
 import { parseSignedStatement, type Failure, type PinnedEpoch, type SignedBytes, type StatementCode } from "./chain.js";
 import { sealingHead } from "./chain-store.js";
-import { sha256Hex, type ResealAnswer, type ResealItem, type ResealSkip } from "./channel.js";
-import { storedDates } from "./meta.js";
+import { RESEAL_END, RESEAL_MAP, RESEAL_START, sha256Hex, type ResealAnswer, type ResealItem, type ResealSkip } from "./channel.js";
+import { storedDates, storedMaps } from "./meta.js";
 import { notInFuture } from "./operation.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
 import { RecipientSet, type SshPublicKey, type StandardRecipientSet } from "./statements.js";
@@ -16,10 +16,6 @@ import { RecipientSet, type SshPublicKey, type StandardRecipientSet } from "./st
  * in one transaction. Every check that needs no process comes before `ssh-keygen` is spawned. No holder sends a re-seal
  * before 4j-3; nothing here decrypts or reads a value.
  */
-
-export const RESEAL_START = "groundnote-sealed-reseal-start";
-export const RESEAL_MAP = "groundnote-sealed-reseal-map";
-export const RESEAL_END = "groundnote-sealed-reseal-end";
 
 export type ResealCode =
   | StatementCode
@@ -222,17 +218,6 @@ export async function submitEnd(db: Db, ctx: ResealContext, holder: string, sign
   })();
 }
 
-/** The stored maps of a version verbatim, from generation 1 to its current blob, in generation order (4e-1b). */
-export function storedMaps(db: Db, entryId: string, n: number): Stored[] {
-  return db
-    .prepare(
-      `SELECT m.statement, m.signature FROM sealed_blob b
-         JOIN sealed_reseal_map m ON m.new_sha256 = b.blob_sha256 AND m.entry_id = b.entry_id AND m.n = b.n
-        WHERE b.entry_id = ? AND b.n = ? AND b.gen > 1 ORDER BY b.gen`,
-    )
-    .all(entryId, n) as Stored[];
-}
-
 /** The standard epochs whose stored set names `holder` as its always-on holder: the blobs it can take in a run. */
 function holderEpochs(db: Db, holder: string): number[] {
   const rows = db.prepare("SELECT epoch FROM sealed_recipient_set WHERE tier = 'standard' ORDER BY epoch").all() as { epoch: number }[];
@@ -287,7 +272,7 @@ export function nextResealItem(db: Db, scope: string, runId: string, skipped: re
     valid_until: row.valid_until,
     document_date: row.document_date,
     dates: storedDates(db, row.entry_id, row.n),
-    maps: storedMaps(db, row.entry_id, row.n),
+    maps: storedMaps(db, row.entry_id, row.n, row.gen),
   };
 }
 

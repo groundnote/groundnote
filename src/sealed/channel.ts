@@ -197,10 +197,21 @@ export const ChannelHello = z
   .strict();
 export type ChannelHello = z.infer<typeof ChannelHello>;
 
+/** A signed statement as the host stored it: its bytes and the armored signature, never re-encoded. */
+const Verbatim = z.object({ statement: z.string().min(1).max(65_536), signature: z.string().min(1).max(4096) }).strict();
+
+/**
+ * The stored `SealedResealMap`s of a version verbatim, from generation 1 to the served blob in generation order, empty
+ * for generation 1 (16.19 4j-2, j8): required in `VerifyTask` and `ReleaseTask`, so host and holder change together.
+ * The holder checks each with the signer's `signing_key`; the host's word is only which maps it serves.
+ */
+const Maps = z.array(Verbatim);
+
 /**
  * The answer of `GET /keyholder/v1/verify` (16.14 4e-1, proposed form): one blob of the holder's chains without its
  * `full` attestation, with the fields of P6 as the host stores them in `sealed_entry`, `sealed_version`, row `seq` 1 and
- * `sealed_blob`. `fields` is the host's word; the holder compares it with the envelope it decrypted itself.
+ * `sealed_blob`. `fields` is the host's word; the holder compares it with the envelope it decrypted itself. `maps` is
+ * the chain from generation 1 to the served blob (16.19 4j-2).
  */
 export const VerifyTask = z
   .object({
@@ -228,6 +239,7 @@ export const VerifyTask = z
       .strict(),
     // The version's `SealedDates` verbatim from `sealed_version_dates`, null without a row (16.14 4e-1b); the holder checks it in 4e-2.
     dates: z.object({ statement: z.string().min(1).max(4096), signature: z.string().min(1).max(4096) }).strict().nullable(),
+    maps: Maps,
   })
   .strict();
 export type VerifyTask = z.infer<typeof VerifyTask>;
@@ -313,9 +325,6 @@ export const AttestationAnswer = z
   .strict();
 export type AttestationAnswer = z.infer<typeof AttestationAnswer>;
 
-/** A signed statement as the host stored it: its bytes and the armored signature, never re-encoded. */
-const Verbatim = z.object({ statement: z.string().min(1).max(65_536), signature: z.string().min(1).max(4096) }).strict();
-
 /** The longest `wait` of `GET /keyholder/v1/requests`, in seconds; well inside the idle time of 60 s (16.14 4d-1, D430). */
 export const REQUEST_WAIT_CEILING_S = 30;
 export const REQUESTS_PATH = "/keyholder/v1/requests";
@@ -332,7 +341,8 @@ export const REQUEST_TTL_MS = 5 * 60 * 1000;
  * holder's word: it checks `n` against the signed operation it gets verbatim (condition for 4i). `requester` is what the
  * host asserts, `expires_at` the earlier of `not_after` and the request plus 5 minutes (b3), after which the holder
  * refuses (a6, condition for 4i). `confirmation` is the signer's `SealedConfirm` with the greatest `at`, `revocations`
- * those of the operation, both verbatim; `dates` the version's `SealedDates` verbatim or null, beside its two columns.
+ * those of the operation, both verbatim; `dates` the version's `SealedDates` verbatim or null, beside its two columns;
+ * `maps` the chain from generation 1 to the served blob (16.19 4j-2).
  */
 export const ReleaseTask = z
   .object({
@@ -356,6 +366,7 @@ export const ReleaseTask = z
     valid_until: Day.nullable(),
     document_date: Day.nullable(),
     dates: Verbatim.nullable(),
+    maps: Maps,
   })
   .strict();
 export type ReleaseTask = z.infer<typeof ReleaseTask>;
@@ -364,6 +375,10 @@ export type ReleaseTask = z.infer<typeof ReleaseTask>;
 export const RESEAL_START_PATH = "/keyholder/v1/reseal/start";
 export const RESEAL_BLOB_PATH = "/keyholder/v1/reseal/blob";
 export const RESEAL_END_PATH = "/keyholder/v1/reseal/end";
+/** The namespaces of the re-seal statements (16.4): the host stores them, the holder checks the maps it is served. */
+export const RESEAL_START = "groundnote-sealed-reseal-start";
+export const RESEAL_MAP = "groundnote-sealed-reseal-map";
+export const RESEAL_END = "groundnote-sealed-reseal-end";
 
 /**
  * One item of a re-seal run (16.19 j4): a current `standard` blob of an epoch below the run's that the run's holder is
@@ -381,7 +396,7 @@ export const ResealItem = z
     valid_until: Day.nullable(),
     document_date: Day.nullable(),
     dates: Verbatim.nullable(),
-    maps: z.array(Verbatim),
+    maps: Maps,
   })
   .strict();
 export type ResealItem = z.infer<typeof ResealItem>;

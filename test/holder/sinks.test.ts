@@ -97,6 +97,7 @@ const task = (sink = SINK): ReleaseTask =>
     valid_until: null,
     document_date: null,
     dates: null,
+    maps: [],
   });
 
 /** The sink alone, without a host: `report` is not called in these tests. */

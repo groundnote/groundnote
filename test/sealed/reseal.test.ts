@@ -14,7 +14,10 @@ import {
   ChannelPresence,
   NonceWindow,
   RESEAL_BLOB_PATH,
+  RESEAL_END,
   RESEAL_END_PATH,
+  RESEAL_MAP,
+  RESEAL_START,
   RESEAL_START_PATH,
   ResealAnswer,
   ResealEndAnswer,
@@ -22,7 +25,7 @@ import {
   SpawnBudget,
   type ChannelGate,
 } from "../../src/sealed/channel.js";
-import { nextResealItem, RESEAL_END, RESEAL_MAP, RESEAL_START, ResealSkips, submitEnd, submitMap, submitStart, type ResealContext } from "../../src/sealed/reseal.js";
+import { nextResealItem, ResealSkips, submitEnd, submitMap, submitStart, type ResealContext } from "../../src/sealed/reseal.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { commitSeal, prepareSeal, type SealContext } from "../../src/sealed/store.js";

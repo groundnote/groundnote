@@ -254,6 +254,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- The key-holder channel's tasks carry the required field `maps`: the answer of `GET /keyholder/v1/verify` and of
+  `GET /keyholder/v1/requests` lists the stored `SealedResealMap`s of the version verbatim, from generation 1 to the
+  served blob, empty for generation 1 (architecture.md §16.19 4j-2, j8, decided by the coordinator, 2026-11-18).
+  Update the host and every always-on holder together: a holder refuses the tasks of a host of the other version (its
+  verification round fails with `sealed-holder-channel-failed`, a release request is logged as `holder-release-poll`
+  and never decided), so nothing is verified or released until both run the same release. The holder
+  checks each map with the `signing_key` of the always-on holder of a pinned standard epoch that signed it: a
+  confirmation of an earlier blob carries over to a re-sealed one only through the chain, the hash pin follows it in
+  the release's commit, and the date pin takes the statement's hash through it; a broken chain is
+  `sealed-release-hash-pin` on release and `sealed-dates-mismatch` on verify. The host counts a signer's confirmation
+  of an earlier blob for the current one when the stored chain links them, so a re-sealed version is no longer
+  `pending`. On the holder `sealed-release-hash-pin` now goes out once per operation and code, as the other alarms a
+  host can raise without a signature (j2), and a journaled denial of a decision always has its outcome (j1).
+
 - The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `release` (`on` or `off`,
   whether the holder made its wiring of release), and the host refuses a hello without it (architecture.md §16.18
   4i-6c, k3, decided by the coordinator, 2026-11-18). Update the host and every always-on holder together: a holder

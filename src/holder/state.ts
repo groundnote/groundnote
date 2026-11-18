@@ -389,6 +389,8 @@ function startsFresh(dir: string): boolean {
 /** What one release writes before its decryption (16.18 4i-3); `datePin` only for a statement not pinned before. */
 export interface ReleaseCommit {
   hashPin: HashPin;
+  /** The pinned hash the served chain of maps leads from to `hashPin.sha256`, so the pin follows it (16.19 4j-2); else null. */
+  hashPinFrom: string | null;
   highestN: HighestN;
   confirmAt: ConfirmAt;
   datePin: DatePin | null;
@@ -466,7 +468,7 @@ type ReleaseRecords = Pick<OpenedState, "hashPins" | "pinHash" | "highestN" | "r
 
 /** The writes of `ReleaseRecords` without the writer, for a caller already inside one of its turns. */
 interface InTurn {
-  pinHash(pin: HashPin): void;
+  pinHash(pin: HashPin, from: string | null): void;
   raiseHighestN(highest: HighestN): void;
   raiseConfirmAt(confirm: ConfirmAt): void;
   appendJournal(entry: JournalEntry): boolean;
@@ -486,13 +488,14 @@ function releaseRecords(dir: string, writer: SerialWriter): { records: ReleaseRe
   // Set by an append that failed after its check: the file may hold part of a line the memory lacks (S3 of the 4i-1 review).
   let journalBroken = false;
   const inTurn: InTurn = {
-    pinHash: (pin) => {
+    pinHash: (pin, from) => {
       const known = hashPins.find((other) => sameVersion(other, pin));
-      // Another hash for a pinned version is never stored or passed over: the caller of 4i-3 compared first, so
-      // reaching here with one is a fault that ends the release before its journal line (S4 of the 4i-1 review).
-      if (known !== undefined && known.sha256 !== pin.sha256) throw new HolderError("sealed-hash-pin-conflict", `${pin.scope}/${pin.sid}@${String(pin.n)} is pinned to another blob hash`);
-      if (known !== undefined) return;
-      const next = [...hashPins, HashPin.parse(pin)];
+      // Another hash for a pinned version is never stored or passed over, unless the caller checked a chain of maps from
+      // exactly the pinned hash (`from`, 16.19 4j-2): the caller of 4i-3 compared first, so reaching here with another
+      // one is a fault that ends the release before its journal line (S4 of the 4i-1 review).
+      if (known !== undefined && known.sha256 !== pin.sha256 && known.sha256 !== from) throw new HolderError("sealed-hash-pin-conflict", `${pin.scope}/${pin.sid}@${String(pin.n)} is pinned to another blob hash`);
+      if (known?.sha256 === pin.sha256) return;
+      const next = [...hashPins.filter((other) => other !== known), HashPin.parse(pin)];
       writeAtomically(dir, HASH_PINS_FILE, `${JSON.stringify({ v: 1, pins: next })}\n`);
       hashPins = next;
     },
@@ -528,7 +531,7 @@ function releaseRecords(dir: string, writer: SerialWriter): { records: ReleaseRe
     hashPins: () => hashPins,
     pinHash: (pin) =>
       writer.run(() => {
-        inTurn.pinHash(pin);
+        inTurn.pinHash(pin, null);
       }),
     highestN: () => highest,
     raiseHighestN: (entry) =>
@@ -612,7 +615,7 @@ export function openState(input: OpenStateInput): OpenedState {
           if (records.journal().has(commit.line.release_id)) return { journaled: false };
           const guarded = guard();
           if (guarded !== null) return { guarded };
-          inTurn.pinHash(commit.hashPin);
+          inTurn.pinHash(commit.hashPin, commit.hashPinFrom);
           inTurn.raiseHighestN(commit.highestN);
           inTurn.raiseConfirmAt(commit.confirmAt);
           if (commit.datePin !== null) pinDatesInTurn(commit.datePin);

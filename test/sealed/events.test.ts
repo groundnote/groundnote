@@ -141,11 +141,25 @@ describe("sealed events: status and releasability (16.6)", () => {
     expect(lastSignerConfirmedVersion(db, "acme-s0001")).toBe(1);
   });
 
-  it("a confirmation of a blob that is no longer the current one counts for nothing until 4j maps it", () => {
+  it("a confirmation of an earlier blob counts for the current one through the stored chain of maps (16.19 4j-2)", () => {
     const db = seeded();
     confirmName(db, 1);
     confirmEvent(db, "2026-11-10T09:10:00Z", A);
     seedResealed(db, "acme-s0001", 1, ageBlob("erfundener Wert, neu versiegelt"));
+    seedResealed(db, "acme-s0001", 1, ageBlob("erfundener Wert, zweimal neu versiegelt"));
+    expect(versionStatus(db, "acme-s0001", 1)).toEqual({ status: "active", confirmedBy: "signer", locked: false });
+    expect(releasable(db, "acme-s0001", 1)).toMatchObject({ ok: true });
+    expect(lastConfirmedVersion(db, "acme-s0001")).toBe(1);
+    expect(lastSignerConfirmedVersion(db, "acme-s0001")).toBe(1);
+  });
+
+  it("without a stored map from the confirmed blob a later generation counts no confirmation (16.19 4j-2)", () => {
+    const db = seeded();
+    confirmName(db, 1);
+    confirmEvent(db, "2026-11-10T09:10:00Z", A);
+    // A store whose guard of 0054 is gone: generation 2 stands without its map, as no store of the service holds it.
+    db.exec("DROP TRIGGER sealed_blob_resealed");
+    sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 2, ageBlob("erfundener Wert, ohne Abbildung")));
     expect(versionStatus(db, "acme-s0001", 1).status).toBe("pending");
     expect(releasable(db, "acme-s0001", 1)).toEqual({ ok: false, code: "sealed-pending" });
     expect(lastConfirmedVersion(db, "acme-s0001")).toBeNull();

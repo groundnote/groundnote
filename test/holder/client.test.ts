@@ -371,7 +371,7 @@ describe("runHolder and the request poll (16.18 4i-6c, w1, w21)", () => {
     handed = ReleaseTask.parse({
       scope: "acme", release_id: "rel-abcdefabcdef", asked: "groundnote:sealed/acme/s0001", ref: "groundnote:sealed/acme/s0001@1", n: 1, op: "op-aaaaaaaaaaa1", sink: "endpoint:tax-office",
       requester: { grant: "person:1", asserted_by: "host" }, requested_at: "2026-11-05T12:00:00Z", expires_at: "2026-11-05T12:05:00Z", tier: "standard", epoch: 1, blob_sha256: "a".repeat(64), blob: "AAAA",
-      operation: { statement: "{}", signature: "invented" }, revocations: [], confirmation: null, valid_until: null, document_date: null, dates: null,
+      operation: { statement: "{}", signature: "invented" }, revocations: [], confirmation: null, valid_until: null, document_date: null, dates: null, maps: [],
     });
     failing.with = failure;
     const never = new AbortController();
