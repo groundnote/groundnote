@@ -332,7 +332,9 @@ function trustLine(head: Json): string | null {
   if (!isRecord(trust) || trust.level === "confirmed") return null;
   if (trust.level !== "conflict") return "trust: unconfirmed, hint only";
   const refs = Array.isArray(trust.conflicts) ? trust.conflicts.filter((r): r is string => typeof r === "string" && RULE_REF.test(r)) : [];
-  return `trust: conflict with ${refs.length === 0 ? "(none named)" : refs.join(", ")}, hint only`;
+  const held = typeof trust.held_conflicts === "number" && Number.isInteger(trust.held_conflicts) && trust.held_conflicts > 0 ? [`${String(trust.held_conflicts)} held for a person`] : [];
+  const named = [...refs, ...held, ...(trust.more_conflicts === true ? ["more not read"] : [])];
+  return `trust: conflict with ${named.length === 0 ? "(none named)" : named.join(", ")}, hint only`;
 }
 
 const TRUST_MARKER = /^trust: (?:unconfirmed|conflict with .+), hint only$/;

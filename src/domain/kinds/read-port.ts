@@ -1,7 +1,7 @@
 import type { KindsConfig } from "../../config/memory/kinds.js";
 import type { EntryKind, EntryRef } from "../../contracts/kinds.js";
 import { EntryLine, SourceKind } from "../../contracts/output.js";
-import { heldFromDefaultView, trustOf, type HeadStatus } from "../../trust/level.js";
+import { conflictsOf, heldFromDefaultView, trustOf, type ConflictView, type HeadStatus } from "../../trust/level.js";
 import type { EntryFilter, EntryReadPort, RenderableEntry } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
@@ -77,6 +77,8 @@ export class KindsEntryReadPort implements EntryReadPort {
       .all() as ShownRow[];
     const below = filter.entity === undefined ? null : this.descendants(db, filter.entity);
     const current = currentResolver(db);
+    // a list that shows the proposals the default view holds may name them as conflicts too (S3)
+    const view: ConflictView = filter.includeProposed && filter.defaultView !== true ? "all" : "default";
     const out: RenderableEntry[] = [];
     for (const row of rows) {
       if (out.length >= filter.limit) break;
@@ -89,7 +91,7 @@ export class KindsEntryReadPort implements EntryReadPort {
       }
       // after the entity match: the hold reads decisions and policy, a row of another entity never needs it
       if (filter.defaultView === true && row.status === "proposed" && heldFromDefaultView(db, row.rule_id, row.version)) continue;
-      out.push(this.renderable(db, row, via));
+      out.push(this.renderable(db, row, via, view));
     }
     return Promise.resolve(out);
   }
@@ -107,7 +109,7 @@ export class KindsEntryReadPort implements EntryReadPort {
       .get(parsed.id, version) as VersionRow | undefined;
     // A rejected version was never a statement of the scope; `EntryOrigin` has no word for it.
     if (row === undefined || row.status === "rejected") return Promise.resolve(null);
-    return Promise.resolve(this.renderable(db, { ...row, status: row.status }, null));
+    return Promise.resolve(this.renderable(db, { ...row, status: row.status }, null, "default"));
   }
 
   private matches(db: Db, filter: EntryFilter, row: VersionRow): boolean {
@@ -177,7 +179,7 @@ export class KindsEntryReadPort implements EntryReadPort {
     return names;
   }
 
-  private renderable(db: Db, row: ShownRow, via: string[] | null): RenderableEntry {
+  private renderable(db: Db, row: ShownRow, via: string[] | null, view: ConflictView): RenderableEntry {
     const sourceRedacted = tombstoneOf(db, `source/${row.source_id}`) !== undefined;
     const decided = this.decisionOf(db, row);
     const line = EntryLine.parse({
@@ -193,7 +195,7 @@ export class KindsEntryReadPort implements EntryReadPort {
         .pluck()
         .get(row.rule_id, row.rule_id) as number,
       via,
-      trust: trustOf(row.status, decided === undefined ? null : { kind: decided === "auto" ? "auto" : "person" }),
+      trust: trustOf(row.status, decided === undefined ? null : { kind: decided === "auto" ? "auto" : "person" }, conflictsOf(db, row.rule_id, view)),
     });
     return {
       line,

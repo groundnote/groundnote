@@ -10,13 +10,20 @@ export type TrustLevel = z.infer<typeof TrustLevel>;
 export const TrustBasis = z.enum(TRUST_BASES);
 export type TrustBasis = z.infer<typeof TrustBasis>;
 
+/** A head's conflicts are read from at most this many opposing statements, confirmed ones first, then the newest (V2 S1, S5). */
+export const CONFLICT_SCAN = 20;
+
 export const Trust = z
   .object({
     level: TrustLevel,
     /** How the current status was confirmed; null for a proposal and for a version no decision led to. */
     basis: TrustBasis.nullable(),
-    /** Opposing heads, newest first; [] when none (V2 finds them). */
+    /** Opposing heads, confirmed ones first, then newest first; [] when none (V2 finds them). */
     conflicts: z.array(RuleRef).max(5),
+    /** Opposing proposals the default view holds for a person among those read, counted, never named (S3); absent when none. */
+    held_conflicts: z.number().int().positive().max(CONFLICT_SCAN).optional(),
+    /** More opposing statements than the `CONFLICT_SCAN` that were read, a conflict by itself (R10); absent when all were read. */
+    more_conflicts: z.literal(true).optional(),
   })
   .strict();
 export type Trust = z.infer<typeof Trust>;

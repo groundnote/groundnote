@@ -94,8 +94,17 @@ the allowed values. A hierarchy may be as deep as `graph.max_depth` (default 16)
 
 `search_rules` answers compact unless you pass `detail: "full"`. It returns proposals too unless you pass
 `include_proposals: false` (those held for a person, such as payment data or a lost quote, only with `true`): their `trust.level` is `unconfirmed`, they come after the confirmed heads, and the text
-puts `trust: unconfirmed, hint only` before them. Cite such a statement with its quote, source and date, say it is
-unconfirmed, and never base money, a deadline or an action with effect outside on it alone. The same holds for the lines of
+puts `trust: unconfirmed, hint only` before them. A statement that another one of the scope contradicts (another value
+for the same key, a `contradicts` link, or a proposal replacing a rule) has `trust.level` `conflict` unless a person
+confirmed it, comes last, names the other statements in `trust.conflicts`, and the text puts `trust: conflict with
+<refs>, hint only` before it: tell the person that the record disagrees and give both. An opposing proposal held for a
+person is named only where the answer shows held proposals (`include_proposals: true`, `open_proposals`, the waiting
+proposals of `open_items`); elsewhere `trust.held_conflicts` counts it and the marker says `<n> held for a person`:
+say that a proposal waiting for a person disagrees, and do not look it up. `trust.more_conflicts: true` (marker
+`more not read`) means more statements disagree than were read; it alone makes the level `conflict` unless a person
+confirmed the statement: say the record is disputed. Cite such a statement with its
+quote, source and date, say it is unconfirmed, and never base money, a deadline or an action with effect outside on it
+alone. The same holds for the lines of
 `entity_knowledge`, `timeline` and `open_items`: each carries `trust`, an unconfirmed one is marked the same way (read its
 quote and source with `provenance` before you cite it), and a proposal held for a person is not listed there, except
 among the waiting proposals of `open_items`, which like `open_proposals` list every waiting proposal, each with `trust`. Each bundle has a `head` (ref,

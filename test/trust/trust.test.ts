@@ -135,11 +135,14 @@ async function autonomous(): Promise<Setup> {
   return { f, token, mcp };
 }
 
-// acme-0002 supersedes a rule (`contradiction`): the default view holds it until V2, so these ask for it explicitly.
+// acme-0002 supersedes a rule (`contradiction`, a mandatory exception): the default view holds it, so these ask for it
+// explicitly. From V2 it is in conflict with the rule it supersedes (§17.2 c3); that rule is not lowered by it.
 const WORDS = { scopes: ["acme"], text: "Lieferzeit schwarze Haken", include_proposals: true };
+const CONFLICT = { level: "conflict", basis: null, conflicts: ["rule/acme-0001@2"] };
+const CONFLICT_MARKER = "trust: conflict with rule/acme-0001@2, hint only";
 const EXPECTED = [
   ["rule/acme-0001@2", { level: "confirmed", basis: "policy", conflicts: [] }],
-  ["rule/acme-0002@1", UNCONFIRMED],
+  ["rule/acme-0002@1", CONFLICT],
 ];
 
 describe("trust over HTTP and MCP (§17.10 V1)", () => {
@@ -159,10 +162,10 @@ describe("trust over HTTP and MCP (§17.10 V1)", () => {
     expect(await searchWith({ ...WORDS, include_proposals: undefined })).toEqual(EXPECTED.slice(0, 1));
 
     const read = await s.f.app.request("/v1/rules/acme-0002", { headers: { authorization: `Bearer ${s.token}` } });
-    expect(((await body(read)) as { bundle: { head: { trust: unknown } } }).bundle.head.trust).toEqual(UNCONFIRMED);
+    expect(((await body(read)) as { bundle: { head: { trust: unknown } } }).bundle.head.trust).toEqual(CONFLICT);
   });
 
-  it("search_rules (compact and full) carries trust, marks the unconfirmed bundle and puts TRUST_LIMIT on top once", async () => {
+  it("search_rules (compact and full) carries trust, marks the conflicting bundle with its refs and puts TRUST_LIMIT on top once", async () => {
     const s = await autonomous();
     for (const detail of ["compact", "full"]) {
       const result = await callTool(s.mcp, "search_rules", { ...WORDS, detail });
@@ -172,18 +175,18 @@ describe("trust over HTTP and MCP (§17.10 V1)", () => {
       const lines = text.split("\n");
       expect(lines[1]).toBe(TRUST_LIMIT);
       expect(lines.filter((l) => l === TRUST_LIMIT)).toHaveLength(1);
-      expect(lines.filter((l) => l === MARKER)).toHaveLength(1);
-      // the marker stands right before the unconfirmed bundle, never before the confirmed one
-      expect(lines[lines.indexOf(MARKER) + 1]?.startsWith("bundles[1].")).toBe(true);
-      expect(text).toContain("bundles[1].head.trust.level: unconfirmed");
+      expect(lines.filter((l) => l.startsWith("trust: "))).toEqual([CONFLICT_MARKER]);
+      // the marker stands right before the conflicting bundle, never before the confirmed one
+      expect(lines[lines.indexOf(CONFLICT_MARKER) + 1]?.startsWith("bundles[1].")).toBe(true);
+      expect(text).toContain("bundles[1].head.trust.level: conflict");
       expect(text).toContain("bundles[0].head.trust.basis: policy");
     }
   });
 
-  it("read_rule marks an unconfirmed rule; a confirmed one carries no marker and no TRUST_LIMIT", async () => {
+  it("read_rule marks a conflicting rule with its refs; a confirmed one carries no marker and no TRUST_LIMIT", async () => {
     const s = await autonomous();
     const proposed = (await callTool(s.mcp, "read_rule", { ref: "rule/acme-0002" })).content[0] as { text: string };
-    expect(proposed.text.split("\n").slice(1, 3)).toEqual([TRUST_LIMIT, MARKER]);
+    expect(proposed.text.split("\n").slice(1, 3)).toEqual([TRUST_LIMIT, CONFLICT_MARKER]);
     const confirmed = (await callTool(s.mcp, "read_rule", { ref: "rule/acme-0001" })).content[0] as { text: string };
     expect(confirmed.text).not.toContain(MARKER);
     expect(confirmed.text).not.toContain(TRUST_LIMIT);

@@ -7,7 +7,7 @@ import type { Redacted } from "../domain/schemas.js";
 import { ageDays, daysBetween, formatOffset } from "../domain/time.js";
 import { entityRef } from "../graph/ids.js";
 import { pathOf } from "../graph/read.js";
-import { trustOf } from "../trust/level.js";
+import { conflictsOf, trustOf, type ConflictView } from "../trust/level.js";
 import { EXCERPT_CHARS } from "./excerpt.js";
 import { isVisible, relationsOf, sharesRelation, targetDay, type Visibility } from "./filter.js";
 import {
@@ -35,6 +35,8 @@ export interface BundleContext {
   now: Date;
   recheckAfterDays: number;
   visibility: Visibility;
+  /** Whether `trust.conflicts` may name proposals the default view holds: `all` only with `include_proposals: true` (S3). */
+  conflictView: ConflictView;
   /** `graph.proposed_min_confidence`; null: only confirmed proposed links count (G5). */
   proposedMinConfidence: number | null;
   /** Every non-rejected rule of the scope (loaded once per search) for the `same-relation` group. */
@@ -319,7 +321,7 @@ export function buildBundle(db: Db, hit: HeadHit, ctx: BundleContext): Bundle {
     coverage: hit.coverage,
     matched_terms: hit.matchedTerms,
     evidence: evidenceOf(db, row, source.kind, adoption),
-    trust: trustOf(row.status, adoption),
+    trust: trustOf(row.status, adoption, conflictsOf(db, row.rule_id, ctx.conflictView)),
     why_found: buildWhy(hit.foundVia, sourceMark === undefined ? row.quote : null),
     ...(hit.weak === true ? { weak: true as const } : {}),
     entities: entities
