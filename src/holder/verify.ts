@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import type { LogFields } from "../log.js";
 import { checkBlobStructure } from "../sealed/blob-structure.js";
 import { blobTierAllowed, canonicalJson } from "../sealed/chain.js";
-import { MAX_SKIP_REFS, parseSkipRef, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
+import { MAX_SKIP_REFS, parseSkipRef, sha256Hex, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
 import type { DatedVersion } from "../sealed/dates.js";
 import type { SealedEnvelope } from "../sealed/envelope.js";
 import { sealedRef } from "../sealed/ref.js";
@@ -13,6 +12,7 @@ import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer } from "./client.js"
 import { HolderError } from "./config.js";
 import type { DecryptPort } from "./decrypt.js";
 import type { EventInput } from "./event-schema.js";
+import { signedSha256 } from "./revocations.js";
 import type { DatePin, OpenedState } from "./state.js";
 
 /**
@@ -129,7 +129,6 @@ export interface VerifyDeps {
   now: () => Date;
 }
 
-const sha256 = (bytes: Uint8Array | string): string => createHash("sha256").update(bytes).digest("hex");
 const TRANSIENT = { action: "retry", code: "sealed-blob-decrypt-transient" } as const;
 
 /** The task without the blob: a hash checked again must come with exactly these fields and this statement. */
@@ -218,13 +217,13 @@ async function beforeDecryption(deps: VerifyDeps, task: VerifyTask, blob: Buffer
     if (task.epoch > newestPin(deps.state, task.scope, task.tier)) return none({ ok: "defer", waiting: { tier: task.tier, epoch: task.epoch, dates: false } });
     return none(failed("sealed-blob-set-unpinned"));
   }
-  if (sha256(blob) !== task.blob_sha256) return none(failed("sealed-blob-mismatch"));
+  if (sha256Hex(blob) !== task.blob_sha256) return none(failed("sealed-blob-mismatch"));
   const structure = checkBlobStructure(blob, set);
   if (!structure.ok) return none(failed(structure.code));
   if (!blobTierAllowed(strict, task.fields.kind, task.tier).ok) return none(failed("sealed-blob-floor"));
   if (datePin !== undefined || task.dates === null) return none({ ok: true });
   const dates = await newDatesCheck(deps, task, set, task.dates);
-  return { check: dates, pin: dates.ok === true ? { scope: task.scope, sid: task.sid, n: task.n, sha256: sha256(task.dates.statement) } : null };
+  return { check: dates, pin: dates.ok === true ? { scope: task.scope, sid: task.sid, n: task.n, sha256: signedSha256(task.dates.statement) } : null };
 }
 
 /**

@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import { parseSignedStatement, verifyScopeStatement } from "../sealed/chain.js";
 import { blobStrictEpoch, DATES_NAMESPACE, datesEpochCovers, datesMatch, type DatedVersion } from "../sealed/dates.js";
 import { parseEnvelope, type SealedEnvelope } from "../sealed/envelope.js";
 import type { RecipientSet, SealedDates } from "../sealed/statements.js";
 import type { DecryptCode, DecryptPort } from "./decrypt.js";
+import { signedSha256 } from "./revocations.js";
 import type { DatePin, OpenedState } from "./state.js";
 
 /**
@@ -18,11 +18,9 @@ export interface ServedDates {
   signature: string;
 }
 
-const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
-
 /** S11: a pinned version needs exactly the pinned statement, and the served days must be its days. */
 export function pinnedDates(version: DatedVersion, dates: ServedDates | null, pin: DatePin): boolean {
-  if (dates === null || sha256(dates.statement) !== pin.sha256) return false;
+  if (dates === null || signedSha256(dates.statement) !== pin.sha256) return false;
   const parsed = parseSignedStatement(DATES_NAMESPACE, Buffer.from(dates.statement, "utf8"));
   return parsed.ok && datesMatch(parsed.statement, version);
 }

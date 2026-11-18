@@ -203,6 +203,42 @@ describe("a release (16.18 4i-3)", () => {
     await r.close();
   });
 
+  it("the line and the cap per entry take the sid of task.ref, never that of asked (R1 of the 4i-3 review)", async () => {
+    const r = await rig({ caps: { entry: 1, scope: 100 } });
+    const s = await seal();
+    const first = task(s, { asked: "groundnote:sealed/acme/s0002" });
+    expect(await release(r, first)).toMatchObject({ verdict: "released" });
+    expect(journalLines(r).at(-1)).toMatchObject({ kind: "release", release_id: first.release_id, sid: "s0001" });
+    expect(r.state.journal().releaseCount({ scope: "acme", sid: "s0001" })).toBe(1);
+    expect(r.state.journal().releaseCount({ scope: "acme", sid: "s0002" })).toBe(0);
+    expect(await release(r, task(s, { asked: "groundnote:sealed/acme/s0002" }))).toMatchObject({ verdict: "denied", reason: "cap", code: "sealed-release-cap-entry" });
+    await r.close();
+  });
+
+  it("every buffer is zeroed also when the envelope fails and when handOver throws (S4 of the 4i-3 security review)", async () => {
+    const plains: Buffer[] = [];
+    const base = x25519Decrypter(own);
+    const r = await rig({
+      decrypt: async (blob, size, signal) => {
+        const result = await base(blob, size, signal);
+        if (result.ok) plains.push(result.plain);
+        return result;
+      },
+    });
+    expect(await release(r, task(await seal("s0001", 1, { kind: "tax-id" })))).toMatchObject({ code: "sealed-release-envelope" });
+    let handed: Buffer | undefined;
+    const thrown = r.decisions.release(task(await seal("s0002", 1), { asked: "groundnote:sealed/acme/s0002" }), (value) => {
+      handed = value;
+      return Promise.reject(new Error("the sink failed, invented"));
+    });
+    await expect(thrown).rejects.toThrow("the sink failed, invented");
+    expect(plains).toHaveLength(2);
+    for (const plain of plains) expect(plain.every((byte) => byte === 0)).toBe(true);
+    expect(handed?.length).toBeGreaterThan(0);
+    expect(handed?.every((byte) => byte === 0)).toBe(true);
+    await r.close();
+  });
+
   it("the same release id again is replay and never decrypted twice, also where only the journal line's append sees it (condition of 4i-1)", async () => {
     const r = await rig();
     const t = task(await seal());
@@ -244,6 +280,7 @@ describe("the confirmation (16.8, 16.6)", () => {
       [task(s, { confirmation: confirmation(s, {}, sshKey("ecdsa")) }), "unconfirmed", "sealed-release-unconfirmed"],
       [task(s, { confirmation: confirmation(s, { blob_sha256: "c".repeat(64) }) }), "unconfirmed", "sealed-release-unconfirmed"],
       [task(s, { confirmation: confirmation(s, { subject_label: "Erika Muster" }) }), "label-mismatch", "sealed-release-label"],
+      [task(s, { confirmation: confirmation(s, { subject: { type: "entity", ref: "entity/acme-e0002" } }) }), "unconfirmed", "sealed-release-confirm-subject"],
       [task(s, { confirmation: confirmation(s, { at: new Date(CLOCK.getTime() + 5 * 60_000 + 1).toISOString() }) }), "unconfirmed", "sealed-release-confirm-future"],
     ];
     for (const [t, reason, code] of cases) {
@@ -253,6 +290,19 @@ describe("the confirmation (16.8, 16.6)", () => {
     expect(r.decrypt.calls).toBe(0);
     expect(r.state.journal().releaseCount({ op: OP })).toBe(0);
     expect(await release(r, task(s, { confirmation: confirmation(s, { at: new Date(CLOCK.getTime() + 5 * 60_000).toISOString() }) }))).toMatchObject({ verdict: "released" });
+    await r.close();
+  });
+
+  it("an ssh-keygen that cannot start for the confirmation is a denial without a verdict, never an exception (S3 of the 4i-3 security review)", async () => {
+    const r = await rig();
+    const s = await seal();
+    // One signed operation for both, so the second finds it kept and only its new confirmation needs `ssh-keygen`.
+    const op = operation();
+    expect(await release(r, task(s, { operation: op }))).toMatchObject({ verdict: "released" });
+    r.deps.keygen = join(tempDir("holder-release-nokeygen-"), "ssh-keygen-missing");
+    const fresh = task(s, { operation: op, confirmation: confirmation(s, { at: new Date(Date.parse(CONFIRMED) + 1).toISOString() }) });
+    expect(await release(r, fresh)).toMatchObject({ verdict: "denied", reason: "unconfirmed", code: "sealed-release-confirm-unverified" });
+    expect(r.decrypt.calls).toBe(1);
     await r.close();
   });
 
@@ -282,6 +332,19 @@ describe("hash pin, rollback and the blob (16.6)", () => {
     const first = await seal("s0002", 1);
     expect(await release(r, task(first, { asked: "groundnote:sealed/acme/s0002" }))).toMatchObject({ reason: "blob-mismatch", code: "sealed-release-rollback", alarm: null });
     expect(r.decrypt.calls).toBe(2);
+    await r.close();
+  });
+
+  it("a ref signed with @1 stays releasable under a highest n of 2: the rollback rule binds only an unversioned ref (R3 of the 4i-3 review)", async () => {
+    const r = await rig();
+    const refs = [
+      { ref: "groundnote:sealed/acme/s0002", kind: "id-card-no", subject: ENTITY, subject_label: LABEL },
+      { ref: "groundnote:sealed/acme/s0002@1", kind: "id-card-no", subject: ENTITY, subject_label: LABEL },
+    ];
+    const op = operation({ refs });
+    expect(await release(r, task(await seal("s0002", 2), { asked: "groundnote:sealed/acme/s0002", operation: op }))).toMatchObject({ verdict: "released" });
+    expect(r.state.highestN()).toEqual([{ scope: "acme", sid: "s0002", n: 2 }]);
+    expect(await release(r, task(await seal("s0002", 1), { operation: op }))).toMatchObject({ verdict: "released" });
     await r.close();
   });
 
@@ -317,6 +380,9 @@ describe("the date pin (4e-1b, S11)", () => {
     for (const over of pinCases) expect(await release(r, task(s, over))).toMatchObject({ verdict: "denied", reason: "envelope-mismatch", code: "sealed-dates-mismatch", alarm: "sealed-dates-mismatch" });
     expect(r.decrypt.calls).toBe(calls);
     expect(r.state.journal().releaseCount({ op: OP })).toBe(1);
+    // The pin holds the hash of the statement's signed bytes, so the same statement passes again (R2 of the 4i-3 review).
+    expect(r.state.datePins()[0]?.sha256).toBe(sha256Hex(Buffer.from(statement.statement, "utf8")));
+    expect(await release(r, task(s, { dates: statement, valid_until: "2030-01-31" }))).toMatchObject({ verdict: "released" });
     await r.close();
   });
 

@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { checkBlobStructure } from "../sealed/blob-structure.js";
 import { blobTierAllowed, canonicalJson, FUTURE_SKEW_MS, parseSignedStatement, verifyScopeStatement, type SealedContext, type SignedBytes } from "../sealed/chain.js";
-import type { ReleaseTask } from "../sealed/channel.js";
+import { sha256Hex, type ReleaseTask } from "../sealed/channel.js";
 import type { DatedVersion } from "../sealed/dates.js";
 import { VALUE_BUCKET, type SealedEnvelope } from "../sealed/envelope.js";
 import { operationLifetime, revocationState, verifyOperation } from "../sealed/operation.js";
 import { SEALED_REF } from "../sealed/ref.js";
 import { SealedScopeName, SealedSid, type RecipientSet, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
-import { envelopeOf, newDates, pinnedDates, withPlaintext } from "./blob-checks.js";
+import { envelopeOf, newDates, passingSshFailure, pinnedDates, withPlaintext } from "./blob-checks.js";
 import type { ReleaseBlock } from "./config.js";
 import type { DecryptCode, DecryptPort } from "./decrypt.js";
 import { MAX_ALARM_KEYS } from "./events.js";
@@ -50,8 +50,8 @@ export const DENIED_LINES_PER_OP = 8;
  * requester or sink, an operation out of its time or older than the state, a revocation of the request its check gave
  * no verdict for (the request's revocations are the host's unsigned word), and the sinks `restore` and `display`, which
  * the always-on holder always refuses (S1 of the security review of the fix round). From 4i-3: a confirmation missing,
- * not the request's, not signed by the pinned strict epoch, without a verdict of its check or dated beyond the clock
- * plus 5 minutes; a label other than the operation's; a blob of a standard epoch the holder has not pinned (an honest
+ * not the request's, of another subject than the signed ref entry's, not signed by the pinned strict epoch, without a
+ * verdict of its check or dated beyond the clock plus 5 minutes; a label other than the operation's; a blob of a standard epoch the holder has not pinned (an honest
  * host may run ahead); a `SealedDates` whose check gave no verdict. Another `op` is not here: it is denied before the
  * operation verified and never journaled.
  */
@@ -68,6 +68,7 @@ const HOST_CAUSED: ReadonlySet<string> = new Set([
   "sealed-release-unconfirmed",
   "sealed-release-confirm-unverified",
   "sealed-release-confirm-future",
+  "sealed-release-confirm-subject",
   "sealed-release-label",
   "sealed-release-set-unpinned",
   "sealed-release-dates-unverified",
@@ -339,11 +340,12 @@ export class ReleaseDecisions {
     const version = { scope: task.scope, sid: sidOf(task), n: task.n };
     if (confirm.instance !== this.deps.instance || confirm.scope !== version.scope || confirm.sid !== version.sid || confirm.n !== version.n || confirm.blob_sha256 !== task.blob_sha256) return deny("unconfirmed", "sealed-release-unconfirmed");
     if (Date.parse(confirm.at) > this.deps.now().getTime() + FUTURE_SKEW_MS) return deny("unconfirmed", "sealed-release-confirm-future");
+    // A confirmation of another subject confirms nothing the operation names (S1 of the 4i-3 security review).
+    if (canonicalJson(confirm.subject) !== canonicalJson(passed.entry.subject)) return deny("unconfirmed", "sealed-release-confirm-subject");
     const key = createHash("sha256").update(JSON.stringify([task.scope, task.confirmation.statement, task.confirmation.signature, passed.strict.signers])).digest("hex");
     if (this.confirmations.get(key) === undefined) {
-      const ctx: SealedContext = { keygen: this.deps.keygen, instance: this.deps.instance, scope: task.scope };
-      const verified = await verifyScopeStatement(ctx, passed.strict, CONFIRM_NAMESPACE, { bytes, signature: task.confirmation.signature });
-      if (!verified.ok) return deny("unconfirmed", "timeout" in verified || "interrupted" in verified ? "sealed-release-confirm-unverified" : "sealed-release-unconfirmed");
+      const refused = await confirmSignatureDenial(this.deps, task, passed, { bytes, signature: task.confirmation.signature });
+      if (refused !== null) return refused;
       this.confirmations.set(key, true);
     }
     if (confirm.subject_label !== passed.entry.subject_label) return deny("label-mismatch", "sealed-release-label");
@@ -541,11 +543,30 @@ interface Opened {
 }
 
 /**
+ * The confirmation's signature by the pinned current strict epoch: refused is `sealed-release-unconfirmed`; no verdict,
+ * by time, a signal from elsewhere or an `ssh-keygen` that could not start, is `sealed-release-confirm-unverified`, a
+ * denial as for a `SealedDates` (S3 of the 4i-3 security review), never an exception that ends the decision.
+ */
+async function confirmSignatureDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, signed: SignedBytes): Promise<Denied | null> {
+  const ctx: SealedContext = { keygen: deps.keygen, instance: deps.instance, scope: task.scope };
+  try {
+    const verified = await verifyScopeStatement(ctx, passed.strict, CONFIRM_NAMESPACE, signed);
+    if (verified.ok) return null;
+    return deny("unconfirmed", "timeout" in verified || "interrupted" in verified ? "sealed-release-confirm-unverified" : "sealed-release-unconfirmed");
+  } catch (error) {
+    if (passingSshFailure(error)) return deny("unconfirmed", "sealed-release-confirm-unverified");
+    // A failure after `ssh-keygen` started is no proof of a passing state: refused, as `newDates` does (fail-closed).
+    if (error instanceof Error && "code" in error) return deny("unconfirmed", "sealed-release-unconfirmed");
+    throw error;
+  }
+}
+
+/**
  * The blob's own hash against the request's (alarm), the hash pin of 16.6 (another hash for a pinned version, alarm),
  * and the rollback rule: a ref the operation signed without `@n` admits no `n` below the highest the holder saw.
  */
 function hashDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, blob: Buffer): Denied | null {
-  if (createHash("sha256").update(blob).digest("hex") !== task.blob_sha256) return deny("blob-mismatch", "sealed-blob-mismatch", "sealed-blob-mismatch");
+  if (sha256Hex(blob) !== task.blob_sha256) return deny("blob-mismatch", "sealed-blob-mismatch", "sealed-blob-mismatch");
   const sid = sidOf(task);
   const pin = deps.state.hashPins().find((known) => known.scope === task.scope && known.sid === sid && known.n === task.n);
   if (pin !== undefined && pin.sha256 !== task.blob_sha256) return deny("blob-mismatch", "sealed-release-hash-pin", "sealed-release-hash-pin");
