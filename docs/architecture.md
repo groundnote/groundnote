@@ -9889,12 +9889,14 @@ No holder code and no caller; nothing switches on.
 - Holder: `src/holder/maps.ts` checks the chain's form before any process (each map of this instance, scope, sid and
   `n`, each leading on from the one before, the last to the served hash), then each map's signature with the
   `signing_key`s of the always-on holder the map names in the scope's pinned standard epochs, never another key; the
-  first failure ends the walk; a verified map is kept per process by bytes, signature and keys (64, as confirmations),
-  so the pace of w8 holds for maps as for confirmations.
+  first failure ends the walk; on release a verified map is kept per process by bytes, signature and keys (64, as
+  confirmations), so the pace of w8 holds for maps as for confirmations; verify keeps none of its own (its memory per
+  blob hash stands).
 - `src/holder/release.ts`: the confirmation's own blob check moved into the chain step after its signature, so a
-  host without a valid confirmation starts nothing for maps. A confirmed hash on the chain carries over; one off it is
-  `sealed-release-unconfirmed` as before 4j; a chain that does not hold (a missing, foreign or not holder-signed map)
-  is `sealed-release-hash-pin` with its alarm. A hash pin on the chain follows to the served hash in the release's
+  host without a valid confirmation starts nothing for maps. A confirmed hash on the chain carries over; one off it,
+  so also under a chain the host withholds whole (`maps: []`), is `sealed-release-unconfirmed` without an alarm, as
+  before 4j (availability, see the residuals); a chain that does not hold (a gap, a foreign map or one not signed by
+  the always-on holder) is `sealed-release-hash-pin` with its alarm. A hash pin on the chain follows to the served hash in the release's
   commit (`ReleaseCommit.hashPinFrom`; the state replaces exactly the pin the chain led from, any other hash stays
   `sealed-hash-pin-conflict`); a pin off the chain, so also generation 1 served after the pin followed, is
   `sealed-release-hash-pin`. The date pin and a new `SealedDates` take the hash the statement names where the chain
@@ -9907,19 +9909,33 @@ No holder code and no caller; nothing switches on.
   `decide(task, after, record)` and `release(task, handOver, record)`; `turn(work)` is a turn of the same queue that
   takes no `ReleaseTask`, writes no journal line and records nothing (for 4j-3). j2: `sealed-release-hash-pin` joins
   `UNSIGNED_ALARMS`.
-- Proposed (orchestrator to decide): an `ssh-keygen` that cannot start for a map is a denial without a verdict on
-  release (`sealed-release-confirm-unverified`, the confirmation it carries over has none) and a passing failure on
-  verify; a timeout of `ssh-keygen` is refused as an invalid signature, as `verifySshSignature` documents for every
-  caller.
+- Decided by the orchestrator, 2026-11-18 (round 1 of the review, as built): (1) a confirmed hash off a valid chain is
+  `sealed-release-unconfirmed` without an alarm, a broken chain `sealed-release-hash-pin` with it; (2) an `ssh-keygen`
+  that cannot start for a map is `sealed-release-confirm-unverified` on release and a passing failure on verify, a
+  timeout is refused as an invalid signature, as `verifySshSignature` documents for every caller; (3) the
+  confirmation's blob check comes after its signature; (4) on verify the chain's form before the date pin, its
+  signatures after the set lookup.
 - Tests: `test/holder/maps.test.ts`, the re-seal blocks of `test/holder/release-content.test.ts` and
   `test/holder/verify.test.ts`, j1 in `test/holder/release-order.test.ts`, `test/sealed/events.test.ts`, the served
-  maps in `test/sealed/attestations.test.ts`; each new check red under its mutation (the signature's verdict ignored,
-  the contiguity dropped, a signer of any kind, the confirmed hash not looked up on the chain, the pin compared with the
+  maps in `test/sealed/attestations.test.ts` and of a request in `test/http/keyholder-releases.test.ts` (from round 1:
+  a request of generation 1 made before two re-seals gets no map, one of generation 3 the two stored maps verbatim;
+  red with no maps served and with the maps up to the current generation); each new check red under its mutation (the
+  signature's verdict ignored, the contiguity dropped, a signer of any kind, the confirmed hash not looked up on the chain, the pin compared with the
   served hash only, the pin check dropped, the alarm signed, the host counting the current blob only or every blob of
   the version, the verify chain's signatures ignored, the statement's hash not taken through the chain).
 - Residual (named, not hardened): `VERIFY_TASK_OVERHEAD` counts no maps, so a version re-sealed many times grows its
   `verify` answer by about 1 KiB per map beyond the bound of a document at the ceiling; the holder then defers it as
   too large (5g).
+- Residuals from round 1 of the review (entered by the orchestrator, no hardening, no code): `maps` has no upper
+  bound, so an invented chain without gaps costs, before its first signature, a parse and a read of the pin file per
+  link and can hold the holder's event loop against its own host (availability only, beside `VERIFY_TASK_OVERHEAD`,
+  S1); a map signed by the always-on holder of any pinned standard epoch counts, so the `signing_key` of an always-on
+  holder a later epoch replaced still signs maps (S2); once the pin followed, the host chooses through the confirmation
+  it sends whether generation 1 is denied with the hash pin's alarm or quietly as `sealed-release-unconfirmed` or
+  `sealed-release-confirm-older`, the denial holding either way, so "seen once per operation" (j2) holds only when it
+  sends the newest confirmation (S3); a timeout or a foreign signal ending `ssh-keygen` at a map is
+  `sealed-release-hash-pin` with its alarm on release, at the confirmation `sealed-release-confirm-unverified`, neither
+  caused by the host (S4).
 
 ## 17. Trust levels of statements (E-008, V1, V1b, V2, V3a and V3b built, rest proposed)
 

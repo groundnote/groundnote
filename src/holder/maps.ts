@@ -14,8 +14,9 @@ import { passingSshFailure } from "./blob-checks.js";
  * and `n`, each one leading on from the one before it, the last to the served hash. Then each map's signature, by the
  * `signing_key` of the always-on holder of a pinned standard epoch of the scope that the map names, never an `auth_key`
  * (j5: the holder takes every chain from the host, its own maps among them, and `state_dir` keeps its layout). The
- * first failing map ends the walk, and a verified map is kept by its bytes and the keys it was checked with, as a
- * confirmation is (w8), so a host that serves the same chain again spawns no process for it.
+ * first failing map ends the walk. On release a verified map is kept by its bytes and the keys it was checked with, as
+ * a confirmation is (w8), so a host that serves the same chain again spawns no process for it; verify passes no
+ * `VerifiedMaps`, its memory per blob hash stands.
  */
 
 type ResealMap = SealedStatementOf<typeof RESEAL_MAP>;
