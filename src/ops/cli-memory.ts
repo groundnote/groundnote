@@ -1,6 +1,6 @@
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import type { OpsCall } from "./cli-io.js";
-import { evalCheck, evalRun, evalStatus, type EvalCalls } from "./cli-eval.js";
+import { evalCheck, evalRun, evalStatus, evalUse, type EvalCalls } from "./cli-eval.js";
 import { extractionCommands } from "./cli-extraction.js";
 import { parseArgs } from "node:util";
 import { JSON_FLAG } from "./cli-args.js";
@@ -24,6 +24,7 @@ const notionVerification: OpsHandler = async (args, io, ops) => {
 function evalCalls(ops: () => OpsCall): EvalCalls {
   return {
     run: (body) => callOps(ops, "evalRun", { body }),
+    use: (body) => callOps(ops, "evalUse", { body }),
     status: () => callOps(ops, "evalStatus"),
     check: (body) => callOps(ops, "evalCheck", { body }),
   };
@@ -35,5 +36,6 @@ export const MEMORY_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "eval run": (args, io, ops) => evalRun(args, io, evalCalls(ops)),
   "eval status": (args, io, ops) => evalStatus(args, io, evalCalls(ops)),
   "eval check": (args, io, ops) => evalCheck(args, io, evalCalls(ops)),
+  "eval nutzen": (args, io, ops) => evalUse(args, io, evalCalls(ops)),
   "notion verification": notionVerification,
 };

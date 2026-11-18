@@ -7,6 +7,7 @@ import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, visibl
 /** `eval run`, `eval status`, `eval check` (docs/memory.md §10); the route table wires the calls to the ops socket. */
 export interface EvalCalls {
   run(body: { scope?: string }): Promise<unknown>;
+  use(body: { scope?: string }): Promise<unknown>;
   status(): Promise<unknown>;
   check(body: { scope: string; fingerprint: string }): Promise<unknown>;
 }
@@ -42,6 +43,43 @@ export const EvalStatusAnswer = z.object({
 });
 
 export const EvalCheckAnswer = z.object({ green: z.boolean() });
+
+const Int = z.number().int().min(0);
+const Fraction = z.object({ numerator: Int, denominator: Int }).strict();
+const ArtNumbers = z.object({ top1: Fraction, top5: Fraction }).strict();
+
+/**
+ * `POST /ops/eval/nutzen` (eval/nutzen/SCHNITT.md §4): numbers only, no case id, ref, text, quote or source id. The
+ * four metrics count proposals; `default_top5` is top5 over confirmed heads only; `stage_b_ran` counts the
+ * searches where the instance's stage b ran.
+ */
+export const EvalUseAnswer = z
+  .object({
+    scopes: z.array(
+      z
+        .object({
+          scope: ScopeName,
+          error: z.enum(["use-set-invalid", "too-many-cases", "time-budget", "run-failed"]).nullable(),
+          cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
+          metrics: z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict(),
+          by_art: z.object({ question: ArtNumbers, mail: ArtNumbers }).strict(),
+          reported: z
+            .object({
+              recall_at_5: Fraction,
+              default_top5: Fraction,
+              wrong_top1_message: Fraction,
+              fidelity_source_unknown: Int,
+              stage_b_ran: Int,
+              vectors_missing: Int,
+              duration_ms: Int,
+            })
+            .strict(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type EvalUseAnswer = z.infer<typeof EvalUseAnswer>;
 export type EvalRunAnswer = z.infer<typeof EvalRunAnswer>;
 export type EvalStatusAnswer = z.infer<typeof EvalStatusAnswer>;
 export type EvalCheckAnswer = z.infer<typeof EvalCheckAnswer>;
@@ -93,6 +131,27 @@ export async function evalRun(args: readonly string[], io: CommandIo, calls: Eva
     if (run.scopes.length === 0) io.stderr("no scope has an eval set\n");
   }
   return run.scopes.length > 0 && run.scopes.every((s) => s.outcome === "green") ? EXIT.ok : EXIT.failed;
+}
+
+const frac = (f: { numerator: number; denominator: number }): string => `${String(f.numerator)}/${String(f.denominator)}`;
+
+/** `groundnote eval nutzen [--scope s] [--json]`: exit 0 only when every scope was measured. */
+export async function evalUse(args: readonly string[], io: CommandIo, calls: EvalCalls): Promise<number> {
+  const { json, scope } = flags(args, { scope: true });
+  const answer = parsed(EvalUseAnswer, await calls.use(scope === undefined ? {} : { scope }), "eval nutzen");
+  if (json) io.stdout(`${jsonLine(answer)}\n`);
+  else {
+    for (const s of answer.scopes) {
+      if (s.error !== null) {
+        io.stderr(`${visible(s.scope)} error ${s.error}\n`);
+        continue;
+      }
+      const m = s.metrics;
+      io.stderr(`${visible(s.scope)} top1 ${frac(m.top1)} top5 ${frac(m.top5)} zitat ${frac(m.quote_fidelity)} falsch ${frac(m.false_hits)} standard ${frac(s.reported.default_top5)} stufe_b ${String(s.reported.stage_b_ran)}\n`);
+    }
+    if (answer.scopes.length === 0) io.stderr("no scope has use watch cases\n");
+  }
+  return answer.scopes.length > 0 && answer.scopes.every((s) => s.error === null) ? EXIT.ok : EXIT.failed;
 }
 
 /** `groundnote eval status [--json]`: exit 1 while any metric is red. */

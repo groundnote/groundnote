@@ -44,6 +44,7 @@ const HolderChannel = z
     duplicate: z.boolean(),
     verify: z.enum(["on", "off"]).nullable(),
     integrity: z.enum(["on", "off"]).nullable(),
+    release: z.enum(["on", "off"]).nullable(),
   })
   .strict();
 const ChannelStatus = z.discriminatedUnion("state", [
@@ -245,7 +246,7 @@ function channelLine(status: KeyholderList["channel"]): string {
 }
 
 function contactLine(seen: NonNullable<KeyholderList["holders"][number]["channel"]>): string {
-  const flags = [seen.same_machine === null ? "" : `same machine as the host (${seen.same_machine})`, seen.duplicate ? "two processes alternate" : "", seen.verify === "off" ? "verification off" : ""].filter((flag) => flag !== "");
+  const flags = [seen.same_machine === null ? "" : `same machine as the host (${seen.same_machine})`, seen.duplicate ? "two processes alternate" : "", seen.verify === "off" ? "verification off" : "", seen.release === "on" ? "release on" : ""].filter((flag) => flag !== "");
   return `last contact ${seen.last_contact} from ${visible(seen.peer ?? "unknown")}, machine ${visible(seen.machine ?? "-")}, process ${visible(seen.process ?? "-")}, state ${visible(seen.state_id ?? "-")}${flags.length === 0 ? "" : `; ${flags.join("; ")}`}`;
 }
 

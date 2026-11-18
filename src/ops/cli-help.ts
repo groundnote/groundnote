@@ -10,7 +10,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   search: {
     usage: [
       "groundnote search [<text>] --scope <s>... [--cross-scope] [--term <t>]... [--relation <kind>:<name>]",
-      "                  [--as-of <YYYY-MM-DD>] [--include-proposals] [--limit <1-50>] [--entity <id>] [--body <file|->] [--json]",
+      "                  [--as-of <YYYY-MM-DD>] [--include-proposals | --confirmed-only] [--limit <1-50>] [--entity <id>] [--body <file|->] [--json]",
     ],
     about: "Searches rules in one or more scopes and prints the bundles (head, groups, line). Body: SearchRequest.",
     examples: ['groundnote search "Haken in RAL 9005, tiefschwarz" --scope acme', 'groundnote search --scope acme --term lieferzeit --relation customer:"Müller GmbH" --json'],
@@ -41,6 +41,12 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     usage: ["groundnote rule retract <rule/id@n> --reason <text> [--json]"],
     about: "Retracts a rule version that the policy adopted automatically; a new superseded version ends it. Anything else answers not-auto-adopted: a person revokes it on the approval page.",
     examples: ['groundnote rule retract rule/acme-0012@2 --reason "the person says this was a joke"'],
+  },
+  "rule attest": {
+    usage: ["groundnote rule attest <scope> <id>@<n> --as <email>"],
+    about:
+      "Confirms one statement on use as the named person grant (decide and the scope): shows statement, quote, source, date and the hint limit, then asks you to type the rule id. Needs a terminal on stdin, stdout and stderr (exit 64 attest-needs-terminal otherwise); no --yes, no --json. Only the operator runs it, never an agent. A payment exception or a conflict goes to the approval page.",
+    examples: ["groundnote rule attest acme acme-0012@2 --as anna@example.org"],
   },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
   "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },
@@ -154,7 +160,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "model fetch": {
     usage: ["groundnote model fetch [--model <id>] [--json]"],
     about: "Downloads the stage b model files into model_dir and checks size and SHA-256 of each; a mismatch exits 3 and keeps no file. Local, no ops socket.",
-    examples: ["groundnote model fetch --model bge-m3"],
+    examples: ["groundnote model fetch --model granite-embedding-97m-multilingual-r2"],
   },
   "model verify": {
     usage: ["groundnote model verify [--model <id>] [--json]"],
@@ -192,6 +198,11 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     usage: ["groundnote eval check --scope <s> --fingerprint <hex> [--json]"],
     about: "Exit 0 only when a green run measured this profile: a changed extractor, prompt, model, ruleset or search goes live only then (ops socket).",
     examples: ["groundnote eval check --scope acme --fingerprint <hex from eval status>"],
+  },
+  "eval nutzen": {
+    usage: ["groundnote eval nutzen [--scope <s>] [--json]"],
+    about: "Runs the use watch from the service's GROUNDNOTE_EVAL_DIR/nutzen on copies of the scopes with the configured search stages and prints numbers only (ops socket); exit 0 only when every scope was measured.",
+    examples: ["groundnote eval nutzen --scope acme --json"],
   },
   "notion verification": {
     usage: ["groundnote notion verification [--json]"],
@@ -293,6 +304,12 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "Receipts of your revocations over the direct path, on the signer's own machine, holder addresses from sealed-signer/<instance>/direct.json (never from the host). A receipt or holder state counts only when it verifies against that holder's signing_key in the pinned chains and names your instance, scope, holder and revocation (or nonce), else sealed-receipt-mismatch; receipts are kept in receipts.jsonl beside revocations.jsonl. status probes every holder with a signing_key of the pinned chains with a fresh nonce for its current state and counts, per own revocation, only receipts naming that state: a new state of a holder makes every revocation missing for it again, a failed probe makes it missing although receipts exist. It says per holder whether a list for its current state was receipted. resend probes one holder, sends it every own revocation, then shows, signs (Touch ID; ssh-keygen -Y sign -n groundnote-sealed-revocation-list, never in an SSH session) and sends the SealedRevocationList for the probed state, checked against the pinned strict epoch first; run it for every holder a newly pinned epoch adds and for a holder whose state is new. Exit codes: 0 every holder receipted (status) or the list receipted (resend); 1 the warning sealed-revoke-unreceipted naming the holders and the holder stop (groundnote keyholder stop on that holder's machine), sealed-receipt-mismatch, a refusal of the holder (sealed-direct-refused, sealed-direct-busy, sealed-revocation-list-state, sealed-revocation-list-incomplete), sealed-pin-behind, sealed-operation-signer, sealed-op-forwarded-agent, sealed-op-sign-failed or a pin store code; 2 usage.",
     examples: ["groundnote sealed revocations status --scope acme --instance home", "groundnote sealed revocations resend --holder h-mini0001 --scope acme --instance home --key ~/.ssh/signer.pub"],
   },
+  "sealed setup-check": {
+    usage: ["groundnote sealed setup-check --host <[user@]host> --instance <name> [--pin-dir <dir>] [--json]"],
+    about:
+      "Checks the operator's own machine before the root-session push is relied on, without the service, the ops socket or a connection to the host. Refuses an ssh configuration that forwards the agent to the host: ssh -G with --host resolves ~/.ssh/config without connecting, and any ForwardAgent value other than no (yes, a socket path, a variable) is sealed-forward-agent, as is an ssh -G that gives no single value. Refuses a signer key of any pinned strict epoch of the instance that also stands in a key file (authorized_keys) of a login account of the own last signed manifest (manifest.json in the pin store's directory of the instance), so no login ever uses the signer key: sealed-signer-in-authorized-keys, naming the key, its scopes and epochs, the account and the file. The host's keys come only from that signed manifest, never from the host over ssh; without an own last signed manifest or without a pinned strict chain the second check does not run and says so. Exit codes: 0 both checks passed; 1 the second check could not run, or a pin store code; 2 usage; 3 a refusal. --json: {instance, host, forward_agent, manifest_seq, refused: [{code, message}], unchecked: [text]}.",
+    examples: ["groundnote sealed setup-check --host admin@192.0.2.10 --instance home"],
+  },
   "keyholder enroll": {
     usage: [
       "groundnote keyholder enroll start --holder <h-id> --kind always-on|interactive --recipient <age1…> --auth-key <file.pub> [--out <dir>] [--json]",
@@ -327,7 +344,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "keyholder run": {
     usage: ["groundnote keyholder run --config <groundnote-holder.json>"],
     about:
-      "Runs the always-on holder on its own machine, as the holder user: holds the lock of state_dir (sealed-holder-state-busy while another run holds it), checks its rights (sealed-holder-state-permissions), starts fresh in an empty state_dir and refuses a corrupt one (sealed-holder-state-corrupt), pins the host's channel key (sealed-channel-key-mismatch), says hello, pins its chains, watches stop.d/, sends notifier events and the heartbeat. Releases nothing before 4i. Ends on SIGTERM.",
+      "Runs the always-on holder on its own machine, as the holder user: holds the lock of state_dir (sealed-holder-state-busy while another run holds it), checks its rights (sealed-holder-state-permissions), starts fresh in an empty state_dir and refuses a corrupt one (sealed-holder-state-corrupt), pins the host's channel key (sealed-channel-key-mismatch), says hello, pins its chains, watches stop.d/, sends notifier events and the heartbeat. Only with the release block (test instance, guide holder-release.md) it asks the host for release requests and releases them. Ends on SIGTERM.",
     examples: ["groundnote keyholder run --config ~/holder/groundnote-holder.json"],
   },
   "keyholder first-use": {

@@ -154,3 +154,12 @@ export function confirmedSameAs(db: Db, entityId: string): string[] {
     .all({ ref: `entity/${entityId}` }) as { other: string }[];
   return rows.map((row) => row.other);
 }
+
+/**
+ * P12: the entity is archived, by a person or by a merge, which archives the given-up entity (16.4), or has no current
+ * row; shared by the draft of an operation and the release order (16.17 4g-2).
+ */
+export function entityArchived(db: Db, entityId: string): boolean {
+  const row = db.prepare("SELECT status FROM entity_current WHERE id = ?").get(entityId) as { status: string } | undefined;
+  return row === undefined || row.status === "archived";
+}

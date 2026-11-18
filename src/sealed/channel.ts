@@ -3,10 +3,11 @@ import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { Day, Instant } from "../domain/schemas.js";
+import { clientBlobLimit } from "./blob-structure.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
 import { MediaType } from "./envelope.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
-import { HolderId, N, Nonce, SealedKind, Sha256, Sid, sshKeyBlob, StateId, Subject, type SshPublicKey } from "./statements.js";
+import { GrantId, HolderId, JournalHead, N, Nonce, OpId, ReleaseId, ResealRunId, SealedKind, SealedRef, SealedVersionRef, Sha256, Sid, Sink, sshKeyBlob, Subject, type SshPublicKey } from "./statements.js";
 
 /**
  * The key-holder channel on the host (docs/architecture.md §16.9, §16.14 4d-1): every message signs the canonical
@@ -100,12 +101,17 @@ export interface ChannelRequest {
   method: string;
   /** Path and query as the request line names them. */
   path: string;
-  body: Uint8Array;
+  /**
+   * The body, or `null` for a re-seal upload (16.19 4j-1), whose body is read only after this check: its caller then
+   * compares `message.body_sha256` with the bytes it reads, before anything else sees them.
+   */
+  body: Uint8Array | null;
   message: string | undefined;
   signature: string | undefined;
 }
 
-export type ChannelAuth = { ok: true; message: ChannelMessage } | { ok: false; status: 401 | 503; code: "keyholder-auth" | "keyholder-busy" };
+/** `place` is the spawn place the check took, still held when the caller asked to keep it, otherwise null. */
+export type ChannelAuth = { ok: true; message: ChannelMessage; place: (() => void) | null } | { ok: false; status: 401 | 503; code: "keyholder-auth" | "keyholder-busy" };
 
 const REFUSED = { ok: false, status: 401, code: "keyholder-auth" } as const;
 
@@ -127,7 +133,7 @@ function precheck(gate: ChannelGate, request: ChannelRequest, bytes: Buffer): { 
   if (!parsed.success || canonicalJson(parsed.data) !== bytes.toString("utf8")) return null;
   const message = parsed.data;
   if (message.instance !== gate.instance || message.method !== request.method || message.path !== request.path) return null;
-  if (message.body_sha256 !== sha256Hex(request.body)) return null;
+  if (request.body !== null && message.body_sha256 !== sha256Hex(request.body)) return null;
   const holder = gate.holder(message.holder);
   if (holder === undefined || holder.revoked) return null;
   const at = Date.parse(message.at);
@@ -138,9 +144,11 @@ function precheck(gate: ChannelGate, request: ChannelRequest, bytes: Buffer): { 
 
 /**
  * Authenticates one channel request. An unknown, revoked, stale, replayed or wrongly signed holder gets the same
- * `keyholder-auth`; only a message that passed every other check takes a place of the spawn budget.
+ * `keyholder-auth`; only a message that passed every other check takes a place of the spawn budget. With `keep` an
+ * authenticated request keeps that place for the `ssh-keygen` of its own body (an outcome or a report, 4g-3) and gives
+ * it back through `place`; otherwise it is given back here.
  */
-export async function authenticateChannel(gate: ChannelGate, request: ChannelRequest): Promise<ChannelAuth> {
+export async function authenticateChannel(gate: ChannelGate, request: ChannelRequest, keep = false): Promise<ChannelAuth> {
   const bytes = decodeHeader(request.message);
   const signature = decodeHeader(request.signature);
   if (bytes === null || signature === null) return REFUSED;
@@ -148,6 +156,7 @@ export async function authenticateChannel(gate: ChannelGate, request: ChannelReq
   if (checked === null) return REFUSED;
   const release = gate.budget.acquire(checked.message.holder);
   if (release === null) return { ok: false, status: 503, code: "keyholder-busy" };
+  let kept = false;
   try {
     // Reading every chain costs more than the checks before it, so it comes last, still before any process.
     if (gate.chainKeys().has(sshKeyBlob(checked.authKey).toString("base64"))) return REFUSED;
@@ -161,10 +170,11 @@ export async function authenticateChannel(gate: ChannelGate, request: ChannelReq
     if (!verified.ok) return REFUSED;
     // Taken while the holder's only place is held: an equal message checked `has` before and was refused a place.
     gate.nonces.take(checked.message.nonce, new Date(checked.message.at), gate.now());
+    kept = keep;
   } finally {
-    release();
+    if (!kept) release();
   }
-  return { ok: true, message: checked.message };
+  return { ok: true, message: checked.message, place: kept ? release : null };
 }
 
 /** The body of `POST /keyholder/v1/hello` (proposed): the holder's machine id, a random value per process, its `state_id`. */
@@ -172,12 +182,17 @@ export const ChannelHello = z
   .object({
     machine: z.string().regex(/^[\x21-\x7e]{1,128}$/),
     process: z.string().regex(/^[0-9a-f]{32}$/),
-    state_id: StateId,
     // `off` while the holder's `identity` or `age` fails its check (16.14 4e-2): doctor `sealed-holder-verify-off`.
     verify: z.enum(["on", "off"]),
     // `integrity_gate` of the holder's file (16.16 4f-1e-2b-2 point 4): required, so host and holder are updated
     // together, as for `verify` (decided by the coordinator, 2026-11-17); doctor `sealed-holder-integrity`.
     integrity: z.enum(["on", "off"]),
+    // Whether the holder made its wiring of release (16.18 4i-6c, w21): required as `integrity` is (k3, decided by the
+    // coordinator, 2026-11-18); doctor `sealed-holder-release`.
+    release: z.enum(["on", "off"]),
+    // The journal's head with the `state_id` (16.18 4i-4, S7): required, so host and holder are updated together (c2,
+    // decided by the coordinator, 2026-11-18).
+    ...JournalHead.shape,
   })
   .strict();
 export type ChannelHello = z.infer<typeof ChannelHello>;
@@ -224,11 +239,43 @@ export type VerifyTask = z.infer<typeof VerifyTask>;
 const SKIP_REF = /^([a-z][a-z0-9-]{1,39})\/(s\d{4,12})@([1-9]\d{0,8})$/;
 export const MAX_SKIP_REFS = 16;
 export const VERIFY_PATH = "/keyholder/v1/verify";
+/**
+ * The header of a `200` of `verify` naming its task in the form of a `skip` ref, so a holder that cannot read the answer
+ * still knows which ref to pass over (5g, decided by the coordinator, 2026-11-17).
+ */
+export const VERIFY_REF_HEADER = "x-groundnote-verify-ref";
+
+/**
+ * Room in a `verify` answer beside the blob's base64 (5g): `dates` holds two strings of at most 4096 characters, each
+ * character at most 6 bytes as a JSON escape (`\uXXXX`), so 48 KiB; the other fields are bounded names, ids and days
+ * the host writes, together under 1 KiB. 64 KiB covers both.
+ */
+export const VERIFY_TASK_OVERHEAD = 64 * 1024;
+
+/**
+ * The longest `verify` answer a host of `max_document_bytes` = `maxDocument` serves: the largest client blob
+ * (`clientBlobLimit`) as base64, 4 × ⌈bytes / 3⌉, plus `VERIFY_TASK_OVERHEAD`. A host's own blob of such a document has
+ * fewer stanzas than the header allowance and stays below it.
+ */
+export function verifyAnswerLimit(maxDocument: number): number {
+  return 4 * Math.ceil(clientBlobLimit(maxDocument) / 3) + VERIFY_TASK_OVERHEAD;
+}
 
 export interface SkipRef {
   scope: string;
   sid: string;
   n: number;
+}
+
+/** A ref in the form of `skip`, `<scope>/<sid>@<n>`. */
+export function skipRefText(ref: SkipRef): string {
+  return `${ref.scope}/${ref.sid}@${String(ref.n)}`;
+}
+
+/** One ref of `skip` or of `VERIFY_REF_HEADER`; undefined out of form. */
+export function parseSkipRef(text: string): SkipRef | undefined {
+  const [, scope, sid, n] = SKIP_REF.exec(text) ?? [];
+  return scope === undefined || sid === undefined || n === undefined ? undefined : { scope, sid, n: Number(n) };
 }
 
 /**
@@ -244,16 +291,16 @@ export function parseVerifySkip(search: string): { ok: true; refs: SkipRef[] } |
   if (parts.length > MAX_SKIP_REFS) return { ok: false };
   const refs: SkipRef[] = [];
   for (const part of parts) {
-    const [, scope, sid, n] = SKIP_REF.exec(part) ?? [];
-    if (scope === undefined || sid === undefined || n === undefined) return { ok: false };
-    refs.push({ scope, sid, n: Number(n) });
+    const ref = parseSkipRef(part);
+    if (ref === undefined) return { ok: false };
+    refs.push(ref);
   }
   return { ok: true, refs };
 }
 
 /** The path the holder signs and requests: `skip` only when it defers a blob. */
 export function verifyPath(refs: readonly SkipRef[]): string {
-  return refs.length === 0 ? VERIFY_PATH : `${VERIFY_PATH}?skip=${refs.map((ref) => `${ref.scope}/${ref.sid}@${String(ref.n)}`).join(",")}`;
+  return refs.length === 0 ? VERIFY_PATH : `${VERIFY_PATH}?skip=${refs.map(skipRefText).join(",")}`;
 }
 
 /** The body of `POST /keyholder/v1/attestations` (proposed): a `SealedAttest` as signed and the holder's armored signature. */
@@ -266,6 +313,101 @@ export const AttestationAnswer = z
   .strict();
 export type AttestationAnswer = z.infer<typeof AttestationAnswer>;
 
+/** A signed statement as the host stored it: its bytes and the armored signature, never re-encoded. */
+const Verbatim = z.object({ statement: z.string().min(1).max(65_536), signature: z.string().min(1).max(4096) }).strict();
+
+/** The longest `wait` of `GET /keyholder/v1/requests`, in seconds; well inside the idle time of 60 s (16.14 4d-1, D430). */
+export const REQUEST_WAIT_CEILING_S = 30;
+export const REQUESTS_PATH = "/keyholder/v1/requests";
+export const OUTCOMES_PATH = "/keyholder/v1/outcomes";
+export const REPORTS_PATH = "/keyholder/v1/deliveries";
+/** a6: the host marks a request `expired` only 5 minutes after `expires_at`, so a holder's late answer still finds it open. */
+export const EXPIRY_GRACE_MS = 5 * 60 * 1000;
+/** b3: a request stays open until the earlier of the operation's `not_after` and 5 minutes after it was made. */
+export const REQUEST_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * The answer of `GET /keyholder/v1/requests` (16.14 4g, 16.17 4g-3): one request, handed to the always-on holder of the
+ * served blob's epoch. `asked` is the ref as stored (R9), `ref` the version the outcome names; the host's `n` is never the
+ * holder's word: it checks `n` against the signed operation it gets verbatim (condition for 4i). `requester` is what the
+ * host asserts, `expires_at` the earlier of `not_after` and the request plus 5 minutes (b3), after which the holder
+ * refuses (a6, condition for 4i). `confirmation` is the signer's `SealedConfirm` with the greatest `at`, `revocations`
+ * those of the operation, both verbatim; `dates` the version's `SealedDates` verbatim or null, beside its two columns.
+ */
+export const ReleaseTask = z
+  .object({
+    scope: ScopeName,
+    release_id: ReleaseId,
+    asked: SealedRef,
+    ref: SealedVersionRef,
+    n: N,
+    op: OpId,
+    sink: Sink,
+    requester: z.object({ grant: GrantId, asserted_by: z.literal("host") }).strict(),
+    requested_at: Instant,
+    expires_at: Instant,
+    tier: z.enum(["standard", "strict"]),
+    epoch: z.number().int().min(1),
+    blob_sha256: Sha256,
+    blob: z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    operation: Verbatim,
+    revocations: z.array(Verbatim.extend({ received_at: Instant })),
+    confirmation: Verbatim.nullable(),
+    valid_until: Day.nullable(),
+    document_date: Day.nullable(),
+    dates: Verbatim.nullable(),
+  })
+  .strict();
+export type ReleaseTask = z.infer<typeof ReleaseTask>;
+
+/** The sub-paths of a re-seal run (16.14 4j, 16.19 4j-1): start, one blob post per item, end. */
+export const RESEAL_START_PATH = "/keyholder/v1/reseal/start";
+export const RESEAL_BLOB_PATH = "/keyholder/v1/reseal/blob";
+export const RESEAL_END_PATH = "/keyholder/v1/reseal/end";
+
+/**
+ * One item of a re-seal run (16.19 j4): a current `standard` blob of an epoch below the run's that the run's holder is
+ * named in, with its two columns, its `SealedDates` verbatim or null, and the stored maps verbatim from generation 1 to
+ * this blob, empty for generation 1 (4e-1b).
+ */
+export const ResealItem = z
+  .object({
+    scope: ScopeName,
+    sid: Sid,
+    n: N,
+    epoch: z.number().int().min(1),
+    blob_sha256: Sha256,
+    blob: z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    valid_until: Day.nullable(),
+    document_date: Day.nullable(),
+    dates: Verbatim.nullable(),
+    maps: z.array(Verbatim),
+  })
+  .strict();
+export type ResealItem = z.infer<typeof ResealItem>;
+
+/** The answer of `start` and of every `blob` post: whether this request stored, and the next item or null (j4). */
+export const ResealAnswer = z.object({ run: ResealRunId, stored: z.boolean(), next: ResealItem.nullable() }).strict();
+export type ResealAnswer = z.infer<typeof ResealAnswer>;
+
+/** The answer of `end`. */
+export const ResealEndAnswer = z.object({ run: ResealRunId, stored: z.boolean() }).strict();
+
+/**
+ * A `blob` post without an upload (j4): the item the holder skipped and its code, so the run's next answer passes over
+ * it. The host keeps it in memory for the run only and stores nothing.
+ */
+export const ResealSkip = z
+  .object({ run: ResealRunId, scope: ScopeName, sid: Sid, n: N, code: z.string().regex(/^[a-z][a-z0-9-]{1,63}$/) })
+  .strict();
+export type ResealSkip = z.infer<typeof ResealSkip>;
+
+/**
+ * The body of `POST /keyholder/v1/outcomes` and `/deliveries`: a `SealedReleaseOutcome` or `SealedDelivery` as signed and
+ * the holder's armored signature. Strict, so a plaintext part beside it is refused until 4g-4 brings its frame.
+ */
+export const SignedBody = AttestationBody;
+
 /** What the host knows of a holder from the channel, in memory only; `keyholder list` shows it. */
 export interface HolderPresence {
   holder: string;
@@ -276,6 +418,7 @@ export interface HolderPresence {
   state_id: string | null;
   verify: ChannelHello["verify"] | null;
   integrity: ChannelHello["integrity"] | null;
+  release: ChannelHello["release"] | null;
 }
 
 /** Process values that alternate within this span mean two processes run as one holder (16.14 4d-1, R17). */
@@ -288,11 +431,11 @@ export class ChannelPresence {
 
   contact(holder: string, peer: string | null, now: Date): void {
     const known = this.current.get(holder);
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null, integrity: known?.integrity ?? null });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: known?.machine ?? null, process: known?.process ?? null, state_id: known?.state_id ?? null, verify: known?.verify ?? null, integrity: known?.integrity ?? null, release: known?.release ?? null });
   }
 
   hello(holder: string, hello: ChannelHello, peer: string | null, now: Date): void {
-    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify, integrity: hello.integrity });
+    this.current.set(holder, { holder, last_contact: now.toISOString(), peer, machine: hello.machine, process: hello.process, state_id: hello.state_id, verify: hello.verify, integrity: hello.integrity, release: hello.release });
     const window = this.window(holder, now);
     if (window.at(-1)?.process !== hello.process) window.push({ process: hello.process, at: now.getTime() });
     this.changes.set(holder, window);

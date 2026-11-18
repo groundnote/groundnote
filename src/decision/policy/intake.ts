@@ -17,7 +17,8 @@ import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schem
 import { dayBoundsInZone, todayIn } from "../../domain/time.js";
 import type { Logger } from "../../log.js";
 import { adopt } from "./adopt.js";
-import { classify, proposalTexts, type Classification } from "./classify.js";
+import { classify, type Classification } from "./classify.js";
+import { proposalTexts } from "../../domain/kinds/proposal-texts.js";
 import { resolve, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
@@ -217,7 +218,8 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
   const { now } = context;
   const zone = context.search.zone;
 
-  const classification = classify(db, request, { ruleId, now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
+  const replaces = [context.takesOverExpired, context.takesOverOutdated].filter((id) => id !== undefined);
+  const classification = classify(db, request, { ruleId, replaces, now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
   if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
 
   const today = todayIn(zone, now);

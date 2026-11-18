@@ -9,7 +9,7 @@ import {
   type SensitiveClass,
 } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
-import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schemas.js";
+import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
 import {
   allSegments,
@@ -36,6 +36,7 @@ import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
 import { detectInjectionSignals } from "../../security/injection-signals.js";
+import { keyedOpposites } from "../../domain/keyed-opposites.js";
 import { amountPatterns, hasAmountInWords } from "./amount.js";
 import { hasDigitRun } from "./digits.js";
 import { ibanPatterns } from "./iban.js";
@@ -69,6 +70,7 @@ import {
   SCAN_MAX_CHARS,
   SCRIPT_WORD,
   SENDER_IGNORED_PATTERNS,
+  SENSITIVE_IGNORED_PATTERNS,
   keywordIn,
   matchesOf,
   namesCredential,
@@ -81,7 +83,7 @@ import {
 import { classifySender, type Sender, type SenderBasis, type SenderConfig, type SenderFacts } from "./sender.js";
 import { MAX_ENTRIES_PER_SOURCE } from "../../contracts/extraction.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
-import { detailTexts } from "../../domain/kinds/details.js";
+import { proposalTexts, type ScanText } from "../../domain/kinds/proposal-texts.js";
 import { oneOffAnchor } from "./one-off.js";
 
 /**
@@ -92,7 +94,7 @@ import { oneOffAnchor } from "./one-off.js";
 /** Classes stored in `classification.classes`: the mandatory `payment` and the sensitive classes. */
 export type TouchedClass = "payment" | SensitiveClass;
 
-/** `contra-key`: a confirmed fact or trait on the same subject and key says another value (docs/memory.md §6). */
+/** `contra-key`: a confirmed fact or trait, or an open proposal of one, on the same subject and key says another value (docs/memory.md §6). */
 export type ContradictionId = "contra-supersedes" | "contra-overlap" | "contra-duplicate" | "contra-key";
 export type DoubtId =
   | "scan-truncated"
@@ -124,11 +126,6 @@ export interface Classification {
   error: string | null;
 }
 
-/** One scanned text and the field it came from (§5.4 `injection` field names). */
-export interface ScanText {
-  field: string;
-  text: string;
-}
 
 /** What §5.1 S reads of the stored source, and its sender facts (§4). */
 export interface SourceFacts {
@@ -146,6 +143,8 @@ export interface SourceFacts {
 export interface ClassifyContext {
   /** The proposal's own rule, excluded from the contradiction reads. */
   ruleId: string;
+  /** The proposal this one takes the key over from (D393, D410), excluded too: it is about to be replaced. */
+  replaces?: readonly string[];
   now: Date;
   search: Parameters<typeof duplicateCandidates>[3];
   approval: ApprovalConfig | undefined;
@@ -186,29 +185,6 @@ function classOf(pattern: ClassPatternId): TouchedClass {
   return cls;
 }
 
-/** The P texts of §5.1: statement, quote, source link, every keyword, every relation name and ref, speaker. */
-export function proposalTexts(request: ProposalInput): ScanText[] {
-  return [
-    { field: "statement", text: request.statement },
-    { field: "quote", text: request.source.quote },
-    ...(request.source.link === null || request.source.link === undefined ? [] : [{ field: "link", text: request.source.link }]),
-    ...request.keywords.map((text) => ({ field: "keywords", text })),
-    ...request.relations.flatMap((r) => [r.name, ...(r.ref === null ? [] : [r.ref])].map((text) => ({ field: "relations", text }))),
-    ...(request.speaker === null ? [] : [{ field: "speaker", text: request.speaker }]),
-    ...detailTexts(request.kind, request.details ?? null),
-    ...readingScanTexts(request.reading ?? null),
-  ];
-}
-
-/** Reading fields pass the same detectors as a statement (docs/memory.md, "Reading fields"). */
-function readingScanTexts(reading: ProposalInput["reading"]): ScanText[] {
-  if (reading === null || reading === undefined) return [];
-  return [
-    { field: "reading.context", text: reading.context },
-    ...reading.questions.map((q) => ({ field: "reading.questions", text: q.text })),
-    ...(reading.applies_when === null ? [] : [{ field: "reading.applies_when", text: reading.applies_when }]),
-  ];
-}
 
 /** `pd-email` anchored at each `@` (see ruleset.ts), linear in the text. */
 function hasEmail(text: string): boolean {
@@ -412,7 +388,7 @@ export function classifyFacts(
   const nearPatterns = source.near === undefined ? sPatterns : windowPatterns;
   const touched = new Set(pPatterns.map(classOf));
   const classes = (["payment", ...SENSITIVE_CLASSES] as const).filter((c) => touched.has(c));
-  const sensitiveInP = classes.some((c) => c !== "payment");
+  const sensitiveInP = pPatterns.some((id) => classOf(id) !== "payment" && !SENSITIVE_IGNORED_PATTERNS.includes(id));
 
   const contra: ContradictionId[] = [
     ...(request.supersedes === null ? [] : (["contra-supersedes"] as const)),
@@ -425,7 +401,8 @@ export function classifyFacts(
   const raised = new Set<MandatoryException>();
   if (touched.has("payment")) raised.add("payment");
   if (contra.length > 0) raised.add("contradiction");
-  if (external && (sensitiveInP || nearPatterns.length > 0)) raised.add("external-sensitive");
+  const sensitiveNear = nearPatterns.some((id) => !SENSITIVE_IGNORED_PATTERNS.includes(id));
+  if (external && (sensitiveInP || sensitiveNear)) raised.add("external-sensitive");
   if (detector.length > 0) raised.add("injection");
   if (request.source.kind === "manual") raised.add("unchecked-quote");
   if (doubts.length > 0) raised.add("uncertain");
@@ -684,16 +661,17 @@ export interface ContradictionMatches {
 export function contradictingRules(
   db: Db,
   query: ContradictionQuery,
-  context: Pick<ClassifyContext, "ruleId" | "now" | "search">,
+  context: Pick<ClassifyContext, "ruleId" | "replaces" | "now" | "search">,
 ): ContradictionMatches {
   const today = todayIn(context.search.zone, context.now);
   const keywords = new Set(query.keywords.map(normalize));
+  const exclude = excludedFrom(db, context);
   const open = db
     .prepare(
       `SELECT c.rule_id, c.relations, c.keywords, c.valid_from, c.valid_until FROM current_version c JOIN rule r ON r.id = c.rule_id
-        WHERE c.status = 'confirmed' AND c.rule_id <> ? ORDER BY r.seq`,
+        WHERE c.status = 'confirmed' AND c.rule_id NOT IN (SELECT value FROM json_each(?)) ORDER BY r.seq`,
     )
-    .all(context.ruleId) as OpenRuleRow[];
+    .all(JSON.stringify(exclude)) as OpenRuleRow[];
   const overlap = open
     .filter((rule) => {
       if (rule.valid_from > today || (rule.valid_until !== null && rule.valid_until <= today)) return false;
@@ -703,7 +681,7 @@ export function contradictingRules(
     })
     .map((rule) => rule.rule_id);
   const statement = normalize(query.statement);
-  const duplicate = duplicateCandidates(db, query, [context.ruleId], context.search, context.now, MAX_POSSIBLE_DUPLICATES)
+  const duplicate = duplicateCandidates(db, query, exclude, context.search, context.now, MAX_POSSIBLE_DUPLICATES)
     .filter((d) => (d.coverage ?? 0) >= DUPLICATE_COVERAGE || normalize(d.row.statement) === statement)
     .map((d) => d.row.rule_id);
   return { overlap, duplicate };
@@ -715,34 +693,26 @@ export function readContradictions(db: Db, request: ProposalRequest, context: Cl
   return [
     ...(matches.overlap.length > 0 ? (["contra-overlap"] as const) : []),
     ...(matches.duplicate.length > 0 ? (["contra-duplicate"] as const) : []),
-    ...(keyedContradictions(db, request, context.ruleId).length > 0 ? (["contra-key"] as const) : []),
+    ...(keyedContradictions(db, request, excludedFrom(db, context)).length > 0 ? (["contra-key"] as const) : []),
   ];
 }
 
-const KEYED: Readonly<Partial<Record<string, string>>> = { fact: "subject", trait: "person" };
+/**
+ * docs/memory.md §6: a fact or trait with `key` against the confirmed ones and the open proposals of the same kind on
+ * the same subject and key with another value (architecture.md §17.2 c2, V2), so two proposals that disagree both wait
+ * for a person. Without a key the check does not run (§3).
+ */
+export function keyedContradictions(db: Db, request: Pick<ProposalRequest, "kind" | "details">, exclude: readonly string[]): string[] {
+  return keyedOpposites(db, request.kind, request.details ?? null, exclude).map((x) => x.rule_id);
+}
 
 /**
- * docs/memory.md §6: a fact or trait with `key` against the confirmed ones of the same kind on the same
- * subject and key with another value. Without a key the check does not run (§3).
+ * The proposal itself and the proposals it replaces (D393, D410): a successor never contradicts its own predecessor.
+ * Intake files the successor before it writes `proposal_replaced`, so the context names it; a later `settle` reads it.
  */
-export function keyedContradictions(db: Db, request: Pick<ProposalRequest, "kind" | "details">, ruleId: string): string[] {
-  const holder = KEYED[request.kind];
-  const details = request.details as Record<string, unknown> | null | undefined;
-  if (holder === undefined || details === null || details === undefined) return [];
-  const key = details.key;
-  const subject = details[holder];
-  if (typeof key !== "string" || typeof subject !== "string") return [];
-  return (
-    db
-      .prepare(
-        `SELECT c.rule_id FROM current_version c JOIN rule r ON r.id = c.rule_id
-          WHERE c.status = 'confirmed' AND c.kind = ? AND c.rule_id <> ? AND c.details IS NOT NULL
-            AND json_extract(c.details, '$.${holder}') = ? AND json_extract(c.details, '$.key') = ?
-            AND json_extract(c.details, '$.value') IS NOT ? ORDER BY r.seq`,
-      )
-      .pluck()
-      .all(request.kind, ruleId, subject, key, details.value) as string[]
-  );
+function excludedFrom(db: Db, context: Pick<ClassifyContext, "ruleId" | "replaces">): string[] {
+  const replaced = db.prepare("SELECT rule_id FROM proposal_replaced WHERE by_rule_id = ?").pluck().all(context.ruleId) as string[];
+  return [context.ruleId, ...(context.replaces ?? []), ...replaced];
 }
 
 /** Entries resting on the source, this proposal included; a manual source counts nothing. */

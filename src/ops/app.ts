@@ -8,7 +8,11 @@ import Database from "better-sqlite3";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { grantExpired } from "../auth/scope-check.js";
+import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
+import { attest, type AttestContext } from "../decision/attest.js";
+import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
+import { RuleId } from "../domain/schemas.js";
+import type { LexicalOptions } from "../search/lexical/options.js";
 import type { AuthMode } from "../config/env.js";
 import { StartupError } from "../config/errors.js";
 import { ScopeName, type Config } from "../config/file.js";
@@ -24,7 +28,7 @@ import { keyIdOf } from "../keys/age.js";
 import { INSTANCE_KEY, type KeyDirectory } from "../keys/directory.js";
 import type { Logger } from "../log.js";
 import { BackfillAnswer, BackfillRequest, ExtractionStatus } from "../extraction/ops-schemas.js";
-import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer } from "./cli-eval.js";
+import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer, EvalUseAnswer } from "./cli-eval.js";
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
 import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
@@ -58,6 +62,8 @@ export interface MemoryOps {
   extractionBackfill(scope: string, requeue: BackfillRequest): BackfillAnswer;
   /** null when the service has no `GROUNDNOTE_EVAL_DIR`; a request never names a directory. */
   evalRun(scope: string | undefined): Promise<EvalRunAnswer | null>;
+  /** The use watch (eval/nutzen/SCHNITT.md §4); null without `GROUNDNOTE_EVAL_DIR`. */
+  evalUse(scope: string | undefined): Promise<EvalUseAnswer | null>;
   evalStatus(): EvalStatusAnswer;
   evalCheck(scope: string, fingerprint: string): EvalCheckAnswer;
   /** `status()` of every memory runner, for `/ops/feeders` and `doctor`. */
@@ -108,6 +114,14 @@ export interface OpsDeps {
   sealed: SealedOps | null;
   /** The key-holder channel for `keyholder list` (16.14 4d-1); absent where the service runs none. */
   channel?: KeyholderChannelView | undefined;
+  /** What `attest()` needs beyond the scope (architecture.md §17.6, `POST /ops/rules/:scope/:id/attest`). */
+  trust: {
+    lexical: LexicalOptions;
+    approval: AttestContext["structure"]["approval"];
+    publicUrl: string;
+    /** `access.agent_emails` in `cloudflare-access` mode (`agentApplicationEmails`), empty otherwise. */
+    agentApplicationEmails: ReadonlySet<string>;
+  };
 }
 
 
@@ -129,7 +143,7 @@ const CreateGrant = z.union([
       kind: z.literal("person"),
       email: z.email(),
       scopes: Scopes,
-      rights: z.array(z.enum(["read", "propose", "decide", "redact", "sealed-write", "sealed-release"])).min(1),
+      rights: z.array(z.enum(["read", "propose", "decide", "redact", "sealed-write", "sealed-release", "sealed-release-mcp"])).min(1),
       label: Label,
     })
     .strict(),
@@ -658,6 +672,19 @@ function registerMemoryOps(app: Hono, deps: OpsDeps): void {
       return c.json(EvalRunAnswer.parse(answer), 200);
     });
   });
+  app.post("/ops/eval/nutzen", async (c) => {
+    const body = await readJson(c);
+    const parsed = body.ok ? EvalRunBody.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const named = parsed.data.scope;
+    if (named !== undefined && !deps.scopes.exists(named)) return fail(400, "scope-unknown");
+    return exclusive(deps.lock, "eval", async () => {
+      const answer = await deps.memory.evalUse(named);
+      if (answer === null) return fail(409, "eval-dir-unset", { message: "set GROUNDNOTE_EVAL_DIR for the service" });
+      for (const s of answer.scopes) deps.log[s.error === null ? "info" : "warn"]("use-watch-run", { scope: s.scope, error: s.error, duration_ms: s.reported.duration_ms });
+      return c.json(EvalUseAnswer.parse(answer), 200);
+    });
+  });
   app.get("/ops/notion/verification", (c) => c.json(NotionVerification.parse(deps.memory.notionVerification()), 200));
   app.get("/ops/eval/status", (c) => c.json(EvalStatusAnswer.parse(deps.memory.evalStatus()), 200));
   app.post("/ops/eval/check", async (c) => {
@@ -666,6 +693,72 @@ function registerMemoryOps(app: Hono, deps: OpsDeps): void {
     if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
     if (!deps.scopes.exists(parsed.data.scope)) return fail(400, "scope-unknown");
     return c.json(EvalCheckAnswer.parse(deps.memory.evalCheck(parsed.data.scope, parsed.data.fingerprint)), 200);
+  });
+}
+
+const AttestBody = z.object({ version: z.number().int().min(1), quote: z.string().min(1).max(2000), as: z.email() }).strict();
+
+/**
+ * Check 1 of §17.6 for the CLI: `as` names an active person grant with `decide` and the scope. The ops socket is the
+ * operator's root of trust (section 11), so the named grant's e-mail is `decided_by_identity`. An e-mail of
+ * `access.agent_emails` is an agent application's (D431): it never decides, here as on `approval` (`identifyCaller`).
+ */
+function attestingGrant(deps: OpsDeps, email: string, scope: string): { ok: true; grant: Grant } | { ok: false; status: 403; code: "channel-not-allowed" | "scope-not-allowed" } {
+  const identity = email.toLowerCase();
+  const grant = deps.ops.listGrants().find((g) => g.kind === "person" && g.identity === identity);
+  const refused = grant === undefined || grantExpired(grant, deps.now()) || !grant.rights.includes("decide") || deps.trust.agentApplicationEmails.has(identity);
+  if (refused) return { ok: false, status: 403, code: "channel-not-allowed" };
+  if (!grant.scopes.includes(scope)) return { ok: false, status: 403, code: "scope-not-allowed" };
+  return { ok: true, grant };
+}
+
+function registerTrust(app: Hono, deps: OpsDeps): void {
+  app.post("/ops/rules/:scope/:id/attest", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const id = RuleId.safeParse(c.req.param("id"));
+    if (!id.success || scopeOfRuleId(id.data) !== scope.data) return fail(400, "validation-failed", { message: "invalid rule id" });
+    const body = await readJson(c);
+    const parsed = body.ok ? AttestBody.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const named = attestingGrant(deps, parsed.data.as, scope.data);
+    if (!named.ok) {
+      deps.log.warn("attest-refused", { scope: scope.data, rule: id.data, code: named.code });
+      return fail(named.status, named.code);
+    }
+    const grant = named.grant;
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    const now = deps.now();
+    const caller: Caller = { channel: "approval", grant, credential: { auth: grant.auth, identity: grant.identity } };
+    const context = {
+      grantId: grant.id,
+      identity: grant.identity,
+      now,
+      lexical: deps.trust.lexical,
+      structure: { approval: deps.trust.approval, scope: scope.data, zone: deps.facts.zone, log: deps.log },
+      publicUrl: deps.trust.publicUrl,
+    };
+    const result = db.transaction(() => {
+      const outcome = attest(db, { ruleId: id.data, version: parsed.data.version, quote: parsed.data.quote, via: "cli" }, context);
+      const refs = outcome.ok ? outcome.attested.refs : [outcome.error.current ?? ruleRef(id.data, parsed.data.version)];
+      logAccess([db], { caller, operation: "attest", outcome: outcome.ok ? 200 : outcome.error.status, crossScope: false, refs, at: now });
+      return outcome;
+    })();
+    if (!result.ok) {
+      deps.log.info("attest-refused", { scope: scope.data, rule: id.data, grant: grant.id, code: result.error.code });
+      const { status, code, ...extra } = result.error;
+      return fail(status, code, extra);
+    }
+    const { refs, wroteVersions, ...answer } = result.attested;
+    if (wroteVersions) deps.scopes.recordWrite(scope.data);
+    deps.log.info("attest", { scope: scope.data, ref: answer.ref, grant: grant.id, ask_id: answer.ask_id, refs: refs.length });
+    return c.json(answer, 200);
   });
 }
 
@@ -694,6 +787,7 @@ export function createOpsApp(deps: OpsDeps): Hono {
   registerFeeders(app, deps);
   registerSealed(app, deps);
   registerKeyholders(app, deps);
+  registerTrust(app, deps);
 
   app.notFound(() => fail(404, "not-found"));
   app.onError((error) => {

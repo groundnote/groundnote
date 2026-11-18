@@ -12,11 +12,15 @@ commands, the expected output, a check and a way back for every step.
 - Never publish the port of a `dev-token` instance on a public interface.
 - Never print, log or commit a token, a key from the key directory or the content of an `.env` file.
 - Ask the operator before anything that leaves the machine: a provider, a connector, a public URL.
+- Never run `groundnote rule attest` and never call `/ops/rules/*/attest`: only the operator confirms a statement, in
+  person at their own terminal.
+- Never call `/mcp` yourself (curl, a script, a client of your own) and never answer an elicitation of `rule_attest`:
+  only the person answers it, in the dialog of their own client. The server cannot tell your answer from theirs.
 - `groundnote doctor` is the check after every change; a red line names its own fix.
 
 ## If you are changing the code
 
-Requirements: Node.js 22 or newer and pnpm (the version in `package.json` → `packageManager`).
+Requirements: Node.js 22.13 or newer and pnpm (the version in `package.json` → `packageManager`).
 
 ```sh
 pnpm install

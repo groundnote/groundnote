@@ -11,6 +11,8 @@ export interface Visibility {
   today: string;
   asOf: string | null;
   includeProposals: boolean;
+  /** The default view (no `include_proposals` given): proposals it keeps out (architecture.md §17.2); absent: none. */
+  held?: (row: VersionRow) => boolean;
 }
 
 function validOn(row: VersionRow, day: string): boolean {
@@ -23,7 +25,7 @@ export function targetDay(visibility: Visibility): string {
 }
 
 /**
- * Rejected never; proposals only with `include_proposals`; confirmed and superseded versions when
+ * Rejected never; proposals only with `include_proposals` and not `held`; confirmed and superseded versions when
  * in force on the target day (`valid_from ≤ day < valid_until`) — a superseded rule stays in force
  * until its successor starts.
  */
@@ -32,7 +34,7 @@ export function isVisible(row: VersionRow, visibility: Visibility): boolean {
     case "rejected":
       return false;
     case "proposed":
-      return visibility.includeProposals;
+      return visibility.includeProposals && visibility.held?.(row) !== true;
     case "confirmed":
     case "superseded":
       return validOn(row, targetDay(visibility));

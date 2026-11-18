@@ -2,8 +2,9 @@ import { readFileSync, realpathSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import { accessKeySet } from "./auth/access-jwt.js";
+import { agentApplicationEmails, authSettings } from "./auth/credentials.js";
 import { lexicalOptions } from "./config/lexical.js";
-import { loadStartup, modelDirPermissionProblem, onRootDevice } from "./config/startup.js";
+import { loadStartup, onRootDevice } from "./config/startup.js";
 import type { RawEnv } from "./config/env.js";
 import { OpsStore, readDiscardedKeyIds } from "./db/ops-store.js";
 import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from "./db/scope-store.js";
@@ -30,18 +31,14 @@ import type { Logger } from "./log.js";
 import { jevClient } from "./search/rerank/jev-client.js";
 import { RerankStage } from "./search/rerank/stage-c.js";
 import type { SearchStages } from "./search/search.js";
-import { EmbedderHandle } from "./search/semantic/embedder.js";
-import { searchSettings } from "./domain/rules.js";
-import { passageIndex } from "./db/passages.js";
-import { startVectorIndexer, type VectorIndexer } from "./search/semantic/indexer.js";
-import { modelSpec } from "./search/semantic/models.js";
-import { SemanticStage } from "./search/semantic/stage-b.js";
-import { loadTransformersEmbedder } from "./search/semantic/transformers-embedder.js";
-import type { VectorIndexOps } from "./ops/app.js";
+import type { VectorIndexer } from "./search/semantic/indexer.js";
+import { scopeStoreOptions, semanticStage } from "./runtime/scope-wiring.js";
 import { readSealedReport, type SealedOps } from "./ops/sealed-app.js";
 import { chainKeys, listEpochs, type EpochOut } from "./sealed/chain-store.js";
 import { nodeReportFs } from "./sealed/integrity-report.js";
 import { newestManifest } from "./sealed/manifest-store.js";
+import { callerStoreFor } from "./sealed/caller-store.js";
+import { HolderJournals } from "./sealed/holder-journal.js";
 import { ChannelPresence, NonceWindow, SpawnBudget, type KeyholderChannelView } from "./sealed/channel.js";
 import { removedSealedScopes } from "./sealed/scope-guard.js";
 import { IMAGE_SSH_KEYGEN, resolveSshKeygen, verifySshSignature } from "./sealed/ssh-signature.js";
@@ -49,8 +46,7 @@ import { channelHolderOf, hostFacts, openKeyholderChannel } from "./http/keyhold
 import { readChannelTls } from "./keys/channel-tls.js";
 import { StartupError } from "./config/errors.js";
 import { verifyBackups } from "./backup/verify.js";
-import { extractionSettingsOf, memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
-import { rehashOnOpen } from "./extraction/ops.js";
+import { memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
 import { probeModel } from "./memory/models.js";
 import { memoryOps } from "./memory/ops.js";
 import { removeWorkLeftovers, replayIntoLive, retryPendingPurges, type ReplayDeps } from "./redaction/replay.js";
@@ -70,51 +66,6 @@ const PackageJson = z.object({ version: z.string().min(1) });
 function packageVersion(): string {
   const raw: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   return PackageJson.parse(raw).version;
-}
-
-interface Semantic {
-  b: SemanticStage;
-  vectorIndex: VectorIndexOps | null;
-  indexer: VectorIndexer | null;
-}
-
-/**
- * Stage b (docs/search/stages-b-c.md §5, §8): the embedder loads in the background, the indexer
- * catches up every scope that allows `local`. A missing package or model is a warning, not a refusal.
- */
-function semanticStage(config: Config, dataDir: string, scopes: ScopeStore, log: Logger, now: () => Date): Semantic {
-  const semantic = config.search.semantic;
-  const local = config.scopes.filter((s) => s.providers_allowed.includes("local")).map((s) => s.name);
-  const allowed = (scope: string): boolean => local.includes(scope);
-  if (!semantic.enabled) {
-    return { b: new SemanticStage({ handle: null, allowed, monotonic: () => performance.now(), log }), vectorIndex: null, indexer: null };
-  }
-  const spec = modelSpec(semantic.model);
-  const modelDir = modelDirPermissionProblem(config, dataDir);
-  const handle = new EmbedderHandle(spec, () =>
-    modelDir.problem === null
-      ? loadTransformersEmbedder(spec, modelDir.dir)
-      : Promise.resolve({ ok: false, reason: modelDir.problem.reason, detail: modelDir.problem.detail }),
-  );
-  void handle.ready.then((state) => {
-    if (state.state === "failed") log.warn("semantic-unavailable", { model: spec.id, reason: state.reason, detail: state.detail });
-    else log.info("semantic-ready", { model: spec.id });
-  });
-  const lexical = searchSettings(config).lexical;
-  const indexer = startVectorIndexer({
-    handle,
-    scopes: local,
-    exists: (s) => scopes.exists(s),
-    open: (s) => scopes.open(s),
-    prepare: (db) => passageIndex(db, lexical),
-    now,
-    log,
-  });
-  return {
-    b: new SemanticStage({ handle, allowed, monotonic: () => performance.now(), log }),
-    vectorIndex: { model: spec.id, scopes: local, available: () => handle.state.state === "ready", indexer },
-    indexer,
-  };
 }
 
 /**
@@ -234,20 +185,20 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const lexical = lexicalOptions(config.search.lexical, config.search.synonyms, config.search.languages);
   const mounts = env.requireMountedDirs ? { mountGuard: onRootDevice } : {};
   const replay: ReplayDeps = { ops, lexical, backup: config.backup, log, dataDir: env.dataDir, configured: config.scopes.map((s) => s.name), ...mounts };
-  const scopes = new ScopeStore({
-    dataDir: env.dataDir,
-    scopes: config.scopes.map((s) => s.name),
-    ops,
-    now,
-    log,
-    onWrite: (scope) => {
-      indexer?.notify(scope);
-    },
-    afterOpen: (scope, db) => {
-      replayIntoLive(replay, scope, db);
-    },
-    afterMigrate: rehashOnOpen(extractionSettingsOf(config), log),
-  });
+  const scopes = new ScopeStore(
+    scopeStoreOptions(config, {
+      dataDir: env.dataDir,
+      ops,
+      now,
+      log,
+      onWrite: (scope) => {
+        indexer?.notify(scope);
+      },
+      afterOpen: (scope, db) => {
+        replayIntoLive(replay, scope, db);
+      },
+    }),
+  );
   scopes.warnUnknownFiles();
   const semantic = semanticStage(config, env.dataDir, scopes, log, now);
   indexer = semantic.indexer;
@@ -266,7 +217,13 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const configured = config.scopes.map((s) => s.name);
   const lock = new BackupLock();
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null });
+  // One store for both listeners: the channel takes a `caller` value in, the release routes hand it out (16.17 4g-4).
+  const callerStore = callerStoreFor(config.sealed);
+  // Steps of the app that end before the listener and the scope files close (the MCP sessions, V3c).
+  const closing: (() => Promise<void>)[] = [];
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
+    closing.push(step);
+  } });
 
   const presence = new ChannelPresence();
   const epochsOf = (scope: string): EpochOut[] => (scopes.exists(scope) ? listEpochs(scopes.open(scope)) : []);
@@ -296,6 +253,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
             scopeDb: (scope) => (scopes.exists(scope) ? scopes.open(scope) : undefined),
             integrity: { report: () => readSealedReport(sealed, now()), manifest: () => newestManifest(ops.db) },
             log,
+            callers: callerStore,
+            journals: new HolderJournals(ops.db, log),
           },
         });
   } catch (error) {
@@ -324,6 +283,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       feeders,
       sealed,
       channel: channelView,
+      trust: { lexical, approval: config.approval, publicUrl: config.public_url, agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)) },
       memory: memoryOps({
         config,
         ops: ops.db,
@@ -385,11 +345,14 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     close: async () => {
       clearInterval(purgeRetry);
       clearInterval(expiry);
+      // Before the listener: an open session stream would keep its connection, and its question ends in the scope file.
+      for (const step of closing) await step();
       await publicListener.close();
       await stopFeeders();
       await stopMemory();
       await opsListener.close();
       await channel.listener?.close();
+      callerStore.clear();
       await indexer?.stop();
       await lock.idle();
       reranker.flush();

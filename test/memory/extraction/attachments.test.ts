@@ -317,8 +317,9 @@ describe("a quote from an attachment outside intake (D414)", () => {
     const waiting = await port.propose(extracted);
     if (waiting.outcome !== "waiting") throw new Error(waiting.outcome);
     expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
-    // Another value of the fact's key: the same key and value of the same mail would be the same statement (D437).
-    const textBody = EntryProposalBody.parse({ ...body, statement: "Die Lieferliste folgt im Anhang.", details: { ...(body.details as object), value: "Lieferliste im Anhang" } });
+    // Another key: the same key and value of the same mail would be the same statement (D437), another value of the same
+    // key a contra-key against the open proposal of the attachment quote (architecture.md §17.2 c2, V2).
+    const textBody = EntryProposalBody.parse({ ...body, statement: "Die Lieferliste folgt im Anhang.", details: { ...(body.details as object), key: "delivery_list", value: "Lieferliste im Anhang" } });
     const fromText = await port.propose({ ...extracted, body: textBody, source: { ...extracted.source, quote: TEXT_QUOTE } });
     expect(fromText).toMatchObject({ outcome: "created", status: "confirmed" });
     const agent = intakeForSurface(db, proposal({ source: { kind: "mail", id: MAIL, quote: QUOTE, link: null }, statement: "Graue Haken kommen erst im Mai." }), { ...intakeContext("agent:1", true, undefined), hold: false }, true);
@@ -494,7 +495,8 @@ describe("a mail over its job limit (D436)", () => {
   it("measures a giant mail from its segments alone: over 200 windows it waits without building a pack (security finding segments.ts)", async () => {
     const w = world();
     worlds.push(w);
-    storeMail(w, [1, 2, 3].map(() => file(LARGE(2).repeat(25), "text-layer")));
+    // A window never spans two parts, so 200 attachments and the mail text are 201 windows.
+    storeMail(w, Array.from({ length: 200 }, () => file(PARAGRAPH, "text-layer")));
     const candidates = vi.spyOn(w.entries, "candidates");
     expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
     expect(candidates).not.toHaveBeenCalled();

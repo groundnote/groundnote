@@ -10,7 +10,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "packageManager": "pnpm@11.10.0",
   "bin": {
@@ -21,12 +21,13 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "lint": "eslint .",
+    "lint": "node scripts/lint.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "dev": "tsx watch src/ops/cli.ts serve",
     "test:security": "vitest run test/security",
     "test:timed": "GROUNDNOTE_TEST_TIMED_ABSOLUTE=1 vitest run --project timed",
+    "test:image": "vitest run --project image",
     "docs:config": "tsx scripts/config-reference.ts",
     "docs:config:check": "tsx scripts/config-reference.ts --check",
     "mutation": "stryker run",
@@ -37,7 +38,9 @@
     "eval:prefilter": "tsx eval/prefilter/jev.ts",
     "eval:prefilter-gemini": "tsx eval/prefilter/gemini.ts",
     "eval:one-off-label": "tsx eval/one-off/label.ts",
-    "eval:one-off-suggest": "tsx eval/one-off/suggest.ts"
+    "eval:one-off-suggest": "tsx eval/one-off/suggest.ts",
+    "eval:nutzen": "tsx eval/nutzen/run.ts",
+    "eval:windows": "tsx eval/windows/run.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.6",

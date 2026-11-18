@@ -1,7 +1,7 @@
 import type { Db } from "../db/connection.js";
 import { parseSignedStatement, type Failure, type SignedBytes, type StatementCode, type Tier } from "./chain.js";
 import type { AttestationAnswer, VerifyTask } from "./channel.js";
-import { subjectOf } from "./meta.js";
+import { storedDates, subjectOf } from "./meta.js";
 import { notInFuture } from "./operation.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
@@ -75,7 +75,8 @@ const CHECK_CURRENT_GEN = "c.gen = (SELECT max(gen) FROM sealed_blob WHERE entry
  * The oldest current `standard` blob of the holder's chains in this scope without a `full` attestation of that holder, ok
  * or not, with the fields of P6; undefined when there is none. `created_at` orders it against the other scopes. `strict`
  * blobs wait for the interactive holder (PR 6). The blob is read only for the row chosen by the keys. `skip` are the
- * versions of this scope the holder deferred (16.14 4e-2); they are passed over and nothing else changes.
+ * versions of this scope the holder deferred (16.14 4e-2), also one whose answer it cannot read (5g); they are passed
+ * over by the query itself, before `LIMIT 1`, so a skipped oldest blob never hides the next one, and nothing else changes.
  */
 export function nextVerifyTask(db: Db, scope: string, holder: string, skip: readonly { sid: string; n: number }[] = []): { task: VerifyTask; createdAt: string } | undefined {
   const chains = [...holderKeys(db, holder).keys()];
@@ -104,7 +105,7 @@ export function nextVerifyTask(db: Db, scope: string, holder: string, skip: read
   const subject = sealedSubject(db, row.entry_id, row.n);
   if (subject === undefined) throw new Error("sealed: a version without its subject row seq 1");
   const sid = row.entry_id.slice(scope.length + 1);
-  const dates = db.prepare("SELECT statement, signature FROM sealed_version_dates WHERE entry_id = ? AND n = ?").get(row.entry_id, row.n) as { statement: string; signature: string } | undefined;
+  const dates = storedDates(db, row.entry_id, row.n);
   return {
     createdAt: row.created_at,
     task: {
@@ -128,7 +129,7 @@ export function nextVerifyTask(db: Db, scope: string, holder: string, skip: read
         document_date: row.document_date,
         size_bucket: row.size_bucket,
       },
-      dates: dates === undefined ? null : { statement: dates.statement, signature: dates.signature },
+      dates,
     },
   };
 }

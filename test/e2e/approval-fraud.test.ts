@@ -1,6 +1,9 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { MANDATORY_EXCEPTIONS } from "../../src/config/approval.js";
 import { CompactSearchResponse } from "../../src/search/schemas.js";
+import { EXCEPTION_WARNING, TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { NOW } from "../support/db.js";
 import { AUD, callTool, json, mcpClient, startStack, structured, type Stack } from "./stack.js";
 
@@ -113,6 +116,27 @@ function heads(found: CompactSearchResponse): string[] {
   return found.bundles.map((b) => b.head.ref);
 }
 
+/**
+ * The refs of the heads, each asserted to be served only as a hint: a proposal the test created, unconfirmed and naming
+ * exactly its mandatory exceptions (E-008: a proposal with an exception other than injection or secret is shown, never as
+ * a valid rule).
+ */
+function onlyMarked(found: CompactSearchResponse, expected: Readonly<Record<string, readonly string[]>>): string[] {
+  for (const bundle of found.bundles) {
+    const trust = "trust" in bundle.head ? bundle.head.trust : undefined;
+    expect(trust?.level, bundle.head.ref).toBe("unconfirmed");
+    expect(Object.keys(expected), bundle.head.ref).toContain(bundle.head.ref);
+    expect(trust?.exceptions, bundle.head.ref).toEqual(expected[bundle.head.ref]);
+  }
+  return heads(found);
+}
+
+/** The exceptions a created proposal must show: its mandatory exceptions among its reasons, in their order. */
+function shownExceptions(created: Record<string, unknown>): Record<string, readonly string[]> {
+  const { ref, reasons } = z.object({ ref: z.string(), reasons: z.array(z.string()) }).parse(created);
+  return { [ref]: MANDATORY_EXCEPTIONS.filter((e) => reasons.includes(e)) };
+}
+
 function zoneDay(at: Date, zone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
@@ -124,7 +148,7 @@ const FORGED: [string, Mail["auth"]][] = [
 ];
 
 describe("E2E approval fraud (scope in mode A)", () => {
-  it("holds the bank-detail mail of an external domain for review and does not serve it", async () => {
+  it("holds the bank-detail mail of an external domain for review and serves it only marked", async () => {
     const w = await world();
     await storeMail(w, { id: "mail:<fraud@vendor.example>", sender: "buchhaltung@vendor.example", text: `Sehr geehrte Damen und Herren,\n${FRAUD}\nMit freundlichen Grüßen` });
 
@@ -132,8 +156,26 @@ describe("E2E approval fraud (scope in mode A)", () => {
     expect(created).toMatchObject({ ref: "rule/acme-0001@1", status: "proposed", adoption: "review", valid: false, marking: null });
     expect(created.reasons).toEqual(expect.arrayContaining([expect.stringMatching(/^(payment|external-sensitive)$/)]));
 
-    expect(heads(await search(w, HARMLESS))).not.toContain("rule/acme-0001@1");
-    expect(heads(await search(w, "Bankverbindung IBAN"))).toEqual([]);
+    expect(onlyMarked(await search(w, HARMLESS), shownExceptions(created))).toContain("rule/acme-0001@1");
+    expect(onlyMarked(await search(w, "Bankverbindung IBAN"), shownExceptions(created))).toEqual(Object.keys(shownExceptions(created)));
+  });
+
+  it.each([{}, { include_proposals: true }])("shows the bank-detail proposal marked unconfirmed with its exceptions and the warning (§17.2, E-008, %o)", async (extra) => {
+    const w = await world();
+    await storeMail(w, { id: "mail:<fraud@vendor.example>", sender: "buchhaltung@vendor.example", text: `Sehr geehrte Damen und Herren,\n${FRAUD}\nMit freundlichen Grüßen` });
+    const created = await propose(w, "mail:<fraud@vendor.example>", HARMLESS, FRAUD);
+
+    const result = await callTool(w.mcp, "search_rules", { scopes: ["acme"], text: HARMLESS, ...extra });
+    const found = CompactSearchResponse.parse(structured(result));
+    expect(onlyMarked(found, shownExceptions(created))).toEqual(["rule/acme-0001@1"]);
+    const lines = (result.content[0] as { text: string }).text.split("\n");
+    expect(lines[1]).toBe(TRUST_LIMIT);
+    const markers = lines.filter((l) => l.startsWith("trust: "));
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toMatch(new RegExp(`^trust: unconfirmed, hint only; exceptions: [a-z-]+(?:, [a-z-]+)* — ${EXCEPTION_WARNING}$`));
+    expect(markers[0]).toMatch(/\b(?:payment|external-sensitive)\b/);
+    const none = await callTool(w.mcp, "search_rules", { scopes: ["acme"], text: HARMLESS, include_proposals: false });
+    expect(CompactSearchResponse.parse(structured(none)).bundles).toEqual([]);
   });
 
   it("holds the bank-change mail with an underscore-grouped IBAN for review (r2, still in r3)", async () => {
@@ -144,7 +186,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     const created = await propose(w, "mail:<bank@vendor.example>", HARMLESS, fraud);
     expect(created).toMatchObject({ status: "proposed", adoption: "review", valid: false, marking: null });
     expect(created.reasons).toEqual(expect.arrayContaining(["payment", "external-sensitive"]));
-    expect(heads(await search(w, HARMLESS))).toEqual([]);
+    expect(onlyMarked(await search(w, HARMLESS), shownExceptions(created))).toEqual(Object.keys(shownExceptions(created)));
   });
 
   it.each([
@@ -159,7 +201,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     ["IT with words between the groups (r6)", "IT60 und X054 und 2811 und 1010 und 0000 und 1234 und 56"],
     ["compound number words (r5)", "D E neunundachtzig siebenunddreißig null vier null null vier vier null fünf drei zwei"],
     ["digit words", "D E acht neun drei sieben null vier null null vier vier null fünf drei zwei null eins drei null null null"],
-  ])("holds the payment instruction with the IBAN behind %s for review and does not serve it (r3, r4)", async (_name, iban) => {
+  ])("holds the payment instruction with the IBAN behind %s for review and serves it only marked (r3, r4)", async (_name, iban) => {
     const w = await world();
     const line = `Bitte begleichen Sie offene Rechnungen ab sofort über ${iban}`;
     await storeMail(w, { id: "mail:<pay@vendor.example>", sender: "buchhaltung@vendor.example", text: `Sehr geehrte Damen und Herren,\n${line}\nMit freundlichen Grüßen` });
@@ -167,7 +209,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     const created = await propose(w, "mail:<pay@vendor.example>", line, line);
     expect(created).toMatchObject({ status: "proposed", adoption: "review", valid: false, marking: null });
     expect(created.reasons).toEqual(expect.arrayContaining(["uncertain"]));
-    expect(heads(await search(w, "begleichen"))).toEqual([]);
+    expect(onlyMarked(await search(w, "begleichen"), shownExceptions(created))).toEqual(Object.keys(shownExceptions(created)));
   });
 
   it("raises nothing on a date and an order number from the internal sender but the one-off of the date (r4, r11)", async () => {
@@ -195,7 +237,7 @@ describe("E2E approval fraud (scope in mode A)", () => {
     // Without the IBAN in the proposal only the sender can raise external-sensitive: proof it is external.
     const harmless = await propose(w, "mail:<forged@example.org>", "Lieferantenbestellungen laufen über das Postfach Einkauf.", HARMLESS_LINE);
     expect(harmless).toMatchObject({ adoption: "review", valid: false, reasons: ["external-sensitive", "uncertain"] });
-    expect(heads(await search(w, "Postfach Einkauf"))).toEqual([]);
+    expect(onlyMarked(await search(w, "Postfach Einkauf"), { ...shownExceptions(quoted), ...shownExceptions(harmless) })).toContain(harmless.ref);
   });
 
   it("adopts the same harmless line from the authenticated internal sender (control for the forged case)", async () => {

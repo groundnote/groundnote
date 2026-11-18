@@ -121,12 +121,12 @@ describe("adoption marking in every answer (docs/approval-modes.md §9)", () => 
     const read = (await body(response)) as { bundle: BundleOut; decisions: unknown[]; classification: unknown };
     expect(read.bundle.head.adoption).toEqual(AUTO);
     expect(read.decisions).toEqual([
-      expect.objectContaining({ kind: "confirm", origin: "auto", mode: "classified", decided_by: "policy@r14", version: 1, new_version: 2 }),
+      expect.objectContaining({ kind: "confirm", origin: "auto", mode: "classified", decided_by: "policy@r15", version: 1, new_version: 2 }),
     ]);
-    expect(read.classification).toEqual({ outcome: "auto", reasons: [], ruleset: "r14", mode: "classified", classified_at: NOW.toISOString() });
+    expect(read.classification).toEqual({ outcome: "auto", reasons: [], ruleset: "r15", mode: "classified", classified_at: NOW.toISOString() });
   });
 
-  it("writes adoption into the export frontmatter and names policy@r14 (<mode>) and retract in the history", async () => {
+  it("writes adoption into the export frontmatter and names policy@r15 (<mode>) and retract in the history", async () => {
     const s = await setup();
     await propose(s);
     const retracted = await s.f.app.request("/v1/rules/acme-0001/retract", {
@@ -138,7 +138,7 @@ describe("adoption marking in every answer (docs/approval-modes.md §9)", () => 
     const file = buildExport(s.db, { zone: "Europe/Berlin", now: NOW }).files.find((f) => f.name === "acme-0001.md");
     const text = file?.content.toString("utf8") ?? "";
     expect(text).toContain(`adoption: {"kind":"auto","at":"${NOW.toISOString()}"}`);
-    expect(text).toMatch(/- Decision confirm on version 1 → version 2 · 2026-11-05 13:00 CET · policy@r14 \(autonomous\)\n/);
+    expect(text).toMatch(/- Decision confirm on version 1 → version 2 · 2026-11-05 13:00 CET · policy@r15 \(autonomous\)\n/);
     expect(text).toMatch(/- Decision retract on version 2 → version 3 · 2026-11-05 13:00 CET · service:\d+\n {2}Reason: wrong\n/);
   });
 
@@ -174,10 +174,10 @@ describe("adoption marking in every answer (docs/approval-modes.md §9)", () => 
     expect(text).not.toContain("auto-adopted");
   });
 
-  it("lists rule_retract among exactly 20 tools with its verbatim description (AT4)", async () => {
+  it("lists rule_retract among exactly 26 tools with its verbatim description (AT4)", async () => {
     const s = await setup();
     const { tools } = await s.mcp.listTools();
-    expect(tools).toHaveLength(20);
+    expect(tools).toHaveLength(26);
     expect(tools.find((t) => t.name === "rule_retract")?.description).toBe(RULE_RETRACT_DESCRIPTION);
     expect(tools.map((t) => t.name).filter((n) => /confirm|reject|revoke|review|decide|approve|archive|revert/.test(n))).toEqual([]);
     for (const tool of tools) {

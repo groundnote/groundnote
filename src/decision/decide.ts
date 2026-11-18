@@ -3,11 +3,13 @@ import type { Db } from "../db/connection.js";
 import { ftsRow, reindexRule } from "../db/fts.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
+import { successorOf } from "../domain/replaced.js";
 import { Day, Instant, Keywords, Relation, RuleIdInput } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import { Reading } from "../contracts/kinds.js";
 import { personReading } from "../domain/kinds/reading.js";
 import { releaseLinksAt, type PolicyContext } from "../structure/policy/adopt.js";
+import { closeAsks } from "../trust/asks.js";
 
 export const Change = z
   .object({
@@ -27,7 +29,9 @@ export const Change = z
   .strict();
 
 const Version = z.number().int().positive();
-const Reason = z.string().min(1).max(1000);
+/** `attest:` marks a confirmation on use (architecture.md §17.6); only `attest()` (V3b) writes it, never a form or API reason. */
+export const notAttest = (reason: string): boolean => !reason.startsWith("attest:");
+const Reason = z.string().min(1).max(1000).refine(notAttest, { message: "reason must not start with attest:" });
 
 export const DecisionRequest = z.discriminatedUnion("decision", [
   z.object({ decision: z.literal("confirm"), version: Version, change: Change.optional(), reason: Reason.optional() }).strict(),
@@ -315,6 +319,14 @@ function review(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { 
   return { ok: true, decided: { ref: ruleRef(row.rule_id, next.version), status: "confirmed", refs: [ruleRef(row.rule_id, next.version)], wroteVersions: true } };
 }
 
+/** How a person's decision closes an open ask: `review` confirms an adopted rule, `revoke` ends a confirmed one. */
+const ASK_OUTCOME: Readonly<Record<DecisionRequest["decision"], "confirmed" | "rejected">> = {
+  confirm: "confirmed",
+  review: "confirmed",
+  reject: "rejected",
+  revoke: "rejected",
+};
+
 /**
  * Section 6.4 for a rule in an admitted scope: state checks in contract order, then the new
  * version(s), the `decision` row and the FTS rows. The only writer of `confirmed`, `rejected` and
@@ -323,19 +335,13 @@ function review(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { 
 export function decide(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
   return db.transaction((): DecideResult => {
     const result = decideRule(db, ruleId, request, context);
-    if (result.ok) releaseLinksAt(db, { ...context.structure, now: context.now }, ruleRef(ruleId));
+    if (!result.ok) return result;
+    releaseLinksAt(db, { ...context.structure, now: context.now }, ruleRef(ruleId));
+    // The open ask of the rule ends with this person's decision, the one just written (§17.6), also from bulk.
+    const decisionId = db.prepare("SELECT max(id) FROM decision WHERE rule_id = ?").pluck().get(ruleId) as number;
+    closeAsks(db, ruleId, { outcome: ASK_OUTCOME[request.decision], decisionId, closedBy: context.grantId, at: context.now.toISOString() });
     return result;
   })();
-}
-
-/**
- * The replacement of this proposal (D393, D410): the successor that took its key over, where the decision goes, or
- * none when a newer source version no longer said it; then there is nothing left to decide.
- */
-function replacedBy(db: Db, ruleId: string): { id: string | null; version: number | null } | undefined {
-  return db
-    .prepare("SELECT x.by_rule_id AS id, c.version FROM proposal_replaced x LEFT JOIN current_version c ON c.rule_id = x.by_rule_id WHERE x.rule_id = ?")
-    .get(ruleId) as { id: string | null; version: number | null } | undefined;
 }
 
 function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: DecideContext): DecideResult {
@@ -345,7 +351,8 @@ function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: D
     if (tombstoneOf(db, ruleRef(ruleId)) !== undefined) return { ok: false, error: { status: 409, code: "redacted" } };
     if (row.status === "rejected" || row.status === "superseded") return conflict("already-decided", row);
     if (request.version !== row.version) return conflict("version-outdated", row);
-    const successor = replacedBy(db, ruleId);
+    // Replaced (D393, D410): the decision goes to the successor, or nothing is left to decide without one.
+    const successor = successorOf(db, ruleId);
     if (successor !== undefined) {
       if (successor.id === null || successor.version === null) return { ok: false, error: { status: 409, code: "source-version-replaced" } };
       return { ok: false, error: { status: 409, code: "proposed-again", current: ruleRef(successor.id, successor.version) } };

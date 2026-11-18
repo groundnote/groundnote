@@ -3,6 +3,11 @@
 > The sealed store is not for production data yet: the `sealed` block stays out of a production `groundnote.json`
 > until it is complete ([architecture.md §16.14](../architecture.md)). This guide is for a test instance with
 > invented values.
+>
+> The first release ships the sealed store
+> without the interactive holder: its window and local socket, `lock` and `delete`, intake and the DMS, `display`
+> and `restore` follow in a later release. Every chain names an interactive holder, and until then no software
+> answers for it, so `groundnote sealed revocations status` names it as without a receipt and exits 1 (step 3).
 
 The key-holder channel is the HTTPS listener a key holder dials to fetch its chains. It listens on a private
 interface only, and the holder trusts the host by the pin of the channel's key, never by a certificate authority.
@@ -202,7 +207,12 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    `sealed-verify-transient`. Any other failure of `age` counts as a finding about the blob. A
    statement that names a strict epoch the holder has not pinned yet only defers its blob (event
    `sealed-dates-pin-behind`, no alarm) until the pin moved; a blob whose set the holder has not pinned waits as well
-   and raises `sealed-blob-set-pin-overdue` after 24 hours. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file
+   and raises `sealed-blob-set-pin-overdue` after 24 hours. A blob whose answer is longer than the holder reads (only
+   a host sealing beyond the 20 MiB ceiling of `max_document_bytes`, such as a newer host than the holder; `reason`
+   `bound`: update the holder to the host's version) or that arrives too slowly three rounds in a row (`reason`
+   `slow`: a large document needs about 6.7 Mbit/s between holder and host) is passed over until the holder restarts,
+   with the alarm `sealed-blob-too-large` once per blob. Once 16 such blobs fill the list the holder passes over, it
+   verifies nothing further until a restart and raises `sealed-verify-stalled`. The days it has seen signed are pinned in `state_dir/date-pins.json`; a `state_dir` made before this file
    existed does not start (`sealed-holder-state-corrupt`) until `keyholder reset-state`.
 
    The first start in an empty `state_dir` is a **fresh state**: a new state id, every core file written, and the
@@ -284,7 +294,9 @@ never be lifted by `resume`, since the lists arrive on this path.
 
    Exit 0 means every holder receipted every revocation. A holder that is down, unknown in `direct.json` or has
    a new state is named with `WARNING sealed-revoke-unreceipted` and exit 1: until it is receipted, set the holder stop
-   on its machine if an operation must not release, then run `resend`.
+   on its machine if an operation must not release, then run `resend`. In the first release the interactive holder
+   of every chain is named that way on every run (`no-address`, or `unreachable` or `mismatch` where `direct.json`
+   gives it an address), so `status` exits 1 there; read the lines of the always-on holders.
 
 4. After `sealed chain pin` adds a holder, and after `keyholder reset-state` or a restore, the holder lacks the
    revocations and the list for its new state. `pin` names the holder and the command; the list needs Touch ID,

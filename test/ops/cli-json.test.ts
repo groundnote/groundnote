@@ -343,11 +343,11 @@ const STRINGIFY_ALLOWLIST: Readonly<Record<string, number>> = {
  * review).
  */
 const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
-  "cli.ts": { count: 1, source: "the one sink: io.stdout of every command, written to process.stdout" },
+  "cli.ts": { count: 2, source: "the one sink: io.stdout of every command, written to process.stdout; whether it is a terminal (rule attest)" },
   "cli-backup-run.ts": { count: 4, source: "jsonLine of the host's answers and the CLI's own run report" },
   "cli-commands.ts": { count: 4, source: "jsonLine of the host's answers and the CLI's own reports" },
   "cli-config.ts": { count: 4, source: "jsonLine, or the CLI's own config path, approval URL and version" },
-  "cli-eval.ts": { count: 3, source: "jsonLine of the CLI's own eval reports" },
+  "cli-eval.ts": { count: 4, source: "jsonLine of the CLI's own eval reports" },
   "cli-grants.ts": { count: 2, source: "jsonLine of the host's answer; the grant token, printed only in the bearer format" },
   "cli-io.ts": { count: 1, source: "emit: jsonLine of the host's answer" },
   "cli-memory.ts": { count: 1, source: "connector, token and received_at of the verification answer after visible()" },
@@ -369,11 +369,12 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
  * sink fails here until it is listed and reviewed (S2 of the security review of this PR).
  */
 const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
-  "cli.ts": { count: 2, source: "the one sink: io.stderr of every command, and the CLI's own start error" },
+  "cli.ts": { count: 3, source: "the one sink: io.stderr of every command, and the CLI's own start error; whether it is a terminal (rule attest)" },
+  "cli-trust.ts": { count: 8, source: "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal" },
   "cli-backup-run.ts": { count: 14, source: "run, probe and verify texts of the host after visible(); the CLI's own dead-man lines from groundnote.json" },
   "cli-commands.ts": { count: 11, source: "backup verify after visible(); export and restore lines from the local machine" },
   "cli-config.ts": { count: 3, source: "the CLI's own config file and path" },
-  "cli-eval.ts": { count: 8, source: "scope, error, cause, fingerprint and time of the host after visible(); metrics and outcomes are enums" },
+  "cli-eval.ts": { count: 11, source: "scope, error, cause, fingerprint and time of the host after visible(); metrics, outcomes and use watch errors are enums, its numbers integers" },
   "cli-feeders.ts": { count: 2, source: "user_code, verification_uri and mailbox of the host after visible()" },
   "cli-grants.ts": { count: 5, source: "grant id, identity, fingerprint and label of the host after visible(); scope names and ids from argv" },
   "cli-holder.ts": { count: 7, source: "the holder's own run report; an alarm detail after visible(); the gate's switch and the seq and time of manifest.json, parsed by its schema, the time after visible()" },
@@ -391,6 +392,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-op.ts": { count: 9, source: "the operation rendered through visible(); alarm details after visible(); pinned fingerprints; holder ids of the pinned chains" },
   "cli-sealed-pin.ts": { count: 24, source: "statements checked by the statement schemas, fingerprints computed here, the draft through printable(); a stop after visible(); holder ids of pinned epochs" },
   "cli-sealed-revocations.ts": { count: 6, source: "holder ids of the pinned chains, state ids checked by StateId, the CLI's own counts, reasons and list hashes" },
+  "cli-sealed-setup-check.ts": { count: 1, source: "the CLI's own lines; the forwardagent value, account and path through shown(), the host argument checked to hold no blank, control or format character" },
   "cli-sealed.ts": { count: 18, source: "instance, fingerprints, times and holders of the host after visible(); statements checked by the statement schemas" },
   "cli-vector-index.ts": { count: 3, source: "scope, model and last_error of the host after visible()" },
   "doctor/run.ts": { count: 4, source: "message and remedy of each finding after visible(); the CLI's own counts" },
@@ -403,6 +405,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
 const PROMPT_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
   "cli-config.ts": { count: 1, source: "the CLI's own key name of cli.json" },
   "cli-io.ts": { count: 2, source: "the Stdin interface" },
+  "cli-trust.ts": { count: 1, source: "rule attest: a fixed prompt with the rule id and the e-mail checked by their schemas" },
   "cli-sealed-manifest.ts": { count: 1, source: "a fixed prompt with the draft's seq and the CLI's own group names" },
   "cli-sealed-create.ts": { count: 1, source: "a fixed prompt" },
   "cli-sealed-op.ts": { count: 1, source: "a fixed prompt" },

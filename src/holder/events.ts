@@ -1,10 +1,14 @@
 import { z } from "zod";
 import { ScopeName } from "../config/scope-name.js";
 import { Instant } from "../domain/schemas.js";
+import type { ReleaseTask } from "../sealed/channel.js";
 import { HolderId } from "../sealed/statements.js";
 import { EventCode, holderEvent, SPOOL_FILE, type EventInput } from "./event-schema.js";
 import type { HttpsTransport } from "./https.js";
+import type { HeldOutcome, RefusedOutcome } from "./outcomes.js";
 import type { PinAlarm } from "./pins.js";
+import type { Denied } from "./release.js";
+import type { CallerRelease, EndpointRelease } from "./sinks.js";
 import { readSpool, SerialWriter, type OpenedState } from "./state.js";
 
 /**
@@ -66,6 +70,89 @@ export function alarmEvents(alarms: readonly PinAlarm[], once: BoundedOnce): Eve
   const rest = groups.slice(MAX_ALARM_EVENTS).reduce((sum, group) => sum + group.length, 0);
   if (rest > 0) events.push(rest === 1 ? { code: "sealed-holder-alarms" } : { code: "sealed-holder-alarms", count: rest });
   return events;
+}
+
+/**
+ * The alarms a host can raise without a signature (16.18 4i-6b, w9): a blob, a structure or dates it serves differently
+ * under an operation and a confirmation it holds already; `sealed-dates-mismatch` needs no signature at all, since a
+ * pinned version's other or missing statement or days deny. Each goes out once per operation and code in the process;
+ * every other alarm of a denial goes out each time.
+ */
+export const UNSIGNED_ALARMS: ReadonlySet<string> = new Set(["sealed-dates-pin-behind", "sealed-blob-mismatch", "sealed-blob-structure", "sealed-dates-mismatch"]);
+
+/**
+ * The host's codes of a 409 for an outcome that an event names as they are (S1 of the 4i-6a security review);
+ * `sealed-outcome-journal-behind` has its own event and never comes here.
+ */
+export const REFUSED_CODES: ReadonlySet<string> = new Set(["sealed-outcome-exists"]);
+
+/** The reason of an event for a host's code outside a fixed list or the form of a code. */
+export const OTHER_CODE = "other";
+
+/** What one release answered, by its sink. */
+export type ReleaseAnswer = { sink: "endpoint"; result: EndpointRelease } | { sink: "caller"; result: CallerRelease };
+
+type Place = Pick<EventInput, "scope" | "op" | "ref">;
+
+const placeOf = (task: Pick<ReleaseTask, "scope" | "op" | "ref">): Place => ({ scope: task.scope, op: task.op, ref: task.ref });
+
+/**
+ * A denial: `sealed-release-denied` with its code as reason (w24 tells by it), and its alarm (w9). A denial from the
+ * memory names, and is throttled by, the request that was checked, not the one that asked again under its release id.
+ */
+function deniedEvents(asked: Place, denied: Denied, once: Pick<BoundedOnce, "first">): EventInput[] {
+  const place = denied.checked === undefined ? asked : placeOf(denied.checked);
+  const events: EventInput[] = [{ code: "sealed-release-denied", ...place, reason: denied.code }];
+  const { alarm } = denied;
+  if (alarm !== null && (!UNSIGNED_ALARMS.has(alarm) || once.first(`release-alarm ${place.op ?? ""} ${alarm}`))) events.push({ code: alarm, ...place });
+  return events;
+}
+
+/** What a sink came to after the release: an endpoint that failed (c1 of 4i-4), a delivery not reported (w16), a `caller` value the host did not take. */
+function sinkEvents(place: Place, answer: ReleaseAnswer): EventInput[] {
+  if (answer.sink === "caller") {
+    const { result } = answer;
+    if (result.verdict === "denied" || result.delivery.delivered) return [];
+    return [{ code: "sealed-caller-undelivered", ...place, reason: result.delivery.code }];
+  }
+  const { result } = answer;
+  if (result.verdict === "denied") return [];
+  if (!result.delivery.delivered) return [{ code: "sealed-endpoint-failed", ...place, reason: result.delivery.code }];
+  return result.reported ? [] : [{ code: "sealed-release-unreported", ...place }];
+}
+
+/**
+ * The events of one release (proposal §5.7, a6; 16.18 4i-6b, w11, w9, w15, w16, w24), from the task's scope, `op` and
+ * `ref` and the codes of what it answered, never a value, label or subject: `sealed-release` once per entry and
+ * requester in the process, a denial with its code and its alarm, and what the sink came to.
+ */
+export function releaseEvents(task: Pick<ReleaseTask, "scope" | "op" | "ref" | "requester">, answer: ReleaseAnswer, once: Pick<BoundedOnce, "first">): EventInput[] {
+  const place = placeOf(task);
+  if (answer.result.verdict === "denied") return deniedEvents(place, answer.result, once);
+  const entry = task.ref.replace(/@\d+$/, "");
+  const first: EventInput[] = once.first(`release ${entry} ${task.requester.grant}`) ? [{ code: "sealed-release", ...place }] : [];
+  return [...first, ...sinkEvents(place, answer)];
+}
+
+/** A spool found broken by a release, also after its value was delivered (w12, S4 of the 4i-6a security review): once per release id. */
+export function spoolBrokenEvents(task: Pick<ReleaseTask, "scope" | "op" | "ref" | "release_id">, once: Pick<BoundedOnce, "first">): EventInput[] {
+  return once.first(`spool-broken ${task.release_id}`) ? [{ code: "sealed-holder-outcome-spool-broken", ...placeOf(task) }] : [];
+}
+
+/**
+ * An outcome the host answered 409 and the holder dropped (w13): `sealed-holder-journal-behind` (d4), or
+ * `sealed-release-outcome-refused` for a `released` one (S3); the host's code only from `REFUSED_CODES` (S1).
+ */
+export function refusedEvents(refused: RefusedOutcome): EventInput[] {
+  if (refused.code === "sealed-outcome-journal-behind") return [{ code: "sealed-holder-journal-behind" }];
+  if (refused.outcome !== "released") return [];
+  return [{ code: "sealed-release-outcome-refused", reason: refused.code !== null && REFUSED_CODES.has(refused.code) ? refused.code : OTHER_CODE }];
+}
+
+/** An outcome answered 4xx but 409 that holds up the spool (w14): once per release id, the host's code bounded to the form of a code. */
+export function heldEvents(held: HeldOutcome, once: Pick<BoundedOnce, "first">): EventInput[] {
+  if (!once.first(`outcome-held ${held.release_id}`)) return [];
+  return [{ code: "sealed-holder-outcome-held", reason: held.code !== null && EventCode.safeParse(held.code).success ? held.code : OTHER_CODE }];
 }
 
 export class Notifier {

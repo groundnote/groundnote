@@ -14,7 +14,7 @@ import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/d
 
 const PAGE = "notion:9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b";
 const SEARCH = searchSettings(parseConfig(validConfig()));
-const SPEC = { ...MODELS["bge-m3"], dims: 4 };
+const SPEC = { ...MODELS["granite-embedding-311m-multilingual-r2"], dims: 4 };
 const log = { info: () => undefined, warn: () => undefined, error: () => undefined } as never;
 const opened: Stores[] = [];
 afterEach(() => {

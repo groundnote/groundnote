@@ -55,6 +55,12 @@ const SealedPurpose = z
  * `src/sealed/operation.ts`, D427). Repeated here because the config may not import `src/sealed`; a test ties both.
  */
 export const OPERATION_MAX_DAYS_CEILING = 7;
+/** The default and the ceiling of `release.auto_wait_s`: how long a release request waits for the holder's outcome (16.17 4g-2). */
+export const AUTO_WAIT_S_DEFAULT = 20;
+export const AUTO_WAIT_S_CEILING = 30;
+/** The default and the ceiling of `release.delivery_ttl_s`: how long the host holds a `caller` value for its grant (16.17 4g-4). */
+export const CALLER_TTL_S_DEFAULT = 30;
+export const CALLER_TTL_S_CEILING = 120;
 
 const SealedRelease = z
   .object({
@@ -65,6 +71,20 @@ const SealedRelease = z
       .max(OPERATION_MAX_DAYS_CEILING)
       .default(OPERATION_MAX_DAYS_CEILING)
       .meta({ description: "Days an operation may run after it was drafted and after its signer's clock; only lowers the bound of 7 days the signer tool and the holders hold." }),
+    auto_wait_s: z
+      .number()
+      .int()
+      .min(0)
+      .max(AUTO_WAIT_S_CEILING)
+      .default(AUTO_WAIT_S_DEFAULT)
+      .meta({ description: "Seconds a release request waits for the key holder's outcome before it answers `202 release-pending`; 0 answers at once. 20 unless set, never more than 30." }),
+    delivery_ttl_s: z
+      .number()
+      .int()
+      .min(1)
+      .max(CALLER_TTL_S_CEILING)
+      .default(CALLER_TTL_S_DEFAULT)
+      .meta({ description: "Seconds the host holds a value released to the sink `caller` in memory for the requesting grant's one fetch; then it is zeroed. 30 unless set, never more than 120." }),
   })
   .strict();
 
@@ -137,7 +157,7 @@ export const SealedConfig = z
       .record(PurposeCode, SealedPurpose)
       .default({})
       .meta({ description: "Purposes an operation may name, by code, such as `tax-filing`; an operation with a code not listed is refused. None unless set." }),
-    release: SealedRelease.default({ operation_max_days: OPERATION_MAX_DAYS_CEILING }).meta({ description: "Bounds of releases under signed operations." }),
+    release: SealedRelease.default({ operation_max_days: OPERATION_MAX_DAYS_CEILING, auto_wait_s: AUTO_WAIT_S_DEFAULT, delivery_ttl_s: CALLER_TTL_S_DEFAULT }).meta({ description: "Bounds of releases under signed operations." }),
     channel: SealedChannel.optional().meta({ description: "The key-holder channel on a private interface (HTTPS, holders pin its key); closed unless set." }),
     integrity: SealedIntegrity.optional().meta({
       description: "The host's integrity report, written by the root-owned reporter on the host (architecture.md §16.16); not read unless set, and doctor fails while `channel` is set without it.",

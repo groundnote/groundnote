@@ -48,9 +48,24 @@ HMAC-SHA-256 with the reporter's own key.
   those below `/etc/ssh`: a file there the account cannot read stands as `refused` `unreadable` without owner and
   mode, as sshd cannot read it either. `id` gives it the account's groups. An account without a shell is listed too
   once it has such a file, since sshd takes its keys for tunnels. Leave `user_allow_other` out of `/etc/fuse.conf`
-  (`grep -n '^[[:space:]]*user_allow_other' /etc/fuse.conf` shows nothing): with it, an account's FUSE mount is
-  visible to other processes, and its daemon may answer the reporter otherwise than sshd. The report binds
-  `/etc/fuse.conf` under `files.fuse`, so a later change shows. A key file reached through a magic link below
+  (`grep -n '^[[:space:]]*user_allow_other' /etc/fuse.conf` shows nothing) and `allow_sys_admin_access` of the `fuse`
+  module at `N` (`cat /sys/module/fuse/parameters/allow_sys_admin_access` shows `N`; while the module is not loaded,
+  `grep -rni 'allow.sys.admin.access' /etc/modprobe.d /run/modprobe.d /usr/local/lib/modprobe.d /usr/lib/modprobe.d
+  /lib/modprobe.d /proc/cmdline` shows nothing at all, a comment or the value `N` included, since the reporter does not
+  read modprobe's syntax and stops at any mention; or load the module with `sudo modprobe fuse`, after which the value
+  in `/sys` counts, but not on a kernel before 6.0, which has no such value, where only removing the mention helps):
+  with
+  either, an account's FUSE mount is visible to other processes, and its daemon may answer the reporter otherwise than
+  sshd, so the reporter writes no report while one is set (exit 10). `/etc/fuse.conf` must be root's alone
+  (`sudo chown root:root /etc/fuse.conf`, `sudo chmod go-w /etc/fuse.conf`; `/etc` and `/` are checked earlier with
+  the configuration's directory, exit 3), and so must the directories of
+  modprobe.d, every file in them and every symlink's target with its directories; a symlink to exactly `/dev/null`
+  (a masked file) and a subdirectory of root are passed over, as kmod does. A FUSE mount an account made with
+  `allow_other` while the option was set stops the run as well until it is unmounted, also one in the mount namespace
+  of a running sshd with `PrivateTmp=` or `ProtectSystem=` (restart sshd);
+  `awk '$3 ~ /^fuse(blk)?(\.|$)/ && $4 ~ /allow_other/ && $4 !~ /user_id=0(,|$)/' /proc/self/mounts` lists such
+  mounts. FUSE mounts of root, such as `lxcfs` or `snapfuse`, are fine. The report binds `/etc/fuse.conf` under
+  `files.fuse`, so a later change shows. A key file reached through a magic link below
   `/proc` (such as `/proc/self/root/…`) stands as `refused` `unsafe-path`; when the link or a symlink loop is a
   directory on the way, such as `~/.ssh`, owner and mode stay empty as well. Other paths below `/proc` the account
   may not open, such as `map_files` or a process hidden by `hidepid`, stand as `refused` `unreadable`. None of these stops the run. An empty shell in `/etc/passwd` counts as `/bin/sh`, a
@@ -366,6 +381,7 @@ the cause; the exit code tells its kind:
 | 7 | A list is longer than the report holds (the message names it), or `report.json` would exceed 64 KiB |
 | 8 | `fs.protected_hardlinks` is not 1: `sudo sysctl -w fs.protected_hardlinks=1`, and keep it in `/etc/sysctl.d/` if it was turned off there |
 | 9 | The sshd configuration sets `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser`, `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand`, `AuthorizedPrincipalsCommandUser`, `HostbasedAuthentication`, `IgnoreRhosts`, `IgnoreUserKnownHosts`, `GSSAPIAuthentication` or `PubkeyAuthentication`, or has an `Include`, inside a `Match` block on another criterion than `User`, `Group` or `All` (the message names file and line); or an `Include` names files outside `/etc/ssh/sshd_config.d/` (also with `..` or into a subdirectory); or `/etc/ssh/sshd_config.d` is a symlink or holds something that is neither a file, a symlink nor a directory, such as a FIFO or a device (the message names it); or `sshd_config`, a file in `sshd_config.d/` or the file a symlink there leads to is not a regular file (a FIFO, device or directory), or root does not own it or group or others may write it; or `sshd_config.d`, `/etc/ssh`, `/etc`, `/` or a directory or symlink on the way to such a file is not root's alone, a directory group or others may write counting with the sticky bit too; or the way leads below `/proc`, `/sys` or `/dev` (the message names the file and what is wrong: `sudo chown root:root <path>`, `sudo chmod go-w <path>`, or put the file itself into `sshd_config.d/`); or the kernel has no `openat2` (Linux before 5.6) or a seccomp filter refuses it; or a line is written in a form where sshd could read it otherwise than the report: a NUL or CR byte (Windows line ends), a line that begins with `=`, a quote, backslash or `#` comment behind `Match` or `Include`, a keyword that is not a letter, then letters or digits, followed by blanks or one `=`; or `sshd -T` prints no line for one of these keywords (the message names it), which an sshd that is too old or patched may do. Such a value holds for some connections only, or the report cannot be sure what sshd reads: set it globally or in a `Match User` or `Match Group` block, write each `Match` and `Include` line plainly with any comment on a line of its own, keep the configuration in `sshd_config` and a real `sshd_config.d/` directory of plain files, and convert Windows line ends with `sudo sed -i 's/\r$//' <file>`. Exit 9 also when the sshd unit (`ssh.service`, `sshd.service`) starts sshd in a way the report cannot read; the message names the unit or file and what it found. Its command line: an `-o` that sets one of the seven values above, `Match` or `Include` (set it in `sshd_config` instead); `-f` with another file than `/etc/ssh/sshd_config`; `-o` or `-f` without a value; another argument than `-D`, `-e`, `-q`, `-4`, `-6`, `-f` and `-o Keyword=value` (write `-p 2222` as `-o Port=2222`); another variable than `$SSHD_OPTS`, `$OPTIONS` or RHEL 8's `$CRYPTO_POLICY`, or one in braces; any `Environment=` on the unit, or such a variable removed by `UnsetEnvironment=` or set by `systemctl set-environment` (put options into its environment file instead, and remove the `Environment=` line from the drop-in); an `EnvironmentFile=` path with `*`, `?`, `[`, a blank or `..` (name the file plainly); an `ExecStart=` that does not start sshd under its own path, or more than one. Its namespace, also while the unit is stopped, since its next start applies it: any of `RootDirectory=`, `RootImage=`, `BindPaths=`, `BindReadOnlyPaths=`, `TemporaryFileSystem=`, `InaccessiblePaths=`, `MountImages=`, `ExtensionImages=`, `ExtensionDirectories=`, `PassEnvironment=`, `PAMName=` or `WorkingDirectory=` set, or `ProtectHome=` other than `no` or `read-only`, each of which shows sshd other files, another root or more environment than the report reads (`systemctl cat ssh` shows the drop-in that sets it; remove the line, then `sudo systemctl daemon-reload` and `sudo systemctl restart ssh`). Its environment files: `/etc/default/ssh`, `/etc/sysconfig/sshd` or the crypto policy not root's alone, or along a directory or symlink not root's alone (`sudo chown root:root <path>`, `sudo chmod go-w <path>`); a name other than `SSHD_OPTS` in `/etc/default/ssh`, `OPTIONS` and `SSH_USE_STRONG_RNG` (digits only) in `/etc/sysconfig/sshd` or `CRYPTO_POLICY` in the crypto policy, or any name in another environment file of the unit, such as `LD_PRELOAD` (remove the line, or move what it does into `sshd_config`); a value with a quote that does not enclose all of it, `$`, a backtick or a backslash anywhere in the file, comments included (a value in plain or enclosing quotes is fine: `SSHD_OPTS="-o Port=2222"`); a line that is not `NAME=value`, empty or a `#` or `;` comment. The crypto policy (`/etc/crypto-policies/back-ends/opensshserver.config`, as `$CRYPTO_POLICY` or by `Include`) that sets anything but `Ciphers`, `MACs`, `KexAlgorithms`, `GSSAPIKexAlgorithms`, `HostKeyAlgorithms`, `PubkeyAcceptedKeyTypes`, `PubkeyAcceptedAlgorithms`, `CASignatureAlgorithms`, `HostbasedAcceptedAlgorithms` or `RequiredRSASize` (`sudo update-crypto-policies --set DEFAULT`), or an `Include` of another file there. Its state: a running sshd whose command line differs from what the unit gives now, or a unit active, activating or reloading without a main process (`sudo systemctl restart ssh`); a unit removed or masked that is not `inactive` or `failed` with no main process, also one in no state or in a state such as `maintenance`, since its sshd may still run (`sudo systemctl stop ssh`, or unmask it); `ssh.service` and `sshd.service` that start different programs (remove one); `ssh.socket` or `sshd.socket` with `Accept=yes` that is active or enabled (`sudo systemctl disable --now ssh.socket`, or `Accept=no` in a drop-in). A `Match User` block while `passwd` in `/etc/nsswitch.conf` names a source beyond `files`, `systemd` and a `compat` whose `passwd_compat` line names only these (`compat` without such a line reads nis), such as `sss`, `ldap` or `winbind`, which may let a login in under a second name (`name@domain`), or while `/etc/nsswitch.conf` has no `passwd` line or is not root's alone: replace `Match User` by `Match Group`, or set the value for every account |
+| 10 | An account's FUSE mount could show sshd other files than the report: `/etc/fuse.conf` sets `user_allow_other` (remove the line), is no regular file or cannot be read, or is not root's alone (`sudo chown root:root /etc/fuse.conf`, `sudo chmod go-w /etc/fuse.conf`; `/etc` or `/` not root's alone stop earlier with exit 3); `/sys/module/fuse/parameters/allow_sys_admin_access` is `Y` (`echo N \| sudo tee /sys/module/fuse/parameters/allow_sys_admin_access`, and remove the option from `/etc/modprobe.d/`), or, while the module is not loaded, a file of `modprobe.d` or `/proc/cmdline` names it in any form, a comment or `N` included (the message names the file; remove the mention, or `fuse.allow_sys_admin_access=` from the kernel command line, or load the module with `sudo modprobe fuse`, but not on a kernel before 6.0, such as RHEL 8 and 9, Ubuntu 22.04 or Debian 11, which has no such value even with the module loaded and where only removing the mention helps), or a directory, file or symlink's target of `modprobe.d` is not root's alone or cannot be read (`sudo chown root:root`, `sudo chmod go-w`); or the message names a FUSE mount of an account with `allow_other`, left from a time `user_allow_other` was set (`sudo umount <target>`), also one in the mount namespace of the running sshd (`sudo systemctl restart <unit>`) |
 
 What an account controls never stops a run, since any local account could otherwise stop every holder:
 
@@ -378,9 +394,9 @@ What an account controls never stops a run, since any local account could otherw
   report goes stale, `doctor` says so, and the holders stop after 2 hours. Find the account by the path in the
   journal. A directory an account renames within the same directory while the walk passes may be missing from that
   one run; nothing in it would be reported, since an account owns no such file.
-- A FUSE mount of an account (`fusermount`) is skipped like every other mount. One made only while a run is under way
-  stops that run with exit 6, since root may not look into it; the next run skips it (decided by the orchestrator,
-  2026-11-15).
+- A FUSE mount of an account (`fusermount`) without `allow_other`, the only kind an account can make while the
+  reporter runs at all, is skipped like every other mount. One made only while a run is under way stops that run with
+  exit 6, since root may not look into it; the next run skips it (decided by the orchestrator, 2026-11-15).
 - A key file, principals file or crontab that is gone between its listing and its reading is left out.
 - A key file the reporter does not read (not a regular file, below `/proc`, `/sys` or `/dev`, larger than 1 MiB or
   more than 64 keys, past 10 s, a symlink along a directory of another account or to a file of another account, or a
@@ -428,4 +444,28 @@ rm -r ~/groundnote-expect
   listed ones and `/etc/shadow` are not in it.
 - **Docker's and containerd's roots, the containers' overlays and the snaps' mounts are not walked.** They stand in the
   report as the list of running containers, the store directories and the snaps with their revisions.
-- **A change between two runs** shows up only at the next run, at most 15 minutes later.
+- **A change between two runs** shows up only at the next run, at most 15 minutes later, and a change made and taken
+  back before the next run is never reported.
+- **A setuid file of a plain account is left out.** It grants only that account.
+- **The first manifest signs what the host reports at the draft.** A change made before it is signed unless you check
+  the values; `--expect` covers only the image digest and the fingerprints. From the second manifest on, the signer
+  tool shows the changes against your own last manifest, entry by entry.
+- **After a fresh or reset holder state, the host's newest manifest is the holder's lower bound.** A host restored from
+  a snapshot at the provider after that reset serves an older store, whose newest manifest then binds;
+  `groundnote keyholder resume` shows its `seq` and `at`, so compare them with the manifest you signed last. A host
+  taken over may pick any manifest it stored that is validly signed for the current epochs, and every manifest from
+  that one on stays valid until the epochs change.
+- **Every holder sees the topology.** Every holder sees the names and epochs of every scope in the manifest, and every
+  holder a stored epoch names sees the host's ports, mounts, accounts and special files, a holder taken out of the
+  sets but not revoked as well. Revoke a holder that may no longer see it (`groundnote keyholder disable <id>`).
+- **Without Docker there is no report**, and the holder's gate stays closed.
+- **The provider is not checked.** No check through the provider's API is part of the report yet; it comes as a step
+  of its own later.
+- **A lasting mismatch of pins needs you.** A scope the manifest never names, or names only `ahead`, keeps the gate
+  closed, and after 2 hours without an accepted check the holder stops until a person resumes it on its machine.
+- **A lost reporter key** changes every `options_sha256`, so every holder sees a deviation until you sign a new
+  manifest; its backup belongs to the host's backup, never to the manifest or the report.
+- **An epoch missing from the holder's own history** at or below its pin answers `fork` and stops the holder instead
+  of waiting.
+- **Look-alike characters pass.** The signer tool shows a path as it looks: a look-alike character (U+2215 for `/`, a
+  Cyrillic letter in a Latin name) or a private-use code point is not marked.

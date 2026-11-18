@@ -9,7 +9,7 @@ function fakeIndex(available: boolean): VectorIndexOps & { rebuilt: string[] } {
   const rebuilt: string[] = [];
   return {
     rebuilt,
-    model: "bge-m3",
+    model: "granite-embedding-311m-multilingual-r2",
     scopes: ["acme"],
     available: () => available,
     indexer: {
@@ -32,7 +32,7 @@ describe("ops routes of the vector index (stages-b-c.md §10)", () => {
     f.stores.scopes.create("beta");
     const ok = await f.post("/ops/vector-index/acme/rebuild");
     expect(ok.status).toBe(202);
-    expect(await ok.json()).toEqual({ scope: "acme", model: "bge-m3", queued: 3 });
+    expect(await ok.json()).toEqual({ scope: "acme", model: "granite-embedding-311m-multilingual-r2", queued: 3 });
     expect(index.rebuilt).toEqual(["acme"]);
     expect((await f.post("/ops/vector-index/nowhere/rebuild")).status).toBe(400);
     const notLocal = await f.post("/ops/vector-index/beta/rebuild");
@@ -52,7 +52,7 @@ describe("ops routes of the vector index (stages-b-c.md §10)", () => {
     const get = (fixture: typeof f, token = fixture.token) => fixture.app.request("/ops/vector-index", { headers: { authorization: `Bearer ${token}` } });
     const res = await get(f);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([{ scope: "acme", model: "bge-m3", total: 3, embedded: 2, other_model: 1, passages: { total: 0, embedded: 0 }, running: true, last_error: null }]);
+    expect(await res.json()).toEqual([{ scope: "acme", model: "granite-embedding-311m-multilingual-r2", total: 3, embedded: 2, other_model: 1, passages: { total: 0, embedded: 0 }, running: true, last_error: null }]);
     expect(await (await get(opsFixture())).json()).toEqual([]);
     expect((await get(f, "wrong")).status).toBe(401);
   });
@@ -82,12 +82,12 @@ describe("groundnote vector-index", () => {
     const calls: [string, unknown, string][] = [];
     const ops: OpsCall = (method, path, body) => {
       calls.push([path, body, method]);
-      return Promise.resolve({ status: 202, body: { scope: "acme", model: "bge-m3", queued: 3 } });
+      return Promise.resolve({ status: 202, body: { scope: "acme", model: "granite-embedding-311m-multilingual-r2", queued: 3 } });
     };
     const c = io();
     expect(await runCommand(["vector-index", "rebuild", "--scope", "acme", "--json"], c.io, () => ops)).toBe(0);
     expect(calls).toEqual([["/ops/vector-index/acme/rebuild", {}, "POST"]]);
-    expect(JSON.parse(c.out.join(""))).toEqual({ scope: "acme", model: "bge-m3", queued: 3 });
+    expect(JSON.parse(c.out.join(""))).toEqual({ scope: "acme", model: "granite-embedding-311m-multilingual-r2", queued: 3 });
     const refused = io();
     expect(await runCommand(["vector-index", "rebuild", "--scope", "acme"], refused.io, () => () => Promise.resolve({ status: 409, body: { error: "semantic-unavailable" } }))).toBe(1);
     expect(refused.err.join("")).toContain("semantic-unavailable");
@@ -97,11 +97,11 @@ describe("groundnote vector-index", () => {
     const calls: [string, string | undefined][] = [];
     const ops: OpsCall = (method, path) => {
       calls.push([path, method]);
-      return Promise.resolve({ status: 200, body: [{ scope: "acme", model: "bge-m3", total: 3, embedded: 2, other_model: 1, running: false, last_error: null }] });
+      return Promise.resolve({ status: 200, body: [{ scope: "acme", model: "granite-embedding-311m-multilingual-r2", total: 3, embedded: 2, other_model: 1, running: false, last_error: null }] });
     };
     const c = io();
     expect(await runCommand(["vector-index", "status"], c.io, () => ops)).toBe(0);
     expect(calls).toEqual([["/ops/vector-index", "GET"]]);
-    expect(c.err.join("")).toBe("acme bge-m3: 2 of 3 embedded, 1 of another model\n");
+    expect(c.err.join("")).toBe("acme granite-embedding-311m-multilingual-r2: 2 of 3 embedded, 1 of another model\n");
   });
 });

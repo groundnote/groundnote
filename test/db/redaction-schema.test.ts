@@ -109,6 +109,18 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   sealed_operation_revoke: ["op", "statement", "signature", "signer_fingerprint", "received_at"],
   // 16.14 4e-1b: a signer's `SealedDates`; ids, the two days, a blob hash, fingerprints, times, no label and no value.
   sealed_version_dates: ["entry_id", "statement", "signature", "signer_fingerprint", "received_at"],
+  // §16.17 4g-1 (D442): requests, outcomes and reports of releases, ids, refs, sinks, grants, hashes, codes and times, the
+  // holder's signed statements beside their signatures, never a value. `sealed_event.statement` of a `confirm` holds a
+  // subject label: no tombstone reaches it until PR 8 (Q16).
+  sealed_release: ["id", "op", "ref", "entry_id", "sink", "requester_grant", "requested_at", "expires_at", "blob_sha256"],
+  sealed_release_outcome: ["release_id", "outcome", "reason_code", "holder_id", "statement", "holder_sig", "decided_at"],
+  sealed_release_delivery: ["release_id", "holder_id", "statement", "signature", "delivered_at"],
+  sealed_event: ["entry_id", "blob_sha256", "kind", "at", "by", "statement", "signature", "reason_code"],
+  // §16.19 4j-1: re-seal runs, their ends and maps; ids, hashes, a count and times, the holder's signed statements beside
+  // their signatures, never a label or a value.
+  sealed_reseal_run: ["id", "tier", "holder_id", "set_sha256", "started_at", "statement", "signature", "received_at"],
+  sealed_reseal_run_end: ["run_id", "ended_at", "statement", "signature", "received_at"],
+  sealed_reseal_map: ["run_id", "entry_id", "old_sha256", "new_sha256", "holder_id", "statement", "signature", "received_at"],
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */
@@ -140,6 +152,8 @@ const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {
   // The host's integrity manifest (16.16, 4f-1c): host facts and scope names, never content of a target.
   sealed_manifest: ["statement", "statement_sha256", "submitted_at"],
   sealed_manifest_signature: ["scope", "signature"],
+  // The journal heads of the holders (16.18 4i-4a): ids and hashes of the holder's journal, never content of a target.
+  sealed_holder_journal: ["holder_id", "state_id", "outcome_sha256", "channel_sha256", "behind_at", "updated_at"],
   schema_applied: ["applied_at"],
 };
 
@@ -252,7 +266,7 @@ describe("P6 classification of the scope file", () => {
       "source_version.sender": "NULLIFY", "source_version.link": "NULLIFY", "source_version_segment.speaker": "NULLIFY", "source_version_segment.heading_path": "NULLIFY", "source_version_attachment.external": "NULLIFY", "source_participant.address": "NULLIFY",
       "source_version.title": "MARK", "source_version.excerpt": "MARK", "source_version_segment.text": "MARK", "source_version_attachment.filename": "MARK", "source_version_attachment.text": "MARK", "source_participant.name": "MARK", "source_lane.request_json": "MARK",
       "source_version.fulltext_sha256": "EMPTY", "source_lane.fulltext_sha256": "EMPTY",
-      "rule_version.relations": "EMPTY_ARRAY", "rule_version.keywords": "EMPTY_ARRAY", "entity_version.aliases": "EMPTY_ARRAY", "sealed_version_subject.subject_label": "MARK",
+      "rule_version.relations": "EMPTY_ARRAY", "rule_version.keywords": "EMPTY_ARRAY", "entity_version.aliases": "EMPTY_ARRAY", "sealed_version_subject.subject_label": "MARK", "trust_ask.reason": "MARK",
       "source.fulltext_sha256": "EMPTY", "source_auth.from_address": "ADDRESS", "source_auth.authentication_results": "RESULTS",
     });
   });

@@ -153,6 +153,13 @@ export const DOCS_NAV = [
         summaryDe: "Den Melder als root einrichten, dessen Bericht der ständig laufende Halter mit dem signierten Manifest vergleicht (nur Testinstanzen).",
       },
       {
+        file: "guide/root-session-push.md",
+        label: "Root-session push",
+        labelDe: "Meldung jeder root-Sitzung",
+        summary: "Push every root session on the host to your notifier, and check your own machine for agent forwarding and signer keys (test instances only).",
+        summaryDe: "Jede root-Sitzung auf dem Host an den eigenen Benachrichtigungsdienst senden und den eigenen Rechner auf Agent-Weiterleitung und Signer-Schlüssel prüfen (nur Testinstanzen).",
+      },
+      {
         file: "guide/operations.md",
         label: "Operations",
         labelDe: "Betrieb im Alltag",
@@ -369,11 +376,14 @@ export const DOCS_NAV = [
 ];
 
 // Package reports, proposals and repository administration are for contributors; they stay on GitHub.
+// guide/holder-release.md is for the operator proof of release on a test instance and stays in the repository for now
+// (architecture.md §16.18 4i-6c, decided by the coordinator, 2026-11-18).
 export const EXCLUDED = [
   "brand/research.md",
   "brand/repo-settings.md",
   "entscheidungen.md",
   "github-setup.md",
+  "guide/holder-release.md",
   "memory/README.md",
   "memory/entity-merge.md",
   "memory/extraction.md",
@@ -391,4 +401,6 @@ export const EXCLUDED = [
   "proposals/q17-one-off.md",
   "proposals/same-statement-corroboration.md",
   "proposals/sealed-vault.md",
+  "release-checklist.md",
+  "test-data-scan.md",
 ];

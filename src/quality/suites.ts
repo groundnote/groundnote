@@ -133,7 +133,7 @@ function linesOf(page: KnowledgePage): string[] {
 async function measurePage(scope: string, cases: readonly PageCase[], suites: QualitySuites, tally: Tally): Promise<Fraction> {
   const recall: Fraction = { numerator: 0, denominator: 0 };
   for (const item of cases) {
-    const page = await suites.knowledge.page(scope, item.entity, "write");
+    const page = await suites.knowledge.page(scope, item.entity, "write", "all");
     const refs = page === null ? [] : linesOf(page);
     const bare = new Set(refs.map(bareRef));
     recall.denominator += item.expected.length;

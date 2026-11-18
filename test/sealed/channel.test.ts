@@ -24,6 +24,8 @@ import { sshKeyBlob, type IntegrityReport } from "../../src/sealed/statements.js
 import { holderId, KEYGEN, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { REPORT_VALUES } from "../support/integrity.js";
 import { chainKeys as testChainKeys, strictSet } from "../support/sealed-chain.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
+import { EMPTY_HEAD, opsInMemory, testJournals } from "../support/journals.js";
 
 // Invented holders and keys only (AGENTS.md); X25519 and ed25519 test keys, never a Secure Enclave key (16.9).
 const NOW = new Date("2026-11-12T10:00:00.000Z");
@@ -104,8 +106,10 @@ function harness(verifyGate?: Promise<void>, startedAt: Date = new Date(NOW.getT
   };
   const integrity = { reads: 0, read: { ok: false, code: "sealed-manifest-report-missing", reason: "absent" } as ReportRead, manifest: null as StoredManifest | null };
   const channelIntegrity = { report: () => { integrity.reads += 1; return integrity.read; }, manifest: () => { integrity.reads += 1; return integrity.manifest; } };
-  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, scopeDb: () => undefined, peer: () => "10.0.0.7", integrity: channelIntegrity, log: jsonLogger((line) => logs.push(line)) });
-  return { app, asked, spawns, presence, clock, logs, chainReads, integrity };
+  const journalDb = opsInMemory();
+  const log = jsonLogger((line) => logs.push(line));
+  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, scopeDb: () => undefined, peer: () => "10.0.0.7", callers: new CallerStore(30_000), journals: testJournals(log, journalDb), integrity: channelIntegrity, log });
+  return { app, asked, spawns, presence, clock, logs, chainReads, integrity, journalDb };
 }
 
 interface Signed {
@@ -129,7 +133,7 @@ function signed(key: SshTestKey, fields: Record<string, unknown>, namespace: str
   return { bytes, headers: { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(signature, "utf8").toString("base64") } };
 }
 
-const HELLO = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off" });
+const HELLO = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off", release: "off", ...EMPTY_HEAD });
 
 describe("key-holder channel (16.14 4d-1)", () => {
   it("serves a holder the stored sets and confirmations of exactly the scopes whose chains name it", async () => {
@@ -304,23 +308,78 @@ describe("key-holder channel (16.14 4d-1)", () => {
     const h = harness();
     const hello = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(HELLO)) });
     expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: hello.headers, body: HELLO })).status).toBe(204);
-    expect(h.presence.list()).toEqual([{ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off" }]);
+    expect(h.presence.list()).toEqual([{ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "off", release: "off" }]);
     const bad = JSON.stringify({ machine: "m", process: "x", state_id: "b".repeat(32), verify: "on", integrity: "off" });
     const refused = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(bad)) });
     expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: refused.headers, body: bad })).status).toBe(400);
   });
 
-  it("refuses a hello of the other form: integrity is required and on or off only (4f-1e-2b-2 point 4)", async () => {
+  it("refuses a hello of the other form: integrity and release are required and on or off only (4f-1e-2b-2 point 4, 4i-6c k3)", async () => {
     const h = harness();
+    const base = { machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", ...EMPTY_HEAD };
     const forms = [
-      JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on" }),
-      JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), state_id: "b".repeat(32), verify: "on", integrity: "unknown" }),
+      JSON.stringify({ ...base, release: "off" }),
+      JSON.stringify({ ...base, integrity: "unknown", release: "off" }),
+      JSON.stringify({ ...base, integrity: "off" }),
+      JSON.stringify({ ...base, integrity: "off", release: "unknown" }),
     ];
     for (const body of forms) {
       const request = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(body)) });
       expect((await h.app.request("/keyholder/v1/hello", { method: "POST", headers: request.headers, body })).status, body).toBe(400);
     }
-    expect(h.presence.list().map((seen) => seen.integrity)).toEqual([null]);
+    expect(h.presence.list().map((seen) => [seen.integrity, seen.release])).toEqual([[null, null]]);
+  });
+
+  describe("the journal head in hello and poll (16.18 4i-4a)", () => {
+    const X = "1".repeat(64);
+    const Y = "2".repeat(64);
+    const head = (state: string, lines: number, sha256: string, prev = "0".repeat(64)) => ({ state_id: state.repeat(32), journal_lines: lines, journal_sha256: sha256, journal_prev: prev });
+    async function hello(h: ReturnType<typeof harness>, fields: Record<string, unknown>): Promise<number> {
+      const body = JSON.stringify({ machine: "machine-holder-1", process: "a".repeat(32), verify: "on", integrity: "off", release: "off", ...fields });
+      const request = signed(keyA, { holder: A, method: "POST", path: "/keyholder/v1/hello", body_sha256: sha256Hex(Buffer.from(body)) });
+      return (await h.app.request("/keyholder/v1/hello", { method: "POST", headers: request.headers, body })).status;
+    }
+    async function poll(h: ReturnType<typeof harness>, query: string): Promise<{ status: number; text: string }> {
+      const path = `/keyholder/v1/requests?${query}`;
+      const answer = await h.app.request(path, { headers: signed(keyA, { holder: A, path }).headers });
+      return { status: answer.status, text: await answer.text() };
+    }
+    const query = (fields: ReturnType<typeof head>): string => new URLSearchParams({ ...fields, journal_lines: String(fields.journal_lines) }).toString();
+    const alarms = (h: ReturnType<typeof harness>, event: string) => h.logs.filter((line) => (JSON.parse(line) as { event: string }).event === event);
+
+    it("is required in both (c2): a hello or a poll without it, or with a count of another spelling, is refused", async () => {
+      const h = harness();
+      expect(await hello(h, { state_id: "b".repeat(32) })).toBe(400);
+      expect(await hello(h, { ...head("b", 1, X), journal_prev: undefined })).toBe(400);
+      expect((await poll(h, "wait=0")).status).toBe(400);
+      expect((await poll(h, query(head("b", 1, X)).replace("journal_lines=1", "journal_lines=01"))).status).toBe(400);
+      expect((await poll(h, `${query(head("b", 1, X))}&journal_extra=1`)).status).toBe(400);
+      expect(h.journalDb.prepare("SELECT count(*) AS n FROM sealed_holder_journal").get()).toEqual({ n: 0 });
+      expect(await hello(h, head("b", 1, X))).toBe(204);
+      expect((await poll(h, query(head("b", 1, X)))).status).toBe(204);
+    });
+
+    it("a hello that steps back is taken and raises the alarm; the poll answers 409 until a new state_id (d5)", async () => {
+      const h = harness();
+      expect(await hello(h, head("b", 3, X))).toBe(204);
+      expect(await hello(h, head("b", 2, Y))).toBe(204);
+      expect(h.presence.list()[0]?.state_id).toBe("b".repeat(32));
+      expect(alarms(h, "sealed-holder-journal-behind")).toHaveLength(1);
+      // Even the head the host stored is refused now under this state_id: the mark stays.
+      expect(await poll(h, query(head("b", 3, X)))).toEqual({ status: 409, text: JSON.stringify({ error: "sealed-holder-journal-behind" }) });
+      expect((await poll(h, query(head("b", 9, Y)))).status).toBe(409);
+      expect(alarms(h, "sealed-holder-journal-behind")).toHaveLength(1);
+      expect((await poll(h, query(head("c", 0, "0".repeat(64))))).status).toBe(204);
+      expect(alarms(h, "sealed-holder-state-changed")).toHaveLength(1);
+    });
+
+    it("a poll that steps back answers 409 and hands nothing; one further on moves the stored head", async () => {
+      const h = harness();
+      expect((await poll(h, query(head("b", 2, X)))).status).toBe(204);
+      expect((await poll(h, query(head("b", 3, Y, X)))).status).toBe(204);
+      expect(h.journalDb.prepare("SELECT channel_lines AS lines, channel_sha256 AS sha256 FROM sealed_holder_journal").all()).toEqual([{ lines: 3, sha256: Y }]);
+      expect((await poll(h, query(head("b", 3, X, X)))).status).toBe(409);
+    });
   });
 
   it("binds only a literal private address", () => {
@@ -334,7 +393,7 @@ describe("key-holder channel (16.14 4d-1)", () => {
 });
 
 describe("doctor signals of the channel (16.14 4d-1)", () => {
-  const seen = (fields: Partial<HolderPresence>): HolderPresence => ({ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: null, state_id: null, verify: null, integrity: null, ...fields });
+  const seen = (fields: Partial<HolderPresence>): HolderPresence => ({ holder: A, last_contact: NOW.toISOString(), peer: "10.0.0.7", machine: "machine-holder-1", process: null, state_id: null, verify: null, integrity: null, release: null, ...fields });
   const host = { addresses: ["10.0.0.2", "fd00::2"], machine: "machine-host-1" };
 
   it("names the signal that host and holder share a machine, and none otherwise", () => {
@@ -348,7 +407,7 @@ describe("doctor signals of the channel (16.14 4d-1)", () => {
   });
 
   const at = (minutes: number): Date => new Date(NOW.getTime() + minutes * 60_000);
-  const hello = (process: string) => ({ machine: "machine-holder-1", process: process.repeat(32), state_id: "b".repeat(32), verify: "on" as const, integrity: "off" as const });
+  const hello = (process: string) => ({ machine: "machine-holder-1", process: process.repeat(32), state_id: "b".repeat(32), verify: "on" as const, integrity: "off" as const, release: "off" as const, ...EMPTY_HEAD });
 
   it("alternating process values of one holder within 15 minutes are a duplicate", () => {
     const presence = new ChannelPresence();

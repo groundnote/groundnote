@@ -1,6 +1,7 @@
 import type { Db } from "../../db/connection.js";
 import type { Logger } from "../../log.js";
 import type { Embedder, EmbedderHandle } from "./embedder.js";
+import type { ModelSpec } from "./models.js";
 import { textSha256 } from "./text.js";
 import { errorFields } from "../stage.js";
 import { missingPassageVectors, passageStats, writePassageVectors } from "./passage-store.js";
@@ -46,6 +47,75 @@ interface ScopeState {
   retry: NodeJS.Timeout | undefined;
 }
 
+export interface CatchUpDeps {
+  /** Only for the log line of a failed batch. */
+  scope: string;
+  /** Re-embeds rows of the model as well (rebuild). */
+  force: boolean;
+  now: () => Date;
+  log: Logger;
+  /** Read after every embedding: a pass stops between batches and drops a batch embedded after the stop. */
+  stopped: () => boolean;
+}
+
+async function embedBatch(db: Db, spec: ModelSpec, embedder: Embedder, batch: readonly { seq: number; version: number; text: string }[], deps: CatchUpDeps): Promise<void> {
+  const vectors = await embedder.embed(batch.map((m) => m.text), "document");
+  if (deps.stopped()) return;
+  writeVectors(
+    db,
+    batch.map((m, j) => {
+      const vector = vectors[j];
+      if (vector === undefined) throw new Error(`embedder returned ${String(vectors.length)} vectors for ${String(batch.length)} texts`);
+      return { seq: m.seq, version: m.version, model: spec.id, dims: spec.dims, textSha256: textSha256(m.text), vector };
+    }),
+    deps.now(),
+  );
+}
+
+async function embedPassages(db: Db, spec: ModelSpec, embedder: Embedder, batch: readonly { seq: number; text: string; textSha256: string }[], deps: CatchUpDeps): Promise<void> {
+  const vectors = await embedder.embed(batch.map((m) => m.text), "document");
+  if (deps.stopped()) return;
+  writePassageVectors(
+    db,
+    batch.map((m, j) => {
+      const vector = vectors[j];
+      if (vector === undefined) throw new Error(`embedder returned ${String(vectors.length)} vectors for ${String(batch.length)} texts`);
+      return { seq: m.seq, model: spec.id, dims: spec.dims, textSha256: m.textSha256, vector };
+    }),
+    deps.now(),
+  );
+}
+
+/**
+ * One catch-up pass over an open scope file: deletes the vectors of rejected rules, then embeds the missing rule
+ * and passage vectors in batches of {@link INDEX_BATCH}. A failed batch is logged and skipped; the count of failed
+ * batches is the answer. The background indexer runs it per pass; the use watch runs it once on its copy.
+ */
+export async function catchUpVectors(db: Db, spec: ModelSpec, embedder: Embedder, deps: CatchUpDeps): Promise<number> {
+  deleteRejectedVectors(db);
+  const missing = missingVectors(db, spec, { force: deps.force });
+  let failed = 0;
+  for (let i = 0; i < missing.length && !deps.stopped(); i += INDEX_BATCH) {
+    try {
+      await embedBatch(db, spec, embedder, missing.slice(i, i + INDEX_BATCH), deps);
+    } catch (error) {
+      failed += 1;
+      deps.log.warn("vector-index-error", { scope: deps.scope, ...errorFields(error) });
+    }
+  }
+  // Passages after the rules (D403), on the same embedder queue; a stale row is dropped at write time.
+  const passages = missingPassageVectors(db, spec, { force: deps.force });
+  for (let i = 0; i < passages.length && !deps.stopped(); i += INDEX_BATCH) {
+    try {
+      await embedPassages(db, spec, embedder, passages.slice(i, i + INDEX_BATCH), deps);
+    } catch (error) {
+      failed += 1;
+      deps.log.warn("vector-index-error", { scope: deps.scope, ...errorFields(error) });
+    }
+  }
+  return failed;
+}
+
 /**
  * Background catch-up of the rule vectors (docs/search/stages-b-c.md §5.3): at start for every scope
  * (after crash, restore or model change, rows of another model count as missing), after writes, and
@@ -72,62 +142,13 @@ export function startVectorIndexer(deps: IndexerDeps): VectorIndexer {
     };
   });
 
-  async function embedBatch(db: Db, embedder: Embedder, batch: readonly { seq: number; version: number; text: string }[]): Promise<void> {
-    const vectors = await embedder.embed(batch.map((m) => m.text), "document");
-    if (isStopped()) return;
-    writeVectors(
-      db,
-      batch.map((m, j) => {
-        const vector = vectors[j];
-        if (vector === undefined) throw new Error(`embedder returned ${String(vectors.length)} vectors for ${String(batch.length)} texts`);
-        return { seq: m.seq, version: m.version, model: spec.id, dims: spec.dims, textSha256: textSha256(m.text), vector };
-      }),
-      deps.now(),
-    );
-  }
-
-  async function embedPassages(db: Db, embedder: Embedder, batch: readonly { seq: number; text: string; textSha256: string }[]): Promise<void> {
-    const vectors = await embedder.embed(batch.map((m) => m.text), "document");
-    if (isStopped()) return;
-    writePassageVectors(
-      db,
-      batch.map((m, j) => {
-        const vector = vectors[j];
-        if (vector === undefined) throw new Error(`embedder returned ${String(vectors.length)} vectors for ${String(batch.length)} texts`);
-        return { seq: m.seq, model: spec.id, dims: spec.dims, textSha256: m.textSha256, vector };
-      }),
-      deps.now(),
-    );
-  }
-
   /** Failed batches of the pass; 0 when it ran clean or did not run. */
   async function pass(scope: string, force: boolean): Promise<number> {
     const loaded = await Promise.race([deps.handle.ready, stopping]);
     if (loaded?.state !== "ready" || isStopped() || !deps.exists(scope)) return 0;
     const db = deps.open(scope);
     deps.prepare?.(db);
-    deleteRejectedVectors(db);
-    const missing = missingVectors(db, spec, { force });
-    let failed = 0;
-    for (let i = 0; i < missing.length && !isStopped(); i += INDEX_BATCH) {
-      try {
-        await embedBatch(db, loaded.embedder, missing.slice(i, i + INDEX_BATCH));
-      } catch (error) {
-        failed += 1;
-        deps.log.warn("vector-index-error", { scope, ...errorFields(error) });
-      }
-    }
-    // Passages after the rules (D403), on the same embedder queue; a stale row is dropped at write time.
-    const passages = missingPassageVectors(db, spec, { force });
-    for (let i = 0; i < passages.length && !isStopped(); i += INDEX_BATCH) {
-      try {
-        await embedPassages(db, loaded.embedder, passages.slice(i, i + INDEX_BATCH));
-      } catch (error) {
-        failed += 1;
-        deps.log.warn("vector-index-error", { scope, ...errorFields(error) });
-      }
-    }
-    return failed;
+    return catchUpVectors(db, spec, loaded.embedder, { scope, force, now: deps.now, log: deps.log, stopped: isStopped });
   }
 
   /** A failed rebuild retries as a rebuild: rows it did not replace still look fresh to a plain pass. */

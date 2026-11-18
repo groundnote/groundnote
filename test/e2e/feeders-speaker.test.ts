@@ -173,8 +173,8 @@ async function openProposals(w: World): Promise<string[]> {
   return (answer.proposals as { ref: string }[]).map((p) => p.ref);
 }
 
-async function searchHeads(w: World): Promise<string[]> {
-  const result = await callTool(await w.mcp(), "search_rules", { scopes: ["acme"], text: SEARCH_TEXT });
+async function searchHeads(w: World, extra: { include_proposals?: boolean } = {}): Promise<string[]> {
+  const result = await callTool(await w.mcp(), "search_rules", { scopes: ["acme"], text: SEARCH_TEXT, ...extra });
   expect(result.isError).not.toBe(true);
   return CompactSearchResponse.parse(structured(result)).bundles.map((b) => b.head.ref);
 }
@@ -301,6 +301,8 @@ describe("E2E feeders: the corrected speaker (§20, S6)", () => {
     expect(read.structured.decisions).toEqual(confirmed.structured.decisions);
     expect(read.text).not.toMatch(humanConfirmed(3));
     expect(await searchHeads(w)).toEqual([]);
+    // the default view holds a head whose quote is lost (§17.2); asked for explicitly it comes back as a proposal
+    expect(await searchHeads(w, { include_proposals: true })).toEqual([`rule/${RULE}@3`]);
     expect(await openProposals(w)).toEqual([`rule/${RULE}@3`]);
     expect((await provenanceOf(w)).source).toMatchObject({ version: 2, current_version: 2, quote_state: "lost" });
 
@@ -407,6 +409,13 @@ describe("E2E feeders: the corrected speaker (§20, S6)", () => {
     ]);
     expect(read.structured.decisions).toEqual([]);
     expect(await openProposals(w)).toEqual([`rule/${RULE}@2`]);
-    expect(await searchHeads(w)).toEqual([]);
+    // The corrected speaker is not an internal participant, so `external-sensitive` keeps it open. Since E-008 the default
+    // view shows that exception, marked as a hint with it named; no source check holds it (the quote and speaker stand).
+    expect(read.structured.classification).toMatchObject({ outcome: "review", reasons: ["external-sensitive"] });
+    const found = CompactSearchResponse.parse(structured(await callTool(await w.mcp(), "search_rules", { scopes: ["acme"], text: SEARCH_TEXT })));
+    expect(found.bundles.map((b) => [b.head.ref, "trust" in b.head ? b.head.trust : null])).toEqual([
+      [`rule/${RULE}@2`, { level: "unconfirmed", basis: null, conflicts: [], exceptions: ["external-sensitive"] }],
+    ]);
+    expect(await searchHeads(w, { include_proposals: false })).toEqual([]);
   });
 });

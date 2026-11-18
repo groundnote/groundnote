@@ -10,7 +10,7 @@ function config(channel: boolean): { sealed: SealedConfig } {
   return { sealed: SealedConfig.parse({ scopes: { acme: { tier: "strict" } }, kinds: {}, ...(channel ? { channel: { listen: { host: "10.0.0.2", port: 8443 } } } : {}) }) };
 }
 
-function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-address" | "machine-id" | null; duplicate?: boolean; verify?: "on" | "off" | null; integrity?: "on" | "off" | null } | null): KeyholderList["holders"][number] {
+function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-address" | "machine-id" | null; duplicate?: boolean; verify?: "on" | "off" | null; integrity?: "on" | "off" | null; release?: "on" | "off" | null } | null): KeyholderList["holders"][number] {
   return {
     id,
     kind: "always-on",
@@ -19,7 +19,7 @@ function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-a
     enrolled_at: "2026-11-01T00:00:00.000Z",
     revoked_at: null,
     status: "active",
-    channel: seen === null ? null : { last_contact: "2026-11-12T10:00:00.000Z", peer: "10.0.0.9", machine: "m", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: seen.same_machine ?? null, duplicate: seen.duplicate ?? false, verify: seen.verify ?? null, integrity: seen.integrity ?? null },
+    channel: seen === null ? null : { last_contact: "2026-11-12T10:00:00.000Z", peer: "10.0.0.9", machine: "m", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: seen.same_machine ?? null, duplicate: seen.duplicate ?? false, verify: seen.verify ?? null, integrity: seen.integrity ?? null, release: seen.release ?? null },
   };
 }
 
@@ -32,7 +32,7 @@ const statuses = (findings: { id: string; status: string }[]): Record<string, st
 describe("doctor sealed-channel, sealed-holder-same-machine, sealed-holder-duplicate", () => {
   it("skips away from the host, without the sealed block and without an answer", () => {
     for (const facts of [{ host: false, config: config(true), list: null }, { host: true, config: undefined, list: null }, { host: true, config: config(true), list: null }]) {
-      expect(statuses(checkKeyholderChannel(facts))).toEqual({ "sealed-channel": "skip", "sealed-holder-same-machine": "skip", "sealed-holder-duplicate": "skip", "sealed-holder-verify-off": "skip", "sealed-holder-integrity": "skip" });
+      expect(statuses(checkKeyholderChannel(facts))).toEqual({ "sealed-channel": "skip", "sealed-holder-same-machine": "skip", "sealed-holder-duplicate": "skip", "sealed-holder-verify-off": "skip", "sealed-holder-integrity": "skip", "sealed-holder-release": "skip" });
     }
   });
 
@@ -61,7 +61,7 @@ describe("doctor sealed-channel, sealed-holder-same-machine, sealed-holder-dupli
       config: config(true),
       list: list({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" }, [holder("h-00000001", { same_machine: "peer-loopback" }), holder("h-00000002", { duplicate: true, verify: "off" }), holder("h-00000003", null)]),
     });
-    expect(statuses(findings)).toEqual({ "sealed-channel": "ok", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "fail", "sealed-holder-integrity": "ok" });
+    expect(statuses(findings)).toEqual({ "sealed-channel": "ok", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "fail", "sealed-holder-integrity": "ok", "sealed-holder-release": "ok" });
     expect(findings.find((finding) => finding.id === "sealed-holder-verify-off")?.message).toContain("h-00000002");
     expect(findings[1]?.message).toBe("key holder on the host's machine: h-00000001 (peer-loopback)");
     expect(findings[2]?.message).toContain("h-00000002");
@@ -71,7 +71,24 @@ describe("doctor sealed-channel, sealed-holder-same-machine, sealed-holder-dupli
   });
 
   it("warns with the code when the service gives no list", () => {
-    expect(statuses(checkKeyholderChannel({ host: true, config: config(true), list: { ok: false, code: "sealed-off" } }))).toEqual({ "sealed-channel": "warn", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "warn", "sealed-holder-integrity": "warn" });
+    expect(statuses(checkKeyholderChannel({ host: true, config: config(true), list: { ok: false, code: "sealed-off" } }))).toEqual({ "sealed-channel": "warn", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "warn", "sealed-holder-integrity": "warn", "sealed-holder-release": "warn" });
+  });
+});
+
+describe("doctor sealed-holder-release (16.18 4i-6c, w21)", () => {
+  const OPEN = { state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" } as const;
+  const row = (holders: KeyholderList["holders"]) => checkKeyholderChannel({ host: true, config: config(true), list: list(OPEN, holders) }).find((finding) => finding.id === "sealed-holder-release");
+
+  it("warns while a holder's last hello says release on, naming only that holder and the removal of the block", () => {
+    const finding = row([holder("h-00000001", { release: "on" }), holder("h-00000002", { release: "off" }), holder("h-00000003", null)]);
+    expect(finding).toMatchObject({ status: "warn" });
+    expect(finding?.message).toContain("h-00000001");
+    expect(finding?.message).not.toContain("h-00000002");
+    expect(finding?.remedy).toContain("remove the release block");
+  });
+
+  it("is ok while every holder says off, none said release yet or none was seen", () => {
+    for (const holders of [[holder("h-00000001", { release: "off" })], [holder("h-00000001", {})], []]) expect(row(holders)?.status).toBe("ok");
   });
 });
 

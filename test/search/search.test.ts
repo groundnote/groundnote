@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { EXCERPT_CHARS } from "../../src/search/bundle.js";
 import { closeStores, insert, type Stores } from "../support/db.js";
-import { addReview, addRule, run, searchScopes, supersede } from "./support.js";
+import { addClassification, addReview, addRule, run, searchScopes, supersede } from "./support.js";
 import { ruleHead } from "../support/heads.js";
 
 let ctx: { stores: Stores; acme: Db; beta: Db };
@@ -124,16 +124,17 @@ describe("FTS syntax in the input is inert", () => {
 });
 
 describe("filters", () => {
-  it("default hides proposals; include_proposals marks them unconfirmed", async () => {
+  it("default shows classified proposals marked unconfirmed (§17.10 V1); include_proposals: false hides them", async () => {
     const { stores, acme } = setup();
-    addRule(acme, { status: "proposed" });
-    expect((await run(stores, { scopes: ["acme"], text: "haken" })).bundles).toEqual([]);
-    const res = await run(stores, { scopes: ["acme"], text: "haken", include_proposals: true });
+    addClassification(acme, addRule(acme, { status: "proposed" }));
+    expect((await run(stores, { scopes: ["acme"], text: "haken", include_proposals: false })).bundles).toEqual([]);
+    const res = await run(stores, { scopes: ["acme"], text: "haken" });
     expect(res.bundles[0]?.head).toMatchObject({
       ref: "rule/acme-0001@1",
       status: "proposed",
       unconfirmed: true,
       recheck: null,
+      trust: { level: "unconfirmed", basis: null, conflicts: [] },
     });
     expect(res.bundles[0]?.line).toMatch(
       /^Unconfirmed Rule from 2026-03-12: .*; proposed 238 days ago, not confirmed$/,
@@ -328,13 +329,13 @@ describe("bundles", () => {
     });
     addRule(acme, {
       status: "proposed",
-      statement: "Proposals stay out of the related group by default.",
+      statement: "Proposals stay out of the related group without include_proposals.",
       keywords: ["vorschlag"],
       quote: quote("nur ein vorschlag"),
       relations: [{ kind: "product", name: "Haken RAL 9005", ref: null }],
     });
 
-    const res = await run(stores, { scopes: ["acme"], text: "Schienen" });
+    const res = await run(stores, { scopes: ["acme"], text: "Schienen", include_proposals: false });
     expect(res.bundles).toHaveLength(1);
     const bundle = res.bundles[0];
     expect(bundle?.head.ref).toBe(`rule/${head}@2`);

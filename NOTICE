@@ -10,3 +10,59 @@ Copyright (c) 2001 Dr Martin Porter and (c) 2002 Richard Boulton.
 age-encryption (typage) 0.3.1, https://github.com/FiloSottile/typage, BSD 3-Clause license,
 Copyright Filippo Valsorda, with its dependencies @noble/ciphers, @noble/curves, @noble/hashes,
 @noble/post-quantum and @scure/base (MIT license, Copyright Paul Miller).
+
+The container image (ghcr.io/groundnote/groundnote) includes sharp 0.35.5
+(https://github.com/lovell/sharp), Apache License 2.0, which @huggingface/transformers loads,
+and with it the prebuilt libvips 8.18.7 and the libraries it needs, as the package
+@img/sharp-libvips-linux-x64 or -arm64 1.3.4 (https://github.com/lovell/sharp-libvips),
+licensed under the GNU Lesser General Public License, version 3 or later (see
+licenses/LGPL-3.0-or-later.txt, which also holds the GNU General Public License, version 3, it
+refers to). Of the libraries bundled there, libvips, glib, pango, fribidi, librsvg, libheif,
+libexif and proxy-libintl are under the LGPL 3.0, cairo under the Mozilla Public License 1.1, and
+the others under MIT, BSD, zlib, libpng, libtiff, freetype and fontconfig licenses; the package's
+README.md in the image (node_modules/@img/sharp-libvips-*/README.md) lists each, and its
+versions.json the versions. They are shared libraries loaded at run time, which you may replace
+with your own build of the same interface.
+
+Source code: libvips at https://github.com/libvips/libvips (tag v8.18.7), and the build of every
+bundled library, with the version of its source, at https://github.com/lovell/sharp-libvips (tag
+v1.3.4). For three years after a release that ships them, the maintainers send the corresponding
+source of these LGPL libraries on request: open an issue at
+https://github.com/groundnote/groundnote/issues.
+
+The container image also contains, beside the npm packages in /app/node_modules (each with its
+own license file there):
+
+- Debian GNU/Linux 13 "trixie" (https://www.debian.org), the debian:trixie-slim image, as its
+  base, with the packages its Dockerfile adds (libstdc++6, sqlite3, age, openssh-client,
+  ca-certificates) and their dependencies, all from Debian's main archive. The list with
+  versions is /var/lib/dpkg/status in the image; the SBOM attached to every release image names
+  each package with its licenses. Many of them, among them glibc, coreutils, bash, util-linux,
+  readline, libstdc++6, perl-base and openssh-client, are wholly or in part under the GNU GPL or
+  LGPL (versions 1 to 3), ca-certificates under the Mozilla Public License 2.0 and libdb5.3 under
+  the Sleepycat license. The license of every package is /usr/share/doc/<package>/copyright in
+  the image, and the GNU, Mozilla and Artistic license texts these refer to are in
+  /usr/share/common-licenses.
+  Source code: Debian keeps the source package of every version it published at
+  https://snapshot.debian.org (to browse: https://sources.debian.org); the name and version in
+  /var/lib/dpkg/status lead to it. For three years after a release that ships them, the
+  maintainers send the corresponding source of these GPL and LGPL packages on request: open an
+  issue at https://github.com/groundnote/groundnote/issues.
+- Node.js (https://nodejs.org), the binary of the official node:22-trixie-slim image, MIT license
+  with the licenses of the libraries Node.js bundles; see licenses/node-LICENSE.txt (from
+  Node.js 22.23.5; the file of another version is LICENSE at its tag in
+  https://github.com/nodejs/node).
+- Litestream (https://github.com/benbjohnson/litestream), Apache License 2.0 (see LICENSE), the
+  release binary, with the Go modules compiled into it, all under permissive licenses (Apache
+  2.0, MIT, BSD, checked from the image's SBOM).
+- age (https://github.com/FiloSottile/age), BSD 3-Clause license, Copyright 2019 The age
+  Authors, Copyright 2019 Google LLC, Copyright 2022 Filippo Valsorda; see
+  licenses/age-LICENSE.txt.
+- ONNX Runtime (https://github.com/microsoft/onnxruntime), MIT license, Copyright (c) Microsoft
+  Corporation, in the package onnxruntime-node, which ships no license file; see
+  licenses/onnxruntime-LICENSE.txt and, for the libraries built into it,
+  licenses/onnxruntime-ThirdPartyNotices.txt (both from ONNX Runtime 1.21.0). Only its Linux
+  binaries for the image's platform are kept; those for Windows and macOS are removed.
+- @napi-rs/canvas (https://github.com/Brooooooklyn/canvas), MIT license, which bundles Skia and
+  Rust crates; cssparser, cssparser-macros, dtoa-short and selectors among them are under the
+  Mozilla Public License 2.0 (licenses/MPL-2.0.txt), their source at https://crates.io.

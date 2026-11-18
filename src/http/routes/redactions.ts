@@ -21,7 +21,8 @@ import {
   type PreviewPage,
 } from "../../redaction/redact.js";
 import { RedactionRequest, RedactionTarget, type RedactionResult } from "../../redaction/schemas.js";
-import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, AppEnv, RouteDeps } from "../app.js";
 import { ApiError, readForm, readJson, validationFailed } from "../errors.js";
 import { liftIdleTimeout } from "../idle-timeout.js";
 

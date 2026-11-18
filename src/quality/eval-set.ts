@@ -112,6 +112,10 @@ export function checkEvalDir(dir: string): void {
   if (stat.uid !== process.getuid?.()) throw new EvalSetError("eval-dir-unsafe", "the eval directory belongs to another user");
 }
 
+/**
+ * Candidate scope directories. `nutzen` (the use watch, eval/nutzen/SCHNITT.md) is listed too, harmlessly: the night
+ * keeps configured scopes only and finds no suite file there. So `nutzen` must never become a scope name.
+ */
 export function evalScopes(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && ScopeName.safeParse(entry.name).success)

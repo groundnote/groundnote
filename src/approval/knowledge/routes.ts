@@ -11,7 +11,8 @@ import { normalize } from "../../graph/normalize.js";
 import { ResolveInput } from "../../graph/schemas.js";
 import { loadEntity } from "../../graph/read.js";
 import { findCandidates } from "../../graph/resolve.js";
-import { callerOf, type App, type RouteDeps } from "../../http/app.js";
+import { callerOf } from "../../http/route-context.js";
+import type { App, RouteDeps } from "../../http/app.js";
 import { ApiError, validationFailed } from "../../http/errors.js";
 import { send, viewer } from "../routes.js";
 import { GAP_DAYS_DEFAULT, GAP_DAYS_MAX, gapReport } from "./gaps.js";
@@ -77,7 +78,8 @@ function registerEntityPages(app: App, deps: KnowledgeDeps): void {
     const { ref, scope } = entityParam(c.req.param("id"));
     parsed(NoQuery, c.req.query());
     const db = scopeDb(caller, "read_knowledge", scope, deps);
-    const page = await deps.knowledge.page(scope, ref, "write");
+    // a person decides here: the page lists every proposal, held ones too, each marked by its trust (§17.10 V1b)
+    const page = await deps.knowledge.page(scope, ref, "write", "all");
     const refs = page === null ? [ref] : [ref, ...Object.values(page.sections).flatMap((part) => part.items.map((line) => line.ref))];
     logAccess([db], { caller, operation: "read_knowledge", outcome: page === null ? 404 : 200, crossScope: false, refs, at: deps.now() });
     if (page === null) throw new ApiError(404, "not-found");
@@ -99,7 +101,7 @@ function registerEntityPages(app: App, deps: KnowledgeDeps): void {
       logAccess([db], { caller, operation: "read_timeline", outcome: 404, crossScope: false, refs: [ref], at: deps.now() });
       throw new ApiError(404, "not-found");
     }
-    const timeline = await deps.knowledge.timeline(scope, query);
+    const timeline = await deps.knowledge.timeline(scope, query, "all");
     const refs = [ref, ...timeline.items.map((item) => (item.type === "entry" ? item.line.ref : item.ref))];
     logAccess([db], { caller, operation: "read_timeline", outcome: 200, crossScope: false, refs, at: deps.now() });
     return send(c, timelinePage(shown, scope, { ref, name }, timeline, query));

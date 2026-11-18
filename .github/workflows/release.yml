@@ -116,6 +116,18 @@ jobs:
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The licenses of what the image holds, read from its own SBOM per platform: apt resolves the
+      # Debian packages at build time, so the image can differ from the one CI checked. A failure
+      # stops the run before the attestation, so no release names this digest (docs/releasing.md).
+      - name: Check the image's licenses
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          for platform in linux/amd64 linux/arm64; do
+            docker buildx imagetools inspect "$IMAGE@$DIGEST" --format "{{ json (index .SBOM \"$platform\").SPDX }}" > sbom.json
+            echo "$platform:"
+            .github/scripts/check-image-licenses.sh sbom.json licenses
+          done
       # Free plans attest only public repositories. Only an explicit "private" skips the
       # attestation; any other answer or a failed query keeps it required (fail closed), and the
       # release job then marks a release without one (attestation.txt, docs/releasing.md).

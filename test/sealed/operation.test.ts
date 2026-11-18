@@ -42,7 +42,7 @@ function operation(change: Record<string, unknown> = {}): Record<string, unknown
 const NEW_STATEMENTS = {
   "groundnote-sealed-op": operation({ refs: [{ ref: "groundnote:sealed/acme/s0001", kind: "tax-id", subject: entity, subject_label: "Erika Beispiel", sealed_label: "E. Beispiel", named: { by: "service:3", at: AT } }] }),
   "groundnote-sealed-revoke-receipt": { ...signed, holder, revoke_sha256: H, state_id: STATE, at: AT },
-  "groundnote-sealed-outcome": { ...signed, holder, release_id: "rel-abcdef123456", op: "op-abcdef123456", ref: "groundnote:sealed/acme/s0001@1", blob_sha256: H, outcome: "denied", reason: "cap", sink: "caller", decided_at: AT },
+  "groundnote-sealed-outcome": { ...signed, holder, release_id: "rel-abcdef123456", op: "op-abcdef123456", ref: "groundnote:sealed/acme/s0001@1", blob_sha256: H, outcome: "denied", reason: "cap", sink: "caller", decided_at: AT, state_id: STATE, journal_lines: 2, journal_sha256: "1".repeat(64), journal_prev: "0".repeat(64) },
   "groundnote-sealed-delivery": { ...signed, holder, release_id: "rel-abcdef123456", op: "op-abcdef123456", sink: "endpoint:tax-office", delivered_at: AT },
   "groundnote-sealed-reseal-start": { ...signed, holder, run: "rs-abcdef123456", tier: "standard", epoch: 2, set_sha256: H, started_at: AT },
   "groundnote-sealed-reseal-map": { ...signed, holder, run: "rs-abcdef123456", sid: "s0001", n: 1, old_sha256: H, new_sha256: "b".repeat(64), at: AT },

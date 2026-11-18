@@ -32,16 +32,17 @@ export function signedSha256(statement: string): string {
 }
 
 /**
- * The verdict of one `ssh-keygen -Y verify` of a signer's statement against the pinned strict chain. `timeout`: killed
- * without a verdict, a transport error, never a refusal (as the integrity check, 16.16 4f-1e-2b-1 point 8): the relay
- * stops its round before it and the listener answers `sealed-direct-busy`, so the statement is checked again.
+ * The verdict of one `ssh-keygen -Y verify` of a signer's statement against the pinned strict chain. `timeout`: no
+ * verdict, whether `ssh-keygen` ran out of time or ended by a signal from elsewhere (S4 of the 4i-2 review), a transport
+ * error, never a refusal (as the integrity check, 16.16 4f-1e-2b-1 point 8): the relay stops its round before it and the
+ * listener answers `sealed-direct-busy`, so the statement is checked again.
  */
 export type VerifyVerdict = "ok" | "refused" | "timeout";
 export type VerifyPort = (ctx: SealedContext, strict: StrictRecipientSet, namespace: DirectNamespace, signed: SignedBytes) => Promise<VerifyVerdict>;
 export const verifyBySshKeygen: VerifyPort = async (ctx, strict, namespace, signed) => {
   const result = await verifyScopeStatement(ctx, strict, namespace, signed);
   if (result.ok) return "ok";
-  return "timeout" in result ? "timeout" : "refused";
+  return "timeout" in result || "interrupted" in result ? "timeout" : "refused";
 };
 
 /** The scope a held revocation names; one that does not parse makes `revocations.jsonl` corrupt, never a skipped line. */
@@ -78,6 +79,18 @@ export class HeldRevocations {
 
   get(sha256: string): SignedLine | undefined {
     return this.held.get(sha256)?.line;
+  }
+
+  /** Every held revocation of `scope`, parsed; each was verified before it was held (4h), so a release binds to it (P14). */
+  statementsOf(scope: string): SealedStatementOf<typeof REVOKE_NAMESPACE>[] {
+    const out: SealedStatementOf<typeof REVOKE_NAMESPACE>[] = [];
+    for (const { line, scope: held } of this.held.values()) {
+      if (held !== scope) continue;
+      const parsed = parseSignedStatement(REVOKE_NAMESPACE, Buffer.from(line.statement, "utf8"));
+      if (!parsed.ok) throw new HolderError("sealed-holder-state-corrupt", `${REVOCATIONS_FILE} holds a line that is no SealedRevoke`);
+      out.push(parsed.statement);
+    }
+    return out;
   }
 
   /**

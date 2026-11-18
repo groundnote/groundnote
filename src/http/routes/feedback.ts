@@ -1,7 +1,8 @@
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { feedbackScopes, storeFeedback } from "../../search/feedback.js";
 import { FeedbackRequest } from "../../search/schemas.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError, readJson, validationFailed } from "../errors.js";
 
 /**

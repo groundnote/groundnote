@@ -17,6 +17,7 @@ import {
   NonceWindow,
   sha256Hex,
   SpawnBudget,
+  VERIFY_REF_HEADER,
   VerifyTask,
   type ChannelGate,
 } from "../../src/sealed/channel.js";
@@ -28,6 +29,9 @@ import { devApp, devEnv } from "../http/fixture.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
 import { closeStores } from "../support/db.js";
 import { CHAIN_CTX, chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
+import { ageBlob, seedResealed } from "../support/sealed.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
+import { testJournals } from "../support/journals.js";
 
 // Verification on the host (architecture.md §16.14 4e-1). Invented holders, keys and values only (AGENTS.md); X25519
 // and ed25519/ECDSA test keys, never a Secure Enclave key.
@@ -226,7 +230,7 @@ describe("nextVerifyTask and verificationReport (16.14 4e-1)", () => {
     expect(report.partly_readable).toEqual([{ ref: ref(s.standard), readable: [alwaysOn], unreadable: [keys.interactive.holder] }]);
     expect(report.failed.map((row) => row.ref)).toEqual([ref(s.standard)]);
     // Sealed again (a further generation): what was reported of the old one no longer counts, so the remedy turns doctor green.
-    s.db.prepare("INSERT INTO sealed_blob (entry_id, n, gen, tier, epoch, blob, blob_sha256) SELECT entry_id, n, 2, tier, epoch, blob, blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = 1").run(s.standard.entryId);
+    seedResealed(s.db, s.standard.entryId, 1, ageBlob("erfunden neu versiegelt"));
     const after = verificationReport(s.db, "acme");
     expect(after.failed).toEqual([]);
     expect(after.partly_readable).toEqual([]);
@@ -247,7 +251,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
       startedAt: new Date(NOW.getTime() - 60 * 60_000),
       chainKeys: () => new Set(),
     };
-    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb, peer: () => "10.0.0.7", integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
+    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb, peer: () => "10.0.0.7", callers: new CallerStore(30_000), journals: testJournals(), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
   }
 
   function headers(method: "GET" | "POST", path: string, body: Uint8Array = new Uint8Array()): Record<string, string> {
@@ -372,6 +376,21 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
     }
   });
 
+  it("names each task in x-groundnote-verify-ref before its body; the oldest blob named in skip hides no blob behind it (5g)", async () => {
+    const s = await scope();
+    const channel = app(s.db);
+    const get = async (path: string): Promise<Response> => channel.request(path, { headers: headers("GET", path) });
+    const head = await get("/keyholder/v1/verify");
+    expect(head.headers.get(VERIFY_REF_HEADER)).toBe(`acme/${s.standard.sid}@1`);
+    // The holder could not read the oldest: named in skip, the same LIMIT 1 query serves the next one, every round alike.
+    for (let round = 0; round < 2; round += 1) {
+      const next = await get(`/keyholder/v1/verify?skip=${head.headers.get(VERIFY_REF_HEADER) ?? ""}`);
+      expect(next.headers.get(VERIFY_REF_HEADER)).toBe(`acme/${s.later.sid}@1`);
+      expect(VerifyTask.parse(await next.json()).sid).toBe(s.later.sid);
+    }
+    expect((await get(`/keyholder/v1/verify?skip=acme/${s.standard.sid}@1,acme/${s.later.sid}@1`)).headers.get(VERIFY_REF_HEADER)).toBeNull();
+  });
+
   it("passes over a locked scope in verify and answers its attestation as an unknown blob, never 500", async () => {
     const s = await scope();
     const locking = (name: string): Db | undefined => {
@@ -417,7 +436,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
         read += 1;
         return { ok: false, code: "sealed-channel-tls-missing", detail: "none" };
       },
-      deps: { gate: {} as ChannelGate, presence: new ChannelPresence(), scopes: ["acme"], epochs: () => [], scopeDb: () => s.db, integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) },
+      deps: { gate: {} as ChannelGate, presence: new ChannelPresence(), scopes: ["acme"], epochs: () => [], scopeDb: () => s.db, callers: new CallerStore(30_000), journals: testJournals(), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) },
     });
     expect(channel).toEqual({ status: { state: "off" }, listener: null, detail: null });
     expect(read).toBe(0);
@@ -468,7 +487,7 @@ describe("scope before existence (16.14 4e-1, S1)", () => {
       chainKeys: () => new Set(),
     };
     const scopeDb = (name: string): Db | undefined => (name === "acme" ? f.db : name === "beta" ? beta : undefined);
-    const channel = createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes: ["acme", "beta"], epochs: () => [], scopeDb, peer: () => "10.0.0.7", integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
+    const channel = createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes: ["acme", "beta"], epochs: () => [], scopeDb, peer: () => "10.0.0.7", callers: new CallerStore(30_000), journals: testJournals(), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
 
     async function send(holder: string, auth: SshTestKey, statement: Record<string, unknown>): Promise<{ status: number; text: string }> {
       const signed = signStatement(alwaysOnKey, ATTEST, statement);

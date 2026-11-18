@@ -15,11 +15,12 @@ import { KEYGEN, recipientEntry, sshKey, sshSign, tagRecipient, type SshTestKey 
 import { chainKeys, pinEpoch, strictSet } from "../support/sealed-chain.js";
 import { tempDir } from "../support/db.js";
 import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
+import { EMPTY_HEAD } from "../support/journals.js";
 
 // `groundnote keyholder …` over the ops socket (D425). Keys by ssh-keygen and typage in a tmpdir; every value is invented.
 
 const NS = "groundnote-sealed-enroll";
-const SEALED: SealedOps = { instance: "example", keygen: KEYGEN, reportFs: nodeReportFs, config: { scopes: {}, kinds: {}, subject_types: ["person", "organisation"], max_document_bytes: 20_971_520, purposes: {}, release: { operation_max_days: 7 } } };
+const SEALED: SealedOps = { instance: "example", keygen: KEYGEN, reportFs: nodeReportFs, config: { scopes: {}, kinds: {}, subject_types: ["person", "organisation"], max_document_bytes: 20_971_520, purposes: {}, release: { operation_max_days: 7, auto_wait_s: 20, delivery_ttl_s: 30 } } };
 
 interface Started {
   challenge: string;
@@ -391,7 +392,7 @@ describe("keyholder list with the key-holder channel (16.14 4d-1)", () => {
 
   function channelView(): KeyholderChannelView {
     const presence = new ChannelPresence();
-    const hello = (process: string) => ({ machine: "machine-host-1", process: process.repeat(32), state_id: "e".repeat(32), verify: "off" as const, integrity: "on" as const });
+    const hello = (process: string) => ({ machine: "machine-host-1", process: process.repeat(32), state_id: "e".repeat(32), verify: "off" as const, integrity: "on" as const, release: "on" as const, ...EMPTY_HEAD });
     presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-3));
     presence.hello("h-test0002", hello("2"), "10.0.0.9", seen(-2));
     presence.hello("h-test0002", hello("1"), "10.0.0.9", seen(-1));
@@ -409,13 +410,13 @@ describe("keyholder list with the key-holder channel (16.14 4d-1)", () => {
     const listed = JSON.parse(c.out.pop() ?? "") as { holders: { id: string; channel: unknown }[]; channel: unknown };
     expect(listed.channel).toEqual({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" });
     expect(listed.holders.map((h) => [h.id, h.channel])).toEqual([
-      ["h-test0002", { last_contact: seen(-1).toISOString(), peer: "10.0.0.9", machine: "machine-host-1", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: "machine-id", duplicate: true, verify: "off", integrity: "on" }],
+      ["h-test0002", { last_contact: seen(-1).toISOString(), peer: "10.0.0.9", machine: "machine-host-1", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: "machine-id", duplicate: true, verify: "off", integrity: "on", release: "on" }],
       ["h-test0003", null],
     ]);
     expect(await run(c, "keyholder list", [])).toBe(0);
     const human = c.err.join("");
     expect(human).toContain(`channel open on 10.0.0.2:8443, TLS key SPKI SHA-256 ${PIN}`);
-    expect(human).toContain("same machine as the host (machine-id); two processes alternate");
+    expect(human).toContain("same machine as the host (machine-id); two processes alternate; verification off; release on");
     expect(human).toContain("channel   no contact since the service started");
   });
 

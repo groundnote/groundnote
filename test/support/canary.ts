@@ -23,7 +23,7 @@ export function canaryWord(): string {
   return `qzxv${Array.from(hex, (c) => SAFE[Number.parseInt(c, 16) % SAFE.length] ?? "q").join("")}`;
 }
 
-export const SPEC = { ...MODELS["bge-m3"], dims: 4 };
+export const SPEC = { ...MODELS["granite-embedding-311m-multilingual-r2"], dims: 4 };
 export const AT = "2026-03-12T10:00:00Z";
 export const MAIL = "mail:<canary-source@example.org>";
 export const MEETING = "jamie:canary";
@@ -223,6 +223,7 @@ export function seedColumnWords(db: Db): { words: Map<string, ColumnWord>; contr
     reading: JSON.stringify({ context: { value: `Im Gespräch über ${put("rule_version.reading/rule", rule)} genannt.`, origin: "extractor" }, questions: null, applies_when: null }),
   }));
   insert(db, "decision", { rule_id: COLUMN_RULE, version: 1, kind: "review", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: put("decision.reason/rule", rule), new_version: null });
+  insert(db, "trust_ask", { rule_id: COLUMN_RULE, version: 1, asked_by: "agent:1", reason: `Gebraucht für ${put("trust_ask.reason/rule", rule)} im Angebot`, asked_at: AT });
   const control = canaryWord();
   insert(db, "rule_version", version({
     rule_id: COLUMN_CITING, source_id: COLUMN_SOURCE, statement: control,

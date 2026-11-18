@@ -23,7 +23,7 @@ const SEALED: SealedConfig = {
   subject_types: ["person", "organisation"],
   max_document_bytes: 20_971_520,
   purposes: {},
-  release: { operation_max_days: 7 },
+  release: { operation_max_days: 7, auto_wait_s: 20, delivery_ttl_s: 30 },
   channel: { listen: { host: "127.0.0.1", port: 8443 } },
   integrity: { report_dir: "/srv/integrity" },
 };

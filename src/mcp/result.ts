@@ -8,6 +8,7 @@ import type { QuoteDiagnosis } from "../domain/quote-check.js";
 import { GraphError, REMEDY } from "../graph/errors.js";
 import type { Logger } from "../log.js";
 import type { DraftCode } from "../sealed/operations.js";
+import type { ReleaseAnswer } from "../sealed/refusals.js";
 import type { SealCode } from "../sealed/store.js";
 import { annotateForeign, renderResultForModel } from "../security/model-output.js";
 
@@ -19,6 +20,20 @@ export type ToolErrorCode =
   | "already-decided"
   | "version-outdated"
   | "not-auto-adopted"
+  | "superseded"
+  | "already-confirmed"
+  | "ask-cooling"
+  | "ask-limit"
+  | "human-confirmation-unavailable"
+  | "not-attested"
+  | "quote-mismatch"
+  | "mandatory-exception"
+  | "conflict"
+  | "attest-limit"
+  | "source-immutable"
+  | "proposed-again"
+  | "source-version-replaced"
+  | "predecessor-not-confirmed"
   | "secret-detected"
   | "not-found"
   | "rate-limited"
@@ -26,8 +41,14 @@ export type ToolErrorCode =
   | "answer-too-large"
   | "sealed-off"
   | "sealed-scope-off"
+  | "ref-invalid"
   | SealCode
   | DraftCode
+  | ReleaseAnswer["code"]
+  | "release-unknown"
+  | "release-expired"
+  | "release-consumed"
+  | "sealed-value-not-text"
   | "internal";
 
 /** Server-made facts an error may carry: the current ref of a 409 and a fixed remedy. */
@@ -36,6 +57,17 @@ export interface ToolErrorExtra {
   remedy?: string;
   message?: string;
   diagnosis?: QuoteDiagnosis;
+  /** `ask-limit` (§17.6): which limit, and the seconds to the next zone midnight for `day` (null: only a decision frees it). */
+  limit?: "open" | "day" | "scope";
+  retry_after_s?: number | null;
+  /** `ask-cooling` (§17.6): whole days until the rule may be asked about again. */
+  retry_after_days?: number;
+  /** A release refusal's closed reason: `cap` of the host, or the key holder's `ReleaseReason` (16.14 4g). */
+  reason?: string;
+  /** The release a refusal concerns, where the request was stored before it (`sealed-value-not-text`, 16.15 5e). */
+  release_id?: string;
+  /** Where a person decides what the tool may not (`rule_attest`, §17.6 checks 2 and 6). */
+  approval_url?: string;
 }
 
 /** An expected tool failure; becomes a result with `isError: true` and the code as `error`. */
@@ -113,6 +145,18 @@ export async function runToolAsync(log: Logger, tool: string, body: () => Promis
     return toolResult(await body());
   } catch (error) {
     return toolFailure(log, tool, error, kind);
+  }
+}
+
+/**
+ * {@link runToolAsync} for a body that builds its own result (the `sealed-value` answer of 16.15 5e, which must not pass
+ * `toolResult`), with the same error mapping.
+ */
+export async function runBuiltTool(log: Logger, tool: string, body: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  try {
+    return await body();
+  } catch (error) {
+    return toolFailure(log, tool, error, "rule");
   }
 }
 

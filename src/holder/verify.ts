@@ -1,17 +1,18 @@
-import { createHash } from "node:crypto";
 import type { LogFields } from "../log.js";
 import { checkBlobStructure } from "../sealed/blob-structure.js";
-import { blobTierAllowed, canonicalJson, parseSignedStatement, verifyScopeStatement } from "../sealed/chain.js";
-import { MAX_SKIP_REFS, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
-import { blobStrictEpoch, DATES_NAMESPACE, datesEpochCovers, datesMatch } from "../sealed/dates.js";
-import { parseEnvelope, type SealedEnvelope } from "../sealed/envelope.js";
+import { blobTierAllowed, canonicalJson } from "../sealed/chain.js";
+import { MAX_SKIP_REFS, parseSkipRef, sha256Hex, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
+import type { DatedVersion } from "../sealed/dates.js";
+import type { SealedEnvelope } from "../sealed/envelope.js";
 import { sealedRef } from "../sealed/ref.js";
 import { sshSign } from "../sealed/ssh-signature.js";
-import type { RecipientSet, SealedDates } from "../sealed/statements.js";
-import type { ChannelAnswer } from "./client.js";
+import type { RecipientSet } from "../sealed/statements.js";
+import { envelopeOf, newDates, pinnedDates, withPlaintext } from "./blob-checks.js";
+import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer } from "./client.js";
 import { HolderError } from "./config.js";
 import type { DecryptPort } from "./decrypt.js";
 import type { EventInput } from "./event-schema.js";
+import { signedSha256 } from "./revocations.js";
 import type { DatePin, OpenedState } from "./state.js";
 
 /**
@@ -40,6 +41,12 @@ export const PIN_OVERDUE_MS = 24 * 60 * 60_000;
 export const TRANSIENT_SIGN_AFTER = 3;
 /** Hashes remembered per process; the oldest go first and may be decrypted again. */
 export const MAX_CHECKED = 4096;
+/**
+ * Slow answers in a row (cut by the deadline or the idle timeout after the head named the task) after which a blob is
+ * deferred for the process like one too large (5g, S1 of its security review): as `TRANSIENT_SIGN_AFTER`, three give a
+ * passing cause two more rounds.
+ */
+export const SLOW_SKIP_AFTER = 3;
 
 export type VerifyAlarm =
   | "envelope-mismatch"
@@ -122,7 +129,6 @@ export interface VerifyDeps {
   now: () => Date;
 }
 
-const sha256 = (bytes: Uint8Array | string): string => createHash("sha256").update(bytes).digest("hex");
 const TRANSIENT = { action: "retry", code: "sealed-blob-decrypt-transient" } as const;
 
 /** The task without the blob: a hash checked again must come with exactly these fields and this statement. */
@@ -147,50 +153,21 @@ type Check = { ok: true } | { ok: false; alarm: VerifyAlarm } | { ok: "defer"; w
 const failed = (alarm: VerifyAlarm): { ok: false; alarm: VerifyAlarm } => ({ ok: false, alarm });
 
 /** The version as served: what a `SealedDates` must name. */
-function servedVersion(deps: VerifyDeps, task: VerifyTask): Parameters<typeof datesMatch>[1] {
+function servedVersion(deps: VerifyDeps, task: VerifyTask): DatedVersion {
   return { instance: deps.instance, scope: task.scope, sid: task.sid, n: task.n, blobSha256: task.blob_sha256, validUntil: task.fields.valid_until, documentDate: task.fields.document_date };
 }
 
 /** S11: a pinned version needs exactly the pinned statement and its days, before anything else is looked at. */
-function pinnedDates(deps: VerifyDeps, task: VerifyTask, pin: DatePin): Check {
-  if (task.dates === null || sha256(task.dates.statement) !== pin.sha256) return failed("sealed-dates-mismatch");
-  const parsed = parseSignedStatement(DATES_NAMESPACE, Buffer.from(task.dates.statement, "utf8"));
-  return parsed.ok && datesMatch(parsed.statement, servedVersion(deps, task)) ? { ok: true } : failed("sealed-dates-mismatch");
+function pinnedDatesCheck(deps: VerifyDeps, task: VerifyTask, pin: DatePin): Check {
+  return pinnedDates(servedVersion(deps, task), task.dates, pin) ? { ok: true } : failed("sealed-dates-mismatch");
 }
 
-/**
- * A statement of a version not pinned (4e-1b): canonical, naming this instance and the served version, not below the
- * blob's strict epoch (S5); one above the own strict pin defers the blob, an epoch absent from the own history (voided)
- * fails; then the signature by a signer of that epoch. Any finding is `sealed-dates-mismatch`; an `ssh-keygen` that
- * cannot be started is passing.
- */
-async function newDates(deps: VerifyDeps, task: VerifyTask, set: RecipientSet, dates: NonNullable<VerifyTask["dates"]>): Promise<Check> {
-  const bytes = Buffer.from(dates.statement, "utf8");
-  const parsed = parseSignedStatement(DATES_NAMESPACE, bytes);
-  if (!parsed.ok || !datesMatch(parsed.statement, servedVersion(deps, task)) || !datesEpochCovers(parsed.statement, blobStrictEpoch(set))) return failed("sealed-dates-mismatch");
-  const statement: SealedDates = parsed.statement;
-  const history = deps.state.pinStore(task.scope).history("strict");
-  if (statement.strict_epoch > (history.at(-1)?.set.epoch ?? 0)) return { ok: "defer", waiting: { tier: "strict", epoch: statement.strict_epoch, dates: true } };
-  const epoch = history.find((pin) => pin.set.epoch === statement.strict_epoch)?.set;
-  if (epoch?.tier !== "strict") return failed("sealed-dates-mismatch");
-  try {
-    const verified = await verifyScopeStatement({ keygen: deps.keygen, instance: deps.instance, scope: task.scope }, epoch, DATES_NAMESPACE, { bytes, signature: dates.signature });
-    return verified.ok ? { ok: true } : failed("sealed-dates-mismatch");
-  } catch (error) {
-    if (passingSshFailure(error)) return { ok: "retry" };
-    // A failure after `ssh-keygen` started (a write to its stdin) is no proof of a passing state: a finding (fail-closed).
-    if (error instanceof Error && "code" in error) return failed("sealed-dates-mismatch");
-    throw error;
-  }
-}
-
-/**
- * Only a failure to start `ssh-keygen` (`spawn`) or to write its files before the start (`mkdtemp`, `open`) says
- * nothing about the statement (security review R1 of 4e-2); its time limit is reported as an invalid signature.
- */
-export function passingSshFailure(error: unknown): boolean {
-  if (!(error instanceof Error) || !("syscall" in error) || typeof error.syscall !== "string") return false;
-  return error.syscall.startsWith("spawn") || error.syscall === "mkdtemp" || error.syscall === "open";
+/** `newDates` of 4e-1b: a finding is `sealed-dates-mismatch`, an epoch above the own strict pin defers the blob. */
+async function newDatesCheck(deps: VerifyDeps, task: VerifyTask, set: RecipientSet, dates: NonNullable<VerifyTask["dates"]>): Promise<Check> {
+  const checked = await newDates(deps, servedVersion(deps, task), set, dates);
+  if (checked.ok === "defer") return { ok: "defer", waiting: { tier: "strict", epoch: checked.epoch, dates: true } };
+  if (checked.ok === false) return failed("sealed-dates-mismatch");
+  return checked;
 }
 
 /**
@@ -215,15 +192,12 @@ function envelopeMatches(envelope: SealedEnvelope, task: VerifyTask): boolean {
 
 /** The own unwrap and P6; the plaintext is zeroed whatever the outcome. */
 async function unwrap(deps: VerifyDeps, task: VerifyTask, blob: Buffer, signal: AbortSignal | undefined): Promise<Check> {
-  const result = await deps.decrypt(blob, task.fields.size_bucket, signal);
+  const result = await withPlaintext(deps.decrypt, blob, task.fields.size_bucket, signal, (plain) => {
+    const envelope = envelopeOf(plain, task.fields.size_bucket);
+    return envelope !== null && envelopeMatches(envelope, task);
+  });
   if (!result.ok) return result.code === "sealed-blob-decrypt-transient" ? { ok: "retry" } : failed(result.code);
-  try {
-    if (result.plain.length !== task.fields.size_bucket) return failed("envelope-mismatch");
-    const parsed = parseEnvelope(result.plain);
-    return parsed.ok && envelopeMatches(parsed.envelope, task) ? { ok: true } : failed("envelope-mismatch");
-  } finally {
-    result.plain.fill(0);
-  }
+  return result.value ? { ok: true } : failed("envelope-mismatch");
 }
 
 /** Every check before the decryption, in the order of 4e-2 and S11; `pin` is the date pin to write once they passed. */
@@ -231,7 +205,7 @@ async function beforeDecryption(deps: VerifyDeps, task: VerifyTask, blob: Buffer
   const none = (check: Check): { check: Check; pin: null } => ({ check, pin: null });
   const datePin = deps.state.datePins().find((pin) => pin.scope === task.scope && pin.sid === task.sid && pin.n === task.n);
   if (datePin !== undefined) {
-    const pinned = pinnedDates(deps, task, datePin);
+    const pinned = pinnedDatesCheck(deps, task, datePin);
     if (pinned.ok !== true) return none(pinned);
   }
   // A scope not yet served, or a set above the own pin: an honest host may run ahead, so the blob waits for the pin.
@@ -243,13 +217,13 @@ async function beforeDecryption(deps: VerifyDeps, task: VerifyTask, blob: Buffer
     if (task.epoch > newestPin(deps.state, task.scope, task.tier)) return none({ ok: "defer", waiting: { tier: task.tier, epoch: task.epoch, dates: false } });
     return none(failed("sealed-blob-set-unpinned"));
   }
-  if (sha256(blob) !== task.blob_sha256) return none(failed("sealed-blob-mismatch"));
+  if (sha256Hex(blob) !== task.blob_sha256) return none(failed("sealed-blob-mismatch"));
   const structure = checkBlobStructure(blob, set);
   if (!structure.ok) return none(failed(structure.code));
   if (!blobTierAllowed(strict, task.fields.kind, task.tier).ok) return none(failed("sealed-blob-floor"));
   if (datePin !== undefined || task.dates === null) return none({ ok: true });
-  const dates = await newDates(deps, task, set, task.dates);
-  return { check: dates, pin: dates.ok === true ? { scope: task.scope, sid: task.sid, n: task.n, sha256: sha256(task.dates.statement) } : null };
+  const dates = await newDatesCheck(deps, task, set, task.dates);
+  return { check: dates, pin: dates.ok === true ? { scope: task.scope, sid: task.sid, n: task.n, sha256: signedSha256(task.dates.statement) } : null };
 }
 
 /**
@@ -289,15 +263,45 @@ const refKey = (ref: SkipRef): string => `${ref.scope}/${ref.sid}@${String(ref.n
 const SKIPPABLE = /^s\d{4,12}$/;
 export const skippable = (ref: SkipRef): boolean => SKIPPABLE.test(ref.sid) && ref.n <= 999_999_999;
 
-type Entry = { ref: SkipRef; since: number } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" });
+type Entry = { ref: SkipRef; since: number } & ({ kind: "pin"; waiting: PinWait } | { kind: "retry" } | { kind: "too-large" });
 
 /**
  * The blobs this process deferred, sent as `skip`: those that wait for a pin go once the pin of their scope reached the
- * epoch; those that failed passingly go at the start of the next round. In memory only: a restart forgets them. At
- * `MAX_SKIP_REFS` the holder asks no further.
+ * epoch; those that failed passingly go at the start of the next round; those whose answer is longer than the holder
+ * reads stay (5g). In memory only: a restart forgets them. At `MAX_SKIP_REFS` the holder asks no further.
  */
 export class DeferredBlobs {
   private readonly waiting = new Map<string, Entry>();
+  /** Slow answers in a row per ref; a ref read to its end starts again at 0. At most `MAX_CHECKED` refs, the oldest going first. */
+  private readonly slow = new Map<string, number>();
+
+  /** Defers a blob whose answer the holder cannot read for the rest of the process. */
+  tooLarge(ref: SkipRef, now: number): void {
+    const key = refKey(ref);
+    this.slow.delete(key);
+    this.waiting.set(key, { ref, kind: "too-large", since: now });
+  }
+
+  /** Counts a slow answer of `ref` and defers it to the next round; the number of slow answers in a row so far. */
+  slowAnswer(ref: SkipRef, now: number): number {
+    const key = refKey(ref);
+    const count = (this.slow.get(key) ?? 0) + 1;
+    this.slow.delete(key);
+    if (this.slow.size >= MAX_CHECKED) this.slow.delete(this.slow.keys().next().value ?? "");
+    this.slow.set(key, count);
+    this.retry(ref, now);
+    return count;
+  }
+
+  /** The answer of `ref` was read to its end: its slow answers no longer count. */
+  answered(ref: SkipRef): void {
+    this.slow.delete(refKey(ref));
+  }
+
+  /** True when the refs deferred for the rest of the process alone fill `skip`: only a restart lets the holder ask again. */
+  get stalled(): boolean {
+    return [...this.waiting.values()].filter((entry) => entry.kind === "too-large").length >= MAX_SKIP_REFS;
+  }
 
   /** True when the ref was not deferred before. */
   add(ref: SkipRef, waiting: PinWait, now: number): boolean {
@@ -339,7 +343,7 @@ export class DeferredBlobs {
 
 export interface VerifyRound {
   deps: VerifyDeps;
-  request: (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal) => Promise<ChannelAnswer>;
+  request: (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, answer?: AnswerRead) => Promise<ChannelAnswer>;
   deferred: DeferredBlobs;
   /** Sends events at once (an alarm, the event of a deferred statement); content-free by their schema. */
   send: (events: readonly EventInput[]) => Promise<void>;
@@ -360,8 +364,8 @@ function hostCode(body: unknown): string | null {
   return typeof code === "string" && HOST_CODE.test(code) ? code : null;
 }
 
-async function alarm(round: VerifyRound, code: string, ref: SkipRef): Promise<void> {
-  if (round.first(`${code} ${refKey(ref)}`)) await round.send([{ code, scope: ref.scope, ref: sealedRef(ref.scope, ref.sid, ref.n) }]);
+async function alarm(round: VerifyRound, code: string, ref: SkipRef, reason?: string): Promise<void> {
+  if (round.first(`${code} ${refKey(ref)}`)) await round.send([{ code, scope: ref.scope, ref: sealedRef(ref.scope, ref.sid, ref.n), ...(reason === undefined ? {} : { reason }) }]);
 }
 
 /**
@@ -375,10 +379,18 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
   try {
     for (let taken = 0; taken < MAX_VERIFY_PER_ROUND && !cut.aborted; taken += 1) {
       for (const ref of round.deferred.release(round.deps.state, round.deps.now().getTime())) await alarm(round, "sealed-blob-set-pin-overdue", ref);
-      if (round.deferred.full) return;
-      const answer = await round.request("GET", verifyPath(round.deferred.refs()), undefined, cut);
+      if (round.deferred.full) {
+        // Once per process (S2 of the 5g security review): the full check stands until a restart.
+        if (round.deferred.stalled && round.first("sealed-verify-stalled")) await round.send([{ code: "sealed-verify-stalled", count: MAX_SKIP_REFS }]);
+        return;
+      }
+      const answer = await round.request("GET", verifyPath(round.deferred.refs()), undefined, cut, VERIFY_ANSWER);
       if (answer.status === 204) return;
       if (answer.status !== 200) throw new HolderError("sealed-holder-channel-failed", `verify answered ${String(answer.status)}`);
+      if (answer.unread !== undefined) {
+        await passOver(round, answer.unread);
+        continue;
+      }
       const parsed = VerifyTask.safeParse(answer.body);
       if (!parsed.success) throw new HolderError("sealed-holder-channel-failed", "the host's verify answer has another form");
       if (!(await take(round, parsed.data, cut))) return;
@@ -390,9 +402,38 @@ export async function verifyRound(round: VerifyRound): Promise<void> {
   }
 }
 
+/**
+ * A task the holder did not read to its end (5g): its ref, as the host named it before the body, is passed over in `skip`
+ * so the oldest such blob holds up no blob behind it. Longer than the bound, it is deferred for the rest of the process;
+ * cut by the deadline or the idle timeout, it is asked for again next round, and at the `SLOW_SKIP_AFTER`th slow answer
+ * in a row deferred as one too large. Either way the operator hears of it once per process, with the reason. A ref of a
+ * scope the holder does not serve yet waits for its strict pin as a read task of that scope does (`beforeDecryption`: an
+ * honest host may run ahead), without event (point 1 of the second security review, decided by the coordinator,
+ * 2026-11-17). A header out of form leaves nothing to pass over: the round fails.
+ */
+async function passOver(round: VerifyRound, unread: NonNullable<ChannelAnswer["unread"]>): Promise<void> {
+  const ref = parseSkipRef(unread.verifyRef);
+  if (ref === undefined) throw new HolderError("sealed-holder-channel-failed", "the host's unread verify answer names no ref");
+  const now = round.deps.now().getTime();
+  if (!round.deps.state.servedScopes().includes(ref.scope)) {
+    const waiting = { tier: "strict", epoch: 1, dates: false } as const;
+    round.deferred.add(ref, waiting, now);
+    round.log("holder-verify-deferred", { tier: waiting.tier, epoch: waiting.epoch, dates: waiting.dates });
+    return;
+  }
+  if (unread.reason === "slow" && round.deferred.slowAnswer(ref, now) < SLOW_SKIP_AFTER) {
+    round.log("holder-verify-slow", {});
+    return;
+  }
+  round.deferred.tooLarge(ref, now);
+  round.log("holder-verify-too-large", { reason: unread.reason });
+  await alarm(round, "sealed-blob-too-large", ref, unread.reason);
+}
+
 /** Verifies and attests one task; false when the round must end there. */
 async function take(round: VerifyRound, task: VerifyTask, cut: AbortSignal): Promise<boolean> {
   const ref = { scope: task.scope, sid: task.sid, n: task.n };
+  round.deferred.answered(ref);
   const outcome = await verifyTask(round.deps, task, cut);
   if (outcome.action !== "attest") {
     if (!skippable(ref)) {

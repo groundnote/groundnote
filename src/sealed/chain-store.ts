@@ -212,6 +212,16 @@ export function countingStrictEpoch(db: Db, epoch: number): StrictRecipientSet |
   return entry.set;
 }
 
+/**
+ * The stored set of an epoch unless a rebase voided it or, for standard, the strict epoch it was checked against (D423):
+ * the set a release serves its blob under (16.17 4g-2); undefined for an unknown or a voided epoch.
+ */
+export function countingEpoch(db: Db, tier: Tier, epoch: number): RecipientSet | undefined {
+  const chains = readChains(db);
+  const entry = chains[tier][epoch - 1];
+  return entry === undefined || voided(chains, entry) ? undefined : entry.set;
+}
+
 function failure<C>(code: C): Failure<C> {
   return { ok: false, code };
 }

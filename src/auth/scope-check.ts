@@ -47,7 +47,14 @@ export type Operation =
   | "draft_operation"
   | "read_operation"
   | "sign_operation"
-  | "read_sealed_dates";
+  | "read_sealed_dates"
+  | "list_sealed"
+  | "resolve_sealed"
+  | "request_release"
+  | "read_release"
+  | "audit_releases"
+  | "ask_operator"
+  | "attest";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -91,13 +98,37 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   read_operation: "read",
   sign_operation: "sealed-release",
   read_sealed_dates: "read",
+  list_sealed: "read",
+  resolve_sealed: "read",
+  request_release: "sealed-release",
+  read_release: "sealed-release",
+  audit_releases: "decide",
+  ask_operator: "read",
+  attest: "decide",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
-  mcp: ["read", "propose", "sealed-write", "sealed-release"],
+  mcp: ["read", "propose", "sealed-write", "sealed-release", "sealed-release-mcp"],
   approval: ["read", "decide", "redact", "sealed-write"],
   api: ["read", "propose", "extract", "handoff", "sealed-write", "sealed-release"],
 };
+
+/**
+ * The right a release operation needs on `mcp` beside its own (architecture.md §16.15 5e, decided by the coordinator,
+ * 2026-11-18): `sealed-release` lets a person sign and request over `api`; only a grant that also holds
+ * `sealed-release-mcp`, given to it by name, may release through the MCP tools, so a client acting for the person (Claude
+ * Code, an agent application of D431) gets no value because the person may sign. No grant holds it by default, and an
+ * agent grant can never hold it (its rights are exactly `read`, §5.4).
+ */
+const MCP_RELEASE_RIGHT: Readonly<Partial<Record<Operation, Right>>> = { request_release: "sealed-release-mcp", read_release: "sealed-release-mcp" };
+
+/**
+ * A right `mcp` admits beyond `CHANNEL_MAX_RIGHTS` for one operation only (§17.6, V3c): `decide` for `attest`, whose tool
+ * writes only after the person's own answer in the client (elicitation); every other decision stays on `approval`.
+ */
+function admittedOnMcp(operation: Operation, right: Right): boolean {
+  return operation === "attest" && right === "decide";
+}
 
 /**
  * The grant kinds each channel admits (§5.1). The readers already keep a service off `mcp` and an agent off `approval`
@@ -126,6 +157,7 @@ export const AGENT_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "read_knowledge",
   "read_timeline",
   "read_open",
+  "ask_operator",
 ]);
 
 export type AccessErrorCode =
@@ -223,9 +255,12 @@ export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Log
     fail(400, "multiple-scopes-without-flag");
   }
   const right = OPERATION_RIGHT[request.operation];
-  if (!CHANNEL_MAX_RIGHTS[caller.channel].includes(right) || !caller.grant.rights.includes(right)) {
+  const channelAdmits = CHANNEL_MAX_RIGHTS[caller.channel].includes(right) || (caller.channel === "mcp" && admittedOnMcp(request.operation, right));
+  if (!channelAdmits || !caller.grant.rights.includes(right)) {
     fail(403, "channel-not-allowed");
   }
+  const mcpRight = caller.channel === "mcp" ? MCP_RELEASE_RIGHT[request.operation] : undefined;
+  if (mcpRight !== undefined && !caller.grant.rights.includes(mcpRight)) fail(403, "channel-not-allowed");
   if (caller.grant.kind === "agent" && !AGENT_OPERATIONS.has(request.operation)) fail(403, "channel-not-allowed");
   return scopes;
 }

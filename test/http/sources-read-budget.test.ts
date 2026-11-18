@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Right } from "../../src/db/ops-store.js";
 import { bearerIdentity } from "../../src/db/ops-store.js";
-import { SOURCES_BODY_LIMIT } from "../../src/http/app.js";
+import { SOURCES_BODY_LIMIT } from "../../src/http/route-context.js";
 import { SOURCES_READ_TIMEOUT_MS } from "../../src/http/routes/sources.js";
 import { newServiceToken } from "../../src/ops/app.js";
 import { mailRequest } from "../domain/sources-fixtures.js";

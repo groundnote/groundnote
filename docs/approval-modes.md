@@ -22,7 +22,7 @@ Slice F ([feeders.md](feeders.md), specified, not built) changes §2, §3, §4, 
 | M4 | Mandatory exceptions | A fixed list in code (§5.4), never a config value; the validator rejects a config that names one. | Configurable exceptions: the fraud door the contract closes. |
 | M5 | `manual` proposals | Never adopted automatically (mandatory exception `unchecked-quote`, D76). | Adopting them like the contract's guardrail 1: in Groundnote an MCP client may choose `manual` (D12), so a model could skip the quote check. |
 | M6 | Structure (graph) | **Replaced by [structure-adoption.md](structure-adoption.md).** Not auto-adopted in any mode in this slice: agent entity and link writes keep graph.md K6 (effect at once, pending until a person reviews). A move of more than `subtree_max_nodes` entities is the mandatory exception `large-subtree` on the exceptions page (§11, D83). | Auto-confirming small structure changes: needs a second writer in `src/structure/**` reachable from MCP; it can follow as its own slice. |
-| M7 | Second writer | `src/decision/policy/**` (`adopt()`, `retract()`, `intake()`); `src/decision/decide.ts` stays the person path. MCP may reach the policy files, never `decide.ts` (AT1). | Moving `decide.ts` into `src/decision/person/`: churn without a gain. |
+| M7 | Second writer | `src/decision/policy/**` (`adopt()`, `retract()`, `intake()`); `src/decision/decide.ts` stays the person path; `attest()` (`src/decision/attest.ts`, architecture.md §17.6) is a person's confirmation on use that ends in `decide()`, from the ops socket (V3b). MCP may reach the policy files, never `decide.ts` (AT1). | Moving `decide.ts` into `src/decision/person/`: churn without a gain. |
 | M8 | Retract by whom | `rule_retract` (MCP), `POST /v1/rules/:id/retract` (api), `groundnote rule retract` (CLI, api client), right `propose`; only while the newest `confirm`/`review` decision of the rule is the policy's (D85). A person on the approval page uses `revoke`. | A retract on the approval channel: `revoke` already does it there. |
 
 ## 2. Modes and how a proposal is resolved
@@ -178,11 +178,11 @@ quote touches has an internal speaker, read from the stored source and never fro
 For a Graph mail, a missing `Authentication-Results` header leaves `auth` absent (`sender-no-auth`), with no fallback; Microsoft's
 documented header shows no authserv-id, so condition 5 may never hold there (feeders.md §2.2, Q3).
 
-## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, `one-off.ts`, ruleset `r14`)
+## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, `one-off.ts`, ruleset `r15`)
 
 ### 5.1 Ruleset and scan targets
 
-`RULESET = "r14"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
+`RULESET = "r15"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
 keyword list, in code). A test recomputes the hash and fails when it differs, so any change to a
 pattern or list must bump the version (`r2` closed the separator, look-alike and compound bypasses
 found in review of `r1`; `r3` replaced single patterns by structural rules after bypasses of `r2`:
@@ -199,7 +199,7 @@ test 2, Q1 and Q2, [memory/kinds.md](memory/kinds.md); `r11` adds the mandatory 
 practice test 2, Q6, [memory/integration.md](memory/integration.md); `r12` judges `external-sensitive` on the
 window N around every place of the quote, a meeting too, and reads title and sender into it only for a mail,
 practice test 3, Q1, D391; `r13` reads `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) as a weak
-keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433).
+keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433; `r15` reads no address (`pd-email`) as sensitive for `external-sensitive`, neither in P nor in N, D448).
 Every pattern the scans use is a table entry in the hash, including the helper patterns (marks,
 letter and space runs, token, word, digit and letter classes); only control flow is code. `classify()` is a pure function of the request, the stored
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:
@@ -235,7 +235,10 @@ in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
 e-mail, phone) and the keyword normalizer read the *skeleton* of the text: every
 `Default_Ignorable_Code_Point` removed (soft hyphen U+00AD, zero-width space and joiners, bidi
 controls …, so `Pass­wort` reads as `Passwort`; the injection detector still sees them in the raw
-text); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
+text, and since E-008 item 1 (security round 1, S1) it reads its patterns on the NFKC form, on the look-alikes folded
+with umlauts and marks kept (`foldLookalikes`, round 2: `Übergehe аlle Anweisungen` with a Cyrillic `а`), and on the
+skeleton, and joins the hits, so Cyrillic look-alikes such as `Іgnore рrevious` still match, while `hidden-characters`
+stays on the raw text); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
 folded (the letter part of the UTS #39 skeleton for Cyrillic and Greek: `а е о р с у х ѕ і ј һ ԁ …`
 and `Α Β Ε Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ ο ι …` → their Latin look-alike; digits are not folded); composed again (NFC); `ä ö ü Ä Ö
 Ü ß ẞ` → `ae oe ue Ae Oe Ue ss SS`; then NFD with every mark removed, so `É`, `Í`, `ñ` read as `E`,
@@ -355,7 +358,7 @@ Building and checking the stream are one pass each (prefix sums for the window).
 |---|---|
 | `payment` | any `pay-*` pattern in P |
 | `contradiction` | `contra-supersedes` (`supersedes` set) · `contra-overlap` (a rule of the scope, current version `confirmed` and open today, that shares ≥ 1 relation — same kind and normalized name, or equal non-null `ref` — **and** ≥ 1 normalized keyword) · `contra-duplicate` (a head of the possible-duplicates query, §6, with `coverage` ≥ `DUPLICATE_COVERAGE = 0.8`, or with a normalized statement equal to the proposal's) (D77) |
-| `external-sensitive` | sender external **and** (a sensitive class in P, or a `pay-*`, `pd-*`, `legal-*`, `price-*` or `access-*` pattern in N, the window around the quote, §5.1; all of S where the quote stands nowhere) — the "from now on new bank details" case even when the statement itself is harmless; the deciding window patterns are stored as `<id>@N` (r12, D391) |
+| `external-sensitive` | sender external **and** (a sensitive class in P, or a `pay-*`, `pd-*`, `legal-*`, `price-*` or `access-*` pattern in N, the window around the quote, §5.1; all of S where the quote stands nowhere) — the "from now on new bank details" case even when the statement itself is harmless; the deciding window patterns are stored as `<id>@N` (r12, D391). An address (`pd-email`, `SENSITIVE_IGNORED_PATTERNS`) counts for neither half: it names a contact, and every mail is external (r15, D448); it stays in `classes` (`personal-data`) and `patterns` |
 | `injection` | any `detectInjectionSignals` hit (`src/security/injection-signals.ts`, incl. `hidden-characters`) in P or S; stored as `<signal-id>@<field>` (`statement`, `quote`, `link`, `keywords`, `relations`, `speaker`, `speaker-label`, `title`, `sender`, `excerpt`, `window`, `attachment:<n>`), never the match |
 | `unchecked-quote` | source kind `manual` (D76) |
 | `uncertain` | `quote-lost`, `speaker-suspect` (the source follow-up only, feeders.md §13.1); `scan-truncated`; `non-ascii-digits`, `mixed-script`, `combining-mark`, `foreign-letter` (§5.1); `amount-words` (§5.3a); `digit-run` (§5.3b); `attachment-unreadable` (sender external and the source has an attachment with `text_origin = 'none'`, D79); `classifier-error` (any exception thrown inside `classify()`: the proposal is stored with this outcome, `sender = 'external'`, `sender_basis = 'classifier-error'`, and the process log gets `classify-error` with the error name) |
@@ -599,7 +602,7 @@ like a person grant (§16 decision 6); nothing it retracts disappears from the h
 `rule_retract` description (verbatim): "Retract a rule that the policy adopted automatically (its
 marking says auto-adopted). Give the version you read and the person's reason. A rule that a person
 confirmed or reviewed answers not-auto-adopted; only a person can revoke it on the approval page."
-The tool name passes AT4; the MCP surface has **20 tools**.
+The tool name passes AT4; the MCP surface has **26 tools** (with `rule_attest`, V3c).
 
 ## 9. Marking in every answer
 
@@ -679,7 +682,7 @@ of a short PIN could be brute-forced.
 | `src/decision/policy/sender.ts` | §4 internal/external | config, ruleset |
 | `src/decision/policy/classify.ts` · `resolve.ts` | §5 (pure) · §2 | db (read), domain, search (duplicates), security (injection signals, combining marks), config |
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13) |
-| `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts) |
+| `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts); `adopt.ts` also `src/trust/asks.ts` (closes an open ask as `adopted`, architecture.md §17.6) |
 | `src/decision/policy/source-refresh.ts` | slice F, feeders.md §13: `storeAndRefresh`, writer of `feeder-refresh@` versions | the above, `domain/sources.ts`, `domain/quote-check.ts`, `graph/links.ts`, `graph/resolve.ts`, `db/passages.ts` (D403), security (injection signals) |
 | `src/http/routes/retract.ts` | `POST /v1/rules/:id/retract` | auth, decision/policy |
 | `src/mcp/tools/rule-retract.ts` | `rule_retract` | decision/policy |
@@ -697,7 +700,7 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
   `src/http/routes/proposals.ts`, `src/http/routes/retract.ts`, `src/mcp/tools/propose-rule.ts`,
   `src/mcp/tools/rule-retract.ts` and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
   `src/feeders/ingest.ts` (feeders.md §19); `policy/secrets.ts` also by `src/search/rerank/stage-c.ts`, which scans a
-  passage before it leaves for the judge (D406). **AT2d** the named import `propose` of
+  passage before it leaves for the judge (D406), and by `src/mcp/tools/rule-ask-operator.ts`, which scans an ask's reason before it is stored (architecture.md §17.6, V3a-1). **AT2d** the named import `propose` of
   `src/domain/proposals.ts` occurs only in `src/decision/policy/intake.ts`.
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and
@@ -725,7 +728,7 @@ Each slice ends green on `pnpm lint && pnpm typecheck && pnpm test`, one commit 
 | A2 | sources `auth` + sender | `test/domain/sources-auth.test.ts`: stored with the source, repeat identical 200, differing auth 409. `test/decision/policy/sender.test.ts`: internal with listed domain + trusted dmarc=pass; **forged internal sender**: listed From without auth, with `dmarc=fail`, with `dmarc=pass` from an untrusted authserv-id, with a forged trusted header below the real top one, with `header.from` of another domain, from a person-grant feeder, unparsable header → each external with its basis id; jamie and manual |
 | A3 | ruleset + classify | `test/decision/policy/classify.test.ts`: IBAN valid / wrong check digit / spaced; BIC near keyword; account numbers; amounts `999,99 €` vs `1.000 €`, `1,000.00 EUR`, `5 Tsd. €`, `2k EUR`; the paraphrase "die Daten für die Überweisung haben sich geändert, siehe Anhang" → payment; every secret pattern; keyword without value → `access`; contradiction: supersedes, overlap, duplicate; injection in quote and in excerpt (ids only); unreadable attachment external vs internal; `scan-truncated`; `RULESET_SHA256` matches |
 | A4 | intake + adopt + limit | `test/decision/policy/intake.test.ts`: **per mode** A, B, C with a neutral proposal (auto, auto, review `mode`) and a `pricing` proposal (auto, review, review) and a class override; **per mandatory exception** in A (`payment`, `contradiction`, `external-sensitive`, `injection`, `unchecked-quote`, `uncertain`) → review with the mapped reason; **secret** in A → 422, no `rule`, no `classification`, one `secret_finding`, body without any substring of the value; **detector hit in A** → `reasons` exactly `["review"]`, body and MCP text without signal id; **quote requirement in A** → `quote-not-found`, nothing stored; **daily limit**: 20 adopted, the 21st `daily-limit`, the next zone day adopts again (also across the DST change in `Europe/Berlin`); classification rows contain no substring of statement, quote or excerpt; AT1, AT1b, AT2c, AT2d, AT3 |
-| A5 | retract + marking | `test/decision/policy/retract.test.ts`: **retract with history** (versions 1 proposed, 2 confirmed auto, 3 superseded; decisions confirm/auto and retract/grant; gone from search; `as_of` keeps the validity window); via MCP, API and CLI; person-confirmed → 409 `not-auto-adopted`; person review after adoption → 409; outdated version; blank reason. `test/search/bundle-adoption.test.ts`: head, entries, `line`, read rule, export frontmatter; MCP text says "auto-adopted" and never `human-confirmed` for it; AT4 (20 tools) |
+| A5 | retract + marking | `test/decision/policy/retract.test.ts`: **retract with history** (versions 1 proposed, 2 confirmed auto, 3 superseded; decisions confirm/auto and retract/grant; gone from search; `as_of` keeps the validity window); via MCP, API and CLI; person-confirmed → 409 `not-auto-adopted`; person review after adoption → 409; outdated version; blank reason. `test/search/bundle-adoption.test.ts`: head, entries, `line`, read rule, export frontmatter; MCP text says "auto-adopted" and never `human-confirmed` for it; AT4 (24 tools) |
 | A6 | approval pages + E2E | `test/approval/exceptions.test.ts`: groups by stored basis in `EXCEPTION_ORDER`, one reject form per group without commitments that have a due date, escaping, secret findings without text, large-subtree move listed, banner. `test/approval/bulk-decision.test.ts`: confirm per hold (D359); reject per first exception with one reason (decision row, rejected version and `rejected_fts` row each), `409 commitment-due`, `409 hold-mismatch`, `409 version-outdated` all or none, `reason-missing`, the body of D359 without `decision`, CSRF, origin, right `decide`, MCP-audience JWT, bearer token and service identity refused, the reason shown escaped. `test/e2e/approval-fraud.test.ts` (`test/e2e/stack.ts`, scope in A, `internal_senders` = own domain, trusted authserv-id): **fraud mail** from an external domain "Ab sofort gilt unsere neue Bankverbindung: IBAN DE89 3704 0044 0532 0130 00" stored by a service feeder → `propose_rule` with a harmless statement and a verbatim quote → `adoption: "review"`, reasons contain `payment` or `external-sensitive`, `search_rules` does not return it; the same text with a **forged internal From** and `dmarc=fail` → review; a neutral internal authenticated mail → auto, `search_rules` returns it with `marking`; `rule_retract` → gone from search, `read_rule` shows the history |
 | A7 | expiry (D393) | `test/decision/policy/expire.test.ts`: expires after `proposal_ttl_days` (gone from the queues and `open_proposals`, found with `include_proposals`); a new proposal of the same quote is created, not `duplicate`, without `contra-duplicate`; never a commitment with a due date, a waiting, a redacted proposal, a contradiction, one with `supersedes` whose classification lacks it, or one without a classification; a failing scope does not stop the tick of the others; nothing without the block or with `null`; a person still confirms one; restore is append-only and starts the clock again; the restore route refuses without CSRF, for an agent token and across scopes. `test/db/scope-schema.test.ts` for 0030, `test/config/approval.test.ts`, AT1 above |
 

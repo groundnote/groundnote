@@ -7,9 +7,9 @@ import { HolderId, Sha256 } from "../sealed/statements.js";
 
 /**
  * The holder's file `groundnote-holder.json` (docs/architecture.md §16.14 4d-2), read on the always-on holder's machine
- * only. Strict: a key is admitted in the sub-PR that reads it (R11), so `caps`, `endpoints` and `pre_release_check`
- * are refused until 4i; `identity` and `age` are read by the verification of 4e-2, `integrity_gate` by the integrity
- * gate of 16.16 4f-1e-2, `direct` by the listener of the direct path (4h). Paths are
+ * only. Strict: a key is admitted in the sub-PR that reads it (R11); `identity` and `age` are read by the verification
+ * of 4e-2, `integrity_gate` by the integrity gate of 16.16 4f-1e-2, `direct` by the listener of the direct path (4h),
+ * `release` by the decision of 16.18 4i-2 (`caps`) and 4i-4 (`endpoints`); `pre_release_check` is no key (b4). Paths are
  * absolute; `state_dir` holds the durable state.
  */
 
@@ -22,6 +22,13 @@ export type HolderCode =
   | "sealed-holder-state-corrupt"
   | "sealed-holder-state-permissions"
   | "sealed-holder-state-released"
+  | "sealed-holder-journal-broken"
+  | "sealed-holder-outcome-unsigned"
+  | "sealed-holder-delivery-unsigned"
+  | "sealed-holder-release-twice"
+  | "sealed-holder-outcome-spool-broken"
+  | "sealed-holder-run-ended"
+  | "sealed-hash-pin-conflict"
   | "sealed-holder-fresh-unlisted"
   | "sealed-first-use-mismatch"
   | "sealed-first-use-no-bootstrap"
@@ -66,6 +73,35 @@ const HostUrl = HttpsUrl.refine((value) => {
   return url !== null && url.pathname === "/" && url.search === "";
 }, { message: "must be an https origin without path or query" });
 
+/** The caps of proposal §5.7 in 24 hours: the defaults, and the ceiling a holder file may raise them to (b5 of 16.18). */
+export const RELEASE_CAPS = { entry: 3, scope: 20 } as const;
+export const RELEASE_CAP_CEILING = { entry: 10, scope: 100 } as const;
+
+/**
+ * An `endpoint:<id>` sink the holder may send to: its https URL and the SHA-256 of the endpoint's TLS public key
+ * (16.14 4i), read by 4i-4.
+ */
+const Endpoint = z
+  .object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/), url: HttpsUrl, spki_sha256: Sha256 })
+  .strict();
+
+const ReleaseBlock = z
+  .object({
+    caps: z
+      .object({
+        entry: z.number().int().min(1).max(RELEASE_CAP_CEILING.entry).default(RELEASE_CAPS.entry),
+        scope: z.number().int().min(1).max(RELEASE_CAP_CEILING.scope).default(RELEASE_CAPS.scope),
+      })
+      .strict()
+      .default({ ...RELEASE_CAPS }),
+    endpoints: z
+      .array(Endpoint)
+      .max(10)
+      .refine((list) => new Set(list.map((endpoint) => endpoint.id)).size === list.length, { message: "names an endpoint id twice" }),
+  })
+  .strict();
+export type ReleaseBlock = z.infer<typeof ReleaseBlock>;
+
 export const HolderConfig = z
   .object({
     // The instance name of groundnote.json: it names a directory under `pins/`, so no `/` and no `..`.
@@ -89,8 +125,14 @@ export const HolderConfig = z
     // The listener of the direct path signer tool → holder on one private interface (16.9, 16.14 4h); without it the
     // holder takes revocations only from the host's relay.
     direct: z.object({ listen: DirectListen }).strict().optional(),
+    // Release on this holder (16.18 4i-2, b2): without the block the holder decides no release.
+    release: ReleaseBlock.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((config, ctx) => {
+    // b3 of 16.18: no release without the integrity gate, so `integrityGate()` never answers `off` for a release.
+    if (config.release !== undefined && config.integrity_gate !== true) ctx.addIssue({ code: "custom", path: ["release"], message: "needs integrity_gate: true" });
+  });
 export type HolderConfig = z.infer<typeof HolderConfig>;
 
 /** Reads and checks the holder's file; a refusal names the paths of the wrong keys, never their values (a URL may hold a token). */

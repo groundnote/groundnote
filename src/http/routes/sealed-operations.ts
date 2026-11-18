@@ -5,10 +5,12 @@ import type { SealedConfig } from "../../config/sealed.js";
 import { ScopeName } from "../../config/scope-name.js";
 import type { Db } from "../../db/connection.js";
 import { DraftRequest, draftOperation, readOperation, submitRevoke, submitSignature, type OperationsContext } from "../../sealed/operations.js";
+import { remainingReleases } from "../../sealed/releases.js";
 import { answeredOperationCode, OPERATION_STATUS, type OperationRefusal } from "../../sealed/refusals.js";
 import type { SealedOperation } from "../../sealed/statements.js";
 import { OpId } from "../../sealed/statements.js";
-import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { BODY_LIMIT, callerOf } from "../route-context.js";
+import type { App, AppEnv, RouteDeps } from "../app.js";
 import { ApiError } from "../errors.js";
 import { readWithin } from "../event-reads.js";
 import { BODY_READ_TIMEOUT_MS, issuesOf, SEALED_PATH } from "./sealed.js";
@@ -26,7 +28,7 @@ export function isOperationsPath(path: string): boolean {
 }
 
 /** Read within `BODY_LIMIT` and `BODY_READ_TIMEOUT_MS`, as `POST /v1/sealed` reads a JSON value. */
-async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
+export async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
   const raw = await readWithin(c.req.raw, BODY_LIMIT, BODY_READ_TIMEOUT_MS);
   try {
     return JSON.parse(raw.toString("utf8"));
@@ -37,11 +39,11 @@ async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
 }
 
 /** Scope-independent and before a query, a param or a byte of the body is read: the 403 depends on rights and channel alone (R8, S2). */
-function rightFirst(c: Context<AppEnv>, operation: Operation, deps: RouteDeps): void {
+export function rightFirst(c: Context<AppEnv>, operation: Operation, deps: RouteDeps): void {
   authorizeScopes(callerOf(c), { operation, scopes: "grant", crossScope: true }, deps.log);
 }
 
-function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new ApiError(400, "validation-failed", { issues: issuesOf(parsed.error) });
   return parsed.data;
@@ -113,9 +115,8 @@ export function registerSealedOperations(app: App, deps: RouteDeps): void {
     const stored = readOperation(s.db, op);
     if (stored === undefined) refuse(s, "read_operation", "sealed-operation-unknown", deps);
     logged(s, "read_operation", 200, deps);
-    // Releases come with 4g; until then an operation has every release it names left.
     return c.json({
-      op, scope, statement: stored.text, remaining_releases: stored.statement.max_releases,
+      op, scope, statement: stored.text, remaining_releases: remainingReleases(s.db, op, stored.statement.max_releases),
       signed: stored.signature === null ? null : { signer_fingerprint: stored.signature.fingerprint, at: stored.signature.at },
       revoked: stored.revoke === null ? null : { signer_fingerprint: stored.revoke.fingerprint, at: stored.revoke.at },
     });

@@ -1057,14 +1057,14 @@ export function knowledgeReadPortContract(make: (items: OpenItems, history: Time
 
   describe("KnowledgeReadPort contract", () => {
     it("answers null for an entity without a page", async () => {
-      expect(await (await make(items, history)).page(SCOPE, page.entity, "write")).toBeNull();
+      expect(await (await make(items, history)).page(SCOPE, page.entity, "write", "default")).toBeNull();
     });
 
     it("answers a valid page, and only in its scope", async () => {
       const port = await make(items, history);
       port.putPage(SCOPE, page);
-      expect(KnowledgePage.safeParse(await port.page(SCOPE, page.entity, "write")).error?.issues).toBeUndefined();
-      expect(await port.page("beta", page.entity, "write")).toBeNull();
+      expect(KnowledgePage.safeParse(await port.page(SCOPE, page.entity, "write", "default")).error?.issues).toBeUndefined();
+      expect(await port.page("beta", page.entity, "write", "all")).toBeNull();
     });
 
     it("answers valid open items", async () => {
@@ -1074,7 +1074,7 @@ export function knowledgeReadPortContract(make: (items: OpenItems, history: Time
 
     it("answers a valid timeline", async () => {
       const port = await make(items, history);
-      expect(Timeline.safeParse(await port.timeline(SCOPE, query)).error?.issues).toBeUndefined();
+      expect(Timeline.safeParse(await port.timeline(SCOPE, query, "default")).error?.issues).toBeUndefined();
     });
   });
 }

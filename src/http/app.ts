@@ -17,6 +17,7 @@ import type { FeederCounters } from "../feeders/ops-tables.js";
 import type { Logger } from "../log.js";
 import type { SearchStages } from "../search/search.js";
 import type { MemoryRuntime } from "../memory/runtime.js";
+import { BODY_LIMIT } from "./route-context.js";
 import { registerIdentityPages } from "../approval/identity.js";
 import { registerExpiredPages, RESTORE_PATH } from "../approval/expired.js";
 import { registerKnowledge } from "../approval/knowledge/routes.js";
@@ -26,6 +27,7 @@ import { registerNotionEvents } from "./routes/events-notion.js";
 import { registerExtraction } from "./routes/extraction.js";
 import { handoffRoutes } from "./routes/handoff.js";
 import { knowledgeRoutes } from "./routes/knowledge.js";
+import { ASK_DISMISS_PATH, registerAskPages } from "../approval/ask-routes.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
 import { approvalErrorPage, BULK_DECISION_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
@@ -34,6 +36,9 @@ import { registerDecision } from "./routes/decision.js";
 import { registerRetract } from "./routes/retract.js";
 import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
 import { isOperationsPath, registerSealedOperations } from "./routes/sealed-operations.js";
+import { isReleaseRequestPath, registerSealedReleases, RELEASES_PATH } from "./routes/sealed-releases.js";
+import { callerStoreFor, type CallerStore } from "../sealed/caller-store.js";
+import { WaitPlaces } from "../sealed/release-requests.js";
 import type { SpawnBudget } from "../sealed/channel.js";
 import type { verifySshSignature } from "../sealed/ssh-signature.js";
 import type { SealDeps } from "../sealed/store.js";
@@ -95,6 +100,13 @@ export interface AppDeps {
   openExports?: OpenAnswers;
   /** Exports the instance builds at once, one (D432); tests bring their own. */
   exportBuilds?: OpenAnswers;
+  /** The values released to `caller` (16.17 4g-4), shared with the key-holder channel; one of its own unless given. */
+  callerStore?: CallerStore;
+  /**
+   * Takes a step the service runs when it stops, before the public listener and the scope files close: the MCP sessions
+   * end there (V3c). Without it (tests) nothing is registered.
+   */
+  onClose?: (step: () => Promise<void>) => void;
 }
 
 export interface AppEnv {
@@ -115,10 +127,10 @@ export interface RouteDeps extends AppDeps {
   openAnswers: OpenAnswers;
   openExports: OpenAnswers;
   exportBuilds: OpenAnswers;
+  callerStore: CallerStore;
+  /** The places of waiting release requests, shared by the release routes and the MCP tools of 5e (16.15). */
+  releaseWaits: WaitPlaces;
 }
-
-export const BODY_LIMIT = 256 * 1024;
-export const SOURCES_BODY_LIMIT = 10 * 1024 * 1024;
 
 const DECISION_PATH = /^\/v1\/rules\/[^/]+\/decision$/;
 /** The export is the whole scope incl. rejected rules: approval channel, persons with `decide` (D71). */
@@ -132,17 +144,12 @@ export function channelOf(path: string): Channel | undefined {
   if (EVENT_PATH.test(path) || CLICKUP_EVENT_PATH.test(path)) return undefined;
   if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || EXPORT_PATH.test(path)) return "approval";
   if (STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path)) return "approval";
+  // The release audit only (16.17 4g-2): a person with `decide` reads it; a release's status below it stays `api`.
+  if (path === RELEASES_PATH) return "approval";
   if (path === "/approval/login" || path === "/approval/style.css") return undefined;
   if (path === "/approval" || path.startsWith("/approval/")) return "approval";
   if (path.startsWith("/v1/")) return "api";
   return undefined;
-}
-
-/** The caller set by the auth middleware; a route outside a channel asking for it is a bug. */
-export function callerOf(c: { get(key: "caller"): Caller | undefined }): Caller {
-  const caller = c.get("caller");
-  if (caller === undefined) throw new Error("route has no channel");
-  return caller;
 }
 
 function authenticate(deps: RouteDeps): MiddlewareHandler<AppEnv> {
@@ -177,7 +184,7 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
     if (caller.channel !== "approval") return requests;
-    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
+    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path) || ASK_DISMISS_PATH.test(path)) return decisions;
     return EXPORT_PATH.test(path) ? exports : undefined;
   };
   return async (c, next) => {
@@ -204,10 +211,10 @@ function limitBodies(): MiddlewareHandler<AppEnv> {
   };
   const other = bodyLimit({ maxSize: BODY_LIMIT, onError: tooLarge });
   return (c, next) => {
-    // The event routes, `POST /v1/sealed`, the operation routes and `POST /v1/sources` read their own limit, after the checks that come first
+    // The event routes, `POST /v1/sealed`, the operation and release request routes and `POST /v1/sources` read their own limit, after the checks that come first
     // (docs/feeders.md §8.1, §8.2; architecture.md §16.13 3d: right and sealed scope decide the limit before a byte is
     // read; 6.2, D429: the right and a place in the budget before a byte is read).
-    const own = EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path) || c.req.path === SEALED_PATH || isOperationsPath(c.req.path) || c.req.path === SOURCES_PATH;
+    const own = EVENT_PATH.test(c.req.path) || CLICKUP_EVENT_PATH.test(c.req.path) || c.req.path === SEALED_PATH || isOperationsPath(c.req.path) || isReleaseRequestPath(c.req.path) || c.req.path === SOURCES_PATH;
     return own ? next() : other(c, next);
   };
 }
@@ -223,6 +230,8 @@ export function createApp(deps: AppDeps): App {
     openAnswers: deps.openAnswers ?? new OpenAnswers(OPEN_ANSWERS_PER_GRANT, OPEN_ANSWER_BYTES, LARGE_ANSWER_BYTES),
     openExports: deps.openExports ?? new OpenAnswers(1),
     exportBuilds: deps.exportBuilds ?? new OpenAnswers(1, 1),
+    callerStore: deps.callerStore ?? callerStoreFor(deps.config.sealed),
+    releaseWaits: new WaitPlaces(),
   };
   const app = new Hono<AppEnv>();
   app.use("*", authenticate(routeDeps));
@@ -256,9 +265,11 @@ export function createApp(deps: AppDeps): App {
   registerRetract(app, routeDeps);
   registerSealedRoutes(app, routeDeps);
   registerSealedOperations(app, routeDeps);
+  registerSealedReleases(app, routeDeps);
   registerStructure(app, routeDeps);
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);
+  registerAskPages(app, routeDeps);
   registerRedactionPages(app, routeDeps);
   registerIdentityPages(app, routeDeps);
   registerExpiredPages(app, routeDeps);

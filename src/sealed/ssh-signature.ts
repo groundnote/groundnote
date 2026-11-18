@@ -21,7 +21,17 @@ export interface SignatureTimeout {
   code: "sealed-signature-invalid";
   timeout: true;
 }
-export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: SshPublicKey } | { ok: false; code: SshSignatureCode } | SignatureTimeout;
+/**
+ * `interrupted`: `ssh-keygen` ended by a signal these timers did not send, so it gave no verdict either. Callers that
+ * know only `timeout` refuse it as an invalid signature, as before; the holder's `verifyBySshKeygen` answers it as no
+ * verdict (S4 of the 4i-2 review), so a revocation is never left out for it.
+ */
+export interface SignatureInterrupted {
+  ok: false;
+  code: "sealed-signature-invalid";
+  interrupted: true;
+}
+export type SshSignatureResult = { ok: true; fingerprint: SshFingerprint; key: SshPublicKey } | { ok: false; code: SshSignatureCode } | SignatureTimeout | SignatureInterrupted;
 
 /**
  * The holder's proof of possession of its `auth_key` at enrollment (D425). Not a statement of `SEALED_STATEMENTS`: it is
@@ -61,7 +71,7 @@ export function signatureKeyBlob(signature: string): Buffer | null {
 }
 
 /**
- * Where Alpine's `openssh-keygen` puts it in the image, and where macOS and Debian keep it. The host uses only this path
+ * Where Debian's `openssh-client` puts it in the image, and where macOS keeps it too. The host uses only this path
  * (D420): a configurable one would let whoever can swap the file there decide which signature is good (D421).
  */
 export const IMAGE_SSH_KEYGEN = "/usr/bin/ssh-keygen";
@@ -82,7 +92,7 @@ export function resolveSshKeygen(configured: string): string {
   throw new Error("sealed-ssh-keygen-missing: no executable ssh-keygen at the configured path");
 }
 
-function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<{ code: number; timedOut: boolean }> {
+function runVerify(keygen: string, args: readonly string[], message: Uint8Array): Promise<{ code: number; timedOut: boolean; interrupted: boolean }> {
   return new Promise((resolve, reject) => {
     const child = spawn(keygen, args, { shell: false, stdio: ["pipe", "ignore", "ignore"] });
     // Own timers rather than spawn's `timeout`: a timeout is only an end by a signal these timers sent (R5/S2), never an
@@ -109,7 +119,7 @@ function runVerify(keygen: string, args: readonly string[], message: Uint8Array)
     });
     child.on("close", (code, signal) => {
       clear();
-      resolve({ code: code ?? -1, timedOut: code === null && signal !== null && sent.has(signal) });
+      resolve({ code: code ?? -1, timedOut: code === null && signal !== null && sent.has(signal), interrupted: code === null && signal !== null && !sent.has(signal) });
     });
     // ssh-keygen may exit before it read the whole message (a malformed signature file), which closes the pipe: that is
     // EPIPE and the exit code says why. Any other write error is a broken spawn and must not pass as an answer.
@@ -141,8 +151,10 @@ export async function verifySshSignature(input: {
     const sig = join(dir, "message.sig");
     writeFileSync(allowed, `signer namespaces="${input.namespace}" ${key}\n`, { mode: 0o600, flag: "wx" });
     writeFileSync(sig, input.signature, { mode: 0o600, flag: "wx" });
-    const { code, timedOut } = await runVerify(input.keygen, ["-Y", "verify", "-f", allowed, "-I", "signer", "-n", input.namespace, "-s", sig], input.message);
-    if (code !== 0) return timedOut ? { ok: false, code: "sealed-signature-invalid", timeout: true } : { ok: false, code: "sealed-signature-invalid" };
+    const { code, timedOut, interrupted } = await runVerify(input.keygen, ["-Y", "verify", "-f", allowed, "-I", "signer", "-n", input.namespace, "-s", sig], input.message);
+    if (timedOut) return { ok: false, code: "sealed-signature-invalid", timeout: true };
+    if (interrupted) return { ok: false, code: "sealed-signature-invalid", interrupted: true };
+    if (code !== 0) return { ok: false, code: "sealed-signature-invalid" };
     return { ok: true, fingerprint: sshFingerprint(key), key };
   } finally {
     rmSync(dir, { recursive: true, force: true });

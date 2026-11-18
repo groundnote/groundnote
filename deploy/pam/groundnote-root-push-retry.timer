@@ -1,0 +1,10 @@
+# Every 5 minutes, and 2 minutes after boot (docs/guide/root-session-push.md).
+[Unit]
+Description=Groundnote root-session push: send spooled findings every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -6,7 +6,7 @@ This guide runs Groundnote as a normal service on Linux or macOS. Docker is the 
 ## Prerequisites
 
 - Linux or macOS, on an encrypted disk (see [Encrypt the disk](#encrypt-the-disk)).
-- Node.js 22 or newer (`engines.node` is `>=22`), `git`, `openssl`.
+- Node.js 22.13 or newer (`engines.node` is `>=22.13`; the PDF reader needs Node's `--permission`), `git`, `openssl`.
 - `corepack`, which ships with Node. It installs the exact pnpm version the project pins
   (`pnpm@11.10.0` in `package.json`).
 - The `age` or `rage` command line tool. The service encrypts backups with its own library and does not need it. You need it to open a backup by
@@ -19,8 +19,8 @@ The repository states no minimum. What it measures:
 
 | Item | Value | Source |
 |---|---|---|
-| Local embedding model (stage b), memory | about +1.3 GB (`bge-m3`) or +1.5 GB (`qwen3-embedding-0.6b`) resident; whole process after loading about 2.5 GB (`bge-m3`), 1.6 GB (`granite-embedding-311m-multilingual-r2`), 0.85 GB (`granite-embedding-97m-multilingual-r2`) | `docs/search/stages-b-c.md`, `eval/semantic/results/model-comparison.md` |
-| Local embedding model, disk | 587 MB (`bge-m3`), 625 MB (`qwen3-embedding-0.6b`), 348 MB (`granite-embedding-311m-multilingual-r2`), 124 MB (`granite-embedding-97m-multilingual-r2`) | same |
+| Local embedding model (stage b), memory | whole process after loading about 1.6 GB (`granite-embedding-311m-multilingual-r2`, default) or 0.85 GB (`granite-embedding-97m-multilingual-r2`) | `docs/search/stages-b-c.md`, `eval/semantic/results/model-comparison.md` |
+| Local embedding model, disk | 348 MB (`granite-embedding-311m-multilingual-r2`), 124 MB (`granite-embedding-97m-multilingual-r2`) | same |
 | Peak memory of the whole evaluation process with the model loaded | 6.6 GB | same |
 | Search time with stage a only (300 rules) | 95th percentile 1.7 ms | `README.md` |
 | Free disk the service demands | at least 10 % and 1 GiB, and twice the largest SQLite file (`doctor` line `disk-space` fails below 2 %, 256 MiB or that double) | `docs/cli.md` §6 |
@@ -113,6 +113,7 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
    WorkingDirectory=/opt/groundnote
    ExecStart=/usr/bin/node /opt/groundnote/dist/ops/cli.js serve
    Restart=on-failure
+   LimitCORE=0
 
    [Install]
    WantedBy=multi-user.target
@@ -121,6 +122,10 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
    ```sh
    sudo systemctl daemon-reload && sudo systemctl enable --now groundnote.service
    ```
+
+   `LimitCORE=0` keeps a crash from writing the process memory to a core file: a value released to the sink
+   `caller` waits there in memory for its one fetch. For the same reason run the host without swap
+   (`swapon --show` prints nothing), or with encrypted swap only. Node cannot lock its memory against either.
 
    On macOS, run the same command under launchd (`KeepAlive`, the same environment variables) in a
    plist modelled on [`examples/launchd/local.groundnote.nightly.plist`](../../examples/launchd/local.groundnote.nightly.plist).

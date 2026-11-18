@@ -8,6 +8,91 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Re-seal on the host (architecture.md §16.19 4j-1, D444): scope migration 0054 adds `sealed_reseal_run`,
+  `sealed_reseal_run_end` and `sealed_reseal_map`, append-only and exported with every column; a blob above
+  generation 1 is refused without the holder-signed map from the generation before it. The key-holder channel takes
+  `POST /keyholder/v1/reseal/{start,blob,end}` from the always-on holder of the standard sealing head, each statement
+  checked with its `signing_key`. No holder sends a re-seal yet; nothing changes for an existing holder.
+
+- Release on the always-on holder (architecture.md §16.18 4i-6c, D444): with the `release` block in
+  `groundnote-holder.json` (and the integrity gate and the own unwrap) `keyholder run` asks the host for release
+  requests in a loop of its own, one at a time, decides each, journals it and hands the value to its sink, an
+  `endpoint:<id>` of the block or `caller`. After a denial, and after an empty answer the host gave before its wait,
+  it waits a minute before it asks again. Without the block it asks for nothing, as before; no example or deploy file sets it. `keyholder list` shows `release on`, and doctor's
+  new row `sealed-holder-release` warns while a holder says so. The guide `docs/guide/holder-release.md` (test
+  instance only) stays in the repository.
+
+- Scope of the sealed store in this release (architecture.md §16.14, §16.15): sealing to key holders with the
+  always-on holder, the signer tool and the direct path for revocations, for test instances only. It ships
+  without the interactive holder: its window and local socket, `lock` and `delete`, intake and the DMS, `display` and
+  `restore` follow in a later release. Until then no software answers for an interactive holder, so
+  `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The `sealed`
+  block stays out of a production `groundnote.json` until the store is complete.
+- MCP release tools of the sealed store (architecture.md §16.15 5e, D440): `sealed_release` `{ref, operation, sink,
+  version?}` and `sealed_release_status` `{ref, release_id, wait?}` ask and read a release as
+  `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid` do, through the same functions. A value
+  released to `caller` comes back once, only in the `sealed-value` block of the structured content, marked untrusted and
+  `do-not-store`; the text names ref, kind, origin and signal ids, never the value. A document is never released through
+  MCP (`sealed-document-not-mcp`, 5g), nor a value that is not text (`sealed-value-not-text`, it stays for the api
+  fetch). The MCP server now lists 24 tools.
+- New right `sealed-release-mcp`: both release tools need it beside `sealed-release`, on `mcp` only. It is given to a
+  person grant by name (`grants add --kind person --rights …,sealed-release-mcp`), held by no grant by default, and never
+  by an agent or service grant. `doctor` names each grant that holds it (`sealed-release-mcp`).
+
+- No document travels through MCP (architecture.md §16.15 5g, option A of spike S7): the description of `sealed_create`
+  now says that a person seals a document from its own file with `groundnote sealed create --file` or
+  `POST /v1/sealed`, never through MCP; its strict input refuses a document field as before.
+
+- MCP read tools of the sealed store (architecture.md §16.15 5c, D440): `sealed_list` `{scope, subject?, kind?, after?}`
+  and `sealed_resolve` `{ref}` (the scope from the ref) answer what `GET /v1/sealed` and `GET /v1/sealed/resolve` answer,
+  through the same functions, for a person grant with `read`; agent grants are not served them. Their descriptions, and
+  the text of an answer holding a day, say that the days are stated by the host and checked only by
+  `groundnote sealed dates`. No answer holds a value, label or name. The MCP server now lists 22 tools.
+
+- Host readers of the sealed store (architecture.md §16.15 5b, D440): `GET /v1/sealed?scope=&subject=&kind=&after=` lists
+  `SealedMeta` 50 per page, one item per entry of its last confirmed version (its newest where none is), and for
+  `subject=entity/<id>` also the entries of the entities merged into it, whose ids `merged_from` names;
+  `GET /v1/sealed/resolve?ref=` answers `SealedMeta` of one ref, without `@n` of the last confirmed version and
+  `409 sealed-pending` without one. Both on the api channel with the right `read`, closed to agent grants. `status`,
+  `confirmed` and `current` of `SealedMeta` now follow the signer events (§16.6); `SealedMeta` is a strict Zod schema
+  with `MediaType` for a document's media type. No answer holds a value, label, name, blob hash or signer.
+
+- The sink `caller` of a release (architecture.md §16.17 4g-4, D442): the key holder sends the value as the raw part of a
+  frame beside its signed outcome on `POST /keyholder/v1/outcomes`; the host holds it in memory only, at most 4 values
+  per grant and 64 on the instance, and zeroes it at the one fetch, after `sealed.release.delivery_ttl_s` (new, default
+  30 s, at most 120) or at shutdown. The first answer of `POST /v1/sealed/:scope/:sid/releases` or `GET
+  /v1/sealed/releases/:rid` to the requesting grant carries the value as bytes with `Cache-Control: no-store`; a later
+  one is `410 release-consumed`. The value is never stored, logged, exported or put into JSON. No holder serves
+  requests before 4i.
+
+- Release paths of the key-holder channel (architecture.md §16.17 4g-3, D442): `GET /keyholder/v1/requests?wait=` hands
+  one open request at a time to the always-on holder of the served blob's epoch, with the signed operation, its
+  revocations, the signer's newest confirmation and the version's dates as stored, and its `expires_at`; one open poll
+  per holder. `POST /keyholder/v1/outcomes` and `/keyholder/v1/deliveries` take the holder's signed outcome and report
+  only from the holder the request was handed to, signed with its `signing_key`, under the channel's spawn budget. An
+  outcome ends a waiting `POST` or `GET /v1/sealed/releases/:rid?wait=` at once. No holder serves requests before 4i.
+
+- Release routes on the host (architecture.md §16.17 4g-2, D442): `POST /v1/sealed/:scope/:sid/releases` (api, right
+  `sealed-release`) checks a request in the host order of §16.8 (operation of the scope, signed, open, not revoked or
+  exhausted; the ref and the version asked against the signed ref entry; requester; sink; a host cap of 20 requests per
+  grant and scope in 24 hours; the entry and version state, only with `read`; a locked entry and a blob of a voided
+  epoch; `503 holder-unavailable` for `display`, `restore`, `caller` and a blob whose epoch names no always-on holder),
+  stores it and waits up to `sealed.release.auto_wait_s` (new, default 20 s, at most 30) for the key holder's outcome.
+  `GET /v1/sealed/releases/:rid?scope=&wait=` answers the status to the same grant only (`404 release-unknown` otherwise,
+  before any wait); `GET /v1/sealed/releases?scope=&from=&to=` is the audit for `decide` on the approval channel. At
+  most 4 requests of a grant wait at once.
+  `remaining_releases` of `GET /v1/sealed/operations/:op` now subtracts released and open requests.
+
+- Storage, reader and single writer of release on the host (architecture.md §16.17 4g-1, D442): scope migration 0051
+  adds `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery` and `sealed_event`, append-only by trigger,
+  one outcome and one report per release. `src/sealed/events.ts` reads a version's status, its signer confirmation with
+  the greatest `at` and whether that still matches the current subject and confirmed label; a policy confirmation is
+  never releasable outside `display`. `src/sealed/releases.ts` is the only writer of the three release tables: it stores
+  a request with the served blob and epoch, takes a holder's outcome or report only from the authenticated holder,
+  signed with the `signing_key` of its entry in the blob's epoch, once, and marks a request `expired` five minutes after
+  `expires_at`. No route or channel path calls it yet. The export carries the release tables with every column and
+  `sealed_event` without `statement` and `signature`; the format stays `groundnote-export/4`.
+
 - The reader's check of the days (architecture.md §16.14 4e-4, D434): `GET /v1/sealed/dates?ref=<ref>@<n>` (api,
   right `read`; `409 sealed-off`, the 403, `400 ref-invalid`, the grant's scope and `503 scope-locked`, `409
   sealed-scope-off`, only then `404 sealed-unknown` or `version-unknown`; no spawn, the access line without a ref)
@@ -169,12 +254,53 @@ All notable changes to this project are documented here. The format follows
 
 ### Breaking
 
+- The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `release` (`on` or `off`,
+  whether the holder made its wiring of release), and the host refuses a hello without it (architecture.md §16.18
+  4i-6c, k3, decided by the coordinator, 2026-11-18). Update the host and every always-on holder together: a holder
+  of an earlier version gets `400 validation-failed` on its hello from this host, and a holder of this version gets
+  the same from an earlier host, so its polls fail with `sealed-holder-channel-failed` until both run the same release.
+
+- Key-holder channel: the hello (`POST /keyholder/v1/hello`), the poll (`GET /keyholder/v1/requests`) and the signed
+  `SealedReleaseOutcome` carry the head of the holder's journal (`journal_lines`, `journal_sha256`, `journal_prev`,
+  with `state_id`), required (architecture.md §16.18 4i-4a, decided by the coordinator, 2026-11-18). Update host and
+  holder together: a holder of an earlier version gets `400 validation-failed` on its hello from this host, and a holder
+  of this version gets the same from an earlier host. Ops migration 0045 keeps two heads per holder and `state_id`,
+  the greatest of its outcomes and the greatest of its hellos and polls: an outcome from the spool below a later poll's
+  head is taken, a hello or poll is checked against the greater of both. A head that steps back, and a head of a
+  `state_id` the holder had before another, is logged as `sealed-holder-journal-behind`, refuses the holder's outcomes
+  with `409 sealed-outcome-journal-behind` and its polls with `409 sealed-holder-journal-behind` under that `state_id`
+  for good, and every change of a holder's `state_id` is logged as `sealed-holder-state-changed`.
+
+- Stage b offers only IBM's granite-embedding r2 (Apache-2.0); `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) are
+  removed without transition (models of Chinese origin, D443). The default of `search.semantic.model` is now
+  `granite-embedding-311m-multilingual-r2`; `granite-embedding-97m-multilingual-r2` stays an option. A configuration
+  that names a removed model fails at start with `search.semantic.model: "bge-m3" is no longer supported (model of
+  Chinese origin); use "granite-embedding-311m-multilingual-r2"`, and `groundnote model fetch --model bge-m3` is a usage
+  error. Before the update, set `search.semantic.model` to the new model (or remove `model`) and fetch it with
+  `groundnote model fetch --model granite-embedding-311m-multilingual-r2`; at the first start the stored
+  1024-dimension vectors of every scope are re-embedded in the background (768 dimensions), and until then stage b
+  finds only the rules already re-embedded. Last-token pooling, used only by Qwen, is gone.
+- The container image runs on Debian 13 (`debian:trixie-slim`, glibc) instead of Alpine (musl), so the local
+  embedding model of stage b loads in it: `onnxruntime-node` ships only glibc builds, and on Alpine
+  `@huggingface/transformers` failed to load. The image still runs as uid 10001 with `/data`, `/backups` and `/keys`
+  at 0700; its system packages are `libstdc++6`, `sqlite3`, `age`, `openssh-client` and `ca-certificates`, and no
+  file in it keeps a setuid or setgid bit. The model is not in the image: fetch it into the data volume once with
+  `docker exec <container> groundnote model fetch`. A derived image that ran `apk` must use `apt-get`.
+- A PDF attachment is parsed in a short-lived process of its own instead of a worker thread of the service, started
+  with an empty environment and Node's permission model (it may read only the pdf.js package). It keeps its time and
+  memory bounds itself and exits at its first answer. Under glibc the service kept the memory of stopped parses (about
+  0.45 GB after two PDF bombs); now it keeps nothing, and the parsing process takes up to about 0.35 GB while it reads.
+  Node.js 22.13 or newer is required (`engines.node` `>=22.13`), the first 22.x with `--permission`.
 - The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
   the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
   with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).
 
 ### Fixed
 
+- The draft of an operation (`POST /v1/sealed/operations`, MCP `sealed_operation_propose`) resolves a ref without `@n`
+  to the last confirmed version of its entry (architecture.md §16.6, §16.17 4g-1) instead of the newest one, so a newer
+  pending version and its label no longer enter an operation; an entry without a confirmed version answers `409
+  sealed-pending` (`404 sealed-unknown` without `read`).
 - A further quote of the same statement (D437) is checked against its source before it counts: an invented quote is
   refused as `quote-not-found` and no longer raises the number of further quotes on the approval page.
 - `sealed chain show` names for a standard epoch the signers before it as those of its predecessor's strict epoch, and a

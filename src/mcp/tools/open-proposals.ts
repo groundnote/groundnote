@@ -7,6 +7,7 @@ import { ScopeName } from "../../domain/schemas.js";
 import { largestFitting } from "../../search/compact.js";
 import type { ToolContext } from "../context.js";
 import { runTool, tooLarge } from "../result.js";
+import { TRUST_LIMIT } from "../../trust/schemas.js";
 import { resultChars } from "./entity-knowledge.js";
 
 const OpenProposalsInput = z.object({ scope: ScopeName }).strict();
@@ -16,7 +17,8 @@ export const OPEN_PROPOSALS_DESCRIPTION =
   "each approval_url; name that link when asked to confirm. The queue comes in order of value: commitments with a " +
   "due date first, then contradictions, rules, facts and questions, notes. A long queue lists its most valuable proposals; " +
   "`total` counts all, and `truncated.omitted` the ones left out: find one of those with " +
-  "`search_rules` and `include_proposals: true`.";
+  "`search_rules` and `include_proposals: true`. " +
+  TRUST_LIMIT;
 
 interface OpenProposalsAnswer extends Record<string, unknown> {
   scope: string;

@@ -27,6 +27,7 @@ import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
 import { errorFields, STAGE_OFF, type Candidate, type PassageCandidate, type PassageOutcome, type SearchStage, type StageInput, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
 import { rankA, runStageA, type StageAHit, type StageAResult } from "./stage-a.js";
 import type { Language } from "./stopwords.js";
+import { heldFromDefaultView, orderByTrust } from "../trust/level.js";
 
 /** The search part of `groundnote.json` plus the recheck interval. */
 export interface SearchSettings {
@@ -252,7 +253,7 @@ function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
     text: request.text,
     terms: request.terms ?? [],
     variants: {},
-    includeProposals: request.include_proposals,
+    includeProposals: request.include_proposals !== false,
     proactive: channel === "proactive" || request.purpose === "message",
   };
 }
@@ -656,8 +657,14 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const visibility: Visibility = {
     today: todayIn(settings.zone, now),
     asOf: request.as_of,
-    includeProposals: request.include_proposals,
+    includeProposals: request.include_proposals !== false,
   };
+  // The default view keeps out what §17.2 holds for a person; an explicit `include_proposals` decides alone.
+  const visibleIn = (db: Db): Visibility =>
+    request.include_proposals === undefined ? { ...visibility, held: (row) => heldFromDefaultView(db, row.rule_id, row.version) } : visibility;
+  // A proposal is shown only as a head, where it carries `trust` and its marker line; group entries and `related` carry
+  // neither, so they name decided rules only (§17.2 "Marking").
+  const groupVisibility: Visibility = { ...visibility, includeProposals: false };
   const lexical = opened.map(({ scope, db }) => ({
     scope,
     db,
@@ -665,7 +672,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
       text: request.text,
       terms: request.terms,
       day: targetDay(visibility),
-      includeProposals: request.include_proposals,
+      includeProposals: visibility.includeProposals,
     }),
   }));
   const aDuration = performance.now() - started;
@@ -697,7 +704,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     };
     const outcome = bStates[i]?.outcome ?? { state: "failed", reason: "" };
     const passages = wantPassages ? passagePool(db, settings.lexical, { text: request.text, terms: request.terms, day: targetDay(visibility) }, bStates[i]?.passages ?? null) : EMPTY_POOL;
-    return { scope, db, stage, result: scopeCandidates(db, pool(stage, outcome), request, visibility, view), passages };
+    return { scope, db, stage, result: scopeCandidates(db, pool(stage, outcome), request, visibleIn(db), view), passages };
   });
   const resolving = performance.now() - bundling;
 
@@ -739,11 +746,12 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   // A redaction may also have committed while the check waited.
   const chosen = picked.filter(stands);
   const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
-  const bundles: Bundle[] = chosen.flatMap((h): Bundle[] => {
+  // The limit chose by relevance; trust only orders what it kept (architecture.md §17.2 "Order").
+  const built: Bundle[] = chosen.flatMap((h): Bundle[] => {
     const { scope, db } = h;
     if (!("hit" in h)) {
       const check = checked.states.get(passageKey(scope, h.passage.hit.sourceId)) ?? { state: "unchecked", reason: "off" };
-      const built = buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility, others: h.others, headRules, check });
+      const built = buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility: groupVisibility, others: h.others, headRules, check });
       return built === null ? [] : [built];
     }
     return [
@@ -752,7 +760,8 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
         zone: settings.zone,
         now,
         recheckAfterDays: settings.recheckAfterDays,
-        visibility,
+        visibility: groupVisibility,
+        conflictView: request.include_proposals === true ? "all" : "default",
         proposedMinConfidence: settings.proposedMinConfidence,
         visibleRules: () => {
           const cached = rulesByScope.get(scope);
@@ -764,6 +773,8 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
       }),
     ];
   });
+  // A Notion passage has no trust (D404) and keeps the place its score gave it (D405).
+  const bundles = orderByTrust(built, (b) => (isPassageHead(b.head) ? null : b.head.trust.level));
   const stageA: StageState = {
     state: "ran",
     duration_ms: Math.round(aDuration + resolving + performance.now() - finishing - waiting),

@@ -74,8 +74,8 @@ successor.
 
 Stage **a** runs on your machine and is always on. It handles spelling, word forms, German compound
 words, typos and your synonym list, which is how "RAL 9005" finds "matte black" in the demo.
-Stage **b** embeds rules and queries with a local ONNX model (`bge-m3` or
-`qwen3-embedding-0.6b`, fetched once with `groundnote model fetch`) and fuses its ranks with stage
+Stage **b** embeds rules and queries with a local ONNX model (IBM's
+`granite-embedding-311m-multilingual-r2`, fetched once with `groundnote model fetch`) and fuses its ranks with stage
 a; nothing leaves your machine. Stage **c** sends the best candidates to TypeSafe AI's JEV reranker,
 which re-orders them, within a monthly cap. Both are off by default and switched on in
 `groundnote.json` (`search.semantic`, `search.reranker`, see
@@ -97,7 +97,8 @@ The last two rows got worse, which is the price of the extra variants.
 [docs/search/lexical.md](docs/search/lexical.md) shows every set and what each step adds.
 
 Stages b and c, measured on the synthetic set in [`eval/semantic/`](eval/semantic/results/latest.md)
-(300 rules, 180 queries, `bge-m3`, through the real search):
+(300 rules, 180 queries, through the real search), still with `bge-m3`, the default before granite; granite-311m
+matched or beat it on stages a + b ([model comparison](eval/semantic/results/model-comparison.md)):
 
 | | a | a + b | a + b + c |
 |---|---|---|---|
@@ -290,13 +291,22 @@ Groundnote is early and unreleased; the API may still change.
 page with approval modes A, B and C for rules and for structure
 ([docs/structure-adoption.md](docs/structure-adoption.md)), the knowledge graph with its review page,
 the feeders for Jamie and Microsoft Graph ([docs/feeders.md](docs/feeders.md)), the MCP server
-(20 tools, 7 prompts), the HTTP API, Markdown export, the `groundnote` CLI as a thin API client with
+(24 tools, 7 prompts), the HTTP API, Markdown export, the `groundnote` CLI as a thin API client with
 `doctor`, and backup runs, restore probes and `backup nightly` for an OS timer, plus `backup verify`
 and `restore --to`; erasure with a tombstone from the approval page
 ([docs/redaction.md](docs/redaction.md)), and backups and exports encrypted to a key per scope.
 
+**Sealed store, for test instances only:** values and documents sealed to key holders, with the always-on
+holder, the signer tool and the direct path for revocations; the state of each part is in
+[docs/architecture.md §16.14 and §16.15](docs/architecture.md). The first release ships it
+without the interactive holder: its window and local socket, `lock` and `delete`, intake and the DMS,
+`display` and `restore` follow in a later release. Until then no software answers for an interactive holder, so
+`groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The `sealed` block stays out
+of a production `groundnote.json` until the store is complete
+([Open the key-holder channel](docs/guide/keyholder-channel.md)).
+
 **Not built yet:** API providers for stage b, a digest and a model classifier for the approval modes,
-Litestream supervision by the service. What comes
+Litestream supervision by the service, the interactive holder of the sealed store and what depends on it. What comes
 next and in which order is in [docs/architecture.md §15](docs/architecture.md#15-next-slices);
 proposals measured on real data are in [docs/roadmap.md](docs/roadmap.md), changes in the
 [changelog](CHANGELOG.md).

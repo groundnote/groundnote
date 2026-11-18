@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { channelOf } from "../../src/http/app.js";
 import { CLI_ROUTES } from "../../src/ops/cli-routes.js";
 import { opsFixture } from "../support/ops.js";
 import { COMMAND_NAMES } from "../../src/ops/cli-run.js";
-import { closure, dynamicImports, importGraph, registeredToolNames, ROOT, sourceFiles, staticImportGraph } from "./graph.js";
+import { closure, cycles, dynamicImports, importGraph, registeredToolNames, ROOT, runtimeImportGraph, sourceFiles, staticImportGraph } from "./graph.js";
 
 const graph = importGraph();
 const files = [...graph.keys()];
@@ -113,10 +113,18 @@ describe("architecture", () => {
     }
   });
 
-  it("AT1: the import closure of src/mcp/** reaches the policy intakes but no other file of src/decision/** or src/structure/**", () => {
+  it("AT1: the import closure of src/mcp/** reaches the policy intakes, attest.ts only from rule-attest.ts and through it decide.ts, nothing else of src/decision/** or src/structure/**", () => {
+    const attest = "src/decision/attest.ts";
+    const tool = "src/mcp/tools/rule-attest.ts";
     const reached = [...closure(graph, files.filter(isMcp))];
-    expect(reached.filter(isPersonPath)).toEqual([]);
-    expect(reached).not.toContain("src/decision/decide.ts");
+    // §17.9 S1 (V3c): the person path enters src/mcp/** at exactly one edge, the tool's import of attest.ts.
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(attest)).filter(isMcp)).toEqual([tool]);
+    const cut = new Map(graph);
+    cut.set(tool, (graph.get(tool) ?? []).filter((target) => target !== attest));
+    expect([...closure(cut, files.filter(isMcp))].filter(isPersonPath)).toEqual([]);
+    const throughAttest = closure(graph, [attest]);
+    expect(reached.filter(isPersonPath).filter((file) => !throughAttest.has(file))).toEqual([]);
+    expect(reached).toContain("src/decision/decide.ts");
     expect(reached).toContain("src/decision/policy/intake.ts");
     expect(reached).toContain("src/structure/policy/intake.ts");
     expect(reached.filter((file) => isStructure(file) && !isStructurePolicy(file))).toEqual([]);
@@ -225,14 +233,25 @@ describe("architecture", () => {
     expect(reached.filter(forbidden)).toEqual([]);
   });
 
-  it("AT2: src/decision/** outside policy/ is imported only by the decision route and src/approval/**", () => {
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app and rule_attest", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
     // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
     // changes only the owner fields of `details` and writes no decision, so it confirms nothing
     // (test/memory/kinds/state-port.test.ts).
-    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts"]);
+    // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
+    // §17.6 V3c: so does rule_attest, after the person's own answer in the client (AT1).
+    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
     expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file))).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
+    for (const attester of ["src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]) {
+      expect((graph.get(attester) ?? []).filter(isPersonPath), attester).toEqual(["src/decision/attest.ts"]);
+    }
+  });
+
+  it("§17.9 S1: src/trust/** imports nothing of src/decision/**; the decision path calls in, never out", () => {
+    const trust = files.filter(inDir("src/trust"));
+    expect(trust).toContain("src/trust/asks.ts");
+    expect(trust.filter((file) => (graph.get(file) ?? []).some(isDecision))).toEqual([]);
   });
 
   it("AT2c: src/decision/policy/** is imported only by the proposal and retract surfaces and src/approval/**", () => {
@@ -243,6 +262,8 @@ describe("architecture", () => {
       "src/feeders/ingest.ts",
       "src/mcp/tools/propose-rule.ts",
       "src/mcp/tools/rule-retract.ts",
+      // architecture.md §17.6 (V3a-1, S1): an ask's reason passes the same secret scan as rule_retract before it is stored.
+      "src/mcp/tools/rule-ask-operator.ts",
       // docs/memory.md §12: ProposalPort is the proposal surface of extraction and agents, and the
       // judge's window passes the same secret scan before any text leaves the server.
       "src/domain/kinds/proposal-port.ts",
@@ -550,7 +571,7 @@ describe("architecture", () => {
       [policy("sender")]: only("src/config/approval.ts", policy("ruleset")),
       [policy("classify")]: classifyMay,
       [policy("resolve")]: only("src/config/approval.ts", "src/domain/proposals.ts", policy("classify")),
-      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts"),
+      [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts", "src/trust/asks.ts"),
       [policy("intake")]: (target: string): boolean =>
         classifyMay(target) ||
         target === "src/log.ts" ||
@@ -608,10 +629,10 @@ describe("architecture", () => {
     expect(dynamic).toEqual(["src/ops/cli.ts → ../main.js"]);
   });
 
-  it("AT6: the CLI route table holds no decision, review, archive or approval route; export is its only approval-channel route", () => {
+  it("AT6: the CLI route table holds no decision, review, archive or approval route; the export and the release audit are its only approval-channel routes", () => {
     const routes = Object.values(CLI_ROUTES);
     expect(routes.filter((r) => CLI_FORBIDDEN_ROUTE.test(r.path)).map((r) => r.path)).toEqual([]);
-    expect(routes.filter((r) => r.channel === "approval").map((r) => `${r.method} ${r.path}`)).toEqual(["GET /v1/export/:scope"]);
+    expect(routes.filter((r) => r.channel === "approval").map((r) => `${r.method} ${r.path}`)).toEqual(["GET /v1/export/:scope", "GET /v1/sealed/releases"]);
     // `GET /health` (for doctor) is the one route outside /v1/ and /ops/, and it carries no credential.
     expect(routes.filter((r) => !r.path.startsWith(r.channel === "ops" ? "/ops/" : "/v1/")).map((r) => `${r.method} ${r.path} ${r.channel}`)).toEqual(["GET /health public"]);
   });
@@ -670,6 +691,27 @@ describe("architecture", () => {
 
   it("AT6: api.typesafe.ai is called only by the JEV client", () => {
     expect(filesContaining(/api\.typesafe\.ai/i)).toEqual(["src/search/rerank/jev-client.ts"]);
+  });
+
+  it("no file of src/ loads itself back at run time, so a constant derived at load time never depends on the load order", () => {
+    // Routes take `callerOf` and the body limits from src/http/route-context.ts and only types from app.ts.
+    expect(cycles(runtimeImportGraph())).toEqual([]);
+  });
+
+  it("reads `import type` as loading nothing and `import { type X }` as loading its module", () => {
+    const runtime = runtimeImportGraph();
+    expect(runtime.get("src/http/routes/sealed.ts")).not.toContain("src/http/app.ts");
+    expect(runtime.get("src/http/routes/sealed.ts")).toContain("src/http/route-context.ts");
+    expect(staticImportGraph().get("src/http/routes/sealed.ts")).toContain("src/http/app.ts");
+    expect(cycles(new Map([["a", ["b"]], ["b", ["a"]], ["c", ["c"]]]))).toEqual([["a", "b", "a"], ["c", "c"]]);
+  });
+
+  it("derives the sealed paths whatever module loads first", async () => {
+    vi.resetModules();
+    await import("../../src/http/routes/sealed.js");
+    const { OPERATIONS_PATH } = await import("../../src/http/routes/sealed-operations.js");
+    const { RELEASES_PATH } = await import("../../src/http/routes/sealed-releases.js");
+    expect([OPERATIONS_PATH, RELEASES_PATH]).toEqual(["/v1/sealed/operations", "/v1/sealed/releases"]);
   });
 
   it("AT6: ai_usage is named only by the budget module and its migration", () => {

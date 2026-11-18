@@ -1,7 +1,9 @@
 import { PASSAGE_REF, RULE_ID, RULE_REF, SCOPE_NAME } from "../domain/ids.js";
-import { STRUCTURE_EXCEPTIONS } from "../config/approval.js";
+import { MANDATORY_EXCEPTIONS, STRUCTURE_EXCEPTIONS } from "../config/approval.js";
 import { CHANNELS, Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
 import { REMEDY } from "../graph/errors.js";
+import { SEALED_REF } from "../sealed/ref.js";
+import { EXCEPTION_WARNING, TRUST_BASES, TRUST_LEVELS, TRUST_LIMIT } from "../trust/schemas.js";
 import { ENTITY_ID, ENTITY_REF, LINK_ID, LINK_REF, REVIEW_ID } from "../graph/ids.js";
 import { detectInjectionSignals, type Signal } from "./injection-signals.js";
 import { newBoundary, renderForModel, splitSentences, UNTRUSTED_PREAMBLE, untrustedUnits, type TextUnit } from "./untrusted.js";
@@ -116,7 +118,8 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   why: GRAPH_WHY,
   remedy: GRAPH_REMEDY,
   valid_to: INSTANT,
-  ref: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${LINK_REF.source}|${PASSAGE_REF.source}`),
+  // A sealed ref (16.15 5e, S3.5): scope, sid and version only, never a label.
+  ref: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${LINK_REF.source}|${PASSAGE_REF.source}|${SEALED_REF.source}`),
   category: /^(?:erasure-request|confidential|capture-error|other)$/,
   refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}|${PASSAGE_REF.source}`),
   proposed_refs: new RegExp(`${RULE_REF.source}|${ENTITY_REF.source}`),
@@ -170,6 +173,11 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   channels: anyOf(ENTRY_SOURCE_KINDS.map(literal)),
   confirmed_by: /^(?:person|policy|none)$/,
   last_evidence_at: INSTANT,
+  // Trust of a head (architecture.md §17.2): level, basis and the refs it conflicts with are read by the server.
+  level: anyOf(TRUST_LEVELS.map(literal)),
+  basis: anyOf(TRUST_BASES.map(literal)),
+  conflicts: RULE_REF,
+  exceptions: anyOf(MANDATORY_EXCEPTIONS.map(literal)),
   entity: ENTITY_REF,
   note: anyOf([literal(LIVE_NOTE)]),
   // The freshness of a passage head (D404, D408); its title, heading path and text stay foreign. `reason`:
@@ -177,6 +185,12 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   edited_at: INSTANT,
   checked_at: INSTANT,
   reason: /^(?:off|beyond-limit|proactive|settling|timeout|budget|rate-limited|unreachable|auth-failed|token-missing|gone|untracked|no-connector|invalid|internal|http-[45]\d\d)$/,
+  // The release answers of 16.15 5e and the frame of a `sealed-value` block; never the value.
+  release_id: /^rel-[a-z0-9]{12}$/,
+  sink: /^(?:display|caller|restore|endpoint:[a-z][a-z0-9-]{1,39})$/,
+  expires_at: INSTANT,
+  sealed_kind: /^[a-z][a-z0-9-]{1,39}$/,
+  handling: /^do-not-store$/,
 };
 
 /** Objects whose keys are data (query terms), not field names. */
@@ -318,6 +332,26 @@ function lineUnits(path: string, line: string, head: Json, origin: string, out: 
   out.push(plain(`${path} (continued): ${line.slice(start + statement.length)}`));
 }
 
+/**
+ * The server line before a bundle whose head is not confirmed, or before such a statement outside a bundle (§17.2
+ * "Marking"); null for a confirmed one and for a record without `trust` (a passage carries its own `freshness`). Any level other than `confirmed` fails closed to a hint.
+ */
+function trustLine(head: Json): string | null {
+  const trust = head.trust;
+  if (!isRecord(trust) || trust.level === "confirmed") return null;
+  // Only server codes are named; a value of any other shape is left out, never echoed.
+  const exceptions = Array.isArray(trust.exceptions) ? trust.exceptions.filter((e): e is string => typeof e === "string" && EXCEPTION_NAMES.has(e)) : [];
+  const warning = exceptions.length === 0 ? "" : `; exceptions: ${exceptions.join(", ")} — ${EXCEPTION_WARNING}`;
+  if (trust.level !== "conflict") return `trust: unconfirmed, hint only${warning}`;
+  const refs = Array.isArray(trust.conflicts) ? trust.conflicts.filter((r): r is string => typeof r === "string" && RULE_REF.test(r)) : [];
+  const held = typeof trust.held_conflicts === "number" && Number.isInteger(trust.held_conflicts) && trust.held_conflicts > 0 ? [`${String(trust.held_conflicts)} held for a person`] : [];
+  const named = [...refs, ...held, ...(trust.more_conflicts === true ? ["more not read"] : [])];
+  return `trust: conflict with ${named.length === 0 ? "(none named)" : named.join(", ")}, hint only${warning}`;
+}
+
+const EXCEPTION_NAMES: ReadonlySet<string> = new Set(MANDATORY_EXCEPTIONS);
+const TRUST_MARKER = new RegExp(`^trust: (?:unconfirmed|conflict with .+), hint only(?:; exceptions: [a-z-]+(?:, [a-z-]+)* — ${literal(EXCEPTION_WARNING)})?$`);
+
 function isSignalList(value: readonly unknown[]): boolean {
   return value.every((s) => isRecord(s) && typeof s.id === "string" && ENUM.test(s.id));
 }
@@ -337,6 +371,9 @@ function walk(value: unknown, path: string, field: string, parent: Json, origin:
   }
   if (isRecord(value)) {
     const own = field === "query" ? "query" : originOf(value, origin);
+    // A bundle is marked before its head; a statement without a bundle (an `EntryLine`, an open proposal) before itself.
+    const hint = isRecord(value.head) ? trustLine(value.head) : field === "head" ? null : trustLine(value);
+    if (hint !== null) out.push(plain(hint));
     if (isDataMap(field, value)) {
       Object.entries(value).forEach(([k, v], i) => {
         foreignUnits(`${path}[${String(i)}].key`, untrustedUnits(k, own), out);
@@ -378,6 +415,9 @@ export interface ModelText {
  * line per server value and one block per foreign sentence.
  */
 export function renderResultForModel(value: Json, boundary: string = newBoundary()): ModelText {
-  const body = renderForModel(resultUnits(value), boundary);
+  const units = resultUnits(value);
+  // `TRUST_LIMIT` once at the top of an answer with a hint (§17.2 "Marking").
+  const hinted = units.some((unit) => unit.provenance.kind === "groundnote" && TRUST_MARKER.test(unit.text));
+  const body = renderForModel(hinted ? [plain(TRUST_LIMIT), ...units] : units, boundary);
   return { text: `${UNTRUSTED_PREAMBLE} In this response <id> is ${boundary}.\n${body}`, boundary };
 }

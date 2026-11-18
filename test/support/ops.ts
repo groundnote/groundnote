@@ -42,6 +42,8 @@ export interface OpsFixtureOptions {
   channel?: KeyholderChannelView;
   /** Defaults to `dev-token`. */
   authMode?: OpsDeps["authMode"];
+  /** `access.agent_emails` for `rule attest`; none unless set. */
+  agentApplicationEmails?: ReadonlySet<string>;
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -52,7 +54,7 @@ const NO_FEEDERS: FeederOps = {
 const unwired = (): never => {
   throw new Error("the memory ops are not wired in this fixture");
 };
-const NO_MEMORY: MemoryOps = { extractionStatus: unwired, extractionBackfill: unwired, evalRun: unwired, evalStatus: unwired, evalCheck: unwired, runners: () => [], notionVerification: () => ({ connectors: [] }), login: () => undefined };
+const NO_MEMORY: MemoryOps = { extractionStatus: unwired, extractionBackfill: unwired, evalRun: unwired, evalUse: unwired, evalStatus: unwired, evalCheck: unwired, runners: () => [], notionVerification: () => ({ connectors: [] }), login: () => undefined };
 
 export const FIXTURE_NOW = new Date("2026-11-05T12:00:00.000Z");
 
@@ -80,6 +82,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
     memory: options.memory ?? NO_MEMORY,
     sealed: options.sealed ?? null,
     channel: options.channel,
+    trust: { lexical: DEFAULT_OPTIONS, approval: undefined, publicUrl: "https://groundnote.example.org", agentApplicationEmails: options.agentApplicationEmails ?? new Set() },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
     probe: options.probe ?? ((scopes) => probeBackups({ ...base, snapshot: vacuumInto }, scopes)),

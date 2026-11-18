@@ -8,7 +8,8 @@ import { listProposals } from "../../domain/proposals.js";
 import { intakeForSurface } from "../../domain/kinds/proposal-port.js";
 import { searchSettings } from "../../domain/rules.js";
 import { ScopeName } from "../../domain/schemas.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError, rateLimited, readJson, validationFailed } from "../errors.js";
 
 const ProposalsQuery = z.object({ scope: ScopeName }).strict();
