@@ -599,7 +599,7 @@ like a person grant (§16 decision 6); nothing it retracts disappears from the h
 `rule_retract` description (verbatim): "Retract a rule that the policy adopted automatically (its
 marking says auto-adopted). Give the version you read and the person's reason. A rule that a person
 confirmed or reviewed answers not-auto-adopted; only a person can revoke it on the approval page."
-The tool name passes AT4; the MCP surface has **24 tools**.
+The tool name passes AT4; the MCP surface has **25 tools**.
 
 ## 9. Marking in every answer
 
@@ -679,7 +679,7 @@ of a short PIN could be brute-forced.
 | `src/decision/policy/sender.ts` | §4 internal/external | config, ruleset |
 | `src/decision/policy/classify.ts` · `resolve.ts` | §5 (pure) · §2 | db (read), domain, search (duplicates), security (injection signals, combining marks), config |
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13) |
-| `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts) |
+| `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts); `adopt.ts` also `src/trust/asks.ts` (closes an open ask as `adopted`, architecture.md §17.6) |
 | `src/decision/policy/source-refresh.ts` | slice F, feeders.md §13: `storeAndRefresh`, writer of `feeder-refresh@` versions | the above, `domain/sources.ts`, `domain/quote-check.ts`, `graph/links.ts`, `graph/resolve.ts`, `db/passages.ts` (D403), security (injection signals) |
 | `src/http/routes/retract.ts` | `POST /v1/rules/:id/retract` | auth, decision/policy |
 | `src/mcp/tools/rule-retract.ts` | `rule_retract` | decision/policy |
@@ -697,7 +697,7 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
   `src/http/routes/proposals.ts`, `src/http/routes/retract.ts`, `src/mcp/tools/propose-rule.ts`,
   `src/mcp/tools/rule-retract.ts` and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
   `src/feeders/ingest.ts` (feeders.md §19); `policy/secrets.ts` also by `src/search/rerank/stage-c.ts`, which scans a
-  passage before it leaves for the judge (D406). **AT2d** the named import `propose` of
+  passage before it leaves for the judge (D406), and by `src/mcp/tools/rule-ask-operator.ts`, which scans an ask's reason before it is stored (architecture.md §17.6, V3a-1). **AT2d** the named import `propose` of
   `src/domain/proposals.ts` occurs only in `src/decision/policy/intake.ts`.
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and

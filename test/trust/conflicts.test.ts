@@ -136,7 +136,7 @@ describe("the conflicts of many proposals stay bounded (§17.2 c2, V2 S1; the ti
     const counted = conflictsOf(acme, "acme-0001", "default");
     expect(counted).toEqual({ refs: [], held: CONFLICT_SCAN, more: true });
     expect(conflictsOf(acme, "acme-0001", "all")).toEqual({ refs: [41, 40, 39, 38, 37].map((n) => `rule/acme-00${String(n)}@1`), held: 0, more: true });
-    expect(trustOf("confirmed", { kind: "person" }, counted)).toEqual({ level: "confirmed", basis: "person", conflicts: [], held_conflicts: CONFLICT_SCAN, more_conflicts: true });
+    expect(trustOf("confirmed", "person", counted)).toEqual({ level: "confirmed", basis: "person", conflicts: [], held_conflicts: CONFLICT_SCAN, more_conflicts: true });
   });
 
   it("reads proposals against proposals on one key from the list read as from the single head (R9)", () => {
@@ -254,9 +254,9 @@ describe("the bounded read never hides a conflict (§17.2 Open conflict, V2 R10,
   it("reads more opposing statements than were read as a conflict and says so in the marker line (fail closed, R11)", () => {
     const more = { refs: [], held: 0, more: true };
     expect(trustOf("proposed", null, more)).toEqual({ level: "conflict", basis: null, conflicts: [], more_conflicts: true });
-    expect(trustOf("confirmed", { kind: "auto" }, more)).toEqual({ level: "conflict", basis: "policy", conflicts: [], more_conflicts: true });
-    expect(trustOf("confirmed", { kind: "person" }, more)).toEqual({ level: "confirmed", basis: "person", conflicts: [], more_conflicts: true });
-    const head = { ref: "rule/acme-0001@2", kind: "rule", status: "confirmed", title: "Black hooks ship in boxes of ten.", trust: trustOf("confirmed", { kind: "auto" }, more) };
+    expect(trustOf("confirmed", "policy", more)).toEqual({ level: "conflict", basis: "policy", conflicts: [], more_conflicts: true });
+    expect(trustOf("confirmed", "person", more)).toEqual({ level: "confirmed", basis: "person", conflicts: [], more_conflicts: true });
+    const head = { ref: "rule/acme-0001@2", kind: "rule", status: "confirmed", title: "Black hooks ship in boxes of ten.", trust: trustOf("confirmed", "policy", more) };
     expect(renderResultForModel({ head }).text).toContain("trust: conflict with more not read, hint only");
   });
 });

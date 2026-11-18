@@ -20,6 +20,10 @@ export type ToolErrorCode =
   | "already-decided"
   | "version-outdated"
   | "not-auto-adopted"
+  | "superseded"
+  | "already-confirmed"
+  | "ask-cooling"
+  | "ask-limit"
   | "secret-detected"
   | "not-found"
   | "rate-limited"
@@ -43,6 +47,11 @@ export interface ToolErrorExtra {
   remedy?: string;
   message?: string;
   diagnosis?: QuoteDiagnosis;
+  /** `ask-limit` (§17.6): which limit, and the seconds to the next zone midnight for `day` (null: only a decision frees it). */
+  limit?: "open" | "day" | "scope";
+  retry_after_s?: number | null;
+  /** `ask-cooling` (§17.6): whole days until the rule may be asked about again. */
+  retry_after_days?: number;
   /** A release refusal's closed reason: `cap` of the host, or the key holder's `ReleaseReason` (16.14 4g). */
   reason?: string;
   /** The release a refusal concerns, where the request was stored before it (`sealed-value-not-text`, 16.15 5e). */

@@ -844,6 +844,7 @@ writes for a person only, the check before quoting runs for a person or a servic
 | `link_list` | `list_links` | — | yes |
 | `entity_knowledge` | `read_knowledge` | for persons: the page cache, `knowledge_page` and `knowledge_page_ref` (insert, and delete of a stale row; `src/knowledge/service.ts` `cached`, `remember`), and with `memory.knowledge_page.summary` a model call in the background booked to no grant (not wired today: `new KnowledgeService` in `src/memory/runtime.ts` and `src/memory/ops.ts` passes no summary writer); **for an agent: nothing**, the read-only path below | yes (G4) |
 | `timeline`, `open_items` | `read_timeline`, `read_open` | — (`timeline` and `open` in `src/knowledge/service.ts` write nothing) | yes |
+| `rule_ask_operator` | `ask_operator` | one `trust_ask` row (section 17.6, V3a-1): a request for a person to confirm one statement, nothing else; within the limits of 17.6 (an agent: 10 open, 10 a zone day) | yes (V3a-1, D445; right `read`, D433 stays) |
 | `propose_rule`, `rule_retract`, `entity_create`, `entity_move`, `entity_update`, `link_propose`; the `sealed_*` tools (16.10) | `propose`, `retract`, `create_entity`, `move_entity`, `update_entity`, `propose_link`; `sealed-*` | proposals, entities, links, sealed values | no: right |
 | — (`POST /v1/feedback`, `api`) | `feedback` | a `feedback` row: a verdict on search results in the grant's name | no: right `read`, but it writes a judgment |
 | — (`GET /v1/sources/:id`, `api`) | `read_source` | its access row | no: right `propose` (D92) |
@@ -875,9 +876,9 @@ The MCP server of an agent registers only the tools of the list and only the pro
 an unknown tool. Step 4 of the scope check stays the guard. Nothing an agent does is a proposal, a decision or a
 change of structure, so nothing it does appears as a person's act. Built in G4: `src/mcp/server.ts` names every tool
 with its operation (`TOOL_OPERATION`) and registers every registrar for a person only, for every other kind only the
-registrars whose tools all run an operation of `AGENT_OPERATIONS` (`servedTo`, `test/mcp/served-kinds.test.ts`), which are the twelve tools `scopes`, `search_rules`, `read_rule`, `provenance`,
+registrars whose tools all run an operation of `AGENT_OPERATIONS` (`servedTo`, `test/mcp/served-kinds.test.ts`), which are the thirteen tools `scopes`, `search_rules`, `read_rule`, `provenance`,
 `open_proposals`, `entity_resolve`, `entity_tree`, `entity_path`, `link_list`, `entity_knowledge`, `timeline`,
-`open_items` (`link_propose` and `link_list` therefore have registrars of their own). `src/mcp/prompts.ts` names the
+`open_items`, `rule_ask_operator` (`link_propose` and `link_list` therefore have registrars of their own). `src/mcp/prompts.ts` names the
 tools of every prompt text (`PROMPT_TOOLS`) and registers a prompt only with all of them, so an agent is offered
 `prepare_reply` only; the texts are not changed. Another tool name answers the SDK's tool error `MCP error -32602:
 Tool <name> not found` (`isError`, no `structuredContent`) before any scope check, so it writes no `search_log` row.
@@ -1543,14 +1544,15 @@ names are foreign text. The CLI prints through the same renderer.
 | `link_propose` | propose | graph.md §9.2 | guidance envelope plus the `proposed` link |
 | `link_list` | read | graph.md §9.2 | guidance envelope plus links or groups |
 | `rule_retract` | propose | `{ref: "rule/<id>@<n>", reason}` | as `POST /v1/rules/:id/retract`; only auto-adopted rules (approval-modes.md §8) |
+| `rule_ask_operator` | read | `{ref: "rule/<id>@<n>", reason}` | `AskOut` (section 17.6, V3a-1): a request for a person to confirm one statement; it confirms nothing |
 | `entity_knowledge`, `timeline`, `open_items` | read | memory.md §9 | the knowledge page, the timeline and the open items of an entity |
 | `sealed_create` | sealed-write | `{scope, kind, subject, value, valid_until?}` | `SealedMeta`, `pending`, origin `agent` (16.15 5d) |
 | `sealed_operation_propose` | sealed-release | `{scope, purpose, refs, requesters, sinks, max_releases, not_after}` | `{op, scope, refs, not_after, created_at}`, refs without labels (16.15 5d) |
 | `sealed_list`, `sealed_resolve` | read | `{scope, subject?, kind?, after?}` · `{ref}` (the scope from the ref) | as `GET /v1/sealed` and `GET /v1/sealed/resolve` (16.15 5c) |
 | `sealed_release`, `sealed_release_status` | sealed-release and sealed-release-mcp | `{ref, operation, sink, version?}` · `{ref, release_id, wait?}` (the scope from the ref) | as `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid`; a `caller` value only in the `sealed-value` block, never a document (16.15 5e, 5g) |
 
-That is **24 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d, 22 with 5c, 24 with 5e); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
-An agent grant (D433, slice G4) is served only the twelve tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
+That is **25 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d, 22 with 5c, 24 with 5e, 25 with `rule_ask_operator`, V3a-1); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
+An agent grant (D433, slice G4) is served only the thirteen tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
 The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; six are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), `sealed_list` and `sealed_resolve` (16.15 5c), `sealed_release` and `sealed_release_status` (16.15 5e); `sealed_dms_report` (PR 12) is not.
 Trust levels (section 17, D445) add `rule_ask_operator` (right `read`, in `AGENT_OPERATIONS`), `rule_attest` (right `decide` for person grants only, with MCP session and elicitation, V3c; not stateless then) and `trust_weekly` (right `read`, not in `AGENT_OPERATIONS`), none matching AT4, and the sentence `TRUST_LIMIT` (17.6) in the descriptions of every tool that returns statements.
 `search_rules` description, verbatim six sentences followed by `TRUST_LIMIT` (17.6; `read_rule`: "Read one rule by ref:
@@ -8955,9 +8957,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1, V1b and V2 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a-1 built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`; the asks page and dismiss route are V3a-2), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -9280,6 +9282,8 @@ runs commands without one, an agent's among them, cannot attest.
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
 | `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
+| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1) |
+| `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |
 | `ask-cooling` | 409 | the operator dismissed an ask of this rule less than 7 days ago; `retry_after_days` |
 | `ask-limit` | 429 | a limit of the table above; `limit`, `retry_after_s` |

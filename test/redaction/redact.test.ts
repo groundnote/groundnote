@@ -790,7 +790,7 @@ describe("targets", () => {
     const live = freshLive(canaryWord());
     const db = live.scopes.open("acme");
     const target = { kind: "rule" as const, id: RULE };
-    expect(coveredRows(db, target)).toEqual({ rule_version: 2, decision: 1 });
+    expect(coveredRows(db, target)).toEqual({ rule_version: 2, decision: 1, trust_ask: 0 });
     const stamp = stampOf(db, target);
     expect(stamp).toMatchObject({ rows: 3, max_version: 2 });
     expect(stamp.max_decision).toBeGreaterThan(0);

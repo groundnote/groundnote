@@ -162,10 +162,10 @@ describe("migration 0051 sealed releases and events", () => {
     seedSealed(db);
     seedOperations(db);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'sealed_release'").get()).toBeUndefined();
-    migrate(db, scopeMigrations, () => {
+    migrate(db, scopeMigrations.filter((m) => m.version <= 51), () => {
       throw new Error("meta exists");
     });
-    expect(latestVersion(scopeMigrations)).toBe(51);
+    expect(latestVersion(scopeMigrations)).toBeGreaterThanOrEqual(51);
     expect(schemaVersion(db)).toBe(51);
     expect(db.prepare("SELECT version FROM schema_applied WHERE version >= 50 ORDER BY version").all()).toEqual([{ version: 50 }, { version: 51 }]);
     expect(db.prepare("SELECT count(*) AS n FROM sealed_blob").get()).toEqual({ n: 2 });
