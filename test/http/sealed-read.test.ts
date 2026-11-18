@@ -199,12 +199,12 @@ describe("GET /v1/sealed/resolve (16.15 5b, 16.6)", () => {
     expect((await resolved(h, "groundnote:sealed/acme/s0001")).confirmed).toEqual({ at: "2026-11-10T11:00:00Z", by: "signer" });
   });
 
-  it("counts a confirmation only for the blob it names: a re-sealed blob is pending again (Q13)", async () => {
+  it("counts a confirmation for a re-sealed blob through the stored map from the blob it names (Q13, 16.19 4j-2)", async () => {
     const h = await host();
     confirm(h.db, "s0001", 1, "signer");
     seedResealed(h.db, "acme-s0001", 1, ageBlob("erfunden neu versiegelt"));
-    expect(await answer(await get(h, resolvePath("groundnote:sealed/acme/s0001")))).toEqual([409, "sealed-pending"]);
-    expect(await resolved(h, "groundnote:sealed/acme/s0001@1")).toMatchObject({ status: "pending", confirmed: null, current: false });
+    expect(await resolved(h, "groundnote:sealed/acme/s0001")).toMatchObject({ status: "active", confirmed: { by: "signer" }, current: true });
+    expect(await resolved(h, "groundnote:sealed/acme/s0001@1")).toMatchObject({ status: "active", confirmed: { by: "signer" }, current: true });
   });
 
   it("shows a signed lock without a later unlock as locked for the whole entry", async () => {

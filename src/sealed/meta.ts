@@ -17,6 +17,20 @@ export function storedDates(db: Db, entryId: string, n: number): { statement: st
   return row === undefined ? null : { statement: row.statement, signature: row.signature };
 }
 
+/**
+ * The stored `SealedResealMap`s of a version verbatim, from generation 1 to generation `gen` in generation order, empty
+ * for generation 1: what verify, release and a re-seal item serve beside `dates` (16.14 4e-1b, 16.19 4j-2).
+ */
+export function storedMaps(db: Db, entryId: string, n: number, gen: number): { statement: string; signature: string }[] {
+  return db
+    .prepare(
+      `SELECT m.statement, m.signature FROM sealed_blob b
+         JOIN sealed_reseal_map m ON m.new_sha256 = b.blob_sha256 AND m.entry_id = b.entry_id AND m.n = b.n
+        WHERE b.entry_id = ? AND b.n = ? AND b.gen > 1 AND b.gen <= ? ORDER BY b.gen`,
+    )
+    .all(entryId, n, gen) as { statement: string; signature: string }[];
+}
+
 /** Who sealed a version, as the host states it (16.10): `intake:` and `dms:` origins are shown without their source. */
 export const SealedOrigin = z.enum(["person", "agent", "service", "client", "intake", "dms"]);
 export type SealedOrigin = z.infer<typeof SealedOrigin>;

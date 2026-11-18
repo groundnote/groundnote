@@ -47,7 +47,10 @@ function jsonOf(bytes: number): string {
   return text;
 }
 
-/** The longest `verify` answer a document of `maxDocument` bytes gives: the client blob bound, both days' strings full of escapes. */
+/**
+ * The longest `verify` answer a document of `maxDocument` bytes gives at generation 1: the client blob bound, both days'
+ * strings full of escapes. The maps of a later generation are not in the overhead (16.19 "As built, 4j-2", residual).
+ */
 function largestTask(maxDocument: number): VerifyTask {
   const escaped = "\u0001".repeat(4096);
   return VerifyTask.parse({
@@ -72,6 +75,7 @@ function largestTask(maxDocument: number): VerifyTask {
       size_bucket: 999_999_999,
     },
     dates: { statement: escaped, signature: escaped },
+    maps: [],
   });
 }
 

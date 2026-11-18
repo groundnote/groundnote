@@ -22,7 +22,7 @@ import { parseSignedStatement } from "../sealed/chain.js";
 import { OPENED, OUTCOME_NAMESPACE, REPORT_NAMESPACE, openReleases, releaseSignals, releaseTask, servesTo, submitOutcome, submitReport, type OutcomeCode, type ReleaseContext, type ReportCode } from "../sealed/releases.js";
 import { MAX_DOCUMENT_BYTES } from "../config/sealed.js";
 import { clientBlobLimit } from "../sealed/blob-structure.js";
-import { takeSkip, RESEAL_END, RESEAL_MAP, RESEAL_START, resealAnswer, ResealSkips, submitEnd, submitMap, submitStart, type ResealCode, type ResealContext } from "../sealed/reseal.js";
+import { takeSkip, resealAnswer, ResealSkips, submitEnd, submitMap, submitStart, type ResealCode, type ResealContext } from "../sealed/reseal.js";
 import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
   AttestationBody,
@@ -37,7 +37,10 @@ import {
   REQUEST_WAIT_CEILING_S,
   REQUESTS_PATH,
   RESEAL_BLOB_PATH,
+  RESEAL_END,
   RESEAL_END_PATH,
+  RESEAL_MAP,
+  RESEAL_START,
   RESEAL_START_PATH,
   ResealSkip,
   sha256Hex,

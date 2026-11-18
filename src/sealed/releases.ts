@@ -10,7 +10,7 @@ import type { ReleaseRefusal } from "./release-requests.js";
 import { EXPIRY_GRACE_MS, type ReleaseTask } from "./channel.js";
 import { signerConfirm } from "./events.js";
 import type { HolderJournals } from "./holder-journal.js";
-import { storedDates } from "./meta.js";
+import { storedDates, storedMaps } from "./meta.js";
 import { sealedRef } from "./ref.js";
 import type { SshSignatureCode, verifySshSignature } from "./ssh-signature.js";
 import type { Recipient, RecipientSet, ReleaseReason, SshPublicKey } from "./statements.js";
@@ -325,10 +325,11 @@ export function openReleases(db: Db, now: Date): ReleaseView[] {
 
 /**
  * The request as the channel hands it to a holder (16.17 4g-3, `ReleaseTask`): the served blob, the signed operation and
- * its revocations, the signer's newest confirmation and the version's dates, every signed part verbatim.
+ * its revocations, the signer's newest confirmation, the version's dates and the maps from generation 1 to the served
+ * blob (16.19 4j-2), every signed part verbatim.
  */
 export function releaseTask(db: Db, scope: string, release: ReleaseView): ReleaseTask {
-  const blob = db.prepare("SELECT tier, blob FROM sealed_blob WHERE entry_id = ? AND n = ? AND blob_sha256 = ? AND epoch = ?").get(release.entryId, release.n, release.blobSha256, release.epoch) as { tier: Tier; blob: Buffer } | undefined;
+  const blob = db.prepare("SELECT gen, tier, blob FROM sealed_blob WHERE entry_id = ? AND n = ? AND blob_sha256 = ? AND epoch = ?").get(release.entryId, release.n, release.blobSha256, release.epoch) as { gen: number; tier: Tier; blob: Buffer } | undefined;
   const operation = db.prepare("SELECT o.statement, s.signature FROM sealed_operation o JOIN sealed_operation_signature s ON s.op = o.op WHERE o.op = ?").get(release.op) as { statement: string; signature: string } | undefined;
   const version = db.prepare("SELECT valid_until, document_date FROM sealed_version WHERE entry_id = ? AND n = ?").get(release.entryId, release.n) as { valid_until: string | null; document_date: string | null } | undefined;
   // The triggers of 0051 tie a request to a stored blob, a signed operation and its version.
@@ -357,6 +358,8 @@ export function releaseTask(db: Db, scope: string, release: ReleaseView): Releas
     valid_until: version.valid_until,
     document_date: version.document_date,
     dates,
+    // Up to the served blob's generation: a re-seal after the request was made does not move the blob it serves.
+    maps: storedMaps(db, release.entryId, release.n, blob.gen),
   };
 }
 
