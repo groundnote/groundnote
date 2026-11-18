@@ -5,7 +5,7 @@ import type { Trust, TrustLevel } from "./schemas.js";
 
 /**
  * Every mandatory exception (docs/approval-modes.md §5.4) blocks adoption, so each keeps its proposal out of the default
- * view (§17.2, D444); derived, so a new one is held without a change here. `contradiction` reads as `conflict` from V2.
+ * view (§17.2, D445); derived, so a new one is held without a change here. `contradiction` reads as `conflict` from V2.
  */
 export const HELD_EXCEPTIONS: readonly string[] = MANDATORY_EXCEPTIONS;
 const HELD_JSON = JSON.stringify(HELD_EXCEPTIONS);

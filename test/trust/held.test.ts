@@ -13,7 +13,7 @@ import { closeAll, kindsPort, kindsScope, SETTINGS } from "../memory/kinds/fixtu
 import { run } from "../search/support.js";
 import { NOW, type Stores } from "../support/db.js";
 
-/* §17.2 "Default view" (D444): a proposal no classification has cleared, or one replaced by its successor, is held. Test data is invented. */
+/* §17.2 "Default view" (D445): a proposal no classification has cleared, or one replaced by its successor, is held. Test data is invented. */
 
 const MAIL = "mail:<paletten@example.org>";
 const QUOTE = "Bitte die Lieferzeit der Paletten bis Montag beim Lager abfragen.";
@@ -68,7 +68,7 @@ function scope(supportOn: boolean) {
 
 const refOf = (r: ProposalResult): string => ("ref" in r ? r.ref : "");
 
-describe("the default view holds what no classification cleared (§17.2, D444)", () => {
+describe("the default view holds what no classification cleared (§17.2, D445)", () => {
   it("keeps a proposal waiting for the quote check out by default and shows it, marked, with include_proposals: true", async () => {
     const s = scope(true);
     const waiting = await s.extracted(1);

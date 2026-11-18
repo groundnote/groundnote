@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- MCP read tools of the sealed store (architecture.md §16.15 5c, D440): `sealed_list` `{scope, subject?, kind?, after?}`
+  and `sealed_resolve` `{ref}` (the scope from the ref) answer what `GET /v1/sealed` and `GET /v1/sealed/resolve` answer,
+  through the same functions, for a person grant with `read`; agent grants are not served them. Their descriptions, and
+  the text of an answer holding a day, say that the days are stated by the host and checked only by
+  `groundnote sealed dates`. No answer holds a value, label or name. The MCP server now lists 22 tools.
+
 - Host readers of the sealed store (architecture.md §16.15 5b, D440): `GET /v1/sealed?scope=&subject=&kind=&after=` lists
   `SealedMeta` 50 per page, one item per entry of its last confirmed version (its newest where none is), and for
   `subject=entity/<id>` also the entries of the entities merged into it, whose ids `merged_from` names;
@@ -227,8 +233,12 @@ All notable changes to this project are documented here. The format follows
   `@huggingface/transformers` failed to load. The image still runs as uid 10001 with `/data`, `/backups` and `/keys`
   at 0700; its system packages are `libstdc++6`, `sqlite3`, `age`, `openssh-client` and `ca-certificates`, and no
   file in it keeps a setuid or setgid bit. The model is not in the image: fetch it into the data volume once with
-  `docker exec <container> groundnote model fetch`. A derived image that ran `apk` must use `apt-get`. After reading
-  large PDF attachments the process keeps about 0.5 GB more than on Alpine; see the memory step of the Docker guide.
+  `docker exec <container> groundnote model fetch`. A derived image that ran `apk` must use `apt-get`.
+- A PDF attachment is parsed in a short-lived process of its own instead of a worker thread of the service, started
+  with an empty environment and Node's permission model (it may read only the pdf.js package). It keeps its time and
+  memory bounds itself and exits at its first answer. Under glibc the service kept the memory of stopped parses (about
+  0.45 GB after two PDF bombs); now it keeps nothing, and the parsing process takes up to about 0.35 GB while it reads.
+  Node.js 22.13 or newer is required (`engines.node` `>=22.13`), the first 22.x with `--permission`.
 - The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
   the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
   with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).
