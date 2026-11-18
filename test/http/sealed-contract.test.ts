@@ -40,7 +40,10 @@ const ARCHITECTURE = resolve(import.meta.dirname, "../../docs/architecture.md");
 const NOT_CODES = ["answers-busy", "answers-open", "at", "caller", "display", "endpoint", "read", "reason", "released", "remedy", "resolve", "rid"];
 const DENIED = "`release-denied` with `reason` ∈";
 
-/** The codes of the rows marked PR 5 or lower, and the reasons of `release-denied` as `release-denied/<reason>`. */
+/**
+ * The codes of the rows marked PR 5 or lower, the reasons of `release-denied` as `release-denied/<reason>` and a named
+ * `` `<code>` with `reason: <reason>` `` as `<code>/<reason>`. A row whose PR cell starts with no number fails.
+ */
 function tableCodes(): { codes: string[]; words: Set<string> } {
   const lines = readFileSync(ARCHITECTURE, "utf8").split("\n");
   const start = lines.findIndex((line) => line.startsWith("Errors (`ErrorBody`"));
@@ -53,8 +56,11 @@ function tableCodes(): { codes: string[]; words: Set<string> } {
   const codes = new Set<string>();
   const words = new Set<string>();
   for (const row of rows.slice(2)) {
-    const [, cell = "", pr = ""] = row.split("|").slice(1).map((part) => part.trim());
-    if (!/^[1-5]\b/.test(pr)) continue;
+    const [, cell = "", pr = ""] = row.split(/(?<!\\)\|/).slice(1).map((part) => part.trim());
+    const number = /^(\d+)\b/.exec(pr)?.[1];
+    expect(number, `the PR cell of ${row.slice(0, 80)}`).toBeDefined();
+    if (Number(number) > 5) continue;
+    for (const [, code = "", reason = ""] of cell.matchAll(/`([a-z][a-z0-9-]*)` with `reason: ([a-z][a-z0-9-]*)`/g)) codes.add(`${code}/${reason}`);
     const at = cell.indexOf(DENIED);
     const tokens = (text: string): string[] => Array.from(text.matchAll(/`(?:\d{3} )?([a-z][a-z0-9-]*)`/g), (match) => match[1] ?? "");
     for (const token of tokens(at < 0 ? cell : cell.slice(0, at))) (NOT_CODES.includes(token) ? words : codes).add(token);
@@ -460,7 +466,7 @@ function held(): { hook: () => Promise<void>; inside: Promise<void>; free: () =>
   };
 }
 
-/** Every case; the key is the code, or `release-denied/<reason>`. */
+/** Every case; the key is the code, or `<code>/<reason>` for a reason the table names. */
 const CASES: Record<string, () => Promise<void>> = {
   // Shared with every sealed route (16.10, PR 3–5).
 
@@ -475,6 +481,7 @@ const CASES: Record<string, () => Promise<void>> = {
     await refused(api(w, "GET", `/v1/sealed/resolve?ref=${encodeURIComponent(ref("s0009", 1))}`), 404, "sealed-unknown");
     await toolRefused(tool(w, "sealed_resolve", { ref: ref("s0009", 1) }), "sealed-unknown");
     await refused(api(w, "POST", "/v1/sealed/operations", draft(w, [ref("s0009", 1)])), 404, "sealed-unknown");
+    await toolRefused(tool(w, "sealed_operation_propose", draft(w, [ref("s0009", 1)])), "sealed-unknown");
   },
 
   "version-unknown": async () => {
@@ -528,13 +535,16 @@ const CASES: Record<string, () => Promise<void>> = {
 
   "rate-limited": async () => {
     const w = await ready();
-    const id = await asked(w);
-    const waiting = Array.from({ length: 4 }, () => status(w, id, "&wait=2"));
-    await vi.waitFor(async () => {
-      await refused(status(w, id, "&wait=2"), 429, "rate-limited");
-    });
-    await toolRefused(tool(w, "sealed_release_status", { ref: ref(w.sid, 1), release_id: id, wait: 2 }), "rate-limited");
-    expect((await Promise.all(waiting)).map((answer) => answer.status)).toEqual([202, 202, 202, 202]);
+    const ch = channel(w);
+    const handedTask = await handed(w, ch);
+    const id = handedTask.release_id;
+    // Five waits at once: four take the grant's places and wait for the outcome, so the first answer is the fifth's 429.
+    const answers = Array.from({ length: 5 }, () => status(w, id, "&wait=15"));
+    const first = await Promise.race(answers.map(async (answer, index) => (await answer, index)));
+    await refused(answers[first] ?? Promise.reject(new Error("no answer")), 429, "rate-limited");
+    await toolRefused(tool(w, "sealed_release_status", { ref: ref(w.sid, 1), release_id: id, wait: 15 }), "rate-limited");
+    expect((await call(w, ch, alwaysOn, "POST", OUTCOMES, signedBody(alwaysOn.signing, OUTCOME, outcomeOf(w, handedTask, alwaysOn)))).status).toBe(201);
+    expect((await Promise.all(answers)).map((answer) => answer.status).sort()).toEqual([200, 200, 200, 200, 429]);
   },
 
   "scope-locked": async () => {
@@ -564,6 +574,36 @@ const CASES: Record<string, () => Promise<void>> = {
       place.free();
     }
     expect((await first).status).toBe(201);
+    // A document being read holds the grant's whole document budget: a second one waits for the read time (90 s).
+    let reached = (): void => undefined;
+    const reading = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let stop = (): void => undefined;
+    const stalled = new ReadableStream<Uint8Array>(
+      {
+        start: (controller) => {
+          stop = () => {
+            controller.error(new Error("erfundener Abbruch"));
+          };
+        },
+        pull: () => {
+          reached();
+          return new Promise<void>(() => undefined);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const headers = { "cf-access-jwt-assertion": await jwt(w, ANNA, AUD.api), "content-type": `multipart/form-data; boundary=${BOUNDARY}` };
+    const reader = Promise.resolve(w.app.request("/v1/sealed", { method: "POST", headers, body: stalled, duplex: "half" }));
+    try {
+      await reading;
+      const document = await refused(sealDocument(w, "application/pdf"), 503, "sealed-busy");
+      expect(document.headers.get("retry-after")).toBe("90");
+    } finally {
+      stop();
+    }
+    expect((await reader).status).toBe(400);
   },
 
   "read-timeout": async () => {
@@ -727,6 +767,7 @@ const CASES: Record<string, () => Promise<void>> = {
     const r = await ready();
     archive(r);
     await refused(api(r, "POST", "/v1/sealed/operations", draft(r, [ref(r.sid, 1)])), 409, "sealed-subject-archived");
+    await toolRefused(tool(r, "sealed_operation_propose", draft(r, [ref(r.sid, 1)])), "sealed-subject-archived");
     await refused(release(r, r.sid, { operation: r.op, sink: SINK }), 409, "sealed-subject-archived");
     await toolRefused(tool(r, "sealed_release", { ref: ref(r.sid, 1), operation: r.op, sink: SINK }), "sealed-subject-archived");
   },
@@ -756,6 +797,9 @@ const CASES: Record<string, () => Promise<void>> = {
   },
 
   "sealed-head-moved": async () => {
+    // Through `POST /v1/sealed` and `sealed_create` only. The signature route of an operation checks with ssh-keygen
+    // through no seam a test can hold, so its reread is proved at the function in test/http/sealed-operations.test.ts
+    // ("refuses with 409 sealed-head-moved …"), and its status is the static 409 of `OPERATION_STATUS`.
     const w = await world();
     let epoch = 1;
     const rebase = async (): Promise<void> => {
@@ -994,6 +1038,12 @@ const CASES: Record<string, () => Promise<void>> = {
     const ch = channel(w);
     const handedTask = await handed(w, ch);
     await channelRefused(call(w, ch, interactive, "POST", OUTCOMES, signedBody(interactive.signing, OUTCOME, outcomeOf(w, handedTask, interactive))), 400, "sealed-outcome-invalid", "sealed-outcome-holder");
+  },
+
+  "sealed-outcome-invalid/sealed-outcome-part": async () => {
+    const w = await ready();
+    const ch = channel(w);
+    const handedTask = await handed(w, ch);
     await channelRefused(call(w, ch, alwaysOn, "POST", OUTCOMES, `${signedBody(alwaysOn.signing, OUTCOME, outcomeOf(w, handedTask, alwaysOn))}\n${VALUE}`), 400, "sealed-outcome-invalid", "sealed-outcome-part");
   },
 
@@ -1031,7 +1081,7 @@ const CASES: Record<string, () => Promise<void>> = {
     const waiting = call(w, ch, alwaysOn, "GET", "/keyholder/v1/requests?wait=20");
     await vi.waitFor(async () => {
       await channelRefused(call(w, ch, alwaysOn, "GET", "/keyholder/v1/requests"), 503, "keyholder-busy");
-    });
+    }, { timeout: 10_000 });
     await asked(w);
     expect((await waiting).status).toBe(200);
   },
