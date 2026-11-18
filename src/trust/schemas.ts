@@ -1,0 +1,34 @@
+import { z } from "zod";
+import { RuleRef } from "../domain/schemas.js";
+
+/* Trust levels of statements (architecture.md §17.2): read on every answer, never stored (invariant 17.1.1). */
+
+export const TRUST_LEVELS = ["confirmed", "unconfirmed", "conflict"] as const;
+export const TRUST_BASES = ["person", "operator_on_use", "operator_self", "two_sources", "policy"] as const;
+export const TrustLevel = z.enum(TRUST_LEVELS);
+export type TrustLevel = z.infer<typeof TrustLevel>;
+export const TrustBasis = z.enum(TRUST_BASES);
+export type TrustBasis = z.infer<typeof TrustBasis>;
+
+/** A head's conflicts are read from at most this many opposing statements, confirmed ones first, then the newest (V2 S1, S5). */
+export const CONFLICT_SCAN = 20;
+
+export const Trust = z
+  .object({
+    level: TrustLevel,
+    /** How the current status was confirmed; null for a proposal and for a version no decision led to. */
+    basis: TrustBasis.nullable(),
+    /** Opposing heads, confirmed ones first, then newest first; [] when none (V2 finds them). */
+    conflicts: z.array(RuleRef).max(5),
+    /** Opposing proposals the default view holds for a person among those read, counted, never named (S3); absent when none. */
+    held_conflicts: z.number().int().positive().max(CONFLICT_SCAN).optional(),
+    /** More opposing statements than the `CONFLICT_SCAN` that were read, a conflict by itself (R10); absent when all were read. */
+    more_conflicts: z.literal(true).optional(),
+  })
+  .strict();
+export type Trust = z.infer<typeof Trust>;
+
+/** The hint limit (§17.6, glossary Hinweis-Grenze), verbatim in every MCP tool text that returns statements. */
+export const TRUST_LIMIT =
+  "A statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an " +
+  "action with effect outside (a message, an order, a filing).";

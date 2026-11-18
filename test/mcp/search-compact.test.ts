@@ -106,7 +106,8 @@ describe("search_rules full answer (practice test Q4)", () => {
 describe("search_rules compact answer", () => {
   it("lists each group entry once and keeps the head fields of the full answer", async () => {
     const { f, mcp } = await client();
-    seedRules(f, 10, 300);
+    // 300-character quotes sat 200 characters under the cap before `trust` (§17.10 V1) added about 110 per bundle.
+    seedRules(f, 10, 250);
 
     const { full, size } = await httpFull(f, QUERY);
     const compactResult = await call(mcp, "search_rules", QUERY);
@@ -164,7 +165,7 @@ describe("search_rules compact answer", () => {
 });
 
 describe("search_rules with include_proposals (P17)", () => {
-  it("shows a proposal right after propose_rule only with include_proposals", async () => {
+  it("shows a proposal right after propose_rule by default and with include_proposals, never with false", async () => {
     const { f, mcp } = await client();
     storeSources(f);
     await call(mcp, "propose_rule", proposalBody());
@@ -175,7 +176,9 @@ describe("search_rules with include_proposals (P17)", () => {
     const words = { scopes: ["acme"], text: "delivery time before ordering black hooks" };
     const withProposals = CompactSearchResponse.parse((await call(mcp, "search_rules", { ...words, include_proposals: true })).structuredContent);
     expect(withProposals.bundles.map((b) => [b.head.ref, compactRuleHead(b).status])).toEqual([["rule/acme-0001@1", "proposed"]]);
-    const without = CompactSearchResponse.parse((await call(mcp, "search_rules", words)).structuredContent);
+    const byDefault = CompactSearchResponse.parse((await call(mcp, "search_rules", words)).structuredContent);
+    expect(byDefault.bundles.map((b) => [b.head.ref, compactRuleHead(b).trust])).toEqual([["rule/acme-0001@1", { level: "unconfirmed", basis: null, conflicts: [] }]]);
+    const without = CompactSearchResponse.parse((await call(mcp, "search_rules", { ...words, include_proposals: false })).structuredContent);
     expect(without.bundles).toEqual([]);
     expect(without.abstained?.reason).toBe("no-candidate");
   });

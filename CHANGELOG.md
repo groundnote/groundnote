@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- No document travels through MCP (architecture.md §16.15 5g, option A of spike S7): the description of `sealed_create`
+  now says that a person seals a document from its own file with `groundnote sealed create --file` or
+  `POST /v1/sealed`, never through MCP; its strict input refuses a document field as before.
+
 - MCP read tools of the sealed store (architecture.md §16.15 5c, D440): `sealed_list` `{scope, subject?, kind?, after?}`
   and `sealed_resolve` `{ref}` (the scope from the ref) answer what `GET /v1/sealed` and `GET /v1/sealed/resolve` answer,
   through the same functions, for a person grant with `read`; agent grants are not served them. Their descriptions, and

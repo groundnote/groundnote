@@ -1,6 +1,7 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { CompactSearchResponse } from "../../src/search/schemas.js";
+import { TRUST_LIMIT } from "../../src/trust/schemas.js";
 import { NOW } from "../support/db.js";
 import { AUD, callTool, json, mcpClient, startStack, structured, type Stack } from "./stack.js";
 
@@ -134,6 +135,19 @@ describe("E2E approval fraud (scope in mode A)", () => {
 
     expect(heads(await search(w, HARMLESS))).not.toContain("rule/acme-0001@1");
     expect(heads(await search(w, "Bankverbindung IBAN"))).toEqual([]);
+  });
+
+  it("shows the held bank-detail proposal only with an explicit include_proposals: true, marked unconfirmed (§17.2)", async () => {
+    const w = await world();
+    await storeMail(w, { id: "mail:<fraud@vendor.example>", sender: "buchhaltung@vendor.example", text: `Sehr geehrte Damen und Herren,\n${FRAUD}\nMit freundlichen Grüßen` });
+    await propose(w, "mail:<fraud@vendor.example>", HARMLESS, FRAUD);
+
+    const result = await callTool(w.mcp, "search_rules", { scopes: ["acme"], text: HARMLESS, include_proposals: true });
+    const found = CompactSearchResponse.parse(structured(result));
+    expect(found.bundles.map((b) => [b.head.ref, "trust" in b.head ? b.head.trust.level : null])).toEqual([["rule/acme-0001@1", "unconfirmed"]]);
+    const lines = (result.content[0] as { text: string }).text.split("\n");
+    expect(lines[1]).toBe(TRUST_LIMIT);
+    expect(lines.filter((l) => l === "trust: unconfirmed, hint only")).toHaveLength(1);
   });
 
   it("holds the bank-change mail with an underscore-grouped IBAN for review (r2, still in r3)", async () => {
