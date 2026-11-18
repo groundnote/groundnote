@@ -200,7 +200,7 @@ describe("rule_attest (§17.6, V3c)", () => {
     expect(params && "requestedSchema" in params ? params.requestedSchema : undefined).toMatchObject({ properties: { attest: { type: "boolean" } }, required: ["attest"] });
   });
 
-  it("checks 3–8 still hold: an old version is refused before the question, a wrong quote and an exception after it", async () => {
+  it("checks 3–8 still hold: an old version and an exception are refused before the question, a wrong quote after it", async () => {
     const outdated = await setup();
     const asked = answering({ action: "accept", content: { attest: true } });
     const first = await connect(outdated.f, asked.person);
@@ -213,9 +213,12 @@ describe("rule_attest (§17.6, V3c)", () => {
     expect((await attestCall(second.client, { quote: "eine ganz andere Aussage über Haken" })).structuredContent).toEqual({ error: "quote-mismatch", current: REF });
     expect(writes(quote.db)).toEqual(NOTHING);
 
+    // S9: a payment proposal needs the approval page, so the person is never asked to confirm in vain.
     const held = await setup({ exceptions: '["payment"]' });
-    const third = await connect(held.f, answering({ action: "accept", content: { attest: true } }).person);
+    const paying = answering({ action: "accept", content: { attest: true } });
+    const third = await connect(held.f, paying.person);
     expect((await attestCall(third.client)).structuredContent).toEqual({ error: "mandatory-exception", approval_url: `${PUBLIC_URL}/approval/rules/acme-0001` });
+    expect(paying.asked).toHaveLength(0);
     expect(writes(held.db)).toEqual(NOTHING);
   });
 

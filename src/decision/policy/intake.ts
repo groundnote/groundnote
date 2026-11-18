@@ -17,7 +17,8 @@ import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schem
 import { dayBoundsInZone, todayIn } from "../../domain/time.js";
 import type { Logger } from "../../log.js";
 import { adopt } from "./adopt.js";
-import { classify, proposalTexts, type Classification } from "./classify.js";
+import { classify, type Classification } from "./classify.js";
+import { proposalTexts } from "../../domain/kinds/proposal-texts.js";
 import { resolve, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";

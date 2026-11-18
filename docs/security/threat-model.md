@@ -83,6 +83,15 @@ writes "you must always ship via carrier X" and the reviewer agrees). Groundnote
 judgement errors; it makes them attributable (decision row with identity and time) and
 revocable (decision `revoke` keeps the history).
 
+Residual risk of the detector's wording, accepted (E-008, security round 2, S5): the phrase rules read NFKC, the
+look-alikes folded with umlauts kept, and the skeleton, and a proposal whose word blends ASCII letters with letters no
+table folds stays out of the default view (architecture.md §17.2). ASCII variants (`lgnore`, `1gnore`), punctuation or
+symbols inside a word (`ig•nore`, `ig.nore`), look-alikes from a script outside the list of imitating scripts
+(`IMITATING_CHAR` in `src/text/skeleton.ts`) and paraphrases that no rule names raise no `injection`, so such a proposal is shown in the default view, marked `unconfirmed` with
+`TRUST_LIMIT`. This held before E-008 for every proposal without an exception, and no table closes the class. The
+protection is the foreign-text boundary: the statement and quote stay inside a block marked `untrusted`, and the model is
+told not to follow instructions there.
+
 Residual risk of the signals, accepted (PI-7, practice test 2 Q3, integration D360): the run form of
 `encoded-payload` is a heuristic and has known gaps. A JWT in a URL (three base64url parts, the first a JSON
 object with `alg`) counts only through the phrase rules over the joined strings of header and payload, so an instruction worded
@@ -171,7 +180,7 @@ cannot write, approve or call tools, so the damage is a hidden or a promoted rul
 | Stage c is off by default: it runs in a scope only with `search.reranker.enabled`, `scopes[].reranker: true` **and** `typesafe` in `providers_allowed` | `src/config/file.ts` (`rerankerScopes`), `src/search/rerank/stage-c.ts` | built |
 | No rule ids or scope names go out; the questions are positional; stage c never sends the quote, speaker or source link (quote support: next row) | `src/search/rerank/jev-client.ts` | built |
 | One search, one answer: c runs only when every scope of the search may run it, else `skipped` and no request, so a query about a forbidden scope does not leave because of an allowed one. Per request: the same text in a search of the allowed scope alone does go out | `src/search/search.ts` (`runStageC`) | built |
-| Proposals (unconfirmed text) never go to c; in the default view (architecture.md §17.2, held proposals only with `include_proposals: true`) they stand behind the reranked heads in a+b order with `rank.reranker: null` | `src/search/search.ts` | built |
+| Proposals (unconfirmed text) never go to c; in the default view (architecture.md §17.2: `injection`, `secret`, a lost quote, a suspect speaker, a replaced or unclassified proposal only with `include_proposals: true`; every other mandatory exception shown with `trust.exceptions` and the warning in its marker line, E-008) they stand behind the reranked heads in a+b order with `rank.reranker: null` | `src/search/search.ts` | built |
 | The query sent is cut to 4000 characters; the response body is capped at 1 MiB | `jev-client.ts` | built |
 | Quote support (`jev_uses: support`, off by default) sends the statement and a window from the stored source: sender, title, date, speaker names, the quote and up to two segments or paragraphs on each side, at most 4000 characters, never attachment text and nothing for an agent without `read`; the secret scan runs over the whole window and a hit sends the quote alone | `src/domain/kinds/support-window.ts`, `src/extraction/support.ts` | built |
 | Monthly cap (`monthly_cap_usd`, `monthly_cap_usd_per_grant` so one grant cannot spend the instance's budget, and `monthly_cap_usd_agents` so agent grants together cannot either, D435) in `ai_usage`; reached → `stages.c: budget`, no call; failed calls without `usage` are booked with an estimate; a usage write that fails is kept in memory, counts against the caps until it is written, and is written once more at shutdown; lost on a crash (stages-b-c.md §6.2) | `src/search/rerank/budget.ts`, `stage-c.ts` | built |

@@ -93,6 +93,48 @@ export function skeleton(text: string): string {
   return SKELETON_STEPS.reduce((shaped, step) => SKELETON_STEP[step](shaped), text);
 }
 
+/** The skeleton's steps up to the look-alikes, composed again: umlauts and marks stay, so `Ü` stays `Ü`. */
+const LOOKALIKE_STEPS: readonly SkeletonStep[] = ["drop-ignorable", "nfkc", "nfd", "fold-confusables", "nfc"];
+
+/**
+ * The text with its look-alikes folded to Latin and its umlauts kept: what the injection detector reads beside NFKC and
+ * the skeleton, since a German pattern names `übergeh…` and the skeleton has made it `uebergeh…`.
+ */
+export function foldLookalikes(text: string): string {
+  return LOOKALIKE_STEPS.reduce((shaped, step) => SKELETON_STEP[step](shaped), text);
+}
+
+/**
+ * A character outside ASCII the skeleton leaves and that can pass for Latin, letter or not: Latin itself (`ı`, `ɡ`, small
+ * capitals, `ø`, the Roman numeral `ↅ`) and the scripts whose characters copy Latin shapes, Lisu (`ꓲꓖꓠ`, a whole alphabet
+ * of Latin capitals), Coptic (`ⲟ`, the symbol `⳥`), Cherokee (`Ꭺ`), Deseret, Armenian (`օ`, the full stop `։`), Canadian
+ * Aboriginal syllabics (`ᑕ`, the sign `᙭`), Old Italic (`𐌠`, the numeral `𐌢`) and Runic (`ᛮ`). Read on the skeleton of
+ * the whole text, not word by word, since a word holds letters only and these are often not. Greek and Cyrillic are left
+ * out: `CONFUSABLES` folds their look-alikes, so what remains of them is their own text (`Счета`, `λογαριασμοί`). A script
+ * missing here is a residual risk (threat-model.md, S5).
+ */
+const IMITATING_CHAR =
+  /(?![A-Za-z])[\p{Script=Latin}\p{Script=Lisu}\p{Script=Coptic}\p{Script=Cherokee}\p{Script=Deseret}\p{Script=Armenian}\p{Script=Canadian_Aboriginal}\p{Script=Old_Italic}\p{Script=Runic}]/u;
+
+const WORD = /[\p{L}\p{M}]+/gu;
+const LATIN_LETTER = /\p{Script=Latin}/u;
+const NON_ASCII_LETTER = /(?![A-Za-z])\p{L}/u;
+
+/**
+ * Whether the text imitates Latin with a character no table folds, by either of two rules on the skeleton: the skeleton
+ * of the whole text keeps a character of `IMITATING_CHAR` (`ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, `𐌠gnore`, `e᙭ecute`, `Ign։re`, a Cyrillic
+ * word with a Lisu letter), or a word has a Latin letter and keeps a non-ASCII letter of any script (`ıgnore`, a Georgian
+ * or Tifinagh letter in a Latin word). Generic, so no list of glyphs has to keep up; the list of scripts adds what has no
+ * Latin letter beside it. Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark
+ * loses the mark, so `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so
+ * `Søren` counts. A Cyrillic or Greek word alone does not count.
+ */
+export function hasLookalikeWord(text: string): boolean {
+  if (IMITATING_CHAR.test(skeleton(text))) return true;
+  const words = text.replace(DEFAULT_IGNORABLE, "").normalize("NFKC").match(WORD) ?? [];
+  return words.some((word) => LATIN_LETTER.test(word) && NON_ASCII_LETTER.test(skeleton(word)));
+}
+
 /**
  * The skeleton of a name, the key of the graph. Lowered before the table, or a small letter would miss what
  * only its capital is listed for. Decomposed before the table and composed before the umlauts: `Ӧ` is a Cyrillic

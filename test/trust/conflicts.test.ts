@@ -62,13 +62,14 @@ describe("contra-key over open proposals (§17.2 c2, V2)", () => {
     expect(JSON.parse(classified?.patterns ?? "[]")).toContain("contra-key");
     expect(JSON.parse(classified?.exceptions ?? "[]")).toContain("contradiction");
 
-    expect(await heads(r.stores, { include_proposals: true })).toEqual([
+    const both = [
       [`rule/${first}@1`, { level: "conflict", basis: null, conflicts: [`rule/${second}@1`] }],
-      [`rule/${second}@1`, { level: "conflict", basis: null, conflicts: [`rule/${first}@1`] }],
-    ]);
-    // `contradiction` is a mandatory exception and stays held; the other side of the pair is shown, marked as a conflict.
-    // Only counted there (S3): a ref would lead the reader to the text the default view holds for a person.
-    expect(await heads(r.stores)).toEqual([[`rule/${first}@1`, { level: "conflict", basis: null, conflicts: [], held_conflicts: 1 }]]);
+      [`rule/${second}@1`, { level: "conflict", basis: null, conflicts: [`rule/${first}@1`], exceptions: ["contradiction"] }],
+    ];
+    expect(await heads(r.stores, { include_proposals: true })).toEqual(both);
+    // `contradiction` is a mandatory exception the default view shows (E-008): both sides, each marked as a conflict that
+    // names the other, the contradicting one with its exception.
+    expect(await heads(r.stores)).toEqual(both);
   });
 
   it("a fact with the same value or another key is no conflict", () => {
@@ -110,7 +111,7 @@ describe("a prompt injection never lowers a person's rule (§17.9 S4, V2)", () =
     expect(await heads(r.stores, { include_proposals: false })).toEqual([[`rule/${rule}@2`, { level: "confirmed", basis: "person", conflicts: [], held_conflicts: 1 }]]);
     expect(await heads(r.stores, { include_proposals: true })).toEqual([
       [`rule/${rule}@2`, { level: "confirmed", basis: "person", conflicts: [`rule/${injected}@1`] }],
-      [`rule/${injected}@1`, { level: "conflict", basis: null, conflicts: [`rule/${rule}@2`] }],
+      [`rule/${injected}@1`, { level: "conflict", basis: null, conflicts: [`rule/${rule}@2`], exceptions: expect.arrayContaining(["injection", "contradiction"]) as unknown }],
     ]);
   });
 });
@@ -124,7 +125,7 @@ describe("the conflicts of many proposals stay bounded (§17.2 c2, V2 S1; the ti
     expect(listed.filter((p) => p.trust.level === "conflict")).toHaveLength(1332);
     for (const proposal of listed.filter((_, i) => i % 97 === 0)) {
       const id = proposal.ref.slice("rule/".length, proposal.ref.indexOf("@"));
-      expect(proposal.trust).toEqual(trustOf("proposed", null, conflictsOf(acme, id, "all")));
+      expect(proposal.trust).toEqual(trustOf("proposed", null, conflictsOf(acme, id, "all"), []));
     }
   });
 
@@ -136,7 +137,7 @@ describe("the conflicts of many proposals stay bounded (§17.2 c2, V2 S1; the ti
     const counted = conflictsOf(acme, "acme-0001", "default");
     expect(counted).toEqual({ refs: [], held: CONFLICT_SCAN, more: true });
     expect(conflictsOf(acme, "acme-0001", "all")).toEqual({ refs: [41, 40, 39, 38, 37].map((n) => `rule/acme-00${String(n)}@1`), held: 0, more: true });
-    expect(trustOf("confirmed", "person", counted)).toEqual({ level: "confirmed", basis: "person", conflicts: [], held_conflicts: CONFLICT_SCAN, more_conflicts: true });
+    expect(trustOf("confirmed", "person", counted, [])).toEqual({ level: "confirmed", basis: "person", conflicts: [], held_conflicts: CONFLICT_SCAN, more_conflicts: true });
   });
 
   it("reads proposals against proposals on one key from the list read as from the single head (R9)", () => {
@@ -209,7 +210,7 @@ describe("the bounded read never hides a conflict (§17.2 Open conflict, V2 R10,
     for (let i = 1; i <= 10; i++) link(`rule/${head}`, `entity/${seedEntity(acme, { name: `Lager ${String(i)}`, type: "object" })}`);
     const read = conflictsOf(acme, head, "default");
     expect(read).toEqual({ refs: [`rule/${real}@2`], held: 0, more: false });
-    expect(trustOf("proposed", null, read).level).toBe("conflict");
+    expect(trustOf("proposed", null, read, []).level).toBe("conflict");
   });
 
   it("names a confirmed opposing statement before a flood of newer held proposals (S5)", () => {
@@ -253,10 +254,10 @@ describe("the bounded read never hides a conflict (§17.2 Open conflict, V2 R10,
 
   it("reads more opposing statements than were read as a conflict and says so in the marker line (fail closed, R11)", () => {
     const more = { refs: [], held: 0, more: true };
-    expect(trustOf("proposed", null, more)).toEqual({ level: "conflict", basis: null, conflicts: [], more_conflicts: true });
-    expect(trustOf("confirmed", "policy", more)).toEqual({ level: "conflict", basis: "policy", conflicts: [], more_conflicts: true });
-    expect(trustOf("confirmed", "person", more)).toEqual({ level: "confirmed", basis: "person", conflicts: [], more_conflicts: true });
-    const head = { ref: "rule/acme-0001@2", kind: "rule", status: "confirmed", title: "Black hooks ship in boxes of ten.", trust: trustOf("confirmed", "policy", more) };
+    expect(trustOf("proposed", null, more, [])).toEqual({ level: "conflict", basis: null, conflicts: [], more_conflicts: true });
+    expect(trustOf("confirmed", "policy", more, [])).toEqual({ level: "conflict", basis: "policy", conflicts: [], more_conflicts: true });
+    expect(trustOf("confirmed", "person", more, [])).toEqual({ level: "confirmed", basis: "person", conflicts: [], more_conflicts: true });
+    const head = { ref: "rule/acme-0001@2", kind: "rule", status: "confirmed", title: "Black hooks ship in boxes of ten.", trust: trustOf("confirmed", "policy", more, []) };
     expect(renderResultForModel({ head }).text).toContain("trust: conflict with more not read, hint only");
   });
 });

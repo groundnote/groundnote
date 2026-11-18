@@ -9,7 +9,7 @@ import {
   type SensitiveClass,
 } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
-import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schemas.js";
+import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
 import {
   allSegments,
@@ -82,7 +82,7 @@ import {
 import { classifySender, type Sender, type SenderBasis, type SenderConfig, type SenderFacts } from "./sender.js";
 import { MAX_ENTRIES_PER_SOURCE } from "../../contracts/extraction.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
-import { detailTexts } from "../../domain/kinds/details.js";
+import { proposalTexts, type ScanText } from "../../domain/kinds/proposal-texts.js";
 import { oneOffAnchor } from "./one-off.js";
 
 /**
@@ -125,11 +125,6 @@ export interface Classification {
   error: string | null;
 }
 
-/** One scanned text and the field it came from (§5.4 `injection` field names). */
-export interface ScanText {
-  field: string;
-  text: string;
-}
 
 /** What §5.1 S reads of the stored source, and its sender facts (§4). */
 export interface SourceFacts {
@@ -189,29 +184,6 @@ function classOf(pattern: ClassPatternId): TouchedClass {
   return cls;
 }
 
-/** The P texts of §5.1: statement, quote, source link, every keyword, every relation name and ref, speaker. */
-export function proposalTexts(request: ProposalInput): ScanText[] {
-  return [
-    { field: "statement", text: request.statement },
-    { field: "quote", text: request.source.quote },
-    ...(request.source.link === null || request.source.link === undefined ? [] : [{ field: "link", text: request.source.link }]),
-    ...request.keywords.map((text) => ({ field: "keywords", text })),
-    ...request.relations.flatMap((r) => [r.name, ...(r.ref === null ? [] : [r.ref])].map((text) => ({ field: "relations", text }))),
-    ...(request.speaker === null ? [] : [{ field: "speaker", text: request.speaker }]),
-    ...detailTexts(request.kind, request.details ?? null),
-    ...readingScanTexts(request.reading ?? null),
-  ];
-}
-
-/** Reading fields pass the same detectors as a statement (docs/memory.md, "Reading fields"). */
-function readingScanTexts(reading: ProposalInput["reading"]): ScanText[] {
-  if (reading === null || reading === undefined) return [];
-  return [
-    { field: "reading.context", text: reading.context },
-    ...reading.questions.map((q) => ({ field: "reading.questions", text: q.text })),
-    ...(reading.applies_when === null ? [] : [{ field: "reading.applies_when", text: reading.applies_when }]),
-  ];
-}
 
 /** `pd-email` anchored at each `@` (see ruleset.ts), linear in the text. */
 function hasEmail(text: string): boolean {
