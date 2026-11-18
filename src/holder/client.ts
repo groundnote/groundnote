@@ -275,7 +275,8 @@ export type ChannelPort = Pick<HolderClient, "request" | "postFrame">;
  * frame of `caller` and the report go through it one request at a time, each with the run's signal, so an outcome in
  * flight and a hello never pass each other. `chains`, the relay, `verify`, `integrity` and the attestations stay on the
  * plain client: a decision asks the integrity gate in its own turn while a hello waits in this queue for that turn, so
- * the gate's request in this queue would wait for itself.
+ * the gate's request in this queue would wait for itself. The re-seal of 4j-3 stays on the plain client for the same
+ * reason: each item holds a turn of the decisions' queue while it sends.
  */
 export class ChannelQueue implements ChannelPort {
   private readonly turn = new SerialWriter();
