@@ -101,7 +101,11 @@ export interface ChannelRequest {
   method: string;
   /** Path and query as the request line names them. */
   path: string;
-  body: Uint8Array;
+  /**
+   * The body, or `null` for a re-seal upload (16.19 4j-1), whose body is read only after this check: its caller then
+   * compares `message.body_sha256` with the bytes it reads, before anything else sees them.
+   */
+  body: Uint8Array | null;
   message: string | undefined;
   signature: string | undefined;
 }
@@ -129,7 +133,7 @@ function precheck(gate: ChannelGate, request: ChannelRequest, bytes: Buffer): { 
   if (!parsed.success || canonicalJson(parsed.data) !== bytes.toString("utf8")) return null;
   const message = parsed.data;
   if (message.instance !== gate.instance || message.method !== request.method || message.path !== request.path) return null;
-  if (message.body_sha256 !== sha256Hex(request.body)) return null;
+  if (request.body !== null && message.body_sha256 !== sha256Hex(request.body)) return null;
   const holder = gate.holder(message.holder);
   if (holder === undefined || holder.revoked) return null;
   const at = Date.parse(message.at);

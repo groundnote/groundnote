@@ -1113,6 +1113,18 @@ const CASES: Record<string, () => Promise<void>> = {
     await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_BLOB_PATH, JSON.stringify({ run: RESEAL_RUN, scope: "acme", sid: r.sid, n: 1, code: "sealed-dates-mismatch" })), 400, "sealed-reseal-invalid", "sealed-reseal-run-unknown");
   },
 
+  "keyholder-auth": async () => {
+    const r = await resealing();
+    const unknown: Holder = { id: holderId(), signing: stranger, auth: stranger };
+    await channelRefused(call(r, r.ch, unknown, "POST", RESEAL_BLOB_PATH, Buffer.alloc(2 * 64 * 1024, 0x41)), 401, "keyholder-auth");
+  },
+
+  "sealed-reseal-skip-invalid": async () => {
+    const r = await resealing();
+    expect((await call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, r.start()))).status).toBe(201);
+    await channelRefused(call(r, r.ch, alwaysOn, "POST", RESEAL_BLOB_PATH, JSON.stringify({ run: RESEAL_RUN, scope: "acme", sid: "s9999", n: 1, code: "sealed-dates-mismatch" })), 400, "sealed-reseal-invalid", "sealed-reseal-skip-invalid");
+  },
+
   "sealed-reseal-map-invalid": async () => {
     const r = await resealing();
     expect((await call(r, r.ch, alwaysOn, "POST", RESEAL_START_PATH, signedBody(alwaysOn.signing, RESEAL_START, r.start()))).status).toBe(201);

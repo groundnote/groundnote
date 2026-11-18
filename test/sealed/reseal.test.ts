@@ -22,7 +22,7 @@ import {
   SpawnBudget,
   type ChannelGate,
 } from "../../src/sealed/channel.js";
-import { nextResealItem, RESEAL_END, RESEAL_MAP, RESEAL_START, submitEnd, submitMap, submitStart, type ResealContext } from "../../src/sealed/reseal.js";
+import { nextResealItem, RESEAL_END, RESEAL_MAP, RESEAL_START, ResealSkips, submitEnd, submitMap, submitStart, type ResealContext } from "../../src/sealed/reseal.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { commitSeal, prepareSeal, type SealContext } from "../../src/sealed/store.js";
@@ -73,11 +73,15 @@ interface Scope {
   db: Db;
   first: Blob;
   second: Blob;
+  /** A `tax-id` value, sealed to the strict chain. */
+  strict: Blob;
+  person: string;
   head: RecipientSet;
 }
 
-async function seal(db: Db, person: string, at: Date): Promise<Blob> {
-  const prepared = await prepareSeal(db, SEAL, { kind: "id-card-no", subject: { type: "entity", ref: `entity/${person}` }, content: { form: "value", value: "ERFUNDEN-0042" }, origin: "person", createdBy: "person:7", validUntil: "2030-01-31" }, { encrypt: encryptToRecipients });
+async function seal(db: Db, person: string, at: Date, kind: "id-card-no" | "tax-id" = "id-card-no"): Promise<Blob> {
+  const days = kind === "id-card-no" ? { validUntil: "2030-01-31" } : {};
+  const prepared = await prepareSeal(db, SEAL, { kind, subject: { type: "entity", ref: `entity/${person}` }, content: { form: "value", value: "ERFUNDEN-0042" }, origin: "person", createdBy: "person:7", ...days }, { encrypt: encryptToRecipients });
   if (!prepared.ok) throw new Error(prepared.code);
   const committed = db.transaction(() => commitSeal(db, SEAL, prepared.prepared, at))();
   if (!committed.ok) throw new Error(committed.code);
@@ -94,9 +98,10 @@ async function scope(): Promise<Scope> {
   const person = seedEntity(f.db, { name: "Erika Beispiel", type: "person", status: "active" });
   const first = await seal(f.db, person, new Date("2026-11-10T08:00:00.000Z"));
   const second = await seal(f.db, person, new Date("2026-11-10T09:00:00.000Z"));
+  const strict = await seal(f.db, person, new Date("2026-11-10T09:30:00.000Z"), "tax-id");
   const head = standardSet(keys, 2, 1);
   await pinEpoch(f.db, keys, head);
-  return { db: f.db, first, second, head };
+  return { db: f.db, first, second, strict, person, head };
 }
 
 /** A blob as the holder would encrypt it to `set`; here of an invented plaintext, since the host never decrypts. */
@@ -236,6 +241,20 @@ describe("submitMap (16.19 4j-1)", () => {
     expect(count(s.db, "sealed_reseal_map")).toBe(0);
   });
 
+  it("refuses a map from a strict blob, and from a blob already in the run's epoch, without a spawn", async () => {
+    const s = await scope();
+    await started(s);
+    const atHead = await seal(s.db, s.person, new Date("2026-11-10T11:00:00.000Z"));
+    expect(generations(s.db, atHead)).toEqual([{ gen: 1, epoch: 2 }]);
+    const spawns: string[][] = [];
+    for (const blob of [s.strict, atHead]) {
+      const upload = await resealed(s.head, `erfunden ${blob.sid}`);
+      expect(await submitMap(s.db, ctx(spawns), alwaysOn, signStatement(alwaysOnKey, RESEAL_MAP, map(blob, upload)), upload, NOW), blob.sid).toEqual({ ok: false, code: "sealed-reseal-map-invalid" });
+    }
+    expect(spawns).toEqual([]);
+    expect(count(s.db, "sealed_reseal_map")).toBe(0);
+  });
+
   it("refuses a blob after the run's end, and a run whose epoch is no longer the sealing head", async () => {
     const s = await scope();
     await started(s);
@@ -246,7 +265,7 @@ describe("submitMap (16.19 4j-1)", () => {
     const t = await scope();
     await started(t);
     await pinEpoch(t.db, keys, standardSet(keys, 3, 1));
-    const late = await resealed(t.head, "erfunden zu spaet");
+    const late = await resealed(t.head, "erfunden zu spät");
     expect(await submitMap(t.db, ctx(), alwaysOn, signStatement(alwaysOnKey, RESEAL_MAP, map(t.first, late)), late, NOW)).toEqual({ ok: false, code: "sealed-reseal-not-pinned" });
     expect(count(t.db, "sealed_reseal_map")).toBe(0);
   });
@@ -290,7 +309,7 @@ describe("submitEnd and the items of a run (16.19 4j-1, j4)", () => {
 });
 
 describe("routes /keyholder/v1/reseal/{start,blob,end} (16.19 4j-1)", () => {
-  function app(db: Db, scopes: readonly string[] = ["acme"]) {
+  function app(db: Db, scopes: readonly string[] = ["acme"], observeBody?: (body: Uint8Array) => void) {
     const gate: ChannelGate = {
       instance: "inst-a",
       keygen: KEYGEN,
@@ -302,15 +321,83 @@ describe("routes /keyholder/v1/reseal/{start,blob,end} (16.19 4j-1)", () => {
       startedAt: new Date(NOW.getTime() - 60 * 60_000),
       chainKeys: () => new Set(),
     };
-    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb: (name) => (name === "acme" ? db : undefined), peer: () => "10.0.0.7", callers: new CallerStore(30_000), journals: testJournals(), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined) });
+    return createKeyholderChannelApp({ gate, presence: new ChannelPresence(), scopes, epochs: () => [], scopeDb: (name) => (name === "acme" ? db : undefined), peer: () => "10.0.0.7", callers: new CallerStore(30_000), journals: testJournals(), integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null }, log: jsonLogger(() => undefined), ...(observeBody === undefined ? {} : { observeBody }) });
+  }
+
+  function headersFor(path: string, bodySha256: string, key: SshTestKey = authKey): Record<string, string> {
+    const message = { v: 1, instance: "inst-a", holder: alwaysOn, method: "POST", path, body_sha256: bodySha256, at: NOW.toISOString(), nonce: randomBytes(32).toString("hex") };
+    const bytes = Buffer.from(canonicalJson(message), "utf8");
+    return { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(sshSign(key, SEALED_CHANNEL_NAMESPACE, bytes), "utf8").toString("base64") };
   }
 
   async function post(target: ReturnType<typeof app>, path: string, body: Uint8Array): Promise<Response> {
-    const message = { v: 1, instance: "inst-a", holder: alwaysOn, method: "POST", path, body_sha256: sha256Hex(body), at: NOW.toISOString(), nonce: randomBytes(32).toString("hex") };
-    const bytes = Buffer.from(canonicalJson(message), "utf8");
-    const headers = { [CHANNEL_MESSAGE_HEADER]: bytes.toString("base64"), [CHANNEL_SIGNATURE_HEADER]: Buffer.from(sshSign(authKey, SEALED_CHANNEL_NAMESPACE, bytes), "utf8").toString("base64") };
-    return target.request(path, { method: "POST", body, headers });
+    return target.request(path, { method: "POST", body, headers: headersFor(path, sha256Hex(body)) });
   }
+
+  /** A body of `total` bytes in chunks of 64 KiB, pulled only as the server reads it; `pulled` counts what it read. */
+  function counted(total: number): { stream: ReadableStream<Uint8Array>; pulled: () => number } {
+    let pulled = 0;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (pulled >= total) {
+            controller.close();
+            return;
+          }
+          pulled += CHANNEL_BODY_LIMIT;
+          controller.enqueue(new Uint8Array(CHANNEL_BODY_LIMIT).fill(0x41));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { stream, pulled: () => pulled };
+  }
+
+  it("reads nothing of an upload before the channel check: an unauthenticated large body is refused unread (S1)", async () => {
+    const s = await scope();
+    const observed: number[] = [];
+    const channel = app(s.db, ["acme"], (body) => observed.push(body.length));
+    for (const key of [sshKey("ed25519"), authKey]) {
+      const body = counted(16 * CHANNEL_BODY_LIMIT);
+      // signed by a key the host does not know, or naming another path than the one asked
+      const path = key === authKey ? RESEAL_START_PATH : RESEAL_BLOB_PATH;
+      const init = { method: "POST", body: body.stream, headers: headersFor(path, "0".repeat(64), key), duplex: "half" } as RequestInit;
+      const answer = await channel.request(RESEAL_BLOB_PATH, init);
+      expect([answer.status, await answer.json()]).toEqual([401, { error: "keyholder-auth" }]);
+      expect(body.pulled()).toBeLessThanOrEqual(CHANNEL_BODY_LIMIT);
+    }
+    expect(observed).toEqual([]);
+  });
+
+  it("refuses an authenticated upload whose bytes are not the signed body_sha256, and stores nothing", async () => {
+    const s = await scope();
+    const channel = app(s.db);
+    expect((await post(channel, RESEAL_START_PATH, signedBody(alwaysOnKey, RESEAL_START, start(s)))).status).toBe(201);
+    const upload = await resealed(s.head, "erfunden neu versiegelt");
+    const frame = Buffer.concat([signedBody(alwaysOnKey, RESEAL_MAP, map(s.first, upload)), Buffer.from("\n"), upload]);
+    const other = Buffer.concat([frame, Buffer.from("x")]);
+    const answer = await channel.request(RESEAL_BLOB_PATH, { method: "POST", body: other, headers: headersFor(RESEAL_BLOB_PATH, sha256Hex(frame)) });
+    expect([answer.status, await answer.json()]).toEqual([401, { error: "keyholder-auth" }]);
+    expect(generations(s.db, s.first)).toEqual([{ gen: 1, epoch: 1 }]);
+  });
+
+  it("takes a skip only of the run's next item, kept per scope and run", async () => {
+    const s = await scope();
+    const channel = app(s.db);
+    expect((await post(channel, RESEAL_START_PATH, signedBody(alwaysOnKey, RESEAL_START, start(s)))).status).toBe(201);
+    const skip = (blob: Blob): Buffer => Buffer.from(JSON.stringify({ run: RUN, scope: "acme", sid: blob.sid, n: 1, code: "sealed-dates-mismatch" }), "utf8");
+    const notNext = await post(channel, RESEAL_BLOB_PATH, skip(s.second));
+    expect([notNext.status, await notNext.json()]).toEqual([400, { error: "sealed-reseal-invalid", reason: "sealed-reseal-skip-invalid" }]);
+    const taken = await post(channel, RESEAL_BLOB_PATH, skip(s.first));
+    expect(ResealAnswer.parse(await taken.json()).next?.sid).toBe(s.second.sid);
+    const again = await post(channel, RESEAL_BLOB_PATH, skip(s.first));
+    expect([again.status, await again.json()]).toEqual([400, { error: "sealed-reseal-invalid", reason: "sealed-reseal-skip-invalid" }]);
+    const skips = new ResealSkips();
+    skips.add("acme", RUN, `${s.first.sid}@1`);
+    expect([skips.of("acme", RUN), skips.of("beta", RUN)]).toEqual([[`${s.first.sid}@1`], []]);
+    skips.drop("acme", RUN);
+    expect(skips.of("acme", RUN)).toEqual([]);
+  });
 
   const signedBody = (key: SshTestKey, namespace: string, statement: unknown): Buffer => {
     const signed = signStatement(key, namespace, statement);

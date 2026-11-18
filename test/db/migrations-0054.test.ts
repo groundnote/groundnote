@@ -77,6 +77,19 @@ describe("migration 0054 re-seal runs and maps", () => {
     expect(db.prepare("SELECT max(gen) AS gen FROM sealed_blob WHERE entry_id = 'acme-s0001'").get()).toEqual({ gen: 3 });
   });
 
+  it("a later generation needs the map from the hash of the generation before it, not from an older one", () => {
+    const db = seeded();
+    sealedInsert(db, "sealed_reseal_run", RUN2);
+    const second = ageBlob("erfunden, Generation X");
+    const third = ageBlob("erfunden, Generation Y");
+    // both maps from the hash of generation 1, while it is the current blob
+    sealedInsert(db, "sealed_reseal_map", resealMap("acme-s0001", 1, OLD, sha256(second)));
+    sealedInsert(db, "sealed_reseal_map", resealMap("acme-s0001", 1, OLD, sha256(third)));
+    sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 2, second, { epoch: 2 }));
+    expect(() => { sealedInsert(db, "sealed_blob", blob("acme-s0001", 1, 3, third, { epoch: 2 })); }).toThrow("sealed-reseal-map-missing");
+    expect(db.prepare("SELECT max(gen) AS gen FROM sealed_blob WHERE entry_id = 'acme-s0001'").get()).toEqual({ gen: 2 });
+  });
+
   it("a map: of the run's holder, while the run is open, from the version's current blob, in its scope", () => {
     const db = seeded();
     sealedInsert(db, "sealed_reseal_run", RUN2);

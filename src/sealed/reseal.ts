@@ -31,6 +31,7 @@ export type ResealCode =
   | "sealed-reseal-map-invalid"
   | "sealed-reseal-run-unknown"
   | "sealed-reseal-run-ended"
+  | "sealed-reseal-skip-invalid"
   | "sealed-reseal-exists";
 
 export interface ResealContext {
@@ -183,7 +184,7 @@ export async function submitMap(db: Db, ctx: ResealContext, holder: string, sign
 }
 
 /** A skip names a run the holder started and that has not ended; it stores nothing (j4). */
-export function checkSkip(db: Db, holder: string, skip: ResealSkip): { ok: true } | Failure<"sealed-reseal-run-unknown" | "sealed-reseal-run-ended"> {
+function checkSkip(db: Db, holder: string, skip: ResealSkip): { ok: true } | Failure<"sealed-reseal-run-unknown" | "sealed-reseal-run-ended"> {
   const run = runOf(db, skip.run);
   if (run?.holder_id !== holder) return { ok: false, code: "sealed-reseal-run-unknown" };
   if (endOf(db, run.id) !== undefined) return { ok: false, code: "sealed-reseal-run-ended" };
@@ -290,26 +291,40 @@ export function nextResealItem(db: Db, scope: string, runId: string, skipped: re
   };
 }
 
-/** The versions a holder skipped per run, in memory only, as `<sid>@<n>`; dropped at the run's end. */
+/**
+ * The versions a holder skipped per scope and run, in memory only, as `<sid>@<n>`; dropped at the run's end. Only the
+ * run's next item is taken (`takeSkip`), so a run holds at most one skip per blob it could be served.
+ */
 export class ResealSkips {
   private readonly runs = new Map<string, Set<string>>();
 
-  add(skip: ResealSkip): void {
-    const kept = this.runs.get(skip.run) ?? new Set<string>();
-    kept.add(`${skip.sid}@${String(skip.n)}`);
-    this.runs.set(skip.run, kept);
+  add(scope: string, run: string, version: string): void {
+    const key = `${scope}/${run}`;
+    const kept = this.runs.get(key) ?? new Set<string>();
+    kept.add(version);
+    this.runs.set(key, kept);
   }
 
-  of(run: string): readonly string[] {
-    return [...(this.runs.get(run) ?? [])];
+  of(scope: string, run: string): readonly string[] {
+    return [...(this.runs.get(`${scope}/${run}`) ?? [])];
   }
 
-  drop(run: string): void {
-    this.runs.delete(run);
+  drop(scope: string, run: string): void {
+    this.runs.delete(`${scope}/${run}`);
   }
+}
+
+/** A skip of the run's next item (j4); any other version is `sealed-reseal-skip-invalid`. */
+export function takeSkip(db: Db, holder: string, skip: ResealSkip, skips: ResealSkips): { ok: true } | Failure<"sealed-reseal-run-unknown" | "sealed-reseal-run-ended" | "sealed-reseal-skip-invalid"> {
+  const checked = checkSkip(db, holder, skip);
+  if (!checked.ok) return checked;
+  const next = nextResealItem(db, skip.scope, skip.run, skips.of(skip.scope, skip.run));
+  if (next?.sid !== skip.sid || next.n !== skip.n) return { ok: false, code: "sealed-reseal-skip-invalid" };
+  skips.add(skip.scope, skip.run, `${skip.sid}@${String(skip.n)}`);
+  return { ok: true };
 }
 
 /** The answer of `start` and `blob` (j4). */
 export function resealAnswer(db: Db, scope: string, run: string, stored: boolean, skips: ResealSkips): ResealAnswer {
-  return { run, stored, next: nextResealItem(db, scope, run, skips.of(run)) };
+  return { run, stored, next: nextResealItem(db, scope, run, skips.of(scope, run)) };
 }

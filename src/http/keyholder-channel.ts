@@ -22,7 +22,7 @@ import { parseSignedStatement } from "../sealed/chain.js";
 import { OPENED, OUTCOME_NAMESPACE, REPORT_NAMESPACE, openReleases, releaseSignals, releaseTask, servesTo, submitOutcome, submitReport, type OutcomeCode, type ReleaseContext, type ReportCode } from "../sealed/releases.js";
 import { MAX_DOCUMENT_BYTES } from "../config/sealed.js";
 import { clientBlobLimit } from "../sealed/blob-structure.js";
-import { checkSkip, RESEAL_END, RESEAL_MAP, RESEAL_START, resealAnswer, ResealSkips, submitEnd, submitMap, submitStart, type ResealCode, type ResealContext } from "../sealed/reseal.js";
+import { takeSkip, RESEAL_END, RESEAL_MAP, RESEAL_START, resealAnswer, ResealSkips, submitEnd, submitMap, submitStart, type ResealCode, type ResealContext } from "../sealed/reseal.js";
 import type { SshSignatureCode } from "../sealed/ssh-signature.js";
 import {
   AttestationBody,
@@ -40,6 +40,7 @@ import {
   RESEAL_END_PATH,
   RESEAL_START_PATH,
   ResealSkip,
+  sha256Hex,
   SignedBody,
   skipRefText,
   type ReleaseTask,
@@ -63,7 +64,8 @@ import { IDLE_TIMEOUT_MS, listen, type Listener } from "./listen.js";
 export const CHANNEL_BODY_LIMIT = 64 * 1024;
 /**
  * A re-seal `blob` post (16.19 4j-1): the head and the new age file as raw bytes. The holder's file holds the same
- * plaintext as a stored blob, so it stays within the largest client blob of the ceiling of `max_document_bytes`.
+ * plaintext as a stored blob, so it stays within the largest client blob of the ceiling of `max_document_bytes`. Read
+ * only after the channel check, so before it no request is read beyond `CHANNEL_BODY_LIMIT` (S1 of the 4j-1 review).
  */
 export const RESEAL_BLOB_BODY_LIMIT = clientBlobLimit(MAX_DOCUMENT_BYTES) + CHANNEL_BODY_LIMIT;
 
@@ -359,9 +361,8 @@ function registerResealPaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderChan
       const db = namingScope(deps, skip.data.scope, holder);
       if (db === undefined) return refusedReseal("sealed-reseal-run-unknown");
       if (db === "scope-locked") return refusedReseal("scope-locked");
-      const checked = checkSkip(db, holder, skip.data);
-      if (!checked.ok) return refusedReseal(checked.code);
-      skips.add(skip.data);
+      const taken = takeSkip(db, holder, skip.data, skips);
+      if (!taken.ok) return refusedReseal(taken.code);
       return c.json(resealAnswer(db, skip.data.scope, skip.data.run, false, skips), 200);
     }
     if (part.length === 0) return Response.json({ error: "validation-failed" }, { status: 400 });
@@ -378,29 +379,62 @@ function registerResealPaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderChan
     if (head instanceof Response) return head;
     const result = await submitEnd(head.db, ctx(), holder, head.signed, deps.gate.now());
     if (!result.ok) return refusedReseal(result.code);
-    skips.drop(result.run);
+    skips.drop(head.scope, result.run);
     return c.json({ run: result.run, stored: result.stored }, result.stored ? 201 : 200);
   });
+}
+
+/**
+ * The body of a request, read until `max` bytes; null beyond it, the stream cancelled. A `Content-Length` above `max`
+ * is refused before a byte is read. The chunks are zeroed once copied.
+ */
+async function readBounded(request: Request, max: number): Promise<Uint8Array | null> {
+  if (Number(request.headers.get("content-length") ?? "0") > max) return null;
+  if (request.body === null) return new Uint8Array();
+  const reader: ReadableStreamDefaultReader<Uint8Array> = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      chunks.push(value);
+      if (size > max) {
+        await reader.cancel();
+        return null;
+      }
+    }
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, at);
+      at += chunk.length;
+    }
+    return out;
+  } finally {
+    for (const chunk of chunks) chunk.fill(0);
+  }
 }
 
 export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<KeyholderChannelEnv> {
   const app = new Hono<KeyholderChannelEnv>();
   const tooLarge = (): Response => Response.json({ error: "payload-too-large" }, { status: 413 });
   const channelLimit: MiddlewareHandler<KeyholderChannelEnv> = bodyLimit({ maxSize: CHANNEL_BODY_LIMIT, onError: tooLarge });
-  const resealLimit: MiddlewareHandler<KeyholderChannelEnv> = bodyLimit({ maxSize: RESEAL_BLOB_BODY_LIMIT, onError: tooLarge });
-  // Only a re-seal upload may be larger; every other path, also one spelled otherwise, keeps the channel's limit.
-  const limit: MiddlewareHandler<KeyholderChannelEnv> = (c, next) =>
-    c.req.method === "POST" && new URL(c.req.url).pathname === RESEAL_BLOB_PATH ? resealLimit(c, next) : channelLimit(c, next);
+  /** A re-seal upload, whose body is read only after the channel check (16.19 4j-1, S1 of its review). */
+  const late = (method: string, url: string): boolean => method === "POST" && new URL(url).pathname === RESEAL_BLOB_PATH;
+  // Every other path, also one spelled otherwise, reads at most 64 KiB before the check.
+  const limit: MiddlewareHandler<KeyholderChannelEnv> = (c, next) => (late(c.req.method, c.req.url) ? next() : channelLimit(c, next));
   app.use("*", limit);
   app.use("*", async (c, next) => {
     const url = new URL(c.req.url);
     // Only the canonical form of a path: the router matches the decoded path, the signature and `keepsPlace` the raw one,
     // so `/keyholder/v1/%6Futcomes` would reach the outcomes without keeping its spawn place (S1 of the 4g-3 review).
     if (url.pathname !== c.req.path) return Response.json({ error: "validation-failed" }, { status: 400 });
-    const body = new Uint8Array(await c.req.arrayBuffer());
+    let body: Uint8Array | null = late(c.req.method, c.req.url) ? null : new Uint8Array(await c.req.arrayBuffer());
     // The body may carry a `caller` value (4g-4): its bytes go once the request is answered or refused (S4 of the 4g-4 review).
     try {
-      deps.observeBody?.(body);
+      if (body !== null) deps.observeBody?.(body);
       const auth = await authenticateChannel(
         deps.gate,
         { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
@@ -409,6 +443,13 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
       // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
       try {
+        if (body === null) {
+          // An authenticated holder's upload, bounded while it is read; the signed `body_sha256` must name these bytes.
+          body = await readBounded(c.req.raw, RESEAL_BLOB_BODY_LIMIT);
+          if (body === null) return tooLarge();
+          deps.observeBody?.(body);
+          if (sha256Hex(body) !== auth.message.body_sha256) return Response.json({ error: "keyholder-auth" }, { status: 401 });
+        }
         c.set("holder", auth.message.holder);
         c.set("body", body);
         deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
@@ -418,7 +459,7 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
       }
       return undefined;
     } finally {
-      body.fill(0);
+      body?.fill(0);
     }
   });
 
