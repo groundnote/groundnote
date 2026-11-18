@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { AUTO_WAIT_S_CEILING, type SealedConfig } from "../../config/sealed.js";
@@ -239,10 +239,12 @@ async function releaseStatus(ctx: ToolContext, input: z.infer<typeof StatusInput
 
 /**
  * Aborted when the client cancels the call (MCP `notifications/cancelled`, the SDK's signal) or the HTTP request is gone
- * (`ctx.signal`): the SDK's signal alone does not see a dropped connection in stateless JSON mode.
+ * (`ctx.signal`, in a session the signal of the request that carried the call): the SDK's signal alone does not see a
+ * dropped connection, neither in stateless JSON mode nor on a session's event stream.
  */
-function gone(ctx: ToolContext, cancelled: AbortSignal): AbortSignal {
-  return ctx.signal === undefined ? cancelled : AbortSignal.any([cancelled, ctx.signal]);
+function gone(ctx: ToolContext, extra: { signal: AbortSignal; requestId: RequestId }): AbortSignal {
+  const request = ctx.requestOf?.(extra.requestId)?.signal ?? ctx.signal;
+  return request === undefined ? extra.signal : AbortSignal.any([extra.signal, request]);
 }
 
 const PREFER =
@@ -260,7 +262,7 @@ export function registerSealedRelease(server: McpServer, ctx: ToolContext): void
       inputSchema: ReleaseInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    (input, extra) => runBuiltTool(ctx.log, "sealed_release", () => requestRelease(ctx, input, gone(ctx, extra.signal))),
+    (input, extra) => runBuiltTool(ctx.log, "sealed_release", () => requestRelease(ctx, input, gone(ctx, extra))),
   );
   server.registerTool(
     "sealed_release_status",
@@ -273,6 +275,6 @@ export function registerSealedRelease(server: McpServer, ctx: ToolContext): void
       inputSchema: StatusInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    (input, extra) => runBuiltTool(ctx.log, "sealed_release_status", () => releaseStatus(ctx, input, gone(ctx, extra.signal))),
+    (input, extra) => runBuiltTool(ctx.log, "sealed_release_status", () => releaseStatus(ctx, input, gone(ctx, extra))),
   );
 }

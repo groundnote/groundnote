@@ -123,6 +123,14 @@ export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
 const MCP_RELEASE_RIGHT: Readonly<Partial<Record<Operation, Right>>> = { request_release: "sealed-release-mcp", read_release: "sealed-release-mcp" };
 
 /**
+ * A right `mcp` admits beyond `CHANNEL_MAX_RIGHTS` for one operation only (§17.6, V3c): `decide` for `attest`, whose tool
+ * writes only after the person's own answer in the client (elicitation); every other decision stays on `approval`.
+ */
+function admittedOnMcp(operation: Operation, right: Right): boolean {
+  return operation === "attest" && right === "decide";
+}
+
+/**
  * The grant kinds each channel admits (§5.1). The readers already keep a service off `mcp` and an agent off `approval`
  * and `api`; this is the guard behind them.
  */
@@ -247,7 +255,8 @@ export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Log
     fail(400, "multiple-scopes-without-flag");
   }
   const right = OPERATION_RIGHT[request.operation];
-  if (!CHANNEL_MAX_RIGHTS[caller.channel].includes(right) || !caller.grant.rights.includes(right)) {
+  const channelAdmits = CHANNEL_MAX_RIGHTS[caller.channel].includes(right) || (caller.channel === "mcp" && admittedOnMcp(request.operation, right));
+  if (!channelAdmits || !caller.grant.rights.includes(right)) {
     fail(403, "channel-not-allowed");
   }
   const mcpRight = caller.channel === "mcp" ? MCP_RELEASE_RIGHT[request.operation] : undefined;

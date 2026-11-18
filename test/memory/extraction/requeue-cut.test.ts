@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ClaimedJob, profileHash } from "../../../src/contracts/extraction.js";
 import type { Db } from "../../../src/db/connection.js";
 import { BATCH_PRICE_FACTOR, maxCostUsd, priceOf } from "../../../src/config/memory/index.js";
+import { grantEstimateUsd } from "../../../src/extraction/estimate.js";
 import { grantedTokens, measureOpen, needTokens, requeueSecretRejected, spentUsd, tokensUsed } from "../../../src/extraction/jobs.js";
 import { extractionBackfill } from "../../../src/extraction/ops.js";
 import { BackfillRequest } from "../../../src/extraction/ops-schemas.js";
@@ -218,14 +219,19 @@ describe("what --dry-run counts is what the call queues and its claims would gra
     const limit = w.settings.memory.extraction.max_tokens_per_job.jamie;
     const granted = queuedIds(w.db).reduce((sum, id) => sum + grantedTokens(needTokens(w.db, id), limit), 0);
     expect(preview?.need_tokens).toBe(granted);
-    expect(preview?.max_usd).toBeCloseTo(maxCostUsd(granted, priceOf(w.settings.memory.extraction) ?? { input_usd_per_mtok: 0, output_usd_per_mtok: 0 }), 9);
+    const price = priceOf(w.settings.memory.extraction) ?? { input_usd_per_mtok: 0, output_usd_per_mtok: 0 };
+    const windowsOf = (id: string): number => w.db.prepare("SELECT windows FROM extraction_job WHERE id = ?").pluck().get(id) as number;
+    const cost = queuedIds(w.db).reduce((sum, id) => sum + grantEstimateUsd(grantedTokens(needTokens(w.db, id), limit), windowsOf(id), price), 0);
+    expect(preview?.max_usd).toBeCloseTo(maxCostUsd(granted, price), 9);
+    expect(preview?.estimate_usd).toBeCloseTo(cost, 9);
+    expect(preview?.estimate_usd).toBeLessThan(preview?.max_usd ?? 0);
   });
 
   it("counts a job over its limit apart and grants it nothing", () => {
     const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: { jamie: 1_000 } } }));
     worlds.push(w);
     seedRest(w.db, hashes(w));
-    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true }).dry_run).toEqual({ versions_without_job: 1, queued_again: 0, over_limit: 1, need_tokens: 0, max_usd: 0 });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true }).dry_run).toEqual({ versions_without_job: 1, queued_again: 0, over_limit: 1, need_tokens: 0, max_usd: 0, estimate_usd: 0 });
   });
 
   it("prices a job of the batch lane at the batch price, as its claim reserves it", () => {
@@ -238,6 +244,7 @@ describe("what --dry-run counts is what the call queues and its claims would gra
     const atBatch = extractionBackfill(batch.db, "acme", batch.settings, batch.now.at, { dry_run: true }).dry_run;
     expect(atBatch?.need_tokens).toBe(atLive?.need_tokens);
     expect(atBatch?.max_usd).toBeCloseTo((atLive?.max_usd ?? 0) * BATCH_PRICE_FACTOR, 9);
+    expect(atBatch?.estimate_usd).toBeCloseTo((atLive?.estimate_usd ?? 0) * BATCH_PRICE_FACTOR, 9);
   });
 
   it("keeps nothing and shows the cause when SQLite rolls back on its own halfway", () => {

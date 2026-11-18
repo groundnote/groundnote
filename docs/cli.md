@@ -553,10 +553,12 @@ as `doctor` judges it. The old job of a superseded version stays as its history 
 `token-limit` job of the current profile runs again in place, its entries go, its usage stays and no longer counts
 against its grant (a new pass, scope migration 0047). A version that has a job of the current profile already gets none, so a second
 call queues nothing. `--dry-run` runs the same call in a transaction it rolls back and keeps nothing: the answer shows
-what would be queued, with `dry_run: {versions_without_job, queued_again, over_limit, need_tokens, max_usd}`, the jobs a
+what would be queued, with `dry_run: {versions_without_job, queued_again, over_limit, need_tokens, max_usd, estimate_usd}`, the jobs a
 version without a job would get, the ended jobs that would run again, the jobs that would wait as `job-limit`, the tokens
-the claims of the others would grant by the estimate from the text, and those tokens at the dearest rate of the price
-(at the batch price on the batch lane, as the claim reserves them; null without a price), an upper bound of the cost. The body is `{expired?: boolean, cut?: boolean, dry_run?: boolean}`,
+the claims of the others would grant by the estimate from the text, `max_usd`, those tokens at the dearest rate of the
+price as the claim reserves them, an upper bound of the cost, and `estimate_usd`, what they are expected to cost: per call
+of a job, the retry included, 4 000 output tokens at the output rate and its system prompt as a cache write, the rest of
+its grant at the input rate (D446). Both at the batch price on the batch lane, both null without a price. The body is `{expired?: boolean, cut?: boolean, dry_run?: boolean}`,
 `cut` with `expired` is refused (`400 validation-failed`); the answer is `{scope, created}`, where `created` counts new
 and requeued jobs (with `--dry-run`: would queue), and with `--cut` also `cut: {token_limit, attachments_not_read,
 token_limit_held}`: the jobs the switch queued per reason, and the token-limit jobs it held back

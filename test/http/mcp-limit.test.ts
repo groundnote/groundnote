@@ -212,7 +212,8 @@ describe("POST /mcp under load", () => {
       const id = ids[i % ids.length];
       return id === undefined ? {} : { "mcp-session-id": id };
     };
-    for (let i = 0; i < 600; i++) expect((await post("tools/call", session(i))).status, `message ${String(i + 1)}`).toBe(200);
+    // An invented session id is 404 (section 9, V3c), and the message still counted before it was looked up.
+    for (let i = 0; i < 600; i++) expect((await post("tools/call", session(i))).status, `message ${String(i + 1)}`).toBe(i % ids.length === 0 ? 200 : 404);
     expect((await post("tools/call", { "mcp-session-id": "session-cccccccccccc" })).status).toBe(429);
   });
 

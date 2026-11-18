@@ -149,6 +149,16 @@ describe("POST /ops/rules/:scope/:id/attest (§17.6)", () => {
     expect(db.prepare("SELECT DISTINCT operation FROM search_log").pluck().all()).toEqual(["attest"]);
   });
 
+  it("refuses a proposal with a look-alike word and no mandatory exception as mandatory-exception (check 6, S4)", async () => {
+    const { f, db } = setup(1);
+    insert(db, "rule", ruleRow(2));
+    insert(db, "rule_version", version({ rule_id: idOf(2), source_id: MANUAL, timestamp_s: null, speaker: "Søren Berg" }));
+    classify(db, idOf(2));
+    const response = await attestOf(f, 2);
+    expect([response.status, await json(response)]).toEqual([409, { error: "mandatory-exception", approval_url: "https://groundnote.example.org/approval/rules/acme-0002" }]);
+    expect(count(db, "decision")).toBe(0);
+  });
+
   it("refuses a statement a person already confirmed", async () => {
     const { f, db } = setup();
     decide(db, idOf(1), { decision: "confirm", version: 1 }, { grantId: "person:1", identity: ANNA, now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });

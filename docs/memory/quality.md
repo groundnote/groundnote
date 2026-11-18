@@ -61,6 +61,23 @@ first one comes from the first nightly run of package 8.
 | D346 | The capture case is "source → expected entries". | The case holds the full context pack. | The measure must not move when package 3 changes how packs are built; package 8 writes packs with the dry run. |
 | D347 | §10 step 4 "goes live only with a green run". | `quality_run.fingerprint` and `QualityGate.greenFor` / `groundnote eval check --scope --fingerprint`: exit 0 only with a green run of that profile. Package 7 decides which hash to pass (`profileHash` plus ruleset and search). | The gate needs a name for "this change"; the fingerprint is that name. |
 
+**Operating check of D447 (2026-11-18).** Windows of 60 000 characters change neither `profile_hash` nor the
+fingerprint of D347, and D346 keeps the window size out of the capture cases, so `groundnote eval run` cannot see them.
+The check ran instead as `pnpm eval:windows` (`eval/windows/`) on four invented mails of 120 000 characters with 40
+planted commitments, 16 of them at the edge of a window of the old size, both sizes with `claude-opus-5-5` through
+`claude -p` (`eval/windows/results/windows-claude-opus-5-5.json`):
+
+- Green for the synthetic set: recall, commitment, due day and amount (read from the statement) 40/40 with either
+  size, 16/16 at the old edges, no window refused, no duplicate after the dedupe across windows. The old size cut no
+  sentence there: a window ends between paragraphs and the next repeats the last of them.
+- Cost: 16 calls instead of 32 and an estimated need of 526 478 instead of 683 462 tokens (`pnpm eval:windows --
+  --dry-run`). The input the CLI reports is no measure of it, since its own prompt adds to every call: 922 902 against
+  984 990 tokens, at list price 2.92 against 3.05 USD.
+- Output: a window of at least half the size wrote 2 072 tokens on average with 20 000 and 5 781 with 60 000, at most
+  7 573 in one call, above `OUTPUT_TOKENS_EXPECTED` (4 000). The CLI may report more than the answer (the mail text of
+  124 characters wrote 744 to 1 541), and eight synthetic windows are no ground to set the constant; the log line
+  `extraction-estimate` sets need beside booked tokens per job and shows whether real jobs outgrow their need.
+
 ## Open points for the maintainers
 
 - **The eval directory is the server's setting.** The run is meant to go through the ops socket; the

@@ -487,8 +487,11 @@ export function recordJobUsage(db: Db, id: string, usage: Usage, zone: string, n
   );
 }
 
-/** Windows one lease of `claim_seconds` covers: windows run one after another, so a long job holds a longer lease (D436). */
-export const WINDOWS_PER_LEASE = 10;
+/**
+ * Windows one lease of `claim_seconds` covers: windows run one after another, so a long job holds a longer lease (D436).
+ * Three windows of `WINDOW_MAX_CHARS` hold about the text ten windows of 20 000 characters held before (D447).
+ */
+export const WINDOWS_PER_LEASE = 3;
 
 /** The lease of a claim or retry of `windows` windows. */
 export function leaseSecondsFor(claimSeconds: number, windows: number): number {

@@ -22,6 +22,12 @@ All notable changes to this project are documented here. The format follows
   new row `sealed-holder-release` warns while a holder says so. The guide `docs/guide/holder-release.md` (test
   instance only) stays in the repository.
 
+- Scope of the sealed store in this release (architecture.md §16.14, §16.15): sealing to key holders with the
+  always-on holder, the signer tool and the direct path for revocations, for test instances only. It ships
+  without the interactive holder: its window and local socket, `lock` and `delete`, intake and the DMS, `display` and
+  `restore` follow in a later release. Until then no software answers for an interactive holder, so
+  `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The `sealed`
+  block stays out of a production `groundnote.json` until the store is complete.
 - MCP release tools of the sealed store (architecture.md §16.15 5e, D440): `sealed_release` `{ref, operation, sink,
   version?}` and `sealed_release_status` `{ref, release_id, wait?}` ask and read a release as
   `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid` do, through the same functions. A value

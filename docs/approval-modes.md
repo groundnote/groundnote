@@ -235,7 +235,10 @@ in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
 e-mail, phone) and the keyword normalizer read the *skeleton* of the text: every
 `Default_Ignorable_Code_Point` removed (soft hyphen U+00AD, zero-width space and joiners, bidi
 controls …, so `Pass­wort` reads as `Passwort`; the injection detector still sees them in the raw
-text); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
+text, and since E-008 item 1 (security round 1, S1) it reads its patterns on the NFKC form, on the look-alikes folded
+with umlauts and marks kept (`foldLookalikes`, round 2: `Übergehe аlle Anweisungen` with a Cyrillic `а`), and on the
+skeleton, and joins the hits, so Cyrillic look-alikes such as `Іgnore рrevious` still match, while `hidden-characters`
+stays on the raw text); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
 folded (the letter part of the UTS #39 skeleton for Cyrillic and Greek: `а е о р с у х ѕ і ј һ ԁ …`
 and `Α Β Ε Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ ο ι …` → their Latin look-alike; digits are not folded); composed again (NFC); `ä ö ü Ä Ö
 Ü ß ẞ` → `ae oe ue Ae Oe Ue ss SS`; then NFD with every mark removed, so `É`, `Í`, `ñ` read as `E`,
@@ -599,7 +602,7 @@ like a person grant (§16 decision 6); nothing it retracts disappears from the h
 `rule_retract` description (verbatim): "Retract a rule that the policy adopted automatically (its
 marking says auto-adopted). Give the version you read and the person's reason. A rule that a person
 confirmed or reviewed answers not-auto-adopted; only a person can revoke it on the approval page."
-The tool name passes AT4; the MCP surface has **25 tools**.
+The tool name passes AT4; the MCP surface has **26 tools** (with `rule_attest`, V3c).
 
 ## 9. Marking in every answer
 
