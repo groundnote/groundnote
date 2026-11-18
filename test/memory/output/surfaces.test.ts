@@ -119,7 +119,7 @@ describe("HTTP routes (docs/memory.md §9, D273)", () => {
 
   it("takes a report only with the right handoff and only for a confirmed commitment", async () => {
     const entries = new FakeEntryReadPort();
-    const commitment: EntryLine = { ref: "rule/acme-0001@1", kind: "commitment", statement: "Bernd schickt die Preisliste.", said_at: "2026-03-12T09:00:00.000Z", source_kind: "mail", origin: "person-confirmed", recheck: false, corroborated_by: 0, via: null };
+    const commitment: EntryLine = { ref: "rule/acme-0001@1", kind: "commitment", statement: "Bernd schickt die Preisliste.", said_at: "2026-03-12T09:00:00.000Z", source_kind: "mail", origin: "person-confirmed", recheck: false, corroborated_by: 0, via: null, trust: { level: "confirmed", basis: "person", conflicts: [] } };
     entries.add("acme", { line: commitment, details: null, reading: null, speaker: null, sourceTitle: null });
     const reports: unknown[] = [];
     const port = { report: (...args: unknown[]) => Promise.resolve(void reports.push(args)) } as unknown as HandoffService;
@@ -151,7 +151,7 @@ describe("ClickUp status events (docs/memory.md §8)", () => {
     api.tasks.push({ id: "task-1", name: "t", list: "901", status: "complete", due_date: null, fields: {}, assignees: [] });
     const state = new FakeEntryStatePort();
     const entries = new FakeEntryReadPort();
-    const commitment: EntryLine = { ref: "rule/acme-0001@1", kind: "commitment", statement: "Bernd schickt die Preisliste.", said_at: "2026-03-12T09:00:00.000Z", source_kind: "mail", origin: "person-confirmed", recheck: false, corroborated_by: 0, via: null };
+    const commitment: EntryLine = { ref: "rule/acme-0001@1", kind: "commitment", statement: "Bernd schickt die Preisliste.", said_at: "2026-03-12T09:00:00.000Z", source_kind: "mail", origin: "person-confirmed", recheck: false, corroborated_by: 0, via: null, trust: { level: "confirmed", basis: "person", conflicts: [] } };
     entries.add("acme", { line: commitment, details: { debtor: "entity/acme-e0001", creditor: null, due: "none", due_basis: "stated", state: "open", handoff: null }, reading: null, speaker: null, sourceTitle: null });
     const connector = new FakeHandoffConnector();
     const service = new HandoffService({ scopes: f.stores.scopes, entries, state, now: () => NOW, target: () => ({ id: "acme-tasks", system: "clickup", connector, statusMap: { complete: "done" } }) });

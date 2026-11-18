@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Config } from "../config/file.js";
 import { DETAILS, type EntityRef, type EntryKind } from "../contracts/kinds.js";
 import type { EntryLine, KnowledgePage, SourceKind, KnowledgeSection, OpenItems, OpenQuery, Timeline, TimelineQuery } from "../contracts/output.js";
-import type { EntryFilter, EntryReadPort, IdentityPort, KnowledgeCache, KnowledgeReadPort, RenderableEntry } from "../contracts/ports.js";
+import type { EntryFilter, EntryReadPort, IdentityPort, KnowledgeCache, KnowledgeReadPort, KnowledgeView, RenderableEntry } from "../contracts/ports.js";
 import type { Db } from "../db/connection.js";
 import { REDACTED_TEXT } from "../db/redaction-columns.js";
 import { markOf, tombstoneOf } from "../domain/redacted.js";
@@ -75,7 +75,9 @@ function roleRefs(entry: RenderableEntry): EntityRef[] {
 /**
  * Knowledge page, timeline and open items (docs/memory.md §5, §9), built on read from the ports of
  * packages 1 and 2 and from the graph of the scope file. Nothing here is a truth: every line is an
- * `EntryLine` of an existing entry, and a redacted entry is not in the lists the port gives.
+ * `EntryLine` of an existing entry, and a redacted entry is not in the lists the port gives. Page and timeline show
+ * the view their caller names (`KnowledgeView`, architecture.md §17.2, §17.10 V1b): `default` leaves out a proposal held
+ * for a person, while the waiting proposals of `open_items` list every one, held ones too, each marked by its `trust`.
  */
 export class KnowledgeService implements KnowledgeReadPort {
   constructor(private readonly deps: KnowledgeDeps) {}
@@ -95,8 +97,11 @@ export class KnowledgeService implements KnowledgeReadPort {
     }));
   }
 
-  /** With `cache: "read"` the page is the same, a stale cache row stays, and nothing is remembered or summarised. */
-  async page(scope: string, entity: EntityRef, cache: KnowledgeCache): Promise<KnowledgePage | null> {
+  /**
+   * With `cache: "read"` the page is the same, a stale cache row stays, and nothing is remembered or summarised. The hash
+   * and the summary read the confirmed lines only, so both views share one cache row and no proposal turns into prose.
+   */
+  async page(scope: string, entity: EntityRef, cache: KnowledgeCache, view: KnowledgeView): Promise<KnowledgePage | null> {
     const asked = parseEntityRef(entity);
     if (asked === null || scopeOfEntityId(asked.id) !== scope) return null;
     const { entity: current } = await this.deps.identity.currentOf(scope, entity);
@@ -106,12 +111,15 @@ export class KnowledgeService implements KnowledgeReadPort {
     const row = loadEntity(db, target.id);
     if (row === undefined || tombstoneOf(db, entityRef(target.id)) !== undefined) return null;
     const limit = this.deps.config.memory.knowledge_page.section_limit;
-    const entries = [...(await this.list({ scope, entity: current, includeProposed: true }))].sort(newestFirst);
+    const entries = [...(await this.list({ scope, entity: current, includeProposed: true, defaultView: view === "default" }))].sort(newestFirst);
     const scanned = entries.length >= SECTION_SCAN;
     const sections = this.sections(db, target.id, entries, limit, scanned);
     const identifiers = (await this.deps.identity.identifiersOf(scope, current)).filter((i) => i.origin !== "proposed" && i.valid_until === null);
     const shown = Object.values(sections).flatMap((section) => section.items);
-    const input_hash = sha256(JSON.stringify({ entity: current, version: row.version, lines: shown.map((line) => [line.ref, line.origin, line.recheck, line.corroborated_by]), identifiers: identifiers.map((i) => [i.kind, i.system, i.value]) }));
+    // Filtered before the section limit: in view `all` held proposals would otherwise push confirmed lines out of the hash.
+    const confirmedEntries = entries.filter((e) => e.line.trust.level === "confirmed");
+    const confirmed = Object.values(this.sections(db, target.id, confirmedEntries, limit, scanned)).flatMap((section) => section.items);
+    const input_hash = sha256(JSON.stringify({ entity: current, version: row.version, lines: confirmed.map((line) => [line.ref, line.origin, line.recheck, line.corroborated_by]), identifiers: identifiers.map((i) => [i.kind, i.system, i.value]) }));
     const envelope = await this.envelope(scope, [current], shown.length, Object.values(sections).some((section) => section.truncated));
     const path = pathOf(db, target.id).map((step) => ("redacted" in step ? { ref: step.ref, name: REDACTED_TEXT } : { ref: entityRef(step.id), name: step.name }));
     const cached = this.cached(db, current, input_hash, cache);
@@ -127,7 +135,7 @@ export class KnowledgeService implements KnowledgeReadPort {
       built_at: cached?.built_at ?? this.deps.now().toISOString(),
       input_hash,
     };
-    if (cached === null && cache === "write") this.remember(db, current, page, shown);
+    if (cached === null && cache === "write") this.remember(db, current, page, shown, confirmed);
     return page;
   }
 
@@ -169,19 +177,21 @@ export class KnowledgeService implements KnowledgeReadPort {
 
   /**
    * Stores the page's hash and, when switched on, writes the summary in the background: the answer of
-   * this read never waits for a model. Only refs of the page survive `checkSummary`.
+   * this read never waits for a model. The model reads only the confirmed lines (architecture.md §17.2 "Marking": prose
+   * carries no marker line), and only their refs survive `checkSummary`.
    */
-  private remember(db: Db, current: EntityRef, page: KnowledgePage, shown: readonly EntryLine[]): void {
+  private remember(db: Db, current: EntityRef, page: KnowledgePage, shown: readonly EntryLine[], confirmed: readonly EntryLine[]): void {
     db.transaction(() => {
       db.prepare("INSERT OR REPLACE INTO knowledge_page (entity, input_hash, built_at, body) VALUES (?, ?, ?, ?)").run(current, page.input_hash, page.built_at, JSON.stringify({ summary: null }));
       const ref = db.prepare("INSERT OR IGNORE INTO knowledge_page_ref (entity, rule) VALUES (?, ?)");
-      for (const line of shown) ref.run(current, unversioned(line.ref));
+      // the summary may cite a confirmed line the section limit kept off this page: its redaction must purge the row too
+      for (const line of [...shown, ...confirmed]) ref.run(current, unversioned(line.ref));
     })();
     const writer = this.deps.summary;
-    if (writer === undefined || !this.deps.config.memory.knowledge_page.summary || shown.length === 0) return;
-    const refs = new Set(shown.map((line) => line.ref));
+    if (writer === undefined || !this.deps.config.memory.knowledge_page.summary || confirmed.length === 0) return;
+    const refs = new Set(confirmed.map((line) => line.ref));
     void writer
-      .write(shown.map((line) => ({ ref: line.ref, statement: line.statement })))
+      .write(confirmed.map((line) => ({ ref: line.ref, statement: line.statement })))
       .then((sentences) => {
         const summary = checkSummary(sentences, refs);
         // a redaction while the model wrote deleted the row through its refs; this also refuses a ref redacted since
@@ -204,11 +214,11 @@ export class KnowledgeService implements KnowledgeReadPort {
     return gone(id) || gone(current.id) ? null : { ref, id: current.id, db };
   }
 
-  async timeline(scope: string, query: TimelineQuery): Promise<Timeline> {
+  async timeline(scope: string, query: TimelineQuery, view: KnowledgeView): Promise<Timeline> {
     const found = await this.standing(scope, query.entity);
     if (found === null) return { ...(await this.envelope(scope, [], 0, false)), items: [], truncated: false };
     const { ref: current, id, db } = found;
-    const entries = await this.list({ scope, entity: current, includeProposed: true, ...(query.from === undefined ? {} : { from: query.from }), ...(query.to === undefined ? {} : { to: query.to }) });
+    const entries = await this.list({ scope, entity: current, includeProposed: true, defaultView: view === "default", ...(query.from === undefined ? {} : { from: query.from }), ...(query.to === undefined ? {} : { to: query.to }) });
     const items: Timeline["items"] = [...this.sourcesOf(db, id, query), ...entries.map((entry) => timelineEntry(entry))];
     items.sort((a, b) => a.at.localeCompare(b.at));
     const limit = query.limit ?? TIMELINE_DEFAULT_LIMIT;

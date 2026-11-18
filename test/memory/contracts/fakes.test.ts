@@ -489,7 +489,7 @@ describe("FakeKnowledgeReadPort", () => {
 
   it("answers the timeline it was given", async () => {
     const port: KnowledgeReadPort = new FakeKnowledgeReadPort(items, history);
-    expect(await port.timeline("acme", { entity: "acme-e0001", limit: 10 })).toEqual(history);
+    expect(await port.timeline("acme", { entity: "acme-e0001", limit: 10 }, "default")).toEqual(history);
   });
 });
 

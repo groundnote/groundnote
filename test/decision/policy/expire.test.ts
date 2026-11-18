@@ -144,6 +144,7 @@ describe("expiry of untouched proposals (D393)", () => {
     const waiting = async (): Promise<string> => JSON.stringify((structured(await callTool(client, "open_items", { scope: "acme" })) as { proposals: unknown }).proposals);
     try {
       expect(await waiting()).toContain(p.id);
+      expect(await waiting()).toContain('"level":"unconfirmed"');
       expireProposals(s.db, APPROVAL, s.after(p.id, 14));
       expect(await waiting()).not.toContain(p.id);
       expect(await s.search(true)).toContain(p.id);
