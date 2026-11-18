@@ -3006,7 +3006,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | MCP | `sealed-document-not-mcp` (a `caller` release of a document through `sealed_release`, with `read`, at the entry step before any holder step; without `read` `release-denied`; through `sealed_release_status` for a `caller` document release of the same grant made over the api route, also without `read`; 16.15 5g part (1)) · `sealed-value-not-text` (a released `caller` value that is not UTF-8, which a client-sealed value may be: refused after the withdrawal checks and before it is taken, with its `release_id`, so it stays for the api fetch until `delivery_ttl_s`); both with a `remedy` that names `endpoint` and `display` only | 5 (5e), MCP only |
 | 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (`GET …?wait=` while 4 requests of the grant or 64 on the instance wait; a `POST` then answers 202 at once); `ref-not-in-operation` from the comparison with the last signer-confirmed version, and `holder-unavailable` from the epoch of a version that comparison chose, are `403 release-denied` without `read` (decided by the orchestrator, 2026-11-17); the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
 | 400 · 409 · 503 | the channel paths `POST /keyholder/v1/outcomes` and `/deliveries`: `sealed-outcome-invalid`, `sealed-report-invalid` with the code of `releases.ts` or of the signature check as `reason`, `validation-failed` (a part beside the statement inside the JSON, an empty part, any part of a report) · `sealed-outcome-exists` (also for an outcome after the grace), `sealed-report-exists` · `scope-locked`; `GET /keyholder/v1/requests`: `503 keyholder-busy` for a second open poll of the holder (16.17 4g-3); since 4g-4 an outcome may come as a frame (JSON head, newline, raw part): `sealed-outcome-invalid` with `reason: sealed-outcome-part` for a `released` outcome for `caller` without a part or a part beside any other, `413 payload-too-large` for a part beyond 2048 bytes, `503 caller-store-full` when the grant (4) or the instance (64) holds no further value; since 4i-4a `409 sealed-outcome-journal-behind` for an outcome whose journal head stepped back, now or before, under its `state_id`, and on `GET /keyholder/v1/requests` `400 validation-failed` without the journal head in the query and `409 sealed-holder-journal-behind` after a step back under that `state_id` (16.18 4i-4a) | 4 (built in 4g-3, 4g-4, 4i-4a) |
-| 400 · 409 · 413 · 503 | the re-seal paths `POST /keyholder/v1/reseal/{start,blob,end}`: `sealed-reseal-invalid` with `reason` ∈ the statement codes, `sealed-statement-future`, `sealed-reseal-holder`, `sealed-reseal-map-invalid`, `sealed-reseal-run-unknown`, the codes of `checkBlobStructure`; the signature codes as they are; `validation-failed` (a body of neither form, an empty upload) · `sealed-reseal-not-pinned`, `sealed-reseal-exists`, `sealed-reseal-run-ended` · `payload-too-large` · `scope-locked` (16.19 4j-1) | 4 (built in 4j-1) |
+| 400 · 409 · 413 · 503 | the re-seal paths `POST /keyholder/v1/reseal/{start,blob,end}`: `sealed-reseal-invalid` with `reason` ∈ the statement codes, `sealed-statement-future`, `sealed-reseal-holder`, `sealed-reseal-map-invalid`, `sealed-reseal-run-unknown`, `sealed-reseal-skip-invalid` (a skip of another version than the run's next item), the codes of `checkBlobStructure`; the signature codes as they are; `validation-failed` (a body of neither form, an empty upload) · `sealed-reseal-not-pinned`, `sealed-reseal-exists`, `sealed-reseal-run-ended` · `payload-too-large` (an authenticated upload beyond its limit, read only after the channel check) · `scope-locked`; `401 keyholder-auth` also for an upload whose bytes are not the signed `body_sha256` (16.19 4j-1) | 4 (built in 4j-1) |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired` (also a `caller` value gone after `delivery_ttl_s` or a restart, 16.17 4g-4), `release-consumed` (a second fetch of a `caller` value) · `purpose-sensitive` · `holder-unavailable` | 4 |
@@ -3978,7 +3978,10 @@ host and holder updated together, added by 16.18 4i-4a and decided by the coordi
 `off`, whether the holder made its wiring of release, required, host and holder updated together, added by 16.18 4i-6c
 and decided by the coordinator, 2026-11-18, k3); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
 `x-groundnote-channel-signature`; `since` keeps an epoch received after it or with a pin confirmation received after it.
-Body limit 64 KiB (`413 payload-too-large`), before the message is read.
+Body limit 64 KiB (`413 payload-too-large`), before the message is read. One path differs (16.19 4j-1, S1 of its
+review): a re-seal upload `POST /keyholder/v1/reseal/blob` is read only after the channel check, which then takes
+everything but `body_sha256`; the body is read bounded by its own limit and its hash compared with the signed
+`body_sha256` before a route sees it. Before the check no request is read beyond 64 KiB.
 
 - Config (R11, a new key of 16.3): `sealed.channel.listen` with `host` and `port` of a private interface (loopback,
   RFC 1918, 100.64.0.0/10, fc00::/7, a literal address; any other refused, `privateListenAddress` in
@@ -8455,7 +8458,9 @@ endpoint. No migration. Choices beyond the cut, proposed for the review:
   request body after every outcome and report.
 - Body before the check: the channel reads its body (at most 64 KiB) before the channel check, since the signed message
   binds `body_sha256`; the part is bounded and taken only after the check. This differs from the brief's "body after the
-  check" and is the order of 4d-1.
+  check" and is the order of 4d-1. The re-seal upload of 4j-1 is the one exception: its body is read after the check,
+  bounded, and compared with the signed `body_sha256` (16.19 "As built, 4j-1"), so no path reads more than 64 KiB
+  before the check.
 - Tests: `test/sealed/caller-store.test.ts`; the `caller` tests stand in `test/http/keyholder-releases.test.ts`
   ("the sink caller"), beside the fake holder of 4g-3, instead of a file of their own: once, `no-store`, the unsigned row
   and the zeroed buffer; a waiting `POST` and `GET` at once; another grant and an unknown id byte-equal; the ttl; the
@@ -9665,9 +9670,11 @@ not yet on `main`) and `origin/main` with scope migrations up to 0053. Line numb
   three join `EXPORTED_TABLES` with every column; the format stays `groundnote-export/4`, as for 4b (4350).
 - `src/sealed/reseal.ts` (new), the only writer of the three tables and of `gen` > 1: `start` takes a
   `SealedResealStart` of the authenticated holder, signature checked with its `signing_key`, tier `standard`, `epoch`
-  and `set_sha256` those of the scope's sealing head (pin evidence, D423), which names that holder as its always-on
-  holder, else `sealed-reseal-not-pinned` (`sealed_pin_confirm` holds the interactive holder's confirmations only, so the
-  host cannot see the always-on holder's own pin; "As built, 4j-1"); `blob` takes a `SealedResealMap` of the same holder and run (`sealed-reseal-map-invalid`),
+  and `set_sha256` those of the scope's sealing head and pinned by that holder (`sealed_pin_confirm`), else
+  `sealed-reseal-not-pinned` [**deviation, decided by the orchestrator, 2026-11-18:** `sealed_pin_confirm` holds only the
+  interactive holder's confirmations (16.4), so the host cannot see the always-on holder's own pin; instead the start
+  needs the pin evidence of the standard sealing head (D423) that names that holder as its always-on holder; "As built,
+  4j-1"]; `blob` takes a `SealedResealMap` of the same holder and run (`sealed-reseal-map-invalid`),
   an open run (`sealed-reseal-run-ended`), `old_sha256` the version's current blob, the new blob through
   `checkBlobStructure` against the sealing head's set (trigger 0044), map and blob in one transaction; `end` takes the
   `SealedResealEnd` with its count.
@@ -9713,6 +9720,8 @@ CHANGELOG (as c2 and k3).
   halt at the next blob; a release and a re-seal of the same blob at once leave `hash-pins.json` with the old or the new
   hash and its map, never a mix (R13); a pinned version without its statement or with a changed column skipped with the
   alarm; no value in `state_dir`, the temp directory, the logs or the host's bodies; the end report's count.
+- Open from the review of 4j-1 (to settle in 4j-3): an item answer exceeds `CHANNEL_ANSWER` for a large document (its
+  base64 up to about 37 MiB); an upload of up to about 27 MiB against the channel's `requestTimeout` of 10 s.
 
 **4j-4 Wiring under `run`, events, guide, proof description.**
 - `src/holder/run.ts`: the re-seal loop under `run` after `integrity.prepare()`, only where the release wiring was made
@@ -9788,9 +9797,15 @@ No holder code and no caller; nothing switches on.
   (`sealed-reseal-map-invalid` for each), the upload through `checkBlobStructure` against the head's set (its code as the
   reason); then the signature with the holder's `signing_key` of the head's set, and map and blob of `gen` + 1 in one
   transaction that checks end, map and current blob again. A head alone, without a part, is a skip (j4)
-  `{run, scope, sid, n, code}`: kept in memory for the run until its end, nothing stored. The body limit of this path
-  alone is the largest client blob of the ceiling of `max_document_bytes` plus 64 KiB (orchestrator, technical: the
-  channel has no value of the host's config, as `VERIFY_ANSWER_BYTES` on the holder).
+  `{run, scope, sid, n, code}`, taken only for the run's next item (else `sealed-reseal-skip-invalid`), so a run holds
+  at most one skip per blob it could be served; kept in memory per scope and run until its end, nothing stored. The body
+  limit of this path alone is the largest client blob of the ceiling of `max_document_bytes` plus 64 KiB (orchestrator,
+  technical: the channel has no value of the host's config, as `VERIFY_ANSWER_BYTES` on the holder).
+- Order on this path (S1 of the security review, way A, decided by the orchestrator, 2026-11-18): nothing of the body is
+  read before the channel check, which checks the headers and the signed message (holder, nonce, time, method, path,
+  signature) and leaves `body_sha256`; only then is the body read, bounded by its limit (a `Content-Length` beyond it
+  refused unread, `413`), and its hash compared with the signed `body_sha256` (`401 keyholder-auth` otherwise) before
+  the route sees it. Every other path reads at most 64 KiB before the check, as 4d-1 says.
 - `end`: one per run of the holder (`sealed-reseal-run-unknown`), checked with its `signing_key` in the run's stored set;
   the same bytes again store nothing, another end is `409 sealed-reseal-run-ended`.
 - Answers: `201`/`200` with `{run, stored, next}` for `start` and `blob`, `{run, stored}` for `end`; `next` is the oldest
@@ -9803,9 +9818,16 @@ No holder code and no caller; nothing switches on.
   `test/export/export-sealed.test.ts`; each rule red under a mutation (the map's verdict ignored, the set check
   weakened, the end checks dropped, one map per new hash dropped, the guard without epoch or previous hash, an
   append-only trigger dropped, a table out of the export, the start or the map without the head check, the map without
-  the holder check, the skip ignored).
+  the holder check, the skip ignored). From round 1 of the review: an unauthenticated upload is refused with at most
+  64 KiB of it read and none seen (red when the body is read before the check); a body other than the signed
+  `body_sha256`; a later generation from a map of an older hash (red without the clause on `gen` − 1); a map from a
+  strict blob and from a blob already in the run's epoch (each red without its check); a skip of another version than
+  the next item.
+- Not built (S2 of the review, decided by the orchestrator): whether the run's holder is also the always-on holder of
+  the old blob's epoch is not checked in `submitMap`; the contract asks for none.
 - Open for 4j-3 (named, not decided here): the holder reads the item answers with `CHANNEL_ANSWER` (j4), which an item
-  of a large document exceeds; `VERIFY_ANSWER_BYTES` would fit.
+  of a large document exceeds (its base64 up to about 37 MiB); `VERIFY_ANSWER_BYTES` would fit; and an upload of up to
+  about 27 MiB within the channel's `requestTimeout` of 10 s.
 
 ## 17. Trust levels of statements (E-008, V1, V1b, V2, V3a and V3b built, rest proposed)
 
