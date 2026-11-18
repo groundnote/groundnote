@@ -134,15 +134,17 @@ Vom Koordinator am 2026-11-18, technisch; der Betreiber kann jederzeit widerspre
 
 ## Nachtrag: Scan nach dem Ersatz
 
-`node scripts/scan-test-data.mjs` auf dem Stand des Ersatzes (3043 Dateiversionen aus 993 Commits):
+`node scripts/scan-test-data.mjs` auf `044a5c5d` (Ersatz, mit `main` bei `6d736ab0` zusammengeführt; 3044
+Dateiversionen aus 994 Commits aller Refs):
 
 | Art | erfunden (HEAD) | erfunden (nur Historie) | technisch | prüfen (HEAD) | prüfen (nur Historie) |
 |---|---|---|---|---|---|
 | Mailadresse | 675 | 19 | 8 | 6 | 2 |
 | Telefonnummer | 9 | 0 | 0 | 3 | 0 |
-| IBAN | 15 | 0 | 0 | 0 | 2 |
+| IBAN | 15 | 1 | 0 | 0 | 2 |
 | Anschrift | 4 | 0 | 0 | 1 | 0 |
 | Name | 107 | 2 | 0 | 17 | 0 |
 
 Die vier ersetzten Werte stehen nur noch in der Historie (`2102d049` und `739e8255`, Klasse „prüfen“, nur
-Historie). Die übrigen Funde der Klasse „prüfen“ in HEAD sind die der Sichtung oben.
+Historie). Die IBAN „erfunden, nur Historie“ ist das Prüfziffer-Beispiel, das der erste Ersatz kurz
+trug. Die übrigen Funde der Klasse „prüfen“ in HEAD sind die der Sichtung oben.
