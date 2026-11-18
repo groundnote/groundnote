@@ -78,9 +78,10 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   `status --json`; interactive holders stay named until PR 6 (§16.14 4h).
 - [ ] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
-  S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string copy after the request; the unreachable
-  copies until reused are the residual the guide already names (plain text through the host's memory, no swap,
-  no core dumps). S2b and S8 need the MacBook and stay open.
+  S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
+  JSON seal path and a caller delivery; what it does not cover (unreachable copies, documents, moved small
+  buffers) is the residual the guide already names (plain text through the host's memory, no swap, no core
+  dumps). S2b and S8 need the MacBook and stay open.
 - [ ] After the release, once: the image index digest of the real release checked with
   `gh attestation verify` as in [releasing.md](releasing.md#checking-the-image-digest), and
   `groundnote sealed manifest verify --expect` run against it on the production host.

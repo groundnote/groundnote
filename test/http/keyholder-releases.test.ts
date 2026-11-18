@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeHeapSnapshot } from "node:v8";
@@ -776,12 +776,15 @@ describe("the sink caller", () => {
   });
 
   /*
-   * Spike S6 (architecture.md §16.12): how long a value stays reachable as a JavaScript string on the host, for the host's
-   * own seal path and for a caller delivery. Only on demand (GN_SPIKE_S6=1), since each heap snapshot takes seconds. A
-   * snapshot collects garbage first, so it counts only copies something still reaches; a copy already unreachable but
-   * not yet overwritten is not in it. The needles live as bytes only: the value strings are made inside the request.
+   * Spike S6 (architecture.md §16.12): whether a value stays reachable as a JavaScript string on the host, for the host's
+   * own seal path of a JSON value and for a caller delivery. Only on demand (GN_SPIKE_S6=1), since each heap snapshot
+   * takes seconds. A snapshot collects garbage first and stores each string content once, so a count is the number of
+   * distinct reachable strings holding the value, not of copies; it holds no bytes of buffers, and a copy already
+   * unreachable is not in it. The needles stay bytes in the test; the value string and the JSON body are made by the
+   * test client, in the same heap, so a copy the client kept would count against the host. Each snapshot holds the
+   * worker's whole heap, its environment included, so it is deleted once counted.
    */
-  it.runIf(process.env.GN_SPIKE_S6 === "1")("S6: counts the reachable string copies of a sealed and a delivered value", { timeout: 180_000 }, async () => {
+  it.runIf(process.env.GN_SPIKE_S6 === "1")("S6: finds no reachable string holding a sealed or a delivered value", { timeout: 180_000 }, async () => {
     const needle = (label: string): Buffer => Buffer.concat([Buffer.from(`ERFUNDEN-S6-${label}-`, "utf8"), Buffer.from(randomBytes(12).toString("hex"), "utf8")]);
     const sealNeedle = needle("SEAL");
     const callerNeedle = needle("CALLER");
@@ -796,9 +799,10 @@ describe("the sink caller", () => {
     const snapshot = (step: string, controls: Record<string, Buffer> = {}): void => {
       const file = writeHeapSnapshot(join(dir, `${step}.heapsnapshot`));
       const seen = Object.fromEntries(Object.entries(controls).map(([name, bytes]) => [name, count(file, bytes)]));
-      rows.push({ step, seal_copies: count(file, sealNeedle), caller_copies: count(file, callerNeedle), ...seen });
+      rows.push({ step, seal_strings: count(file, sealNeedle), caller_strings: count(file, callerNeedle), ...seen });
+      rmSync(file);
     };
-    // Controls: a string held while the snapshot is taken must be found; a Buffer's bytes are outside the V8 heap.
+    // Controls: a string held while the snapshot is taken must be found; a snapshot writes no bytes of a Buffer.
     const stringNeedle = needle("STRING");
     const bufferNeedle = needle("BUFFER");
     const heldString = { value: stringNeedle.toString("utf8") };
@@ -818,6 +822,7 @@ describe("the sink caller", () => {
     snapshot("caller-fetched");
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     snapshot("after-2s");
-    writeFileSync(process.env.GN_SPIKE_S6_OUT ?? join(dir, "s6.jsonl"), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
+    rmdirSync(dir);
+    writeFileSync(process.env.GN_SPIKE_S6_OUT ?? join(tmpdir(), "groundnote-s6.jsonl"), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
   });
 });

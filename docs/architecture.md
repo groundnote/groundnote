@@ -2082,7 +2082,8 @@ change to code). A value or document the host seals itself, every origin but `cl
 multipart document on `POST /v1/sealed`, later intake and DMS, 16.11), arrives in plain text and stays in the host's
 memory until `prepareSeal` has encrypted it. `POST /v1/sealed` zeroes its raw body and a document's bytes and
 `prepareSeal` the padded plaintext; the other copies are left to the garbage collector (16.13 3d, "Plaintext copies"),
-and spike S6 (16.12) found no string copy still reachable after the request, only unreachable ones until reused. Root on a running host, which is in scope
+and spike S6 (16.12) found no reachable string holding the value after the request on the JSON seal path; the
+unreachable copies and what it does not cover stay residual. Root on a running host, which is in scope
 (16.12), reads the value there. S2 binds what is at rest, not this window, and S1 is untouched, since no key is
 involved. Only a client seal (`groundnote sealed create`, 16.13 3e) keeps a value off the host's seal path; a release
 to `caller` or `restore` passes the host in plain text all the same (16.8). The operator guide
@@ -3052,18 +3053,23 @@ ID, S3 key form, S5 one prompt per file (16.5); S7 document round trip and MCP b
 on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S8 Secretive signing
 from the signed bytes (16.5).
 
-**Spike S6, plaintext lifetime in Node** (2026-11-18, MacBook, Node 24.21.0, Groundnote `main` at `c0900e6f`). The test
-"S6: counts the reachable string copies of a sealed and a delivered value" in `test/http/keyholder-releases.test.ts`,
-run only with `GN_SPIKE_S6=1` (rows to `GN_SPIKE_S6_OUT`), seals an invented value through `POST /v1/sealed` and
-delivers a second one to `caller` over the channel (16.17 4g-4), and after each step writes a heap snapshot and counts the
-values' bytes in it. A snapshot collects garbage first, so it counts the copies something still reaches. Controls of
-the same run: a string held during the snapshot is found once, the bytes of a held `Buffer` are not found (a
-`Buffer`'s bytes lie outside the V8 heap). Result: 0 reachable string copies of either value right after the seal's
-answer, while the caller value is held, after its fetch and 2 s later. So no code path keeps a value as a string past
-its request. What the spike cannot see stays residual, as named where the code is cut (16.13 3d "Plaintext copies",
-16.17 4g-4): copies no longer reachable until the collector reuses their memory, and the bytes of buffers, which the
-routes and the caller store zero and the test seams check; Node cannot lock memory, so the guide asks for no swap and
-no core dumps. **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open manual proof 4c and 4e-1b**
+**Spike S6, plaintext lifetime in Node** (2026-11-18, MacBook, Node 24.21.0; `src` as on `main` at `c0900e6f`). The
+test "S6: finds no reachable string holding a sealed or a delivered value" in `test/http/keyholder-releases.test.ts`,
+run only with `GN_SPIKE_S6=1` (rows to `GN_SPIKE_S6_OUT`), seals an invented value as JSON through `POST /v1/sealed`
+and delivers a second one to `caller` over the channel (16.17 4g-4), and after each step writes a heap snapshot and
+looks for the value's bytes in it. Controls of the same run: a string held during the snapshot is found; the bytes of
+a held `Buffer` are not, since a snapshot writes no bytes of buffers. Result: no reachable string holding either value
+right after the seal's answer, while the caller value is held, after its fetch and 2 s later. So on these two paths
+nothing keeps a value as a string past its request; the caller value is never a string by construction, and its row
+only confirms that.
+
+What the spike does not measure stays residual. Not covered: documents (multipart, the base64 and JSON strings of 16.13
+3d), `restore`, error paths. Not seen by the method: copies no longer reachable until the collector reuses their memory,
+a value split across the parts of a concatenated string, its base64 form, strings beyond the snapshot's 1024
+characters, and the bytes of every buffer. The routes and the caller store zero their buffers and the test seams check
+it (16.13 3d "Plaintext copies", 16.17 4g-4), but a buffer of up to 64 bytes lies in the V8 heap, where the collector
+may move it and leave its old copy unzeroed. Node cannot lock memory, so the guide asks for no swap and no core
+dumps. **Proven on the MacBook:** enrollment of an `age1tag1…` holder with `age-plugin-se` (16.9, D425), run by the operator on 2026-11-10 at 22:47 UTC with `enroll-macbook.sh` (hq): passed, 12 of 12 steps, 30 s, one Touch ID; Groundnote `main` at `c54e04b`, age 1.3.2, age-plugin-se 0.2.1, macOS 27.2. **Open manual proof 4c and 4e-1b**
 (16.14): on the MacBook, an operation signed with the Secretive signer key and Touch ID after `sealed op` showed the
 signed bytes (S8), and in the same run one `sealed create` with a day whose `SealedDates` is signed the same way and
 taken by the test host; 4e-1b has no proof of its own and counts as proven when this one is recorded here (time in UTC,
