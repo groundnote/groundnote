@@ -38,6 +38,7 @@ const TOOLS = [
   "provenance",
   "read_rule",
   "rule_ask_operator",
+  "rule_attest",
   "rule_retract",
   "scopes",
   "sealed_create",
@@ -258,9 +259,15 @@ describe("E2E black hooks (cloudflare-access)", () => {
     }
   });
 
-  it("gives MCP no way to approve: no decision tool, MCP JWT refused on the decision route, forged tool name fails", async () => {
+  // V3c: the only confirming MCP tool is rule_attest, which writes only after the person's own answer in the client
+  // (elicitation, §17.6); a stateless client cannot give one.
+  it("gives MCP no way to approve without the person: MCP JWT refused on the decision route, forged tool name fails, rule_attest without elicitation writes nothing", async () => {
     const w = await world();
     expect((await callTool(w.mcp, "propose_rule", proposal())).isError).not.toBe(true);
+
+    const attest = await callTool(w.mcp, "rule_attest", { ref: "rule/acme-0001@1", quote: QUOTE });
+    expect(attest.isError).toBe(true);
+    expect(attest.structuredContent).toEqual({ error: "human-confirmation-unavailable", approval_url: `${PUBLIC_URL}/approval/rules/acme-0001` });
 
     const { tools } = await w.mcp.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(TOOLS);

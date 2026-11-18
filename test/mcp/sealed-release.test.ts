@@ -15,7 +15,7 @@ import { jsonLogger } from "../../src/log.js";
 import type { ToolContext } from "../../src/mcp/context.js";
 import { WaitPlaces } from "../../src/sealed/release-requests.js";
 import { NO_STAGES } from "../../src/search/search.js";
-import { callTool, mcpClient } from "../e2e/stack.js";
+import { callTool, mcpClient, PUBLIC_URL } from "../e2e/stack.js";
 import { mcpCaller, mcpWith } from "../helpers/mcp-with.js";
 import { testMemory } from "../http/fixture.js";
 import { validConfig } from "../support/config.js";
@@ -228,7 +228,7 @@ async function harness(f: Fixture, signal: AbortSignal): Promise<Awaited<ReturnT
   const memory = testMemory({ config, ops: f.stores.ops, scopes: f.stores.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
   const ctx: ToolContext = {
     config, scopes: f.stores.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller: mcpCaller(f.anna),
-    memory, sealEncrypt: encryptToRecipients, sshKeygen: KEYGEN, callerStore: f.callers, releaseWaits: new WaitPlaces(), signal,
+    memory, sealEncrypt: encryptToRecipients, sshKeygen: KEYGEN, callerStore: f.callers, releaseWaits: new WaitPlaces(), agentApplicationEmails: new Set(), ops: f.stores.ops, signal,
   };
   const h = await mcpWith(ctx);
   harnesses.push(h);
@@ -463,6 +463,24 @@ describe("MCP release tools: further codes and edges (§16.15 5e)", () => {
     const answer = await gone.call("sealed_release_status", { ref: ref(f.value, 1), release_id: id });
     expect(structured(answer)).toMatchObject({ release_id: id, sink: "caller", delivered: false });
     expect(JSON.stringify(answer)).not.toContain(VALUE);
+    expect(structured(await callTool(await mcp(f), "sealed_release_status", { ref: ref(f.value, 1), release_id: id })).value).toBe(VALUE);
+  });
+
+  it("takes nothing in an MCP session either when the call's own HTTP request is gone (requestOf, V3c)", async () => {
+    const f = await ready();
+    const id = structured(await callTool(await mcp(f), "sealed_release", { ref: ref(f.value, 1), operation: f.op, sink: "caller" })).release_id as string;
+    await outcome(f, id, VALUE);
+    const headers = { "cf-access-jwt-assertion": await f.sign({ email: ANNA }, { aud: AUD.mcp }), "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" };
+    const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: { elicitation: {} }, clientInfo: { name: "raw", version: "0" } } };
+    const opened = await f.app.request(`${PUBLIC_URL}/mcp`, { method: "POST", headers, body: JSON.stringify(initialize) });
+    await opened.text();
+    const session = opened.headers.get("mcp-session-id") ?? "";
+    expect(session).not.toBe("");
+    const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "sealed_release_status", arguments: { ref: ref(f.value, 1), release_id: id } } };
+    const gone = new Request(`${PUBLIC_URL}/mcp`, { method: "POST", headers: { ...headers, "mcp-session-id": session }, body: JSON.stringify(call), signal: AbortSignal.abort() });
+    const answer = await (await f.app.request(gone)).text();
+    expect(answer).toContain('"delivered":false');
+    expect(answer).not.toContain(VALUE);
     expect(structured(await callTool(await mcp(f), "sealed_release_status", { ref: ref(f.value, 1), release_id: id })).value).toBe(VALUE);
   });
 });

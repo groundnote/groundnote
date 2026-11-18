@@ -1,5 +1,7 @@
+import type { RequestId } from "@modelcontextprotocol/sdk/types.js";
 import type { Caller } from "../auth/scope-check.js";
 import type { Config } from "../config/file.js";
+import type { OpsStore } from "../db/ops-store.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import type { KnowledgeReadPort, QualityGatePort } from "../contracts/ports.js";
@@ -30,6 +32,10 @@ export interface McpDeps {
   callerStore: CallerStore;
   /** The places of waiting release requests, shared with the release routes (16.15 5e). */
   releaseWaits: WaitPlaces;
+  /** The e-mails of `access.agent_emails` (D431): such a person never decides, so `rule_attest` refuses it (§17.6 check 1). */
+  agentApplicationEmails: ReadonlySet<string>;
+  /** The grant as it stands now: `rule_attest` reads it again after the person's answer (S3 of the V3c security review). */
+  ops: Pick<OpsStore, "getGrant">;
 }
 
 /** The part of `MemoryRuntime` the tools use; typed by ports, so the MCP closure stays inside its cut (AT1). */
@@ -47,4 +53,11 @@ export interface ToolContext extends McpDeps {
   caller: Caller;
   /** The HTTP request's signal, aborted when its connection is gone; absent where a tool runs without a request (a harness). */
   signal?: AbortSignal;
+  /**
+   * In a session (section 9) one server answers many HTTP requests, so `signal` and `caller` cannot name the one a call
+   * came in: this gives the signal and the caller of the HTTP request that carried the JSON-RPC request `id`.
+   */
+  requestOf?: (id: RequestId) => { signal: AbortSignal; caller: Caller } | undefined;
+  /** In a session: marks it as asking its person until the returned release, so a new session of the grant never ends it. */
+  holdSession?: () => () => void;
 }

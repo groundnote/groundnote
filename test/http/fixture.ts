@@ -71,6 +71,8 @@ export interface FixtureOptions {
   memory?: Partial<MemoryRuntime>;
   /** The values released to `caller`, shared with a channel app of the test (16.17 4g-4). */
   callerStore?: AppDeps["callerStore"];
+  /** Takes the shutdown steps of the app, as `main.ts` does (the MCP sessions, V3c). */
+  onClose?: AppDeps["onClose"];
   /** The sealed store's encryption; a test wraps `encryptToRecipients` to look at the request while it is sealed. */
   sealEncrypt?: AppDeps["sealEncrypt"];
   /** The bounds on open answers (D432), smaller in a test. */
@@ -160,6 +162,7 @@ function build(
     ...(options.exportBuilds === undefined ? {} : { exportBuilds: options.exportBuilds }),
     ...(options.sealedDates === undefined ? {} : { sealedDates: options.sealedDates }),
     ...(options.callerStore === undefined ? {} : { callerStore: options.callerStore }),
+    ...(options.onClose === undefined ? {} : { onClose: options.onClose }),
     env: parseEnv(env),
     config,
     feederSecrets: secrets,

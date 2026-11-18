@@ -219,7 +219,11 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
   // One store for both listeners: the channel takes a `caller` value in, the release routes hand it out (16.17 4g-4).
   const callerStore = callerStoreFor(config.sealed);
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore });
+  // Steps of the app that end before the listener and the scope files close (the MCP sessions, V3c).
+  const closing: (() => Promise<void>)[] = [];
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
+    closing.push(step);
+  } });
 
   const presence = new ChannelPresence();
   const epochsOf = (scope: string): EpochOut[] => (scopes.exists(scope) ? listEpochs(scopes.open(scope)) : []);
@@ -341,6 +345,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     close: async () => {
       clearInterval(purgeRetry);
       clearInterval(expiry);
+      // Before the listener: an open session stream would keep its connection, and its question ends in the scope file.
+      for (const step of closing) await step();
       await publicListener.close();
       await stopFeeders();
       await stopMemory();

@@ -66,3 +66,9 @@ export const AskOut = z
   })
   .strict();
 export type AskOut = z.infer<typeof AskOut>;
+
+/** The answer of `rule_attest` (§17.6, V3c): the version the person's decision left current, and the ask it closed. */
+export const AttestOut = z
+  .object({ ref: RuleRef, trust: Trust, decided_at: Instant, ask_id: z.number().int().min(1).nullable() })
+  .strict();
+export type AttestOut = z.infer<typeof AttestOut>;

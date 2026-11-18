@@ -24,6 +24,16 @@ export type ToolErrorCode =
   | "already-confirmed"
   | "ask-cooling"
   | "ask-limit"
+  | "human-confirmation-unavailable"
+  | "not-attested"
+  | "quote-mismatch"
+  | "mandatory-exception"
+  | "conflict"
+  | "attest-limit"
+  | "source-immutable"
+  | "proposed-again"
+  | "source-version-replaced"
+  | "predecessor-not-confirmed"
   | "secret-detected"
   | "not-found"
   | "rate-limited"
@@ -56,6 +66,8 @@ export interface ToolErrorExtra {
   reason?: string;
   /** The release a refusal concerns, where the request was stored before it (`sealed-value-not-text`, 16.15 5e). */
   release_id?: string;
+  /** Where a person decides what the tool may not (`rule_attest`, §17.6 checks 2 and 6). */
+  approval_url?: string;
 }
 
 /** An expected tool failure; becomes a result with `isError: true` and the code as `error`. */
