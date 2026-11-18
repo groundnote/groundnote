@@ -52,7 +52,7 @@ const DECISION_LABEL: Readonly<Record<DecisionView["kind"], string>> = {
 };
 
 /** Only http(s) links are rendered as links; anything else stays text. */
-function safeHref(link: string | null): string | null {
+export function safeHref(link: string | null): string | null {
   if (link === null) return null;
   try {
     const url = new URL(link);
@@ -167,10 +167,12 @@ function manualWarning(proposedBy: { reason: string; grant: string }, speaker: s
   return html`<p class="alert unchecked" role="note">${filed}${named}</p>`;
 }
 
-export function proposalsPage(viewer: Viewer, scopes: readonly ScopeProposals[]): Html {
+/** `asks`: the count of open requests to confirm a statement (§17.6, V3a-2), shown above the proposals. */
+export function proposalsPage(viewer: Viewer, scopes: readonly ScopeProposals[], asks: Html = html``): Html {
   const total = scopes.reduce((sum, s) => sum + s.proposals.length, 0);
   const intro = total === 0 ? "Nothing is waiting for you." : `${String(total)} ${total === 1 ? "proposal is" : "proposals are"} waiting for you, by value: commitments with a due date first, then contradictions; oldest first within each kind.`;
   const body = html`<div class="claim intro"><h1>Open proposals</h1><p class="meta">${intro}</p></div>
+${asks}
 ${scopes.map(
   (s) => html`<section class="scope" aria-labelledby="scope-${s.scope}">
 <div class="scope-head"><h2 id="scope-${s.scope}">${s.scope}</h2><nav class="scope-links" aria-label="More in ${s.scope}"><a href="${knowledgeHome(s.scope)}">Knowledge in ${s.scope}</a><a href="${identityHref(s.scope)}">People and names in ${s.scope}</a><a href="/approval/rejected?scope=${encodeURIComponent(s.scope)}">Rejected proposals in ${s.scope}</a><a href="${expiredHref(s.scope)}">Expired proposals in ${s.scope}</a></nav></div>

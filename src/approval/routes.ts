@@ -22,6 +22,8 @@ import type { AuthSettings } from "../auth/credentials.js";
 import { callerOf, type App, type AppEnv, type RouteDeps } from "../http/app.js";
 import { ApiError, readForm, toErrorResponse, validationFailed, rateLimited } from "../http/errors.js";
 import { clientAddress, RateLimiter } from "../http/rate-limit.js";
+import { asksOfRule, openAskCount } from "./ask-queries.js";
+import { askedSection, asksNotice } from "./ask-views.js";
 import { autoData, autoStructure, defaultSince, exceptionsData, scopeCounts } from "./policy-queries.js";
 import { autoPage, classificationSection, exceptionsPage, scopePolicy, standsAuto } from "./policy-views.js";
 import { decidedKind, openProposals, pageRefs, rejectedProposals, rulePage } from "./queries.js";
@@ -264,6 +266,7 @@ function registerPages(app: App, deps: RouteDeps): void {
     // Like `GET /v1/status`: a locked scope is reported on the page, the others are listed.
     const granted = authorizeScopes(caller, { operation: "list_proposals", scopes: "grant", crossScope: false }, deps.log);
     const opened: Db[] = [];
+    const asks: { scope: string; open: number }[] = [];
     const scopes = granted.map((scope) => {
       let db: Db;
       try {
@@ -275,6 +278,7 @@ function registerPages(app: App, deps: RouteDeps): void {
         throw error;
       }
       opened.push(db);
+      asks.push({ scope, open: openAskCount(db) });
       return {
         scope,
         proposals: openProposals(db),
@@ -291,7 +295,7 @@ function registerPages(app: App, deps: RouteDeps): void {
       refs: [],
       at: deps.now(),
     });
-    return send(c, proposalsPage(viewer(caller, deps), scopes));
+    return send(c, proposalsPage(viewer(caller, deps), scopes, asksNotice(asks)));
   });
 
   app.get("/approval/rejected", (c) => {
@@ -386,7 +390,7 @@ function registerPages(app: App, deps: RouteDeps): void {
     // Only a decision that is really the latest one on this rule gets its notice.
     const done = wanted !== undefined && page.decisions.at(-1)?.kind === wanted ? wanted : null;
     const shown = viewer(caller, deps);
-    const concerns = concernsSection(shown, id.data, pendingConcerns(db, id.data), query.data.linked ?? null);
+    const concerns = html`${askedSection(shown, scope, asksOfRule(db, id.data))}${concernsSection(shown, id.data, pendingConcerns(db, id.data), query.data.linked ?? null)}`;
     const links = html`${redactLink(shown, scope, ruleRef(id.data))}${page.source.kind === "manual" ? "" : redactLink(shown, scope, sourceRef(page.current.sourceId))}`;
     return send(c, rulePageView(shown, page, done, concerns, classificationSection(page.classification, shown.zone), links, group));
   });
