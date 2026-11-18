@@ -17,6 +17,7 @@ import type { FeederCounters } from "../feeders/ops-tables.js";
 import type { Logger } from "../log.js";
 import type { SearchStages } from "../search/search.js";
 import type { MemoryRuntime } from "../memory/runtime.js";
+import { BODY_LIMIT } from "./route-context.js";
 import { registerIdentityPages } from "../approval/identity.js";
 import { registerExpiredPages, RESTORE_PATH } from "../approval/expired.js";
 import { registerKnowledge } from "../approval/knowledge/routes.js";
@@ -26,6 +27,7 @@ import { registerNotionEvents } from "./routes/events-notion.js";
 import { registerExtraction } from "./routes/extraction.js";
 import { handoffRoutes } from "./routes/handoff.js";
 import { knowledgeRoutes } from "./routes/knowledge.js";
+import { ASK_DISMISS_PATH, registerAskPages } from "../approval/ask-routes.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
 import { approvalErrorPage, BULK_DECISION_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
@@ -125,9 +127,6 @@ export interface RouteDeps extends AppDeps {
   releaseWaits: WaitPlaces;
 }
 
-export const BODY_LIMIT = 256 * 1024;
-export const SOURCES_BODY_LIMIT = 10 * 1024 * 1024;
-
 const DECISION_PATH = /^\/v1\/rules\/[^/]+\/decision$/;
 /** The export is the whole scope incl. rejected rules: approval channel, persons with `decide` (D71). */
 const EXPORT_PATH = /^\/v1\/export\/[^/]+$/;
@@ -146,13 +145,6 @@ export function channelOf(path: string): Channel | undefined {
   if (path === "/approval" || path.startsWith("/approval/")) return "approval";
   if (path.startsWith("/v1/")) return "api";
   return undefined;
-}
-
-/** The caller set by the auth middleware; a route outside a channel asking for it is a bug. */
-export function callerOf(c: { get(key: "caller"): Caller | undefined }): Caller {
-  const caller = c.get("caller");
-  if (caller === undefined) throw new Error("route has no channel");
-  return caller;
 }
 
 function authenticate(deps: RouteDeps): MiddlewareHandler<AppEnv> {
@@ -187,7 +179,7 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
     if (caller.channel !== "approval") return requests;
-    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path)) return decisions;
+    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path) || ASK_DISMISS_PATH.test(path)) return decisions;
     return EXPORT_PATH.test(path) ? exports : undefined;
   };
   return async (c, next) => {
@@ -272,6 +264,7 @@ export function createApp(deps: AppDeps): App {
   registerStructure(app, routeDeps);
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);
+  registerAskPages(app, routeDeps);
   registerRedactionPages(app, routeDeps);
   registerIdentityPages(app, routeDeps);
   registerExpiredPages(app, routeDeps);

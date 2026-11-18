@@ -33,23 +33,23 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   `gh pr list -R groundnote/groundnote --state open` names none of them, and
   `rg -n "^(- )?\*\*(4[fgij]|5[bcefg])" docs/architecture.md` lists each, and the status sentence
   under each heading says "built" with its date.
-- [ ] **Open for the operator:** whether PR 6–12 of §16 (the interactive holder's window and socket,
-  `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release. This list assumes
-  they do. Then the release says so: the README's status, the guide and the changelog name the
+- [x] **Decided by the operator, 2026-11-17 (E-009):** PR 6–12 of §16 (the interactive holder's window and socket,
+  `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release.
+- [ ] So the release says so: the README's status, the guide and the changelog name the
   sealed store as without the interactive holder, and, until PR 6 brings its local socket,
   `sealed revocations status` names every interactive holder as without a receipt (§16.14 4h).
-After the release (proposed by the coordinator, 2026-11-17; the operator's decision is open):
+
+After the release (proposed by the coordinator, 2026-11-17; decided by the operator the same day, E-009):
 
 | Sub-PR | Needs | Check |
 |---|---|---|
 | 4f-2b-2 journal service: status and doctor | 4f-2b-1 | merged; `groundnote doctor` shows `sealed-root-watch` in the VM |
 | 4f-2b-3 journal service: manifest binding | 4f-2b-2, 4f-1d | merged; 4f-2 is complete as the decision on #239 says ("done only after 4f-2b-3") |
 
-- [ ] **Open for the operator:** whether 4f-2b-2 and 4f-2b-3 come after the release, as proposed above.
-  The decision on #239 says 4f-2 is done only after 4f-2b-3; the proposal changes that for the first
-  release. If the operator agrees, the release names the residual of section 3 (a root session's
-  push not shown by `doctor`, not bound by the manifest); if not, both rows move back into the
-  table above.
+- [x] **Decided by the operator, 2026-11-17 (E-009):** 4f-2b-2 and 4f-2b-3 come after the release, as proposed
+  above. The decision on #239 says 4f-2 is done only after 4f-2b-3; E-009 changes that for the first
+  release, so the release names the residual of section 3 (a root session's push not shown by
+  `doctor`, not bound by the manifest).
 - [ ] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release
   (`gh issue view 82 -R groundnote/groundnote --json state` → `CLOSED`, or its text names only
   PR 6–12).
@@ -85,8 +85,9 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 ## 3. Residual risks (§16) are named where an operator reads them
 
 The contract accepts these residuals; each must stand in the operator's guide and, where it bears
-on the threat model, in [SECURITY.md](../SECURITY.md), which today does not mention the sealed
-store at all. Check per item: the guide named beside it holds a paragraph on it
+on the threat model, in [SECURITY.md](../SECURITY.md) (section "Sealed store"). The host's
+residuals stand in [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host)
+since 2026-11-18; the holder's three follow with 4j. Check per item: the guide named beside it holds a paragraph on it
 (`rg -n -i "<keyword>" docs/guide/`), and the pull request that ticks it quotes the line.
 
 - [ ] **Host and always-on holder on one machine** (§16.8): root there reads every `standard` blob
@@ -94,25 +95,33 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
   machines, and `doctor` warns where it can tell.
 - [ ] **Root on the always-on holder's own machine** reads `standard` there; `strict` stays with the
   interactive holder (§16.8).
-- [ ] **Revocations** (§16.8): a `revoke-op` the host withholds and the direct path does not deliver
+- [x] **Revocations** (§16.8): a `revoke-op` the host withholds and the direct path does not deliver
   binds at the latest when its operation expires (7 days); against an active root only the holder
   stop and switching the host off work; a `lock` or `delete` a holder never got does not bind
   operations signed before it.
-- [ ] **Renames and labels** (§16.6, §16.8): a rename by whoever may call `entity_update`, or by a
+- [x] **Renames and labels** (§16.6, §16.8): a rename by whoever may call `entity_update`, or by a
   host under active root, binds only through two acts of a person, and a person who accepts a
   misleading name twice is not caught.
 - [ ] **Fresh holder state** (§16.14 4d-2, V7): until the holder sees them anew, an older blob with an
   older confirmation passes rollback and hash pin for a new operation.
-- [ ] **Integrity manifest** (§16.16, "Residuals after 4f-1", items 1–11).
-- [ ] **Root-session push without status and binding** (only while 4f-2b-2 and 4f-2b-3 come after the
+- [x] **Integrity manifest** (§16.16, "Residuals after 4f-1", items 1–11).
+- [x] **Root-session push without status and binding** (only while 4f-2b-2 and 4f-2b-3 come after the
   release, section 1): `doctor` does not show whether the journal service runs, and the manifest
   does not bind its files, so a root that stops or swaps it is noticed only by the missing push at
   the dead-man check (S5 of 4f-2, open until 4f-2b).
-- [ ] **No hardening against root on the host beyond the contract** (decided 2026-11-17): the guide
+- [x] **Plaintext through the host's own seal path** (§16.1, residual below the table): a value or
+  document the host seals itself (`sealed_create`, `POST /v1/sealed`) passes the host's memory in plain
+  text, where root reads it; only a client seal with `groundnote sealed create` keeps it off the host's seal
+  path (a release to `caller` or `restore` passes the host all the same, §16.8).
+  Guide: [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host), the item on
+  hardening against root.
+- [x] **No hardening against root on the host beyond the contract** (decided 2026-11-17): the guide
   says what the host's root can do and that the holder stop is the answer.
 - [ ] SECURITY.md gains a section on the sealed store: what it protects (S1–S3 of §16.1), the
   residuals above in one sentence each with a link to the guide, and that a vulnerability report
-  of the sealed store goes the same private way.
+  of the sealed store goes the same private way. The section stands with the host's residuals
+  ("Sealed store" in SECURITY.md, 2026-11-18); the holder's three (one machine, root on the
+  holder's machine, fresh holder state) follow with 4j, and this box with them.
 
 ## 4. Repository and legal
 
@@ -184,7 +193,10 @@ store at all. Check per item: the guide named beside it holds a paragraph on it
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
-  maintainers have looked at `eval/` and `test/` for real data.
+  maintainers have looked at `eval/` and `test/` for real data. Scanned on 2026-11-18 with gitleaks
+  and `scripts/scan-test-data.mjs` over all refs: [test-data-scan.md](test-data-scan.md) lists the hits
+  without their values; the two IBANs and two role addresses it raised are replaced in HEAD, and the
+  history stays as it is (nothing in it belongs to a real person). The maintainers' look is still to do.
 
 ## 5. GitHub, CI and the release workflow
 

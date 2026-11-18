@@ -1,5 +1,6 @@
 import { handleMcpRequest } from "../../mcp/server.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError, errorResponse, rateLimited } from "../errors.js";
 import { McpLimiter, type McpBucket } from "../mcp-limit.js";
 

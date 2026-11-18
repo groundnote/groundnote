@@ -1,0 +1,75 @@
+import { z } from "zod";
+import { checkAccess, logAccess } from "../auth/scope-check.js";
+import { ruleRef } from "../domain/ids.js";
+import { ScopeName } from "../domain/schemas.js";
+import { callerOf } from "../http/route-context.js";
+import type { App, RouteDeps } from "../http/app.js";
+import { ApiError, validationFailed } from "../http/errors.js";
+import { dismissAsk } from "../trust/asks.js";
+import { askById, openAsks } from "./ask-queries.js";
+import { asksHref, asksPage } from "./ask-views.js";
+import { readBody, requireCsrf } from "./identity.js";
+import { send, viewer } from "./routes.js";
+
+/** The dismissal of an ask: a decision path for the limit `decisions_per_minute` (`src/http/app.ts`). */
+export const ASK_DISMISS_PATH = /^\/approval\/asks\/[^/]+\/dismiss$/;
+
+const AsksQuery = z.object({ scope: ScopeName }).strict();
+const AskId = z.string().regex(/^[1-9][0-9]{0,15}$/, "invalid ask id").transform(Number);
+
+type DismissOutcome = { status: 200; ref: string } | { status: 404 } | { status: 409 };
+
+/** The scope the ask id belongs to (ask ids count per scope file), given once. */
+function scopeOf(fields: Record<string, string[]>): string {
+  const given = fields.scope ?? [];
+  if (given.length !== 1) throw new ApiError(400, "validation-failed", { message: "scope must be given once" });
+  const scope = ScopeName.safeParse(given[0]);
+  if (!scope.success) throw validationFailed(scope.error);
+  return scope.data;
+}
+
+/** The asks page and the dismissal of one ask (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2). */
+export function registerAskPages(app: App, deps: RouteDeps): void {
+  app.get("/approval/asks", (c) => {
+    const caller = callerOf(c);
+    const query = AsksQuery.safeParse(c.req.query());
+    if (!query.success) throw validationFailed(query.error);
+    const { scope } = query.data;
+    const access = checkAccess(caller, { operation: "list_proposals", scopes: [scope], crossScope: false }, deps);
+    const db = access.dbs.get(scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const at = deps.now();
+    const asks = openAsks(db, at, deps.config.zone);
+    logAccess([db], { caller, operation: "list_proposals", outcome: 200, crossScope: false, refs: [], at });
+    return send(c, asksPage(viewer(caller, deps), scope, asks));
+  });
+
+  app.post("/approval/asks/:id/dismiss", async (c) => {
+    const caller = callerOf(c);
+    const id = AskId.safeParse(c.req.param("id"));
+    if (!id.success) throw validationFailed(id.error);
+    const { fields, csrf } = await readBody(c, ["scope"]);
+    requireCsrf(c, caller, csrf, deps);
+    const scope = scopeOf(fields);
+    const access = checkAccess(caller, { operation: "decide", scopes: [scope], crossScope: false }, deps);
+    const db = access.dbs.get(scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const at = deps.now();
+    const outcome = db.transaction((): DismissOutcome => {
+      const ask = askById(db, id.data);
+      // An id of another scope file is unknown in this one: the same answer as an id nobody gave out.
+      const result: DismissOutcome =
+        ask === undefined
+          ? { status: 404 }
+          : dismissAsk(db, ask.id, caller.grant.id, at.toISOString())
+            ? { status: 200, ref: ruleRef(ask.ruleId, ask.version) }
+            : { status: 409 };
+      logAccess([db], { caller, operation: "decide", outcome: result.status, crossScope: false, refs: result.status === 200 ? [result.ref] : [], at });
+      return result;
+    })();
+    if (outcome.status === 404) throw new ApiError(404, "not-found");
+    if (outcome.status === 409) throw new ApiError(409, "already-decided", { message: "This request was already closed." });
+    deps.scopes.recordWrite(scope);
+    return c.redirect(asksHref(scope), 303);
+  });
+}

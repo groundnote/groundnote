@@ -314,6 +314,10 @@ export const REQUEST_WAIT_CEILING_S = 30;
 export const REQUESTS_PATH = "/keyholder/v1/requests";
 export const OUTCOMES_PATH = "/keyholder/v1/outcomes";
 export const REPORTS_PATH = "/keyholder/v1/deliveries";
+/** a6: the host marks a request `expired` only 5 minutes after `expires_at`, so a holder's late answer still finds it open. */
+export const EXPIRY_GRACE_MS = 5 * 60 * 1000;
+/** b3: a request stays open until the earlier of the operation's `not_after` and 5 minutes after it was made. */
+export const REQUEST_TTL_MS = 5 * 60 * 1000;
 
 /**
  * The answer of `GET /keyholder/v1/requests` (16.14 4g, 16.17 4g-3): one request, handed to the always-on holder of the

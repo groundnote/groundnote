@@ -2,7 +2,8 @@ import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { HandoffReport } from "../../contracts/connector.js";
 import { parseRuleRef } from "../../domain/ids.js";
 import type { EntryReadPort, HandoffPort } from "../../contracts/ports.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError, readJson, validationFailed } from "../errors.js";
 
 /**

@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
+import { EXPIRY_GRACE_MS } from "../../src/sealed/channel.js";
 import {
-  EXPIRY_GRACE_MS, grantReleaseCount, markExpired, openRelease, operationReleaseCount, readRelease, releaseOfGrant, releasesBetween, servedBy, submitReport,
+  grantReleaseCount, markExpired, openRelease, operationReleaseCount, readRelease, releaseOfGrant, releasesBetween, servedBy, submitReport,
   submitOutcome, type ReleaseContext,
 } from "../../src/sealed/releases.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";

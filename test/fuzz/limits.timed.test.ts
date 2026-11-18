@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BODY_LIMIT, SOURCES_BODY_LIMIT } from "../../src/http/app.js";
+import { BODY_LIMIT, SOURCES_BODY_LIMIT } from "../../src/http/route-context.js";
 import { mailRequest } from "../domain/sources-fixtures.js";
 import { postSource, uniqueMailId } from "./limits-fixtures.js";
 import { authHeaders, expectContract, expectWithinBudget, fuzzApp, send, type FuzzApp } from "./support.js";
