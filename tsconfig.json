@@ -21,5 +21,5 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src", "test", "eval/lexical", "eval/semantic", "eval/passages", "eval/prefilter", "eval/gemini", "eval/structure", "eval/one-off", "eval/nutzen", "eval/s7-documents-mcp", "*.config.ts"]
+  "include": ["src", "test", "eval/lexical", "eval/semantic", "eval/passages", "eval/prefilter", "eval/gemini", "eval/structure", "eval/one-off", "eval/nutzen", "eval/s7-documents-mcp", "eval/windows", "*.config.ts"]
 }
