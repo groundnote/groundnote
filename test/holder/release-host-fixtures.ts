@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { format } from "node:util";
 import { afterEach, beforeAll, expect, vi } from "vitest";
 import { HolderClient } from "../../src/holder/client.js";
+import type { HolderConfig, ReleaseBlock } from "../../src/holder/config.js";
 import { outcomeSigner, ReleaseOutcomes, type OutcomeSignPort, type RefusedOutcome } from "../../src/holder/outcomes.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { ReleaseDecisions } from "../../src/holder/release.js";
-import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
-import { openState, type OpenedState } from "../../src/holder/state.js";
+import { HeldRevocations, storeList, verifyBySshKeygen } from "../../src/holder/revocations.js";
+import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import type { Listener } from "../../src/http/listen.js";
 import { openKeyholderChannel, type KeyholderChannelDeps } from "../../src/http/keyholder-channel.js";
 import { generateKey, type KeyIdentity } from "../../src/keys/age.js";
@@ -26,7 +27,7 @@ import { accessApp, AUD, body, type AppFixture } from "../http/fixture.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, type SshTestKey } from "../helpers/sealed-keys.js";
 import { insert, NOW, tempDir } from "../support/db.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
-import { stateInput } from "./direct-fixtures.js";
+import { revocation, revocationList, stateInput } from "./direct-fixtures.js";
 import { holderConfig } from "./client-fixtures.js";
 import { x25519Decrypter } from "./x25519-decrypt.js";
 
@@ -168,9 +169,10 @@ export async function stop(open: Listener): Promise<void> {
   await open.close();
 }
 
+const configOf = (port: number): HolderConfig => ({ ...holderConfig(alwaysOn.id, alwaysOn.auth, `https://127.0.0.1:${String(port)}`, tls.spki_sha256), signing_key: alwaysOn.signing.path });
+
 export function client(f: Host, port: number): HolderClient {
-  const config = { ...holderConfig(alwaysOn.id, alwaysOn.auth, `https://127.0.0.1:${String(port)}`, tls.spki_sha256), signing_key: alwaysOn.signing.path };
-  return new HolderClient({ config, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, now: () => f.clock.now });
+  return new HolderClient({ config: configOf(port), keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, now: () => f.clock.now });
 }
 
 function epochOf(set: RecipientSet, confirmed: boolean): ChannelEpoch {
@@ -202,6 +204,25 @@ export async function close(state: OpenedState): Promise<void> {
 }
 
 const decrypt = (): ReturnType<typeof x25519Decrypter> => x25519Decrypter(own);
+
+/** The own unwrap of the always-on holder, for a wiring made as `run` makes it (4i-6b). */
+export const ownDecrypt = decrypt;
+
+/** The config of the always-on holder as `run` reads it, with a `release` block naming `endpoints` (4i-6b). */
+export function releaseConfig(port: number, endpoints: ReleaseBlock["endpoints"]): HolderConfig {
+  return { ...configOf(port), integrity_gate: true, release: { caps: { entry: 10, scope: 100 }, endpoints } };
+}
+
+/** The signed list of `acme` for the state's current `state_id`, so a release passes the list check of V1. */
+export async function listAcme(state: OpenedState): Promise<void> {
+  const stateId = state.current().state_id;
+  await storeList(state, stateId, "acme", revocationList(keys.online, { holder: alwaysOn.id, state_id: stateId, revoke_sha256: [] }));
+}
+
+/** A `lock` of the entry `sid` by the online signer of `acme`, a minute before the host's clock. */
+export function lockOf(sid: string): SignedLine {
+  return revocation(keys.online, { action: "lock", target: sid, at: new Date(NOW.getTime() - 60_000).toISOString() });
+}
 
 export interface Holder {
   state: OpenedState;
@@ -254,6 +275,7 @@ export function holder(f: Host, state: OpenedState, channel: Pick<HolderClient, 
     refused: (heard) => {
       refused.push(heard);
     },
+    held: () => undefined,
   });
   const fresh: Holder = { state, decisions, outcomes, decrypt: port, refused };
   made.set(state, { holder: fresh, route });

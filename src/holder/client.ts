@@ -7,6 +7,7 @@ import { MAX_DOCUMENT_BYTES } from "../config/sealed.js";
 import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, sha256Hex, VERIFY_REF_HEADER, verifyAnswerLimit, type ChannelMessage } from "../sealed/channel.js";
 import { SEALED_CHANNEL_NAMESPACE, sshSign } from "../sealed/ssh-signature.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
+import { SerialWriter } from "./state.js";
 
 /**
  * The holder's side of the key-holder channel (docs/architecture.md §16.9, §16.14 4d-1, 4d-2). The host is pinned by
@@ -256,5 +257,44 @@ export class HolderClient {
       });
       req.end(bytes);
     });
+  }
+}
+
+/** What the channel's queue sends: a plain request, or a frame with its part (16.17 4g-4). */
+export type ChannelPort = Pick<HolderClient, "request" | "postFrame">;
+
+/**
+ * The one queue of the channel per process (16.18 4i-6b, w6): hello, the request poll of 4i-6c, the outcome's POST, the
+ * frame of `caller` and the report go through it one request at a time, each with the run's signal, so an outcome in
+ * flight and a hello never pass each other. `chains`, the relay, `verify`, `integrity` and the attestations stay on the
+ * plain client: a decision asks the integrity gate in its own turn while a hello waits in this queue for that turn, so
+ * the gate's request in this queue would wait for itself.
+ */
+export class ChannelQueue implements ChannelPort {
+  private readonly turn = new SerialWriter();
+
+  constructor(private readonly deps: { client: ChannelPort; signal: AbortSignal }) {}
+
+  request(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, answer: AnswerRead = CHANNEL_ANSWER): Promise<ChannelAnswer> {
+    return this.turn.run(() => this.deps.client.request(method, path, body, this.cut(signal), answer));
+  }
+
+  postFrame(path: string, frame: Buffer, signal?: AbortSignal): Promise<ChannelAnswer> {
+    return this.turn.run(() => this.deps.client.postFrame(path, frame, this.cut(signal)));
+  }
+
+  /**
+   * One request that carries a head: `head` is read in the queue's turn right before the request is sent, so nothing
+   * sent before it in the queue was made after the head it carries (4i-4a, w5).
+   */
+  headed<H>(head: () => Promise<H>, build: (head: H) => { method: "GET" | "POST"; path: string; body?: unknown }, signal?: AbortSignal): Promise<ChannelAnswer> {
+    return this.turn.run(async () => {
+      const { method, path, body } = build(await head());
+      return this.deps.client.request(method, path, body, this.cut(signal));
+    });
+  }
+
+  private cut(signal: AbortSignal | undefined): AbortSignal {
+    return signal === undefined ? this.deps.signal : AbortSignal.any([this.deps.signal, signal]);
   }
 }
