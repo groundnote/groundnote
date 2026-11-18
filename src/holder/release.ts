@@ -6,6 +6,7 @@ import { operationLifetime, revocationState, verifyOperation } from "../sealed/o
 import { SEALED_REF } from "../sealed/ref.js";
 import { SealedScopeName, SealedSid, type ReleaseReason, type SealedOperation, type SealedStatementOf, type StrictRecipientSet } from "../sealed/statements.js";
 import type { ReleaseBlock } from "./config.js";
+import { MAX_ALARM_KEYS } from "./events.js";
 import { precheck, REVOKE_NAMESPACE, servedStrict, signedSha256, type HeldRevocations, type Prechecked, type VerifyPort } from "./revocations.js";
 import { SerialWriter, type OpenedState } from "./state.js";
 import { readStops } from "./stop.js";
@@ -15,9 +16,9 @@ import { readStops } from "./stop.js";
  * decision at a time per process (B1), every step on the holder's own durable state, the first failure answers. The
  * host's request is its word only: `op`, `ref`, `n`, requester and sink are checked against the signed operation the
  * request carries verbatim. A denial from the step after the operation verified on is journaled (a1 of 16.18), within a
- * bound per operation and code in 24 hours and one summary line beyond it, the codes without an alarm also within one
- * of two pots (`ALWAYS_JOURNALED`, `POT_LINES_PER_OP`); any other is kept in a bounded memory of the process, so the same release id gets the same answer
- * without a new check.
+ * bound per operation and code in 24 hours and one summary line beyond it; a code without an alarm outside
+ * `ALARMED_CODES` also within one of two pots of `POT_LINES_PER_OP`. Any other denial is kept in a bounded memory of
+ * the process, so the same release id gets the same answer without a new check.
  */
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -39,27 +40,29 @@ export const DENIED_LINES_PER_OP = 8;
 
 /**
  * The denials a host can cause with a fitting signed operation and that show no state of the holder: a wrong ref,
- * requester or sink, an operation out of its time or older than the state, another `op`, and a revocation of the
- * request its check gave no verdict for (the request's revocations are the host's unsigned word).
+ * requester or sink, an operation out of its time or older than the state, a revocation of the request its check gave
+ * no verdict for (the request's revocations are the host's unsigned word), and the sinks `restore` and `display`, which
+ * the always-on holder always refuses (S1 of the security review of the fix round). Another `op` is not here: it is
+ * denied before the operation verified and never journaled.
  */
-const HOST_CAUSED: ReadonlySet<string> = new Set(["sealed-release-ref", "sealed-release-requester", "sealed-release-sink", "sealed-operation-lifetime", "sealed-operation-expired", "sealed-operation-before-state", "sealed-release-op", "sealed-release-revocation-unverified"]);
+const HOST_CAUSED: ReadonlySet<string> = new Set(["sealed-release-ref", "sealed-release-requester", "sealed-release-sink", "sealed-operation-lifetime", "sealed-operation-expired", "sealed-operation-before-state", "sealed-release-revocation-unverified", "sealed-release-restore", "sealed-release-display"]);
 
 /**
  * Journaled denials per operation, code and 24 hours for the other bounded codes, which show the holder's state (a stop,
- * fresh, no list, a spent cap or `max_releases`, a refused sink). Such a denial repeats for every request while the
- * state stands, so 32 show it with room to spare; then one summary line.
+ * fresh, no list, a spent cap or `max_releases`). Such a denial repeats for every request while the state stands, so 32
+ * show it with room to spare; then one summary line.
  */
 export const HOLDER_DENIED_LINES_PER_OP = 32;
 
 /**
- * The codes of revocations, the gate and the floor, which with every denial carrying an alarm form a class of their own
+ * The codes of revocations, the gate and the floor. They and every denial carrying an alarm form a class of their own
  * (decided by the orchestrator, 2026-11-18): `ALARMED_LINES_PER_OP` per operation and code in 24 hours, then one summary
  * line, and no share in a pot of `POT_LINES_PER_OP`, so no other denial can use up their room. The set is fixed, so an
  * operation has at most 2 × 65 + 11 × 6 = 196 `denied` lines in 24 hours.
  */
-const ALWAYS_JOURNALED: ReadonlySet<string> = new Set(["sealed-release-revoked", "sealed-release-locked", "sealed-release-deleted", "sealed-integrity-gate", "sealed-integrity-gate-off", "sealed-blob-floor"]);
+export const ALARMED_CODES: ReadonlySet<string> = new Set(["sealed-release-revoked", "sealed-release-locked", "sealed-release-deleted", "sealed-integrity-gate", "sealed-integrity-gate-off", "sealed-blob-floor"]);
 
-/** Journaled lines per operation, code and 24 hours of the class `ALWAYS_JOURNALED`; the alarm itself goes out each time. */
+/** Journaled lines per operation, code and 24 hours of the class `ALARMED_CODES`; the alarm itself goes out each time. */
 export const ALARMED_LINES_PER_OP = 10;
 
 /**
@@ -79,14 +82,14 @@ export const HOLDER_POT_SUPPRESSED = "sealed-release-holder-denials-suppressed";
 
 const withSummaries = (codes: ReadonlySet<string>): ReadonlySet<string> => new Set([...codes].flatMap((code) => [code, suppressedCode(code)]));
 const HOST_POT = withSummaries(HOST_CAUSED);
-const ALARMED_CLASS = withSummaries(ALWAYS_JOURNALED);
+const ALARMED_CLASS = withSummaries(ALARMED_CODES);
 const POT_SUMMARIES: ReadonlySet<string> = new Set([HOST_POT_SUPPRESSED, HOLDER_POT_SUPPRESSED]);
 
-/** Release ids whose denial the memory keeps (the bound of `MAX_ALARM_KEYS`); the oldest goes first. */
-export const DENIAL_MEMORY = 1024;
+/** Release ids whose denial the memory keeps, the bound of the events' alarm keys; the least recently used goes first. */
+export const DENIAL_MEMORY = MAX_ALARM_KEYS;
 
 /** Verified operations kept per process, so a flood of one operation spawns its `ssh-keygen` once. */
-const VERIFIED_OPERATIONS = 64;
+export const VERIFIED_OPERATIONS = 64;
 
 export type Reason = z.infer<typeof ReleaseReason>;
 
@@ -105,11 +108,6 @@ export interface DecisionDeps {
   now: () => Date;
   /** `verifyOperation` of `src/sealed/operation.ts`; a test counts its calls. */
   verifyOperation?: typeof verifyOperation;
-  /**
-   * `POT_LINES_PER_OP` unless a test sets a smaller pot: the host pot cannot fill otherwise, since its 7 codes that are
-   * journaled at all (`sealed-release-op` is denied before the operation verified) give at most 7 × 9 = 63 lines.
-   */
-  potLines?: number;
 }
 
 type OperationRef = SealedOperation["refs"][number];
@@ -215,17 +213,17 @@ export class ReleaseDecisions {
     const journal = this.deps.state.journal();
     const since = new Date(this.deps.now().getTime() - DAY_MS);
     const count = (codes?: ReadonlySet<string>): number => journal.deniedCount({ op: task.op, since, ...(codes === undefined ? {} : { codes }) });
-    const alarmed = denied.alarm !== null || ALWAYS_JOURNALED.has(denied.code);
+    const alarmed = denied.alarm !== null || ALARMED_CODES.has(denied.code);
     if (!alarmed) {
       const host = HOST_CAUSED.has(denied.code);
       const pot = host ? count(HOST_POT) : count() - count(HOST_POT) - count(ALARMED_CLASS) - count(POT_SUMMARIES);
       const potSummary = host ? HOST_POT_SUPPRESSED : HOLDER_POT_SUPPRESSED;
-      if (pot >= (this.deps.potLines ?? POT_LINES_PER_OP)) return count(new Set([potSummary])) === 0 ? potSummary : null;
+      if (pot >= POT_LINES_PER_OP) return count(new Set([potSummary])) === 0 ? potSummary : null;
     }
     const bound = alarmed ? ALARMED_LINES_PER_OP : HOST_CAUSED.has(denied.code) ? DENIED_LINES_PER_OP : HOLDER_DENIED_LINES_PER_OP;
-    if (journal.deniedCount({ op: task.op, since, codes: new Set([denied.code]) }) < bound) return denied.code;
+    if (count(new Set([denied.code])) < bound) return denied.code;
     const summary = suppressedCode(denied.code);
-    return journal.deniedCount({ op: task.op, since, codes: new Set([summary]) }) === 0 ? summary : null;
+    return count(new Set([summary])) === 0 ? summary : null;
   }
 
   private unjournaled(task: ReleaseTask, denied: Denied): Denied {

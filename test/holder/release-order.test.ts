@@ -2,14 +2,14 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyChains } from "../../src/holder/pins.js";
-import { ALARMED_LINES_PER_OP, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, suppressedCode, type DecisionDeps, type Passed } from "../../src/holder/release.js";
+import { ALARMED_CODES, ALARMED_LINES_PER_OP, DENIAL_MEMORY, DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, HOST_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, REQUEST_VERIFY_LIMIT, suppressedCode, VERIFIED_OPERATIONS, type DecisionDeps, type Passed } from "../../src/holder/release.js";
 import { HeldRevocations, storeList, unlistedScopes, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
 import type { ReleaseTask } from "../../src/sealed/channel.js";
 import { verifyOperation } from "../../src/sealed/operation.js";
 import { SEALED_REF } from "../../src/sealed/ref.js";
-import { KEYGEN } from "../helpers/sealed-keys.js";
+import { KEYGEN, sshKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
 import { chainKeys, strictSet } from "../support/sealed-chain.js";
 import { AT, bench, epochOf, NOW, revocation, revocationList, signed, stateInput, type Bench } from "./direct-fixtures.js";
@@ -580,22 +580,115 @@ describe("the kind floor (R1)", () => {
 });
 
 describe("the host pot (decision a of the orchestrator, 2026-11-18)", () => {
-  it("a full host pot journals one pot summary line and never a second, and a stop after it is still journaled", async () => {
-    const r = await rig({ potLines: 16 });
-    const op = operationOf(r.b);
-    for (let i = 0; i < DENIED_LINES_PER_OP + 1; i += 1) expect(await decide(r, task(op, { sink: "endpoint:other-office" }))).toMatchObject({ code: "sealed-release-sink" });
-    const requesters = Array.from({ length: 7 + 4 }, () => task(op, { requester: { grant: "service:4", asserted_by: "host" } }));
-    for (const t of requesters) expect(await decide(r, t)).toMatchObject({ code: "sealed-release-requester" });
+  it("eight host-caused codes fill the host pot: one pot summary line and never a second, and a stop after it is still journaled", async () => {
+    const r = await rig({ verifyRevocation: () => Promise.resolve("timeout") });
+    const op = operationOf(r.b, { sinks: ["endpoint:tax-office", "restore", "display"] });
+    const tooLong = operationOf(r.b, { not_after: new Date(CLOCK.getTime() + 8 * DAY).toISOString() });
+    const early = operationOf(r.b, { created_at: new Date(NOW.getTime() + 5 * 60_000 - 1).toISOString() });
+    const kinds: [() => ReleaseTask, string][] = [
+      [() => task(op, { sink: "endpoint:other-office" }), "sealed-release-sink"],
+      [() => task(op, { requester: { grant: "service:4", asserted_by: "host" } }), "sealed-release-requester"],
+      [() => task(op, { n: 2 }), "sealed-release-ref"],
+      [() => task(tooLong), "sealed-operation-lifetime"],
+      [() => task(early), "sealed-operation-before-state"],
+      [() => task(op, { sink: "restore" }), "sealed-release-restore"],
+      [() => task(op, { sink: "display" }), "sealed-release-display"],
+    ];
+    for (const [make, code] of kinds) for (let i = 0; i < DENIED_LINES_PER_OP + 1; i += 1) expect(await decide(r, make())).toMatchObject({ code });
     const journal = r.state.journal();
-    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-requester"]) })).toBe(7);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1" })).toBe(7 * 9);
+    const unverified = Array.from({ length: 4 }, () => task(op, { revocations: [{ ...revocation(r.b.keys.online), received_at: AT }] }));
+    for (const t of unverified) expect(await decide(r, t)).toMatchObject({ code: "sealed-release-revocation-unverified" });
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-release-revocation-unverified"]) })).toBe(1);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOST_POT_SUPPRESSED]) })).toBe(1);
-    expect(journal.has(requesters[7]?.release_id ?? "")).toBe(true);
-    expect(requesters.slice(8).filter((t) => journal.has(t.release_id))).toHaveLength(0);
+    expect(journal.has(unverified[1]?.release_id ?? "")).toBe(true);
+    expect(unverified.slice(2).filter((t) => journal.has(t.release_id))).toHaveLength(0);
     addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
     const stopped = task(op);
     expect(await decide(r, stopped)).toMatchObject({ code: "sealed-holder-stop" });
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(1);
     expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_POT_SUPPRESSED]) })).toBe(0);
+    await r.close();
+  });
+});
+
+/** A `denied` line of `op` with `code` at `at`, written as an earlier decision would have. */
+async function journalDenied(r: Rig, op: string, code: string, at: Date): Promise<void> {
+  await r.state.appendJournal({ kind: "denied", release_id: releaseId(), op, scope: "acme", sid: "s0001", n: 1, sink: "endpoint:tax-office", requester: "service:3", blob_sha256: "b".repeat(64), at: at.toISOString(), reason: "operation", code });
+}
+
+describe("what the bounds count (R10 of the review of the fix round)", () => {
+  it("lines of another operation and lines older than 24 hours do not count toward a code's bound", async () => {
+    const r = await rig();
+    const op = operationOf(r.b);
+    for (let i = 0; i < DENIED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", "sealed-release-sink", new Date(CLOCK.getTime() - DAY - 1));
+    for (let i = 0; i < DENIED_LINES_PER_OP; i += 1) await journalDenied(r, "op-aaaaaaaaaaa2", "sealed-release-sink", CLOCK);
+    const fresh = Array.from({ length: DENIED_LINES_PER_OP }, () => task(op, { sink: "endpoint:other-office" }));
+    for (const t of fresh) expect(await decide(r, t)).toMatchObject({ code: "sealed-release-sink" });
+    const since = new Date(CLOCK.getTime() - DAY);
+    const journal = r.state.journal();
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", since, codes: new Set(["sealed-release-sink"]) })).toBe(DENIED_LINES_PER_OP);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([suppressedCode("sealed-release-sink")]) })).toBe(0);
+    await r.close();
+  });
+
+  it("lines of the alarmed codes take no room in the holder pot", async () => {
+    const r = await rig();
+    for (const code of ALARMED_CODES) for (let i = 0; i < ALARMED_LINES_PER_OP + 1; i += 1) await journalDenied(r, "op-aaaaaaaaaaa1", code, CLOCK);
+    addStop(r.state.dir, { reason: "invented", by: "person", now: CLOCK });
+    expect(await decide(r, task(operationOf(r.b)))).toMatchObject({ code: "sealed-holder-stop" });
+    const journal = r.state.journal();
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set(["sealed-holder-stop"]) })).toBe(1);
+    expect(journal.deniedCount({ op: "op-aaaaaaaaaaa1", codes: new Set([HOLDER_POT_SUPPRESSED]) })).toBe(0);
+    await r.close();
+  });
+
+  it("the bounds as decided: 8, 32, 10, 64, the six alarmed codes and at most 196 lines per operation and day (R12)", () => {
+    expect([DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, ALARMED_LINES_PER_OP, POT_LINES_PER_OP]).toEqual([8, 32, 10, 64]);
+    expect([...ALARMED_CODES].sort()).toEqual(["sealed-blob-floor", "sealed-integrity-gate", "sealed-integrity-gate-off", "sealed-release-deleted", "sealed-release-locked", "sealed-release-revoked"]);
+    expect(2 * (POT_LINES_PER_OP + 1) + (ALARMED_LINES_PER_OP + 1) * ALARMED_CODES.size).toBe(196);
+    expect([DENIAL_MEMORY, VERIFIED_OPERATIONS]).toEqual([1024, 64]);
+  });
+});
+
+describe("the memories of a process (R11 of the review of the fix round)", () => {
+  it(`the denial memory keeps ${String(DENIAL_MEMORY)} release ids and lets the least recently used go`, async () => {
+    let operations = 0;
+    const r = await rig({ verifyOperation: () => ((operations += 1), Promise.resolve({ ok: false, code: "sealed-operation-signer" })) });
+    const op = operationOf(r.b);
+    const tasks = Array.from({ length: DENIAL_MEMORY + 1 }, () => task(op));
+    for (const t of tasks) await decide(r, t);
+    expect(operations).toBe(DENIAL_MEMORY + 1);
+    await decide(r, { ...tasks[DENIAL_MEMORY] } as ReleaseTask);
+    expect(operations).toBe(DENIAL_MEMORY + 1);
+    await decide(r, { ...tasks[0] } as ReleaseTask);
+    expect(operations).toBe(DENIAL_MEMORY + 2);
+    await r.close();
+  });
+
+  it(`the operation memory keeps ${String(VERIFIED_OPERATIONS)} operations and lets the least recently used go`, async () => {
+    let operations = 0;
+    const r = await rig({ verifyOperation: (...args) => ((operations += 1), verifyOperation(...args)) });
+    const ops = Array.from({ length: VERIFIED_OPERATIONS + 1 }, (_, i) => operationOf(r.b, { purpose: { code: "tax-filing", note: `Erfundener Zweck ${String(i)}` } }));
+    const tasks = ops.map((op) => task(op, { sink: "endpoint:other-office" }));
+    for (const t of tasks) await decide(r, t);
+    expect(operations).toBe(VERIFIED_OPERATIONS + 1);
+    await decide(r, { ...tasks[VERIFIED_OPERATIONS], release_id: releaseId() } as ReleaseTask);
+    expect(operations).toBe(VERIFIED_OPERATIONS + 1);
+    await decide(r, { ...tasks[0], release_id: releaseId() } as ReleaseTask);
+    expect(operations).toBe(VERIFIED_OPERATIONS + 2);
+    await r.close();
+  });
+
+  it("a kept operation counts no more once a new strict epoch drops its signer", async () => {
+    const r = await rig();
+    const op = operationOf(r.b);
+    expect(await decide(r, task(op))).toMatchObject({ verdict: "pass" });
+    const newcomer = sshKey();
+    const epoch2 = { ...strictSet(r.b.keys, 2), signers: [{ key: newcomer.publicKey, role: "online" as const }, { key: r.b.keys.recovery.publicKey, role: "recovery" as const }] };
+    const report = await applyChains({ ctx: { keygen: KEYGEN, instance: "inst-a" }, holder: r.b.holder, state: r.state, answer: { scopes: [{ scope: "acme", epochs: [epochOf(strictSet(r.b.keys, 1), r.b.keys.online), epochOf(epoch2, r.b.keys.recovery)] }] } });
+    expect(report.pinned).toHaveLength(1);
+    expect(await decide(r, task(op))).toMatchObject({ verdict: "denied", reason: "operation", code: "sealed-operation-signer" });
     await r.close();
   });
 });
