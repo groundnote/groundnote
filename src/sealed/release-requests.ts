@@ -2,7 +2,8 @@ import type { Db } from "../db/connection.js";
 import { entryLocked, lastSignerConfirmedVersion, releasable } from "./events.js";
 import { readOperation } from "./operations.js";
 import { SEALED_REF } from "./ref.js";
-import { EXPIRY_GRACE_MS, grantReleaseCount, HOST_CAP, markExpired, operationReleaseCount, outcomeKey, releaseOfGrant, releaseSignals, servedBy, type ReleaseView } from "./releases.js";
+import { EXPIRY_GRACE_MS } from "./channel.js";
+import { grantReleaseCount, HOST_CAP, markExpired, operationReleaseCount, outcomeKey, releaseOfGrant, releaseSignals, servedBy, type ReleaseView } from "./releases.js";
 import { currentSubject, entityArchived } from "./subjects.js";
 
 /**

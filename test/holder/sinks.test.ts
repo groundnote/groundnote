@@ -1,10 +1,8 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
-import { join } from "node:path";
-import { format } from "node:util";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ChannelAnswer } from "../../src/holder/client.js";
 import { HolderError } from "../../src/holder/config.js";
 import { deliverySigner, ENDPOINT_ANSWER_BYTES, ENDPOINT_CONTRACT, EndpointSink, releaseToEndpoint, type EndpointSinkDeps } from "../../src/holder/sinks.js";
@@ -13,7 +11,7 @@ import { REPORTS_PATH, ReleaseTask } from "../../src/sealed/channel.js";
 import { readRelease } from "../../src/sealed/releases.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
-import { client, holder, holderKeys, holderState, host, listener, poll, request, SINK, useReleaseHost, VALUE, type Host } from "./release-host-fixtures.js";
+import { capturing, client, filesUnder, holder, holderKeys, holderState, host, listener, poll, request, SINK, useReleaseHost, VALUE, valueForms, type Host } from "./release-host-fixtures.js";
 
 // The sink `endpoint` of the always-on holder (architecture.md §16.18 4i-4c): a local TLS endpoint with a key made in
 // the test, no network; and the fake host over the real channel listener, which never sees the plaintext. Names, ids,
@@ -255,40 +253,6 @@ describe("the report of a reached endpoint (16.18 4i-4c)", () => {
     expect(r.posts).toEqual([]);
   });
 });
-
-/** The value as bytes and in the encodings a careless copy would take on the way: raw, base64, base64url and hex. */
-const valueForms = (value: string): Buffer[] => {
-  const raw = Buffer.from(value, "utf8");
-  return [raw, Buffer.from(raw.toString("base64"), "utf8"), Buffer.from(raw.toString("base64url"), "utf8"), Buffer.from(raw.toString("hex"), "utf8")];
-};
-
-const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
-
-/** Runs `act` with `process.stdout`, `process.stderr` and every `console` method written into `written`. */
-async function capturing<T>(written: string[], act: () => Promise<T>): Promise<T> {
-  const out = process.stdout.write.bind(process.stdout);
-  const err = process.stderr.write.bind(process.stderr);
-  process.stdout.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
-  process.stderr.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
-  const spies = CONSOLE.map((method) =>
-    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
-      written.push(format(...args));
-    }),
-  );
-  try {
-    return await act();
-  } finally {
-    process.stdout.write = out;
-    process.stderr.write = err;
-    for (const spy of spies) spy.mockRestore();
-  }
-}
-
-function filesUnder(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .map((name) => join(dir, name))
-    .filter((path) => statSync(path).isFile());
-}
 
 const deliveryRow = (f: Host, id: string): { statement: string } | undefined =>
   f.stores.scopes.open("acme").prepare("SELECT statement FROM sealed_release_delivery WHERE release_id = ?").get(id) as { statement: string } | undefined;

@@ -148,22 +148,35 @@ export class HolderClient {
    * bound, the deadline or the idle timeout is not read further but returned as `unread` (5g).
    */
   async request(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal, answer: AnswerRead = CHANNEL_ANSWER): Promise<ChannelAnswer> {
+    const bytes = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8");
+    return this.within({ method, path, bytes, contentType: body === undefined ? null : "application/json", signal, answer });
+  }
+
+  /**
+   * One `POST` of `frame` as it is, a JSON head, a newline and a raw part (16.17 4g-4, a7), within the same deadline as
+   * `request`. The bytes are never copied into a string; the caller owns `frame` and zeroes it once this settled.
+   */
+  postFrame(path: string, frame: Buffer): Promise<ChannelAnswer> {
+    return this.within({ method: "POST", path, bytes: frame, contentType: "application/octet-stream", signal: undefined, answer: CHANNEL_ANSWER });
+  }
+
+  private async within(input: { method: "GET" | "POST"; path: string; bytes: Buffer; contentType: string | null; signal: AbortSignal | undefined; answer: AnswerRead }): Promise<ChannelAnswer> {
+    const { signal, ...rest } = input;
     const ms = this.deps.deadlineMs ?? REQUEST_DEADLINE_MS;
     const cut = new AbortController();
     const timer = setTimeout(() => {
       cut.abort(deadlineError(ms));
     }, ms);
     try {
-      return await this.exchange({ method, path, body, signal: signal === undefined ? cut.signal : AbortSignal.any([cut.signal, signal]), deadline: cut.signal, answer });
+      return await this.exchange({ ...rest, signal: signal === undefined ? cut.signal : AbortSignal.any([cut.signal, signal]), deadline: cut.signal });
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async exchange(input: { method: "GET" | "POST"; path: string; body: unknown; signal: AbortSignal; deadline: AbortSignal; answer: AnswerRead }): Promise<ChannelAnswer> {
-    const { method, path, body, signal, deadline, answer } = input;
+  private async exchange(input: { method: "GET" | "POST"; path: string; bytes: Buffer; contentType: string | null; signal: AbortSignal; deadline: AbortSignal; answer: AnswerRead }): Promise<ChannelAnswer> {
+    const { method, path, bytes, contentType, signal, deadline, answer } = input;
     const limit = answer.maxBytes;
-    const bytes = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8");
     const { message, signature } = await this.signed(method, path, bytes);
     if (signal.aborted) throw signal.reason;
     const address = channelAddress(this.deps.config);
@@ -173,7 +186,7 @@ export class HolderClient {
         [CHANNEL_MESSAGE_HEADER]: Buffer.from(message, "utf8").toString("base64"),
         [CHANNEL_SIGNATURE_HEADER]: Buffer.from(signature, "utf8").toString("base64"),
         "content-length": String(bytes.length),
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(contentType === null ? {} : { "content-type": contentType }),
       };
       // The task a `verify` answer named before its body, with the answer's status; set once the head of the answer is in.
       let named: { verifyRef: string; status: number } | null = null;
