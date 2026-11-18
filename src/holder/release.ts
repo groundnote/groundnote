@@ -52,13 +52,15 @@ export const DENIED_LINES_PER_OP = 8;
  * the always-on holder always refuses (S1 of the security review of the fix round). From 4i-3: a confirmation missing,
  * not the request's, of another subject than the signed ref entry's, not signed by the pinned strict epoch, without a
  * verdict of its check or dated beyond the clock plus 5 minutes; a label other than the operation's; a blob of a standard epoch the holder has not pinned (an honest
- * host may run ahead); a `SealedDates` whose check gave no verdict. Another `op` is not here: it is denied before the
- * operation verified and never journaled.
+ * host may run ahead); a `SealedDates` whose check gave no verdict. From 4i-4c: an `endpoint:<id>` sink the operation
+ * names and `release.endpoints` does not (the host chooses the sink among the operation's). Another `op` is not here: it
+ * is denied before the operation verified and never journaled.
  */
 const HOST_CAUSED: ReadonlySet<string> = new Set([
   "sealed-release-ref",
   "sealed-release-requester",
   "sealed-release-sink",
+  "sealed-release-endpoint-unlisted",
   "sealed-operation-lifetime",
   "sealed-operation-expired",
   "sealed-operation-before-state",
@@ -152,6 +154,8 @@ export interface DecisionDeps {
   state: Pick<OpenedState, "dir" | "current" | "pinStore" | "servedScopes" | "journal" | "appendJournal" | "hashPins" | "highestN" | "confirmAt" | "datePins" | "commitRelease">;
   held: Pick<HeldRevocations, "has" | "statementsOf">;
   caps: ReleaseBlock["caps"];
+  /** `release.endpoints` of the holder file: an `endpoint:<id>` sink outside it is denied before the journal line (4i-4c). */
+  endpoints: ReleaseBlock["endpoints"];
   /** Checks a revocation the request carries and this holder does not hold yet. */
   verifyRevocation: VerifyPort;
   /** Whether `scope` has its stored list for the current `state_id` (V1, `unlistedScopes`). */
@@ -196,6 +200,12 @@ export interface Released<T> {
   verdict: "released";
   handed: T;
 }
+
+/** The kind of the signed ref entry, which the sink `endpoint` names in its body (4i-4c); `ReleaseTask` carries none. */
+export type ReleasedKind = OperationRef["kind"];
+
+/** The sink: the value, zeroed by `release` once this returns or throws, and the kind of the signed ref entry. */
+export type HandOver<T> = (value: Buffer, kind: ReleasedKind) => Promise<T>;
 
 /**
  * What one release decided, for its outcome (16.18 4i-4b): `released` once the value is open, or the denial; `journaled`
@@ -263,7 +273,7 @@ export class ReleaseDecisions {
    * is zeroed once `handOver` returns or throws. A `record` that throws leaves the value with nobody: it is zeroed and
    * the error goes to the caller, while the line stands (a repeat is `replay`). No caller outside the tests before 4i-6.
    */
-  async release<T>(task: ReleaseTask, handOver: (value: Buffer) => Promise<T>, record: RecordOutcome): Promise<Denied | Released<T>> {
+  async release<T>(task: ReleaseTask, handOver: HandOver<T>, record: RecordOutcome): Promise<Denied | Released<T>> {
     const opened = await this.queue.run(async () => {
       const before = this.deps.state.journal().has(task.release_id);
       const result = await this.inTurn(task, (passed) => this.content(task, passed));
@@ -278,7 +288,7 @@ export class ReleaseDecisions {
     });
     if (opened.verdict === "denied") return opened;
     try {
-      return { verdict: "released", handed: await handOver(opened.value) };
+      return { verdict: "released", handed: await handOver(opened.value, opened.kind) };
     } finally {
       opened.value.fill(0);
     }
@@ -527,6 +537,7 @@ function operationDenial(deps: DecisionDeps, task: ReleaseTask, operation: Seale
   if (entry === null) return deny("operation", "sealed-release-ref");
   if (!operation.requesters.includes(task.requester.grant)) return deny("operation", "sealed-release-requester");
   if (!operation.sinks.includes(task.sink)) return deny("operation", "sealed-release-sink");
+  if (task.sink.startsWith("endpoint:") && !deps.endpoints.some((known) => `endpoint:${known.id}` === task.sink)) return deny("operation", "sealed-release-endpoint-unlisted");
   return entry;
 }
 
@@ -574,10 +585,11 @@ interface Checked {
   confirm: Confirmation;
 }
 
-/** The decryption and the envelope passed: the value, for the sink after the turn of the queue. */
+/** The decryption and the envelope passed: the value and the signed entry's kind, for the sink after the turn of the queue. */
 interface Opened {
   verdict: "opened";
   value: Buffer;
+  kind: ReleasedKind;
 }
 
 /**
@@ -674,7 +686,7 @@ async function opened(deps: DecisionDeps, task: ReleaseTask, passed: Passed, che
   });
   if (!result.ok) return afterLine("blob-mismatch", result.code, result.code === "sealed-blob-decrypt-transient" ? null : result.code);
   if (result.value === null) return afterLine("envelope-mismatch", "sealed-release-envelope", "envelope-mismatch");
-  return { verdict: "opened", value: result.value };
+  return { verdict: "opened", value: result.value, kind: passed.entry.kind };
 }
 
 /** The own count against `max_releases`, then the caps per entry and per scope in 24 hours, all from the journal. */
