@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { maxCostUsd } from "../../../src/config/memory/prices.js";
 import { EXTRACTION_CHARS_PER_TOKEN, grantEstimateUsd, neededWithRetry, OUTPUT_TOKENS_EXPECTED, promptNeed, textNeed } from "../../../src/extraction/estimate.js";
 import { SYSTEM_PROMPT_CHARS } from "../../../src/extraction/prompt.js";
-import type { NumberedSegment } from "../../../src/extraction/segments.js";
+import { WINDOW_MAX_CHARS, type NumberedSegment } from "../../../src/extraction/segments.js";
 
 const segment = (n: number, chars: number): NumberedSegment => ({ n, speaker: null, start_s: 0, timed: false, text: "a".repeat(chars) });
 
@@ -18,7 +18,7 @@ describe("the need of a job before its first call (D436)", () => {
     const small = textNeed([segment(1, 5000)]);
     const larger = textNeed([segment(1, 9000)]);
     expect(larger.tokens).toBeGreaterThan(small.tokens);
-    const two = textNeed([segment(1, 15_000), segment(2, 15_000)]);
+    const two = textNeed([segment(1, (WINDOW_MAX_CHARS * 3) / 4), segment(2, (WINDOW_MAX_CHARS * 3) / 4)]);
     expect(two.windows).toBe(2);
     expect(neededWithRetry(two)).toBe(two.tokens + two.largest);
     expect(textNeed([])).toEqual({ tokens: 0, largest: 0, windows: 0 });
