@@ -3053,7 +3053,7 @@ ID, S3 key form, S5 one prompt per file (16.5); S7 document round trip and MCP b
 on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S8 Secretive signing
 from the signed bytes (16.5).
 
-**Spike S6, plaintext lifetime in Node** (2026-11-18, MacBook, Node 24.21.0; `src` as on `main` at `c0900e6f`). The
+**Spike S6, plaintext lifetime in Node** (2026-11-18, MacBook, Node 24.21.0; `src` as on `main` at `c0900e6f`, repeated after 4i-5 at `3cfa9840`). The
 test "S6: finds no reachable string holding a sealed or a delivered value" in `test/http/keyholder-releases.test.ts`,
 run only with `GN_SPIKE_S6=1` (rows to `GN_SPIKE_S6_OUT`), seals an invented value as JSON through `POST /v1/sealed`
 and delivers a second one to `caller` over the channel (16.17 4g-4), and after each step writes a heap snapshot and
