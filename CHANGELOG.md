@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Re-seal on the host (architecture.md §16.19 4j-1, D444): scope migration 0054 adds `sealed_reseal_run`,
+  `sealed_reseal_run_end` and `sealed_reseal_map`, append-only and exported with every column; a blob above
+  generation 1 is refused without the holder-signed map from the generation before it. The key-holder channel takes
+  `POST /keyholder/v1/reseal/{start,blob,end}` from the always-on holder of the standard sealing head, each statement
+  checked with its `signing_key`. No holder sends a re-seal yet; nothing changes for an existing holder.
+
 - Release on the always-on holder (architecture.md §16.18 4i-6c, D444): with the `release` block in
   `groundnote-holder.json` (and the integrity gate and the own unwrap) `keyholder run` asks the host for release
   requests in a loop of its own, one at a time, decides each, journals it and hands the value to its sink, an

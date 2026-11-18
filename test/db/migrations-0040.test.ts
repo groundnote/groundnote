@@ -175,7 +175,8 @@ describe("the guards of 0040", () => {
     expect(probe("sealed_recipient_set", recipientSet("strict", 2))).toBeNull();
     expect(probe("sealed_version", sealedVersion("acme-s0001", 3))).toBe("sealed-version-gap");
     expect(probe("sealed_blob", blob("acme-s0001", 1, 3, ageBlob("gen 3")))).toBe("sealed-blob-gap");
-    expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("gen 2")))).toBeNull();
+    // The next generation passes the gap check; since 0054 only a re-seal map lets it in (test/db/migrations-0054.test.ts).
+    expect(probe("sealed_blob", blob("acme-s0001", 1, 2, ageBlob("gen 2")))).toBe("sealed-reseal-map-missing");
     expect(probe("sealed_version_subject", subject("acme-s0002", 1, 4, { subject_type: "external", subject_ref: "crm:K-1002" }))).toBe("sealed-subject-gap");
   });
 

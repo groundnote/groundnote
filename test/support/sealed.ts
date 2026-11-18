@@ -128,3 +128,35 @@ export function seedReleases(db: Db): void {
   const confirm = { v: 1, instance: "acme", scope: "acme", sid: "s0001", n: 1, blob_sha256: hash, subject: { type: "entity", ref: "entity/acme-e0001" }, subject_label: "Name acme-e0001", at: SEALED_AT };
   sealedInsert(db, "sealed_event", { entry_id: "acme-s0001", n: 1, blob_sha256: hash, kind: "confirm", at: SEALED_AT, by: FINGERPRINT, statement: JSON.stringify(confirm), signature: SIGNATURE, reason_code: null });
 }
+
+export const RUN = "rs-abcdef123456";
+
+/** A row of `sealed_reseal_run` (scope migration 0054, 16.19 4j-1): a run of `HOLDER` in standard epoch 1. */
+export function resealRun(overrides: SealedRow = {}, statement: Record<string, unknown> = {}): SealedRow {
+  const signed = { v: 1, instance: "acme", scope: "acme", holder: HOLDER, run: RUN, tier: "standard", epoch: 1, set_sha256: "c".repeat(64), started_at: SEALED_AT, ...statement };
+  return { id: RUN, tier: "standard", epoch: 1, holder_id: HOLDER, set_sha256: "c".repeat(64), started_at: SEALED_AT, statement: JSON.stringify(signed), signature: SIGNATURE, received_at: SEALED_AT, ...overrides };
+}
+
+/** A row of `sealed_reseal_map` of `RUN` for a version of scope `acme`, from `old` to `next`. */
+export function resealMap(entryId: string, n: number, old: string, next: string, overrides: SealedRow = {}, statement: Record<string, unknown> = {}): SealedRow {
+  const signed = { v: 1, instance: "acme", scope: "acme", holder: HOLDER, run: RUN, sid: entryId.slice("acme-".length), n, old_sha256: old, new_sha256: next, at: SEALED_AT, ...statement };
+  return { run_id: RUN, entry_id: entryId, n, old_sha256: old, new_sha256: next, holder_id: HOLDER, statement: JSON.stringify(signed), signature: SIGNATURE, received_at: SEALED_AT, ...overrides };
+}
+
+/**
+ * The next generation of a version as only a re-seal writes it (0054): the run of `HOLDER` in standard epoch 1 unless
+ * stored, the map from the current blob to `content`, and `content` as the next generation in epoch 1.
+ */
+export function seedResealed(db: Db, entryId: string, n: number, content: Buffer): void {
+  if (db.prepare("SELECT 1 FROM sealed_reseal_run WHERE id = ?").get(RUN) === undefined) sealedInsert(db, "sealed_reseal_run", resealRun());
+  const current = db.prepare("SELECT gen, blob_sha256 FROM sealed_blob WHERE entry_id = ? AND n = ? ORDER BY gen DESC LIMIT 1").get(entryId, n) as { gen: number; blob_sha256: string };
+  sealedInsert(db, "sealed_reseal_map", resealMap(entryId, n, current.blob_sha256, sha256(content)));
+  sealedInsert(db, "sealed_blob", blob(entryId, n, current.gen + 1, content));
+}
+
+/** Scope migration 0054: the value version of `seedSealed` re-sealed once by `RUN`, and the run's end. */
+export function seedReseal(db: Db): void {
+  seedResealed(db, "acme-s0001", 1, ageBlob("erfundener Wert, neu versiegelt"));
+  const end = { v: 1, instance: "acme", scope: "acme", holder: HOLDER, run: RUN, count: 1, ended_at: "2026-11-10T09:05:00Z" };
+  sealedInsert(db, "sealed_reseal_run_end", { run_id: RUN, count: 1, ended_at: end.ended_at, statement: JSON.stringify(end), signature: SIGNATURE, received_at: end.ended_at });
+}

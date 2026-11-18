@@ -2196,14 +2196,14 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 |---|---|---|---|
 | `sealed_recipient_set` | `tier`, `epoch`, `statement` (`RecipientSet`), `signature`, `signer_fingerprint`, `received_at` | service stores what a signer signed; the copy pinned on the holders is authoritative | schema |
 | `sealed_pin_confirm` | `tier`, `epoch`, `holder_id`, `set_sha256`, `statement` (`SealedPinConfirm`), `signature`, `received_at` (scope migration 0041; `at` between the epoch's `created_at` and five minutes past `received_at`; strict epoch 1 too since 0042; none for an epoch a stored rebase voided or a standard epoch whose `strict_epoch` it voided, `sealed-epoch-voided`) | service, `submitPinConfirm` storing what the interactive holder signed (`POST /ops/sealed/:scope/chain/:tier/:epoch/confirm`, D423) | 2b (D421) |
-| `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `started_at` | service, on a signed holder answer | 4 (D420) |
-| `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `holder_sig` | service, on the holder's signed end report | 4 (D420) |
-| `sealed_reseal_map` | `run_id`, `entry_id`, `n`, `old_sha256`, `new_sha256` (at most one row per `new_sha256`), `holder_id`, `statement` (`SealedResealMap`), `signature`, `received_at` (scope migration of 4j, the next free number when it is built; append-only by trigger; exported with every column, the statement holding no label and no value) | `src/sealed/reseal.ts`, storing what the re-sealing holder signed (16.14 4j, 4e-1b) | 4 |
+| `sealed_reseal_run` | `id`, `tier`, `epoch`, `holder_id`, `set_sha256`, `started_at`, `statement` (`SealedResealStart`), `signature`, `received_at` (scope migration 0054; append-only by trigger; statement and signature kept as in 0051, 16.19 j7; exported with every column) | `src/sealed/reseal.ts`, on a signed holder answer | 4 (D420) |
+| `sealed_reseal_run_end` | `run_id` (at most one row), `count`, `ended_at`, `statement` (`SealedResealEnd`), `signature` (the holder's, the `holder_sig` of the proposal), `received_at` (scope migration 0054; append-only by trigger; exported with every column) | `src/sealed/reseal.ts`, on the holder's signed end report | 4 (D420) |
+| `sealed_reseal_map` | `run_id`, `entry_id`, `n`, `old_sha256`, `new_sha256` (at most one row per `new_sha256`), `holder_id`, `statement` (`SealedResealMap`), `signature`, `received_at` (scope migration 0054; append-only by trigger; exported with every column, the statement holding no label and no value) | `src/sealed/reseal.ts`, storing what the re-sealing holder signed (16.14 4j, 4e-1b) | 4 |
 | `sealed_entry` | `id` (`<scope>-s<nnnn>`), `seq`, `kind`, `form`, `origin` (`person`, `agent`, `service`, `client`, `intake:<candidate>`, `dms:<adapter>:<doc>`), `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version` | `entry_id`, `n`, `valid_until`, `document_date` (`Day`), `media_type`, `size_bucket`, `created_at`, `created_by` | `src/sealed/store.ts` | schema; 3 |
 | `sealed_version_dates` | `entry_id`, `n` (at most one row per version), `statement` (`SealedDates`), `signature`, `signer_fingerprint`, `received_at` (scope migration 0048, 16.14 4e-1b) | `src/sealed/store.ts`, storing in the version's transaction what a signer signed; not authoritative: the holder pins the statements it saw (16.14 4e-1b) | 4 |
 | `sealed_version_subject` | `entry_id`, `n`, `seq`, `subject_type`, `subject_ref` (encoding below), `subject_label`, `by`, `at` | `src/sealed/store.ts`: `seq` 1 in the version's transaction (the subject sealed into the envelope), later rows only on a person's act on the approval channel: a resolution (PR 10) or a person's single confirmation (`review.via = 'single'`) whose confirmed name differs from the current label (`src/structure/review.ts` calls the store in the review's transaction; `bulk.ts` and `move-requests.ts` append none, below); a label is the entity's confirmed name, or its current name where it has none, which then is not confirmed; whether a label is confirmed is derived at every check, below | schema; 3, 10 |
-| `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: service, on a signed holder re-seal upload | schema; 3, 4 |
+| `sealed_blob` | `entry_id`, `n`, `gen`, `tier`, `epoch`, `blob` (age file, the only ciphertext), `blob_sha256` | gen 1: `store.ts`; gen > 1: `src/sealed/reseal.ts`, on a signed holder re-seal upload, only with the map of a run in its epoch from the hash of `gen` − 1 (trigger of scope 0054, 16.19 4j-1) | schema; 3, 4 |
 | `sealed_blob_check` | `entry_id`, `n`, `gen`, `blob_sha256`, `verify_kind` (`structural`, `full`), `ok`, `holder_id`, `statement` (`SealedAttest`), `signature` (the holder's, 16.6), `checked_at` | service, storing what a holder signed | schema; 2, 4, 6 |
 | `sealed_event` | `seq` (insert order, from 0051), `entry_id`, `n` (null for entry-wide kinds), `blob_sha256`, `kind` (`confirm`, `manual-seal`, `lock`, `unlock`, `dismiss`), `at`, `by` (the signer's `SshFingerprint`, or `policy`), `statement`, `signature` (null only for a `confirm` by `policy`, Q12; every other row carries a signer signature, 16.5), `reason_code` (scope migration 0051; append-only by trigger; `n` and `blob_sha256` exactly for `confirm` and `manual-seal`; `at` at most to the millisecond; exported without `statement` and `signature` until PR 8, b4 of 16.17) | service, storing what a signer signed: `confirm` from the holder flow, the others from the approval channel by a person; a `policy` `confirm` from intake under the agreement rule (16.11) | 4 (table and read only, 16.14 4g, F1; reader `src/sealed/events.ts`, 16.17 4g-1), 5, 6, 8, 10, 12 |
 | `sealed_operation` | `op`, `statement` (`SealedOperation`), `drafted_by`, `drafted_at` | service: draft from `sealed-release` | 4 |
@@ -3025,6 +3025,7 @@ their meaning; the scope is checked before existence (5.2), a release in the ord
 | MCP | `sealed-document-not-mcp` (a `caller` release of a document through `sealed_release`, with `read`, at the entry step before any holder step; without `read` `release-denied`; through `sealed_release_status` for a `caller` document release of the same grant made over the api route, also without `read`; 16.15 5g part (1)) · `sealed-value-not-text` (a released `caller` value that is not UTF-8, which a client-sealed value may be: refused after the withdrawal checks and before it is taken, with its `release_id`, so it stays for the api fetch until `delivery_ttl_s`); both with a `remedy` that names `endpoint` and `display` only | 5 (5e), MCP only |
 | 409 · 423 · 429 | a release: `sealed-epoch-voided` (the version's current blob belongs to an epoch a stored rebase voided) · `sealed-locked` (the entry is locked; from 4g-2, the rows from PR 8) · `rate-limited` (`GET …?wait=` while 4 requests of the grant or 64 on the instance wait; a `POST` then answers 202 at once); `ref-not-in-operation` from the comparison with the last signer-confirmed version, and `holder-unavailable` from the epoch of a version that comparison chose, are `403 release-denied` without `read` (decided by the orchestrator, 2026-11-17); the first two `403 release-denied` without `read` | 4 (16.17 4g-2) |
 | 400 · 409 · 503 | the channel paths `POST /keyholder/v1/outcomes` and `/deliveries`: `sealed-outcome-invalid`, `sealed-report-invalid` with the code of `releases.ts` or of the signature check as `reason`, `validation-failed` (a part beside the statement inside the JSON, an empty part, any part of a report) · `sealed-outcome-exists` (also for an outcome after the grace), `sealed-report-exists` · `scope-locked`; `GET /keyholder/v1/requests`: `503 keyholder-busy` for a second open poll of the holder (16.17 4g-3); since 4g-4 an outcome may come as a frame (JSON head, newline, raw part): `sealed-outcome-invalid` with `reason: sealed-outcome-part` for a `released` outcome for `caller` without a part or a part beside any other, `413 payload-too-large` for a part beyond 2048 bytes, `503 caller-store-full` when the grant (4) or the instance (64) holds no further value; since 4i-4a `409 sealed-outcome-journal-behind` for an outcome whose journal head stepped back, now or before, under its `state_id`, and on `GET /keyholder/v1/requests` `400 validation-failed` without the journal head in the query and `409 sealed-holder-journal-behind` after a step back under that `state_id` (16.18 4i-4a) | 4 (built in 4g-3, 4g-4, 4i-4a) |
+| 400 · 409 · 413 · 503 | the re-seal paths `POST /keyholder/v1/reseal/{start,blob,end}`: `sealed-reseal-invalid` with `reason` ∈ the statement codes, `sealed-statement-future`, `sealed-reseal-holder`, `sealed-reseal-map-invalid`, `sealed-reseal-run-unknown`, `sealed-reseal-skip-invalid` (a skip of another version than the run's next item), the codes of `checkBlobStructure`; the signature codes as they are; `validation-failed` (a body of neither form, an empty upload) · `sealed-reseal-not-pinned`, `sealed-reseal-exists`, `sealed-reseal-run-ended` · `payload-too-large` (an authenticated upload beyond its limit, read only after the channel check) · `scope-locked`; `401 keyholder-auth` also for an upload whose bytes are not the signed `body_sha256` (16.19 4j-1) | 4 (built in 4j-1) |
 | 410 · 423 | `version-shredded`, `sealed-deleted` · `sealed-locked` | 8 |
 | 403 | `operation-required`, `operation-unsigned`, `operation-expired`, `operation-exhausted`, `operation-revoked`; `ref-not-in-operation`, `requester-not-in-operation`, `sink-not-in-operation`; `release-denied` with `reason` ∈ `cap`, `stopped`, `pre-check`, `user-denied`, `envelope-mismatch`, `label-mismatch` (the operation's signed label differs from that of the confirmation with the greatest `at`, or the confirmation is older than one the holder saw, 16.8), `blob-mismatch` (also a hash other than the pinned one), `unconfirmed` (no signer's `SealedConfirm` for a sink other than `display`, also a policy-confirmed version, 16.6), `replay`, `operation` | 4 |
 | 202 · 410 · 422 · 503 | `release-pending` · `release-expired` (also a `caller` value gone after `delivery_ttl_s` or a restart, 16.17 4g-4), `release-consumed` (a second fetch of a `caller` value) · `purpose-sensitive` · `holder-unavailable` | 4 |
@@ -3767,15 +3768,15 @@ below (F4 and F5 by the operator).
   holder's machine (macOS, Secure Enclave key "after first unlock", no user presence, 16.5) for that holder. Each proof
   is recorded in 16.12 like the enrollment proof: time in UTC, commit, versions of age, age-plugin-se and macOS.
 - **Migrations.** Ops and scope count separately. Reserved (D434): scope 0046 4b, scope 0048 4e-1b, scope 0051 4g,
-  scope 0052 4j (no longer, see the end of this item), ops 0044 4f-1, ops 0045 4i-4a (16.18, R10) (scope 0045 is taken by the extraction need, D436, scope 0047 by the extraction pass, D438;
+  scope 0054 4j, ops 0044 4f-1, ops 0045 4i-4a (16.18, R10) (scope 0045 is taken by the extraction need, D436, scope 0047 by the extraction pass, D438;
   ops 0043 by the agent grants, D433). Scope 0049 is taken by the guard of a move request to a redacted parent
   (docs/redaction.md §2), so 4g moves to 0050 and 4j to 0051 (decided by the orchestrator, 2026-11-15). Scope 0050 is
   taken by the guard of a move request on a redacted entity (docs/redaction.md §2), so 4g moves on to 0051 and 4j to
-  0052 (decided by the orchestrator, 2026-11-15). 4g and 4j held 0048 and 0049 until 4e-1b came before them (decided by the
+  0052 (decided by the orchestrator, 2026-11-15). Scope 0052 is taken by `trust_ask` (§17 V3a-1, D445) and 0053 by the
+  re-measure of open extraction jobs (D447), so 4j moves on to 0054 (16.19, j3, decided by the orchestrator, 2026-11-18). 4g and 4j held 0048 and 0049 until 4e-1b came before them (decided by the
   coordinator on 2026-11-12): `migrate()` stops with `MigrationGapError` when a known migration at or below a file's
   `schema_version` never ran in it (`src/db/migrate.ts`), so a number must not land after a higher one of the same kind. Before every push against `main` the numbers are checked against
-  `origin/main`. Scope 0052 is taken by `trust_ask` (D445) and 0053 by the re-measure of open extraction jobs (D447), so
-  4j takes the next free scope number when it is built; no number is reserved for it any more.
+  `origin/main`.
 - **Authentication.** 4b (right `sealed-release`), 4d-1 (channel), 4g (release audit on `approval`) and 4h (the direct
   path, which takes signed statements from the network) touch authentication and the approval channel; issue #82
   covers them as it covered 3b (AGENTS.md).
@@ -3803,7 +3804,13 @@ below (F4 and F5 by the operator).
   with itself as holder (the always-on holder waits for an interactive holder's `SealedPinConfirm`, a recovery
   signer's epoch is pinned at once), a bootstrap only after a person compared it on the holder's machine,
   `sealed-chain-fork` as an alarm with the pin unchanged (the holder side named for PR 4 in 16.5), scope binding, and
-  encryption only to pinned recipients (16.5).
+  encryption only to pinned recipients (16.5). Residual of the first release (E-009, without PR 6; found by the
+  coordinator, 2026-11-18, no change to the code): every chain names an interactive holder and no software confirms for
+  it, so the always-on holder pins a new epoch signed by an online signer never; it stays at `wait-for-confirm` on the
+  epoch pinned before, and one that changes the signers or removes an interactive holder is refused as before
+  (`sealed-signer-change-needs-recovery`, `sealed-interactive-removal-needs-recovery`). Only an epoch a recovery signer signed is pinned at once, and the first epoch through
+  `keyholder first-use`. A new epoch of the first release is therefore signed with the recovery signer
+  (`docs/release-checklist.md`).
 - P5 Full `sealed-verify` of every new `standard` blob within minutes by the always-on holder, `SealedAttest` stored as
   `sealed_blob_check`, `verified` of `SealedMeta`, doctor `sealed-unverified` (warn after 24 h, fail after 7 days),
   the alarm for a row without `ok` (16.6, proposal §17).
@@ -3886,7 +3893,7 @@ never touch the same files at the same time.
 | 4g release on the host | 4b, 4d-1, 4e-1b | scope 0051 | `release.auto_wait_s`, `release.delivery_ttl_s` | – |
 | 4h direct path, receipts | 4c, 4d-2 | – | holder file: `direct.listen` | MacBook, Touch ID, and the always-on holder |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | ops 0045 (4i-4a, 16.18) | holder file: `caps`, `endpoints`, `pre_release_check` | always-on holder's machine |
-| 4j re-seal of `standard` | 4i | scope, next free number | – | always-on holder's machine |
+| 4j re-seal of `standard` | 4i | scope 0054 | – | always-on holder's machine |
 
 **4a Contract: statements, pure checks** (built 2026-11-11; the schemas in 16.5 and 16.8, the functions below 16.5).
 No route, no migration, no process, no config key. Proposed and built so, open for the review: the ids `ReleaseId`
@@ -4015,7 +4022,10 @@ host and holder updated together, added by 16.18 4i-4a and decided by the coordi
 `off`, whether the holder made its wiring of release, required, host and holder updated together, added by 16.18 4i-6c
 and decided by the coordinator, 2026-11-18, k3); the message travels base64 in the header `x-groundnote-channel`, the armored SSH signature base64 in
 `x-groundnote-channel-signature`; `since` keeps an epoch received after it or with a pin confirmation received after it.
-Body limit 64 KiB (`413 payload-too-large`), before the message is read.
+Body limit 64 KiB (`413 payload-too-large`), before the message is read. One path differs (16.19 4j-1, S1 of its
+review): a re-seal upload `POST /keyholder/v1/reseal/blob` is read only after the channel check, which then takes
+everything but `body_sha256`; the body is read bounded by its own limit and its hash compared with the signed
+`body_sha256` before a route sees it. Before the check no request is read beyond 64 KiB.
 
 - Config (R11, a new key of 16.3): `sealed.channel.listen` with `host` and `port` of a private interface (loopback,
   RFC 1918, 100.64.0.0/10, fc00::/7, a literal address; any other refused, `privateListenAddress` in
@@ -4387,7 +4397,7 @@ envelope inside the payload.
   `EXPORTED_TABLES` of `src/export/export.ts` with every column, `statement` and `signature` included, since the
   statement holds no label, subject or value (unlike `sealed_operation.statement`, which stays out until PR 8); the
   format stays `groundnote-export/4`, as it did when 4b added its tables.
-- Migration: scope `0048-sealed-version-dates` (4g and 4j move to 0049 and 0050, and on to 0050 and 0051 for the move-request guard, decided by the orchestrator, 2026-11-15, and on to 0051 and 0052 for the guard of a move request on a redacted entity, decided by the orchestrator, 2026-11-15; see "Migrations" above). No
+- Migration: scope `0048-sealed-version-dates` (4g and 4j move to 0049 and 0050, and on to 0050 and 0051 for the move-request guard, decided by the orchestrator, 2026-11-15, and on to 0051 and 0052 for the guard of a move request on a redacted entity, decided by the orchestrator, 2026-11-15, 4j on to 0054 in 16.19; see "Migrations" above). No
   backfill: the host cannot sign, and a row copied from `sealed_version` would be its word again. Versions sealed
   before 4e-1b stay unbound; production holds none, since `sealed` is absent there until PR 8.
 - Config (R11): none.
@@ -5236,8 +5246,9 @@ proposed and built so, open for the review:
 
 **4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
 
-- Migration scope `<next free>-sealed-reseal` (0052 and 0053 are taken, 16.14 migrations): `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map` (16.4),
-  each append-only by trigger; the three join `EXPORTED_TABLES` with every column (`groundnote-export/4`).
+- Cut into 4j-1 to 4j-5 (16.19, decided by the coordinator, 2026-11-18).
+- Migration scope `0054-sealed-reseal` (16.19, j3): `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map`
+  (16.4), each append-only by trigger; the three join `EXPORTED_TABLES` with every column (`groundnote-export/4`).
 - Files, host: `src/sealed/reseal.ts`, the only writer of the three tables and of `sealed_blob` generation > 1; it takes a
   holder upload only to the recipients of the chain's sealing head (`checkBlobStructure`, trigger 0044), with a valid
   `SealedResealMap` of the authenticated holder; sub-paths `POST /keyholder/v1/reseal/{start,blob,end}`; a release
@@ -5248,7 +5259,9 @@ proposed and built so, open for the review:
 - Files, holder: `src/holder/reseal.ts`: starts only on a newly pinned standard epoch, decrypts, encrypts to its own
   pin, signs per blob `SealedResealMap` (old → new hash, Q13), and start and end; its hash pin follows the map
   (16.6), through the serial writer of 4d-2 and synced before the upload; its blobs run in the decision queue of 4i,
-  one per item (R13). **It runs only while no holder stop is set, `fresh` is false and the integrity check of 4f-1
+  one per item (R13). **It has no switch of its own: it runs only where the `release` block of 4i stands in the holder
+  file (16.18, b2, b3), so it is off until release is switched on, and `integrity_gate: true` without the block
+  re-seals nothing (16.19, j9). It runs only while no holder stop is set, `fresh` is false and the integrity check of 4f-1
   passes; it reads `stop.d/` and `fresh` before every blob and halts at once when any of them changes** (S5); the end report counts what was
   done. **Date pin** (4e-1b), before it decrypts a blob: a pinned version needs the pinned statement bytes and both
   columns equal to its days, otherwise the blob is skipped, not re-sealed, with the alarm `sealed-dates-mismatch`; an
@@ -5260,7 +5273,7 @@ proposed and built so, open for the review:
   from PR 6 and PR 7.
 - Codes (proposed): `sealed-reseal-not-pinned`, `sealed-reseal-map-invalid`, `sealed-reseal-run-ended`,
   `sealed-reseal-halted`; the holder alarm `sealed-dates-mismatch` of 4e-1b for a skipped blob.
-- Tests: no re-seal before the pin; the map checked with the `signing_key`, never the `auth_key`; a confirmation
+- Tests: no re-seal without the `release` block, also with `integrity_gate: true`; no re-seal before the pin; the map checked with the `signing_key`, never the `auth_key`; a confirmation
   carries over only through the map; the hash pin follows; an upload to another set is refused; a stop and an
   integrity deviation each halt a running re-seal at its next blob, the stop set by `keyholder stop` as a second
   process while `run` holds the lock; a release and a re-seal of the same blob at once leave `hash-pins.json` with the
@@ -5271,6 +5284,12 @@ proposed and built so, open for the review:
 - Proof: the tests; manual on the always-on holder's machine with the Secure Enclave key.
 - Security review: Q13; plaintext lifetime; generations; nothing re-sealed to an epoch without pin evidence, while
   stopped, or with a failed integrity check.
+- Residuals (decided by the coordinator, 2026-11-18, 16.19; no hardening beyond them): a host that serves an older
+  generation is seen once per operation, not per request; a host that withholds maps leaves a re-sealed version
+  unreleasable (availability only, fail-closed); generation 1 stays on the host (append-only), so a re-seal takes
+  nothing from whoever holds a key of the old epoch and the stored blob; each blob's plaintext is in the holder's memory
+  between decryption and encryption, zeroed after; a run cut by a stop or a crash stays on the host without an end, and
+  what it re-sealed stands.
 
 **What stays for later PRs.**
 
@@ -5447,7 +5466,7 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   personal data inside the grant's scope, the reach 16.10 gives `read`; a right of its own would change the maxima of
   16.7 (issue #82). Never: value, content, file name, exact size, label, release history, blob hash or signer.
 - Migration none: the subject filter uses `sealed_version_subject_ref` of scope 0040; an index found needed comes after
-  4j's migration (16.14, migrations). Config none. Codes: reused only.
+  4j's 0054 (16.14, migrations). Config none. Codes: reused only.
 - Tests: `test/http/sealed-read.test.ts`: the order; one byte-equal `scope-not-allowed` for an existing and an unknown
   sid; a ref without `@n` resolves to the last confirmed version (fixture `confirm` rows, R8), a newer `pending` one
   does not displace it, none confirmed is `409 sealed-pending`; pages of 50 with `next`; the filters; an entry of a
@@ -5488,7 +5507,7 @@ the review:
   subjects asked), then matches the current subject row of the version shown, so an entry whose shown version has
   another subject is left out. Residual (decided by the orchestrator, 2026-11-17): where a subject filter meets only old
   subject rows, every such candidate is read and checked on its own per request, up to every entry of the scope; an
-  index or an upper bound comes with the migration of 4j. The external form `<system>:<key>` is built from the constants of
+  index or an upper bound comes with a scope migration after 4j's 0054. The external form `<system>:<key>` is built from the constants of
   `Subject` in `src/sealed/statements.ts`.
 - The routes share one helper with `GET /v1/sealed/dates` for the grant's scope, `scope-locked` and `sealed-scope-off`, and
   answer the existence codes with the statuses of `OPERATION_STATUS` (`src/sealed/refusals.ts`); a grant without `read`
@@ -5915,7 +5934,7 @@ each marked where it stands; every choice without such a mark is proposed.
 **Checked against the code** (2026-11-15):
 
 - **Migrations.** Ops ends at `0043-agent-grants`, scope at `0050-move-request-redacted-entity`. Ops 0044 is free for 4f-1 as
-  16.14 reserves it; scope 0049 and 0050 are the move-request guards and 0051 and 0052 stay with 4g and 4j (decided by the orchestrator, 2026-11-15). 4f-1 needs no scope migration.
+  16.14 reserves it; scope 0049 and 0050 are the move-request guards and 0051 and 0052 stay with 4g and 4j (decided by the orchestrator, 2026-11-15; 4j later moved on to 0054, 16.19). 4f-1 needs no scope migration.
 - **Statements.** `SEALED_STATEMENTS` (`src/sealed/statements.ts`) holds seventeen namespaces, not
   `groundnote-sealed-manifest`. Every schema there spreads `Signed` = `{v, instance, scope}`; the manifest is
   instance-wide (16.1 S4, Q14) and has no `scope`. `parseSignedStatement` of `src/sealed/chain.ts` parses against the
@@ -8483,7 +8502,9 @@ endpoint. No migration. Choices beyond the cut, proposed for the review:
   request body after every outcome and report.
 - Body before the check: the channel reads its body (at most 64 KiB) before the channel check, since the signed message
   binds `body_sha256`; the part is bounded and taken only after the check. This differs from the brief's "body after the
-  check" and is the order of 4d-1.
+  check" and is the order of 4d-1. The re-seal upload of 4j-1 is the one exception: its body is read after the check,
+  bounded, and compared with the signed `body_sha256` (16.19 "As built, 4j-1"), so no path reads more than 64 KiB
+  before the check.
 - Tests: `test/sealed/caller-store.test.ts`; the `caller` tests stand in `test/http/keyholder-releases.test.ts`
   ("the sink caller"), beside the fake holder of 4g-3, instead of a file of their own: once, `no-store`, the unsigned row
   and the zeroed buffer; a waiting `POST` and `GET` at once; another grant and an unknown id byte-equal; the ttl; the
@@ -9603,6 +9624,255 @@ for a request; an existing holder file keeps its behaviour, proven in 4i-6 with 
 without `integrity_gate: true` and `ok` before each release, and none while any stop stands; (3) a fresh or reset state
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
+
+### 16.19 Cut of 4j (D444)
+
+**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), proposed for the review.** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
+and the operator proof 4j-5, each sub-PR ending like a sub-PR of 16.13 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its
+docs, a security review before the code review). Read against `b1cd8c02` (the branch of 4j on 4i-6c; 4i-6b and 4i-6c
+not yet on `main`) and `origin/main` with scope migrations up to 0053. Line numbers below are those of this file at
+`b1cd8c02`, before this section was added. No hardening beyond the contract; residuals go into the contract.
+
+**What 4j comprises by the contract.**
+
+- 16.14 4j (lines 5198–5234): the migration, the host's `src/sealed/reseal.ts` and its three sub-paths, the holder's
+  `src/holder/reseal.ts`, the codes, the tests, the manual proof and the points of the security review.
+- 16.4 (2180–2182, 2187): `sealed_reseal_run`, `sealed_reseal_run_end`, `sealed_reseal_map`; `sealed_blob` with
+  `gen` > 1 written by the service on a signed holder upload. 16.5 (2459–2464): `SealedResealStart`, `SealedResealMap`,
+  `SealedResealEnd` (built in 4a, `src/sealed/statements.ts:363-375`).
+- 16.6 (2702–2704, 2712–2716): a confirmation carries over to a re-sealed blob only through a holder-signed map, checked
+  with the `signing_key`, never the `auth_key`; the hash pin takes another hash only through a map from the pinned
+  hash, otherwise it refuses and raises the alarm.
+- 16.14 4d-2 (4142, 4177, 4215, 4222, 4224): one serial writer; nothing re-sealed while `fresh` or while a stop stands;
+  `stop.d/` read before every blob; the re-seal events join with 4j.
+- 16.14 4e-1b (4404–4412): a pinned version served again at a re-seal needs its pinned statement and days, else the blob
+  is skipped with `sealed-dates-mismatch`; a later generation reaches the hash its statement names through the chain of
+  maps.
+- 16.14 4i (5128–5131) and `ReleaseDecisions` (`src/holder/release.ts:268-274`): the re-seal runs its blobs in the
+  decisions' queue, one per item (R13).
+- 16.17 (8240–8241) and 16.15 5d (5436–5437): on the host a confirmation counts only for the version's current blob,
+  so a re-sealed version is `pending` until the map of 4j makes it count (fail-closed until 4j).
+- `docs/release-checklist.md` (rows 25 and 73; lines 91 and 125): the row of 4j, its proof script, and the holder's three
+  residuals (one machine, root on the holder's machine, fresh holder state) in the guide and in SECURITY.md.
+- To settle before 4j: 16.18 4i-4b (8929) with the cut of 4i-6 (9140), and 16.18 4i-6c (9409–9411); see j1 and j2.
+
+**What the code gives the cut** (checked at `b1cd8c02`):
+
+1. None of the three tables exists. `sealed_blob` has `gen` with a contiguity trigger (scope 0040); every reader of the
+   host takes the highest generation (`src/sealed/releases.ts:180-182`, `src/sealed/events.ts:35,107`,
+   `src/sealed/meta.ts:88,110`), the days read generation 1 (`meta.ts:191`).
+2. Statements and `ResealRunId` exist; no route, no writer, no holder code. The holder has the decrypt port of 4e-2 and
+   no encrypt port.
+3. `ReleaseTask` and `VerifyTask` (`src/sealed/channel.ts:201,333`) are strict and carry no maps.
+4. `ReleaseDecisions.decide()` (`release.ts:318`) has no caller in `src/`; `test/holder/release-order.test.ts:123-124`
+   drives the steps of 4i-2 through it. It journals a `denied` line within its bound (`journaled`, 350–355) and never
+   calls `record`, while `release()` (293–312) records in every turn.
+5. `sealed-release-hash-pin` is a signed alarm (`hashDenial`, `release.ts:639`; not in `UNSIGNED_ALARMS`,
+   `src/holder/events.ts:81`).
+6. Scope 0052 is taken by `trust_ask` (§17 V3a-1, `0052-trust-ask.ts`), scope 0053 by `0053-extraction-remeasure.ts` on
+   `origin/main`; "scope 0052 4j" in the migrations of 16.14 (3731–3736), the row of 4j (3850), the 4j block (5200), 16.4
+   (2182), 16.15 (5411), 16.16 (5879) and D434 are stale.
+
+**To settle before 4j** (decided by the orchestrator, 2026-11-18, as proposed; "Decided" below).
+
+- j1 `decide()` without `record`. By d7 and "As built, 4i-4b" every journaled release id has its outcome spooled, and a
+  journaled id without a stored outcome is `replay`. A line `decide()` writes has no outcome: the host never gets one for
+  that id, the request expires (a2), and the id handed again is a `replay` sent once. 4j needs no part of `decide()`: a
+  re-seal item is no `ReleaseTask` (no operation, confirmation or requester), so the steps up to the kind floor would
+  deny every item. Smallest fix by the contract: the turn records, not its caller. `record` moves into `inTurn`, so
+  `decide(task, after, record)` and `release(task, handOver, record)` share the one place that computes `journaled` and
+  calls `record`; the re-seal gets a turn of the same queue that takes no `ReleaseTask` and writes no journal line
+  (`ReleaseDecisions.turn(work)`, name proposed), and the comment of `ReleaseDecisions` names that turn. Test:
+  `release-order.test.ts` with a recording `record`: every journaled `denied` line has its outcome, a denial without a
+  line has none (red with `record` called by `release()` only). Not taken: removing `decide()` and driving the tests of
+  4i-2 through `release()` (more test change, nothing gained for the contract).
+- j2 Class of `sealed-release-hash-pin`. Round 1 of the 4i-6b review kept it signed, since another hash needed a
+  signer's confirmation of that hash. With 4j that no longer holds: once the pin followed a map (h1 → h2), the host still
+  holds generation 1 (append-only), the signer's `SealedConfirm` naming h1 and the operation; a request serving
+  generation 1 passes the confirmation and is denied at the hash pin with the alarm, as often as the host likes, under
+  every operation it holds. That is the reason `sealed-dates-mismatch` joined `UNSIGNED_ALARMS`. The same holds when
+  signers also confirm h2 (the signer tool admits it through the map, 16.6, PR 6). Proposed: `sealed-release-hash-pin`
+  joins `UNSIGNED_ALARMS` in 4j-2 (once per operation and code); denial, code and journal line stay; no code of its own
+  for an older generation.
+- j3 Migration: scope `0054-sealed-reseal`, the next free number after 0053 on `origin/main`, checked again before every
+  push against `main`. The docs move with it in 4j-1 (R10 of the 4i-1 review): the places of item 6, D434 and D444.
+  §17 V6 (migration B) and V9 (migration D) take their numbers after it.
+
+| Part | Needs | Migration | Breaks host ↔ holder of other versions | Size (estimate, with tests and docs) |
+|---|---|---|---|---|
+| 4j-1 tables, sub-paths, single writer on the host | 4i-6c on `main` | scope 0054 | no: new sub-paths only | about 1000 lines |
+| 4j-2 maps in the contract: served, checked, counted; j1, j2 | 4j-1 | – | yes: `maps` required in `ReleaseTask` and `VerifyTask` | about 1100 lines |
+| 4j-3 re-seal on the holder, no caller | 4j-2 | – | no | about 1100 lines |
+| 4j-4 wiring under `run`, events, guide, proof description | 4j-3 | – | no | about 700 lines |
+| 4j-5 operator proof (no PR) | 4j-4, 4i-7 | – | – | always-on holder's machine |
+
+**4j-1 Tables, sub-paths, single writer on the host.** No holder sends a re-seal; a holder of 4i sees nothing new.
+- Migration `0054-sealed-reseal`: the three tables of 16.4, each append-only by trigger; at most one end per run and one
+  map per `new_sha256`; a `sealed_blob` row with `gen` > 1 is refused by trigger without a map row of its run whose
+  `new_sha256` is its hash and whose `old_sha256` is the hash of `gen` − 1 (the table's guard of the single writer, as
+  0044 guards the epoch). `sealed_reseal_run` and `sealed_reseal_run_end` keep `statement` and `signature` (j7). The
+  three join `EXPORTED_TABLES` with every column; the format stays `groundnote-export/4`, as for 4b (4350).
+- `src/sealed/reseal.ts` (new), the only writer of the three tables and of `gen` > 1: `start` takes a
+  `SealedResealStart` of the authenticated holder, signature checked with its `signing_key`, tier `standard`, `epoch`
+  and `set_sha256` those of the scope's sealing head and pinned by that holder (`sealed_pin_confirm`), else
+  `sealed-reseal-not-pinned` [**deviation, decided by the orchestrator, 2026-11-18:** `sealed_pin_confirm` holds only the
+  interactive holder's confirmations (16.4), so the host cannot see the always-on holder's own pin; instead the start
+  needs the pin evidence of the standard sealing head (D423) that names that holder as its always-on holder; "As built,
+  4j-1"]; `blob` takes a `SealedResealMap` of the same holder and run (`sealed-reseal-map-invalid`),
+  an open run (`sealed-reseal-run-ended`), `old_sha256` the version's current blob, the new blob through
+  `checkBlobStructure` against the sealing head's set (trigger 0044), map and blob in one transaction; `end` takes the
+  `SealedResealEnd` with its count.
+- `src/http/keyholder-channel.ts`: `POST /keyholder/v1/reseal/{start,blob,end}` behind the checks of 4d-1 and the
+  places of `ssh-keygen`; the answer of `start` and of every `blob` carries the next item or null (j4). The codes join
+  the table of 16.10.
+- Tests (`test/sealed/reseal.test.ts`, migration tests): the map checked with the `signing_key`, never the `auth_key`
+  (red with the `auth_key`); an upload to another set refused; a blob after the end; a second map for one new hash; a
+  `gen` > 1 without its map refused by the trigger; a map of another holder; append-only; export with every column.
+
+**4j-2 Maps in the contract: served, checked, counted.** Host and holder change together, named as breaking in the
+CHANGELOG (as c2 and k3).
+- `ReleaseTask.maps` and `VerifyTask.maps`, required, empty for generation 1: the stored `SealedResealMap`s verbatim
+  from generation 1 to the served blob (`src/sealed/channel.ts`, `src/sealed/releases.ts`, the verify answer of 4e-1).
+- Host: `src/sealed/events.ts` and `src/sealed/meta.ts` count a confirmation of an earlier blob of the version for the
+  current one when the stored chain links them; this lifts the fail-closed of 16.17 (8240) and 16.15 5d (5437). The
+  host checked each map when it stored it (4j-1), so the read spawns no process.
+- Holder: `src/holder/maps.ts` (new) walks a chain from a hash to the served one, each map checked with the
+  `signing_key` of the always-on holder of a pinned standard epoch that signed it (Q13), same scope, sid and `n`,
+  contiguous; its `ssh-keygen` starts paced as those of confirmations (w8). `src/holder/release.ts`: the confirmation's
+  hash reaches the served hash through the chain; a hash pin on the chain follows to the served hash in the release's
+  commit; a served hash before the pin on the chain or off it is `sealed-release-hash-pin`; the date pin takes the
+  statement's hash through the chain. `src/holder/verify.ts`: a later generation verifies through the chain, a broken
+  chain is `sealed-dates-mismatch` (4j). j1 and j2.
+- Tests (`test/holder/maps.test.ts`, `release-content.test.ts`, `release-order.test.ts`, `verify.test.ts`,
+  `test/sealed/events.test.ts`): a confirmation carries over only through the map; a missing, foreign or
+  `auth_key`-signed map is the alarm; generation 2 verifies through the map, also after `reset-state` with the maps the
+  host serves; the hash pin follows; generation 1 served after the pin followed is denied, its event once per operation
+  (red with the alarm signed); the host counts a confirmation through the chain and none without it; j1's test.
+
+**4j-3 Re-seal on the holder, no caller.**
+- `src/holder/reseal.ts` (new): a run per newly pinned standard epoch of a scope; it runs only where the `release` block
+  stands (j9), and only while `fresh` is false, no
+  stop stands and `integrityGate()` answers `ok` (`off` does not pass), all read again before every blob, and halts with
+  `sealed-reseal-halted` when one changes (S5). Per item, in the turn of j1: hash pin and date pin before the
+  decryption (skipped, not re-sealed, with `sealed-release-hash-pin` or `sealed-dates-mismatch`); the decrypt port of
+  4e-2; an encrypt port beside it (`src/holder/encrypt.ts`, new, `age` as `{bin, plugin}`, input and output through
+  pipes, never a file) to its own pinned set; the buffers zeroed; `SealedResealMap` signed with the `signing_key`; the
+  hash pin follows through the serial writer, synced before the upload; start and end signed, the end counting re-sealed
+  and skipped blobs.
+- Tests against a fake host over the real listener of 4j-1: no re-seal without the `release` block (also with
+  `integrity_gate: true`), before the pin, while `fresh`, with integrity `off`; a stop set by `keyholder stop` as a second process while `run` holds the lock, and an integrity deviation, each
+  halt at the next blob; a release and a re-seal of the same blob at once leave `hash-pins.json` with the old or the new
+  hash and its map, never a mix (R13); a pinned version without its statement or with a changed column skipped with the
+  alarm; no value in `state_dir`, the temp directory, the logs or the host's bodies; the end report's count.
+- Open from the review of 4j-1 (to settle in 4j-3): an item answer exceeds `CHANNEL_ANSWER` for a large document (its
+  base64 up to about 37 MiB); an upload of up to about 27 MiB against the channel's `requestTimeout` of 10 s, which asks
+  the holder for at least about 2.8 MB/s (also for the operator proof of 4j-5).
+
+**4j-4 Wiring under `run`, events, guide, proof description.**
+- `src/holder/run.ts`: the re-seal loop under `run` after `integrity.prepare()`, only where the release wiring was made
+  (the `release` block and the own unwrap, j9), taking the
+  signal of the run's end (w25). `src/holder/events.ts`: start, end with count, halt and skip with its code,
+  content-free, through `events.ts` (a6).
+- Docs: a paragraph in the holder guide; the holder's three residuals in the guide and SECURITY.md
+  (`docs/release-checklist.md` lines 91 and 125); the 4j part of row 73; D434 and D444; the description of 4j-5.
+- Tests (`test/holder/reseal-run.test.ts`): against a counting fake host, no re-seal without the `release` block (an
+  existing holder file with `integrity_gate: true` and without the block re-seals nothing), without the own unwrap or
+  with integrity `off`; one run after a new pin; the end of the run while a blob is in flight keeps hash pin and map whole.
+
+**4j-5 Operator proof.** On the always-on holder's machine, in the proof bundle after 4i-7: an invented `standard` value
+sealed to epoch k; a new standard epoch pinned; the run; generation 2 verified and released through the map into a
+local endpoint; a stop halts a run; after `reset-state` the chain the host serves.
+
+**Decided by the coordinator** (2026-11-18):
+
+- The cut into 4j-1 to 4j-5 as above.
+- j8 `maps` is required in `ReleaseTask` and `VerifyTask`; host and holder change in the same PR (4j-2), named as
+  breaking in the CHANGELOG.
+- j9 (way A) The re-seal has no switch of its own: it hangs on the same `release` block of the holder file as 4i
+  (16.18, b2, b3), so it is off until release is switched on. Without the block nothing is re-sealed, whatever
+  `integrity_gate` says; `integrity_gate: true` alone switches nothing on (16.14 4j reads so).
+- The five residuals below go into the contract; no hardening beyond it.
+
+**Decided by the orchestrator** (2026-11-18, technical, as proposed):
+
+- j1 `record` moves into the turn of the decisions' queue, so `decide()` and `release()` share the one place that
+  journals and records; the re-seal gets a turn of the same queue that takes no `ReleaseTask` and writes no journal line.
+- j2 `sealed-release-hash-pin` joins `UNSIGNED_ALARMS` (in 4j-2); denial, code and journal line stay.
+- j3 Scope migration `0054-sealed-reseal` (0052 is `trust_ask`, 0053 the extraction remeasure on `main`), checked again
+  before every push against `main`.
+- j4 The answer of `start` and of every `blob` carries the next item (scope, sid, `n`, epoch, blob, its hash, the two
+  columns, `dates`, `maps`) or null, one item per answer within `CHANNEL_ANSWER`; a skipped item is a `blob` post
+  without an upload naming it and its code. No fourth sub-path.
+- j5 The holder takes every chain from the host and checks each map with the signer's `signing_key`, its own among
+  them; `state_dir` keeps its layout.
+- j6 A run starts at the holder's start and after each pin of a standard epoch while the scope has current `standard`
+  blobs below the pinned head; a run cut by a stop or a crash is not resumed, the next run takes what is left.
+- j7 `sealed_reseal_run` and `sealed_reseal_run_end` keep `statement` and `signature` beside the columns of 16.4, as
+  scope 0051 does, so the signed bytes stay checkable.
+
+**Residuals in the contract** (decided by the coordinator, 2026-11-18). A host that serves an older generation is seen
+once per operation, not per request (j2). A host that withholds maps leaves a re-sealed version unreleasable
+(availability, fail-closed). Generation 1 stays on the host (append-only), so a re-seal takes nothing from whoever holds
+a key of the old epoch and the stored blob. Each blob's plaintext is in the holder's memory between decryption and
+encryption, zeroed after. A run cut by a stop or a crash stays on the host without an end; what it re-sealed stands.
+
+**As built, 4j-1** (2026-11-18, proposed for the review). Scope migration `0054-sealed-reseal` (0054 free on
+`origin/main`, checked 2026-11-18), `src/sealed/reseal.ts`, the three sub-paths in `src/http/keyholder-channel.ts`, the
+shared forms `RESEAL_*_PATH`, `ResealItem`, `ResealAnswer`, `ResealEndAnswer` and `ResealSkip` in `src/sealed/channel.ts`.
+No holder code and no caller; nothing switches on.
+
+- Migration: the three tables of 16.4, each append-only by trigger, `sealed_reseal_run` and `sealed_reseal_run_end` with
+  `statement`, `signature` and `received_at` (j7), `sealed_reseal_run.set_sha256` binding the set as the start names it;
+  CHECKs tie each statement to its row as in 0051; one end per run and one map per `new_sha256` by primary key; a map
+  only of the run's holder (`sealed-reseal-map-invalid`), while the run has no end (`sealed-reseal-run-ended`) and from
+  the version's current blob (`sealed-blob-mismatch`). The guard of `sealed_blob` above generation 1
+  (`sealed-reseal-map-missing`) needs a map of a run in the blob's tier and epoch from the hash of `gen` − 1 to its own;
+  it runs after the insert, so the CHECKs of 0040 and the epoch guard of 0044 answer first and the abort takes the row
+  back. The tests that wrote a later generation by hand go through a map now (`seedResealed` in `test/support/sealed.ts`).
+  The three join `EXPORTED_TABLES` with every column, the format stays `groundnote-export/4`.
+- `start`: the statement of the authenticated holder (`sealed-reseal-holder` otherwise), tier `standard`, `epoch` and
+  `set_sha256` those of the standard sealing head that names the holder as its always-on holder, else
+  `sealed-reseal-not-pinned` (also for a scope whose chains do not name it); the same bytes again `200` with
+  `stored: false`, another start under the same id `409 sealed-reseal-exists`. Deviation from the cut, decided by the
+  orchestrator (technical): the cut asked for a pin of that holder in `sealed_pin_confirm`, which holds only the
+  interactive holder's confirmations (D423); the host takes the pin evidence of the sealing head instead.
+- `blob`: a frame as for `caller` (4g-4), the JSON head `{statement, signature}` of the `SealedResealMap`, a newline and
+  the new age file as raw bytes; the run's epoch must still be the sealing head (`sealed-reseal-not-pinned`), the
+  version's current blob `standard`, of an earlier epoch and `old_sha256`, the upload's hash `new_sha256`
+  (`sealed-reseal-map-invalid` for each), the upload through `checkBlobStructure` against the head's set (its code as the
+  reason); then the signature with the holder's `signing_key` of the head's set, and map and blob of `gen` + 1 in one
+  transaction that checks end, map and current blob again. A head alone, without a part, is a skip (j4)
+  `{run, scope, sid, n, code}`, taken only for the run's next item (else `sealed-reseal-skip-invalid`), so a run holds
+  at most one skip per blob it could be served; kept in memory per scope and run until its end, nothing stored. The body
+  limit of this path alone is the largest client blob of the ceiling of `max_document_bytes` plus 64 KiB (orchestrator,
+  technical: the channel has no value of the host's config, as `VERIFY_ANSWER_BYTES` on the holder).
+- Order on this path (S1 of the security review, way A, decided by the orchestrator, 2026-11-18): nothing of the body is
+  read before the channel check, which checks the headers and the signed message (holder, nonce, time, method, path,
+  signature) and leaves `body_sha256`; only then is the body read, bounded by its limit (a `Content-Length` beyond it
+  refused unread, `413`), and its hash compared with the signed `body_sha256` (`401 keyholder-auth` otherwise) before
+  the route sees it. Every other path reads at most 64 KiB before the check, as 4d-1 says.
+- `end`: one per run of the holder (`sealed-reseal-run-unknown`), checked with its `signing_key` in the run's stored set;
+  the same bytes again store nothing, another end is `409 sealed-reseal-run-ended`.
+- Answers: `201`/`200` with `{run, stored, next}` for `start` and `blob`, `{run, stored}` for `end`; `next` is the oldest
+  current `standard` blob of an epoch below the run's whose set names the run's holder as always-on holder (others it
+  cannot decrypt), passing over the run's skips, with the two columns, `dates` and the stored maps from generation 1, or
+  null once none is left or the run ended. `409` for `sealed-reseal-not-pinned`, `-exists`, `-run-ended`; the signature
+  codes `400` as they are; every other refusal `400 sealed-reseal-invalid` with the code as `reason`; `503 scope-locked`.
+  Each path keeps the spawn place of the channel check for its own `ssh-keygen`, as outcomes do (4g-3).
+- Tests: `test/db/migrations-0054.test.ts`, `test/sealed/reseal.test.ts`, the re-seal block of
+  `test/export/export-sealed.test.ts`; each rule red under a mutation (the map's verdict ignored, the set check
+  weakened, the end checks dropped, one map per new hash dropped, the guard without epoch or previous hash, an
+  append-only trigger dropped, a table out of the export, the start or the map without the head check, the map without
+  the holder check, the skip ignored). From round 1 of the review: an unauthenticated upload is refused with at most
+  64 KiB of it read and none seen (red when the body is read before the check); a body other than the signed
+  `body_sha256`; a later generation from a map of an older hash (red without the clause on `gen` − 1); a map from a
+  strict blob and from a blob already in the run's epoch (each red without its check); a skip of another version than
+  the next item.
+- Not built (S2 of the review, decided by the orchestrator): whether the run's holder is also the always-on holder of
+  the old blob's epoch is not checked in `submitMap`; the contract asks for none.
+- Open for 4j-3 (named, not decided here): the holder reads the item answers with `CHANNEL_ANSWER` (j4), which an item
+  of a large document exceeds (its base64 up to about 37 MiB); `VERIFY_ANSWER_BYTES` would fit; and an upload of up to
+  about 27 MiB within the channel's `requestTimeout` of 10 s.
 
 ## 17. Trust levels of statements (E-008, V1–V4 built, rest proposed)
 
