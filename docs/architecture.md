@@ -10206,9 +10206,13 @@ what the source's current version holds (`currentVersionMatching`, `src/domain/s
 copy under the same Message-ID with other content is sighted nowhere: when a forged mail was stored first, the real mail
 found in Sent never marks the forged text as sent; a Sent copy that becomes a new version is sighted for that version only,
 and a later version with other content has no sighting. A foreign copy (another feeder's lane) and a conflict
-record none. A copy the Graph worker does not store again (§10.4 of feeders.md, `duplicate-copy`) is sighted when it is the
-same content (`recordCopySighting`). A Graph mail job queued before V6 names no folder and records none. Condition 3 below
-therefore reads a sighting of the head's source at its current version.
+record none, and so does a feeder that does not own the source. A copy the Graph worker does not store again (§10.4 of
+feeders.md, `duplicate-copy`) is sighted when it is the same content (`recordCopySighting`). Not sighted: a Graph mail job
+queued before V6 (no folder), an item the delegated Graph or the Gmail feeder already knows (`message_known`, skipped before
+the store), a re-check of the Graph worker's watch (`src/feeders/watch.ts`, also when it writes a new version), and so every
+mail stored before V6. Condition 3 below therefore reads a sighting of the head's source at its current version, and a
+sighting written by V6 counts only once V7 has proven it (the checks of §17.9 S2; for example a column V7 adds, empty for
+older rows); whether mail stored before the upgrade is read again for its folder is a question for V7.
 
 | # | Condition (all, in this order) | Basis id when it fails |
 |---|---|---|

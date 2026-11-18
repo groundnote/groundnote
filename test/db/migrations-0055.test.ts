@@ -116,8 +116,15 @@ describe("migration 0055 trust grounds", () => {
 
   it("refuses a manual auto decision whose classification has no ground", () => {
     const db = emptyScope();
-    // The auto guard holds even where the CHECK of classification would be bypassed: its own clause names the ground.
-    expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'decision_auto_guard'").pluck().get()).toContain("'auto-manual-without-trust') WHERE NEW.mode = 'manual' AND NOT EXISTS (SELECT 1 FROM classification c\n    WHERE c.id = NEW.classification_id AND c.trust IS NOT NULL)");
+    insert(db, "source", jamieSource());
+    insert(db, "rule", ruleRow(1));
+    insert(db, "rule_version", version());
+    // The auto guard holds even where the CHECK of classification was bypassed.
+    db.pragma("ignore_check_constraints = ON");
+    const id = Number(insert(db, "classification", classification({ mode: "manual" })).lastInsertRowid);
+    db.pragma("ignore_check_constraints = OFF");
+    insert(db, "rule_version", version({ version: 2, status: "confirmed", reason: "adopted", changed_by: "policy@r11" }));
+    expect(() => insert(db, "decision", autoDecision(id, { mode: "manual" }))).toThrow("auto-manual-without-trust");
   });
 
   it("source_sighting: mail only, exact columns, append-only, one row per version, feeder, mailbox and folder", () => {

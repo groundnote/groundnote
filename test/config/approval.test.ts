@@ -154,6 +154,11 @@ describe("approval config", () => {
         }
       });
 
+      it("operator-mailbox-unread: an IMAP feeder whose login is another account sights nothing", () => {
+        const assistant = { ...(readers.imap as object), username: "assistenz@example.org" };
+        expect(refusalOf(withFeeders([assistant], { operator_mailboxes: [OPERATOR] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
+      });
+
       it("operator-mailbox-unread: another mailbox than the feeder's", () => {
         expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: ["chef@example.org"] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
       });

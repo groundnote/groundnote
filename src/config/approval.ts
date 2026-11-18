@@ -72,8 +72,7 @@ export const Address = z
   .refine((address) => Domain.safeParse(address.split("@")[1]).success, { message: "invalid domain" });
 
 /** The two grounds of architecture.md §17.3 and §17.4, switched on per scope (invariant 17.1.3). */
-export const TRUST_GROUNDS = ["operator-self", "two-sources"] as const;
-export type TrustGround = (typeof TRUST_GROUNDS)[number];
+const TRUST_GROUNDS =["operator-self", "two-sources"] as const;
 
 const ScopePolicy = z
   .object({
@@ -147,13 +146,14 @@ const SENSITIVE: ReadonlySet<string> = new Set(SENSITIVE_CLASSES);
 const MANDATORY: ReadonlySet<string> = new Set([...MANDATORY_EXCEPTIONS, ...STRUCTURE_EXCEPTIONS, ...LINK_END_EXCEPTIONS]);
 
 /** The mailboxes some feeder reads with a sent folder (architecture.md §17.3): Graph `sentitems`, Gmail `SENT`, IMAP `role: "sent"`. */
-export function mailboxesReadWithSent(feeders: readonly FeederConfig[]): ReadonlySet<string> {
+function mailboxesReadWithSent(feeders: readonly FeederConfig[]): ReadonlySet<string> {
   const read = new Set<string>();
   for (const feeder of feeders) {
     if (feeder.kind === "graph") for (const box of feeder.mailboxes.filter((m) => m.folders.includes("sentitems"))) read.add(box.address);
     if (feeder.kind === "graph-delegated" && feeder.folders.includes("sentitems")) read.add(feeder.mailbox);
     if (feeder.kind === "gmail" && feeder.labels.includes("SENT")) read.add(feeder.mailbox);
-    if (feeder.kind === "imap" && feeder.folders.some((folder) => folder.role === "sent")) read.add(feeder.mailbox);
+    // The IMAP runner sights only when the login is the mailbox itself (src/feeders/imap/runner.ts).
+    if (feeder.kind === "imap" && feeder.username.toLowerCase() === feeder.mailbox && feeder.folders.some((folder) => folder.role === "sent")) read.add(feeder.mailbox);
   }
   return read;
 }
