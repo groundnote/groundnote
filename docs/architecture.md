@@ -8879,21 +8879,26 @@ for the review:
   pin, no client certificate: the residual c3 (the endpoint cannot tell the holder from another sender) stands as
   decided under "Cut of 4i-4".
 - d9: one deadline of `HTTPS_TIMEOUT_MS` (10 s) over handshake, body and the whole answer, so an endpoint that answers
-  one byte at a time cannot hold the attempt; the answer is read up to `ENDPOINT_ANSWER_BYTES` (16 KiB) and dropped,
+  one byte at a time cannot hold the attempt (decided by the orchestrator, 2026-11-18); the answer is read up to `ENDPOINT_ANSWER_BYTES` (16 KiB) and dropped,
   read only to see the endpoint finish. Reached is only a 2xx whose answer ended within the bound and the deadline;
   `node:http` follows no redirect.
 - Codes (proposed), returned as the hand-over's answer `Delivery` and never thrown: `sealed-endpoint-unknown` (an id
   outside `release.endpoints`, nothing built or sent), `-key-mismatch`, `-unreachable`, `-redirect`, `-status`,
   `-timeout`, `-answer`. Their events come with 4i-6.
 - c1: one attempt; a failure leaves the outcome `released`, its count and caps spent, and sends no report.
-- An id outside the allowlist is found by the sink, after the journal line: the decision checks the sink against the
-  signed operation, not against the holder file, so such a release spends its count and decrypts for nothing (c1).
-  Whether 4i-6 checks the allowlist before the line, as a denial, is open for the review.
+- The allowlist in the decision (decided by the orchestrator, 2026-11-18, as part of the contract, since the holder
+  file's endpoints are the allowlist): `DecisionDeps.endpoints` is `release.endpoints`, and the sink step of
+  `src/holder/release.ts` denies an `endpoint:<id>` the operation names and the holder file does not, reason `operation`,
+  code `sealed-release-endpoint-unlisted`, before the journal line, so no count or cap is spent and nothing is
+  decrypted. The code is host-caused (`HOST_CAUSED`: the host picks the sink among the operation's), 8 lines per
+  operation and code in 24 hours and one summary line, in the host pot; the bound stays 2 × 65 + 11 × 16 = 306 `denied`
+  lines per operation and day, since the pot holds 64 lines and its summary whatever its codes. The sink's own check
+  (`sealed-endpoint-unknown`) stays as a second line.
 - The report: `SealedDelivery` (holder, release id, op, sink, `delivered_at` when the endpoint's answer ended), signed
   with the `signing_key` under `groundnote-sealed-delivery`, posted once to `/keyholder/v1/deliveries` after
   `ReleaseOutcomes.release` returned, so its spool, which holds the `released` outcome, was sent first; `reported` is
-  true at 201 or 200. A signature that fails throws `sealed-holder-delivery-unsigned` (proposed). Residual for 4i-6:
-  the report has no spool, so when the host did not take the outcome first (away, or the outcome still in the spool)
+  true at 201 or 200. A signature that fails throws `sealed-holder-delivery-unsigned` (proposed). Residual and
+  condition for 4i-6 (decided by the orchestrator, 2026-11-18): the report has no spool, so when the host did not take the outcome first (away, or the outcome still in the spool)
   the host refuses the report (`sealed-report-not-released`) and it is not sent again.
 - Residual (spike S6): the socket's and TLS buffers hold copies of the body until they are collected or overwritten.
 - Tests: `test/holder/sinks.test.ts` against a local TLS endpoint with a key made in the test (no network): the body,
@@ -8905,7 +8910,9 @@ for the review:
   every request body is searched: the endpoint gets the value, the host the outcome and the stored report and never the
   plaintext, no value in the process's output, `state_dir` or the temp directory, every body and value zeroed (red
   without the body's `fill(0)`); a failing endpoint gets one attempt, the outcome stays `released`, the count is spent,
-  no report. The fake host of `test/holder/outcomes.test.ts` moved to `test/holder/release-host-fixtures.ts`, shared by
+  no report. In `test/holder/release-order.test.ts`: an endpoint outside `release.endpoints` denied before the line,
+  nothing spent, 8 lines and one summary line (red with the check gone, and red with the code outside `HOST_CAUSED`).
+  The fake host of `test/holder/outcomes.test.ts` moved to `test/holder/release-host-fixtures.ts`, shared by
   both.
 
 **4i-5 Sink `caller`** (needs 4g-4). The value only as the frame's part beside a `released` outcome, sent again only
