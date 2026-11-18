@@ -263,11 +263,21 @@ describe("E2E black hooks (cloudflare-access)", () => {
   // (elicitation, §17.6); a stateless client cannot give one.
   it("gives MCP no way to approve without the person: MCP JWT refused on the decision route, forged tool name fails, rule_attest without elicitation writes nothing", async () => {
     const w = await world();
-    expect((await callTool(w.mcp, "propose_rule", proposal())).isError).not.toBe(true);
+    // Without a mandatory exception (the digits of the link would raise `uncertain`), so the missing elicitation refuses.
+    expect((await callTool(w.mcp, "propose_rule", proposal({ source: { kind: "jamie", id: MEETING, quote: QUOTE, timestamp_s: 1062, link: null } }))).isError).not.toBe(true);
+    expect(structured(await callTool(w.mcp, "read_rule", { ref: "rule/acme-0001" }))).toMatchObject({ classification: { reasons: ["mode"] } });
 
     const attest = await callTool(w.mcp, "rule_attest", { ref: "rule/acme-0001@1", quote: QUOTE });
     expect(attest.isError).toBe(true);
     expect(attest.structuredContent).toEqual({ error: "human-confirmation-unavailable", approval_url: `${PUBLIC_URL}/approval/rules/acme-0001` });
+
+    // With a mandatory exception the approval page is refused first, as check 6 of attest() does (S9), and nothing is written.
+    expect((await callTool(w.mcp, "propose_rule", proposal({ statement: "Black hooks always need the supplier's delivery time first." }))).isError).not.toBe(true);
+    expect(structured(await callTool(w.mcp, "read_rule", { ref: "rule/acme-0002" }))).toMatchObject({ classification: { reasons: ["uncertain", "mode"] } });
+    const held = await callTool(w.mcp, "rule_attest", { ref: "rule/acme-0002@1", quote: QUOTE });
+    expect(held.isError).toBe(true);
+    expect(held.structuredContent).toEqual({ error: "mandatory-exception", approval_url: `${PUBLIC_URL}/approval/rules/acme-0002` });
+    expect(structured(await callTool(w.mcp, "read_rule", { ref: "rule/acme-0002" }))).toMatchObject({ versions: [{ version: 1, status: "proposed" }], decisions: [] });
 
     const { tools } = await w.mcp.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(TOOLS);

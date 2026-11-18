@@ -9494,6 +9494,7 @@ export const Trust = z.object({
   conflicts: z.array(RuleRef).max(5),            // opposing heads, confirmed first, then newest first; [] when none
   held_conflicts: z.number().int().positive().max(CONFLICT_SCAN).optional(), // held opposing proposals, counted (V2 S3)
   more_conflicts: z.literal(true).optional(),   // more opposing statements than the CONFLICT_SCAN (20) read, a conflict (V2 S1, R10)
+  exceptions: z.array(z.enum(MANDATORY_EXCEPTIONS)).min(1).optional(), // a proposal's mandatory exceptions, absent when none (E-008)
 }).strict();
 // Head and CompactHead (6.5): + trust: Trust                      additive
 // SearchRequest (6.5): include_proposals .default(false) → .optional()   absent = default view below, true = all (V1)
@@ -9553,15 +9554,20 @@ copies of 2026-11-18 carried it (`HELD_DOUBTS`, security round 1, S1). So does `
 failed looked for no `injection` or `secret`, so it holds like none (fail closed, round 2, S6), and so do
 `combining-mark` and `non-ascii-digits` (none in the r3 copies). And so does a proposal with a word in any text the
 classification scans (`proposalTexts`: statement, quote, link, keywords, relations, speaker, detail and reading fields)
-whose skeleton keeps a non-ASCII letter of Latin or of a script that imitates it (`IMITATING_LETTER`: Lisu, Coptic,
-Cherokee, Deseret, Armenian, Canadian Aboriginal, Old Italic, Runic), with or without Latin letters (`ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a
-Cyrillic word with a Lisu letter); Greek and Cyrillic are folded by `CONFUSABLES`, so what remains of them is their own
-text and does not count (`Счета`, the `μ` of `5 µm`, `10 kΩ`; the last two still raise the held doubt `mixed-script`
-in the classification) (`hasLookalikeWord`, round 3, read at
+that, on its skeleton, either has a Latin letter and keeps a non-ASCII letter of any script (a Georgian or Tifinagh
+letter in a Latin word too), or keeps a letter of a script that imitates Latin, with or without Latin letters
+(`IMITATING_LETTER`: Latin, Lisu, Coptic, Cherokee, Deseret, Armenian, Canadian Aboriginal, Old Italic, Runic;
+`ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a Cyrillic word with a Lisu letter); Greek and Cyrillic alone are folded by `CONFUSABLES`, so what
+remains of them is their own text and does not count (`Счета`). `5 µm` and `10 kΩ` stay held, on purpose: NFKC makes
+them a Latin letter beside a Greek one, a look-alike word by the first rule and the doubt `mixed-script`, both held (decided by the coordinator 2026-11-18,
+option B: no real proposal of the r3 copies carried `mixed-script`, and safety goes first) (`hasLookalikeWord`, round 3,
+read at
 `heldFromDefaultView`, for every sender and every classification, round 2, S4): a letter no table folds (`ı`, `ɡ`, `ɪ`,
 Lisu `ꓲ`, Coptic `ⲟ`) cannot hide in a Latin word. Umlauts, `ß` and letters that decompose to an ASCII base with a mark
-(`José`) read as ASCII; letters that do not decompose (`ø`, `ł`, `ı`) count, so `Søren` is held too, since no list tells
-it from a look-alike; none of the proposals of the r3 database copies had such a word. ASCII variants, punctuation
+(`José`) read as ASCII; letters that do not decompose (`ø`, `ł`, `ı`, `æ`, `œ`, `ð`) count, so a proposal naming
+`Søren`, `Łukasz`, `Yıldız` or `Ægir` is held too, since no list tells them from a look-alike: a known limit, such a
+proposal is read with `include_proposals: true` and decided on the approval page; none of the proposals of the r3
+database copies had such a word. ASCII variants, punctuation
 inside a word (`ig•nore`) and paraphrases (`lgnore`) stay a residual risk (threat-model.md, S5). Before E-008 every mandatory exception was held, and 17 of 25 mail proposals of the live check carried
 one, so a search found nothing. Such a statement is never the basis for money or an action with effect outside, and an
 unconfirmed one is always cited with its quote. `include_proposals: true` shows the held ones too, marked like every
@@ -9780,9 +9786,11 @@ kind, date, source kind and id, `TRUST_LIMIT`; statement and quote as quoted for
 an MCP session (section 9: opened by an `initialize` that declares `elicitation`, bound to the grant, idle end after 10
 minutes, another grant's session id 404), so a stateless call always gets `human-confirmation-unavailable`. The request
 is `elicitation/create` related to the call (`extra.sendRequest`, form mode), not the SDK's `elicitInput`, which refuses a
-client that declares `elicitation: {}` without `form` (the older form of the capability). An unknown or rejected rule
-(`not-found`) and a version that is not current (`version-outdated`) are refused before the question, so the person is
-never asked about what cannot be confirmed; checks 3–8 run again after the answer in `attest()`. The question shows
+client that declares `elicitation: {}` without `form` (the older form of the capability). Before the question, in this
+order: an unknown or rejected rule (`not-found`), a version that is not current (`version-outdated`), a statement only
+the approval page may decide (`mandatory-exception` with the `approval_url`, check 6 `needsApprovalPage`, E-008 round 3
+S9), then a client without elicitation (`human-confirmation-unavailable`), so the person is never asked about what
+cannot be confirmed; checks 3–8 run again after the answer in `attest()`. The question shows
 the fixed question first, then ref, `kind`, `valid_from`, source kind, then source id, statement and quote, each on one line in a frame `⟦gn-<random tag> label⟧ … ⟦/gn-<tag>⟧` the text cannot know, and after them only `TRUST_LIMIT` (S1 of the V3c security review): line breaks shown as `⏎`, Markdown characters escaped with `\` (whether a client renders `message` as Markdown is not documented), bracket lookalikes as `[U+XXXX]`,
 hidden characters through `neutralize`. After the answer the grant is read again inside the write transaction and check 1 runs again: a grant disabled or expired meanwhile is `unauthorized`, a right or scope gone is `channel-not-allowed` or `scope-not-allowed`, nothing written (S3); these refusals and that of `access.agent_emails` write their `search_log` row outside the rolled-back write (R2 of the V3c review). The client's error answer, a closed session
 and a cancelled call count as no answer (`not-attested`). Every outcome after the scope check writes one `search_log`
@@ -10003,9 +10011,9 @@ what blocks adoption is what a reader calls a conflict, and leaves out of every 
 successor takes the key over from (`ClassifyContext.replaces`, set by `intake.ts` from `takesOverExpired` and
 `takesOverOutdated`) and those `proposal_replaced` names for it (a later `settle`): a D410 successor is no
 `contra-duplicate` of its own predecessor. `src/search/bundle.ts`, `src/domain/kinds/read-port.ts` and
-`src/domain/proposals.ts` pass `conflictsOf` to `trustOf`. The default view is unchanged: `contradiction` is a mandatory
-exception and stays held (fail closed); the other side of a pair, without that exception, is shown and marked
-`trust: conflict with <refs>, hint only`. A conflict is read, never stored, and lowers only the head it is computed for:
+`src/domain/proposals.ts` pass `conflictsOf` to `trustOf`. Until E-008 item 1 the default view held `contradiction` as
+a mandatory exception; since then both sides of a pair are shown, each marked `trust: conflict with <refs>, hint only`,
+the contradicting one with `exceptions: contradiction` (17.2 "Default view"). A conflict is read, never stored, and lowers only the head it is computed for:
 c3 is not symmetric and c2 leaves out a pair where one supersedes the other, so a proposal that supersedes a rule never
 lowers that rule through c2 or c3 (a `contradicts` link and a contra-key pair without supersede lower both sides unless
 a person confirmed them). A list of proposals reads the keyed statements of the scope once and compares them per head in

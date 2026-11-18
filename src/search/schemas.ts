@@ -19,7 +19,8 @@ const SEARCH_FIELDS = {
   /**
    * Absent (the default view, §17.2): proposals come back marked `trust.level: "unconfirmed"` with their exceptions in
    * `trust.exceptions`, except those held for `injection` or `secret`, a lost quote, a suspect speaker label, a missing
-   * classification or a replacement; `true`: every proposal, marked; `false`: none.
+   * or failed classification, hidden text (mixed scripts, look-alike words, combining marks, non-ASCII digits) or a
+   * replacement; `true`: every proposal, marked; `false`: none.
    */
   include_proposals: z.boolean().optional(),
   limit: z.number().int().min(1).max(50).default(10),

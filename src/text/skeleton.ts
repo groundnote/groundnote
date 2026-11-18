@@ -114,14 +114,25 @@ export function foldLookalikes(text: string): string {
 const IMITATING_LETTER =
   /(?![A-Za-z])[\p{Script=Latin}\p{Script=Lisu}\p{Script=Coptic}\p{Script=Cherokee}\p{Script=Deseret}\p{Script=Armenian}\p{Script=Canadian_Aboriginal}\p{Script=Old_Italic}\p{Script=Runic}]/u;
 
+const WORD = /[\p{L}\p{M}]+/gu;
+const LATIN_LETTER = /\p{Script=Latin}/u;
+const NON_ASCII_LETTER = /(?![A-Za-z])\p{L}/u;
+
 /**
- * Whether the skeleton of a text keeps a letter that imitates Latin (`IMITATING_LETTER`): `ıgnore`, `Iɡnore`, `ꓲgnore`,
- * `Ignⲟre`, `ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a Cyrillic word with a Lisu letter. Generic over these scripts, so no list of glyphs has
- * to keep up. Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark loses the
- * mark, so `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so `Søren` counts.
+ * Whether a word of the text imitates Latin with a letter no table folds, by either of two rules on its skeleton: the
+ * word has a Latin letter and keeps a non-ASCII letter of any script (`ıgnore`, `Iɡnore`, a Georgian or Tifinagh letter in
+ * a Latin word), or it keeps a letter of `IMITATING_LETTER` with or without Latin letters (`ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a Cyrillic
+ * word with a Lisu letter). Generic, so no list of glyphs has to keep up; the list of scripts only adds words without a
+ * Latin letter. Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark loses
+ * the mark, so `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so `Søren`
+ * counts. A Cyrillic or Greek word alone does not count.
  */
 export function hasLookalikeWord(text: string): boolean {
-  return IMITATING_LETTER.test(skeleton(text));
+  const words = text.replace(DEFAULT_IGNORABLE, "").normalize("NFKC").match(WORD) ?? [];
+  return words.some((word) => {
+    const shaped = skeleton(word);
+    return IMITATING_LETTER.test(shaped) || (LATIN_LETTER.test(word) && NON_ASCII_LETTER.test(shaped));
+  });
 }
 
 /**
