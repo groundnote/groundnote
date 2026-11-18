@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- MCP read tools of the sealed store (architecture.md §16.15 5c, D440): `sealed_list` `{scope, subject?, kind?, after?}`
+  and `sealed_resolve` `{ref}` (the scope from the ref) answer what `GET /v1/sealed` and `GET /v1/sealed/resolve` answer,
+  through the same functions, for a person grant with `read`; agent grants are not served them. Their descriptions, and
+  the text of an answer holding a day, say that the days are stated by the host and checked only by
+  `groundnote sealed dates`. No answer holds a value, label or name. The MCP server now lists 22 tools.
+
 - Host readers of the sealed store (architecture.md §16.15 5b, D440): `GET /v1/sealed?scope=&subject=&kind=&after=` lists
   `SealedMeta` 50 per page, one item per entry of its last confirmed version (its newest where none is), and for
   `subject=entity/<id>` also the entries of the entities merged into it, whose ids `merged_from` names;
