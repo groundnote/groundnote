@@ -110,15 +110,20 @@ answers `ok`; it reads all three again before every value and halts when one cha
   `count` or `sealed-reseal-halted` with its reason (`stopped`, `fresh`, `integrity`, `host`, `ended` and others). A
   skip for `sealed-release-hash-pin`, `sealed-dates-mismatch`, `sealed-blob-mismatch`, `sealed-blob-structure` or
   `sealed-dates-pin-behind` raises that alarm as well, once per scope and code until the service restarts. No event
-  carries a value, a label or a subject.
+  carries a value, a label or a subject. The events are made from the run's report once the run ended, so
+  `sealed-reseal-started` carries the time of its end; a run the host keeps going (it decides how many values it
+  hands) stays silent until then, and a crash leaves no event, only the run without an end on the host.
 - **A version that stays denied.** The holder moves its hash pin before the upload, so the host can never serve the
-  old blob after it served the new one. If the upload then fails (the host refuses it because its epoch changed, the
-  request takes longer than 10 s, or the holder's machine stops in between), the pin names a blob the host does not
-  hold: that version is denied with the alarm `sealed-release-hash-pin`, and later runs skip it with the same code.
-  Nothing is lost on the host, which still holds the old blob. `keyholder reset-state` keeps `hash-pins.json` and does
-  not lift it; a new, empty `state_dir`, set up as for a new holder ([Open the key-holder
-  channel](keyholder-channel.md#on-the-always-on-holders-machine)), does, with the limits of a fresh state
-  ([below](#what-stays-risky-on-the-always-on-holders-machine)).
+  old blob after it served the new one. An upload the host answers `503 keyholder-busy` goes again, the same signed
+  upload a minute later, until the run ends. If the upload fails otherwise (the host refuses it because its epoch
+  changed, the request takes longer than 10 s, or the holder's machine stops in between), the pin names a blob the host
+  does not hold: that version is denied with the alarm `sealed-release-hash-pin`, and later runs skip it with the same
+  code. Nothing is lost on the host, which still holds the old blob. Leaving that version denied is the first choice.
+  `keyholder reset-state` keeps `hash-pins.json` and does not lift it. Only a new, empty `state_dir`, set up as for a
+  new holder ([Open the key-holder channel](keyholder-channel.md#on-the-always-on-holders-machine)), does, and it drops
+  every hash pin, highest version, confirmation time and date pin of every scope, with the limits of a fresh state
+  ([below](#what-stays-risky-on-the-always-on-holders-machine)). Keep the old `state_dir` with the service stopped
+  instead of deleting it.
 - **Generation 1 stays.** The host keeps every earlier blob (append-only), so a re-seal takes nothing from whoever
   holds a key of the old epoch and that blob.
 
@@ -148,6 +153,7 @@ These limits stay, by design ([architecture.md §16.8, §16.14 4d-2](../architec
 - **Root on the always-on holder's own machine** reads every `standard` value there the same way, and caps and
   `max_releases` do not bind it. `strict` values stay with the interactive holder, which asks one Touch ID per value on
   its own machine; keep the kinds sealed in `standard` few.
-- **A fresh holder state.** A holder that starts in a new, empty `state_dir` has no hash pins, no highest version and
-  no confirmation times. Until it sees them anew, an older blob with an older confirmation passes the rollback and hash
-  pin checks for a new operation that names its ref.
+- **A fresh holder state.** A holder that starts in a new, empty `state_dir` has no hash pins, no highest version, no
+  confirmation times and no date pins. Until it sees them anew, an older blob with an older confirmation passes the
+  rollback and hash pin checks for a new operation that names its ref, and any validly signed statement of a version's
+  days passes until the holder pins one again.

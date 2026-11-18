@@ -91,7 +91,8 @@ machine](docs/guide/holder-release.md#what-stays-risky-on-the-always-on-holders-
   tell they do not.
 - Root on the always-on holder's own machine reads every `standard` value there; caps and `max_releases` do not bind
   it, and `strict` values stay with the interactive holder.
-- A holder that starts in a new, empty state has no hash pins and no record of the confirmations it saw, so until it
-  sees them anew an older blob with an older confirmation passes its rollback and hash pin checks for a new operation.
+- A holder that starts in a new, empty state has no hash pins, no date pins and no record of the confirmations it saw,
+  so until it sees them anew an older blob with an older confirmation passes its rollback and hash pin checks for a new
+  operation, and any validly signed statement of a version's days passes.
 
 Report a vulnerability of the sealed store the same private way as any other (above).
