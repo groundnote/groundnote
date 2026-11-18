@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import type { LogFields } from "../log.js";
 import { checkBlobStructure } from "../sealed/blob-structure.js";
-import { blobTierAllowed, canonicalJson, parseSignedStatement, verifyScopeStatement } from "../sealed/chain.js";
+import { blobTierAllowed, canonicalJson } from "../sealed/chain.js";
 import { MAX_SKIP_REFS, parseSkipRef, VerifyTask, verifyPath, type AttestationBody, type SkipRef } from "../sealed/channel.js";
-import { blobStrictEpoch, DATES_NAMESPACE, datesEpochCovers, datesMatch } from "../sealed/dates.js";
-import { parseEnvelope, type SealedEnvelope } from "../sealed/envelope.js";
+import type { DatedVersion } from "../sealed/dates.js";
+import type { SealedEnvelope } from "../sealed/envelope.js";
 import { sealedRef } from "../sealed/ref.js";
 import { sshSign } from "../sealed/ssh-signature.js";
-import type { RecipientSet, SealedDates } from "../sealed/statements.js";
+import type { RecipientSet } from "../sealed/statements.js";
+import { envelopeOf, newDates, pinnedDates, withPlaintext } from "./blob-checks.js";
 import { VERIFY_ANSWER, type AnswerRead, type ChannelAnswer } from "./client.js";
 import { HolderError } from "./config.js";
 import type { DecryptPort } from "./decrypt.js";
@@ -153,50 +154,21 @@ type Check = { ok: true } | { ok: false; alarm: VerifyAlarm } | { ok: "defer"; w
 const failed = (alarm: VerifyAlarm): { ok: false; alarm: VerifyAlarm } => ({ ok: false, alarm });
 
 /** The version as served: what a `SealedDates` must name. */
-function servedVersion(deps: VerifyDeps, task: VerifyTask): Parameters<typeof datesMatch>[1] {
+function servedVersion(deps: VerifyDeps, task: VerifyTask): DatedVersion {
   return { instance: deps.instance, scope: task.scope, sid: task.sid, n: task.n, blobSha256: task.blob_sha256, validUntil: task.fields.valid_until, documentDate: task.fields.document_date };
 }
 
 /** S11: a pinned version needs exactly the pinned statement and its days, before anything else is looked at. */
-function pinnedDates(deps: VerifyDeps, task: VerifyTask, pin: DatePin): Check {
-  if (task.dates === null || sha256(task.dates.statement) !== pin.sha256) return failed("sealed-dates-mismatch");
-  const parsed = parseSignedStatement(DATES_NAMESPACE, Buffer.from(task.dates.statement, "utf8"));
-  return parsed.ok && datesMatch(parsed.statement, servedVersion(deps, task)) ? { ok: true } : failed("sealed-dates-mismatch");
+function pinnedDatesCheck(deps: VerifyDeps, task: VerifyTask, pin: DatePin): Check {
+  return pinnedDates(servedVersion(deps, task), task.dates, pin) ? { ok: true } : failed("sealed-dates-mismatch");
 }
 
-/**
- * A statement of a version not pinned (4e-1b): canonical, naming this instance and the served version, not below the
- * blob's strict epoch (S5); one above the own strict pin defers the blob, an epoch absent from the own history (voided)
- * fails; then the signature by a signer of that epoch. Any finding is `sealed-dates-mismatch`; an `ssh-keygen` that
- * cannot be started is passing.
- */
-async function newDates(deps: VerifyDeps, task: VerifyTask, set: RecipientSet, dates: NonNullable<VerifyTask["dates"]>): Promise<Check> {
-  const bytes = Buffer.from(dates.statement, "utf8");
-  const parsed = parseSignedStatement(DATES_NAMESPACE, bytes);
-  if (!parsed.ok || !datesMatch(parsed.statement, servedVersion(deps, task)) || !datesEpochCovers(parsed.statement, blobStrictEpoch(set))) return failed("sealed-dates-mismatch");
-  const statement: SealedDates = parsed.statement;
-  const history = deps.state.pinStore(task.scope).history("strict");
-  if (statement.strict_epoch > (history.at(-1)?.set.epoch ?? 0)) return { ok: "defer", waiting: { tier: "strict", epoch: statement.strict_epoch, dates: true } };
-  const epoch = history.find((pin) => pin.set.epoch === statement.strict_epoch)?.set;
-  if (epoch?.tier !== "strict") return failed("sealed-dates-mismatch");
-  try {
-    const verified = await verifyScopeStatement({ keygen: deps.keygen, instance: deps.instance, scope: task.scope }, epoch, DATES_NAMESPACE, { bytes, signature: dates.signature });
-    return verified.ok ? { ok: true } : failed("sealed-dates-mismatch");
-  } catch (error) {
-    if (passingSshFailure(error)) return { ok: "retry" };
-    // A failure after `ssh-keygen` started (a write to its stdin) is no proof of a passing state: a finding (fail-closed).
-    if (error instanceof Error && "code" in error) return failed("sealed-dates-mismatch");
-    throw error;
-  }
-}
-
-/**
- * Only a failure to start `ssh-keygen` (`spawn`) or to write its files before the start (`mkdtemp`, `open`) says
- * nothing about the statement (security review R1 of 4e-2); its time limit is reported as an invalid signature.
- */
-export function passingSshFailure(error: unknown): boolean {
-  if (!(error instanceof Error) || !("syscall" in error) || typeof error.syscall !== "string") return false;
-  return error.syscall.startsWith("spawn") || error.syscall === "mkdtemp" || error.syscall === "open";
+/** `newDates` of 4e-1b: a finding is `sealed-dates-mismatch`, an epoch above the own strict pin defers the blob. */
+async function newDatesCheck(deps: VerifyDeps, task: VerifyTask, set: RecipientSet, dates: NonNullable<VerifyTask["dates"]>): Promise<Check> {
+  const checked = await newDates(deps, servedVersion(deps, task), set, dates);
+  if (checked.ok === "defer") return { ok: "defer", waiting: { tier: "strict", epoch: checked.epoch, dates: true } };
+  if (checked.ok === false) return failed("sealed-dates-mismatch");
+  return checked;
 }
 
 /**
@@ -221,15 +193,12 @@ function envelopeMatches(envelope: SealedEnvelope, task: VerifyTask): boolean {
 
 /** The own unwrap and P6; the plaintext is zeroed whatever the outcome. */
 async function unwrap(deps: VerifyDeps, task: VerifyTask, blob: Buffer, signal: AbortSignal | undefined): Promise<Check> {
-  const result = await deps.decrypt(blob, task.fields.size_bucket, signal);
+  const result = await withPlaintext(deps.decrypt, blob, task.fields.size_bucket, signal, (plain) => {
+    const envelope = envelopeOf(plain, task.fields.size_bucket);
+    return envelope !== null && envelopeMatches(envelope, task);
+  });
   if (!result.ok) return result.code === "sealed-blob-decrypt-transient" ? { ok: "retry" } : failed(result.code);
-  try {
-    if (result.plain.length !== task.fields.size_bucket) return failed("envelope-mismatch");
-    const parsed = parseEnvelope(result.plain);
-    return parsed.ok && envelopeMatches(parsed.envelope, task) ? { ok: true } : failed("envelope-mismatch");
-  } finally {
-    result.plain.fill(0);
-  }
+  return result.value ? { ok: true } : failed("envelope-mismatch");
 }
 
 /** Every check before the decryption, in the order of 4e-2 and S11; `pin` is the date pin to write once they passed. */
@@ -237,7 +206,7 @@ async function beforeDecryption(deps: VerifyDeps, task: VerifyTask, blob: Buffer
   const none = (check: Check): { check: Check; pin: null } => ({ check, pin: null });
   const datePin = deps.state.datePins().find((pin) => pin.scope === task.scope && pin.sid === task.sid && pin.n === task.n);
   if (datePin !== undefined) {
-    const pinned = pinnedDates(deps, task, datePin);
+    const pinned = pinnedDatesCheck(deps, task, datePin);
     if (pinned.ok !== true) return none(pinned);
   }
   // A scope not yet served, or a set above the own pin: an honest host may run ahead, so the blob waits for the pin.
@@ -254,7 +223,7 @@ async function beforeDecryption(deps: VerifyDeps, task: VerifyTask, blob: Buffer
   if (!structure.ok) return none(failed(structure.code));
   if (!blobTierAllowed(strict, task.fields.kind, task.tier).ok) return none(failed("sealed-blob-floor"));
   if (datePin !== undefined || task.dates === null) return none({ ok: true });
-  const dates = await newDates(deps, task, set, task.dates);
+  const dates = await newDatesCheck(deps, task, set, task.dates);
   return { check: dates, pin: dates.ok === true ? { scope: task.scope, sid: task.sid, n: task.n, sha256: sha256(task.dates.statement) } : null };
 }
 
