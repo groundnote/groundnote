@@ -244,6 +244,12 @@ describe("P1 no update reaches a committed row", () => {
     return typeof clock === "string" && clock >= String(row.clock_from) && onlyChanges(changed, ["clock_from", "settled_at", "outcome"]);
   }
 
+  /** Trust asks (0052): an open ask is closed once; `trust_ask_decision` may still refuse a decision of another rule or kind. */
+  function isAskCloseOnce(table: string, row: Row, next: Map<string, unknown>, changed: ReadonlySet<string>): boolean {
+    if (table !== "trust_ask" || row.closed_at !== null) return false;
+    return after(row, next, "closed_at") !== null && onlyChanges(changed, ["closed_at", "closed_by", "outcome", "decision_id"]);
+  }
+
   it("aborts with append-only, whatever the columns and values, the redacted values included", () => {
     fc.assert(
       fc.property(update, (u) => {
@@ -263,7 +269,7 @@ describe("P1 no update reaches a committed row", () => {
             next.set(column.name, choice.value === SAME ? (row[column.name] ?? null) : integerOnly ? 1 : choice.value);
           }
           const changed = changedColumns(u.table, row, next);
-          const allowed = isEndOnce(u.table, row, next, changed) || isDecideOnce(u.table, row, next, changed, tombstoned) || isIdentifierEndOnce(u.table, row, next, changed) || isHoldOpen(u.table, row, next, changed);
+          const allowed = isEndOnce(u.table, row, next, changed) || isDecideOnce(u.table, row, next, changed, tombstoned) || isIdentifierEndOnce(u.table, row, next, changed) || isHoldOpen(u.table, row, next, changed) || isAskCloseOnce(u.table, row, next, changed);
           const names = [...next.keys()];
           const where = whereRow(db, u.table, row);
           const statement = db.prepare(`UPDATE "${u.table}" SET ${names.map((n) => `"${n}" = ?`).join(", ")} WHERE ${where.sql}`);
@@ -272,7 +278,7 @@ describe("P1 no update reaches a committed row", () => {
             // Allowed by the guard; only the column's own constraints may still refuse the value: a CHECK,
             // or NOT NULL for a NULL status, which the guard's `NEW.status <> 'open'` lets through as unknown.
             if (error !== null) {
-              expect(error).toMatch(/CHECK|NOT NULL constraint failed: move_request\.status/);
+              expect(error).toMatch(/CHECK|NOT NULL constraint failed: move_request\.status|ask-decision-mismatch|FOREIGN KEY/);
               expect(allRows(db, u.table)).toEqual(rows);
             }
             return;
