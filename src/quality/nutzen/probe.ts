@@ -34,15 +34,21 @@ export function useSearchPort(db: Db, deps: UseSearchDeps): UseSearchPort {
         limit: USE_LIMIT,
         cross_scope: false,
         as_of: null,
-        include_proposals: proposals,
+        // the default request has no key: the default view of §17.2 (V5), not the explicit `false`
+        ...(proposals ? { include_proposals: true } : {}),
         kinds: [...ENTRY_KINDS],
         ...(purpose === "message" ? { purpose } : {}),
       });
       const answer = await search({ scopes: { open: () => db }, settings, stages: { b: deps.b, c: null }, now: () => now, log: deps.log, output }, USE_CALLER, request);
       const heads = answer.bundles.map(({ head }): UseHead =>
         isPassageHead(head)
-          ? { ref: head.ref, passage: true, source: { kind: head.source.kind, id: head.source.id, quote: head.text, redacted: false } }
-          : { ref: head.ref, passage: false, source: { kind: head.source.kind, id: head.source.id, quote: head.source.quote, redacted: head.source.redacted !== undefined } },
+          ? { ref: head.ref, passage: true, source: { kind: head.source.kind, id: head.source.id, quote: head.text, redacted: false }, trust: null }
+          : {
+              ref: head.ref,
+              passage: false,
+              source: { kind: head.source.kind, id: head.source.id, quote: head.source.quote, redacted: head.source.redacted !== undefined },
+              trust: head.trust.level,
+            },
       );
       return { heads, stageB: answer.stages.b.state };
     },

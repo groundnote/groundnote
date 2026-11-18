@@ -134,8 +134,23 @@ frozen measure would drift without a code change.
 
 `include_proposals: true` for the four metrics (§7.7): the watch measures whether the search finds the
 statement; how much is approved is a number of its own. Every positive case is asked a second time with an
-agent's default request (`include_proposals: false`); its top-5 hits are the reported `default_top5`: what an
+agent's default request; its top-5 hits are the reported `default_top5`: what an
 agent sees today without approvals. No alarm rests on it.
+
+**From V5 (architecture.md §17.8, built 2026-11-18).** The default request has no `include_proposals` key, so the
+default view of §17.2 answers (proposals marked `unconfirmed`, some held for a person, confirmed heads first).
+`default_top1` and `default_top5` are metrics with an alarm (as `top1`/`top5`), but only against a baseline set
+after V5: a baseline of `v: 1` has neither. Reported beside them: `default_confirmed_share` (top-5 heads of the
+default request with level `confirmed`) and `unconfirmed_off_target` (unconfirmed or disputed rank-1 heads of the
+default request that hit no expected statement). The refs of the unconfirmed or disputed top-5 heads of the default
+request go into the history line (`unconfirmed_refs`, ids only); the next run reads in its own copy a person's newest
+verdict on each at or after the version shown (`src/quality/nutzen/verdicts.ts`): confirmed or reviewed is right,
+rejected or revoked wrong (`unconfirmed_wrong`), none or a ref gone is `unconfirmed_unjudged`. `unconfirmed_wrong`
+alarms only from 20 judged heads, in the run and in the baseline, and is compared with the baseline's share across
+frozen copies (the verdicts come from a later copy than the heads): one head more than the share predicts is drift,
+two loud. Stage 2 answers in the shape hq reads (§4): the four case metrics and `default_top5`, now from the default
+request; the other numbers stay with stage 1 until hq reads them, and the verdicts need the previous run's refs,
+which never leave the server.
 
 Stage 1 measures stage a by default (§7.8); a comparison run with `--stages ab --model <id>` needs stage b
 on every search, and a search without it ends the scope with `stage-b-missing`, never with stage-a numbers.
@@ -230,13 +245,17 @@ more lost cases. So the tolerance is counted in cases:
 | `top1`, `top5` | 1 hit fewer than baseline | 2 or more hits fewer |
 | `false_hits` | 1 more | 2 or more more |
 | `quote_fidelity` | – | any head fewer (target 1, intake guarantees it) |
+| `default_top1`, `default_top5` (V5, baseline of `v: 2` only) | 1 hit fewer | 2 or more hits fewer |
+| `unconfirmed_wrong` (V5, from 20 judged heads in run and baseline) | 1 wrong head more than the baseline's share | 2 or more |
 
 One case is about 3 points at 30 cases; a single flip can come from a float tie in the embedder, two
 cannot be explained that way. Exit codes: 0 ok, 1 loud, 2 no valid baseline, 3 unstable, 64 usage,
 65 case file invalid, 69 frozen copy, model, stage b or vectors missing. The weekly automation on the mini
 (separate) turns exit 1, 2 and 3 into a loud message.
 
-History line (one per scope and run, numbers, hashes and case ids only):
+History line (one per scope and run, numbers, hashes and case ids only; from V5 `v: 2` with the six metrics, the
+numbers of §2.3 "From V5" and `unconfirmed_refs`, the refs of the unconfirmed heads shown, ids without text; lines of
+`v: 1` stay readable, `eval/nutzen/history.ts`):
 
 ```ts
 const HistoryLine = z.object({

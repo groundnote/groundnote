@@ -1,14 +1,14 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendHistory, writePrivate, type HistoryLine } from "../../../eval/nutzen/history.js";
+import { appendHistory, baselineOf, historyOf, writePrivate, type HistoryLineV2 } from "../../../eval/nutzen/history.js";
 import { main, type RunDeps } from "../../../eval/nutzen/run.js";
 import { UseSetError } from "../../../src/quality/nutzen/cases.js";
 import { tempDir } from "../../support/db.js";
 
 const f = (numerator: number, denominator: number) => ({ numerator, denominator });
-const LINE: HistoryLine = {
-  v: 1,
+const LINE: HistoryLineV2 = {
+  v: 2,
   at: "2026-11-17T06:00:00.000Z",
   scope: "acme",
   commit: "0".repeat(40),
@@ -18,11 +18,33 @@ const LINE: HistoryLine = {
   stages: "a",
   model: null,
   cases: { question: 1, mail: 0, negative: 0 },
-  metrics: { top1: f(1, 1), top5: f(1, 1), quote_fidelity: f(1, 1), false_hits: f(0, 0) },
-  reported: { by_art: { question: { top1: f(1, 1), top5: f(1, 1) }, mail: { top1: f(0, 0), top5: f(0, 0) } }, recall_at_5: f(1, 1), default_top5: f(0, 1), wrong_top1_message: f(0, 0), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: 1 },
+  metrics: { top1: f(1, 1), top5: f(1, 1), quote_fidelity: f(1, 1), false_hits: f(0, 0), default_top1: f(0, 1), default_top5: f(0, 1) },
+  reported: {
+    by_art: { question: { top1: f(1, 1), top5: f(1, 1) }, mail: { top1: f(0, 0), top5: f(0, 0) } },
+    recall_at_5: f(1, 1),
+    default_confirmed_share: f(0, 1),
+    unconfirmed_off_target: f(1, 1),
+    unconfirmed_wrong: f(0, 0),
+    unconfirmed_unjudged: 0,
+    wrong_top1_message: f(0, 0),
+    fidelity_source_unknown: 0,
+    stage_b_ran: 0,
+    vectors_missing: 0,
+    duration_ms: 1,
+  },
   verdict: "no-baseline",
   changed: { lost: [], won: [] },
   top5_hits: ["gu-fixture-one"],
+  unconfirmed_refs: ["rule/acme-0001@1"],
+};
+
+/** A line as written before V5: `default_top5` reported, no refs. */
+const LINE_V1 = {
+  ...LINE,
+  v: 1,
+  metrics: { top1: f(1, 1), top5: f(1, 1), quote_fidelity: f(1, 1), false_hits: f(0, 0) },
+  reported: { by_art: LINE.reported.by_art, recall_at_5: f(1, 1), default_top5: f(0, 1), wrong_top1_message: f(0, 0), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: 1 },
+  unconfirmed_refs: undefined,
 };
 
 function ownDir(): string {
@@ -52,6 +74,21 @@ describe("the files of stage 1 (SCHNITT §3.1, security review S3, S4)", () => {
     expect(() => {
       appendHistory(dir, LINE);
     }).toThrow("verlauf.jsonl must be mode 600");
+  });
+
+  it("reads a history line written before V5 beside a new one; its baseline has no default request and no verdicts (§17.8)", () => {
+    const dir = ownDir();
+    writeFileSync(join(dir, "verlauf.jsonl"), `${JSON.stringify(LINE_V1)}\n`, { mode: 0o600 });
+    appendHistory(dir, LINE);
+    const lines = historyOf(dir, "acme");
+    expect(lines.map(({ line, entry }) => [line, entry.v])).toEqual([
+      [1, 1],
+      [2, 2],
+    ]);
+    const [old, current] = lines.map(({ entry }) => baselineOf(entry, new Date(LINE.at)));
+    expect(old).toMatchObject({ v: 1, metrics: LINE_V1.metrics });
+    expect(old).not.toHaveProperty("unconfirmed_wrong");
+    expect(current).toMatchObject({ v: 2, metrics: LINE.metrics, unconfirmed_wrong: f(0, 0) });
   });
 
   it("writePrivate replaces a stale temporary file or link instead of writing through it", () => {

@@ -13,11 +13,12 @@ import { ScopeName } from "../../src/config/scope-name.js";
 import type { Logger } from "../../src/log.js";
 import { evalDirOf } from "../../src/quality/eval-set.js";
 import { loadUseCases, useDirOf, UseSetError, useScopes, checkPrivateDir } from "../../src/quality/nutzen/cases.js";
-import { compareUse } from "../../src/quality/nutzen/compare.js";
+import { compareUse, type Measured } from "../../src/quality/nutzen/compare.js";
 import { measureUse, sameRanking, type UseNumbers } from "../../src/quality/nutzen/measure.js";
 import { useQuotePort, useSearchPort } from "../../src/quality/nutzen/probe.js";
+import { judgeShown, type UseVerdicts } from "../../src/quality/nutzen/verdicts.js";
 import type { Fraction } from "../../src/quality/suites.js";
-import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type HistoryLine } from "./history.js";
+import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type Baseline, type HistoryLine, type HistoryLineV2 } from "./history.js";
 import { freeze, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
 
 export const EXIT = { ok: 0, loud: 1, noBaseline: 2, unstable: 3, usage: 64, cases: 65, missing: 69, failed: 70 } as const;
@@ -54,7 +55,7 @@ export class CountingLogger implements Logger {
 
 const frac = (f: Fraction): string => `${String(f.numerator)}/${String(f.denominator)}`;
 
-function numbersLine(scope: string, verdict: string, what: UseStages, n: UseNumbers, durationMs: number): string {
+function numbersLine(scope: string, verdict: string, what: UseStages, n: UseNumbers, judged: UseVerdicts, durationMs: number): string {
   const r = n.reported;
   return [
     scope,
@@ -68,12 +69,17 @@ function numbersLine(scope: string, verdict: string, what: UseStages, n: UseNumb
     `top5=${frac(n.metrics.top5)}`,
     `quote_fidelity=${frac(n.metrics.quote_fidelity)}`,
     `false_hits=${frac(n.metrics.false_hits)}`,
+    `default_top1=${frac(n.metrics.default_top1)}`,
+    `default_top5=${frac(n.metrics.default_top5)}`,
     `question.top1=${frac(n.by_art.question.top1)}`,
     `question.top5=${frac(n.by_art.question.top5)}`,
     `mail.top1=${frac(n.by_art.mail.top1)}`,
     `mail.top5=${frac(n.by_art.mail.top5)}`,
     `recall_at_5=${frac(r.recall_at_5)}`,
-    `default_top5=${frac(r.default_top5)}`,
+    `default_confirmed_share=${frac(r.default_confirmed_share)}`,
+    `unconfirmed_wrong=${frac(judged.unconfirmed_wrong)}`,
+    `unconfirmed_unjudged=${String(judged.unconfirmed_unjudged)}`,
+    `unconfirmed_off_target=${frac(r.unconfirmed_off_target)}`,
     `wrong_top1_message=${frac(r.wrong_top1_message)}`,
     `fidelity_source_unknown=${String(r.fidelity_source_unknown)}`,
     `stage_b_ran=${String(r.stage_b_ran)}`,
@@ -86,8 +92,19 @@ function sha256Of(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-/** The two passes of one scope; the run directory is gone when this returns or throws. */
-async function measureTwice(deps: RunDeps, scope: string, what: UseStages, log: Logger, fallbackAt: Date, cases: Parameters<typeof measureUse>[1]): Promise<{ first: UseNumbers; stable: boolean }> {
+/**
+ * The two passes of one scope, and the verdicts on the heads the previous run showed unconfirmed (`shown`), read from
+ * this copy (§17.8); the run directory is gone when this returns or throws.
+ */
+async function measureTwice(
+  deps: RunDeps,
+  scope: string,
+  what: UseStages,
+  log: Logger,
+  fallbackAt: Date,
+  cases: Parameters<typeof measureUse>[1],
+  shown: readonly string[],
+): Promise<{ first: UseNumbers; stable: boolean; judged: UseVerdicts }> {
   const useDir = useDirOf(deps.evalDir);
   const runDir = makeRunDir(useDir);
   try {
@@ -100,7 +117,7 @@ async function measureTwice(deps: RunDeps, scope: string, what: UseStages, log: 
       const first = await measureUse(scope, cases, ports, fallbackAt, requireB);
       const second = first.ok ? await measureUse(scope, cases, ports, fallbackAt, requireB) : first;
       if (!first.ok || !second.ok) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
-      return { first: first.numbers, stable: sameRanking(first.numbers, second.numbers) };
+      return { first: first.numbers, stable: sameRanking(first.numbers, second.numbers), judged: judgeShown(opened.db, shown) };
     } finally {
       opened.close();
     }
@@ -129,14 +146,22 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
   const frozen = join(scopeDir, FROZEN_FILE);
   if (meta === null || !existsSync(frozen)) throw new UseRunError("frozen-missing", `scope ${scope}: no frozen copy; run freeze first`);
   if (sha256Of(frozen) !== meta.sha256) throw new UseRunError("frozen-missing", `scope ${scope}: ${FROZEN_FILE} does not match frozen.json; freeze again`);
-  const { first, stable } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases);
+  const { first, stable, judged } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases, shownBefore(useDir, scope));
   const durationMs = Math.round(performance.now() - started);
-  const measured = { cases_sha256: loaded.sha256, frozen_sha256: meta.sha256, stages: what.stages, model: what.model, metrics: first.metrics, top5_hits: first.top5_hits };
-  const comparison = compareUse(readBaseline(scopeDir, scope), measured);
+  const measured: Measured = {
+    cases_sha256: loaded.sha256,
+    frozen_sha256: meta.sha256,
+    stages: what.stages,
+    model: what.model,
+    metrics: first.metrics,
+    top5_hits: first.top5_hits,
+    unconfirmed_wrong: judged.unconfirmed_wrong,
+  };
+  const comparison = compareUse(measuredOf(readBaseline(scopeDir, scope)), measured);
   const verdict = stable ? comparison.verdict : "unstable";
   const { commit, dirty } = deps.commit();
-  const line: HistoryLine = {
-    v: 1,
+  const line: HistoryLineV2 = {
+    v: 2,
     at: deps.now().toISOString(),
     scope,
     commit,
@@ -147,16 +172,31 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     model: what.model,
     cases: first.cases,
     metrics: first.metrics,
-    reported: { by_art: first.by_art, ...first.reported, duration_ms: durationMs },
+    reported: { by_art: first.by_art, ...first.reported, ...judged, duration_ms: durationMs },
     verdict,
     changed: comparison.changed,
     top5_hits: first.top5_hits,
+    unconfirmed_refs: first.unconfirmed_refs,
   };
   appendHistory(useDir, line);
-  deps.out(numbersLine(scope, verdict, what, first, durationMs));
+  deps.out(numbersLine(scope, verdict, what, first, judged, durationMs));
   const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
-  return { code, summary: summaryOf(scope, verdict, first.metrics, first.reported.default_top5) };
+  return { code, summary: summaryOf(scope, verdict, first.metrics, first.metrics.default_top5) };
 }
+
+/** The unconfirmed heads the scope's previous run showed; a line before V5 kept none (§17.8: the verdicts lag one run). */
+function shownBefore(useDir: string, scope: string): string[] {
+  const previous = historyOf(useDir, scope).at(-1)?.entry;
+  return previous?.v === 2 ? previous.unconfirmed_refs : [];
+}
+
+function measuredOf(baseline: Baseline | null): Measured | null {
+  if (baseline === null) return null;
+  return { ...baseline, unconfirmed_wrong: baseline.v === 2 ? baseline.unconfirmed_wrong : null };
+}
+
+/** `default_top5` of a line: a metric from V5 on, before it reported over `include_proposals: false`. */
+const defaultTop5Of = (entry: HistoryLine): Fraction => (entry.v === 2 ? entry.metrics.default_top5 : entry.reported.default_top5);
 
 /** The exit code of an error; the message is printed only for our own errors, which never carry a value. */
 function failure(deps: RunDeps, scope: string, error: unknown): number {
@@ -227,7 +267,7 @@ function report(deps: RunDeps, only: string | undefined, last: number): number {
         frac(entry.metrics.top5),
         frac(entry.metrics.quote_fidelity),
         frac(entry.metrics.false_hits),
-        frac(entry.reported.default_top5),
+        frac(defaultTop5Of(entry)),
         entry.verdict,
       ]);
     const table = [REPORT_HEADER, ...rows];

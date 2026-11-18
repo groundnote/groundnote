@@ -9874,10 +9874,10 @@ No holder code and no caller; nothing switches on.
   of a large document exceeds (its base64 up to about 37 MiB); `VERIFY_ANSWER_BYTES` would fit; and an upload of up to
   about 27 MiB within the channel's `requestTimeout` of 10 s.
 
-## 17. Trust levels of statements (E-008, V1–V4 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1–V5 built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10370,6 +10370,18 @@ right, rejected or revoked is wrong. Lag of one run: the history keeps per run t
 (ids only, no text; SCHNITT §1 "numbers and case ids" grows by refs). Stage 1 reads the verdicts from the next frozen
 copy, stage 2 from the live snapshot. A rising `unconfirmed_wrong` leads a person to a stricter config (M2), never to an
 automatic change (E-008 item 5).
+
+As built (V5, `eval/nutzen/SCHNITT.md` §2.3 "From V5"): the top-5 heads and `unconfirmed_*` are those of the default
+request of positive cases (what an agent sees); `default_confirmed_share` and `unconfirmed_off_target` likewise. A
+verdict is a person's newest decision (`origin = 'grant'`, `person:*`, `confirm`/`review` right, `reject`/`revoke`
+wrong) on the statement at or after the version shown (`src/quality/nutzen/verdicts.ts`); a ref whose version is gone
+is unjudged. The alarm compares the run's wrong heads with what the baseline's share predicts for its judged heads,
+one head more drift, two loud, read across frozen copies. History and baseline are `v: 2` (`eval/nutzen/history.ts`);
+lines and baselines of `v: 1` stay readable, and `default_top1`/`default_top5` alarm only against a baseline of
+`v: 2`. Stage 2 is not as written: its answer keeps the shape hq's reader checks key by key (`groundnote-lesen
+nutzen`), with `default_top5` now from the default request; the other numbers of this table are stage 1's until hq
+reads them (a change in hq with its root step), and stage 2 reads no verdicts, since the previous run's refs never
+leave the server.
 
 ### 17.9 Security answers (for the security review of V1, V3a–V3c, V4, V6–V9)
 

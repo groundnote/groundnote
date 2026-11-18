@@ -1,4 +1,5 @@
 import type { QuoteCheck } from "../../domain/quote-check.js";
+import type { TrustLevel } from "../../trust/schemas.js";
 import type { Fraction } from "../suites.js";
 import type { UseCase } from "./cases.js";
 import { hits, hitsAny } from "./match.js";
@@ -17,6 +18,8 @@ export interface UseHead {
   ref: string;
   passage: boolean;
   source: { kind: string; id: string; quote: string; redacted: boolean };
+  /** `trust.level` of an entry head (architecture.md §17.2); null for a passage. */
+  trust: TrustLevel | null;
 }
 
 export interface UseSearchAnswer {
@@ -27,7 +30,10 @@ export interface UseSearchAnswer {
 }
 
 export interface UseSearchPort {
-  /** `proposals`: whether proposed entries count (`include_proposals`); the four metrics take them, `default_top5` does not. */
+  /**
+   * `proposals`: true asks with `include_proposals: true` (the four case metrics); false asks an agent's default request,
+   * without the key, so the default view of architecture.md §17.2 answers (`default_*`, §17.8).
+   */
   search(scope: string, text: string, purpose: UsePurpose, now: Date, proposals: boolean): Promise<UseSearchAnswer>;
 }
 
@@ -42,7 +48,8 @@ export interface UsePorts {
   vectorsMissing(): number;
 }
 
-export const METRICS = ["top1", "top5", "quote_fidelity", "false_hits"] as const;
+/** The metrics with an alarm; `default_top1` and `default_top5` are the agent's default request (§17.8, V5). */
+export const METRICS = ["top1", "top5", "quote_fidelity", "false_hits", "default_top1", "default_top5"] as const;
 export type UseMetric = (typeof METRICS)[number];
 
 export interface UseCounts {
@@ -58,8 +65,10 @@ export interface UseNumbers {
   by_art: { question: { top1: Fraction; top5: Fraction }; mail: { top1: Fraction; top5: Fraction } };
   reported: {
     recall_at_5: Fraction;
-    /** top5 over confirmed heads only (`include_proposals: false`); the default view of §17.2 is measured from V5 on. */
-    default_top5: Fraction;
+    /** Top-5 heads of the default request with level `confirmed`, over all of them. */
+    default_confirmed_share: Fraction;
+    /** Unconfirmed or disputed rank-1 heads of the default request that hit no expected statement, over all of them. */
+    unconfirmed_off_target: Fraction;
     wrong_top1_message: Fraction;
     fidelity_source_unknown: number;
     stage_b_ran: number;
@@ -69,6 +78,8 @@ export interface UseNumbers {
   top5_hits: string[];
   /** Top-5 entry refs per case: two passes must agree on them. */
   ranked: Record<string, string[]>;
+  /** Refs of the unconfirmed or disputed top-5 heads of the default request, sorted and once: the next run reads their verdicts. */
+  unconfirmed_refs: string[];
 }
 
 export type UseMeasure = { ok: true; numbers: UseNumbers } | { ok: false; error: "stage-b-missing" | "time-budget" };
@@ -90,12 +101,35 @@ export function purposeOf(item: UseCase): UsePurpose {
 function emptyNumbers(): UseNumbers {
   return {
     cases: { question: 0, mail: 0, negative: 0 },
-    metrics: { top1: fraction(), top5: fraction(), quote_fidelity: fraction(), false_hits: fraction() },
+    metrics: { top1: fraction(), top5: fraction(), quote_fidelity: fraction(), false_hits: fraction(), default_top1: fraction(), default_top5: fraction() },
     by_art: { question: { top1: fraction(), top5: fraction() }, mail: { top1: fraction(), top5: fraction() } },
-    reported: { recall_at_5: fraction(), default_top5: fraction(), wrong_top1_message: fraction(), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0 },
+    reported: {
+      recall_at_5: fraction(),
+      default_confirmed_share: fraction(),
+      unconfirmed_off_target: fraction(),
+      wrong_top1_message: fraction(),
+      fidelity_source_unknown: 0,
+      stage_b_ran: 0,
+      vectors_missing: 0,
+    },
     top5_hits: [],
     ranked: {},
+    unconfirmed_refs: [],
   };
+}
+
+const UNCONFIRMED: ReadonlySet<TrustLevel | null> = new Set<TrustLevel | null>(["unconfirmed", "conflict"]);
+
+/** The default request of a positive case (§17.8): what an agent sees without `include_proposals`, and how much of it is confirmed. */
+function countDefault(out: UseNumbers, item: UseCase, top: readonly UseHead[], unconfirmed: Set<string>): void {
+  const first = top[0];
+  count(out.metrics.default_top1, first !== undefined && hitsAny(first.source, item.expected));
+  count(out.metrics.default_top5, top.some((head) => hitsAny(head.source, item.expected)));
+  for (const head of top) {
+    count(out.reported.default_confirmed_share, head.trust === "confirmed");
+    if (UNCONFIRMED.has(head.trust)) unconfirmed.add(head.ref);
+  }
+  if (first !== undefined && UNCONFIRMED.has(first.trust)) count(out.reported.unconfirmed_off_target, !hitsAny(first.source, item.expected));
 }
 
 function countPositive(out: UseNumbers, item: UseCase, top: readonly UseHead[]): void {
@@ -124,6 +158,7 @@ const topOf = (answer: UseSearchAnswer): UseHead[] => answer.heads.filter((head)
 export async function measureUse(scope: string, cases: readonly UseCase[], ports: UsePorts, fallbackAt: Date, requireB: boolean, stop: () => boolean = () => false): Promise<UseMeasure> {
   const out = emptyNumbers();
   const checked = new Map<string, QuoteCheck>();
+  const unconfirmed = new Set<string>();
   for (const item of cases) {
     if (stop()) return { ok: false, error: "time-budget" };
     const now = item.at === undefined ? fallbackAt : new Date(item.at);
@@ -140,7 +175,7 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
       const plain = await ports.search.search(scope, item.text, purposeOf(item), now, false);
       if (requireB && plain.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
       if (plain.stageB === "ran") out.reported.stage_b_ran += 1;
-      count(out.reported.default_top5, topOf(plain).some((head) => hitsAny(head.source, item.expected)));
+      countDefault(out, item, topOf(plain), unconfirmed);
     }
     for (const head of top) {
       if (!QUOTED_SOURCES.has(head.source.kind) || head.source.redacted) continue;
@@ -151,6 +186,7 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
     }
   }
   out.top5_hits.sort();
+  out.unconfirmed_refs = [...unconfirmed].sort();
   out.reported.vectors_missing = ports.vectorsMissing();
   return { ok: true, numbers: out };
 }
