@@ -3,8 +3,10 @@
 Measures every week whether an agent finds a statement from a mail or a meeting by itself when a fitting
 question or incoming mail arrives: the real `search()` with stage a, as the server runs it (a comparison
 run adds stage b with an allowed model), never stage c, on a frozen copy of a real scope file, on the code
-of the current checkout. The four metrics count proposed statements; `default_top5` is top5 with an
-agent's default request, which leaves proposals out. The cut and its decisions are in
+of the current checkout. The four metrics count proposed statements; `default_top1` and `default_top5`
+ask an agent's default request, which shows proposals marked unconfirmed and holds some for a person
+(architecture.md §17.2, §17.8). A run keeps the refs of the unconfirmed heads it showed and reads, in the
+next run's copy, how many of them a person rejected or revoked (`unconfirmed_wrong`). The cut and its decisions are in
 [SCHNITT.md](SCHNITT.md); the core is `src/quality/nutzen/`.
 
 Cases and copies live **with the operator, never in a repository**, below `GROUNDNOTE_EVAL_DIR`

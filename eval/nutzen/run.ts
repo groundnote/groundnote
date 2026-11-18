@@ -13,11 +13,12 @@ import { ScopeName } from "../../src/config/scope-name.js";
 import type { Logger } from "../../src/log.js";
 import { evalDirOf } from "../../src/quality/eval-set.js";
 import { loadUseCases, useDirOf, UseSetError, useScopes, checkPrivateDir } from "../../src/quality/nutzen/cases.js";
-import { compareUse } from "../../src/quality/nutzen/compare.js";
+import { compareUse, type Measured, type WrongVerdict } from "../../src/quality/nutzen/compare.js";
 import { measureUse, sameRanking, type UseNumbers } from "../../src/quality/nutzen/measure.js";
 import { useQuotePort, useSearchPort } from "../../src/quality/nutzen/probe.js";
+import { judgeShown, type UseVerdicts } from "../../src/quality/nutzen/verdicts.js";
 import type { Fraction } from "../../src/quality/suites.js";
-import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type HistoryLine } from "./history.js";
+import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type Baseline, type HistoryLine, type HistoryLineV2 } from "./history.js";
 import { freeze, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
 
 export const EXIT = { ok: 0, loud: 1, noBaseline: 2, unstable: 3, usage: 64, cases: 65, missing: 69, failed: 70 } as const;
@@ -54,11 +55,12 @@ export class CountingLogger implements Logger {
 
 const frac = (f: Fraction): string => `${String(f.numerator)}/${String(f.denominator)}`;
 
-function numbersLine(scope: string, verdict: string, what: UseStages, n: UseNumbers, durationMs: number): string {
+function numbersLine(scope: string, verdict: string, wrong: WrongVerdict, what: UseStages, n: UseNumbers, judged: UseVerdicts, durationMs: number): string {
   const r = n.reported;
   return [
     scope,
     `verdict=${verdict}`,
+    `wrong_verdict=${wrong}`,
     `stages=${what.stages}`,
     ...(what.model === null ? [] : [`model=${what.model}`]),
     `cases.question=${String(n.cases.question)}`,
@@ -68,12 +70,17 @@ function numbersLine(scope: string, verdict: string, what: UseStages, n: UseNumb
     `top5=${frac(n.metrics.top5)}`,
     `quote_fidelity=${frac(n.metrics.quote_fidelity)}`,
     `false_hits=${frac(n.metrics.false_hits)}`,
+    `default_top1=${frac(n.metrics.default_top1)}`,
+    `default_top5=${frac(n.metrics.default_top5)}`,
     `question.top1=${frac(n.by_art.question.top1)}`,
     `question.top5=${frac(n.by_art.question.top5)}`,
     `mail.top1=${frac(n.by_art.mail.top1)}`,
     `mail.top5=${frac(n.by_art.mail.top5)}`,
     `recall_at_5=${frac(r.recall_at_5)}`,
-    `default_top5=${frac(r.default_top5)}`,
+    `default_confirmed_share=${frac(r.default_confirmed_share)}`,
+    `unconfirmed_wrong=${frac(judged.unconfirmed_wrong)}`,
+    `unconfirmed_unjudged=${String(judged.unconfirmed_unjudged)}`,
+    `unconfirmed_off_target=${frac(r.unconfirmed_off_target)}`,
     `wrong_top1_message=${frac(r.wrong_top1_message)}`,
     `fidelity_source_unknown=${String(r.fidelity_source_unknown)}`,
     `stage_b_ran=${String(r.stage_b_ran)}`,
@@ -86,8 +93,19 @@ function sha256Of(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-/** The two passes of one scope; the run directory is gone when this returns or throws. */
-async function measureTwice(deps: RunDeps, scope: string, what: UseStages, log: Logger, fallbackAt: Date, cases: Parameters<typeof measureUse>[1]): Promise<{ first: UseNumbers; stable: boolean }> {
+/**
+ * The two passes of one scope, and the verdicts on the heads the previous run showed unconfirmed (`shown`), read from
+ * this copy (§17.8); the run directory is gone when this returns or throws.
+ */
+async function measureTwice(
+  deps: RunDeps,
+  scope: string,
+  what: UseStages,
+  log: Logger,
+  fallbackAt: Date,
+  cases: Parameters<typeof measureUse>[1],
+  shown: readonly string[],
+): Promise<{ first: UseNumbers; stable: boolean; judged: UseVerdicts }> {
   const useDir = useDirOf(deps.evalDir);
   const runDir = makeRunDir(useDir);
   try {
@@ -100,7 +118,7 @@ async function measureTwice(deps: RunDeps, scope: string, what: UseStages, log: 
       const first = await measureUse(scope, cases, ports, fallbackAt, requireB);
       const second = first.ok ? await measureUse(scope, cases, ports, fallbackAt, requireB) : first;
       if (!first.ok || !second.ok) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
-      return { first: first.numbers, stable: sameRanking(first.numbers, second.numbers) };
+      return { first: first.numbers, stable: sameRanking(first.numbers, second.numbers), judged: judgeShown(opened.db, shown) };
     } finally {
       opened.close();
     }
@@ -115,9 +133,13 @@ interface ScopeResult {
   summary: string;
 }
 
-/** `acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10` (invented numbers) */
-export function summaryOf(scope: string, verdict: string, metrics: UseNumbers["metrics"], defaultTop5: Fraction): string {
-  return `${scope} ${verdict} top1 ${frac(metrics.top1)} top5 ${frac(metrics.top5)} zitat ${frac(metrics.quote_fidelity)} falsch ${frac(metrics.false_hits)} standard ${frac(defaultTop5)}`;
+/**
+ * `acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10` (invented numbers), and `unbestätigt_falsch
+ * <verdict>` when `unconfirmed_wrong` had a basis (§17.8).
+ */
+export function summaryOf(scope: string, verdict: string, metrics: UseNumbers["metrics"], defaultTop5: Fraction, wrong: WrongVerdict): string {
+  const line = `${scope} ${verdict} top1 ${frac(metrics.top1)} top5 ${frac(metrics.top5)} zitat ${frac(metrics.quote_fidelity)} falsch ${frac(metrics.false_hits)} standard ${frac(defaultTop5)}`;
+  return wrong === "none" ? line : `${line} unbestätigt_falsch ${wrong}`;
 }
 
 async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logger): Promise<ScopeResult> {
@@ -129,14 +151,22 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
   const frozen = join(scopeDir, FROZEN_FILE);
   if (meta === null || !existsSync(frozen)) throw new UseRunError("frozen-missing", `scope ${scope}: no frozen copy; run freeze first`);
   if (sha256Of(frozen) !== meta.sha256) throw new UseRunError("frozen-missing", `scope ${scope}: ${FROZEN_FILE} does not match frozen.json; freeze again`);
-  const { first, stable } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases);
+  const { first, stable, judged } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases, shownBefore(useDir, scope));
   const durationMs = Math.round(performance.now() - started);
-  const measured = { cases_sha256: loaded.sha256, frozen_sha256: meta.sha256, stages: what.stages, model: what.model, metrics: first.metrics, top5_hits: first.top5_hits };
-  const comparison = compareUse(readBaseline(scopeDir, scope), measured);
+  const measured: Measured = {
+    cases_sha256: loaded.sha256,
+    frozen_sha256: meta.sha256,
+    stages: what.stages,
+    model: what.model,
+    metrics: first.metrics,
+    top5_hits: first.top5_hits,
+    unconfirmed_wrong: judged.unconfirmed_wrong,
+  };
+  const comparison = compareUse(measuredOf(readBaseline(scopeDir, scope)), measured);
   const verdict = stable ? comparison.verdict : "unstable";
   const { commit, dirty } = deps.commit();
-  const line: HistoryLine = {
-    v: 1,
+  const line: HistoryLineV2 = {
+    v: 2,
     at: deps.now().toISOString(),
     scope,
     commit,
@@ -147,16 +177,38 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     model: what.model,
     cases: first.cases,
     metrics: first.metrics,
-    reported: { by_art: first.by_art, ...first.reported, duration_ms: durationMs },
+    reported: { by_art: first.by_art, ...first.reported, ...judged, duration_ms: durationMs },
     verdict,
     changed: comparison.changed,
     top5_hits: first.top5_hits,
+    unconfirmed_refs: first.unconfirmed_refs,
+    wrong_verdict: comparison.wrong,
   };
   appendHistory(useDir, line);
-  deps.out(numbersLine(scope, verdict, what, first, durationMs));
+  deps.out(numbersLine(scope, verdict, comparison.wrong, what, first, judged, durationMs));
   const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
-  return { code, summary: summaryOf(scope, verdict, first.metrics, first.reported.default_top5) };
+  // a loud unconfirmed_wrong is an alarm of its own, also beside no-baseline (§17.8)
+  const wrongCode = comparison.wrong === "loud" ? EXIT.loud : EXIT.ok;
+  return { code: worst([code, wrongCode]), summary: summaryOf(scope, verdict, first.metrics, first.metrics.default_top5, comparison.wrong) };
 }
+
+/** The unconfirmed heads the scope's previous run showed; a line before V5 kept none (§17.8: the verdicts lag one run). */
+function shownBefore(useDir: string, scope: string): string[] {
+  const previous = historyOf(useDir, scope).at(-1)?.entry;
+  return previous?.v === 2 ? previous.unconfirmed_refs : [];
+}
+
+function measuredOf(baseline: Baseline | null): Measured | null {
+  if (baseline === null) return null;
+  return { ...baseline, unconfirmed_wrong: baseline.v === 2 ? baseline.unconfirmed_wrong : null };
+}
+
+/**
+ * The `standard` cell of `report`: `default_top5`, a metric from V5 on; before it counted confirmed heads only
+ * (`include_proposals: false`), marked `*` so the step at V5 does not read as a change of quality (R6 of the V5 review).
+ */
+const standardCell = (entry: HistoryLine): string => (entry.v === 2 ? frac(entry.metrics.default_top5) : `${frac(entry.reported.default_top5)}*`);
+const STANDARD_BEFORE_V5 = "* standard before V5: top 5 over confirmed heads only";
 
 /** The exit code of an error; the message is printed only for our own errors, which never carry a value. */
 function failure(deps: RunDeps, scope: string, error: unknown): number {
@@ -217,9 +269,8 @@ function report(deps: RunDeps, only: string | undefined, last: number): number {
   checkPrivateDir(useDir, "nutzen/");
   const scopes = only === undefined ? useScopes(deps.evalDir) : [only];
   for (const scope of scopes) {
-    const rows = historyOf(useDir, scope)
-      .slice(-last)
-      .map(({ entry }) => [
+    const entries = historyOf(useDir, scope).slice(-last);
+    const rows = entries.map(({ entry }) => [
         `${entry.at.slice(0, 16).replace("T", " ")}Z`,
         entry.commit.slice(0, 7) + (entry.dirty ? "+" : ""),
         entry.stages === "a" ? "a" : `ab:${entry.model ?? ""}`,
@@ -227,13 +278,14 @@ function report(deps: RunDeps, only: string | undefined, last: number): number {
         frac(entry.metrics.top5),
         frac(entry.metrics.quote_fidelity),
         frac(entry.metrics.false_hits),
-        frac(entry.reported.default_top5),
+        standardCell(entry),
         entry.verdict,
       ]);
     const table = [REPORT_HEADER, ...rows];
     const widths = REPORT_HEADER.map((_, i) => Math.max(...table.map((row) => (row[i] ?? "").length)));
     deps.out(`${scope} (${String(rows.length)} of the last ${String(last)} runs)`);
     for (const row of table) deps.out(`  ${row.map((cell, i) => cell.padEnd(widths[i] ?? 0)).join("  ").trimEnd()}`);
+    if (entries.some(({ entry }) => entry.v === 1)) deps.out(`  ${STANDARD_BEFORE_V5}`);
   }
   return EXIT.ok;
 }

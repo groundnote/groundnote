@@ -6,7 +6,10 @@ import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import type { EmbedderHandle } from "../../../src/search/semantic/embedder.js";
 import { closeStores, NOW, openStores, tempDir } from "../../support/db.js";
-import { addRule } from "../../search/support.js";
+import { addClassification, addRule } from "../../search/support.js";
+import { decide } from "../../../src/decision/decide.js";
+import { DEFAULT_OPTIONS } from "../../../src/search/lexical/options.js";
+import { DECIDE_STRUCTURE } from "../../memory/identity/support.js";
 import { MODELS, type ModelSpec } from "../../../src/search/semantic/models.js";
 import { FakeEmbedder, fakeHandle } from "../../search/semantic/fake-embedder.js";
 
@@ -19,8 +22,10 @@ const QUOTE = "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen"
 const QUESTION = "Was müssen wir bei schwarzen Haken vorher abfragen?";
 const NEGATIVE = "Wer plant die Urlaubsvertretung im August?";
 
-/** A closed scope file `acme` with one mail and one confirmed statement from it. */
-function sourceFile(): string {
+const PROPOSED_QUOTE = "Die schwarzen Haken kommen künftig immer aus dem Lager in Hamburg";
+
+/** A closed scope file `acme` with one mail and one confirmed statement from it; with `proposal` also a classified proposal. */
+function sourceFile(proposal = false): string {
   const dataDir = tempDir("groundnote-nutzen-src-");
   const stores = openStores(dataDir);
   stores.scopes.create("acme");
@@ -28,14 +33,28 @@ function sourceFile(): string {
   const request = SourceRequest.parse({
     scope: "acme",
     source: { kind: "mail", id: MAIL, title: "Haken", occurred_at: "2026-03-12T09:00:00Z", sender: "einkauf@example.org", thread: null, link: null },
-    text: `Hallo,\n\n${QUOTE}.\n\nGruß`,
+    text: `Hallo,\n\n${QUOTE}.\n\n${PROPOSED_QUOTE}.\n\nGruß`,
     attachments: [],
   });
   const stored = storeSource(db, request, { feeder: "service:1", now: NOW });
   if (!stored.ok) throw new Error(stored.conflict);
   addRule(db, { status: "confirmed", statement: "Ask for the delivery time of black hooks first.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: QUOTE, timestampS: null });
+  if (proposal) {
+    const id = addRule(db, { status: "proposed", statement: "Black hooks come from the warehouse in Hamburg.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: PROPOSED_QUOTE, timestampS: null });
+    addClassification(db, id);
+  }
   closeStores(stores);
   return join(dataDir, "scopes", "acme.sqlite");
+}
+
+/** A person rejects the proposal `acme-0002` in the closed scope file. */
+function rejectProposal(file: string): void {
+  const stores = openStores(join(file, "..", ".."));
+  const db = stores.scopes.open("acme");
+  const person = { grantId: "person:9", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE };
+  const result = decide(db, "acme-0002", { decision: "reject", version: 1, reason: "kommt aus Bremen" }, person);
+  if (!result.ok) throw new Error("reject refused");
+  closeStores(stores);
 }
 
 function evalDir(): string {
@@ -131,7 +150,7 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     const w = world();
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
-    expect(w.out[1]).toMatch(/^acme verdict=no-baseline stages=a cases\.question=1 cases\.mail=0 cases\.negative=1 top1=1\/1 top5=1\/1 quote_fidelity=\d+\/\d+ false_hits=\d\/1 /);
+    expect(w.out[1]).toMatch(/^acme verdict=no-baseline wrong_verdict=none stages=a cases\.question=1 cases\.mail=0 cases\.negative=1 top1=1\/1 top5=1\/1 quote_fidelity=\d+\/\d+ false_hits=\d\/1 /);
     expect(w.out[2]).toMatch(/^acme no-baseline top1 1\/1 top5 1\/1 zitat \d+\/\d+ falsch \d\/1 standard 1\/1$/);
     expect(w.runDirModes).toEqual([]);
     expect(mode(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(0o600);
@@ -147,13 +166,34 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(runDirs(w.dir)).toEqual([]);
   });
 
+  it("keeps the refs of the unconfirmed heads and reads a person's verdict on them one run late, from the next frozen copy (§17.8)", async () => {
+    const w = world();
+    const source = sourceFile(true);
+    expect(await main(["freeze", "--scope", "acme", "--from", source], w.deps)).toBe(0);
+    expect(await main(["run"], w.deps)).toBe(2);
+    expect(w.out[1]).toMatch(/ default_top1=1\/1 default_top5=1\/1 .* default_confirmed_share=1\/2 unconfirmed_wrong=0\/0 unconfirmed_unjudged=0 unconfirmed_off_target=0\/0 /);
+    rejectProposal(source);
+    expect(await main(["freeze", "--scope", "acme", "--from", source], w.deps)).toBe(0);
+    expect(await main(["run"], w.deps)).toBe(2);
+    expect(w.out.at(-2)).toMatch(/ default_confirmed_share=1\/1 unconfirmed_wrong=1\/1 unconfirmed_unjudged=0 /);
+    const lines = history(w.dir)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { v: number; unconfirmed_refs: string[]; reported: { unconfirmed_wrong: unknown }; verdict: string; wrong_verdict: string });
+    // without a baseline both runs stay no-baseline, and one judged head is no basis for an alarm
+    expect(lines.map((line) => [line.v, line.unconfirmed_refs, line.reported.unconfirmed_wrong, line.verdict, line.wrong_verdict])).toEqual([
+      [2, ["rule/acme-0002@1"], { numerator: 0, denominator: 0 }, "no-baseline", "none"],
+      [2, [], { numerator: 1, denominator: 1 }, "no-baseline", "none"],
+    ]);
+  });
+
   it("a comparison run with stages a and b has its own baseline and catches the vectors up in a 700 run directory", async () => {
     const w = world();
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
     expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
     expect(await main(["run", ...AB], w.deps)).toBe(2);
-    expect(w.out.at(-2)).toMatch(new RegExp(`^acme verdict=no-baseline stages=ab model=${GRANITE.id} .* stage_b_ran=3 vectors_missing=0 `));
+    expect(w.out.at(-2)).toMatch(new RegExp(`^acme verdict=no-baseline wrong_verdict=none stages=ab model=${GRANITE.id} .* stage_b_ran=3 vectors_missing=0 `));
     expect(w.runDirModes).toEqual([0o700]);
     expect(runDirs(w.dir)).toEqual([]);
   });
@@ -188,14 +228,20 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(await main(["report", "--last", "0"], w.deps)).toBe(64);
   });
 
-  it("no case text, quote, source id or ref reaches stdout, stderr or the history", async () => {
+  it("no case text, quote, source id or ref reaches stdout or stderr; the history holds refs only as unconfirmed_refs", async () => {
     const w = world();
-    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(true)], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
     expect(await main(["run", ...AB], w.deps)).toBe(2);
     expect(await main(["report"], w.deps)).toBe(0);
-    const seen = [...w.out, ...w.err, ...writes, history(w.dir)].join("\n");
-    for (const secret of [QUOTE, QUESTION, NEGATIVE, MAIL, "gu-fixture-run", "Haken", "rule/acme-", "acme-0001"]) expect(seen).not.toContain(secret);
+    const lines = history(w.dir)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.map((line) => line.unconfirmed_refs)).toEqual([["rule/acme-0002@1"], ["rule/acme-0002@1"]]);
+    const withoutRefs = lines.map((line) => JSON.stringify({ ...line, unconfirmed_refs: [] })).join("\n");
+    const seen = [...w.out, ...w.err, ...writes, withoutRefs].join("\n");
+    for (const secret of [QUOTE, PROPOSED_QUOTE, QUESTION, NEGATIVE, MAIL, "gu-fixture-run", "Haken", "Hamburg", "rule/", "acme-000"]) expect(seen).not.toContain(secret);
     expect(writes).toEqual([]);
   });
 
