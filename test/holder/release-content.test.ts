@@ -171,9 +171,12 @@ function task(s: Sealed, over: Partial<ReleaseTask> = {}): ReleaseTask {
   };
 }
 
+/** The outcome of 4i-4b is not this file's subject (`outcomes.test.ts`). */
+const noOutcome = (): Promise<void> => Promise.resolve();
+
 /** Releases `t` and answers the verdict, the code and the alarm; the value handed over as text, for the tests only. */
 async function release(r: Rig, t: ReleaseTask): Promise<{ verdict: string; reason?: string; code?: string; alarm?: string | null; handed?: string }> {
-  return r.decisions.release(t, (value) => Promise.resolve(value.toString("utf8")));
+  return r.decisions.release(t, (value) => Promise.resolve(value.toString("utf8")), noOutcome);
 }
 
 const journalLines = (r: Rig): Record<string, unknown>[] =>
@@ -230,7 +233,7 @@ describe("a release (16.18 4i-3)", () => {
     const thrown = r.decisions.release(task(await seal("s0002", 1), { asked: "groundnote:sealed/acme/s0002" }), (value) => {
       handed = value;
       return Promise.reject(new Error("the sink failed, invented"));
-    });
+    }, noOutcome);
     await expect(thrown).rejects.toThrow("the sink failed, invented");
     expect(plains).toHaveLength(2);
     for (const plain of plains) expect(plain.every((byte) => byte === 0)).toBe(true);
@@ -516,7 +519,7 @@ describe("no value outside the sink (16.14 4i)", () => {
       const result = await r.decisions.release(task(await seal()), (value) => {
         handed = value;
         return Promise.resolve(value.toString("utf8") === VALUE);
-      });
+      }, noOutcome);
       expect(result).toEqual({ verdict: "released", handed: true });
     } finally {
       process.stdout.write = out;
