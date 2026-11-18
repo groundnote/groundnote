@@ -72,7 +72,7 @@ export const Address = z
   .refine((address) => Domain.safeParse(address.split("@")[1]).success, { message: "invalid domain" });
 
 /** The two grounds of architecture.md §17.3 and §17.4, switched on per scope (invariant 17.1.3). */
-const TRUST_GROUNDS =["operator-self", "two-sources"] as const;
+const TRUST_GROUNDS = ["operator-self", "two-sources"] as const;
 
 const ScopePolicy = z
   .object({

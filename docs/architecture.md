@@ -10177,13 +10177,13 @@ ScopePolicy:    trust: z.array(z.enum(["operator-self", "two-sources"])).max(2).
 ```
 
 Validator refusals: an address of `operator_mailboxes` that no configured feeder reads with a sent folder (Graph
-`folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail feeder whose `labels` hold `SENT`; an IMAP folder with `role: "sent"`) →
+`folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail feeder whose `labels` hold `SENT`; an IMAP folder with `role: "sent"` of a feeder whose `username` is its `mailbox`) →
 `operator-mailbox-unread`; `operator-self` in a scope's `trust` with `operator_mailboxes` empty →
 `trust-operator-without-mailbox`; a value twice → `trust-duplicate`.
 
 **Signal: the sighting.** The feeder records in which folder of which mailbox it found a mail; that is a fact of the
 operator's own account, not a header. Recorded on every store, a repeat included, since one Message-ID is one source in
-every mailbox (`src/feeders/ingest.ts:291-292`); so a later pass over the sent folder sights an old mail as well.
+every mailbox (`buildRawMailRequest` in `src/feeders/ingest.ts`); so a later pass over the sent folder sights an old mail as well.
 
 ```sql
 CREATE TABLE source_sighting (            -- append-only; single writer src/trust/sightings.ts, called only from the feeder store path

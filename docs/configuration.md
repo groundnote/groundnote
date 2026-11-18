@@ -165,7 +165,7 @@ scope (default `[]`: no ground confirms anything, in any mode). Every feeder of 
 folder `sent` is Graph `sentitems`, a Gmail message with label `SENT` and without `DRAFT`, and an IMAP folder with
 `"role": "sent"` (default `"received"`; give your Sent folder that role). The start is refused when an operator mailbox is read
 by no feeder with its sent folder (`operator-mailbox-unread`: a Graph mailbox with `sentitems`, a Gmail feeder whose `labels`
-hold `SENT`, an IMAP feeder with a `sent` folder), when a scope names `operator-self` without an operator mailbox
+hold `SENT`, an IMAP feeder with a `sent` folder whose `username` is its `mailbox`), when a scope names `operator-self` without an operator mailbox
 (`trust-operator-without-mailbox`) and when it names a ground twice (`trust-duplicate`). Until the grounds are built (§17.10 V7,
 V9) the switch changes nothing. The notes written now are kept but do not count for a ground on their own: V7 decides how a
 note is proven (account and folder checks of §17.9 S2) and whether mail stored before the upgrade is read again. An IMAP
