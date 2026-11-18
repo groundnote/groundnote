@@ -1536,10 +1536,11 @@ names are foreign text. The CLI prints through the same renderer.
 | `entity_knowledge`, `timeline`, `open_items` | read | memory.md §9 | the knowledge page, the timeline and the open items of an entity |
 | `sealed_create` | sealed-write | `{scope, kind, subject, value, valid_until?}` | `SealedMeta`, `pending`, origin `agent` (16.15 5d) |
 | `sealed_operation_propose` | sealed-release | `{scope, purpose, refs, requesters, sinks, max_releases, not_after}` | `{op, scope, refs, not_after, created_at}`, refs without labels (16.15 5d) |
+| `sealed_list`, `sealed_resolve` | read | `{scope, subject?, kind?, after?}` · `{ref}` (the scope from the ref) | as `GET /v1/sealed` and `GET /v1/sealed/resolve` (16.15 5c) |
 
-That is **20 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
+That is **22 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
 An agent grant (D433, slice G4) is served only the twelve tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
-The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; two are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), the other five are not.
+The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; four are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), `sealed_list` and `sealed_resolve` (16.15 5c), the other three are not.
 `search_rules` description, verbatim six sentences: "Cite every bundle with its date and source.
 Ask the person \"still valid?\" only if a head carries `recheck`, and read
 `provenance` first. If a stage did not run and nothing was found, say which stages ran. Prefer
@@ -2946,7 +2947,7 @@ announced in `CHANGELOG.md`, with `/1` served alongside for one minor release.
 | `POST /v1/redactions` (existing) | approval, `redact` | shred, and delete with a signed `SealedRevoke` (16.4) | 8 |
 | `GET /v1/sealed/events?scope=&since=` · `/v1/sealed/dms/{tasks,reports,hints}` | api, `read` · `sealed-write` | deletion events · DMS executor and hints | 8 · 12 |
 
-MCP tools (scope in every call: a tool with a `ref` takes it from the ref and has no `scope` field, 16.15), none matching AT4: `sealed_list`, `sealed_resolve` (`read`),
+MCP tools (scope in every call: a tool with a `ref` takes it from the ref and has no `scope` field, 16.15), none matching AT4: `sealed_list`, `sealed_resolve` (`read`; built in 16.15 5c through the functions of the two read routes, input before right as every MCP tool),
 `sealed_create` (`sealed-write`), `sealed_operation_propose`, `sealed_release` (needs `operation`),
 `sealed_release_status` (`sealed-release`), all PR 5 (cut in 16.15, D440); `sealed_dms_report` (`sealed-write`, PR 12). A
 `caller` value comes in its own structured field `{kind: "sealed-value", ref, sealed_kind, origin, untrusted: true,
@@ -5290,7 +5291,7 @@ never touch the same files at the same time.
 |---|---|---|---|---|
 | 5a the `--json` line escaped | 4e-4 | – | – | – |
 | 5b host readers: list, resolve (built 2026-11-17, "As built, 5b") | 4g | – | – | – |
-| 5c MCP `sealed_list`, `sealed_resolve` | 5b | – | – | – |
+| 5c MCP `sealed_list`, `sealed_resolve` (built 2026-11-18, "As built, 5c") | 5b | – | – | – |
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
 | 5f contract test per error code | 5b–5e | – | – | – |
@@ -5435,6 +5436,37 @@ the review:
   error carries the route's code.
 - Files: `src/mcp/tools/sealed-read.ts` (new), `src/mcp/server.ts`.
 - Security review: no second reader; the model sees what `read` sees (5b) and nothing more.
+
+**As built, 5c** (2026-11-18). `src/mcp/tools/sealed-read.ts` with both tools, registered in `src/mcp/server.ts` under
+`list_sealed` and `resolve_sealed`, which stay out of `AGENT_OPERATIONS` (so an agent grant is not served them, and
+`channel-not-allowed` stands behind); `ref-invalid` joins the codes of `src/mcp/result.ts`; tests in
+`test/mcp/sealed-read.test.ts`, and the tool lists of `test/mcp/{mcp,graph,agent-surface}.test.ts`,
+`test/e2e/black-hooks.test.ts`, `test/memory/contracts/helpers.test.ts` and `test/search/bundle-adoption.test.ts`,
+section 9, the README, docs/approval-modes.md and the site move from 20 (the site's security point from 15) to 22. No
+migration, config key or route, and no new code in the table of section 6.6: the tools answer the codes of the routes of
+5b and of every MCP tool (`answer-too-large` among them); `ref-invalid`, already in 6.6, is only new among the tool codes
+of `src/mcp/result.ts`. Choices beyond the cut, proposed for the review:
+
+- `sealed_resolve` takes `ref` as a bounded string (at most 256 characters) and reads its form itself, so a ref out of
+  form answers the route's `ref-invalid` as a tool error rather than the SDK's input error; a `scope` field, or any other
+  key, is the SDK's input error (strict schema). `sealed_list` checks its fields in the schema (`ScopeName`,
+  `SubjectFilter`, `SealedKind`, `Sid`), so a bad one is the SDK's input error where the route answers
+  `validation-failed`.
+- The order follows every MCP tool: the input (schema, then the ref's form), `sealed-off`, `checkAccess`, `sealed-scope-off`,
+  existence. Against the routes a grant without `read` learns that its input is malformed before the right refuses it;
+  the input names nothing stored, so nothing about an entry leaks through it. Tested both ways.
+- The answer is the route's body as `structuredContent`, with only the markers `untrusted` and `signals` every MCP answer
+  carries (`annotateForeign`); a test compares it with the route's JSON for list, filtered list and resolve with and
+  without `@n`. Its text is rendered by `toolResult`; an answer holding a day (a `valid_until` or `document_date` of the
+  meta or of an item) ends its text once with the sentence on the days, which both descriptions carry as well.
+- Each call writes the route's access line (`list_sealed` or `resolve_sealed`, the outcome, no ref).
+- **A shorter page than the route's** (review condition S1, P2): `sealed_list` holds its answer within
+  `MCP_ANSWER_MAX_CHARS` (30 000 characters, counted as `resultChars` with the sentence on the days added), as every MCP
+  tool must; 50 items with long subjects reach about 90 000 characters rendered. It keeps the most items of the route's
+  page that fit (`largestFitting`, as `open_proposals`) and sets `next` to the sid of the last one kept, so `after` goes
+  on without a gap; where not even one fits it answers `answer-too-large`. The route keeps its page of 50, so here the
+  tool's answer can be a prefix of the route's, with another `next`; a test walks a scope of 62 long entries page by
+  page to the end.
 
 **5d MCP drafting tools** `sealed_create` (`sealed-write`), `sealed_operation_propose` (`sealed-release`; needs 4b and
 4e-1b, both built).

@@ -40,7 +40,9 @@ const TOOLS = [
   "rule_retract",
   "scopes",
   "sealed_create",
+  "sealed_list",
   "sealed_operation_propose",
+  "sealed_resolve",
   "search_rules",
   "timeline",
 ];

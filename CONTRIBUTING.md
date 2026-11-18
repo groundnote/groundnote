@@ -48,7 +48,7 @@ By making a contribution to this project, I certify that:
 
 ## Development setup
 
-Requirements: Node.js 22 or newer and pnpm.
+Requirements: Node.js 22.13 or newer and pnpm.
 
 ```sh
 pnpm install
