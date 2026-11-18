@@ -199,12 +199,12 @@ describe("trust_weekly on MCP (§17.7, §17.9 S5)", () => {
     return { id: `${kind}:1`, kind, auth, identity: kind === "person" ? "anna@example.org" : "ci-reader", scopes: [...scopes], rights: ["read"], label: null, active: true, createdAt: NOW.toISOString(), disabledAt: null, expiresAt: null };
   }
 
-  async function mcpFor(s: Stores, grant: Grant): Promise<McpHarness> {
+  async function mcpFor(s: Stores, grant: Grant, agentApplicationEmails: ReadonlySet<string> = new Set()): Promise<McpHarness> {
     const config = parseConfig(validConfig());
     const log = jsonLogger(() => undefined, () => NOW);
     const memory = testMemory({ config, ops: s.ops, scopes: s.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
     const caller: Caller = { channel: "mcp", grant, credential: { auth: grant.auth, identity: grant.identity } };
-    const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: null, callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces(), agentApplicationEmails: new Set(), ops: s.ops };
+    const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: null, callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces(), agentApplicationEmails, ops: s.ops };
     const h = await mcpWith(ctx);
     harnesses.push(h);
     return h;
@@ -240,6 +240,14 @@ describe("trust_weekly on MCP (§17.7, §17.9 S5)", () => {
     const both = await mcpFor(s, grantOf("person", ["acme", "beta"]));
     expect((await both.call("trust_weekly", { scopes: ["acme", "beta"] })).structuredContent).toEqual({ error: "multiple-scopes-without-flag" });
     expect((await both.call("trust_weekly", { scopes: ["acme", "beta"], cross_scope: true })).structuredContent).toMatchObject({ scopes: ["acme", "beta"], items: [] });
+  });
+
+  it("S2: the person grant of an agent application (access.agent_emails, D431) is refused and logs nothing", async () => {
+    const s = stores1();
+    const db = seed(s, "acme", 1);
+    const h = await mcpFor(s, grantOf("person"), new Set(["anna@example.org"]));
+    expect((await h.call("trust_weekly", { scopes: ["acme"] })).structuredContent).toEqual({ error: "channel-not-allowed" });
+    expect(db.prepare("SELECT count(*) FROM search_log").pluck().get()).toBe(0);
   });
 
   it("an agent grant is not served the tool", async () => {

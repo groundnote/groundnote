@@ -27,24 +27,33 @@ interface Candidate {
   uses: RuleUses;
 }
 
-const LISTED_STATUSES: readonly string[] = ["confirmed", "proposed"] satisfies HeadStatus[];
-
 /** Use pairs first, then distinct grants, then the oldest statement, then the ref (§17.7). */
 function byUse(a: Candidate, b: Candidate): number {
   return b.uses.days - a.uses.days || b.uses.grants - a.uses.grants || a.row.said_at.localeCompare(b.row.said_at) || a.row.rule_id.localeCompare(b.row.rule_id);
 }
 
-/** The used statements of one scope file with their current version, as candidates of the list. */
+/**
+ * The used statements of one scope file that can be listed, in list order, read in one query (S1 of the V4 security
+ * review): a proposal, or a confirmed head whose newest confirmation came from a grant only when no person decided it,
+ * since a person's confirmation keeps it `confirmed` whatever opposes it (`trustOf`). Rejected and superseded heads
+ * are not listed. Held, redacted and conflict-free heads are left out later, one by one, until the list is full.
+ */
 function candidatesOf(scope: string, db: Db, now: Date, zone: string): Candidate[] {
   const uses = usesInScope(db, now, zone);
-  const current = db.prepare(
-    `SELECT c.rule_id, c.version, c.status, c.kind, c.statement, c.quote, c.said_at, c.source_id, s.link AS source_link
-       FROM current_version c LEFT JOIN current_source s ON s.id = c.source_id WHERE c.rule_id = ?`,
-  );
-  return [...uses].flatMap(([id, counted]) => {
-    const row = current.get(id) as CurrentRow | undefined;
-    return row === undefined || !LISTED_STATUSES.includes(row.status) ? [] : [{ scope, db, row, uses: counted }];
-  });
+  const rows = db
+    .prepare(
+      `SELECT c.rule_id, c.version, c.status, c.kind, c.statement, c.quote, c.said_at, c.source_id, s.link AS source_link,
+              u.value ->> '$.days' AS days, u.value ->> '$.grants' AS grants
+         FROM json_each(@uses) u JOIN current_version c ON c.rule_id = u.value ->> '$.id'
+         LEFT JOIN current_source s ON s.id = c.source_id
+        WHERE c.status = 'proposed'
+           OR (c.status = 'confirmed' AND coalesce((SELECT d.origin FROM decision d
+                 WHERE d.rule_id = c.rule_id AND d.kind IN ('confirm', 'review') AND coalesce(d.new_version, d.version) <= c.version
+                 ORDER BY d.id DESC LIMIT 1), 'none') <> 'grant')
+        ORDER BY days DESC, grants DESC, c.said_at, c.rule_id`,
+    )
+    .all({ uses: JSON.stringify([...uses].map(([id, counted]) => ({ id, ...counted }))) }) as (CurrentRow & RuleUses)[];
+  return rows.map(({ days, grants, ...row }) => ({ scope, db, row, uses: { days, grants } }));
 }
 
 /**
@@ -85,14 +94,18 @@ function itemOf(candidate: Candidate, keyed: KeyedReader, publicUrl: string): We
  * rely on. Read only; counts never leave their scope file.
  */
 export function weeklyList(files: readonly { scope: string; db: Db }[], now: Date, zone: string, publicUrl: string): WeeklyList {
-  const keyed = new Map(files.map(({ scope, db }) => [scope, scopeKeyedReader(db)]));
+  // Read once per scope file, and only for a file that has a candidate (V2 S1).
+  const keyed = new Map<string, KeyedReader>();
+  const readerOf = ({ scope, db }: Candidate): KeyedReader => {
+    const reader = keyed.get(scope) ?? scopeKeyedReader(db);
+    keyed.set(scope, reader);
+    return reader;
+  };
   const candidates = files.flatMap(({ scope, db }) => candidatesOf(scope, db, now, zone)).sort(byUse);
   const items: WeeklyItem[] = [];
   for (const candidate of candidates) {
     if (items.length === WEEKLY_MAX) break;
-    const reader = keyed.get(candidate.scope);
-    if (reader === undefined) throw new Error("scope file without its keyed reader");
-    const item = itemOf(candidate, reader, publicUrl);
+    const item = itemOf(candidate, readerOf(candidate), publicUrl);
     if (item !== null) items.push(item);
   }
   return WeeklyList.parse({

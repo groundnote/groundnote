@@ -101,12 +101,14 @@ ${dismissForm(viewer, scope, ask)}</li>`;
 function weeklyItem(viewer: Viewer, item: WeeklyItem): Html {
   const id = item.ref.slice("rule/".length, item.ref.indexOf("@"));
   const ask = item.ask.open ? html` An agent or a person asked about it.` : html``;
+  const opposed = item.trust.conflicts.length > 0 || item.trust.held_conflicts !== undefined || item.trust.more_conflicts === true ? html` Other statements oppose it.` : html``;
+  const exceptions = item.trust.exceptions === undefined ? html`` : html` Mandatory exceptions: ${item.trust.exceptions.join(", ")}, never on its own the basis for money, a deadline or an action with effect outside.`;
   return html`<li data-rule="${id}" data-trust="${item.trust.level}"><p><a href="${ruleHref(id)}">${item.statement}</a></p>
 <p class="said" lang=""><a href="${safeHref(item.source.link) ?? `${ruleHref(id)}#said`}" rel="noopener noreferrer">“${item.quote}”</a></p>
 ${injectionNotice("quote", [item.quote])}
 <p class="meta">Said on ${when(item.date, viewer.zone)}. Trust: <strong>${LEVEL[item.trust.level]}</strong>. Used on ${item.uses.days} ${
     item.uses.days === 1 ? "grant-day" : "grant-days"
-  } by ${item.uses.grants} ${item.uses.grants === 1 ? "access" : "accesses"}.${ask}</p></li>`;
+  } by ${item.uses.grants} ${item.uses.grants === 1 ? "access" : "accesses"}.${opposed}${exceptions}${ask}</p></li>`;
 }
 
 /** The weekly list of §17.7 below the asks: what was used most and is not confirmed. */

@@ -15,6 +15,9 @@ import { send, viewer } from "./routes.js";
 /** The dismissal of an ask: a decision path for the limit `decisions_per_minute` (`src/http/app.ts`). */
 export const ASK_DISMISS_PATH = /^\/approval\/asks\/[^/]+\/dismiss$/;
 
+/** The asks page, which reads the use counts and the weekly list: a read under `requests_per_minute` (S1 of the V4 security review). */
+export const ASKS_PAGE_PATH = "/approval/asks";
+
 const AsksQuery = z.object({ scope: ScopeName }).strict();
 const AskId = z.string().regex(/^[1-9][0-9]{0,15}$/, "invalid ask id").transform(Number);
 
@@ -31,7 +34,7 @@ function scopeOf(fields: Record<string, string[]>): string {
 
 /** The asks page and the dismissal of one ask (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2). */
 export function registerAskPages(app: App, deps: RouteDeps): void {
-  app.get("/approval/asks", (c) => {
+  app.get(ASKS_PAGE_PATH, (c) => {
     const caller = callerOf(c);
     const query = AsksQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);

@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { checkAccess, logAccess } from "../../auth/scope-check.js";
+import { AccessError, checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ScopeName } from "../../config/scope-name.js";
 import { searchSettings } from "../../domain/rules.js";
 import { TRUST_LIMIT } from "../../trust/schemas.js";
@@ -32,6 +32,11 @@ export function registerTrustWeekly(server: McpServer, ctx: ToolContext): void {
     },
     (input) =>
       runTool(ctx.log, "trust_weekly", () => {
+        // The list is the operator's: an agent application's person grant (D431) is refused like on `rule_attest` (S2).
+        if (ctx.agentApplicationEmails.has(ctx.caller.credential.identity)) {
+          ctx.log.warn("access-denied", { grant: ctx.caller.grant.id, channel: ctx.caller.channel, code: "channel-not-allowed" });
+          throw new AccessError(403, "channel-not-allowed");
+        }
         const access = checkAccess(ctx.caller, { operation: "trust_weekly", scopes: input.scopes, crossScope: input.cross_scope }, ctx);
         const at = ctx.now();
         const files = access.scopes.map((scope) => {
