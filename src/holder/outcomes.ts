@@ -6,7 +6,7 @@ import { sshSign, type SshSignResult } from "../sealed/ssh-signature.js";
 import { SealedReleaseOutcome, type JournalHead, type SealedStatementOf } from "../sealed/statements.js";
 import type { ChannelAnswer, HolderClient } from "./client.js";
 import { HolderError } from "./config.js";
-import type { Decided, Denied, Released, ReleaseDecisions } from "./release.js";
+import type { Decided, Denied, HandOver, Released, ReleaseDecisions } from "./release.js";
 import { readSpool, SerialWriter, SignedLine, SPOOL_DIR, type OpenedState } from "./state.js";
 
 /**
@@ -88,7 +88,7 @@ export class ReleaseOutcomes {
    * bytes, condition of 4g-3); otherwise sent once, without the spool (d7, and a2 for a release id journaled without a
    * stored outcome). After `handOver`, the spool is sent; the denial sent once follows only an empty spool.
    */
-  async release<T>(decisions: Pick<ReleaseDecisions, "release">, task: ReleaseTask, handOver: (value: Buffer) => Promise<T>): Promise<Denied | Released<T>> {
+  async release<T>(decisions: Pick<ReleaseDecisions, "release">, task: ReleaseTask, handOver: HandOver<T>): Promise<Denied | Released<T>> {
     const once: { outcome: Unsigned | null } = { outcome: null };
     const result = await decisions.release(task, handOver, async (decided) => {
       const outcome = unsigned(this.deps, decided);

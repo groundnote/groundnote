@@ -197,6 +197,12 @@ export interface Released<T> {
   handed: T;
 }
 
+/** The kind of the signed ref entry, which the sink `endpoint` names in its body (4i-4c); `ReleaseTask` carries none. */
+export type ReleasedKind = OperationRef["kind"];
+
+/** The sink: the value, zeroed by `release` once this returns or throws, and the kind of the signed ref entry. */
+export type HandOver<T> = (value: Buffer, kind: ReleasedKind) => Promise<T>;
+
 /**
  * What one release decided, for its outcome (16.18 4i-4b): `released` once the value is open, or the denial; `journaled`
  * when this decision wrote the line of `task.release_id` (a `release` line, or a `denied` line within its bound), never
@@ -263,7 +269,7 @@ export class ReleaseDecisions {
    * is zeroed once `handOver` returns or throws. A `record` that throws leaves the value with nobody: it is zeroed and
    * the error goes to the caller, while the line stands (a repeat is `replay`). No caller outside the tests before 4i-6.
    */
-  async release<T>(task: ReleaseTask, handOver: (value: Buffer) => Promise<T>, record: RecordOutcome): Promise<Denied | Released<T>> {
+  async release<T>(task: ReleaseTask, handOver: HandOver<T>, record: RecordOutcome): Promise<Denied | Released<T>> {
     const opened = await this.queue.run(async () => {
       const before = this.deps.state.journal().has(task.release_id);
       const result = await this.inTurn(task, (passed) => this.content(task, passed));
@@ -278,7 +284,7 @@ export class ReleaseDecisions {
     });
     if (opened.verdict === "denied") return opened;
     try {
-      return { verdict: "released", handed: await handOver(opened.value) };
+      return { verdict: "released", handed: await handOver(opened.value, opened.kind) };
     } finally {
       opened.value.fill(0);
     }
@@ -574,10 +580,11 @@ interface Checked {
   confirm: Confirmation;
 }
 
-/** The decryption and the envelope passed: the value, for the sink after the turn of the queue. */
+/** The decryption and the envelope passed: the value and the signed entry's kind, for the sink after the turn of the queue. */
 interface Opened {
   verdict: "opened";
   value: Buffer;
+  kind: ReleasedKind;
 }
 
 /**
@@ -674,7 +681,7 @@ async function opened(deps: DecisionDeps, task: ReleaseTask, passed: Passed, che
   });
   if (!result.ok) return afterLine("blob-mismatch", result.code, result.code === "sealed-blob-decrypt-transient" ? null : result.code);
   if (result.value === null) return afterLine("envelope-mismatch", "sealed-release-envelope", "envelope-mismatch");
-  return { verdict: "opened", value: result.value };
+  return { verdict: "opened", value: result.value, kind: passed.entry.kind };
 }
 
 /** The own count against `max_releases`, then the caps per entry and per scope in 24 hours, all from the journal. */
