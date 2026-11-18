@@ -27,7 +27,7 @@ const DESCRIPTIONS: Record<string, string> = {
   link_list:
     "List the links of one item: stored and derived ones, proposed ones with their confidence. With grouped: true on an entity it returns everything about the entity and its descendants, grouped by kind with dates. 50 per page.",
 };
-const CORE_TOOLS = ["open_proposals", "propose_rule", "provenance", "read_rule", "rule_ask_operator", "rule_retract", "scopes", "search_rules"];
+const CORE_TOOLS = ["open_proposals", "propose_rule", "provenance", "read_rule", "rule_ask_operator", "rule_attest", "rule_retract", "scopes", "search_rules"];
 /** docs/memory.md §9: the knowledge tools of package output, read-only. */
 const MEMORY_TOOLS = ["entity_knowledge", "open_items", "timeline"];
 const GRAPH_TOOLS = Object.keys(DESCRIPTIONS);
@@ -90,7 +90,7 @@ async function hierarchy(mcp: Client): Promise<{ org: string; sales: string; tea
 }
 
 describe("MCP graph tools (G4)", () => {
-  it("carries the instructions verbatim and lists 25 tools with the verbatim descriptions", async () => {
+  it("carries the instructions verbatim and lists 26 tools with the verbatim descriptions", async () => {
     const { mcp } = await setup();
     expect(mcp.getInstructions()).toBe(INSTRUCTIONS);
     expect(INSTRUCTIONS).toContain("Call entity_resolve before entity_create");

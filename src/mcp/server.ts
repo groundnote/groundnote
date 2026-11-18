@@ -12,6 +12,7 @@ import { registerProposeRule } from "./tools/propose-rule.js";
 import { registerProvenance } from "./tools/provenance.js";
 import { registerReadRule } from "./tools/read-rule.js";
 import { registerRuleAskOperator } from "./tools/rule-ask-operator.js";
+import { registerRuleAttest } from "./tools/rule-attest.js";
 import { registerRuleRetract } from "./tools/rule-retract.js";
 import { registerSealedRead } from "./tools/sealed-read.js";
 import { registerSealedRelease } from "./tools/sealed-release.js";
@@ -36,6 +37,7 @@ const REGISTRARS: readonly { tools: Readonly<Record<string, Operation>>; registe
   { tools: { open_proposals: "list_proposals" }, register: registerOpenProposals },
   { tools: { rule_retract: "retract" }, register: registerRuleRetract },
   { tools: { rule_ask_operator: "ask_operator" }, register: registerRuleAskOperator },
+  { tools: { rule_attest: "attest" }, register: registerRuleAttest },
   { tools: { entity_resolve: "resolve_entity", entity_tree: "read_entity", entity_path: "read_entity" }, register: registerEntityRead },
   { tools: { entity_create: "create_entity", entity_move: "move_entity", entity_update: "update_entity" }, register: registerEntityWrite },
   { tools: { link_propose: "propose_link" }, register: registerLinkPropose },
@@ -70,7 +72,7 @@ export function createMcpServer(ctx: ToolContext): McpServer {
   return server;
 }
 
-/** One stateless Streamable HTTP exchange (section 9): fresh server and transport, JSON responses. */
+/** One stateless Streamable HTTP exchange (section 9): fresh server and transport, JSON responses; sessions: `sessions.ts`. */
 export async function handleMcpRequest(deps: McpDeps, caller: Caller, request: Request): Promise<Response> {
   const server = createMcpServer({ ...deps, caller, signal: request.signal });
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });

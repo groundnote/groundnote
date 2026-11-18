@@ -102,6 +102,11 @@ export interface AppDeps {
   exportBuilds?: OpenAnswers;
   /** The values released to `caller` (16.17 4g-4), shared with the key-holder channel; one of its own unless given. */
   callerStore?: CallerStore;
+  /**
+   * Takes a step the service runs when it stops, before the public listener and the scope files close: the MCP sessions
+   * end there (V3c). Without it (tests) nothing is registered.
+   */
+  onClose?: (step: () => Promise<void>) => void;
 }
 
 export interface AppEnv {

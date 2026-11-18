@@ -6,8 +6,12 @@ import type { SourceVersion } from "../domain/source-read.js";
  * pure function of the stored version, so the claim and the check of a result cut the same windows.
  */
 
-/** Characters of segment text per window; a meeting of an hour is two or three windows. */
-export const WINDOW_MAX_CHARS = 20_000;
+/**
+ * Characters of segment text per window (D447): a meeting of an hour is about one window. Every window repeats the fixed
+ * prompt of about 9 500 tokens, so fewer, larger windows cost less; 60 000 characters are about 20 000 input tokens,
+ * far inside the context of the model, and leave the output cap of a call (16 000) to what one window yields.
+ */
+export const WINDOW_MAX_CHARS = 60_000;
 /** Segments a window repeats from the end of the one before, so a statement on a seam is seen whole. */
 export const WINDOW_OVERLAP = 2;
 /**
