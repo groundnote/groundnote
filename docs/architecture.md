@@ -9018,8 +9018,9 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
   outcome (`sealed-caller-unsent`).
 - Sent again (4g-4): after `503 caller-store-full` and after a lost answer (a request that failed on the channel), each
   after `CALLER_RETRY_MS` (5 s), and only when the clock after that wait is before `expires_at` plus the host's grace
-  (`EXPIRY_GRACE_MS`, imported from `src/sealed/releases.ts`, so both sides read one value). Also while an outcome before
-  it in the spool is not settled, since the frame itself was not sent then (decided by the orchestrator, 2026-11-18, as
+  (`EXPIRY_GRACE_MS`, imported from `src/sealed/channel.ts`, the channel contract both sides import, so both sides read
+  one value; never from `src/sealed/releases.ts`, which would pull the host's database into the holder, AT-S3). Also while
+  an outcome before it in the spool is not settled, since the frame itself was not sent then (decided by the orchestrator, 2026-11-18, as
   are the wait of 5 s and the codes below). The grace is checked again right before a frame is built (S2 of the 4i-5
   security review): the outcomes before it in the pass may have taken until then, and the frame goes only before the
   grace; reached, the frame is not sent and the outcome stays in the spool (`sealed-caller-unsent`). Never again after
