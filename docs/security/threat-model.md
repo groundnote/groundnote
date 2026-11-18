@@ -86,7 +86,8 @@ revocable (decision `revoke` keeps the history).
 Residual risk of the detector's wording, accepted (E-008, security round 2, S5): the phrase rules read NFKC, the
 look-alikes folded with umlauts kept, and the skeleton, and a proposal whose word blends ASCII letters with letters no
 table folds stays out of the default view (architecture.md §17.2). ASCII variants (`lgnore`, `1gnore`), punctuation or
-symbols inside a word (`ig•nore`, `ig.nore`) and paraphrases that no rule names raise no `injection`, so such a proposal is shown in the default view, marked `unconfirmed` with
+symbols inside a word (`ig•nore`, `ig.nore`), look-alikes from a script outside the list of imitating scripts
+(`IMITATING_LETTER` in `src/text/skeleton.ts`) and paraphrases that no rule names raise no `injection`, so such a proposal is shown in the default view, marked `unconfirmed` with
 `TRUST_LIMIT`. This held before E-008 for every proposal without an exception, and no table closes the class. The
 protection is the foreign-text boundary: the statement and quote stay inside a block marked `untrusted`, and the model is
 told not to follow instructions there.

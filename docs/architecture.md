@@ -9553,8 +9553,11 @@ copies of 2026-11-18 carried it (`HELD_DOUBTS`, security round 1, S1). So does `
 failed looked for no `injection` or `secret`, so it holds like none (fail closed, round 2, S6), and so do
 `combining-mark` and `non-ascii-digits` (none in the r3 copies). And so does a proposal with a word in any text the
 classification scans (`proposalTexts`: statement, quote, link, keywords, relations, speaker, detail and reading fields)
-that has a Latin letter and keeps a letter outside ASCII on its skeleton, small capitals alone too (`ɪɢɴᴏʀᴇ`; a word
-without a Latin letter, Cyrillic or Greek alone, does not count) (`hasLookalikeWord`, read at
+whose skeleton keeps a non-ASCII letter of Latin or of a script that imitates it (`IMITATING_LETTER`: Lisu, Coptic,
+Cherokee, Deseret, Armenian, Canadian Aboriginal, Old Italic, Runic), with or without Latin letters (`ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a
+Cyrillic word with a Lisu letter); Greek and Cyrillic are folded by `CONFUSABLES`, so what remains of them is their own
+text and does not count (`Счета`, the `μ` of `5 µm`, `10 kΩ`; the last two still raise the held doubt `mixed-script`
+in the classification) (`hasLookalikeWord`, round 3, read at
 `heldFromDefaultView`, for every sender and every classification, round 2, S4): a letter no table folds (`ı`, `ɡ`, `ɪ`,
 Lisu `ꓲ`, Coptic `ⲟ`) cannot hide in a Latin word. Umlauts, `ß` and letters that decompose to an ASCII base with a mark
 (`José`) read as ASCII; letters that do not decompose (`ø`, `ł`, `ı`) count, so `Søren` is held too, since no list tells

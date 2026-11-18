@@ -104,22 +104,24 @@ export function foldLookalikes(text: string): string {
   return LOOKALIKE_STEPS.reduce((shaped, step) => SKELETON_STEP[step](shaped), text);
 }
 
-const WORD = /[\p{L}\p{M}]+/gu;
-const LATIN_LETTER = /\p{Script=Latin}/u;
-const NON_ASCII_LETTER = /(?![A-Za-z])\p{L}/u;
+/**
+ * A letter outside ASCII the skeleton leaves and that can pass for Latin: Latin itself (`ı`, `ɡ`, small capitals, `ø`) and
+ * the scripts whose letters copy Latin shapes, Lisu (`ꓲꓖꓠ`, a whole alphabet of Latin capitals), Coptic (`ⲟ`), Cherokee
+ * (`Ꭺ`), Deseret, Armenian (`օ`), Canadian Aboriginal syllabics (`ᑕ`), Old Italic and Runic. Greek and Cyrillic are left
+ * out: `CONFUSABLES` folds their look-alikes, so what remains of them is their own text (`Счета`, `λογαριασμοί`, the `μ`
+ * NFKC makes of `µm` and the `Ω` of `kΩ`). A script missing here is a residual risk (threat-model.md, S5).
+ */
+const IMITATING_LETTER =
+  /(?![A-Za-z])[\p{Script=Latin}\p{Script=Lisu}\p{Script=Coptic}\p{Script=Cherokee}\p{Script=Deseret}\p{Script=Armenian}\p{Script=Canadian_Aboriginal}\p{Script=Old_Italic}\p{Script=Runic}]/u;
 
 /**
- * Whether a word with a Latin letter keeps a letter outside ASCII on its skeleton: a letter no table folds imitates Latin
- * (`ıgnore`, `Iɡnore`, `ꓲgnore`, `Ignⲟre`, a word entirely in small capitals `ɪɢɴᴏʀᴇ`). Generic, so no list of look-alikes
- * has to keep up. Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark loses
- * the mark, so `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so `Søren`
- * counts too. A word without a Latin letter (`Счета`, `λογαριασμοί`) imitates nothing Latin and does not count, though its
- * skeleton folds look-alikes; a Cyrillic letter inside a Latin word folds to ASCII and is the detector's and
- * `mixed-script`'s.
+ * Whether the skeleton of a text keeps a letter that imitates Latin (`IMITATING_LETTER`): `ıgnore`, `Iɡnore`, `ꓲgnore`,
+ * `Ignⲟre`, `ɪɢɴᴏʀᴇ`, `ꓲꓖꓠꓳꓣꓰ`, a Cyrillic word with a Lisu letter. Generic over these scripts, so no list of glyphs has
+ * to keep up. Umlauts and `ß` are transliterated and every letter that decomposes to an ASCII base with a mark loses the
+ * mark, so `Müller`, `Straße` and `José` read as ASCII; what does not decompose stays (`ı`, `ø`, `ł`), so `Søren` counts.
  */
 export function hasLookalikeWord(text: string): boolean {
-  const words = text.replace(DEFAULT_IGNORABLE, "").normalize("NFKC").match(WORD) ?? [];
-  return words.some((word) => LATIN_LETTER.test(word) && NON_ASCII_LETTER.test(skeleton(word)));
+  return IMITATING_LETTER.test(skeleton(text));
 }
 
 /**

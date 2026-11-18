@@ -55,7 +55,7 @@ function blended(db: Db, ruleId: string, version: number): boolean {
  * source check up to it lost the quote or held a suspect speaker label back. Both checks are read, not a classification:
  * on a proposal never confirmed the source refresh writes no version, and `classification` is unique per version (D126).
  */
-function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly string[] | null; obscured: boolean; replaced: boolean; checked: boolean } {
+function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly string[] | null; doubted: boolean; replaced: boolean; checked: boolean } {
   const row = db
     .prepare(
       `WITH newest AS (SELECT exceptions, patterns FROM classification WHERE rule_id = @id AND version <= @version ORDER BY id DESC LIMIT 1)
@@ -67,7 +67,7 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
     .get({ id: ruleId, version }) as HoldRow;
   return {
     exceptions: row.exceptions === null ? null : (JSON.parse(row.exceptions) as string[]),
-    obscured: (row.patterns !== null && (JSON.parse(row.patterns) as string[]).some((p) => HELD_DOUBTS.includes(p))) || blended(db, ruleId, version),
+    doubted: row.patterns !== null && (JSON.parse(row.patterns) as string[]).some((p) => HELD_DOUBTS.includes(p)),
     replaced: row.replaced === 1,
     checked: row.checked === 1,
   };
@@ -76,14 +76,15 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
 /**
  * Whether the default view (no `include_proposals` given) keeps a proposal out (§17.2 "Default view"): no classification
  * up to this version (it waits for the quote check, or was replaced while waiting), the newest one raised one of
- * {@link HELD_EXCEPTIONS} or one of {@link HELD_DOUBTS}, statement or quote hold a look-alike word (`blended`), the
- * proposal was replaced, or the newest source check up to it lost the quote or held a suspect speaker label back. Fail closed: only the classification finds `injection` and
- * `secret`, so what was never classified stays held until it is. Read like `trust`, never stored; an explicit
- * `include_proposals: true` shows it, marked.
+ * {@link HELD_EXCEPTIONS} or one of {@link HELD_DOUBTS}, the proposal was replaced, the newest source check up to it lost
+ * the quote or held a suspect speaker label back, or a text the classification scans holds a look-alike word (`blended`,
+ * read last, since it scans every field). Fail closed: only the classification finds `injection` and `secret`, so what
+ * was never classified stays held until it is. Read like `trust`, never stored; an explicit `include_proposals: true`
+ * shows it, marked.
  */
 export function heldFromDefaultView(db: Db, ruleId: string, version: number): boolean {
   const hold = holdOf(db, ruleId, version);
-  return hold.exceptions === null || hold.exceptions.some((e) => HELD.has(e)) || hold.obscured || hold.replaced || hold.checked;
+  return hold.exceptions === null || hold.exceptions.some((e) => HELD.has(e)) || hold.doubted || hold.replaced || hold.checked || blended(db, ruleId, version);
 }
 
 /**
@@ -92,16 +93,21 @@ export function heldFromDefaultView(db: Db, ruleId: string, version: number): bo
  */
 export function needsApprovalPage(db: Db, ruleId: string, version: number): boolean {
   const hold = holdOf(db, ruleId, version);
-  return hold.exceptions === null || hold.exceptions.length > 0 || hold.obscured || hold.replaced || hold.checked;
+  return hold.exceptions === null || hold.exceptions.length > 0 || hold.doubted || hold.replaced || hold.checked || blended(db, ruleId, version);
 }
 
 /**
  * The mandatory exceptions a proposal's newest classification up to its version raised, in `MANDATORY_EXCEPTIONS` order,
- * for `trust.exceptions` (§17.2 "Marking"); [] for any other status, which a person or the policy decided.
+ * for `trust.exceptions` (§17.2 "Marking"); [] for any other status, which a person or the policy decided. Reads the
+ * classification alone, never the field scan of `blended` (S8).
  */
 export function exceptionsOf(db: Db, row: { rule_id: string; version: number; status: string }): MandatoryException[] {
   if (row.status !== "proposed") return [];
-  const raised = new Set(holdOf(db, row.rule_id, row.version).exceptions ?? []);
+  const stored = db
+    .prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1")
+    .pluck()
+    .get(row.rule_id, row.version) as string | undefined;
+  const raised = new Set(stored === undefined ? [] : (JSON.parse(stored) as string[]));
   return MANDATORY_EXCEPTIONS.filter((e) => raised.has(e));
 }
 
