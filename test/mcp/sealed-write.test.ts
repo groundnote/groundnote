@@ -37,7 +37,7 @@ const CREATE_DESCRIPTION =
   "Seal one value, such as a tax id, for a subject in a scope; the answer is its metadata and never the value. " +
   "The version is stored pending with origin agent: it is not confirmed and nothing is released from it until a person confirms it. " +
   "A valid_until day is stated by the host and checked only by `groundnote sealed dates` on a machine with a pin. " +
-  "A document is never sealed through MCP: it goes through `groundnote sealed create --file` or `POST /v1/sealed`. " +
+  "A document is never sealed through MCP: a person seals it from its own file with `groundnote sealed create --file` or `POST /v1/sealed`. " +
   "Client blobs and signed days are not taken here. Never repeat the value in a reply, a proposal, a mail draft or a memory. " +
   "The subject must hold no secret: it is stored in plain text and comes back with the ref.";
 const AT4 = /confirm|reject|revoke|review|decide|approve|archive|revert|redact|erase|purge|tombstone/;
@@ -272,8 +272,6 @@ describe("MCP sealed_create and sealed_operation_propose (§16.15 5d)", () => {
     expect(propose?.description).toContain("A draft has no effect until a person signs it with `groundnote sealed op sign`.");
     const create = tools.find((tool) => tool.name === "sealed_create");
     expect(create?.description).toBe(CREATE_DESCRIPTION);
-    // 5g, option A of spike S7: no document travels through MCP in either direction.
-    expect(create?.description).toContain("A document is never sealed through MCP: it goes through `groundnote sealed create --file`");
     expect(create?.name).not.toMatch(AT4);
   });
 
