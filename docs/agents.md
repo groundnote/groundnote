@@ -55,6 +55,7 @@ sections 6 to 9. Example ids (`acme-e0001`) and answers below are shortened; fie
 | `propose_rule`, `open_proposals` | propose, read | propose a rule with a verbatim quote; list what waits |
 | `rule_retract` | propose | retract a rule the policy adopted automatically (never one a person confirmed) |
 | `rule_ask_operator` | read | ask a person to confirm one statement you need; files a request and confirms nothing |
+| `trust_weekly` | read (person grants only) | show the person the at most ten unconfirmed statements used most this week; confirms nothing |
 | `entity_resolve` | read | match a name, alias or misspelling to existing entities (at most five candidates) |
 | `entity_tree` | read | read children step by step (`depth` ≤ 3, 50 per page); top level with `scope` |
 | `entity_path` | read | the full path and version history of one entity |

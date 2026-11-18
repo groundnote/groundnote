@@ -6,6 +6,7 @@ import { callerOf } from "../http/route-context.js";
 import type { App, RouteDeps } from "../http/app.js";
 import { ApiError, validationFailed } from "../http/errors.js";
 import { dismissAsk } from "../trust/asks.js";
+import { weeklyList } from "../trust/weekly.js";
 import { askById, openAsks } from "./ask-queries.js";
 import { asksHref, asksPage } from "./ask-views.js";
 import { readBody, requireCsrf } from "./identity.js";
@@ -40,8 +41,9 @@ export function registerAskPages(app: App, deps: RouteDeps): void {
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();
     const asks = openAsks(db, at, deps.config.zone);
+    const weekly = weeklyList([{ scope, db }], at, deps.config.zone, deps.config.public_url);
     logAccess([db], { caller, operation: "list_proposals", outcome: 200, crossScope: false, refs: [], at });
-    return send(c, asksPage(viewer(caller, deps), scope, asks));
+    return send(c, asksPage(viewer(caller, deps), scope, asks, weekly));
   });
 
   app.post("/approval/asks/:id/dismiss", async (c) => {

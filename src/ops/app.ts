@@ -10,6 +10,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
+import { weeklyList } from "../trust/weekly.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -759,6 +760,20 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
     if (wroteVersions) deps.scopes.recordWrite(scope.data);
     deps.log.info("attest", { scope: scope.data, ref: answer.ref, grant: grant.id, ask_id: answer.ask_id, refs: refs.length });
     return c.json(answer, 200);
+  });
+
+  // The weekly list of one scope for the operator (§17.7, V4); the ops socket is no channel of `search_log`, so it logs nothing there.
+  app.get("/ops/trust/weekly", (c) => {
+    const scope = ScopeName.safeParse(c.req.query("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    return c.json(weeklyList([{ scope: scope.data, db }], deps.now(), deps.facts.zone, deps.trust.publicUrl), 200);
   });
 }
 
