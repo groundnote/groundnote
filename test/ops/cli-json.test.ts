@@ -369,8 +369,8 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
  * sink fails here until it is listed and reviewed (S2 of the security review of this PR).
  */
 const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
-  "cli.ts": { count: 2, source: "the one sink: io.stderr of every command, and the CLI's own start error" },
-  "cli-trust.ts": { count: 7, source: "rule attest: statement, quote, source, date and the answer after visible(); TRUST_LIMIT and the CLI's own refusal" },
+  "cli.ts": { count: 3, source: "the one sink: io.stderr of every command, and the CLI's own start error; whether it is a terminal (rule attest)" },
+  "cli-trust.ts": { count: 8, source: "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal" },
   "cli-backup-run.ts": { count: 14, source: "run, probe and verify texts of the host after visible(); the CLI's own dead-man lines from groundnote.json" },
   "cli-commands.ts": { count: 11, source: "backup verify after visible(); export and restore lines from the local machine" },
   "cli-config.ts": { count: 3, source: "the CLI's own config file and path" },

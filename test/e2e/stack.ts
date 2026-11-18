@@ -160,7 +160,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
       configured: startup.config.scopes.map((s) => s.name),
       vectorIndex: null,
       sealed: null,
-      trust: { lexical: DEFAULT_OPTIONS, approval: startup.config.approval, publicUrl: startup.config.public_url },
+      trust: { lexical: DEFAULT_OPTIONS, approval: startup.config.approval, publicUrl: startup.config.public_url, agentApplicationEmails: new Set() },
     keyDir,
       feeders,
       memory: memoryOps({ config: startup.config, ops: ops.db, scopes, stages: NO_STAGES, extraction: memory.extractionSettings, evalDir: startup.env.evalDir, dataDir: startup.env.dataDir, snapshot: vacuumInto, runners: memory.runners, logins: memory.logins, connectorEnv: memory.connectorEnv, probe: options.probe ?? null, now, log }),

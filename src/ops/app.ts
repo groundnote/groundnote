@@ -115,7 +115,13 @@ export interface OpsDeps {
   /** The key-holder channel for `keyholder list` (16.14 4d-1); absent where the service runs none. */
   channel?: KeyholderChannelView | undefined;
   /** What `attest()` needs beyond the scope (architecture.md §17.6, `POST /ops/rules/:scope/:id/attest`). */
-  trust: { lexical: LexicalOptions; approval: AttestContext["structure"]["approval"]; publicUrl: string };
+  trust: {
+    lexical: LexicalOptions;
+    approval: AttestContext["structure"]["approval"];
+    publicUrl: string;
+    /** `access.agent_emails` in `cloudflare-access` mode (`agentApplicationEmails`), empty otherwise. */
+    agentApplicationEmails: ReadonlySet<string>;
+  };
 }
 
 
@@ -694,12 +700,14 @@ const AttestBody = z.object({ version: z.number().int().min(1), quote: z.string(
 
 /**
  * Check 1 of §17.6 for the CLI: `as` names an active person grant with `decide` and the scope. The ops socket is the
- * operator's root of trust (section 11), so the named grant's e-mail is `decided_by_identity`.
+ * operator's root of trust (section 11), so the named grant's e-mail is `decided_by_identity`. An e-mail of
+ * `access.agent_emails` is an agent application's (D431): it never decides, here as on `approval` (`identifyCaller`).
  */
 function attestingGrant(deps: OpsDeps, email: string, scope: string): { ok: true; grant: Grant } | { ok: false; status: 403; code: "channel-not-allowed" | "scope-not-allowed" } {
   const identity = email.toLowerCase();
   const grant = deps.ops.listGrants().find((g) => g.kind === "person" && g.identity === identity);
-  if (grant === undefined || grantExpired(grant, deps.now()) || !grant.rights.includes("decide")) return { ok: false, status: 403, code: "channel-not-allowed" };
+  const refused = grant === undefined || grantExpired(grant, deps.now()) || !grant.rights.includes("decide") || deps.trust.agentApplicationEmails.has(identity);
+  if (refused) return { ok: false, status: 403, code: "channel-not-allowed" };
   if (!grant.scopes.includes(scope)) return { ok: false, status: 403, code: "scope-not-allowed" };
   return { ok: true, grant };
 }

@@ -80,17 +80,19 @@ const refuse = (error: AttestError): AttestResult => ({ ok: false, error });
 /**
  * Checks 3, 4 and 7: the current version, a status a person may still confirm, nothing redacted. The decision a person's
  * answer becomes: `confirm` for a proposal, `review` without change for a statement only the policy (or a ground of its
- * own) confirmed, as the page writes it. Redaction comes before the quote: an erased text is never compared.
+ * own) confirmed, as the page writes it. Replaced before the version, as the ask (`askable`): whichever version was
+ * read, nothing of a replaced statement stands to be confirmed. Redaction comes before the quote: an erased text is
+ * never compared.
  */
 function decisionKind(db: Db, input: AttestInput, row: CurrentRow): AttestResult | "confirm" | "review" {
   const current = ruleRef(input.ruleId, row.version);
-  if (input.version !== row.version) return refuse({ status: 409, code: "version-outdated", current });
   if (row.status === "superseded") return refuse({ status: 409, code: "superseded", current });
   // A proposal replaced by its successor (D393, D410) left the queues: nothing of it stands to be confirmed.
   const successor = successorOf(db, input.ruleId);
   if (successor !== undefined) {
     return refuse({ status: 409, code: "superseded", current: successor.id === null || successor.version === null ? current : ruleRef(successor.id, successor.version) });
   }
+  if (input.version !== row.version) return refuse({ status: 409, code: "version-outdated", current });
   let kind: "confirm" | "review" = "confirm";
   if (row.status === "confirmed") {
     const basis = basisOf(db, { rule_id: input.ruleId, version: row.version, status: row.status });
@@ -126,12 +128,17 @@ function pageRefusal(db: Db, input: AttestInput, context: AttestContext): Attest
   return undefined;
 }
 
-/** Check 8: the grant's attests of the zone day in this scope file, read from the decisions they wrote. */
+/**
+ * Check 8: the grant's attests of the zone day in this scope file, read from the decisions they wrote. Only `confirm` and
+ * `review` are attests; any other kind with such a reason never fills the limit.
+ */
 function limitRefusal(db: Db, context: AttestContext): AttestError | undefined {
   const zone = context.structure.zone;
   const { start, end } = dayBoundsInZone(dayInZone(context.now, zone), zone);
   const today = db
-    .prepare("SELECT count(*) FROM decision WHERE decided_by = ? AND reason GLOB 'attest:*' AND decided_at >= ? AND decided_at < ?")
+    .prepare(
+      "SELECT count(*) FROM decision WHERE decided_by = ? AND kind IN ('confirm', 'review') AND reason GLOB 'attest:*' AND decided_at >= ? AND decided_at < ?",
+    )
     .pluck()
     .get(context.grantId, start.toISOString(), end.toISOString()) as number;
   if (today < ATTEST_DAY_LIMIT) return undefined;

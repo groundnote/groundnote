@@ -271,10 +271,14 @@ groundnote rule attest <scope> <id>@<n> --as <email>
 
 The operator confirms one statement on use (architecture.md §17.6, V3b). The command reads version `n` with the api
 credential and shows its reference, kind, date, source, statement and quote (foreign text, every control, bidi or
-invisible code point as `[U+XXXX]`) and the hint limit, then asks to type the rule id. Only the typed id sends
+invisible code point as `[U+XXXX]`) and the hint limit, for a manual source also that the quote was not checked and who
+filed it through which channel, then asks to type the rule id. Only the typed id sends
 `{version, quote, as}` to `POST /ops/rules/:scope/:id/attest`; `--as` names an active person grant with `decide` and
-the scope. Without a terminal on stdin and on stdout it exits 64 with `attest-needs-terminal` and reads and writes
-nothing; a typed id that does not match is `not-attested` (exit 1). There is no `--yes` and no `--json`. A statement
+the scope, never an e-mail of `access.agent_emails`. Without a terminal on stdin, stdout and stderr it exits 64 with
+`attest-needs-terminal` and reads and writes nothing; a typed id that does not match is `not-attested` (exit 1). There
+is no `--yes` and no `--json`. The terminal is a hurdle against runs without one, not a boundary: a pseudo-terminal or a
+direct call of the ops socket passes it, and the ops token makes its holder the operator. Only the operator runs this
+command; an agent never does. A statement
 with a mandatory exception (payment data among them) or an open conflict is refused with its `approval_url`: decide it
 on the approval page. At most 20 attests per grant and zone day (`attest-limit`, MCP and CLI together).
 

@@ -32,6 +32,8 @@ export interface CliIo {
   stdin?: Stdin;
   /** Whether stdout is a terminal, from the bin entry; absent counts as none. */
   stdoutIsTTY?: boolean;
+  /** Whether stderr is a terminal, from the bin entry; absent counts as none. */
+  stderrIsTTY?: boolean;
   ops?: OpsCall;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -150,6 +152,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     home: io.home ?? homedir(),
     stdin: io.stdin ?? processStdin(io.stderr),
     ...(io.stdoutIsTTY === undefined ? {} : { stdoutIsTTY: io.stdoutIsTTY }),
+    ...(io.stderrIsTTY === undefined ? {} : { stderrIsTTY: io.stderrIsTTY }),
     ...(io.sleep === undefined ? {} : { sleep: io.sleep }),
   };
   return runCommand(argv, commandIo, () => io.ops ?? opsCaller(io.env));

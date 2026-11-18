@@ -22,7 +22,8 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 2. **Only the decision path confirms, and it has three entrances.** Status `confirmed`, `superseded`,
    `rejected` is written only by `src/decision/**`. **Person:** `decide()` in
    `src/decision/decide.ts`, reachable only from `POST /v1/rules/:id/decision` (approval channel,
-   person). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
+   person), from `src/approval/**`, and through `attest()` in `src/decision/attest.ts` from
+   `POST /ops/rules/:scope/:id/attest` in `src/ops/app.ts` (a person's confirmation on use, §17.6, V3b). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
    inside `intake()` or the source follow-up, after `classify()`, and knows only `proposed → confirmed` for a checked quote,
    without `supersedes`, without a mandatory exception and under the daily limit; `retract()` only
    `confirmed → superseded` while the newest `confirm`/`review` decision is the policy's. Triggers
@@ -100,8 +101,9 @@ so tests run in-process (local RSA key + `createLocalJWKSet`).
 
 - AT1 the transitive relative-import closure of `src/mcp/**` contains no file in `src/decision/**`
   outside `src/decision/policy/**` (slice A; AT1b keeps `policy/**` itself away from `decide.ts`).
-- AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts` and
-  `src/approval/**`; AT2c/AT2d bound the importers of `policy/**` and of `propose()`.
+- AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts`,
+  `src/domain/kinds/state-port.ts`, `src/approval/**` and `src/ops/app.ts`, the last of the person path only
+  `src/decision/attest.ts` (§17.6, V3b); AT2c/AT2d bound the importers of `policy/**` and of `propose()`.
 - AT3 the strings `INSERT INTO rule_version` occur only in `src/domain/proposals.ts` (with the
   literal `'proposed'`), `src/decision/decide.ts` and `src/decision/policy/{adopt,retract,source-refresh}.ts`;
   `INSERT INTO decision` only there and in `src/db/migrations/**`; `rejected_fts` only in
@@ -9355,14 +9357,20 @@ defeats the guard (residual R4).
 
 **CLI (V3b).** `groundnote rule attest <scope> <id>@<n> --as <email>` through `POST /ops/rules/:scope/:id/attest`
 (`{version, quote, as}`; the CLI reads the quote from the rule, shows statement, quote, source, date and
-`TRUST_LIMIT`, then asks to type the rule id). No `--yes`, no `--json`, refused without a terminal: a session that
-runs commands without one, an agent's among them, cannot attest. Built so (V3b): the CLI reads the rule with its api
+`TRUST_LIMIT`, then asks to type the rule id). No `--yes`, no `--json`, refused without a terminal on stdin, stdout
+and stderr. The terminal is a hurdle against runs without one (a script, a pipe, a tool call that captures the
+output), not a boundary: a pseudo-terminal or a direct POST to the ops socket passes it, and whoever holds the ops token
+is the operator by definition (section 11, residual R5). Agents never run `groundnote rule attest` and never call
+`/ops/rules/*/attest`; only the operator does (AGENTS.md). Built so (V3b): the CLI reads the rule with its api
 credential (`GET /v1/rules/:id?version=n`) and shows statement and quote with every control, bidi and invisible code
-point as `[U+XXXX]`; a typed id that does not match is `not-attested` (exit 1), nothing sent. The `search_log` row
-carries channel `approval` (a person's decision; no migration, the reason `attest:cli` names the way). Check 7
-(redaction) runs before check 5, so an erased text is never compared and `redacted` is reachable; a replaced, retracted
-or revoked rule, or a proposal its successor replaced, answers `superseded` (409, `current`) as the ask does. Check 8
-counts the grant's decisions with a reason `attest:*` of the zone day in the scope file (17.9 S5).
+point as `[U+XXXX]`, for a manual source the line `unchecked: … filed by <grant> via <channel>` from version 1 as the
+approval page says it; a typed id that does not match is `not-attested` (exit 1), nothing sent. `as` naming an e-mail of
+`access.agent_emails` (D431) is `channel-not-allowed`. The `search_log` row carries channel `approval` (a person's
+decision; no migration, the reason `attest:cli` names the way). Check 7 (redaction) runs before check 5, so an erased
+text is never compared and `redacted` is reachable; a replaced, retracted or revoked rule, or a proposal its successor
+replaced, answers `superseded` (409, `current`, the own ref when the successor is gone) before the version is compared,
+as the ask does. Check 8 counts the grant's `confirm` and `review` decisions with a reason `attest:*` of the zone day in
+the scope file (17.9 S5); no form, API, bulk or retract reason may start `attest:`.
 
 **Errors of `rule_ask_operator`:**
 
@@ -9482,7 +9490,9 @@ automatic change (E-008 item 5).
   readers; the closure of `src/mcp/**` reaches `src/decision/attest.ts` only from `src/mcp/tools/rule-attest.ts` and
   through it `decide.ts`, nothing else of `src/decision/**` beyond the policy intakes (AT1, changed by V3c); the
   trigger binds a `decision_id` to a person's decision of the same rule. Residual R4: a client that answers
-  elicitation by itself; R5: anyone with the ops socket and a terminal is the operator by definition (section 11).
+  elicitation by itself; R5: anyone with the ops token is the operator by definition (section 11); the
+  terminal of `groundnote rule attest` is only a hurdle against runs without one, a pseudo-terminal or a direct POST to
+  `/ops/rules/:scope/:id/attest` passes it, so agents are told never to run or call either (AGENTS.md).
 - **S2 Operator signals.** Only the sent folder of a mailbox in `operator_mailboxes` read by that feeder (17.3);
   From of a received mail, speaker labels and display names are no signal. Residual R1: a send-as delegate writing
   into the operator's mailbox (condition 4 narrows it); R2: a customer's text quoted in a sent reply without a marker

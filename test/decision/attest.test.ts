@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { decide, parseDecision } from "../../src/decision/decide.js";
 import { adopt } from "../../src/decision/policy/adopt.js";
+import { RetractRequest } from "../../src/decision/policy/retract.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import { openAsk } from "../../src/trust/asks.js";
 import { basisOf } from "../../src/trust/level.js";
@@ -33,8 +34,8 @@ function classify(db: Db, id: string, exceptions = "[]", mode: "manual" | "auton
 }
 
 /** A scope with `rules` proposals on a manual source, each classified without an exception, and Anna's person grant. */
-function setup(rules = 1, payment?: number): { f: OpsFixture; db: Db } {
-  const f = opsFixture();
+function setup(rules = 1, payment?: number, agentApplicationEmails?: ReadonlySet<string>): { f: OpsFixture; db: Db } {
+  const f = opsFixture(agentApplicationEmails === undefined ? {} : { agentApplicationEmails });
   fixtures.push(f);
   f.stores.scopes.create("acme");
   const db = f.stores.scopes.open("acme");
@@ -155,6 +156,68 @@ describe("POST /ops/rules/:scope/:id/attest (§17.6)", () => {
     expect([response.status, (await json(response)).error]).toEqual([409, "already-confirmed"]);
   });
 
+  it("R1/R5: a superseded head and a replaced proposal answer superseded before the version, with current", async () => {
+    const { f, db } = setup(4);
+    const person = { grantId: "person:1", identity: ANNA, now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE };
+    decide(db, idOf(1), { decision: "confirm", version: 1 }, person);
+    decide(db, idOf(1), { decision: "revoke", version: 2, reason: "no longer true", valid_until: "2026-11-05" }, person);
+    insert(db, "proposal_expiry", { seq: 1, rule_id: idOf(2), version: 1, expired_at: NOW.toISOString(), ttl_days: 30 });
+    insert(db, "proposal_replaced", { rule_id: idOf(2), version: 1, by_rule_id: idOf(3), cause: "expired", source_version: null, replaced_at: NOW.toISOString() });
+    insert(db, "rule_source_check", { rule_id: idOf(4), rule_version: 1, source_id: MANUAL, source_version: 1, outcome: "proposed", at: NOW.toISOString() });
+    insert(db, "proposal_replaced", { rule_id: idOf(4), version: 1, by_rule_id: null, cause: "source-version", source_version: 2, replaced_at: NOW.toISOString() });
+    const cases: [number, number, string][] = [
+      [1, 1, "rule/acme-0001@3"],
+      [1, 3, "rule/acme-0001@3"],
+      [2, 1, "rule/acme-0003@1"],
+      [2, 7, "rule/acme-0003@1"],
+      [4, 1, "rule/acme-0004@1"],
+    ];
+    for (const [seq, n, current] of cases) {
+      const response = await attestOf(f, seq, { version: n });
+      expect([seq, n, response.status, await json(response)]).toEqual([seq, n, 409, { error: "superseded", current }]);
+    }
+    expect(count(db, "decision")).toBe(2);
+  });
+
+  it("R4: the first refusal wins: a redacted rule with a wrong quote is redacted (check 7 before 5)", async () => {
+    const { f, db } = setup();
+    tombstone(db, "rule/acme-0001");
+    const response = await attestOf(f, 1, { quote: "ganz etwas anderes als das Zitat" });
+    expect([response.status, (await json(response)).error]).toEqual([409, "redacted"]);
+  });
+
+  it("R4: a review of a policy-adopted rule closes the open ask with its decision_id", async () => {
+    const { f, db } = setup(1);
+    insert(db, "source", jamieSource());
+    insert(db, "source_segment", { source_id: "jamie:m1", n: 1, start_s: 0, speaker: "Anna", text: QUOTE });
+    insert(db, "rule", ruleRow(2));
+    insert(db, "rule_version", version({ rule_id: idOf(2) }));
+    const classified = classify(db, idOf(2), "[]", "autonomous");
+    db.transaction(() => adopt(db, idOf(2), { id: classified, ruleset: "r1", mode: "autonomous" }, { now: NOW, lexical: DEFAULT_OPTIONS, release: undefined }))();
+    expect(openAsk(db, { ruleId: idOf(2), version: 2, askedBy: "agent:1", kind: "agent", reason: "Ich brauche das für das Angebot", now: NOW, zone: "Europe/Berlin" }).ok).toBe(true);
+    const response = await attestOf(f, 2, { version: 2 });
+    expect(await json(response)).toMatchObject({ ref: "rule/acme-0002@2", ask_id: 1 });
+    const decision = db.prepare("SELECT id, kind, reason FROM decision WHERE origin = 'grant'").get() as { id: number; kind: string; reason: string };
+    expect([decision.kind, decision.reason]).toEqual(["review", "attest:cli:ask-1"]);
+    expect(db.prepare("SELECT outcome, closed_by, decision_id FROM trust_ask").get()).toEqual({ outcome: "confirmed", closed_by: "person:1", decision_id: decision.id });
+  });
+
+  it("S2: --as an e-mail of access.agent_emails (D431) is channel-not-allowed, nothing written", async () => {
+    const { f, db } = setup(1, undefined, new Set([ANNA]));
+    const response = await attestOf(f);
+    expect([response.status, (await json(response)).error]).toEqual([403, "channel-not-allowed"]);
+    expect([count(db, "decision"), count(db, "search_log")]).toEqual([0, 0]);
+  });
+
+  it("S3: only confirm and review count toward the day limit; a retract reason cannot start attest:", async () => {
+    const { f, db } = setup(21);
+    const person = { grantId: "person:1", identity: ANNA, now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE };
+    // decide() itself does not parse: 20 rejections carrying such a reason are no attests.
+    for (let seq = 2; seq <= 21; seq++) expect(decide(db, idOf(seq), { decision: "reject", version: 1, reason: "attest:cli" }, person).ok).toBe(true);
+    expect((await attestOf(f)).status).toBe(200);
+    expect(RetractRequest.safeParse({ version: 1, reason: "attest:cli" }).success).toBe(false);
+  });
+
   it("check 8: the 21st attest of the grant's zone day is attest-limit with retry_after_s to the Berlin midnight", async () => {
     const { f, db } = setup(21);
     for (let seq = 1; seq <= 20; seq++) expect((await attestOf(f, seq)).status).toBe(200);
@@ -171,7 +234,8 @@ describe("POST /ops/rules/:scope/:id/attest (§17.6)", () => {
 describe("groundnote rule attest (§17.6 CLI, check 2)", () => {
   const STATEMENT = "Ask for the delivery time ‮before ordering black hooks.";
 
-  function cli(f: OpsFixture, options: { stdinTTY?: boolean; stdoutTTY?: boolean; typed?: string }): { io: CommandIo; err: () => string; ops: OpsCall; calls: string[] } {
+  /** stderr is a terminal unless `stderrTTY` says otherwise; stdout only when `stdoutTTY` says so. */
+  function cli(f: OpsFixture, options: { stdinTTY?: boolean; stdoutTTY?: boolean; stderrTTY?: boolean; typed?: string }): { io: CommandIo; err: () => string; ops: OpsCall; calls: string[] } {
     let err = "";
     const calls: string[] = [];
     const stdin: Stdin = {
@@ -180,7 +244,9 @@ describe("groundnote rule attest (§17.6 CLI, check 2)", () => {
       readSecret: () => Promise.reject(new Error("attest reads no secret")),
       readLine: () => (options.typed === undefined ? Promise.reject(new Error("unexpected prompt")) : Promise.resolve(options.typed)),
     };
-    const answer = { versions: [{ ref: "rule/acme-0001@1", version: 1, kind: "rule", statement: STATEMENT, said_at: "2026-03-12T09:02:00Z", source: { kind: "manual", id: MANUAL, quote: QUOTE } }] };
+    const answer = {
+      versions: [{ ref: "rule/acme-0001@1", version: 1, kind: "rule", statement: STATEMENT, said_at: "2026-03-12T09:02:00Z", reason: "proposed via mcp", changed_by: "person:2", source: { kind: "manual", id: MANUAL, quote: QUOTE } }],
+    };
     const io: CommandIo = {
       env: { GROUNDNOTE_URL: "https://groundnote.example.org", GROUNDNOTE_API_TOKEN: `gn_${"a".repeat(43)}` },
       stdout: () => undefined,
@@ -196,6 +262,7 @@ describe("groundnote rule attest (§17.6 CLI, check 2)", () => {
       home: "/nonexistent",
       stdin,
       ...(options.stdoutTTY === undefined ? {} : { stdoutIsTTY: options.stdoutTTY }),
+      stderrIsTTY: options.stderrTTY ?? true,
     };
     const ops: OpsCall = async (_method, path, body) => {
       calls.push(`ops ${path}`);
@@ -207,8 +274,9 @@ describe("groundnote rule attest (§17.6 CLI, check 2)", () => {
 
   const ARGS = ["rule", "attest", "acme", "acme-0001@1", "--as", ANNA];
 
-  it("without a terminal on stdin or on stdout: exit 64 attest-needs-terminal, nothing read or written", async () => {
-    for (const tty of [{ stdinTTY: false, stdoutTTY: true }, { stdinTTY: true }, { stdinTTY: true, stdoutTTY: false }]) {
+  it("without a terminal on stdin, stdout or stderr: exit 64 attest-needs-terminal, nothing read or written", async () => {
+    const without = [{ stdinTTY: false, stdoutTTY: true }, { stdinTTY: true }, { stdinTTY: true, stdoutTTY: false }, { stdinTTY: true, stdoutTTY: true, stderrTTY: false }];
+    for (const tty of without) {
       const { f, db } = setup();
       const h = cli(f, { ...tty, typed: "acme-0001" });
       expect(await runCommand(ARGS, h.io, () => h.ops)).toBe(EXIT_NEEDS_TERMINAL);
@@ -225,6 +293,8 @@ describe("groundnote rule attest (§17.6 CLI, check 2)", () => {
     expect(h.err()).toContain("[U+202E]");
     expect(h.err()).not.toContain("‮");
     expect(h.err()).toContain("is a hint, never on its own the basis");
+    // Prüfpunkt (a): a manual source is named unchecked with its filer and channel, as on the approval page.
+    expect(h.err()).toContain("unchecked: the quote was not checked against a source; filed by person:2 via mcp");
     expect(h.calls.filter((c) => c.startsWith("ops"))).toEqual([]);
     expect(count(db, "decision")).toBe(0);
   });

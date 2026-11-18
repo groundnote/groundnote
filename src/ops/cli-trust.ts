@@ -10,11 +10,12 @@ import { CommandError, CommandUsageError, EXIT, visible, type CommandIo } from "
 
 /*
  * `groundnote rule attest` (architecture.md §17.6 "CLI (V3b)", check 2): the operator confirms one statement on use at a
- * terminal. Shown first, then the rule id typed back; no `--yes` and no `--json`, so a session that runs commands
- * without a terminal, an agent's among them, cannot attest.
+ * terminal. Shown first, then the rule id typed back; no `--yes` and no `--json`. The terminal check is a hurdle against
+ * runs without one, not a boundary: a pseudo-terminal or a direct POST to the ops socket passes it, and whoever holds
+ * the ops token is the operator by definition (section 11, residual R5). Agents never run this command.
  */
 
-/** Exit code without a terminal on stdin and stdout (EX_USAGE of sysexits): nothing was read or written. */
+/** Exit code without a terminal on stdin, stdout and stderr (EX_USAGE of sysexits): nothing was read or written. */
 export const EXIT_NEEDS_TERMINAL = 64;
 
 const ShownVersion = z.object({
@@ -23,8 +24,16 @@ const ShownVersion = z.object({
   kind: z.string(),
   statement: z.string(),
   said_at: z.string(),
+  reason: z.string(),
+  changed_by: z.string(),
   source: z.object({ kind: z.string(), id: z.string(), quote: z.string() }),
 });
+type ShownVersion = z.infer<typeof ShownVersion>;
+interface Shown {
+  version: ShownVersion;
+  /** Version 1, which names who filed the statement and through which channel. */
+  filed: ShownVersion | undefined;
+}
 const RuleAnswer = z.object({ versions: z.array(ShownVersion) });
 
 const AttestAnswer = z.object({
@@ -48,18 +57,27 @@ function attestArgs(args: string[]): { scope: string; id: string; version: numbe
   return { scope: scope.data, id: ref.id, version: ref.version, as: as.data };
 }
 
-async function shownVersion(io: CommandIo, id: string, version: number): Promise<z.infer<typeof ShownVersion>> {
+async function shownVersion(io: CommandIo, id: string, version: number): Promise<Shown> {
   const reply = await callApi(io, apiCredential(io), "rule", { params: { id }, query: { version: String(version) } });
   const parsed = RuleAnswer.safeParse(reply.body);
   const shown = parsed.success ? parsed.data.versions.find((v) => v.version === version) : undefined;
-  if (shown === undefined) throw new CommandError("not-attestable", `${id}@${String(version)} has no readable version (erased or unknown)`);
-  return shown;
+  if (!parsed.success || shown === undefined) throw new CommandError("not-attestable", `${id}@${String(version)} has no readable version (erased or unknown)`);
+  return { version: shown, filed: parsed.data.versions.find((v) => v.version === 1) };
+}
+
+/** Who filed a manual statement and through which channel, from version 1 (`proposed via <channel>`), as the approval page says it. */
+function filedBy(filed: ShownVersion | undefined): string {
+  if (filed === undefined) return "filed by an unknown grant";
+  const channel = /^proposed via ([a-z]+)$/.exec(filed.reason)?.[1] ?? "an unknown channel";
+  return `filed by ${visible(filed.changed_by)} via ${channel}`;
 }
 
 /** Statement and quote are foreign text: every control, bidi or invisible code point is shown as `[U+XXXX]`. */
-function show(io: CommandIo, shown: z.infer<typeof ShownVersion>): void {
+function show(io: CommandIo, { version: shown, filed }: Shown): void {
   io.stderr(`${visible(shown.ref)} (${visible(shown.kind)}, said ${visible(shown.said_at)})\n`);
   io.stderr(`source: ${visible(shown.source.kind)} ${visible(shown.source.id)}\n`);
+  // A manual statement has no stored source: its quote is the proposer's own text (SECURITY.md, approval page).
+  if (shown.source.kind === "manual") io.stderr(`unchecked: the quote was not checked against a source; ${filedBy(filed)}\n`);
   io.stderr(`statement (foreign text): ${visible(shown.statement)}\n`);
   io.stderr(`quote (foreign text): ${visible(shown.source.quote)}\n`);
   io.stderr(`${TRUST_LIMIT}\n`);
@@ -67,12 +85,14 @@ function show(io: CommandIo, shown: z.infer<typeof ShownVersion>): void {
 
 const ruleAttest: OpsHandler = async (args, io, ops) => {
   const request = attestArgs(args);
-  if (!io.stdin.isTTY || io.stdoutIsTTY !== true) {
-    io.stderr("attest-needs-terminal: rule attest needs a person at a terminal on stdin and stdout; nothing was written\n");
+  // The statement is shown on stderr and the id read from stdin: both, and stdout, must be the terminal.
+  if (!io.stdin.isTTY || io.stdoutIsTTY !== true || io.stderrIsTTY !== true) {
+    io.stderr("attest-needs-terminal: rule attest needs a person at a terminal on stdin, stdout and stderr; nothing was written\n");
     return EXIT_NEEDS_TERMINAL;
   }
-  const shown = await shownVersion(io, request.id, request.version);
-  show(io, shown);
+  const loaded = await shownVersion(io, request.id, request.version);
+  show(io, loaded);
+  const shown = loaded.version;
   const typed = await io.stdin.readLine(`type the rule id ${request.id} to attest it as ${request.as}: `);
   if (typed.trim() !== request.id) throw new CommandError("not-attested", "the typed id does not match; nothing was written");
   const answer = AttestAnswer.parse(

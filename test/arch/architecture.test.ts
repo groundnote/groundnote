@@ -225,7 +225,7 @@ describe("architecture", () => {
     expect(reached.filter(forbidden)).toEqual([]);
   });
 
-  it("AT2: src/decision/** outside policy/ is imported only by the decision route and src/approval/**", () => {
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
     // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
     // changes only the owner fields of `details` and writes no decision, so it confirms nothing
