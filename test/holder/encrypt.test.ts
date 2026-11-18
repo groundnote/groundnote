@@ -44,6 +44,13 @@ describe("ageEncrypter (16.19 4j-3)", () => {
     expect(await ageEncrypter({ bin: "/invented/libexec/age", pluginDir: "/invented/libexec" })(PLAIN, recipients)).toEqual({ ok: false, code: "sealed-reseal-encrypt" });
   });
 
+  it("a child that does not end within timeoutMs is killed: sealed-reseal-encrypt", async () => {
+    const hang = fakeAge("hang");
+    const started = Date.now();
+    expect(await ageEncrypter({ bin: hang.bin, pluginDir: dirname(hang.plugin) }, { timeoutMs: 200 })(PLAIN, [tagRecipient()])).toEqual({ ok: false, code: "sealed-reseal-encrypt" });
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
   it.runIf(requireAgeCli())("the real age encrypts to a standard set: the structural check passes and the recovery key opens it", async () => {
     const keys = await chainKeys();
     const set = standardSet(keys, 2, 1);
