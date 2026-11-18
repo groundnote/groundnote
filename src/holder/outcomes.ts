@@ -52,6 +52,18 @@ export interface OutcomeDeps {
    * keeps `expired` (S3), or `sealed-outcome-journal-behind` (d4). Its event is 4i-6b's.
    */
   refused: (refused: RefusedOutcome) => void;
+  /**
+   * Hears every outcome the host answered with a client error other than 409 (16.18 4i-6b, w14): it stays in the spool
+   * and holds up every outcome behind it, a `caller` outcome without its part until the grace, any other for good.
+   */
+  held: (held: HeldOutcome) => void;
+}
+
+/** An outcome the host answered 4xx but 409, so it stays in the spool: its release id, the status and the host's code. */
+export interface HeldOutcome {
+  release_id: string;
+  status: number;
+  code: string | null;
 }
 
 /**
@@ -122,6 +134,12 @@ function readOutcomes(dir: string): Spooled[] {
 function codeOf(answer: ChannelAnswer): string | null {
   const body = answer.body;
   return typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : null;
+}
+
+/** The host's reason of a 400 (`sealed-outcome-invalid` with the check that failed), else its code. */
+function reasonOf(answer: ChannelAnswer): string | null {
+  const body = answer.body;
+  return typeof body === "object" && body !== null && "reason" in body && typeof body.reason === "string" ? body.reason : codeOf(answer);
 }
 
 /** The states a `ReleaseOutcomes` was made for in this process. */
@@ -203,12 +221,17 @@ export class ReleaseOutcomes {
     return this.settled(line, answer);
   }
 
-  /** Whether `answer` settles the outcome of `line`; a 409 drops it, and the port hears it (w13). No answer keeps it. */
+  /**
+   * Whether `answer` settles the outcome of `line`; a 409 drops it, and the port `refused` hears it (w13); another client
+   * error keeps it, and the port `held` hears it (w14). No answer keeps it.
+   */
   private settled(line: SignedLine, answer: ChannelAnswer | null): boolean {
     if (answer === null) return false;
     if (answer.status === 409) {
       const { release_id, outcome } = outcomeOf(line);
       this.deps.refused({ release_id, outcome, code: codeOf(answer) });
+    } else if (answer.status >= 400 && answer.status < 500) {
+      this.deps.held({ release_id: outcomeOf(line).release_id, status: answer.status, code: reasonOf(answer) });
     }
     return SETTLED.has(answer.status);
   }

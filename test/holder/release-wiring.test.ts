@@ -1,0 +1,248 @@
+import { readdirSync, readFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
+import { createServer, type Server } from "node:https";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ChannelQueue, type ChannelAnswer, type ChannelPort } from "../../src/holder/client.js";
+import type { ReleaseBlock } from "../../src/holder/config.js";
+import type { EventInput } from "../../src/holder/event-schema.js";
+import { BoundedOnce } from "../../src/holder/events.js";
+import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes } from "../../src/holder/outcomes.js";
+import { ReleaseDecisions } from "../../src/holder/release.js";
+import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
+import { hello, helloHead, releaseWiring, type ReleaseWiring, type ReleaseWiringInput } from "../../src/holder/run.js";
+import type { OpenedState } from "../../src/holder/state.js";
+import { generateChannelTls } from "../../src/keys/channel-tls.js";
+import { jsonLogger } from "../../src/log.js";
+import type { JournalHead } from "../../src/sealed/statements.js";
+import { ROOT } from "../arch/graph.js";
+import { KEYGEN } from "../helpers/sealed-keys.js";
+import { tempDir } from "../support/db.js";
+import { client, holderKeys, holderState, host, listAcme, listener, lockOf, ownDecrypt, poll, releaseConfig, request, useReleaseHost, VALUE, type Host } from "./release-host-fixtures.js";
+
+// The one channel queue and the one wiring of release under `run` (architecture.md §16.18 4i-6b, w5, w6, w7, w18, w19;
+// S4 of the 4i-6a security review), against the fake host over the real channel listener and a local TLS endpoint with
+// a key made in the test. Nothing asks for a request on its own: the tests poll by hand. Holders, keys, grants and values
+// are invented.
+
+useReleaseHost();
+
+const HEAD: JournalHead = { state_id: `st-${"a".repeat(32)}`, journal_lines: 0, journal_sha256: "0".repeat(64), journal_prev: "0".repeat(64) };
+const FIELDS = { machine: "machine-a", process: "b".repeat(32), verify: "on", integrity: "on" } as const;
+const UNREACHABLE: ReleaseBlock["endpoints"] = [{ id: "tax-office", url: "https://127.0.0.1:9/inbox", spki_sha256: "a".repeat(64) }];
+
+const turns = (): Promise<void> => new Promise((done) => setImmediate(done));
+
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  }
+});
+
+/** A local TLS endpoint that answers 201 and counts what it got. */
+async function endpoint(): Promise<{ endpoints: ReleaseBlock["endpoints"]; received: Buffer[] }> {
+  const tls = generateChannelTls(new Date());
+  const received: Buffer[] = [];
+  const server = createServer({ key: tls.keyPem, cert: tls.certPem }, (req, res: ServerResponse) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      received.push(Buffer.concat(chunks));
+      res.writeHead(201).end();
+    });
+  });
+  servers.push(server);
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return { endpoints: [{ id: "tax-office", url: `https://127.0.0.1:${String((server.address() as AddressInfo).port)}/inbox`, spki_sha256: tls.spki_sha256 }], received };
+}
+
+interface Rig {
+  f: Host;
+  state: OpenedState;
+  held: HeldRevocations;
+  wiring: ReleaseWiring;
+  events: EventInput[];
+  hellos: unknown[];
+  queue: ChannelQueue;
+}
+
+/**
+ * A holder state with its list, the host's request polled by hand, and the wiring as `run` makes it, over a queue whose
+ * hello is answered here (and recorded) while everything else reaches the fake host.
+ */
+async function rig(over: Partial<ReleaseWiringInput> & { endpoints?: ReleaseBlock["endpoints"] } = {}): Promise<Rig & { task: Awaited<ReturnType<typeof poll>> }> {
+  const f = await host();
+  const { port } = await listener(f);
+  const state = await holderState();
+  await listAcme(state);
+  const plain = client(f, port);
+  await request(f);
+  const task = await poll(plain, state);
+  const hellos: unknown[] = [];
+  const split: ChannelPort = {
+    request: (method, path, body, signal, answer) => {
+      if (path !== "/keyholder/v1/hello") return plain.request(method, path, body, signal, answer);
+      hellos.push(body);
+      return Promise.resolve({ status: 204, body: null });
+    },
+    postFrame: (path, frame, signal) => plain.postFrame(path, frame, signal),
+  };
+  const run = new AbortController();
+  const queue = new ChannelQueue({ client: split, signal: run.signal });
+  const events: EventInput[] = [];
+  const held = new HeldRevocations(state);
+  const { endpoints, ...rest } = over;
+  const wiring = releaseWiring({
+    config: releaseConfig(port, endpoints ?? UNREACHABLE),
+    keygen: KEYGEN,
+    signEnv: { HOME: tempDir("holder-home-") },
+    state,
+    held,
+    channel: queue,
+    decrypt: ownDecrypt(),
+    gate: () => Promise.resolve("ok"),
+    now: () => f.clock.now,
+    signal: run.signal,
+    send: (sent) => {
+      events.push(...sent);
+      return Promise.resolve();
+    },
+    once: new BoundedOnce(),
+    log: jsonLogger(() => undefined),
+    ...rest,
+  });
+  if (wiring === null) throw new Error("the wiring was not made with the release block");
+  return { f, state, held, wiring, events, hellos, queue, task };
+}
+
+describe("the channel's queue (w6)", () => {
+  it("a hung outcome POST and a hung frame each hold a hello at a counting fake channel; the run's signal goes with every request", async () => {
+    const seen: string[] = [];
+    const signals: AbortSignal[] = [];
+    const hung: ((answer: ChannelAnswer) => void)[] = [];
+    const fake: ChannelPort = {
+      request: (_method, path, _body, signal) => {
+        seen.push(path);
+        if (signal !== undefined) signals.push(signal);
+        if (path !== OUTCOMES_PATH) return Promise.resolve({ status: 204, body: null });
+        return new Promise((done) => hung.push(done));
+      },
+      postFrame: (path, _frame, signal) => {
+        seen.push(`frame ${path}`);
+        if (signal !== undefined) signals.push(signal);
+        return new Promise((done) => hung.push(done));
+      },
+    };
+    const run = new AbortController();
+    const queue = new ChannelQueue({ client: fake, signal: run.signal });
+    const outcome = queue.request("POST", OUTCOMES_PATH, { invented: true });
+    const first = hello(queue, FIELDS, () => Promise.resolve(HEAD), new AbortController().signal);
+    await turns();
+    expect(seen).toEqual([OUTCOMES_PATH]);
+    hung.shift()?.({ status: 201, body: null });
+    await outcome;
+    expect((await first).status).toBe(204);
+    expect(seen).toEqual([OUTCOMES_PATH, "/keyholder/v1/hello"]);
+
+    const frame = queue.postFrame(OUTCOMES_PATH, Buffer.from("invented frame", "utf8"));
+    const second = hello(queue, FIELDS, () => Promise.resolve(HEAD), new AbortController().signal);
+    await turns();
+    expect(seen.slice(2)).toEqual([`frame ${OUTCOMES_PATH}`]);
+    hung.shift()?.({ status: 201, body: null });
+    await frame;
+    await second;
+    expect(seen.slice(2)).toEqual([`frame ${OUTCOMES_PATH}`, "/keyholder/v1/hello"]);
+    run.abort();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(signals).toHaveLength(4);
+  });
+});
+
+describe("the wiring of release under run (w5, w7, w18, w19, S4)", () => {
+  it("without the release block nothing of release is made, and the state takes its own instances afterwards", async () => {
+    const f = await host();
+    const { port } = await listener(f);
+    const state = await holderState();
+    const { release, ...config } = releaseConfig(port, UNREACHABLE);
+    expect(release).toBeDefined();
+    const queue = new ChannelQueue({ client: client(f, port), signal: new AbortController().signal });
+    const made = releaseWiring({ config, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, state, held: new HeldRevocations(state), channel: queue, decrypt: ownDecrypt(), gate: () => Promise.resolve("ok"), now: () => f.clock.now, signal: new AbortController().signal, send: () => Promise.resolve(), once: new BoundedOnce(), log: jsonLogger(() => undefined) });
+    expect(made).toBeNull();
+    expect(() => new ReleaseDecisions({ instance: "inst-a", keygen: KEYGEN, state, held: new HeldRevocations(state), caps: { entry: 3, scope: 20 }, endpoints: [], verifyRevocation: verifyBySshKeygen, listed: () => Promise.resolve(true), gate: () => Promise.resolve("ok"), now: () => f.clock.now, decrypt: ownDecrypt() })).not.toThrow();
+    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state, sign: () => Promise.reject(new Error("not signed in this test")), client: queue, now: () => f.clock.now, refused: () => undefined, held: () => undefined })).not.toThrow();
+  });
+
+  it("hands the opened state itself to both instances: a second of either for that state throws (S4)", async () => {
+    const r = await rig();
+    expect(() => new ReleaseDecisions({ instance: "inst-a", keygen: KEYGEN, state: r.state, held: r.held, caps: { entry: 3, scope: 20 }, endpoints: [], verifyRevocation: verifyBySshKeygen, listed: () => Promise.resolve(true), gate: () => Promise.resolve("ok"), now: () => r.f.clock.now, decrypt: ownDecrypt() })).toThrow(expect.objectContaining({ code: "sealed-holder-release-twice" }));
+    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: r.state, sign: () => Promise.reject(new Error("not signed in this test")), client: r.queue, now: () => r.f.clock.now, refused: () => undefined, held: () => undefined })).toThrow(expect.objectContaining({ code: "sealed-holder-release-twice" }));
+  });
+
+  it("the decision and the sink read the one release.endpoints: the listed endpoint is tried and fails as unreachable, with its events (w18, w15)", async () => {
+    const r = await rig();
+    expect(await r.wiring.toEndpoint(r.task)).toEqual({ verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-unreachable" }, reported: false });
+    const place = { scope: "acme", op: r.f.op, ref: r.task.ref };
+    expect(r.events).toEqual([{ code: "sealed-release", ...place }, { code: "sealed-endpoint-failed", ...place, reason: "sealed-endpoint-unreachable" }]);
+    const unlisted = await rig({ endpoints: [{ id: "other-office", url: "https://127.0.0.1:9/inbox", spki_sha256: "a".repeat(64) }] });
+    expect(await unlisted.wiring.toEndpoint(unlisted.task)).toMatchObject({ verdict: "denied", code: "sealed-release-endpoint-unlisted" });
+    expect(unlisted.events).toEqual([{ code: "sealed-release-denied", scope: "acme", op: unlisted.f.op, ref: unlisted.task.ref, reason: "sealed-release-endpoint-unlisted" }]);
+  });
+
+  it("a hello beside a release in flight carries the journal's head after it (w5)", async () => {
+    let entered!: () => void;
+    const inGate = new Promise<void>((done) => (entered = done));
+    let open!: () => void;
+    const gateOpen = new Promise<void>((done) => (open = done));
+    const r = await rig({
+      gate: async () => {
+        entered();
+        await gateOpen;
+        return "ok";
+      },
+    });
+    const before = r.state.journal().head().journal_lines;
+    const releasing = r.wiring.toEndpoint(r.task);
+    await inGate;
+    const said = hello(r.queue, FIELDS, helloHead(r.state, r.wiring), new AbortController().signal);
+    await turns();
+    open();
+    expect((await said).status).toBe(204);
+    expect(await releasing).toMatchObject({ verdict: "released" });
+    expect(r.state.journal().head().journal_lines).toBe(before + 1);
+    expect(r.hellos).toEqual([expect.objectContaining({ ...FIELDS, state_id: r.state.current().state_id, journal_lines: before + 1, journal_sha256: r.state.journal().head().journal_sha256 })]);
+  });
+
+  it("a revocation the direct path holds while the release waits for its line denies the release of the made instance (w7, T3)", async () => {
+    let r: Rig | null = null;
+    const made = await rig({
+      gate: () => {
+        // The direct path holds a receipted lock through the run's HeldRevocations after the held ones were read.
+        if (r !== null) void r.held.hold(lockOf(r.f.sid));
+        return Promise.resolve("ok");
+      },
+    });
+    r = made;
+    expect(await made.wiring.toEndpoint(made.task)).toMatchObject({ verdict: "denied", code: "sealed-release-locked" });
+    expect(made.events[0]).toEqual({ code: "sealed-release-denied", scope: "acme", op: made.f.op, ref: made.task.ref, reason: "sealed-release-locked" });
+    expect(made.state.journal().releaseCount({ op: made.f.op })).toBe(0);
+  });
+
+  it("a spool found broken after the value reached the endpoint is sent as its event, and the error goes on (w12, S4)", async () => {
+    const e = await endpoint();
+    const r = await rig({ endpoints: e.endpoints });
+    await r.state.appendSpool(OUTCOME_SPOOL, '{"statement":"cut by an invented cra');
+    await expect(r.wiring.toEndpoint(r.task)).rejects.toMatchObject({ code: "sealed-holder-outcome-spool-broken" });
+    expect(e.received).toHaveLength(1);
+    expect(r.events).toEqual([{ code: "sealed-holder-outcome-spool-broken", scope: "acme", op: r.f.op, ref: r.task.ref }]);
+    expect(JSON.stringify(r.events)).not.toContain(VALUE);
+  });
+
+  it("no source of the holder but the sinks names observeBody, so run never sets the seam (w19)", () => {
+    const dir = join(ROOT, "src/holder");
+    const naming = readdirSync(dir).filter((name) => name.endsWith(".ts") && readFileSync(join(dir, name), "utf8").includes("observeBody"));
+    expect(naming).toEqual(["sinks.ts"]);
+  });
+});
