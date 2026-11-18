@@ -18,6 +18,7 @@ import { CallerStore } from "../../src/sealed/caller-store.js";
 import { WaitPlaces } from "../../src/sealed/release-requests.js";
 import { openAsk } from "../../src/trust/asks.js";
 import { TRUST_LIMIT } from "../../src/trust/schemas.js";
+import { usesOfRules } from "../../src/trust/uses.js";
 import { weeklyList } from "../../src/trust/weekly.js";
 import { WEEKLY_MAX, type WeeklyList } from "../../src/trust/weekly-schemas.js";
 import { mcpWith, type McpHarness } from "../helpers/mcp-with.js";
@@ -46,15 +47,26 @@ afterEach(async () => {
 const idOf = (seq: number, scope = "acme"): string => `${scope}-${String(seq).padStart(4, "0")}`;
 const person = { grantId: "person:9", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE };
 
-/** `rules` proposals in `scope`, said one day apart, oldest first, each classified with the exceptions given for it (none by default). */
-function seed(s: Stores, scope: string, rules: number, exceptions: Readonly<Record<number, readonly string[]>> = {}): Db {
+/**
+ * `rules` proposals in `scope`, said one day apart, oldest first, each classified with the exceptions given for it (none
+ * by default); the rules in `auto` are classified for the policy to adopt instead, as {@link confirmAs} needs it.
+ */
+function seed(s: Stores, scope: string, rules: number, exceptions: Readonly<Record<number, readonly string[]>> = {}, auto: readonly number[] = []): Db {
   s.scopes.create(scope);
   const db = s.scopes.open(scope);
   insert(db, "source", jamieSource());
   for (let seq = 1; seq <= rules; seq++) {
+    const id = idOf(seq, scope);
     insert(db, "rule", ruleRow(seq, scope));
-    insert(db, "rule_version", version({ rule_id: idOf(seq, scope), said_at: `2026-03-${String(10 + seq).padStart(2, "0")}T09:00:00Z` }));
-    addClassification(db, idOf(seq, scope), exceptions[seq] ?? []);
+    insert(db, "rule_version", version({ rule_id: id, said_at: `2026-03-${String(10 + seq).padStart(2, "0")}T09:00:00Z` }));
+    if (!auto.includes(seq)) {
+      addClassification(db, id, exceptions[seq] ?? []);
+      continue;
+    }
+    insert(db, "classification", {
+      rule_id: id, version: 1, ruleset: "r1", mode: "classified", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "internal", sender_basis: "domain",
+      model: null, outcome: "auto", reasons: "[]", basis: "class:rule", classified_at: "2026-10-01T08:00:00Z",
+    });
   }
   return db;
 }
@@ -190,6 +202,82 @@ describe("weekly list (§17.7)", () => {
       [refOf(5), []],
       [refOf(6), ["payment"]],
     ]);
+  });
+});
+
+/** Confirms proposal `seq` as version 2, by a person or by the policy on its classification. */
+function confirmAs(db: Db, seq: number, by: "person" | "policy"): void {
+  const id = idOf(seq);
+  const current = db.prepare("SELECT * FROM current_version WHERE rule_id = ?").get(id) as Record<string, unknown>;
+  insert(db, "rule_version", { ...current, version: 2, status: "confirmed", reason: "confirmed", changed_at: "2026-10-01T08:00:00Z" });
+  const classification = db.prepare("SELECT max(id) FROM classification WHERE rule_id = ?").pluck().get(id) as number;
+  insert(db, "decision", {
+    rule_id: id,
+    version: 1,
+    kind: "confirm",
+    decided_at: "2026-10-01T08:00:00Z",
+    new_version: 2,
+    ...(by === "person"
+      ? { origin: "grant", decided_by: "person:1", decided_by_identity: "reviewer@example.org" }
+      : { origin: "auto", decided_by: "policy@r1", mode: "classified", classification_id: classification }),
+  });
+}
+
+let linkSeq = 0;
+/** A contradicts link an agent proposed from `from` to `to` (§17.2 c1). */
+function contradicts(db: Db, from: number, to: number): void {
+  linkSeq += 1;
+  db.prepare(
+    `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, valid_from, created_at, created_by, follows_proposal)
+     VALUES (?, ?, ?, ?, 'contradicts', 'proposed', 0.4, 'the box size differs', '2026-03-12T10:00:00Z', '2026-03-12T10:00:00Z', 'agent:1', 0)`,
+  ).run(linkSeq, `acme-l${String(linkSeq).padStart(4, "0")}`, `rule/${idOf(from)}`, `rule/${idOf(to)}`);
+}
+
+describe("weekly list: conflicts and confirmed heads (§17.2, §17.7, R1 of the V4 review)", () => {
+  it("lists a policy-adopted head with an open conflict and the opposing proposals; leaves out a policy head without one and a person's head with one", () => {
+    const s = stores1();
+    const db = seed(s, "acme", 5, {}, [1, 2]);
+    confirmAs(db, 1, "policy");
+    confirmAs(db, 2, "policy");
+    confirmAs(db, 3, "person");
+    contradicts(db, 4, 1);
+    contradicts(db, 5, 3);
+    for (const seq of [1, 2, 3, 4, 5]) used(db, [refOf(seq)], "2026-11-05T09:00:00.000Z", "agent:1");
+    const list = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL);
+    expect(list.items.map((item) => [item.ref, item.trust])).toEqual([
+      [refOf(1, "acme", 2), { level: "conflict", basis: "policy", conflicts: [refOf(4)] }],
+      [refOf(4), { level: "conflict", basis: null, conflicts: [refOf(1, "acme", 2)] }],
+      [refOf(5), { level: "conflict", basis: null, conflicts: [refOf(3, "acme", 2)] }],
+    ]);
+  });
+});
+
+describe("use count: day bounds (§17.7, R2 of the V4 review)", () => {
+  it("counts a grant's uses before and after a zone midnight inside the window as two pairs", () => {
+    const s = stores1();
+    const db = seed(s, "acme", 1);
+    // 2026-11-02T22:59Z is 23:59 CET on 2 November, 23:00Z is 00:00 CET on 3 November.
+    used(db, [refOf(1)], "2026-11-02T22:59:00.000Z", "agent:1");
+    used(db, [refOf(1)], "2026-11-02T23:00:00.000Z", "agent:1");
+    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL))).toEqual([[refOf(1), 2, 1]]);
+    expect(usesOfRules(db, [idOf(1)], NOW, ZONE).get(idOf(1))).toBe(2);
+  });
+
+  it("over the change from CEST to CET, the 25-hour day counts as one and the window starts at the zone midnight", () => {
+    const s = stores1();
+    const db = seed(s, "acme", 1);
+    // Read on 2026-10-29 12:00Z: the window starts 2026-10-23 00:00 CEST = 2026-10-22T22:00Z; 25 October has 25 hours.
+    const at = new Date("2026-10-29T12:00:00.000Z");
+    used(db, [refOf(1)], "2026-10-22T21:59:00.000Z", "agent:1");
+    used(db, [refOf(1)], "2026-10-22T22:00:00.000Z", "agent:1");
+    used(db, [refOf(1)], "2026-10-24T22:00:00.000Z", "agent:1");
+    used(db, [refOf(1)], "2026-10-25T22:59:00.000Z", "agent:1");
+    used(db, [refOf(1)], "2026-10-25T23:00:00.000Z", "agent:1");
+    const list = weeklyList([{ scope: "acme", db }], at, ZONE, URL);
+    expect(list.since).toBe("2026-10-22T22:00:00.000Z");
+    // 23 October, 25 October (00:00 CEST to 23:59 CET) and 26 October: three pairs.
+    expect(listed(list)).toEqual([[refOf(1), 3, 1]]);
+    expect(usesOfRules(db, [idOf(1)], at, ZONE).get(idOf(1))).toBe(3);
   });
 });
 

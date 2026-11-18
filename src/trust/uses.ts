@@ -65,12 +65,14 @@ function useCounts(db: Db, now: Date, zone: string, days: number, ruleIds: reado
          SELECT DISTINCT l.grant_id, d.day, ${BARE} AS bare
            FROM search_log l JOIN bounds d ON l.at >= d.start AND l.at < d.stop, json_each(l.refs) r
           WHERE l.channel IN ('mcp', 'api') AND l.outcome = 200 AND l.operation IN (SELECT value FROM json_each(@operations))
-            AND l.at <= @now AND r.value LIKE 'rule/%'
+            AND l.at >= @since AND l.at <= @now AND r.value LIKE 'rule/%'
             AND (@ids IS NULL OR ${BARE} IN (SELECT 'rule/' || value FROM json_each(@ids))))
        SELECT substr(bare, 6) AS id, count(*) AS days, count(DISTINCT grant_id) AS grants FROM pairs GROUP BY bare`,
     )
     .all({
       starts: JSON.stringify(starts),
+      // The join bounds the window too; `since` keeps the planner on the index `(operation, at)` (S4).
+      since: starts[0],
       now: now.toISOString(),
       operations: JSON.stringify(USE_OPERATIONS),
       ids: ruleIds === null ? null : JSON.stringify(ruleIds),

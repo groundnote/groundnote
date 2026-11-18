@@ -34,9 +34,10 @@ function byUse(a: Candidate, b: Candidate): number {
 
 /**
  * The used statements of one scope file that can be listed, in list order, read in one query (S1 of the V4 security
- * review): a proposal, or a confirmed head whose newest confirmation came from a grant only when no person decided it,
- * since a person's confirmation keeps it `confirmed` whatever opposes it (`trustOf`). Rejected and superseded heads
- * are not listed. Held, redacted and conflict-free heads are left out later, one by one, until the list is full.
+ * review): a proposal, or a confirmed head whose newest confirmation (as `basisOf` reads it) is not a person's, origin
+ * `auto` or none, since a person's confirmation keeps it `confirmed` whatever opposes it (`trustOf`). Rejected and
+ * superseded heads are not listed: asking and attesting answer `superseded` there. Held, redacted and conflict-free
+ * heads are left out later, one by one, until the list is full.
  */
 function candidatesOf(scope: string, db: Db, now: Date, zone: string): Candidate[] {
   const uses = usesInScope(db, now, zone);

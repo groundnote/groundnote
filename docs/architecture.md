@@ -10071,7 +10071,14 @@ of the seven zone days, `until` the time of the read. The check of `search_log.r
 heads of every bundle it built for that scope, before the size cap of the answer (`src/search/compact.ts`) drops bundles
 from the end, so a head counted as used may have been cut from the answer (`truncated.omitted`). Exact counting needs the
 delivered heads, a column such as `search_log.delivered_refs` written after the cap, or the cap moved before the log;
-not built.
+not built. Pairs and grants are counted in SQL against the seven zone-day bounds (S1, S4 of the V4 security review);
+candidates are read in list order, without a head a person confirmed (it stays `confirmed` whatever opposes it) and
+without rejected and superseded heads (asking and attesting answer `superseded` there, so the list would point at
+nothing to decide). The person grant of an agent application (`access.agent_emails`, D431) is refused with
+`channel-not-allowed` before the scope check, like `rule_attest`, and writes no `search_log` row. The asks page with
+the list counts against `requests_per_minute`. Residual: `trust_weekly` on `/mcp` counts against
+`grant_requests_per_minute` like `search_rules` and reads up to 20 scope files per call; one read of a scope file with
+3000 used statements took about 0.4 s in the review's probe.
 
 **Why inflation is not critical.** A grant moves a statement by at most 7 a week (one pair per zone day); grants are
 created only by the operator on the ops socket, and agent grants expire. The list confirms nothing: it orders what the
@@ -10125,7 +10132,8 @@ automatic change (E-008 item 5).
 - **S5 Scope isolation and grants.** Ask, attest, use count and weekly list run the scope check of 5.2; counts per
   scope file. `ask_operator` needs `read` and is in `AGENT_OPERATIONS` (it writes a request only, like `feedback`);
   `attest` needs `decide`, admitted on `mcp` for that operation alone, never in `AGENT_OPERATIONS`; `trust_weekly`
-  needs `read` and is not in `AGENT_OPERATIONS`.
+  needs `read` and is not in `AGENT_OPERATIONS`; `attest` and `trust_weekly` refuse the person grant of an agent
+  application (`access.agent_emails`, D431) with `channel-not-allowed`.
 
 ### 17.10 Cut (V1–V9)
 
