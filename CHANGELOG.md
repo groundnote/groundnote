@@ -231,8 +231,8 @@ All notable changes to this project are documented here. The format follows
 - A PDF attachment is parsed in a short-lived process of its own instead of a worker thread of the service, started
   with an empty environment and Node's permission model (it may read only the pdf.js package). It keeps its time and
   memory bounds itself and exits at its first answer. Under glibc the service kept the memory of stopped parses (about
-  0.45 GB after two PDF bombs); now it keeps nothing, and the parsing process takes up to about 0.35 GB while it reads. Node.js 22.13 or
-  newer is required (`engines.node` `>=22.13`), the first 22.x with `--permission`.
+  0.45 GB after two PDF bombs); now it keeps nothing, and the parsing process takes up to about 0.35 GB while it reads.
+  Node.js 22.13 or newer is required (`engines.node` `>=22.13`), the first 22.x with `--permission`.
 - The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
   the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
   with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).
