@@ -34,9 +34,11 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   `rg -n "^(- )?\*\*(4[fgij]|5[bcefg])" docs/architecture.md` lists each, and the status sentence
   under each heading says "built" with its date.
 - [x] **Decided by the operator, 2026-11-17 (E-009):** PR 6–12 of §16 (the interactive holder's window and socket,
-  `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release. So the release says so: the README's status, the guide and the changelog name the
+  `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release.
+- [ ] So the release says so: the README's status, the guide and the changelog name the
   sealed store as without the interactive holder, and, until PR 6 brings its local socket,
   `sealed revocations status` names every interactive holder as without a receipt (§16.14 4h).
+
 After the release (proposed by the coordinator, 2026-11-17; decided by the operator the same day, E-009):
 
 | Sub-PR | Needs | Check |

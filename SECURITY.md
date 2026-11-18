@@ -64,13 +64,16 @@ control, and releases a value only under an operation a person signed
 - **No standing access (S3).** Plaintext leaves a holder only in a release inside an operation a signer signed, which
   the holder checks on its own state, and outside `display` only for a version a signer confirmed.
 
-S1 and S3 hold only while the host and the always-on holder run on separate machines.
+For `standard` values S1 and S3 hold only while the host and the always-on holder run on separate machines;
+`strict` values stay with the interactive holder. A value or document the host seals itself passes through its
+memory in plain text.
 
 These residual risks on the host are accepted by design; each is explained in the operator guide
 ([Security for operators](docs/guide/security.md#sealed-store-what-stays-risky-on-the-host)):
 
-- A revocation the host withholds binds at the latest when its operation expires (7 days); against an active root on
-  the host only the holder stop and switching the host off work.
+- A `revoke-op` the host withholds and the direct path does not deliver binds at the latest when its operation
+  expires (7 days); a `lock` or `delete` a holder never got does not bind operations signed before it; against an
+  active root on the host only the holder stop and switching the host off work.
 - A rename of a sealed value's subject binds only through two acts of a person, and a person who accepts a misleading
   name twice is not caught.
 - The integrity manifest sees only what it covers, and its report is the host's word

@@ -207,9 +207,10 @@ groundnote-root-watch` is followed by a restart 2 seconds later, at its cursor, 
 -t groundnote-root-watch` names a refused configuration or a journald setting it does not accept, never a URL.
 
 **Not shown yet:** in the first release `groundnote doctor` does not read `status.json`, and the integrity manifest
-does not bind the service's files (both come after the first release, [architecture.md §16.16](../architecture.md)).
-A root who stops or swaps the service is noticed only by the missing ping at your heartbeat check, so give that check
-a short period and an alert of its own ([Security for operators](security.md#sealed-store-what-stays-risky-on-the-host)).
+does not bind the service's files (both come after the first release, [release checklist §1](../release-checklist.md)).
+A root who stops or swaps the service is noticed at best by the missing ping at your heartbeat check, and not at all
+if it keeps pinging with the service's credentials, so give that check a short period and an alert of its own
+([Security for operators](security.md#sealed-store-what-stays-risky-on-the-host)).
 
 **Way back:** the service cannot be stopped by hand. `sudo systemctl disable groundnote-root-watch`, reboot, then remove
 `/etc/systemd/system/groundnote-root-watch.service`, `/usr/local/sbin/groundnote-root-watch`,
