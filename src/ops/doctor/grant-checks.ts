@@ -77,3 +77,28 @@ export function checkAgentGrants(input: AgentGrantFacts): Finding {
   if (messages.length === 0) return ok("agent-grants", `${counted}, none expires within ${String(AGENT_EXPIRY_WARN_DAYS)} days`);
   return warn("agent-grants", messages.join("; "), remedies.join("; "));
 }
+
+const PERSON_ID_TEXT = /^person:[1-9][0-9]{0,15}$/;
+
+/**
+ * `sealed-release-mcp` (architecture.md §16.15 5e, decided by the coordinator, 2026-11-18): each active grant that holds the
+ * right, by id, as a warning: through it an MCP client acting for the person (Claude Code, an agent application of D431)
+ * can take a value released to `caller` into its model's context. The right is given only by name and never by default;
+ * the operator checks that each grant named here should hold it. Only a person grant can (the ops route admits it for
+ * persons, an agent's rights are exactly `read`).
+ */
+export function checkMcpReleaseGrants(input: Omit<AgentGrantFacts, "authMode" | "now">): Finding {
+  if (!input.host) return skip("sealed-release-mcp", NO_HOST);
+  if (input.grants === null) return skip("sealed-release-mcp", "the service did not answer (see ops-socket)");
+  if (input.grants === GRANTS_UNKNOWN_SHAPE) {
+    return warn("sealed-release-mcp", `the service answered GET /ops/grants in a form this CLI does not read (${GRANTS_UNKNOWN_SHAPE})`, "run the CLI of the service's version (see version)");
+  }
+  const holding = input.grants.filter((g) => g.active && g.rights.includes("sealed-release-mcp"));
+  if (holding.length === 0) return ok("sealed-release-mcp", "no active grant may release sealed values through MCP");
+  const ids = holding.map((g) => (PERSON_ID_TEXT.test(g.id) ? g.id : UNEXPECTED));
+  return warn(
+    "sealed-release-mcp",
+    `may release sealed values to caller through MCP, into the context of their MCP client: ${ids.join(", ")}`,
+    "keep the right only where that client may hold the value; otherwise groundnote grants disable <id> and add the grant again without sealed-release-mcp",
+  );
+}

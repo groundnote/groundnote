@@ -219,6 +219,24 @@ describe("POST /ops/grants", () => {
     expect(f.stores.ops.getGrant("service:1")).toBeUndefined();
   });
 
+  it("gives sealed-release-mcp to a person by name only, and refuses it for a service", async () => {
+    const f = await withScopes();
+    for (const body of [
+      { kind: "service", auth: "bearer", scopes: ["acme"], rights: ["sealed-release", "sealed-release-mcp"] },
+      { kind: "service", auth: "access-service", common_name: "cn", scopes: ["acme"], rights: ["sealed-release-mcp"] },
+    ]) {
+      const response = await f.post("/ops/grants", body);
+      expect(response.status).toBe(400);
+      expect((await json(response)).error).toBe("validation-failed");
+    }
+    expect((await f.post("/ops/grants", { kind: "person", email: "anna@example.org", scopes: ["acme"], rights: ["sealed-release"] })).status).toBe(201);
+    expect((await f.post("/ops/grants", { kind: "person", email: "berta@example.org", scopes: ["acme"], rights: ["sealed-release", "sealed-release-mcp"] })).status).toBe(201);
+    expect(f.stores.ops.listGrants({ all: true }).map((g) => [g.identity, g.rights])).toEqual([
+      ["anna@example.org", ["sealed-release"]],
+      ["berta@example.org", ["sealed-release", "sealed-release-mcp"]],
+    ]);
+  });
+
   it("refuses a scope without a file", async () => {
     const f = fixture();
     await f.post("/ops/scopes", { name: "acme" });
@@ -310,6 +328,9 @@ describe("POST /ops/grants for agents (architecture.md §5.4, slice G2)", () => 
     ["no expires_in_days", { kind: "agent", auth: "agent-bearer", scopes: ["acme"] }],
     ["rights", { ...bearerBody, rights: ["read"] }],
     ["rights on access-agent", { ...accessBody, rights: ["read"] }],
+    // Agents ask, a person releases (16.15 5e, decided by the coordinator, 2026-11-18).
+    ["sealed-release-mcp for an agent", { ...bearerBody, rights: ["read", "sealed-release-mcp"] }],
+    ["sealed-release-mcp for an access-agent", { ...accessBody, rights: ["sealed-release-mcp"] }],
     ["an unknown key", { ...bearerBody, identity: "x" }],
     ["no auth", { kind: "agent", scopes: ["acme"], expires_in_days: 7 }],
     ["access-agent without common_name", { kind: "agent", auth: "access-agent", scopes: ["acme"], expires_in_days: 7 }],

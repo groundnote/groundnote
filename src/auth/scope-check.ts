@@ -106,10 +106,19 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
-  mcp: ["read", "propose", "sealed-write", "sealed-release"],
+  mcp: ["read", "propose", "sealed-write", "sealed-release", "sealed-release-mcp"],
   approval: ["read", "decide", "redact", "sealed-write"],
   api: ["read", "propose", "extract", "handoff", "sealed-write", "sealed-release"],
 };
+
+/**
+ * The right a release operation needs on `mcp` beside its own (architecture.md §16.15 5e, decided by the coordinator,
+ * 2026-11-18): `sealed-release` lets a person sign and request over `api`; only a grant that also holds
+ * `sealed-release-mcp`, given to it by name, may release through the MCP tools, so a client acting for the person (Claude
+ * Code, an agent application of D431) gets no value because the person may sign. No grant holds it by default, and an
+ * agent grant can never hold it (its rights are exactly `read`, §5.4).
+ */
+const MCP_RELEASE_RIGHT: Readonly<Partial<Record<Operation, Right>>> = { request_release: "sealed-release-mcp", read_release: "sealed-release-mcp" };
 
 /**
  * The grant kinds each channel admits (§5.1). The readers already keep a service off `mcp` and an agent off `approval`
@@ -239,6 +248,8 @@ export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Log
   if (!CHANNEL_MAX_RIGHTS[caller.channel].includes(right) || !caller.grant.rights.includes(right)) {
     fail(403, "channel-not-allowed");
   }
+  const mcpRight = caller.channel === "mcp" ? MCP_RELEASE_RIGHT[request.operation] : undefined;
+  if (mcpRight !== undefined && !caller.grant.rights.includes(mcpRight)) fail(403, "channel-not-allowed");
   if (caller.grant.kind === "agent" && !AGENT_OPERATIONS.has(request.operation)) fail(403, "channel-not-allowed");
   return scopes;
 }

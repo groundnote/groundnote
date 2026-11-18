@@ -291,7 +291,7 @@ Groundnote is early and unreleased; the API may still change.
 page with approval modes A, B and C for rules and for structure
 ([docs/structure-adoption.md](docs/structure-adoption.md)), the knowledge graph with its review page,
 the feeders for Jamie and Microsoft Graph ([docs/feeders.md](docs/feeders.md)), the MCP server
-(22 tools, 7 prompts), the HTTP API, Markdown export, the `groundnote` CLI as a thin API client with
+(24 tools, 7 prompts), the HTTP API, Markdown export, the `groundnote` CLI as a thin API client with
 `doctor`, and backup runs, restore probes and `backup nightly` for an OS timer, plus `backup verify`
 and `restore --to`; erasure with a tombstone from the approval page
 ([docs/redaction.md](docs/redaction.md)), and backups and exports encrypted to a key per scope.

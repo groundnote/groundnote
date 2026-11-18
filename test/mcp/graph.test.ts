@@ -32,7 +32,7 @@ const CORE_TOOLS = ["open_proposals", "propose_rule", "provenance", "read_rule",
 const MEMORY_TOOLS = ["entity_knowledge", "open_items", "timeline"];
 const GRAPH_TOOLS = Object.keys(DESCRIPTIONS);
 /** architecture.md §16.15 5c and 5d: the read and the drafting tools of the sealed store. */
-const SEALED_TOOLS = ["sealed_create", "sealed_list", "sealed_operation_propose", "sealed_resolve"];
+const SEALED_TOOLS = ["sealed_create", "sealed_list", "sealed_operation_propose", "sealed_release", "sealed_release_status", "sealed_resolve"];
 /** AT4 as extended by docs/graph.md §13. */
 const DECISION_LIKE = /confirm|reject|revoke|review|decide|approve|archive|revert/;
 
@@ -90,7 +90,7 @@ async function hierarchy(mcp: Client): Promise<{ org: string; sales: string; tea
 }
 
 describe("MCP graph tools (G4)", () => {
-  it("carries the instructions verbatim and lists 23 tools with the verbatim descriptions", async () => {
+  it("carries the instructions verbatim and lists 25 tools with the verbatim descriptions", async () => {
     const { mcp } = await setup();
     expect(mcp.getInstructions()).toBe(INSTRUCTIONS);
     expect(INSTRUCTIONS).toContain("Call entity_resolve before entity_create");

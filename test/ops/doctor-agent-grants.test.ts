@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkAgentGrants, GRANTS_UNKNOWN_SHAPE, type AgentGrantFacts } from "../../src/ops/doctor/grant-checks.js";
+import { checkAgentGrants, checkMcpReleaseGrants, GRANTS_UNKNOWN_SHAPE, type AgentGrantFacts } from "../../src/ops/doctor/grant-checks.js";
 import type { GrantOut } from "../../src/ops/schemas.js";
 
 const NOW = new Date("2026-11-05T12:00:00.000Z");
@@ -130,5 +130,35 @@ describe("doctor agent-grants (architecture.md §5.4, D433)", () => {
       message: "the service answered GET /ops/grants in a form this CLI does not read (grant-answer-unknown)",
       remedy: "run the CLI of the service's version (see version)",
     });
+  });
+});
+
+describe("doctor sealed-release-mcp (architecture.md §16.15 5e)", () => {
+  const person = (id: string, change: Partial<GrantOut> = {}): GrantOut => ({ ...agent(id), kind: "person", auth: "email", identity: "anna@example.org", expires_at: null, rights: ["read", "sealed-release"], ...change });
+
+  it("ok while no active grant holds the right; sealed-release alone and a disabled grant do not count", () => {
+    const disabled = person("person:3", { active: false, disabled_at: at(-1), rights: ["sealed-release", "sealed-release-mcp"] });
+    expect(checkMcpReleaseGrants({ host: true, grants: [person("person:1"), agent("agent:1"), disabled] })).toEqual({
+      id: "sealed-release-mcp",
+      status: "ok",
+      message: "no active grant may release sealed values through MCP",
+      remedy: null,
+    });
+  });
+
+  it("warns and names each active grant that holds it, by id only, never its e-mail or label", () => {
+    const finding = checkMcpReleaseGrants({ host: true, grants: [person("person:1"), person("person:2", { rights: ["sealed-release", "sealed-release-mcp"] }), person("person:7\u001b[2J", { rights: ["sealed-release-mcp"] })] });
+    expect(finding.status).toBe("warn");
+    expect(finding.message).toBe("may release sealed values to caller through MCP, into the context of their MCP client: person:2, unexpected value");
+    expect(finding.remedy).toContain("groundnote grants disable <id>");
+    const said = `${finding.message} ${finding.remedy ?? ""}`;
+    expect(said).not.toMatch(/anna@example\.org|night runner/);
+    expect(said).not.toContain("\u001b");
+  });
+
+  it("skips without a host or an answer, and warns for an answer it cannot read", () => {
+    expect(checkMcpReleaseGrants({ host: false, grants: null }).status).toBe("skip");
+    expect(checkMcpReleaseGrants({ host: true, grants: null }).status).toBe("skip");
+    expect(checkMcpReleaseGrants({ host: true, grants: GRANTS_UNKNOWN_SHAPE }).status).toBe("warn");
   });
 });
