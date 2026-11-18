@@ -1,5 +1,7 @@
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeAll, expect } from "vitest";
+import { format } from "node:util";
+import { afterEach, beforeAll, expect, vi } from "vitest";
 import { HolderClient } from "../../src/holder/client.js";
 import { outcomeSigner, ReleaseOutcomes, type OutcomeSignPort } from "../../src/holder/outcomes.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
@@ -77,18 +79,27 @@ export interface Host extends AppFixture {
   anna: string;
   sid: string;
   op: string;
+  /** The one caller store of the public app and the channel listener, as `main.ts` shares it (4g-4). */
+  callers: CallerStore;
 }
 
-async function api(f: Host | (AppFixture & { clock: { now: Date } }), method: string, path: string, payload?: unknown): Promise<Response> {
+type Clocked = AppFixture & { clock: { now: Date } };
+
+/** A request of Anna's on the public app, at the host's clock. */
+export async function api(f: Host | Clocked, method: string, path: string, payload?: unknown): Promise<Response> {
   const moved = Math.floor((f.clock.now.getTime() - NOW.getTime()) / 1000);
   const jwt = await f.sign({ email: ANNA }, { aud: AUD.api, issuedAtInS: moved, expiresInS: moved + 300 });
   return f.app.request(path, { method, headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/json" }, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
 }
 
-/** `acme` with the chains the holder pins, one value with a signer's confirmation, under a signed operation. */
-export async function host(): Promise<Host> {
+/**
+ * `acme` with the chains the holder pins, one value with a signer's confirmation, under a signed operation that names
+ * `sinks` (the endpoint by default).
+ */
+export async function host(options: { sinks?: string[] } = {}): Promise<Host> {
   const clock = { now: NOW };
-  const f = await accessApp(["acme", "beta"], { now: () => clock.now, config: { instance: "inst-a", scopes: [{ name: "acme", providers_allowed: [] }, { name: "beta", providers_allowed: [] }], sealed: SEALED } });
+  const callers = new CallerStore(30_000);
+  const f = await accessApp(["acme", "beta"], { now: () => clock.now, config: { instance: "inst-a", scopes: [{ name: "acme", providers_allowed: [] }, { name: "beta", providers_allowed: [] }], sealed: SEALED }, callerStore: callers });
   fixtures.push(f);
   const anna = f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release", "decide"]);
   const db = f.stores.scopes.open("acme");
@@ -96,7 +107,7 @@ export async function host(): Promise<Host> {
   insert(db, "review", { seq: 1, id: "acme-r0001", target: `entity/${entity}@2`, verdict: "confirm", via: "single", decided_by: "person:1", decided_by_identity: ANNA, decided_at: "2026-11-01T11:00:00Z", reason: null, new_version: null });
   await pinEpoch(db, keys, strictSet(keys, 1));
   await pinEpoch(db, keys, standardSet(keys, 1, 1));
-  const fx = Object.assign(f, { clock });
+  const fx = Object.assign(f, { clock, callers });
   const created = await api(fx, "POST", "/v1/sealed", { scope: "acme", kind: "note-id", subject: { type: "entity", ref: `entity/${entity}` }, value: VALUE });
   expect(created.status).toBe(201);
   const sid = /\/(s\d+)@/.exec(((await body(created)) as { ref: string }).ref)?.[1] ?? "";
@@ -104,7 +115,7 @@ export async function host(): Promise<Host> {
   const confirm = { v: 1, instance: "inst-a", scope: "acme", sid, n: 1, blob_sha256: hash, subject: { type: "entity", ref: `entity/${entity}` }, subject_label: "Erika Beispiel", at: "2026-11-01T12:01:00Z" };
   const signedConfirm = signStatement(keys.online, "groundnote-sealed-confirm", confirm);
   insert(db, "sealed_event", { entry_id: `acme-${sid}`, n: 1, blob_sha256: hash, kind: "confirm", at: confirm.at, by: sshFingerprint(keys.online.publicKey), statement: Buffer.from(signedConfirm.bytes).toString("utf8"), signature: signedConfirm.signature, reason_code: null });
-  const draft = { scope: "acme", purpose: { code: "tax-filing", note: "Erfundene Notiz" }, refs: [{ ref: `groundnote:sealed/acme/${sid}@1` }], requesters: [anna.id], sinks: [SINK], max_releases: 50, not_after: new Date(NOW.getTime() + DAY).toISOString() };
+  const draft = { scope: "acme", purpose: { code: "tax-filing", note: "Erfundene Notiz" }, refs: [{ ref: `groundnote:sealed/acme/${sid}@1` }], requesters: [anna.id], sinks: options.sinks ?? [SINK], max_releases: 50, not_after: new Date(NOW.getTime() + DAY).toISOString() };
   const { op } = (await body(await api(fx, "POST", "/v1/sealed/operations", draft))) as { op: string };
   const text = readOperation(db, op)?.text ?? "";
   const signedOp = await api(fx, "POST", `/v1/sealed/operations/${op}/signature?scope=acme`, { signature: sshSign(keys.online, "groundnote-sealed-op", Buffer.from(text, "utf8")) });
@@ -112,8 +123,8 @@ export async function host(): Promise<Host> {
   return Object.assign(fx, { anna: anna.id, sid, op });
 }
 
-export async function request(f: Host): Promise<string> {
-  const response = await api(f, "POST", `/v1/sealed/acme/${f.sid}/releases`, { operation: f.op, sink: SINK });
+export async function request(f: Host, sink = SINK): Promise<string> {
+  const response = await api(f, "POST", `/v1/sealed/acme/${f.sid}/releases`, { operation: f.op, sink });
   expect(response.status).toBe(202);
   return ((await body(response)) as { release_id: string }).release_id;
 }
@@ -140,7 +151,7 @@ export async function listener(f: Host, observeBody?: (body: Uint8Array) => void
     epochs: (scope) => listEpochs(f.stores.scopes.open(scope)),
     scopeDb: (scope) => f.stores.scopes.open(scope),
     peer: () => "10.0.0.7",
-    callers: new CallerStore(30_000),
+    callers: f.callers,
     integrity: { report: () => ({ ok: false, code: "sealed-manifest-report-missing", reason: "absent" }), manifest: () => null },
     log: jsonLogger(() => undefined),
     journals: new HolderJournals(f.stores.ops.db, jsonLogger(() => undefined)),
@@ -216,6 +227,40 @@ export function holder(f: Host, state: OpenedState, channel: Pick<HolderClient, 
   });
   const outcomes = new ReleaseOutcomes({ instance: "inst-a", holder: alwaysOn.id, state, sign: sign ?? outcomeSigner({ keygen: KEYGEN, signingKey: alwaysOn.signing.path, signEnv: { HOME: tempDir("holder-home-") } }), client: channel, now: () => f.clock.now });
   return { state, decisions, outcomes, decrypt: port };
+}
+
+/** The value as bytes and in the encodings a careless copy would take on the way: raw, base64, base64url and hex. */
+export const valueForms = (value: string): Buffer[] => {
+  const raw = Buffer.from(value, "utf8");
+  return [raw, Buffer.from(raw.toString("base64"), "utf8"), Buffer.from(raw.toString("base64url"), "utf8"), Buffer.from(raw.toString("hex"), "utf8")];
+};
+
+const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
+
+/** Runs `act` with `process.stdout`, `process.stderr` and every `console` method written into `written`. */
+export async function capturing<T>(written: string[], act: () => Promise<T>): Promise<T> {
+  const out = process.stdout.write.bind(process.stdout);
+  const err = process.stderr.write.bind(process.stderr);
+  process.stdout.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
+  process.stderr.write = (chunk: string | Uint8Array): boolean => (written.push(String(chunk)), true);
+  const spies = CONSOLE.map((method) =>
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      written.push(format(...args));
+    }),
+  );
+  try {
+    return await act();
+  } finally {
+    process.stdout.write = out;
+    process.stderr.write = err;
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+export function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .map((name) => join(dir, name))
+    .filter((path) => statSync(path).isFile());
 }
 
 /** The poll of 4i-6, here by hand: the next request the host hands, with the journal's head in the query (4i-4a). */
