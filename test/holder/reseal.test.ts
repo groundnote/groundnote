@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { RESEAL_ANSWER, type ChannelAnswer, type HolderClient } from "../../src/holder/client.js";
 import type { DecryptPort } from "../../src/holder/decrypt.js";
 import type { EncryptPort } from "../../src/holder/encrypt.js";
-import { resealScope, resealSigner, type ResealDeps } from "../../src/holder/reseal.js";
+import { BUSY_WAIT_MS, resealScope, resealSigner, type ResealDeps } from "../../src/holder/reseal.js";
 import { signedSha256 } from "../../src/holder/revocations.js";
 import type { OpenedState } from "../../src/holder/state.js";
 import { encryptToRecipients } from "../../src/keys/age.js";
@@ -429,5 +429,77 @@ describe("a release and a re-seal of the same blob at once (R13)", () => {
     // Generation 1 served after the pin followed is the hash pin's denial; before it, a release.
     expect(["released", "denied"]).toContain(released.verdict);
     if (released.verdict === "denied") expect(released.code).toBe("sealed-release-hash-pin");
+  });
+});
+
+const BUSY: ChannelAnswer = { status: 503, body: { error: "keyholder-busy" } };
+
+describe("an upload answered 503 keyholder-busy (S1 of the 4j-4 security review, option A)", () => {
+  /** A released value and both sides on standard epoch 2: the pin moves before the upload. */
+  async function pinnedRig(): Promise<{ r: Rig; frames: Buffer[]; waits: number[] }> {
+    const r = await rig();
+    expect(await releaseOnce(r)).toMatchObject({ verdict: "released" });
+    await newEpoch(r);
+    const waits: number[] = [];
+    r.deps.wait = (ms) => {
+      waits.push(ms);
+      return Promise.resolve();
+    };
+    return { r, frames: [], waits };
+  }
+
+  it("sends the same signed frame again after the wait: map and generation 2 stored, the pin on its hash", async () => {
+    const { r, frames, waits } = await pinnedRig();
+    r.deps.channel = {
+      request: (...args) => r.c.request(...args),
+      postFrame: (path, frame, signal, answer) => {
+        frames.push(frame);
+        return frames.length === 1 ? Promise.resolve(BUSY) : r.c.postFrame(path, frame, signal, answer);
+      },
+    };
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 1 });
+    expect(waits).toEqual([BUSY_WAIT_MS]);
+    expect(frames).toHaveLength(2);
+    expect(frames[1]?.equals(frames[0] ?? Buffer.alloc(0))).toBe(true);
+    expect(r.encrypts.count).toBe(1);
+    const after = current(r, r.f.sid);
+    expect(after.gen).toBe(2);
+    expect(mapTo(r, after.blob_sha256)).toBeDefined();
+    expect(pinOnDisk(r.state, r.f.sid)).toBe(after.blob_sha256);
+  });
+
+  it("the run's end during the wait halts with ended and sends nothing more", async () => {
+    const { r, frames } = await pinnedRig();
+    const end = new AbortController();
+    r.deps.signal = end.signal;
+    r.deps.wait = () => {
+      end.abort();
+      return Promise.resolve();
+    };
+    r.deps.channel = {
+      request: (...args) => r.c.request(...args),
+      postFrame: (_path, frame) => {
+        frames.push(frame);
+        return Promise.resolve(BUSY);
+      },
+    };
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "halted", reason: "ended", resealed: 0 });
+    expect(frames).toHaveLength(1);
+    expect(current(r, r.f.sid).gen).toBe(1);
+  });
+
+  it("a frame the host stored already, sent again after its answer was lost, is stored once and counts as uploaded", async () => {
+    const { r, frames } = await pinnedRig();
+    r.deps.channel = {
+      request: (...args) => r.c.request(...args),
+      postFrame: async (path, frame, signal, answer) => {
+        frames.push(frame);
+        await r.c.postFrame(path, frame, signal, answer);
+        return r.c.postFrame(path, frame, signal, answer);
+      },
+    };
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 1 });
+    expect(count(r, "sealed_reseal_map")).toBe(1);
+    expect(current(r, r.f.sid).gen).toBe(2);
   });
 });

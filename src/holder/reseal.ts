@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { checkBlobStructure } from "../sealed/blob-structure.js";
 import { parseEnvelope } from "../sealed/envelope.js";
 import { canonicalJson, encryptionRecipients, type PinnedEpoch } from "../sealed/chain.js";
@@ -57,6 +58,38 @@ export interface ResealDeps {
   now: () => Date;
   /** The run's end: cuts a request, the decryption and the encryption. */
   signal?: AbortSignal;
+  /** The wait before an upload is sent again after `503 keyholder-busy`; a test counts it. */
+  wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+/** The wait after `503 keyholder-busy` on an upload, as after a denial of release (w8, `POLL_MS` of `run.ts`). */
+export const BUSY_WAIT_MS = 60_000;
+
+async function pauseFor(ms: number, signal?: AbortSignal): Promise<void> {
+  try {
+    await delay(ms, undefined, signal === undefined ? {} : { signal });
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "AbortError")) throw error;
+  }
+}
+
+const busy = (answer: ChannelAnswer): boolean =>
+  answer.status === 503 && typeof answer.body === "object" && answer.body !== null && "error" in answer.body && answer.body.error === "keyholder-busy";
+
+/**
+ * The upload of one frame (S1 of the 4j-4 security review, decided by the coordinator, 2026-11-18, option A): after
+ * `503 keyholder-busy` the same signed frame again (the same map and blob, nothing encrypted or pinned anew) after
+ * `BUSY_WAIT_MS`, until the run's end; any other answer as it is. The host stores the same map again as nothing
+ * (`stored: false`) and answers with the next item, so a frame whose answer was lost counts as uploaded.
+ */
+async function upload(deps: ResealDeps, frame: Buffer): Promise<ChannelAnswer | { halted: "ended" }> {
+  const wait = deps.wait ?? pauseFor;
+  for (;;) {
+    const answer = await deps.channel.postFrame(RESEAL_BLOB_PATH, frame, deps.signal, RESEAL_ANSWER);
+    if (!busy(answer)) return answer;
+    await wait(BUSY_WAIT_MS, deps.signal);
+    if (runEnded(deps)) return { halted: "ended" };
+  }
 }
 
 /** Why a run did not start or stopped: the switch, the state of S5, or what failed on the way. */
@@ -214,7 +247,9 @@ async function oneItem(deps: ResealDeps, run: Run, item: ResealItem): Promise<St
   // The pin follows before anything leaves (16.6, 16.14 4j): once the host can serve the new blob, the old one is refused.
   if (checked.from !== null) await deps.state.pinHash({ scope: run.scope, sid: item.sid, n: item.n, sha256: newSha256 }, checked.from);
   const frame = Buffer.concat([Buffer.from(JSON.stringify(map), "utf8"), Buffer.from("\n", "utf8"), done.blob]);
-  const answer = answerOf(await deps.channel.postFrame(RESEAL_BLOB_PATH, frame, deps.signal, RESEAL_ANSWER));
+  const sent = await upload(deps, frame);
+  if ("halted" in sent) return sent;
+  const answer = answerOf(sent);
   return answer === null ? { halted: "host" } : { done: "resealed", answer };
 }
 
