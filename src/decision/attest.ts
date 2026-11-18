@@ -5,7 +5,7 @@ import { checkQuote, normalizeQuote, type QuoteSource } from "../domain/quote-ch
 import { tombstoneOf } from "../domain/redacted.js";
 import { successorOf } from "../domain/replaced.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
-import { basisOf, conflictsOf, heldFromDefaultView, trustOf, type HeadStatus } from "../trust/level.js";
+import { basisOf, conflictsOf, exceptionsOf, needsApprovalPage, trustOf, type HeadStatus } from "../trust/level.js";
 import type { Trust } from "../trust/schemas.js";
 import { decide, type DecideContext, type DecisionErrorCode, type DecisionRequest } from "./decide.js";
 
@@ -122,7 +122,7 @@ function quoteRefusal(db: Db, input: AttestInput, row: CurrentRow): AttestError 
 /** Check 6: what bulk confirm refuses needs the page with its full context: a held proposal or an open conflict. */
 function pageRefusal(db: Db, input: AttestInput, context: AttestContext): AttestError | undefined {
   const approval_url = approvalUrl(context.publicUrl, input.ruleId);
-  if (heldFromDefaultView(db, input.ruleId, input.version)) return { status: 409, code: "mandatory-exception", approval_url };
+  if (needsApprovalPage(db, input.ruleId, input.version)) return { status: 409, code: "mandatory-exception", approval_url };
   const conflicts = conflictsOf(db, input.ruleId, "all");
   if (conflicts.refs.length > 0 || conflicts.more) return { status: 409, code: "conflict", approval_url };
   return undefined;
@@ -170,7 +170,7 @@ export function attest(db: Db, input: AttestInput, context: AttestContext): Atte
 
     const head = db.prepare("SELECT version, status FROM current_version WHERE rule_id = ?").get(input.ruleId) as { version: number; status: HeadStatus };
     const basis = basisOf(db, { rule_id: input.ruleId, version: head.version, status: head.status });
-    const trust = trustOf(head.status, basis, conflictsOf(db, input.ruleId, "default"));
+    const trust = trustOf(head.status, basis, conflictsOf(db, input.ruleId, "default"), exceptionsOf(db, { rule_id: input.ruleId, ...head }));
     return {
       ok: true,
       attested: { ref: decided.decided.ref, trust, decided_at: context.now.toISOString(), ask_id: askId ?? null, refs: decided.decided.refs, wroteVersions: decided.decided.wroteVersions },

@@ -11,6 +11,7 @@ import { approvalUrl } from "../../domain/proposals.js";
 import { searchSettings } from "../../domain/rules.js";
 import { RuleRefInput } from "../../domain/schemas.js";
 import { neutralize } from "../../security/untrusted.js";
+import { needsApprovalPage } from "../../trust/level.js";
 import { AttestOut, TRUST_LIMIT } from "../../trust/schemas.js";
 import type { ToolContext } from "../context.js";
 import { runToolAsync, ToolError, type ToolErrorCode } from "../result.js";
@@ -195,6 +196,8 @@ async function ruleAttest(server: McpServer, ctx: ToolContext, input: z.infer<ty
   if (shown === undefined) throw refused({ status: 404, code: "not-found" });
   if (shown.version !== version) throw refused({ status: 409, code: "version-outdated", current: ruleRef(id, shown.version) });
   const approval_url = approvalUrl(ctx.config.public_url, id);
+  // Check 6 of `attest()` before the question, so the person never confirms what only the approval page may decide (S9).
+  if (needsApprovalPage(db, id, version)) throw refused({ status: 409, code: "mandatory-exception", approval_url });
   if (server.server.getClientCapabilities()?.elicitation === undefined) {
     throw refused({ status: 409, code: "human-confirmation-unavailable", approval_url });
   }
