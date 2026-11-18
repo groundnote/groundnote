@@ -52,13 +52,15 @@ export const DENIED_LINES_PER_OP = 8;
  * the always-on holder always refuses (S1 of the security review of the fix round). From 4i-3: a confirmation missing,
  * not the request's, of another subject than the signed ref entry's, not signed by the pinned strict epoch, without a
  * verdict of its check or dated beyond the clock plus 5 minutes; a label other than the operation's; a blob of a standard epoch the holder has not pinned (an honest
- * host may run ahead); a `SealedDates` whose check gave no verdict. Another `op` is not here: it is denied before the
- * operation verified and never journaled.
+ * host may run ahead); a `SealedDates` whose check gave no verdict. From 4i-4c: an `endpoint:<id>` sink the operation
+ * names and `release.endpoints` does not (the host chooses the sink among the operation's). Another `op` is not here: it
+ * is denied before the operation verified and never journaled.
  */
 const HOST_CAUSED: ReadonlySet<string> = new Set([
   "sealed-release-ref",
   "sealed-release-requester",
   "sealed-release-sink",
+  "sealed-release-endpoint-unlisted",
   "sealed-operation-lifetime",
   "sealed-operation-expired",
   "sealed-operation-before-state",
@@ -152,6 +154,8 @@ export interface DecisionDeps {
   state: Pick<OpenedState, "dir" | "current" | "pinStore" | "servedScopes" | "journal" | "appendJournal" | "hashPins" | "highestN" | "confirmAt" | "datePins" | "commitRelease">;
   held: Pick<HeldRevocations, "has" | "statementsOf">;
   caps: ReleaseBlock["caps"];
+  /** `release.endpoints` of the holder file: an `endpoint:<id>` sink outside it is denied before the journal line (4i-4c). */
+  endpoints: ReleaseBlock["endpoints"];
   /** Checks a revocation the request carries and this holder does not hold yet. */
   verifyRevocation: VerifyPort;
   /** Whether `scope` has its stored list for the current `state_id` (V1, `unlistedScopes`). */
@@ -533,6 +537,7 @@ function operationDenial(deps: DecisionDeps, task: ReleaseTask, operation: Seale
   if (entry === null) return deny("operation", "sealed-release-ref");
   if (!operation.requesters.includes(task.requester.grant)) return deny("operation", "sealed-release-requester");
   if (!operation.sinks.includes(task.sink)) return deny("operation", "sealed-release-sink");
+  if (task.sink.startsWith("endpoint:") && !deps.endpoints.some((known) => `endpoint:${known.id}` === task.sink)) return deny("operation", "sealed-release-endpoint-unlisted");
   return entry;
 }
 

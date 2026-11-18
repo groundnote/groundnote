@@ -81,6 +81,7 @@ async function rig(over: Partial<DecisionDeps> = {}): Promise<Rig> {
     state,
     held,
     caps: { entry: 10, scope: 100 },
+    endpoints: [{ id: "tax-office", url: "https://127.0.0.1/inbox", spki_sha256: "a".repeat(64) }],
     verifyRevocation: verifyBySshKeygen,
     listed: () => Promise.resolve(true),
     gate: () => Promise.resolve("ok"),
