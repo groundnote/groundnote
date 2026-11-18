@@ -824,5 +824,7 @@ describe("the sink caller", () => {
     snapshot("after-2s");
     rmdirSync(dir);
     writeFileSync(process.env.GN_SPIKE_S6_OUT ?? join(tmpdir(), "groundnote-s6.jsonl"), `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
+    expect(rows[0]).toMatchObject({ held_string: 1, held_buffer: 0 });
+    expect(rows.filter((row) => row.seal_strings !== 0 || row.caller_strings !== 0)).toEqual([]);
   });
 });
