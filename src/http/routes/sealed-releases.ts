@@ -79,14 +79,18 @@ function answerOf(release: ReleaseView): { status: 200 | 202; body: Record<strin
  * that copy is the answer's until it is sent and collected (spike S6). `content-length` keeps `holdAnswers` from reading
  * the body into another copy.
  */
+/** This route hands out a value as bytes, whatever they are (4g-4). */
+const anyBytes = (): boolean => true;
+
 function handedOut(c: Context<AppEnv>, s: Scoped, release: ReleaseView, deps: RouteDeps): Response {
   // Hono runs a GET route for HEAD too, which would take the value and send no byte (S1 of the 4g-4 review).
   if (c.req.method !== "GET" && c.req.method !== "POST") throw new ApiError(405, "method-not-allowed");
   // A caller that went away gets nothing and takes nothing: the value stays for its next fetch (S2).
   if (c.req.raw.signal.aborted) return c.json(answerOf(release).body, 200);
-  const taken = takeCallerValue(s.db, deps.callerStore, s.scope, release, deps.now(), withdrawnSince);
+  const taken = takeCallerValue(s.db, deps.callerStore, s.scope, release, deps.now(), withdrawnSince, anyBytes);
   if (!taken.ok) {
     if (taken.code === "release-consumed" || taken.code === "release-expired") throw new ApiError(410, taken.code);
+    if (taken.code === "sealed-value-not-text") throw new Error("sealed: the api route refused bytes it carries");
     throw refusal(taken.code, s.caller.grant.rights.includes("read"));
   }
   try {

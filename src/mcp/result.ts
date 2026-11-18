@@ -45,6 +45,8 @@ export interface ToolErrorExtra {
   diagnosis?: QuoteDiagnosis;
   /** A release refusal's closed reason: `cap` of the host, or the key holder's `ReleaseReason` (16.14 4g). */
   reason?: string;
+  /** The release a refusal concerns, where the request was stored before it (`sealed-value-not-text`, 16.15 5e). */
+  release_id?: string;
 }
 
 /** An expected tool failure; becomes a result with `isError: true` and the code as `error`. */

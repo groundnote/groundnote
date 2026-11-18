@@ -8,7 +8,7 @@ import { sealedMeta } from "../../sealed/meta.js";
 import { SEALED_REF, sealedRef } from "../../sealed/ref.js";
 import { answeredReleaseCode } from "../../sealed/refusals.js";
 import { callerFormAdmitted, checkRelease, MCP_CALLER_FORMS, settled, waitHeld, withdrawnSince, type ReleaseRefusal } from "../../sealed/release-requests.js";
-import { callerKey } from "../../sealed/caller-store.js";
+import { isUtf8 } from "node:buffer";
 import { openRelease, releaseOfGrant, REQUEST_TTL_MS, takeCallerValue, type ReleaseView } from "../../sealed/releases.js";
 import { N, OpId, ReleaseId, Sink } from "../../sealed/statements.js";
 import { detectInjectionSignals } from "../../security/injection-signals.js";
@@ -142,29 +142,19 @@ export function sealedValueResult(block: { ref: string; sealed_kind: string; ori
 /** UTF-8 as `sealed create` and `POST /v1/sealed` seal a value; a byte-order mark stays part of the value. */
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-/** Whether the held value is text; read in place, never taken or copied. */
-function heldAsText(s: Scoped, release: ReleaseView): boolean {
-  const held = s.ctx.callerStore.peek(callerKey(s.scope, release.id), release.requesterGrant, s.ctx.now());
-  if (held === undefined) return true;
-  try {
-    UTF8.decode(held);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Takes the value of a request released to `caller` once (4g-4) and frames it; the taken buffer is zeroed at once. A
  * caller that went away takes nothing, as on the route (S2 of the 4g-4 review). A value that is not UTF-8 (a client may
- * seal any bytes as a value) cannot travel as a JSON string: refused before it is taken, so it stays for its sink.
+ * seal any bytes as a value) cannot travel as a JSON string: after the withdrawal checks it is refused before it is
+ * taken, so it stays for the api fetch, and the answer names the release.
  */
 function handedOut(s: Scoped, release: ReleaseView, signal: AbortSignal): CallToolResult {
   if (signal.aborted) return toolResult(answerOf(release));
-  if (!heldAsText(s, release)) throw new Refused(409, "sealed-value-not-text", { remedy: NOT_THROUGH_MCP });
-  const taken = takeCallerValue(s.db, s.ctx.callerStore, s.scope, release, s.ctx.now(), withdrawnSince);
+  // `isUtf8` checks in place, so the check makes no copy of the value (R9 of the review).
+  const taken = takeCallerValue(s.db, s.ctx.callerStore, s.scope, release, s.ctx.now(), withdrawnSince, isUtf8);
   if (!taken.ok) {
     if (taken.code === "release-consumed" || taken.code === "release-expired") throw new Refused(410, taken.code);
+    if (taken.code === "sealed-value-not-text") throw new Refused(409, taken.code, { remedy: NOT_THROUGH_MCP, release_id: release.id });
     throw refusal(taken.code, canRead(s));
   }
   try {

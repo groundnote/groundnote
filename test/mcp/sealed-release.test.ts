@@ -436,10 +436,22 @@ describe("MCP release tools: further codes and edges (§16.15 5e)", () => {
     await outcome(f, id, Buffer.from([0x45, 0xff, 0xfe, 0x52]));
     const refused = await callTool(client, "sealed_release_status", { ref: ref(f.value, 1), release_id: id });
     expect(errorOf(refused)).toBe("sealed-value-not-text");
-    expect(structured(refused).remedy).toMatch(/endpoint.*display/);
+    expect(structured(refused)).toMatchObject({ remedy: expect.stringMatching(/endpoint.*display/) as unknown, release_id: id });
     expect(f.stores.scopes.open("acme").prepare("SELECT count(*) AS n FROM sealed_release_delivery").get()).toEqual({ n: 0 });
     const fetched = await api(f, "GET", `/v1/sealed/releases/${id}?scope=acme`);
     expect(Buffer.from(await fetched.arrayBuffer())).toEqual(Buffer.from([0x45, 0xff, 0xfe, 0x52]));
+  });
+
+  it("a withdrawal comes before the text check: a revoked operation answers its code and drops a value that is not UTF-8", async () => {
+    const f = await ready();
+    const client = await mcp(f);
+    const id = structured(await callTool(client, "sealed_release", { ref: ref(f.value, 1), operation: f.op, sink: "caller" })).release_id as string;
+    await outcome(f, id, Buffer.from([0xff, 0xfe]));
+    const statement = canonicalJson({ v: 1, instance: "inst-a", scope: "acme", action: "revoke-op", target: f.op, at: NOW.toISOString() });
+    f.stores.scopes.open("acme").prepare("INSERT INTO sealed_operation_revoke (op, statement, signature, signer_fingerprint, received_at) VALUES (?, ?, ?, ?, ?)").run(f.op, statement, "sig-erfunden", `SHA256:${"x".repeat(43)}`, NOW.toISOString());
+    expect(errorOf(await callTool(client, "sealed_release_status", { ref: ref(f.value, 1), release_id: id }))).toBe("operation-revoked");
+    // Taken out, zeroed and dropped (4g-4): nothing is held for another fetch.
+    expect(f.callers.passes(`acme/${id}`, f.anna.id, NOW, () => true)).toBeUndefined();
   });
 
   it("takes nothing for a caller whose request is gone: the value stays for its next fetch (S2 of the 4g-4 review)", async () => {

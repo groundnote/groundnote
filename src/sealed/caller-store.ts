@@ -107,13 +107,13 @@ export class CallerStore {
   }
 
   /**
-   * The held value for its grant, in place and still held: for a check that must not take it (whether the MCP tool can
-   * carry it, 16.15 5e). The caller neither keeps nor changes the buffer.
+   * Whether the value held for `grant` passes `test`, read in place and left held; undefined when none is held. For a
+   * check that must not take the value (whether the MCP tool can carry it, 16.15 5e); `test` keeps no reference.
    */
-  peek(key: string, grant: string, now: Date): Buffer | undefined {
+  passes(key: string, grant: string, now: Date, test: (value: Uint8Array) => boolean): boolean | undefined {
     this.sweep(now);
     const entry = this.held.get(key);
-    return entry?.grant === grant ? entry.value : undefined;
+    return entry?.grant === grant ? test(entry.value) : undefined;
   }
 
   /** Zeroes every held value; at the end of the process. */
