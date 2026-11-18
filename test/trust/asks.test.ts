@@ -78,7 +78,7 @@ describe("rule_ask_operator: asking files a request and nothing else (§17.6)", 
     const agent = await mcpFor(s, grantOf("agent"));
     const first = await agent.call("rule_ask_operator", { ref: ref(1), reason: REASON });
     expect(first.isError).not.toBe(true);
-    expect(out(first)).toMatchObject({ scope: "acme", ask_id: 1, ref: ref(1), state: "open", asked_at: NOW.toISOString(), existing: false, uses_7d: 0, approval_url: expect.stringMatching(/\/approval\/rules\/acme-0001$/) as unknown });
+    expect(out(first)).toMatchObject({ scope: "acme", ask_id: 1, ref: ref(1), state: "open", asked_at: NOW.toISOString(), existing: false, uses_7d: 0, approval_url: expect.stringMatching(/\/approval\/asks\?scope=acme$/) as unknown });
     const human = await mcpFor(s, grantOf("person"));
     const again = await human.call("rule_ask_operator", { ref: ref(1), reason: "Die Kundin fragt nach der Lieferzeit" });
     expect(out(again)).toMatchObject({ ask_id: 1, existing: true });

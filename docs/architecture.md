@@ -1584,6 +1584,7 @@ Guide and example dialogues: [agents.md](agents.md).
 | `GET /approval/rules/:id` | current version (also rejected, read-only), quote with link (jamie: minute), possible duplicates (stage a, proposals included), the number of further quotes of the same source the extraction kept as evidence instead of a new proposal (D437), previously rejected similar proposals (`rejected_fts`, top 5, with reason, person, date), the rule to supersede side by side, all versions and decisions, forms: confirm (statement, kind, keywords, valid_from, reason), reject (reason), revoke (reason, valid_until), review (keywords) — each with `version` and `csrf` |
 | `GET /approval/rejected?scope=` | rejected proposals newest first: statement, quote, reason, who, when |
 | `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | the exceptions page and the list of auto-adopted rules (approval-modes.md §10) |
+| `GET /approval/asks?scope=` · `POST /approval/asks/:id/dismiss` | the open requests to confirm a statement, most used first, and their dismissal (section 17.6, V3a-2) |
 | `GET /approval/redact?scope=&target=` | "Endgültig löschen": entry page without `target`, then the preview of what goes and what stays; only a person with the right `redact`; posts to `POST /v1/redactions` with the signed preview token and the target typed again ([redaction.md](redaction.md) section 5) |
 | `GET /approval/style.css` | static CSS |
 
@@ -8868,9 +8869,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a-1 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`; the asks page and dismiss route are V3a-2), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -9232,6 +9233,16 @@ page: give the person the `approval_url`." followed by `TRUST_LIMIT`.
 Confirm and reject on the page are the existing forms and `POST /v1/rules/:id/decision`. Besides the page only
 `attest()` decides (CLI, `rule_attest`), and only `confirm` (or `review` of an adopted rule); rejecting stays on the page.
 The asks page names the asking grant's kind (person or agent).
+
+As built (V3a-2): the page needs `scope` like the exceptions page and runs the scope check of `list_proposals`; why
+no ground held is read as far as it exists today (`trust` with its basis and conflicts, the mandatory exceptions of the
+newest classification), `trust_bases` and `corroboration_check` come with V6–V9 and the weekly list with V4. The quote
+links to the rule page. An ask on a statement nobody can decide any more (redacted, superseded, rejected, replaced by a
+newer source version) stays listed with that cause and can be dismissed. The dismiss form sends `scope` and `csrf`;
+`closed_by` is the session's grant; the ask id is looked up in that scope's file only, so an id of another scope file
+answers `404 not-found` like an unknown one, and a scope outside the grant answers `403 scope-not-allowed` whatever
+the id; a closed ask answers `409 already-decided`; success is `303` to the asks page. `search_log` writes `decide` with
+the ask's rule ref. `approval_url` of `rule_ask_operator` is `<public_url>/approval/asks?scope=<scope>`.
 
 ### 17.7 Use count and weekly list
 
