@@ -9721,7 +9721,8 @@ CHANGELOG (as c2 and k3).
   hash and its map, never a mix (R13); a pinned version without its statement or with a changed column skipped with the
   alarm; no value in `state_dir`, the temp directory, the logs or the host's bodies; the end report's count.
 - Open from the review of 4j-1 (to settle in 4j-3): an item answer exceeds `CHANNEL_ANSWER` for a large document (its
-  base64 up to about 37 MiB); an upload of up to about 27 MiB against the channel's `requestTimeout` of 10 s.
+  base64 up to about 37 MiB); an upload of up to about 27 MiB against the channel's `requestTimeout` of 10 s, which asks
+  the holder for at least about 2.7 MB/s (also for the operator proof of 4j-5).
 
 **4j-4 Wiring under `run`, events, guide, proof description.**
 - `src/holder/run.ts`: the re-seal loop under `run` after `integrity.prepare()`, only where the release wiring was made
