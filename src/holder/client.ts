@@ -154,10 +154,11 @@ export class HolderClient {
 
   /**
    * One `POST` of `frame` as it is, a JSON head, a newline and a raw part (16.17 4g-4, a7), within the same deadline as
-   * `request`. The bytes are never copied into a string; the caller owns `frame` and zeroes it once this settled.
+   * `request`. The bytes are never copied into a string; the caller owns `frame` and zeroes it once this settled. When
+   * `signal` (the run's end, 16.18 4i-6a w25) aborts, the socket goes and the request fails, as in `request`.
    */
-  postFrame(path: string, frame: Buffer): Promise<ChannelAnswer> {
-    return this.within({ method: "POST", path, bytes: frame, contentType: "application/octet-stream", signal: undefined, answer: CHANNEL_ANSWER });
+  postFrame(path: string, frame: Buffer, signal?: AbortSignal): Promise<ChannelAnswer> {
+    return this.within({ method: "POST", path, bytes: frame, contentType: "application/octet-stream", signal, answer: CHANNEL_ANSWER });
   }
 
   private async within(input: { method: "GET" | "POST"; path: string; bytes: Buffer; contentType: string | null; signal: AbortSignal | undefined; answer: AnswerRead }): Promise<ChannelAnswer> {

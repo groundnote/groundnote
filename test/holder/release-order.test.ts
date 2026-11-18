@@ -124,6 +124,25 @@ async function decide(r: Rig, t: ReleaseTask): Promise<{ verdict: string; reason
   return r.decisions.decide(t, journalRelease(r.deps, t));
 }
 
+describe("one ReleaseDecisions per state (16.18 4i-6a, w3)", () => {
+  it("a second instance for the same state throws sealed-holder-release-twice; another state gets its own", async () => {
+    const r = await rig();
+    let second: ReleaseDecisions | null = null;
+    let thrown: unknown = null;
+    try {
+      second = new ReleaseDecisions({ ...r.deps });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(second).toBeNull();
+    expect(thrown).toMatchObject({ code: "sealed-holder-release-twice" });
+    await r.close();
+    const other = await rig();
+    expect(other.decisions).toBeInstanceOf(ReleaseDecisions);
+    await other.close();
+  });
+});
+
 describe("the operation and the request (16.14 4i, 16.8)", () => {
   it("passes a request inside a signed operation and refuses each part outside it, every refusal with its reason and code", async () => {
     const r = await rig();

@@ -643,6 +643,30 @@ describe("the sink caller", () => {
     expect(readRelease(f.stores.scopes.open("acme"), id)?.outcome?.outcome).toBe("expired");
   });
 
+  it("k1 A (16.18 4i-6a, w14): repeat and grace before the part; without its part 400 before the grace, 409 at it, the same bytes 200", async () => {
+    const { f, channel, observed } = await callerReady();
+    const id = await requestCaller(f);
+    const task = await fetchTask(f, channel);
+    const head = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id));
+    expect(await call(f, channel, alwaysOn, "POST", OUTCOMES, head)).toEqual({ status: 400, json: { error: "sealed-outcome-invalid", reason: "sealed-outcome-part" } });
+    // The spool sends the same outcome later without its part: at the grace it meets the `expired` row and is dropped.
+    f.clock.now = new Date(Date.parse(task.expires_at) + EXPIRY_GRACE_MS);
+    expect(await call(f, channel, alwaysOn, "POST", OUTCOMES, head)).toEqual({ status: 409, json: { error: "sealed-outcome-exists" } });
+    expect(observed).toEqual([]);
+    expect(readRelease(f.stores.scopes.open("acme"), id)?.outcome?.outcome).toBe("expired");
+
+    // Stored with its part, the same bytes again without one are the repeat: 200, nothing held twice.
+    const stored = await callerReady();
+    const other = await requestCaller(stored.f);
+    const handed = await fetchTask(stored.f, stored.channel);
+    const signedHead = signedBody(alwaysOn.signing, OUTCOME, outcomeOf(stored.f, handed, alwaysOn.id));
+    const withPart = Buffer.concat([Buffer.from(signedHead, "utf8"), Buffer.from("\n", "utf8"), Buffer.from(MARKER, "utf8")]);
+    expect((await call(stored.f, stored.channel, alwaysOn, "POST", OUTCOMES, withPart)).status).toBe(201);
+    expect(await call(stored.f, stored.channel, alwaysOn, "POST", OUTCOMES, signedHead)).toEqual({ status: 200, json: { stored: false } });
+    expect(stored.observed).toHaveLength(1);
+    expect(readRelease(stored.f.stores.scopes.open("acme"), other)?.outcome?.outcome).toBe("released");
+  });
+
   it("refuses a part beyond the value bound and a body beyond the channel limit with 413, before anything is held", async () => {
     const { f, channel, observed } = await callerReady();
     const id = await requestCaller(f);
