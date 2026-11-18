@@ -9627,7 +9627,7 @@ holder file sets `release`; the guide names it for the test instance only.
 
 ### 16.19 Cut of 4j (D444)
 
-**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), each proposed for the review.** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
+**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), 4j-3 built 2026-11-18 ("As built, 4j-3" below), each proposed for the review.** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
 and the operator proof 4j-5, each sub-PR ending like a sub-PR of 16.13 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its
 docs, a security review before the code review). Read against `b1cd8c02` (the branch of 4j on 4i-6c; 4i-6b and 4i-6c
 not yet on `main`) and `origin/main` with scope migrations up to 0053. Line numbers below are those of this file at
@@ -9936,6 +9936,56 @@ No holder code and no caller; nothing switches on.
   sends the newest confirmation (S3); a timeout or a foreign signal ending `ssh-keygen` at a map is
   `sealed-release-hash-pin` with its alarm on release, at the confirmation `sealed-release-confirm-unverified`, neither
   caused by the host (S4).
+
+**As built, 4j-3** (2026-11-18, proposed for the review). No caller: `keyholder run` does not start a run before 4j-4.
+
+- `src/holder/reseal.ts`: `resealScope(deps, scope)` runs one run to the scope's newest pinned standard epoch when its
+  set names this holder as always-on holder (else `off`, `unpinned`); nothing without the `release` block (`off`,
+  `release-off`, whatever `integrity_gate` says, j9); not while a stop of `stop.d/` stands, `fresh` is true or
+  `integrityGate()` answers other than `ok` (`off` too). These three are read before the start and again at the start
+  of every item's turn; a change halts the run with `sealed-reseal-halted` and its reason, and no end is sent (S5,
+  residual "a cut run stays without an end"). The start names a new `rs-…` id, epoch and set hash of the own head; a
+  refusal of the host (`409 sealed-reseal-not-pinned` while its head is another epoch) is reported, nothing decrypted.
+- Per item, one `ReleaseDecisions.turn` (j1, R13): the blob's own hash, the served chain of maps with each signature
+  (`checkChain` of 4j-2; one that does not hold is skipped with `sealed-release-hash-pin`), the hash pin on that chain
+  (else skipped with `sealed-release-hash-pin`), the date pin of S11 with the hash the statement names through the
+  chain (else skipped with `sealed-dates-mismatch`), a statement of a version not pinned checked as in 4e-1b and
+  pinned before the decryption; then the own unwrap (decrypt port of 4e-2, bounded by the blob's length), the
+  encryption to the recipients of the own head, the plaintext zeroed in a `finally`, the `SealedResealMap` signed with
+  the `signing_key`, the hash pin followed (`pinHash` with the pinned hash as `from`) through the serial writer and
+  synced, and only then the frame of 4j-1 (map head, newline, new age file). A skip is the `blob` post without a part
+  (j4). The host's answer carries the next item; the end, signed, follows once it is null.
+- `src/holder/encrypt.ts`: `ageEncrypter({bin, pluginDir})` starts `age -e -r <recipient>…` with the plaintext on
+  stdin and the file from stdout into one buffer bounded by the header allowance and the age payload of the plaintext;
+  no `-o`, no input file, the environment exactly `PATH`; any failure is `sealed-reseal-encrypt`. The test adapter
+  (typage) lies under `test/holder/`, as for the decryption (AT-S3).
+- The requests go through the plain client, never the channel's queue: a hello in that queue waits for a turn of the
+  decisions' queue, which an item holds. `HolderClient.postFrame` takes an answer bound as `request` does.
+- Proposed (orchestrator to settle): (1) the open point of 4j-1 on the answer: `start` and `blob` read their answers
+  with `RESEAL_ANSWER`, the bound of `verify` derived from the ceiling of `max_document_bytes` (an item carries a blob
+  as a `verify` task, with fewer fields), as 4j-1 derived the upload's body limit; `end` keeps `CHANNEL_ANSWER`; (2)
+  the upload against the channel's `requestTimeout` of 10 s stays as it is: a host change, and a value of a `standard`
+  blob is small; the bound asks a document of the ceiling for about 2.8 MB/s, named for 4j-5; (3) the signed `count` of
+  the end is the number of re-sealed blobs (the maps of the run); the skipped ones go in the holder's report only,
+  since `SealedResealEnd` has one count; (4) a passing failure (an `ssh-keygen` that cannot start, the decryption's
+  `-transient`, the encryption, a signature) or a refusal or failure of the host halts the run with its reason instead
+  of a skip, since it would repeat for every item; (5) further skip codes `sealed-blob-mismatch` (the blob's own
+  hash), `sealed-release-set-unpinned` and `sealed-dates-pin-behind` (a statement above the own strict pin), and a
+  finding of the decryption as its own code (`sealed-blob-unwrap`, `sealed-blob-decrypt-bound`).
+- Tests: `test/holder/reseal.test.ts` against the fake host over the real listener of 4j-1 (a released value
+  re-sealed, generation 2 released again through the map, no value in a body, the logs, `state_dir` or the temp
+  directory; the pin synced before the upload; the end's count with a skip; the date pin without its statement and
+  with a changed column; no run without the block also with `integrity_gate: true`, before the holder's pin, while
+  `fresh`, with the gate `off`; a stop by `keyholder stop` as a second process and an integrity deviation, each halting
+  at the next blob; a release and a re-seal at once seeing the old hash or the new hash with its map in every turn),
+  `test/holder/encrypt.test.ts` (arguments, environment, bound, abort; the real `age` where installed, its file through
+  `checkBlobStructure`), the re-seal block of `test/holder/answer-limit.test.ts`. Each new check red under its
+  mutation (the block, `fresh`, the gate's `off`, the check per item, the hash pin, the date pin, the pin after the
+  upload, the item outside the turn, the answer bound).
+- Residuals (named, not hardened): the pin follows before the upload, so an upload that fails, or a crash between the
+  pin's sync and the upload, leaves the pin on a hash the host does not hold; that version is denied with the hash
+  pin's alarm and later runs skip it (availability, fail-closed); a host that keeps serving items keeps a run going,
+  each item a turn between releases (availability); `maps` of an item without bound, as for 4j-2 (S1).
 
 ## 17. Trust levels of statements (E-008, V1, V1b, V2, V3a and V3b built, rest proposed)
 
