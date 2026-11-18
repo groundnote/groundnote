@@ -1571,7 +1571,7 @@ names are foreign text. The CLI prints through the same renderer.
 | `sealed_list`, `sealed_resolve` | read | `{scope, subject?, kind?, after?}` · `{ref}` (the scope from the ref) | as `GET /v1/sealed` and `GET /v1/sealed/resolve` (16.15 5c) |
 | `sealed_release`, `sealed_release_status` | sealed-release and sealed-release-mcp | `{ref, operation, sink, version?}` · `{ref, release_id, wait?}` (the scope from the ref) | as `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid`; a `caller` value only in the `sealed-value` block, never a document (16.15 5e, 5g) |
 
-That is **26 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d, 22 with 5c, 24 with 5e, 25 with `rule_ask_operator`, V3a-1, 26 with `rule_attest`, V3c); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
+That is **27 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d, 22 with 5c, 24 with 5e, 25 with `rule_ask_operator`, V3a-1, 26 with `rule_attest`, V3c, 27 with `trust_weekly`, V4); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
 An agent grant (D433, slice G4) is served only the thirteen tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
 The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; six are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), `sealed_list` and `sealed_resolve` (16.15 5c), `sealed_release` and `sealed_release_status` (16.15 5e); `sealed_dms_report` (PR 12) is not.
 Trust levels (section 17, D445) add `rule_ask_operator` (right `read`, in `AGENT_OPERATIONS`), `rule_attest` (right `decide` for person grants only, with MCP session and elicitation, built V3c) and `trust_weekly` (right `read`, not in `AGENT_OPERATIONS`), none matching AT4, and the sentence `TRUST_LIMIT` (17.6) in the descriptions of every tool that returns statements.
@@ -9987,10 +9987,10 @@ No holder code and no caller; nothing switches on.
   pin's alarm and later runs skip it (availability, fail-closed); a host that keeps serving items keeps a run going,
   each item a turn between releases (availability); `maps` of an item without bound, as for 4j-2 (S1).
 
-## 17. Trust levels of statements (E-008, V1, V1b, V2, V3a and V3b built, rest proposed)
+## 17. Trust levels of statements (E-008, V1–V4 built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10444,6 +10444,25 @@ const WeeklyList = z.object({ since: Instant, until: Instant, scopes: z.array(Sc
 | Ops `GET /ops/trust/weekly?scope=` | `WeeklyList` for one scope (operator, ops socket, like `GET /ops/feeders`) |
 | CLI `groundnote trust weekly <scope> [--json]` | through the ops route |
 
+As built (V4): `uses.days` is the number of use pairs (grant, zone day), `uses.grants` the distinct grants; a statement
+nobody used in the window is not listed, so the list orders what was relied on, and a proposal the default view holds
+(17.2) is left out like a redacted statement or source, since its exceptions are read on the approval page. Conflicts are
+read in view `default`. `ask.open` says whether an ask is open, `ask.asked_at` is the newest ask, open or closed.
+`trust_weekly` logs one `search_log` row per scope file with the listed refs and operation `trust_weekly`, which counts as
+no use; the ops route logs nothing there (the ops socket is no channel of `search_log`). `since` is the start of the first
+of the seven zone days, `until` the time of the read. The check of `search_log.refs`: a search logs, per scope file, the
+heads of every bundle it built for that scope, before the size cap of the answer (`src/search/compact.ts`) drops bundles
+from the end, so a head counted as used may have been cut from the answer (`truncated.omitted`). Exact counting needs the
+delivered heads, a column such as `search_log.delivered_refs` written after the cap, or the cap moved before the log;
+not built. Pairs and grants are counted in SQL against the seven zone-day bounds (S1, S4 of the V4 security review);
+candidates are read in list order, without a head a person confirmed (it stays `confirmed` whatever opposes it) and
+without rejected and superseded heads (asking and attesting answer `superseded` there, so the list would point at
+nothing to decide). The person grant of an agent application (`access.agent_emails`, D431) is refused with
+`channel-not-allowed` like `rule_attest`, but before the scope check and without a `search_log` row. The asks page with
+the list counts against `requests_per_minute`. Residual: `trust_weekly` on `/mcp` counts against
+`grant_requests_per_minute` like `search_rules` and reads up to 20 scope files per call; one read of a scope file with
+3000 used statements took about 0.4 s in the review's probe.
+
 **Why inflation is not critical.** A grant moves a statement by at most 7 a week (one pair per zone day); grants are
 created only by the operator on the ops socket, and agent grants expire. The list confirms nothing: it orders what the
 operator reads, who still sees quote and source. Counts never leave their scope file, the list follows 5.2 steps 2 and
@@ -10496,7 +10515,8 @@ automatic change (E-008 item 5).
 - **S5 Scope isolation and grants.** Ask, attest, use count and weekly list run the scope check of 5.2; counts per
   scope file. `ask_operator` needs `read` and is in `AGENT_OPERATIONS` (it writes a request only, like `feedback`);
   `attest` needs `decide`, admitted on `mcp` for that operation alone, never in `AGENT_OPERATIONS`; `trust_weekly`
-  needs `read` and is not in `AGENT_OPERATIONS`.
+  needs `read` and is not in `AGENT_OPERATIONS`; `attest` and `trust_weekly` refuse the person grant of an agent
+  application (`access.agent_emails`, D431) with `channel-not-allowed`.
 
 ### 17.10 Cut (V1–V9)
 

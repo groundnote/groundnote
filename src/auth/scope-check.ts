@@ -54,7 +54,8 @@ export type Operation =
   | "read_release"
   | "audit_releases"
   | "ask_operator"
-  | "attest";
+  | "attest"
+  | "trust_weekly";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -105,6 +106,7 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   audit_releases: "decide",
   ask_operator: "read",
   attest: "decide",
+  trust_weekly: "read",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {

@@ -22,6 +22,7 @@ import { registerSearchRules } from "./tools/search-rules.js";
 import { entityKnowledgeTool } from "./tools/entity-knowledge.js";
 import { openItemsTool } from "./tools/open-items.js";
 import { timelineTool } from "./tools/timeline.js";
+import { registerTrustWeekly } from "./tools/trust-weekly.js";
 
 export const SERVER_NAME = "groundnote";
 
@@ -38,6 +39,7 @@ const REGISTRARS: readonly { tools: Readonly<Record<string, Operation>>; registe
   { tools: { rule_retract: "retract" }, register: registerRuleRetract },
   { tools: { rule_ask_operator: "ask_operator" }, register: registerRuleAskOperator },
   { tools: { rule_attest: "attest" }, register: registerRuleAttest },
+  { tools: { trust_weekly: "trust_weekly" }, register: registerTrustWeekly },
   { tools: { entity_resolve: "resolve_entity", entity_tree: "read_entity", entity_path: "read_entity" }, register: registerEntityRead },
   { tools: { entity_create: "create_entity", entity_move: "move_entity", entity_update: "update_entity" }, register: registerEntityWrite },
   { tools: { link_propose: "propose_link" }, register: registerLinkPropose },

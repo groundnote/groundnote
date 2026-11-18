@@ -156,6 +156,10 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   recheck: /^still valid\?$/,
   adoption: /^(?:auto|review)$/,
   at: INSTANT,
+  // The weekly list (architecture.md §17.7): its window and when an agent last asked.
+  since: INSTANT,
+  until: INSTANT,
+  asked_at: INSTANT,
   mode: /^(?:autonomous|classified|manual)$/,
   outcome: /^(?:auto|review)$/,
   ruleset: /^r[1-9]\d{0,3}$/,

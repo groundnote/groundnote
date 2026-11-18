@@ -48,6 +48,12 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "Confirms one statement on use as the named person grant (decide and the scope): shows statement, quote, source, date and the hint limit, then asks you to type the rule id. Needs a terminal on stdin, stdout and stderr (exit 64 attest-needs-terminal otherwise); no --yes, no --json. Only the operator runs it, never an agent. A payment exception or a conflict goes to the approval page.",
     examples: ["groundnote rule attest acme acme-0012@2 --as anna@example.org"],
   },
+  "trust weekly": {
+    usage: ["groundnote trust weekly <scope> [--json]"],
+    about:
+      "Lists the at most ten unconfirmed or disputed statements of the scope that were used most in the last seven days, with quote, source, uses (grant-days and grants) and whether an agent asked. Confirms nothing: confirm on the approval page or with rule attest.",
+    examples: ["groundnote trust weekly acme --json"],
+  },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
   "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },
   "entity tree": { usage: ["groundnote entity tree <entity-id> [--depth <1-3>] [--page <n>] [--json]"], about: "Shows an entity with its children.", examples: ["groundnote entity tree acme-e0002 --depth 2"] },
