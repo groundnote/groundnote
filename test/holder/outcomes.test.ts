@@ -395,6 +395,22 @@ describe("the signed outcome (16.18 4i-4b)", () => {
     expect(polled).toMatchObject({ status: 409, body: { error: "sealed-holder-journal-behind" } });
   });
 
+  it("a journaled denial goes through the spool like a release, with the head after its denied line", async () => {
+    const f = await host();
+    const first = await listener(f);
+    const channel = client(f, first.port);
+    const h = holder(f, await holderState(), channel);
+    const id = await request(f);
+    // The requester is the host's word only (16.8): another grant than the operation names is denied after it verified.
+    const task = { ...(await poll(channel, h.state)), requester: { grant: "service:9", asserted_by: "host" as const } };
+    await stop(first.listener);
+    expect(await h.outcomes.release(h.decisions, task, sink().handOver)).toMatchObject({ verdict: "denied", reason: "operation", code: "sealed-release-requester" });
+    expect(h.state.journal().has(id)).toBe(true);
+    const kept = spoolLines(h.state);
+    expect(kept.map((line) => SealedReleaseOutcome.parse(JSON.parse(line.statement)))).toMatchObject([{ release_id: id, outcome: "denied", reason: "operation", journal_lines: 1, journal_sha256: sha256(journalText(h.state).slice(0, -1)) }]);
+    expect(h.decrypt.calls).toBe(0);
+  });
+
   it("a denial without a journal line is sent once and never spooled (d7)", async () => {
     const f = await host();
     const { port } = await listener(f);
