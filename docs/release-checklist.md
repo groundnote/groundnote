@@ -27,7 +27,7 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
 | 5c MCP `sealed_list`, `sealed_resolve` | 5b | merged |
 | 5e MCP `sealed_release`, `sealed_release_status` | 4g, 5d; proof after 4i | merged; proof on the test instance with the always-on holder |
 | 5f contract test per error code | 5b–5e | merged |
-| 5g documents through MCP | spike S7, 5d, 5e | merged |
+| 5g documents through MCP | spike S7, 5d (the refusal of part (1) is in 5e) | merged |
 
 - [ ] Every row above is merged, and §16.14 and §16.15 say "built" for it. Check:
   `gh pr list -R groundnote/groundnote --state open` names none of them, and

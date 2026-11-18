@@ -417,7 +417,7 @@ export interface OpenedState {
   /** Raises the confirmation `at` of (scope, sid, `n`) through the serial writer; an earlier or equal one changes nothing. */
   raiseConfirmAt(confirm: ConfirmAt): Promise<void>;
   /** The release journal as last written (4i). */
-  journal(): Pick<Journal, "has" | "releaseCount">;
+  journal(): Pick<Journal, "has" | "releaseCount" | "deniedCount">;
   /**
    * Appends `entry` to the journal through the serial writer, synced when the promise resolves; false, and nothing
    * written, when its release id is journaled already, so one id is never decided twice (16.17 4g-3).
