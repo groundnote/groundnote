@@ -2,7 +2,7 @@ import type { Db } from "../db/connection.js";
 import { entryLocked, lastSignerConfirmedVersion, releasable } from "./events.js";
 import { readOperation } from "./operations.js";
 import { SEALED_REF } from "./ref.js";
-import { grantReleaseCount, HOST_CAP, operationReleaseCount, servedBy, type ReleaseView } from "./releases.js";
+import { EXPIRY_GRACE_MS, grantReleaseCount, HOST_CAP, markExpired, operationReleaseCount, outcomeKey, releaseOfGrant, releaseSignals, servedBy, type ReleaseView } from "./releases.js";
 import { currentSubject, entityArchived } from "./subjects.js";
 
 /**
@@ -33,7 +33,16 @@ export type ReleaseRefusal =
   | "sealed-epoch-voided"
   | "holder-unavailable"
   /** `holder-unavailable` for a version the last signer confirmation chose: an entry-level answer (S1, round 2). */
-  | "holder-unavailable-signer";
+  | "holder-unavailable-signer"
+  /** A `caller` release of a form its surface does not deliver: a document through MCP (16.15 5g part (1), built in 5e). */
+  | "sealed-document-not-mcp";
+
+/** The forms of an entry (16.2). */
+export type SealedForm = "value" | "document";
+/** What the api route delivers to `caller`: both forms (a document as bytes, 4g-4). */
+export const API_CALLER_FORMS: readonly SealedForm[] = ["value", "document"];
+/** What the MCP tools deliver to `caller`: a value only (16.15 5g, option A of spike S7). */
+export const MCP_CALLER_FORMS: readonly SealedForm[] = ["value"];
 
 export interface ReleaseAsked {
   scope: string;
@@ -42,6 +51,17 @@ export interface ReleaseAsked {
   sink: string;
   version: number | undefined;
   grant: string;
+  /** The forms a `caller` release may deliver on the asking surface, with no default (16.15 5g part (1)). */
+  callerForms: readonly SealedForm[];
+}
+
+/**
+ * Whether a `caller` release of the entry may go out on a surface delivering `forms`. The form is read from the entry;
+ * an entry it cannot read refuses, never passes.
+ */
+export function callerFormAdmitted(db: Db, entryId: string, forms: readonly SealedForm[]): boolean {
+  const row = db.prepare("SELECT form FROM sealed_entry WHERE id = ?").get(entryId) as { form: SealedForm } | undefined;
+  return row !== undefined && forms.includes(row.form);
 }
 
 export type ReleaseCheck = { ok: true; op: string; n: number; notAfter: number } | { ok: false; code: ReleaseRefusal };
@@ -86,8 +106,10 @@ function subjectArchived(db: Db, entryId: string, n: number): boolean {
 /**
  * Entry and version state, after every check the entry does not decide: the version admitted (S4 with the last signer
  * confirmation), the version, its matching signer confirmation (`releasable`), P12, the conditions of the 4g-1 reviews
- * (`locked`, a blob of a voided epoch), then whether the blob's epoch names an always-on holder (a4). Every answer here
- * is entry-level; `holder-unavailable` too where the last signer confirmation chose the version.
+ * (`locked`, a blob of a voided epoch), then whether the blob's epoch names an always-on holder (a4). For `caller` the
+ * surface's forms come right after the version exists (16.15 5g part (1)): a document is strict and no always-on holder
+ * serves a strict blob, so after the holder step it would answer `holder-unavailable` and invite a retry. Every answer
+ * here is entry-level; `holder-unavailable` too where the last signer confirmation chose the version.
  */
 function entryState(db: Db, signed: SignedRefs, asked: ReleaseAsked): { ok: true; n: number } | { ok: false; code: ReleaseRefusal } {
   const fail = (code: ReleaseRefusal): { ok: false; code: ReleaseRefusal } => ({ ok: false, code });
@@ -96,6 +118,8 @@ function entryState(db: Db, signed: SignedRefs, asked: ReleaseAsked): { ok: true
   const { n } = version;
   const entryId = `${asked.scope}-${asked.sid}`;
   if (db.prepare("SELECT 1 FROM sealed_version WHERE entry_id = ? AND n = ?").get(entryId, n) === undefined) return fail("version-unknown");
+  // First of the entry's own state, so a document never waits on a holder no surface may deliver it from.
+  if (asked.sink === "caller" && !callerFormAdmitted(db, entryId, asked.callerForms)) return fail("sealed-document-not-mcp");
   const state = releasable(db, entryId, n);
   if (!state.ok) return fail(state.code);
   if (subjectArchived(db, entryId, n)) return fail("sealed-subject-archived");
@@ -176,4 +200,37 @@ export class WaitPlaces {
     if (count <= 1) this.counts.delete(grant);
     else this.counts.set(grant, count - 1);
   }
+}
+
+/**
+ * Waits until the request has an outcome, `seconds` passed or the caller went away. Every writer of an outcome wakes it
+ * at once (`releaseSignals`, 4g-3), so an outcome over the channel ends the wait without a poll interval.
+ */
+async function waitForOutcome(db: Db, id: string, grant: string, seconds: number, signal: AbortSignal): Promise<ReleaseView | undefined> {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const release = releaseOfGrant(db, id, grant);
+    const left = deadline - Date.now();
+    if (release?.outcome !== null || left <= 0 || signal.aborted) return release;
+    await releaseSignals.wait(outcomeKey(id), left, signal);
+  }
+}
+
+/**
+ * The wait of a request whose grant took a place of `places` before: the route and the MCP tools of 5e share one
+ * `WaitPlaces`, so a grant's waits count together whatever surface asks. The place is given back at the end.
+ */
+export async function waitHeld(db: Db, places: WaitPlaces, release: ReleaseView, seconds: number, signal: AbortSignal): Promise<ReleaseView> {
+  try {
+    return (await waitForOutcome(db, release.id, release.requesterGrant, seconds, signal)) ?? release;
+  } finally {
+    places.release(release.requesterGrant);
+  }
+}
+
+/** An open request past `expires_at` plus the grace is marked `expired` here, as far as a status call needs it (a6, b3). */
+export function settled(db: Db, release: ReleaseView, now: Date): ReleaseView {
+  if (release.outcome !== null || now.getTime() < Date.parse(release.expiresAt) + EXPIRY_GRACE_MS) return release;
+  markExpired(db, release.id, now);
+  return releaseOfGrant(db, release.id, release.requesterGrant) ?? release;
 }

@@ -42,6 +42,8 @@ const TOOLS = [
   "sealed_create",
   "sealed_list",
   "sealed_operation_propose",
+  "sealed_release",
+  "sealed_release_status",
   "sealed_resolve",
   "search_rules",
   "timeline",

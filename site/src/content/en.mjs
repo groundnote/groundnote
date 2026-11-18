@@ -161,7 +161,7 @@ export default {
     heading: "Security and privacy",
     points: [
       `Text from mails and transcripts is treated as untrusted. It can only become a proposal, and quotes and names leave the server inside marked blocks.`,
-      `None of the 22 MCP tools can confirm anything. In modes A and B only code can adopt a proposal, and the mandatory exceptions still wait for a person.`,
+      `None of the 24 MCP tools can confirm anything. In modes A and B only code can adopt a proposal, and the mandatory exceptions still wait for a person.`,
       `Secrets come only from the environment, and the server refuses to start when the data directory is readable by others.`,
     ],
     abroadTitle: "Stage c sends data abroad",
@@ -194,7 +194,7 @@ export default {
       "Approval page with approval modes A, B and C for rules and structure",
       "Knowledge graph with its review page",
       "Feeders for Jamie and Microsoft Graph",
-      "MCP server with 22 tools and 7 prompts",
+      "MCP server with 24 tools and 7 prompts",
       "HTTP API and Markdown export",
       `The <code>groundnote</code> CLI as a thin API client, with <code>doctor</code>`,
       "Redaction with a tombstone, and backups and exports encrypted to a key per scope",

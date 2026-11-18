@@ -12,6 +12,8 @@ import { mcpWith, type McpHarness } from "../helpers/mcp-with.js";
 import { testMemory } from "../http/fixture.js";
 import { validConfig } from "../support/config.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
+import { CallerStore } from "../../src/sealed/caller-store.js";
+import { WaitPlaces } from "../../src/sealed/release-requests.js";
 
 const stores: Stores[] = [];
 const harnesses: McpHarness[] = [];
@@ -29,7 +31,7 @@ async function servedTools(grant: Grant): Promise<string[]> {
   const log = jsonLogger(() => undefined, () => NOW);
   const memory = testMemory({ config, ops: s.ops, scopes: s.scopes, feederSecrets: new Map(), env: {}, now: () => NOW, log });
   const caller: Caller = { channel: "mcp", grant, credential: { auth: grant.auth, identity: grant.identity } };
-  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: null };
+  const ctx: ToolContext = { config, scopes: s.scopes, log, now: () => NOW, version: "0", stages: NO_STAGES, quoteRefusals: new RateLimiter(60, () => NOW), caller, memory, sealEncrypt: encryptToRecipients, sshKeygen: null , callerStore: new CallerStore(30_000), releaseWaits: new WaitPlaces() };
   const h = await mcpWith(ctx);
   harnesses.push(h);
   return (await h.client.listTools()).tools.map((tool) => tool.name).sort();
