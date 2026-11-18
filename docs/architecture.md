@@ -8993,7 +8993,7 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
 - Sent again (4g-4): after `503 caller-store-full` and after a lost answer (a request that failed on the channel), each
   after `CALLER_RETRY_MS` (5 s), and only when the clock after that wait is before `expires_at` plus the host's grace
   (`EXPIRY_GRACE_MS`, imported from `src/sealed/releases.ts`, so both sides read one value). Also while an outcome before
-  it in the spool is not settled, since the frame itself was not sent then (decided by the coordinator, 2026-11-18, as
+  it in the spool is not settled, since the frame itself was not sent then (decided by the orchestrator, 2026-11-18, as
   are the wait of 5 s and the codes below). The grace is checked again right before a frame is built (S2 of the 4i-5
   security review): the outcomes before it in the pass may have taken until then, and the frame goes only before the
   grace; reached, the frame is not sent and the outcome stays in the spool (`sealed-caller-unsent`). Never again after
@@ -9014,7 +9014,7 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
   outcome behind it for good, the residual of 4i-4b ("an outcome the host answers 400") made certain for every lost
   `caller` value. No hardening here, on the coordinator's order; 4i-6 decides (the host's order of the grace and the
   part check, or what the holder does with such a line).
-- Condition for 4i-6 (security review of 4i-5, entered by the coordinator, 2026-11-18): the sending loop ends only at
+- Condition for 4i-6 (security review of 4i-5, entered by the orchestrator, 2026-11-18): the sending loop ends only at
   the `expires_at` the host names, plus the grace, and the holder sets no bound on it; 4i-6 decides on a bound for that
   `expires_at`, or that releases are not awaited one after another.
 - Residual (spike S6, as in 4g-4 and 4i-4c): the socket's and TLS buffers hold copies of the frame until they are
