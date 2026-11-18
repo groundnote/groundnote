@@ -8993,14 +8993,18 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
 - Sent again (4g-4): after `503 caller-store-full` and after a lost answer (a request that failed on the channel), each
   after `CALLER_RETRY_MS` (5 s), and only when the clock after that wait is before `expires_at` plus the host's grace
   (`EXPIRY_GRACE_MS`, imported from `src/sealed/releases.ts`, so both sides read one value). Also while an outcome before
-  it in the spool is not settled, since the frame itself was not sent then (proposed for the review). Never again after
+  it in the spool is not settled, since the frame itself was not sent then (decided by the coordinator, 2026-11-18, as
+  are the wait of 5 s and the codes below). The grace is checked again right before a frame is built (S2 of the 4i-5
+  security review): the outcomes before it in the pass may have taken until then, and the frame goes only before the
+  grace; reached, the frame is not sent and the outcome stays in the spool (`sealed-caller-unsent`). Never again after
   any other answer: 201 and 200 count as taken (200: the host stored the same frame before a lost answer and holds one
   copy); 409 settles the outcome and drops it; 400, 413 and every other 503 (`keyholder-busy`, `scope-locked`) keep it in
   the spool, which sends it later without a part.
-- Codes (proposed), returned as the hand-over's answer `CallerDelivery` and never thrown: `sealed-caller-store-full`,
-  `-unreachable` (the grace reached after the last 503 or lost answer), `-status` (another answer), `-unsent` (the
-  spool no longer held the outcome, or the grace was reached while an outcome before it was not settled). Their events
-  come with 4i-6.
+- Codes, returned as the hand-over's answer `CallerDelivery` and never thrown: `sealed-caller-sink` (a task for
+  another sink, S1 of the 4i-5 security review, as the sink `endpoint` checks its id: no frame built, nothing sent),
+  `sealed-caller-store-full` (the grace reached after the last `503 caller-store-full`), `-unreachable` (the grace
+  reached after a lost answer), `-status` (another answer), `-unsent` (the spool no longer held the outcome, or the grace
+  was reached while an outcome before it was not settled or before the frame was built). Their events come with 4i-6.
 - a2 (for `caller`, a value lost by a crash lets the request expire): after a crash between the spool line and the
   frame, or once the sink gave up at the grace, the spool sends the `released` outcome without a part. The host refuses
   it (`400 sealed-outcome-invalid`, `reason: sealed-outcome-part`), holds no value, and the request ends `expired` at
@@ -9010,6 +9014,9 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
   outcome behind it for good, the residual of 4i-4b ("an outcome the host answers 400") made certain for every lost
   `caller` value. No hardening here, on the coordinator's order; 4i-6 decides (the host's order of the grace and the
   part check, or what the holder does with such a line).
+- Condition for 4i-6 (security review of 4i-5, entered by the coordinator, 2026-11-18): the sending loop ends only at
+  the `expires_at` the host names, plus the grace, and the holder sets no bound on it; 4i-6 decides on a bound for that
+  `expires_at`, or that releases are not awaited one after another.
 - Residual (spike S6, as in 4g-4 and 4i-4c): the socket's and TLS buffers hold copies of the frame until they are
   collected or overwritten.
 - Tests: `test/holder/caller-sink.test.ts`, against the fake host of 4i-4a over the real channel listener and the public
@@ -9022,8 +9029,13 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
   `sealed-outcome-part`, no value sent, `410 release-expired`, the residual above). Against stubs: the frame's bytes;
   409, 400, 413 and another 503 after one frame; 503 `caller-store-full` and a lost answer again before the grace and
   not at it; an outcome before it not settled, and one gone from the spool; a throw that is no channel failure passed
-  on with the frame zeroed. `test/holder/release-host-fixtures.ts` takes the operation's sinks and shares the caller
-  store; `capturing`, `valueForms` and `filesUnder` moved there from `test/holder/sinks.test.ts`.
+  on with the frame zeroed; a task for another sink (S1); the wait of `CALLER_RETRY_MS` with fake timers (R2 of the
+  review). Against the real `ReleaseOutcomes` with an earlier outcome spooled (R1 of the review): the earlier one as a
+  plain POST before the frame, both settled; an earlier one answered 503 stops the pass before the frame, the spool
+  unchanged; a release id the spool does not hold sends nothing; the grace reached while the earlier one was sent sends
+  no frame (S2). `postFrame` against a pinned TLS listener: the bytes as they are, `application/octet-stream` (R3).
+  `test/holder/release-host-fixtures.ts` takes the operation's sinks and shares the caller store; `capturing`,
+  `valueForms` and `filesUnder` moved there from `test/holder/sinks.test.ts`.
 
 **4i-6 Wiring, events, docs, proof script.** `poll` asks `GET /keyholder/v1/requests` only with the `release` block;
 every request runs through the queue; the release events of proposal §5.7 through `events.ts` (content-free); `keyholder

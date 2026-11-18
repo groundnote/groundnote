@@ -96,9 +96,9 @@ export async function api(f: Host | Clocked, method: string, path: string, paylo
  * `acme` with the chains the holder pins, one value with a signer's confirmation, under a signed operation that names
  * `sinks` (the endpoint by default).
  */
-export async function host(options: { sinks?: string[]; callers?: CallerStore } = {}): Promise<Host> {
+export async function host(options: { sinks?: string[] } = {}): Promise<Host> {
   const clock = { now: NOW };
-  const callers = options.callers ?? new CallerStore(30_000);
+  const callers = new CallerStore(30_000);
   const f = await accessApp(["acme", "beta"], { now: () => clock.now, config: { instance: "inst-a", scopes: [{ name: "acme", providers_allowed: [] }, { name: "beta", providers_allowed: [] }], sealed: SEALED }, callerStore: callers });
   fixtures.push(f);
   const anna = f.person(ANNA, ["acme"], ["read", "sealed-write", "sealed-release", "decide"]);

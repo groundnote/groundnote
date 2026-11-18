@@ -1,5 +1,4 @@
 import { request } from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
 import type { TLSSocket } from "node:tls";
 import { canonicalJson } from "../sealed/chain.js";
 import { REPORTS_PATH, type ReleaseTask } from "../sealed/channel.js";
@@ -214,7 +213,7 @@ export async function releaseToEndpoint(input: { decisions: Pick<ReleaseDecision
 /** The wait before the frame goes again after `503 caller-store-full` or a lost answer. */
 export const CALLER_RETRY_MS = 5_000;
 
-export type CallerCode = "sealed-caller-store-full" | "sealed-caller-unreachable" | "sealed-caller-status" | "sealed-caller-unsent";
+export type CallerCode = "sealed-caller-sink" | "sealed-caller-store-full" | "sealed-caller-unreachable" | "sealed-caller-status" | "sealed-caller-unsent";
 
 /** Whether the host took the value (201, or 200 for a frame it stored before), or why not. */
 export type CallerDelivery = { delivered: true } | { delivered: false; code: CallerCode };
@@ -258,19 +257,25 @@ export class CallerSink {
   handOver(task: ReleaseTask): (value: Buffer) => Promise<CallerDelivery> {
     const until = Date.parse(task.expires_at) + EXPIRY_GRACE_MS;
     return async (value) => {
+      if (task.sink !== "caller") return { delivered: false, code: "sealed-caller-sink" };
       for (;;) {
-        const pass = await this.deps.outcomes.passWith(task.release_id, (line) => this.attempt(line, value));
+        const pass = await this.deps.outcomes.passWith(task.release_id, (line) => this.attempt(line, value, until));
         const attempt: Attempt = pass.reached ? pass.result : { delivered: false, code: "sealed-caller-unsent", again: pass.held };
         if (attempt.delivered) return attempt;
         const given: CallerDelivery = { delivered: false, code: attempt.code };
         if (!attempt.again) return given;
-        await delay(this.deps.retryMs ?? CALLER_RETRY_MS);
+        await new Promise((done) => setTimeout(done, this.deps.retryMs ?? CALLER_RETRY_MS));
         if (this.deps.now().getTime() >= until) return given;
       }
     };
   }
 
-  private async attempt(line: SignedLine, value: Buffer): Promise<{ settled: boolean; result: Attempt }> {
+  /**
+   * One frame, unless the grace was reached meanwhile: the outcomes before it in the pass may have taken until then, and
+   * the frame goes only before the grace. Not sent, the outcome stays in the spool.
+   */
+  private async attempt(line: SignedLine, value: Buffer, until: number): Promise<{ settled: boolean; result: Attempt }> {
+    if (this.deps.now().getTime() >= until) return { settled: false, result: { delivered: false, code: "sealed-caller-unsent", again: false } };
     const body = callerFrame(line, value);
     try {
       this.deps.observeBody?.(body);
