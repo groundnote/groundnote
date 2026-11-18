@@ -9,7 +9,8 @@ import { RULE_ID, ruleRef, scopeOfRuleId } from "../../domain/ids.js";
 import { unknownRelationKind } from "../../domain/relation-kinds.js";
 import { NO_SUPERSEDES } from "../../domain/schemas.js";
 import { searchSettings } from "../../domain/rules.js";
-import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, AppEnv, RouteDeps } from "../app.js";
 import { ApiError, readForm, readJson, type ErrorExtra } from "../errors.js";
 
 const CSRF_FIELD = "csrf";

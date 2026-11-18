@@ -12,7 +12,8 @@ import { bulkConfirm, parseBulk } from "../../structure/bulk.js";
 import { decideMoveRequest, parseMoveDecision, scopeOfRequest } from "../../structure/move-requests.js";
 import { parseArchive, parseReview, structureError, targetOf, type StructureError } from "../../structure/request.js";
 import { archiveEntity, reviewStructure, type StructureContext, type StructureResult } from "../../structure/review.js";
-import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, AppEnv, RouteDeps } from "../app.js";
 import { ApiError, readForm, readJson } from "../errors.js";
 
 /*

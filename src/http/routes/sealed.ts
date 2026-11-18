@@ -16,7 +16,8 @@ import { answeredSealCode, OPERATION_STATUS, SEAL_STATUS } from "../../sealed/re
 import { verifySshSignature } from "../../sealed/ssh-signature.js";
 import { N, SealedKind, SealedRef, SignedText, Sid, Subject } from "../../sealed/statements.js";
 import { bindDates, commitSeal, nextSealed, prepareClientSeal, prepareSeal, sealSerialized, SealValueRequest, type ClientSealInput, type Prepared, type SealCode, type SealContext, type SealInput } from "../../sealed/store.js";
-import { BODY_LIMIT, callerOf, type App, type AppEnv, type RouteDeps, type SealedDatesGate } from "../app.js";
+import { BODY_LIMIT, callerOf } from "../route-context.js";
+import type { App, AppEnv, RouteDeps, SealedDatesGate } from "../app.js";
 import { BodyReads } from "../body-reads.js";
 import { ApiError } from "../errors.js";
 import { bytesToReserve, readWithin } from "../event-reads.js";
