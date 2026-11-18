@@ -39,10 +39,12 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   sealed store as without the interactive holder, and, until PR 6 brings its local socket,
   `sealed revocations status` names every interactive holder as without a receipt (§16.14 4h).
   Done 2026-11-18: README "Status" (and the site's status lists), the box at the top of
-  [Open the key-holder channel](guide/keyholder-channel.md) and an entry under `[Unreleased]` of the changelog;
-  `status` names an interactive holder `no-address`, since `direct.json` holds addresses of always-on holders only
-  (`src/ops/cli-sealed-direct.ts`), as [Security for operators](guide/security.md) says. Check:
-  `rg -n -i "without the interactive holder|interactive holder" README.md CHANGELOG.md docs/guide/keyholder-channel.md`.
+  [Open the key-holder channel](guide/keyholder-channel.md) with its step 3, and an entry under `[Unreleased]` of the
+  changelog. `status` names the interactive holder of every chain as without a receipt and exits 1, because no
+  software answers for it before PR 6 (`no-address` while `direct.json` has no address for it, otherwise
+  `unreachable`), as [Security for operators](guide/security.md) says. Check (each file prints 1, on `0f79475c` 0):
+  `rg -c "without the interactive holder" README.md CHANGELOG.md docs/guide/keyholder-channel.md`.
+  The site's line "release on the holder in progress" goes when 4i and 4j are merged.
 
 After the release (proposed by the coordinator, 2026-11-17; decided by the operator the same day, E-009):
 

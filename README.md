@@ -298,11 +298,11 @@ and `restore --to`; erasure with a tombstone from the approval page
 
 **Sealed store, for test instances only:** values and documents sealed to key holders, with the always-on
 holder, the signer tool and the direct path for revocations; the state of each part is in
-[docs/architecture.md §16.14 and §16.15](docs/architecture.md). The first release ships it **without the
-interactive holder**: its window and local socket, `lock` and `delete`, intake and the DMS, `display` and
-`restore` follow in a later release, and until then `groundnote sealed revocations status` names every
-interactive holder as without a receipt. The `sealed` block stays out of a production `groundnote.json`
-until the store is complete ([Open the key-holder channel](docs/guide/keyholder-channel.md)).
+[docs/architecture.md §16.14 and §16.15](docs/architecture.md). The first release ships it
+without the interactive holder: its window and local socket, `lock` and `delete`, intake and the DMS,
+`display` and `restore` follow in a later release. Until then no software answers for it before the interactive holder comes, so `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The `sealed` block stays out
+of a production `groundnote.json` until the store is complete
+([Open the key-holder channel](docs/guide/keyholder-channel.md)).
 
 **Not built yet:** API providers for stage b, a digest and a model classifier for the approval modes,
 Litestream supervision by the service, the interactive holder of the sealed store and what depends on it. What comes
