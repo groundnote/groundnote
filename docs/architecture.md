@@ -22,7 +22,8 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 2. **Only the decision path confirms, and it has three entrances.** Status `confirmed`, `superseded`,
    `rejected` is written only by `src/decision/**`. **Person:** `decide()` in
    `src/decision/decide.ts`, reachable only from `POST /v1/rules/:id/decision` (approval channel,
-   person). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
+   person), from `src/approval/**`, and through `attest()` in `src/decision/attest.ts` from
+   `POST /ops/rules/:scope/:id/attest` in `src/ops/app.ts` (a person's confirmation on use, §17.6, V3b). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
    inside `intake()` or the source follow-up, after `classify()`, and knows only `proposed → confirmed` for a checked quote,
    without `supersedes`, without a mandatory exception and under the daily limit; `retract()` only
    `confirmed → superseded` while the newest `confirm`/`review` decision is the policy's. Triggers
@@ -100,8 +101,9 @@ so tests run in-process (local RSA key + `createLocalJWKSet`).
 
 - AT1 the transitive relative-import closure of `src/mcp/**` contains no file in `src/decision/**`
   outside `src/decision/policy/**` (slice A; AT1b keeps `policy/**` itself away from `decide.ts`).
-- AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts` and
-  `src/approval/**`; AT2c/AT2d bound the importers of `policy/**` and of `propose()`.
+- AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts`,
+  `src/domain/kinds/state-port.ts`, `src/approval/**` and `src/ops/app.ts`, the last of the person path only
+  `src/decision/attest.ts` (§17.6, V3b); AT2c/AT2d bound the importers of `policy/**` and of `propose()`.
 - AT3 the strings `INSERT INTO rule_version` occur only in `src/domain/proposals.ts` (with the
   literal `'proposed'`), `src/decision/decide.ts` and `src/decision/policy/{adopt,retract,source-refresh}.ts`;
   `INSERT INTO decision` only there and in `src/db/migrations/**`; `rejected_fts` only in
@@ -1584,6 +1586,7 @@ Guide and example dialogues: [agents.md](agents.md).
 | `GET /approval/rules/:id` | current version (also rejected, read-only), quote with link (jamie: minute), possible duplicates (stage a, proposals included), the number of further quotes of the same source the extraction kept as evidence instead of a new proposal (D437), previously rejected similar proposals (`rejected_fts`, top 5, with reason, person, date), the rule to supersede side by side, all versions and decisions, forms: confirm (statement, kind, keywords, valid_from, reason), reject (reason), revoke (reason, valid_until), review (keywords) — each with `version` and `csrf` |
 | `GET /approval/rejected?scope=` | rejected proposals newest first: statement, quote, reason, who, when |
 | `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | the exceptions page and the list of auto-adopted rules (approval-modes.md §10) |
+| `GET /approval/asks?scope=` · `POST /approval/asks/:id/dismiss` | the open requests to confirm a statement, most used first, and their dismissal (section 17.6, V3a-2) |
 | `GET /approval/redact?scope=&target=` | "Endgültig löschen": entry page without `target`, then the preview of what goes and what stays; only a person with the right `redact`; posts to `POST /v1/redactions` with the signed preview token and the target typed again ([redaction.md](redaction.md) section 5) |
 | `GET /approval/style.css` | static CSS |
 
@@ -1601,6 +1604,7 @@ owns the data directory can connect, and the public listener has no ops routes.
 | `POST /ops/scopes` | `{name}` → 201; name not in config → 400 `scope-not-configured`; file exists → 409 `scope-exists`. Creates the file, runs migrations, writes `meta`, inserts `backup_state` (count 0) |
 | `POST /ops/grants` | `{kind: "person", email, scopes, rights, label?}` · `{kind: "service", auth: "bearer", scopes, rights, label?}` · `{kind: "service", auth: "access-service", common_name, scopes, rights, label?}` · `{kind: "agent", auth: "agent-bearer", scopes, expires_in_days, label?}` · `{kind: "agent", auth: "access-agent", common_name, scopes, expires_in_days, label?}` (5.4) → 201 `{id, token?}`, for an agent `{id, token?, expires_at}`; bearer plaintext (`gn_`, for an agent `gna_`, + 32 random bytes base64url) is returned once, only its SHA-256 is stored; `decide` for service, `rights` for an agent, or `expires_in_days` not an integer from 1 to 90 → 400 `validation-failed`; `agent-bearer` in `cloudflare-access` mode → 400 `agent-bearer-needs-dev-token`; a scope without file → 400 `scope-unknown`; the same auth + identity with an active grant → 409 `grant-exists` |
 | `POST /ops/grants/:id/disable` | → 200; unknown → 404. Grants are never re-enabled |
+| `POST /ops/rules/:scope/:id/attest` | `{version, quote, as}` → 200 `{ref, trust, decided_at, ask_id}` (17.6, V3b): `as` names no active person grant with `decide` → 403 `channel-not-allowed`, one without the scope → 403 `scope-not-allowed`; then checks 3–8 of 17.6 with their codes (`approval_url` for `mandatory-exception` and `conflict`, `retry_after_s` for 429 `attest-limit`); a scope without file → 400 `scope-unknown`, a locked one → 503 `scope-locked`. One `search_log` row (operation `attest`, channel `approval`, the named grant) and the process-log line `attest` (or `attest-refused`) with grant id and ref, never the e-mail |
 | `POST /ops/vector-index/:scope/rebuild` | → 202 `{scope, model, queued}`; scope without file → 400 `scope-unknown`; stage b unavailable → 409 `semantic-unavailable`. Re-embeds every current version in place |
 | `GET /ops/vector-index` | → 200 `[{scope, model, total, embedded, other_model, running, last_error}]` |
 | `POST /ops/backup/verify` | `{scope?}` → 200 `{ok, scopes: [{scope, ok, checked_at, sources: [{source, ok, checks: [{check, ok, detail?}], counts}], exceptions}]}`; a named scope without file → 400 `scope-unknown`; no scope → every created scope |
@@ -2072,6 +2076,18 @@ Binding from the PR named; section 1 takes them over when that PR merges.
 | S5 | **Append-only.** Sealed tables of the scope file are append-only by trigger (invariant 1); every row is complete at its insert and no column is set later; a version's status is derived from its events (16.6); a blob's content, a candidate's character offsets and a subject row's `subject_label` (by a tombstone of the entity) go only by a redaction tombstone (16.4). What the proposal set after the insert is an appended row of its own table (16.4), the current value derived like a version's status (Q2 decided): `sealed_blob.structure_ok` and `verified_*` → `sealed_blob_check`; `sealed_operation.signature`, `signer_fingerprint` and `signed_at` → `sealed_operation_signature`; `sealed_release_outcome.delivered_at` → `sealed_release_delivery`; `sealed_reseal_run.count` and `ended_at` → `sealed_reseal_run_end`; `sealed_candidate.verdict` → `sealed_candidate_verdict`; `outcome`, `entry_id`, `state` and `state_since` → `sealed_candidate_state`; the offsets of `location` → `sealed_candidate_offsets`; a resolved or renamed subject → `sealed_version_subject` (16.4). Tables of `ops.sqlite` are outside S5 (16.4: `key_holder.revoked_at`) | 3, 8 |
 | S6 | **Set only in `groundnote.json`.** Tier and detection level of a scope; no MCP tool, route or form changes them, and no MCP tool signs, locks or deletes | 2, 5 |
 | S7 | **Identifier rule** (O13 decided (a), 16.12; glossary "Sealed entries"): every identifier of the feature begins with `sealed`; the bare words `seal`, `unsealed`, `redaction_seal` stay the tombstone's (Q7) | 2 |
+
+**Residual: plaintext through the host's own seal path** (named 2026-11-18 after the operator guide's review; no
+change to code). A value or document the host seals itself, every origin but `client` (`sealed_create`, a value or a
+multipart document on `POST /v1/sealed`, later intake and DMS, 16.11), arrives in plain text and stays in the host's
+memory until `prepareSeal` has encrypted it. `POST /v1/sealed` zeroes its raw body and a document's bytes and
+`prepareSeal` the padded plaintext; the other copies are left to the garbage collector (16.13 3d, "Plaintext copies"),
+and how long a string lives in Node is the open spike point S6 (16.12). Root on a running host, which is in scope
+(16.12), reads the value there. S2 binds what is at rest, not this window, and S1 is untouched, since no key is
+involved. Only a client seal (`groundnote sealed create`, 16.13 3e) keeps a value off the host's seal path; a release
+to `caller` or `restore` passes the host in plain text all the same (16.8). The operator guide
+(`docs/guide/security.md`) and `SECURITY.md` both name this residual; the guide names the client seal as the way
+around it.
 
 ### 16.2 Module `src/sealed/` and import boundary
 
@@ -5315,7 +5331,7 @@ never touch the same files at the same time.
 | 5c MCP `sealed_list`, `sealed_resolve` (built 2026-11-18, "As built, 5c") | 5b | – | – | – |
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` (built 2026-11-18, "As built, 5e") | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
-| 5f contract test per error code | 5b–5e | – | – | – |
+| 5f contract test per error code (built 2026-11-18, "As built, 5f") | 5b–5e | – | – | – |
 | 5g documents through MCP (built 2026-11-18, option A) | spike S7 (measured 2026-11-17), 5d; its part (1), the refusal, is built in 5e | – | – | – |
 
 5b, 5c, 5e, 5f and 5g come before the first release (E-009, decided by the operator through the coordinator, 2026-11-17).
@@ -5633,6 +5649,16 @@ is open.** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
   it reads the table from this file and fails when a code marked PR 5 or lower has no case, so a code added later
   without its test fails. The codes of PR 8–12 come with those PRs.
 - Files: the test only. Proof: the test.
+- **As built, 5f** (2026-11-18): one case per code, not per code and route; a code of several rows is checked in its
+  case through each of their routes, so a failing first route hides the next. Besides the reasons of `release-denied`,
+  the reader takes `` `<code>` with `reason: <reason>` `` (`sealed-outcome-part`) as a case of its own, and fails on a row
+  whose PR cell starts with no number. The row marked "MCP only" has tool cases alone (5g, placement). Every refusal
+  body is parsed as a strict `ErrorBody` with `reason` and `release_id`; the reasons come from denied outcomes over the
+  key-holder channel. `sealed-busy` is reached through both sources, the spawn place of signed days (`Retry-After`
+  10) and a document being read (90). `sealed-head-moved` is reached through `POST /v1/sealed` and `sealed_create`
+  only: the signature route of an operation calls ssh-keygen through no seam a test holds, so its reread stays proved
+  at the function (`test/http/sealed-operations.test.ts`). `sealed-no-sealing-head` on the signature route uses a
+  draft row put into a scope without a strict head, as the operation tests do.
 
 **5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7 and 5d; part (1) is built in 5e).
 **Status: built (2026-11-18), option A (decided by the coordinator, 2026-11-18): part (2) below; part (1), the refusal,
@@ -5677,7 +5703,7 @@ built with 5e (2026-11-18, "As built, 5e").**
   cut on 2026-11-14). So the refusal below, part (1), with its code, its row in 16.10, its entry in `docs/abweichungen.md` and its tests, is built
   in 5e, and 5f's table reader takes a row marked "MCP only" with a tool case alone; 5g keeps part (2). The 5e and 16.10
   texts that still read "comes with 5g" and "up to the cap of spike S7", and the 5f text "each reached through a real
-  route", are given a pointer here by the child that builds 5e or 5f.
+  route", are given a pointer here by the child that builds 5e or 5f (5f: "As built, 5f").
 - **(1) The refusal, built in 5e.** `sealed_release` with `sink: "caller"` for an entry of form `document` is refused
   **in the host order of 16.8, at the step of the entry and version state**: after `sealed-release`, the operation, the
   ref in it, the requester, the sink and the host cap, and before a `sealed_release` row is written, a holder is asked
@@ -7919,7 +7945,7 @@ print of 4f-1d. Writing sub-PRs never touch the same files at the same time.
 | 4f-1e-2b-1 robustness: b8 at the start, one queue, keygen timeout, order of `reset-state` (built 2026-11-17) | 4f-1e-2a | – | – | – |
 | 4f-1e-2b-2 visibility: own `auth_key`, event fields, `resume`, `reset-state` text, hello and doctor (built 2026-11-17) | 4f-1e-2b-1, 4f-1d (shared files) | – | – | – |
 | 4f-2 root-session push and setup check (built 2026-11-17, "As built, 4f-2") | 4c | – | – | disposable VM on the operator's machine (F5) |
-| 4f-2b journal service: 4f-2b-1 service, 4f-2b-2 status and doctor, 4f-2b-3 manifest binding (planned, "Cut of 4f-2b"; 4f-2 is done only after 4f-2b-3) | 4f-2, 4f-1b; 4f-2b-2 after 4f-2b-1; 4f-2b-3 after 4f-2b-2 and 4f-1d | – | none of `groundnote.json`; host file `/etc/groundnote/root-watch.conf` | disposable VM on the operator's machine (F5), Debian 12 and RHEL 9 |
+| 4f-2b journal service: 4f-2b-1 service, 4f-2b-2 status and doctor, 4f-2b-3 manifest binding (planned, "Cut of 4f-2b"; 4f-2 is done only after 4f-2b-3; 4f-2b-1 built, 4f-2b-2 and 4f-2b-3 after the first release, decided by the operator 2026-11-17, E-009) | 4f-2, 4f-1b; 4f-2b-2 after 4f-2b-1; 4f-2b-3 after 4f-2b-2 and 4f-1d | – | none of `groundnote.json`; host file `/etc/groundnote/root-watch.conf` | disposable VM on the operator's machine (F5), Debian 12 and RHEL 9 |
 
 **Residuals after 4f-1** (for the guide):
 
@@ -8129,7 +8155,7 @@ bound for the store; `caller` no longer `holder-unavailable`. The part is at mos
 1. R11: both keys come with their readers, 4g-2 (`auto_wait_s`) and 4g-4, not with 4g-1 as first proposed.
 2. A draft's unversioned ref still takes the newest version (`src/sealed/operations.ts:108`); the 4g file list omits the change. Closed by 4g-1.
 3. `remaining_releases` is still `max_releases` (`src/http/routes/sealed-operations.ts:116`).
-4. `channelOf` routes by path only, every `/v1/` path is `api` (`src/http/app.ts:130-137`): the audit route needs an exact rule.
+4. `channelOf` routes by path only, every `/v1/` path is `api` (`src/http/app.ts`): the audit route needs an exact rule.
 5. `CHANNEL_BODY_LIMIT` 64 KiB (`src/http/keyholder-channel.ts:42`) suffices for a value (512 characters,
    `src/sealed/envelope.ts:23`); a `caller` document cannot occur in PR 4 (see 4g-4).
 6. 16.4 keeps `holder_sig` without the signed bytes (`docs/architecture.md:2161`), though `SealedReleaseOutcome` also signs ref,
@@ -8994,8 +9020,9 @@ stays off until 4i-6. Choices beyond the cut, proposed for the review:
   outcome (`sealed-caller-unsent`).
 - Sent again (4g-4): after `503 caller-store-full` and after a lost answer (a request that failed on the channel), each
   after `CALLER_RETRY_MS` (5 s), and only when the clock after that wait is before `expires_at` plus the host's grace
-  (`EXPIRY_GRACE_MS`, imported from `src/sealed/releases.ts`, so both sides read one value). Also while an outcome before
-  it in the spool is not settled, since the frame itself was not sent then (decided by the orchestrator, 2026-11-18, as
+  (`EXPIRY_GRACE_MS`, imported from `src/sealed/channel.ts`, the channel contract both sides import, so both sides read
+  one value; never from `src/sealed/releases.ts`, which would pull the host's database into the holder, AT-S3). Also while
+  an outcome before it in the spool is not settled, since the frame itself was not sent then (decided by the orchestrator, 2026-11-18, as
   are the wait of 5 s and the codes below). The grace is checked again right before a frame is built (S2 of the 4i-5
   security review): the outcomes before it in the pass may have taken until then, and the frame goes only before the
   grace; reached, the frame is not sent and the outcome stays in the spool (`sealed-caller-unsent`). Never again after
@@ -9380,9 +9407,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a-1 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1, V1b, V2, V3a and V3b built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`; the asks page and dismiss route are V3a-2), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -9695,8 +9722,20 @@ defeats the guard (residual R4).
 
 **CLI (V3b).** `groundnote rule attest <scope> <id>@<n> --as <email>` through `POST /ops/rules/:scope/:id/attest`
 (`{version, quote, as}`; the CLI reads the quote from the rule, shows statement, quote, source, date and
-`TRUST_LIMIT`, then asks to type the rule id). No `--yes`, no `--json`, refused without a terminal: a session that
-runs commands without one, an agent's among them, cannot attest.
+`TRUST_LIMIT`, then asks to type the rule id). No `--yes`, no `--json`, refused without a terminal on stdin, stdout
+and stderr. The terminal is a hurdle against runs without one (a script, a pipe, a tool call that captures the
+output), not a boundary: a pseudo-terminal or a direct POST to the ops socket passes it, and whoever holds the ops token
+is the operator by definition (section 11, residual R5). Agents never run `groundnote rule attest` and never call
+`/ops/rules/*/attest`; only the operator does (AGENTS.md). Built so (V3b): the CLI reads the rule with its api
+credential (`GET /v1/rules/:id?version=n`) and shows statement and quote with every control, bidi and invisible code
+point as `[U+XXXX]`, for a manual source the line `unchecked: … filed by <grant> via <channel>` from version 1 as the
+approval page says it; a typed id that does not match is `not-attested` (exit 1), nothing sent. `as` naming an e-mail of
+`access.agent_emails` (D431) is `channel-not-allowed`. The `search_log` row carries channel `approval` (a person's
+decision; no migration, the reason `attest:cli` names the way). Check 7 (redaction) runs before check 5, so an erased
+text is never compared and `redacted` is reachable; a replaced, retracted or revoked rule, or a proposal its successor
+replaced, answers `superseded` (409, `current`, the own ref when the successor is gone) before the version is compared,
+as the ask does. Check 8 counts the grant's `confirm` and `review` decisions with a reason `attest:*` of the zone day in
+the scope file (17.9 S5); no form, API, bulk or retract reason may start `attest:`.
 
 **Errors of `rule_ask_operator`:**
 
@@ -9705,7 +9744,7 @@ runs commands without one, an agent's among them, cannot attest.
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
 | `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
-| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1) |
+| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1); likewise a proposal its successor replaced (`proposal_replaced`, D393, D410), `current` the successor's current ref, or its own without one (V3a-2) |
 | `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |
 | `ask-cooling` | 409 | the operator dismissed an ask of this rule less than 7 days ago; `retry_after_days` |
@@ -9744,6 +9783,20 @@ page: give the person the `approval_url`." followed by `TRUST_LIMIT`.
 Confirm and reject on the page are the existing forms and `POST /v1/rules/:id/decision`. Besides the page only
 `attest()` decides (CLI, `rule_attest`), and only `confirm` (or `review` of an adopted rule); rejecting stays on the page.
 The asks page names the asking grant's kind (person or agent).
+
+As built (V3a-2): the page needs `scope` like the exceptions page and runs the scope check of `list_proposals`; why
+no ground held is read as far as it exists today (`trust` with its basis and conflicts, the mandatory exceptions of the
+newest classification), `trust_bases` and `corroboration_check` come with V6–V9 and the weekly list with V4. The quote
+links to its stored source as on the rule page, without a source link to the rule page, and gets its injection signals
+like the reason. Conflicts and uses are read once per page (`scopeKeyedReader`, `usesOfRules` with the counting rule of
+`usesOf`). An ask on a statement nobody can decide any more stays listed with that cause and can be dismissed:
+redacted, superseded, rejected, or a replaced proposal (`proposal_replaced.cause`: `expired` names its successor,
+`source-version` the source version and the successor if there is one). The dismiss form sends `scope` once and
+`csrf` (`requireCsrf`); the route counts against `decisions_per_minute`; `closed_by` is the session's grant; the ask
+id is looked up in that scope's file only, so an id of another scope file answers `404 not-found` like an unknown one,
+and a scope outside the grant answers `403 scope-not-allowed` whatever the id; a closed ask answers `409
+already-decided`; success is `303` to the asks page. `search_log` writes `list_proposals` for the page and `decide`
+with the ask's rule ref. `approval_url` of `rule_ask_operator` is `<public_url>/approval/asks?scope=<scope>`.
 
 ### 17.7 Use count and weekly list
 
@@ -9802,7 +9855,9 @@ automatic change (E-008 item 5).
   readers; the closure of `src/mcp/**` reaches `src/decision/attest.ts` only from `src/mcp/tools/rule-attest.ts` and
   through it `decide.ts`, nothing else of `src/decision/**` beyond the policy intakes (AT1, changed by V3c); the
   trigger binds a `decision_id` to a person's decision of the same rule. Residual R4: a client that answers
-  elicitation by itself; R5: anyone with the ops socket and a terminal is the operator by definition (section 11).
+  elicitation by itself; R5: anyone with the ops token is the operator by definition (section 11); the
+  terminal of `groundnote rule attest` is only a hurdle against runs without one, a pseudo-terminal or a direct POST to
+  `/ops/rules/:scope/:id/attest` passes it, so agents are told never to run or call either (AGENTS.md).
 - **S2 Operator signals.** Only the sent folder of a mailbox in `operator_mailboxes` read by that feeder (17.3);
   From of a received mail, speaker labels and display names are no signal. Residual R1: a send-as delegate writing
   into the operator's mailbox (condition 4 narrows it); R2: a customer's text quoted in a sent reply without a marker

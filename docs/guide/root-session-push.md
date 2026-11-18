@@ -193,7 +193,7 @@ Put the ping URL of your heartbeat check after `HEARTBEAT_URL=`. The service run
 gets both URLs as credentials, and a step before it, run as root, checks owner and mode of `/etc/groundnote/root-push.conf`
 and `/etc/groundnote/root-watch.conf` as the hook does. Where your `REPORT_DIR` of the integrity reporter is not
 `/var/lib/groundnote-integrity`, change `--status-dir` and `ReadWritePaths=` in the unit and the last line of the
-tmpfiles file alike: `status.json` goes to `<REPORT_DIR>/root-watch/`, where doctor reads it.
+tmpfiles file alike: `status.json` goes to `<REPORT_DIR>/root-watch/`, where a later release lets doctor read it.
 
 **Expected:** `systemctl status groundnote-root-watch` shows `active (running)`, and your fail check alerts once with
 `"reason":"first-start"`, followed by every root session since the boot began (the first start reads the whole boot,
@@ -205,6 +205,12 @@ within a minute. `sudo cat /var/lib/groundnote-integrity/root-watch/status.json`
 within seconds. `sudo systemctl stop groundnote-root-watch` is refused. `sudo systemctl kill -s KILL
 groundnote-root-watch` is followed by a restart 2 seconds later, at its cursor, and one finding `"reason":"restart"`: every start but the first reports itself, so a cursor moved while the service was down never goes unseen. `sudo journalctl
 -t groundnote-root-watch` names a refused configuration or a journald setting it does not accept, never a URL.
+
+**Not shown yet:** in the first release `groundnote doctor` does not read `status.json`, and the integrity manifest
+does not bind the service's files (both come after the first release, [release checklist §1](../release-checklist.md)).
+A root who stops or swaps the service is noticed at best by the missing ping at your heartbeat check, and not at all
+if it keeps pinging with the service's credentials, so give that check a short period and an alert of its own
+([Security for operators](security.md#sealed-store-what-stays-risky-on-the-host)).
 
 **Way back:** the service cannot be stopped by hand. `sudo systemctl disable groundnote-root-watch`, reboot, then remove
 `/etc/systemd/system/groundnote-root-watch.service`, `/usr/local/sbin/groundnote-root-watch`,

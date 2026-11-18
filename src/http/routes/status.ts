@@ -7,7 +7,8 @@ import type { CheckId, FindingStatus } from "../../ops/schemas.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
 import { qualityOf } from "../../quality/status.js";
 import type { StageReadiness } from "../../search/stage.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 
 /**
  * The stages as a search of this grant would meet them now (section 7.8): b `loading` until its

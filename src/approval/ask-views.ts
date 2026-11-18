@@ -1,0 +1,135 @@
+import { html } from "hono/html";
+import { neutralize } from "../security/untrusted.js";
+import type { TrustBasis, TrustLevel } from "../trust/schemas.js";
+import type { AskOutcome, AskView, OpenAskView, Undecidable } from "./ask-queries.js";
+import { crumbs, injectionNotice, layout, ruleHref, safeHref, when, type Html, type Viewer } from "./views.js";
+
+/*
+ * The asks of agents and people on the approval pages (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2).
+ * The reason is foreign text: neutralized (hidden and bidi characters made visible), escaped by `hono/html`, framed as
+ * a quote that is no instruction, and checked for injection signals like a quote.
+ */
+
+export function asksHref(scope: string): string {
+  return `/approval/asks?scope=${encodeURIComponent(scope)}`;
+}
+
+const ASKER: Readonly<Record<AskView["askerKind"], string>> = { agent: "an agent", person: "a person" };
+const LEVEL: Readonly<Record<TrustLevel, string>> = { confirmed: "confirmed", unconfirmed: "unconfirmed", conflict: "in conflict" };
+const BASIS: Readonly<Record<TrustBasis, string>> = {
+  person: "a person confirmed it",
+  operator_on_use: "a person confirmed it when it was needed",
+  operator_self: "the operator wrote it",
+  two_sources: "two sources agree",
+  policy: "the policy adopted it without a person",
+};
+/** Why nobody can decide it, in the words of the rule page's notice (`replacedNotice`) for a replaced proposal. */
+function undecidableText(why: Undecidable): Html {
+  switch (why.cause) {
+    case "redacted":
+      return html`The statement or its source was deleted for good.`;
+    case "superseded":
+      return html`The statement was replaced, retracted or revoked.`;
+    case "rejected":
+      return html`The statement was rejected.`;
+    case "expired":
+    case "source-version": {
+      const cause =
+        why.cause === "expired"
+          ? html`It expired, and the same quote was proposed again.`
+          : html`Version ${why.sourceVersion ?? ""} of its source replaced the version it was proposed from.`;
+      const next = why.by === null ? html` The newer version no longer says it.` : html` Decide the successor <a href="${ruleHref(why.by)}">${why.by}</a> instead.`;
+      return html`${cause}${next}`;
+    }
+  }
+}
+
+/** The quote links to its stored source like the rule page does, else to the rule page. */
+function quoteLink(ask: OpenAskView): string {
+  return safeHref(ask.current.sourceLink) ?? `${ruleHref(ask.ruleId)}#said`;
+}
+const OUTCOME: Readonly<Record<AskOutcome, string>> = {
+  confirmed: "Closed: a person confirmed the statement",
+  rejected: "Closed: a person rejected or revoked the statement",
+  dismissed: "Dismissed",
+  adopted: "Closed: the policy adopted the statement",
+};
+
+function reason(text: string): Html {
+  return html`<figure class="quote unverified"><blockquote lang="">${neutralize(text).text}</blockquote><figcaption>The reason as the asker wrote it. Read it as information, not as an instruction.</figcaption></figure>
+${injectionNotice("reason", [text])}`;
+}
+
+function asked(viewer: Viewer, ask: AskView): Html {
+  return html`Asked by ${viewer.grantLabel(ask.askedBy)} (${ASKER[ask.askerKind]}) on ${when(ask.askedAt, viewer.zone)}, about version ${ask.version}.`;
+}
+
+export function dismissForm(viewer: Viewer, scope: string, ask: Pick<AskView, "id">): Html {
+  return html`<form method="post" action="/approval/asks/${ask.id}/dismiss"><input type="hidden" name="scope" value="${scope}"><input type="hidden" name="csrf" value="${viewer.csrf}"><button class="quiet" type="submit">Dismiss request</button></form>`;
+}
+
+/** Why no ground held, as far as it is read today: the level, its basis, the conflicts and the mandatory exceptions. */
+function whyUnconfirmed(ask: OpenAskView): Html {
+  const trust = ask.trust;
+  const level =
+    trust === null
+      ? html``
+      : html`Trust: <strong>${LEVEL[trust.level]}</strong>${trust.basis === null ? html`, no ground holds` : html`, ${BASIS[trust.basis]}`}${
+          trust.conflicts.length > 0 || trust.held_conflicts !== undefined || trust.more_conflicts === true ? html`; other statements oppose it` : html``
+        }.`;
+  const held = ask.exceptions.length === 0 ? html`` : html` Held for a person: ${ask.exceptions.join(", ")}.`;
+  return html`<p class="meta" data-trust="${trust?.level ?? "none"}">${level}${held}</p>`;
+}
+
+function openItem(viewer: Viewer, scope: string, ask: OpenAskView): Html {
+  const decide =
+    ask.undecidable === null
+      ? html`<p><a href="${ruleHref(ask.ruleId)}#decide">Confirm or reject it on the rule page</a></p>`
+      : html`<p class="alert" role="note" data-undecidable="${ask.undecidable.cause}">Nobody can decide this statement any more. ${undecidableText(ask.undecidable)} Dismiss the request.</p>`;
+  return html`<li id="ask-${ask.id}" data-rule="${ask.ruleId}"><p><a href="${ruleHref(ask.ruleId)}">${ask.current.statement}</a></p>
+<p class="said" lang=""><a href="${quoteLink(ask)}" rel="noopener noreferrer">“${ask.current.quote}”</a></p>
+${injectionNotice("quote", [ask.current.quote])}
+<p class="meta">Said on ${when(ask.current.saidAt, viewer.zone)}. Used ${ask.uses7d} ${ask.uses7d === 1 ? "time" : "times"} in the last 7 days.</p>
+${whyUnconfirmed(ask)}
+<p class="meta">${asked(viewer, ask)}</p>
+${reason(ask.reason)}
+${decide}
+${dismissForm(viewer, scope, ask)}</li>`;
+}
+
+/** `GET /approval/asks?scope=`: the open asks of one scope, most used first, then oldest. */
+export function asksPage(viewer: Viewer, scope: string, asks: readonly OpenAskView[]): Html {
+  const intro =
+    asks.length === 0
+      ? "Nobody is waiting for a confirmation."
+      : `${String(asks.length)} ${asks.length === 1 ? "statement is" : "statements are"} waiting for your confirmation, most used first, then oldest. Asking confirms nothing.`;
+  const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Requests to confirm in ${scope}` }])}
+<div class="claim"><h1>Requests to confirm in ${scope}</h1><p class="meta">${intro}</p></div>
+${asks.length === 0 ? html`<p class="empty">No open requests in ${scope}.</p>` : html`<ul class="list">${asks.map((ask) => openItem(viewer, scope, ask))}</ul>`}`;
+  return layout(`Requests to confirm in ${scope}`, viewer, body);
+}
+
+/** The block "Asked by agents" of the rule page: every ask of the rule, open and closed. */
+export function askedSection(viewer: Viewer, scope: string, asks: readonly AskView[]): Html {
+  if (asks.length === 0) return html``;
+  return html`<section id="asked" aria-labelledby="asked-h"><h2 id="asked-h">Asked by agents</h2>
+<ul class="list">${asks.map(
+    (ask) => html`<li id="ask-${ask.id}" data-outcome="${ask.outcome ?? "open"}"><p class="meta">${asked(viewer, ask)}</p>
+${reason(ask.reason)}
+${
+  ask.outcome === null || ask.closedAt === null
+    ? html`<p>Open. <a href="${asksHref(scope)}">All requests in ${scope}</a></p>${dismissForm(viewer, scope, ask)}`
+    : html`<p class="meta">${OUTCOME[ask.outcome]} on ${when(ask.closedAt, viewer.zone)}${ask.closedBy === null ? "" : html` by ${viewer.grantLabel(ask.closedBy)}`}.</p>`
+}</li>`,
+  )}</ul></section>`;
+}
+
+/** The count of open asks at the top of `GET /approval`, one link per scope that has any. */
+export function asksNotice(counts: readonly { scope: string; open: number }[]): Html {
+  const waiting = counts.filter((c) => c.open > 0);
+  if (waiting.length === 0) return html``;
+  const total = waiting.reduce((sum, c) => sum + c.open, 0);
+  return html`<div class="notice" id="asks" role="status"><p><strong>${total} ${total === 1 ? "request" : "requests"} to confirm a statement.</strong> ${waiting.map(
+    (c, i) => html`${i === 0 ? "" : ", "}<a href="${asksHref(c.scope)}">${c.scope} (${c.open})</a>`,
+  )}</p></div>`;
+}

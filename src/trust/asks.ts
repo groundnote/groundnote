@@ -1,6 +1,7 @@
 import type { Db } from "../db/connection.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
+import { successorOf } from "../domain/replaced.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
 import { basisOf } from "./level.js";
 
@@ -73,6 +74,11 @@ function askable(db: Db, input: OpenAskInput): AskRefusal | undefined {
   const current = ruleRef(input.ruleId, row.version);
   // Replaced, retracted or revoked: nothing of it stands to be confirmed, whichever version was read.
   if (row.status === "superseded") return { code: "superseded", current };
+  // A proposal replaced by its successor (D393, D410) left the queues: nobody decides it, so it answers like a replaced rule.
+  const successor = successorOf(db, input.ruleId);
+  if (successor !== undefined) {
+    return { code: "superseded", current: successor.id === null || successor.version === null ? current : ruleRef(successor.id, successor.version) };
+  }
   if (input.version !== row.version) return { code: "version-outdated", current };
   if (row.status === "proposed") return undefined;
   const basis = basisOf(db, { rule_id: input.ruleId, version: row.version, status: row.status });

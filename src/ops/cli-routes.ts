@@ -44,6 +44,7 @@ export const CLI_ROUTES = {
   grantsList: { method: "GET", path: "/ops/grants", channel: "ops" },
   grantsAdd: { method: "POST", path: "/ops/grants", channel: "ops" },
   grantsDisable: { method: "POST", path: "/ops/grants/:id/disable", channel: "ops" },
+  ruleAttest: { method: "POST", path: "/ops/rules/:scope/:id/attest", channel: "ops" },
   backupVerify: { method: "POST", path: "/ops/backup/verify", channel: "ops" },
   backupRun: { method: "POST", path: "/ops/backup/run", channel: "ops" },
   backupProbe: { method: "POST", path: "/ops/backup/probe", channel: "ops" },
