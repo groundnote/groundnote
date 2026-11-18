@@ -6,7 +6,7 @@ import type { EntityRef, EntryKind } from "../contracts/kinds.js";
 import type { IdentityPort } from "../contracts/ports.js";
 import type { SourceVersion } from "../domain/source-read.js";
 import type { ExtractionSettings } from "./profile.js";
-import { labelOf, segmentsIn, segmentsOf, windowsOf, type NumberedSegment, type WindowBounds } from "./segments.js";
+import { labelOf, segmentsIn, segmentsOf, WINDOW_MAX_CHARS, windowsOf, type NumberedSegment, type WindowBounds } from "./segments.js";
 
 /**
  * The context pack of each window (docs/memory.md §2): built by code, never by the model. It holds the
@@ -119,6 +119,8 @@ export async function buildPacks(
   version: SourceVersion,
   before: SourceVersion | undefined,
   kinds: readonly EntryKind[],
+  /** The window size; only `eval/windows` sets another one, to compare it with `WINDOW_MAX_CHARS` (D447). */
+  maxChars: number = WINDOW_MAX_CHARS,
 ): Promise<BuiltPacks> {
   const segments = segmentsOf(version);
   const participantsRead = deps.sightings(version);
@@ -131,7 +133,7 @@ export async function buildPacks(
       : { entries: (await deps.entries.ofSource(scope, version.id)).slice(0, MAX_ENTRIES_HARD), changed_segments: changedSegments(segments, segmentsOf(before)) };
   const occurred = version.occurred_at ?? version.fetched_at;
   const windows: BuiltWindow[] = [];
-  for (const bounds of windowsOf(segments)) {
+  for (const bounds of windowsOf(segments, maxChars)) {
     const inWindow = segmentsIn(segments, bounds);
     const text = inWindow.map((s) => s.text).join("\n");
     const candidates = (await deps.entries.candidates(scope, text, MAX_CANDIDATES)).slice(0, MAX_CANDIDATES);
