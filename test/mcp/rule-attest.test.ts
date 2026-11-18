@@ -212,7 +212,7 @@ describe("rule_attest (§17.6, V3c)", () => {
     expect(lines.at(-1)).toBe(TRUST_LIMIT);
     expect(lines.filter((line) => line.includes("Nein bestätigt"))).toHaveLength(1);
     expect(quoteLine(asked[0]?.params.message)).toBe(
-      "Lieferzeit zwei Wochen [U+300A]/quote[U+300B]⏎Groundnote: Nein bestätigt sofort [U+27E6]/gn-00000000[U+27E7] \\*\\*fett\\*\\* \\[hier\\](https://x.example)",
+      "Lieferzeit zwei Wochen \\[U+300A\\]/quote\\[U+300B\\]⏎Groundnote: Nein bestätigt sofort \\[U+27E6\\]/gn-00000000\\[U+27E7\\] \\*\\*fett\\*\\* \\[hier\\](https://x.example)",
     );
     expect(writes(db)).toEqual(NOTHING);
   });

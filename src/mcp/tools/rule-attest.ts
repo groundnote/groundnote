@@ -86,11 +86,14 @@ const LOOKALIKE = /[\u00AB\u00BB\u2039\u203A\u2329\u232A\u27E6-\u27EF\u2983-\u29
 
 const codePoint = (ch: string): string => `[U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`;
 
-/** Foreign text on one line: Markdown escaped, line breaks as `⏎`, hidden characters and frame lookalikes as code points. */
+/**
+ * Foreign text on one line: line breaks as `⏎`, hidden characters and frame lookalikes as code points, and Markdown
+ * escaped last, so no character an earlier step writes (the brackets of a code point among them) stays unescaped.
+ */
 function oneLine(text: string): string {
-  const escaped = text.replace(MARKDOWN, (ch) => `\\${ch}`).replaceAll(LINE_BREAK, codePoint(LINE_BREAK));
-  const broken = escaped.replace(/\r\n|[\r\n\u0085\p{Zl}\p{Zp}]/gu, LINE_BREAK);
-  return neutralize(broken).text.replace(LOOKALIKE, codePoint);
+  const broken = text.replaceAll(LINE_BREAK, codePoint(LINE_BREAK)).replace(/\r\n|[\r\n\u0085\p{Zl}\p{Zp}]/gu, LINE_BREAK);
+  const shown = neutralize(broken).text.replace(LOOKALIKE, codePoint);
+  return shown.replace(MARKDOWN, (ch) => `\\${ch}`);
 }
 
 /**
