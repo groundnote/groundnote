@@ -1584,6 +1584,7 @@ Guide and example dialogues: [agents.md](agents.md).
 | `GET /approval/rules/:id` | current version (also rejected, read-only), quote with link (jamie: minute), possible duplicates (stage a, proposals included), the number of further quotes of the same source the extraction kept as evidence instead of a new proposal (D437), previously rejected similar proposals (`rejected_fts`, top 5, with reason, person, date), the rule to supersede side by side, all versions and decisions, forms: confirm (statement, kind, keywords, valid_from, reason), reject (reason), revoke (reason, valid_until), review (keywords) — each with `version` and `csrf` |
 | `GET /approval/rejected?scope=` | rejected proposals newest first: statement, quote, reason, who, when |
 | `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | the exceptions page and the list of auto-adopted rules (approval-modes.md §10) |
+| `GET /approval/asks?scope=` · `POST /approval/asks/:id/dismiss` | the open requests to confirm a statement, most used first, and their dismissal (section 17.6, V3a-2) |
 | `GET /approval/redact?scope=&target=` | "Endgültig löschen": entry page without `target`, then the preview of what goes and what stays; only a person with the right `redact`; posts to `POST /v1/redactions` with the signed preview token and the target typed again ([redaction.md](redaction.md) section 5) |
 | `GET /approval/style.css` | static CSS |
 
@@ -5315,7 +5316,7 @@ never touch the same files at the same time.
 | 5c MCP `sealed_list`, `sealed_resolve` (built 2026-11-18, "As built, 5c") | 5b | – | – | – |
 | 5d MCP `sealed_create`, `sealed_operation_propose` | 4b, 4e-1b | – | – | – |
 | 5e MCP `sealed_release`, `sealed_release_status` (built 2026-11-18, "As built, 5e") | 4g, 5d; proof after 4i | – | – | test instance with the always-on holder, after 4i |
-| 5f contract test per error code | 5b–5e | – | – | – |
+| 5f contract test per error code (built 2026-11-18, "As built, 5f") | 5b–5e | – | – | – |
 | 5g documents through MCP (built 2026-11-18, option A) | spike S7 (measured 2026-11-17), 5d; its part (1), the refusal, is built in 5e | – | – | – |
 
 5b, 5c, 5e, 5f and 5g come before the first release (E-009, decided by the operator through the coordinator, 2026-11-17).
@@ -5633,6 +5634,16 @@ is open.** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
   it reads the table from this file and fails when a code marked PR 5 or lower has no case, so a code added later
   without its test fails. The codes of PR 8–12 come with those PRs.
 - Files: the test only. Proof: the test.
+- **As built, 5f** (2026-11-18): one case per code, not per code and route; a code of several rows is checked in its
+  case through each of their routes, so a failing first route hides the next. Besides the reasons of `release-denied`,
+  the reader takes `` `<code>` with `reason: <reason>` `` (`sealed-outcome-part`) as a case of its own, and fails on a row
+  whose PR cell starts with no number. The row marked "MCP only" has tool cases alone (5g, placement). Every refusal
+  body is parsed as a strict `ErrorBody` with `reason` and `release_id`; the reasons come from denied outcomes over the
+  key-holder channel. `sealed-busy` is reached through both sources, the spawn place of signed days (`Retry-After`
+  10) and a document being read (90). `sealed-head-moved` is reached through `POST /v1/sealed` and `sealed_create`
+  only: the signature route of an operation calls ssh-keygen through no seam a test holds, so its reread stays proved
+  at the function (`test/http/sealed-operations.test.ts`). `sealed-no-sealing-head` on the signature route uses a
+  draft row put into a scope without a strict head, as the operation tests do.
 
 **5g Documents through MCP** (decided by the coordinator, 2026-11-14; needs spike S7 and 5d; part (1) is built in 5e).
 **Status: built (2026-11-18), option A (decided by the coordinator, 2026-11-18): part (2) below; part (1), the refusal,
@@ -5677,7 +5688,7 @@ built with 5e (2026-11-18, "As built, 5e").**
   cut on 2026-11-14). So the refusal below, part (1), with its code, its row in 16.10, its entry in `docs/abweichungen.md` and its tests, is built
   in 5e, and 5f's table reader takes a row marked "MCP only" with a tool case alone; 5g keeps part (2). The 5e and 16.10
   texts that still read "comes with 5g" and "up to the cap of spike S7", and the 5f text "each reached through a real
-  route", are given a pointer here by the child that builds 5e or 5f.
+  route", are given a pointer here by the child that builds 5e or 5f (5f: "As built, 5f").
 - **(1) The refusal, built in 5e.** `sealed_release` with `sink: "caller"` for an entry of form `document` is refused
   **in the host order of 16.8, at the step of the entry and version state**: after `sealed-release`, the operation, the
   ref in it, the requester, the sink and the host cap, and before a `sealed_release` row is written, a holder is asked
@@ -9091,9 +9102,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a-1 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1, V1b, V2 and V3a built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`; the asks page and dismiss route are V3a-2), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -9416,7 +9427,7 @@ runs commands without one, an agent's among them, cannot attest.
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
 | `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
-| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1) |
+| `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1); likewise a proposal its successor replaced (`proposal_replaced`, D393, D410), `current` the successor's current ref, or its own without one (V3a-2) |
 | `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |
 | `ask-cooling` | 409 | the operator dismissed an ask of this rule less than 7 days ago; `retry_after_days` |
@@ -9455,6 +9466,20 @@ page: give the person the `approval_url`." followed by `TRUST_LIMIT`.
 Confirm and reject on the page are the existing forms and `POST /v1/rules/:id/decision`. Besides the page only
 `attest()` decides (CLI, `rule_attest`), and only `confirm` (or `review` of an adopted rule); rejecting stays on the page.
 The asks page names the asking grant's kind (person or agent).
+
+As built (V3a-2): the page needs `scope` like the exceptions page and runs the scope check of `list_proposals`; why
+no ground held is read as far as it exists today (`trust` with its basis and conflicts, the mandatory exceptions of the
+newest classification), `trust_bases` and `corroboration_check` come with V6–V9 and the weekly list with V4. The quote
+links to its stored source as on the rule page, without a source link to the rule page, and gets its injection signals
+like the reason. Conflicts and uses are read once per page (`scopeKeyedReader`, `usesOfRules` with the counting rule of
+`usesOf`). An ask on a statement nobody can decide any more stays listed with that cause and can be dismissed:
+redacted, superseded, rejected, or a replaced proposal (`proposal_replaced.cause`: `expired` names its successor,
+`source-version` the source version and the successor if there is one). The dismiss form sends `scope` once and
+`csrf` (`requireCsrf`); the route counts against `decisions_per_minute`; `closed_by` is the session's grant; the ask
+id is looked up in that scope's file only, so an id of another scope file answers `404 not-found` like an unknown one,
+and a scope outside the grant answers `403 scope-not-allowed` whatever the id; a closed ask answers `409
+already-decided`; success is `303` to the asks page. `search_log` writes `list_proposals` for the page and `decide`
+with the ask's rule ref. `approval_url` of `rule_ask_operator` is `<public_url>/approval/asks?scope=<scope>`.
 
 ### 17.7 Use count and weekly list
 
