@@ -3,7 +3,8 @@ import type { z } from "zod";
 import { KnowledgeQuery, OpenQuery, TimelineQuery } from "../../contracts/output.js";
 import type { KnowledgeReadPort } from "../../contracts/ports.js";
 import { limitSections, readOpen, readPage, readTimeline } from "../../knowledge/read.js";
-import { callerOf, type App, type AppEnv, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, AppEnv, RouteDeps } from "../app.js";
 import { ApiError, validationFailed } from "../errors.js";
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {

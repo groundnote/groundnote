@@ -1,7 +1,8 @@
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ruleRef } from "../../domain/ids.js";
 import { provenance } from "../../domain/provenance.js";
-import { callerOf, type App, type RouteDeps } from "../app.js";
+import { callerOf } from "../route-context.js";
+import type { App, RouteDeps } from "../app.js";
 import { ApiError } from "../errors.js";
 import { parseReadInput } from "./rules.js";
 
