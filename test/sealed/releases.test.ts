@@ -144,7 +144,7 @@ describe("releases: the holder's outcome", () => {
       const ops = opsInMemory();
       const logs: string[] = [];
       const ctx: ReleaseContext = { ...CTX, journals: testJournals(jsonLogger((line) => logs.push(line)), ops) };
-      const stored = () => ops.prepare("SELECT lines, sha256, behind_at IS NOT NULL AS behind FROM sealed_holder_journal").all();
+      const stored = () => ops.prepare("SELECT outcome_lines AS lines, outcome_sha256 AS sha256, behind_at IS NOT NULL AS behind FROM sealed_holder_journal").all();
       return { db: scope(), ctx, stored, logs };
     }
 
@@ -177,7 +177,7 @@ describe("releases: the holder's outcome", () => {
       const id = open(r.db);
       const signed = signStatement(keyA, OUTCOME, outcome(id));
       expect(await submitOutcome(r.db, r.ctx, A, signed, NOW)).toEqual({ ok: true, stored: true });
-      expect(r.ctx.journals.check(A, { ...HEAD, journal_lines: 7, journal_sha256: "7".repeat(64) }, NOW)).toBe("ok");
+      expect(r.ctx.journals.check(A, { ...HEAD, journal_lines: 7, journal_sha256: "7".repeat(64) }, "outcome", NOW)).toBe("ok");
       expect(await submitOutcome(r.db, r.ctx, A, signed, NOW)).toEqual({ ok: true, stored: false });
       expect(r.stored()).toEqual([{ lines: 7, sha256: "7".repeat(64), behind: 0 }]);
     });

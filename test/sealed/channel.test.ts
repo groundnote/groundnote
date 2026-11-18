@@ -374,7 +374,7 @@ describe("key-holder channel (16.14 4d-1)", () => {
       const h = harness();
       expect((await poll(h, query(head("b", 2, X)))).status).toBe(204);
       expect((await poll(h, query(head("b", 3, Y, X)))).status).toBe(204);
-      expect(h.journalDb.prepare("SELECT lines, sha256 FROM sealed_holder_journal").all()).toEqual([{ lines: 3, sha256: Y }]);
+      expect(h.journalDb.prepare("SELECT channel_lines AS lines, channel_sha256 AS sha256 FROM sealed_holder_journal").all()).toEqual([{ lines: 3, sha256: Y }]);
       expect((await poll(h, query(head("b", 3, X, X)))).status).toBe(409);
     });
   });

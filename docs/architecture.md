@@ -2179,7 +2179,7 @@ pattern of guarded updates (`key_holder.revoked_at`, like `grant` and `scope_key
 | `sealed_candidate_state` | `candidate_id`, `seq`, `state` (`recheck`, `held`, `final`, `dismissed`, `masked`, `scrub-pending`, `scrubbed`), `outcome`, `entry_id`, `since`, `by` | policy, or a person on the approval channel; the last row holds | 9–12 |
 | `key_holder` (ops) | `id` (`HolderId`), `kind` (`always-on`, `interactive`, `recovery`), `recipient`, `auth_key` (authenticates the channel only; no statement is checked with it), `enrolled_at`, `revoked_at` (set once by a guard trigger; ops is outside S5); `recovery` refused by ops 0041 (never registered, D425); `recipient` and `auth_key` unique over every row by ops 0042 | service via the ops socket, only `src/ops/keyholder-app.ts` after a proof of possession (16.9) | schema; 2c-2 |
 | `sealed_enroll_challenge` (ops) | `id`, `holder_id`, `kind`, `recipient`, `auth_key`, `statement` (the challenge as signed), `nonce_sha256`, `issued_at`, `expires_at`, `consumed_at` (set once by a guard trigger; rows a day past `expires_at` pruned at the next start) | `src/ops/keyholder-app.ts` (16.9, D425) | 2c-2 |
-| `sealed_holder_journal` (ops) | `holder_id`, `state_id`, `lines`, `sha256` (the greatest journal head the host took for that holder and `state_id`), `seq` (the greatest names the `state_id` the holder came with last), `behind_at` (set once a head stepped back; that `state_id` stays refused), `updated_at` (ops migration 0045; a length never falls and never changes its hash at the same length, a mark is never lifted, no row is deleted, by trigger) | `src/sealed/holder-journal.ts`, from the head of an outcome, a hello or a poll (16.18 4i-4a) | 4 |
+| `sealed_holder_journal` (ops) | `holder_id`, `state_id`, `outcome_lines`, `outcome_sha256` (the greatest journal head of the holder's outcomes under that `state_id`), `channel_lines`, `channel_sha256` (the greatest of its hellos and polls; each pair whole or null, at least one set), `seq` (the greatest names the `state_id` the holder came with last), `behind_at` (set once a head stepped back; that `state_id` stays refused), `updated_at` (ops migration 0045; a length never falls and never changes its hash at the same length, a mark is never lifted, no row is deleted, by trigger) | `src/sealed/holder-journal.ts`, from the head of an outcome, a hello or a poll (16.18 4i-4a) | 4 |
 | `sealed_revocation` (ops) | `scope`, `sid`, `at`, `statement`, `signature` (`SealedRevoke` `delete`): the deny list holders mirror | service via the ops socket | 8 |
 | `sealed_export_log` (ops) | ad hoc ciphertext exports with destroy-by date | service via the ops socket | 8 |
 
@@ -8400,8 +8400,10 @@ review), since the first newline starts the part. For 5e: `sealed_release_status
 
 **Status: cut decided by the coordinator, 2026-11-17; 4i-1 built (2026-11-17, "As built, 4i-1" below); 4i-2 built
 (2026-11-18, "As built, 4i-2" below); 4i-3 built (2026-11-18, "As built, 4i-3" below); 4i-4 cut in 4i-4a to
-4i-4c (2026-11-18, "Cut of 4i-4" below); 4i-4a and 4i-4b built (2026-11-18, "As built, 4i-4a" and "As built,
-4i-4b" below); 4i-4c to 4i-6 proposed, not built.** 4i of 16.14 (release on the
+4i-4c (2026-11-18, "Cut of 4i-4" below); 4i-4a built 2026-11-18 (§16.18 "As built, 4i-4a"), proposed for the review:
+one check for outcome, hello and poll, a step back marking its `state_id` for good with one logged alarm, an outcome's
+head checked only after its signature, two heads per holder and `state_id` (decided by the orchestrator, 2026-11-18);
+4i-4b built 2026-11-18 ("As built, 4i-4b" below); 4i-4c to 4i-6 proposed, not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -8696,8 +8698,8 @@ state releases nothing before `keyholder resume` and its lists (U2, V1). Further
 - order: the same bytes as an outcome stored already are a repeat and are answered before any check of the length; the
   spool sends strictly in the journal's order, one outcome at a time;
 - the host keeps the greatest length and its hash per holder and `state_id` durably in the instance database: an ops
-  migration of 4i-4 (proposed `0045-sealed-holder-journal`, the next free number after 0044; the table above names
-  it, while the row of 4i in 16.14 still says "–");
+  migration of 4i-4 (`0045-sealed-holder-journal`, the next free number after 0044, built in 4i-4a; the table above
+  and the row of 4i in 16.14 name it);
 - residual: a line whose outcome still lay in the spool and was cut with it stays unseen.
 
 From the last round of the 4i-1 review (decided by the orchestrator, 2026-11-17):
@@ -8728,10 +8730,11 @@ Decided by the orchestrator, 2026-11-18 (technical, as proposed):
   `sealed-outcome-exists`, and raises an alarm on the host.
 - d5 A step back in a hello: the hello is taken (presence and doctor need it) and the alarm raised; a poll then answers
   `409 sealed-holder-journal-behind` and hands nothing until the holder comes with a new `state_id`.
-- d6 Order of an outcome: check the head, advance the stored length, then insert the outcome into the scope file. The
-  stored length lies in the ops file and the outcome in the scope file, so the two are not one transaction; a length
-  advanced before a failed insert is harmless, since the holder sends the same bytes again and an equal length with the
-  same hash passes.
+- d6 Order of an outcome: check its head against the outcomes' head only, advance that head, then insert the outcome
+  into the scope file (corrected after R1 of the 4i-4a review, decided by the orchestrator, 2026-11-18: a hello or poll
+  may have moved the other head beyond an outcome still in the spool). The heads lie in the ops file and the outcome in
+  the scope file, so the two are not one transaction; a head advanced before a failed insert is harmless, since the
+  holder sends the same bytes again and an equal length with the same hash passes.
 - d7 (4i-4b) Only outcomes of journaled release ids go into the spool; a denial without a journal line, which a host can
   cause at will, is sent once without the spool; the denial memory of 4i-2 keeps its answer.
 - d8 Field names, in the outcome, the hello and the poll's query: `state_id`, `journal_lines`, `journal_sha256` (the
@@ -8760,7 +8763,14 @@ on ops migration `0045-sealed-holder-journal`; `Journal.head()` in `src/holder/j
 - One check for all three heads: a first head of a holder and `state_id` is taken; fewer lines, as many with another
   hash, or one more whose `journal_prev` is not the stored hash is a step back (S1/R1, R11); two or more lines further
   on are taken unchecked, as the host cannot see the lines between.
-- A step back sets `behind_at` once and logs `sealed-holder-journal-behind` once (holder, `state_id`, both lengths);
+- Two heads per holder and `state_id` (R1 of the 4i-4a review and S2 of its security review, decided by the
+  orchestrator, 2026-11-18): `outcome_lines`/`outcome_sha256` from the outcomes, `channel_lines`/`channel_sha256` from
+  hellos and polls, each held by the triggers. An outcome is checked against the outcomes' head only, since the spool
+  sends an outcome decided before a later hello or poll; a hello or poll against the greater of both (both where they
+  are equally long).
+- A head of a `state_id` the holder had before another is a step back and marks it (S1 of the security review, decided
+  by the orchestrator, 2026-11-18): only a new `state_id` starts anew (d5).
+- A step back sets `behind_at` once and logs `sealed-holder-journal-behind` once (holder, `state_id`, source, length);
   every later head of that `state_id` is `behind`, so a holder that writes past the stored length after a cut is not
   taken again (d5). The host's alarm is that error line, as for the other host-side findings of the channel; an event
   or doctor line for it is not part of the contract.
@@ -8770,9 +8780,13 @@ on ops migration `0045-sealed-holder-journal`; `Journal.head()` in `src/holder/j
   204 whatever its head. The poll's count is digits without a leading zero, so one count has one spelling.
 - An outcome's head is checked after its signature verified, after the same bytes of a stored outcome were answered
   as a repeat, and before the insert (d6); a forged outcome moves nothing.
+- Residual (S3 of the security review): a journal cut at its end and then grown by two or more new lines is not seen,
+  since the chain has no key and whoever cut it computes each new `prev`; no hardening, on the coordinator's order.
+- Residual (S5): `INSERT OR REPLACE` would replace a row past the triggers of 0045; no writer uses it.
 - Tests: `test/sealed/holder-journal.test.ts`, `test/db/migrations-ops-0045.test.ts`, the head of an outcome in
-  `test/sealed/releases.test.ts`, hello and poll in `test/sealed/channel.test.ts`, the hello of a running holder in
-  `test/holder/client.test.ts`.
+  `test/sealed/releases.test.ts`, spooled outcomes after a later poll in `test/http/keyholder-releases.test.ts`, hello
+  and poll in `test/sealed/channel.test.ts`, the hello of a running holder in `test/holder/client.test.ts`,
+  `Journal.head()` in `test/holder/journal.test.ts`.
 
 **As built, 4i-4b** (2026-11-18). `ReleaseOutcomes` in `src/holder/outcomes.ts`, the third parameter `record` of
 `ReleaseDecisions.release` in `src/holder/release.ts`; `src/holder/client.ts` unchanged (its `request` posts the outcome

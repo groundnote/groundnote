@@ -411,10 +411,10 @@ export async function submitOutcome(db: Db, ctx: ReleaseContext, holder: string,
   if (key === undefined) return failure("sealed-outcome-holder");
   const verified = await ctx.verify({ keygen: ctx.keygen, namespace: OUTCOME_NAMESPACE, message: signed.bytes, signature: signed.signature, signers: [key] });
   if (!verified.ok) return verified;
-  // The head is checked and the stored length advanced before the insert (d6): only after the same bytes were answered
-  // as a repeat above, and only for a signed outcome. A length advanced before an insert that fails is harmless, since
-  // the holder sends the same bytes again and the same head passes.
-  if (ctx.journals.check(holder, outcome, now) === "behind") return failure("sealed-outcome-journal-behind");
+  // The head is checked against the outcomes' head only, and that head advanced, before the insert (d6, R1 of the 4i-4a
+  // review): only after the same bytes were answered as a repeat above, and only for a signed outcome. A head advanced
+  // before an insert that fails is harmless, since the holder sends the same bytes again and the same head passes.
+  if (ctx.journals.check(holder, outcome, "outcome", now) === "behind") return failure("sealed-outcome-journal-behind");
   // The check awaited `ssh-keygen`; the expiry or an equal answer may have stored meanwhile, so the insert looks again.
   const stored = db.transaction((): { ok: true; stored: boolean } | Failure<OutcomeCode> => {
     const meanwhile = storedOutcome(db, release.id);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { jsonLogger } from "../../src/log.js";
-import { HolderJournals } from "../../src/sealed/holder-journal.js";
+import { HolderJournals, type HeadSource } from "../../src/sealed/holder-journal.js";
 import type { JournalHead } from "../../src/sealed/statements.js";
 import { opsInMemory } from "../support/journals.js";
 
@@ -22,86 +22,117 @@ function rig() {
     logs.push({ event, fields });
   });
   const journals = new HolderJournals(db, log);
-  const stored = () => db.prepare("SELECT holder_id, state_id, lines, sha256, behind_at IS NOT NULL AS behind FROM sealed_holder_journal ORDER BY holder_id, seq").all();
+  const check = (holder: string, h: JournalHead, source: HeadSource = "channel") => journals.check(holder, h, source, NOW);
+  const stored = () =>
+    db.prepare("SELECT holder_id, state_id, outcome_lines, outcome_sha256, channel_lines, channel_sha256, behind_at IS NOT NULL AS behind FROM sealed_holder_journal ORDER BY holder_id, seq").all();
   const alarms = (event: string) => logs.filter((entry) => entry.event === event);
-  return { db, journals, log, stored, alarms };
+  return { db, journals, log, check, stored, alarms };
 }
 
+const row = (fields: Record<string, unknown>) => ({ holder_id: H1, state_id: "a".repeat(32), outcome_lines: null, outcome_sha256: null, channel_lines: null, channel_sha256: null, behind: 0, ...fields });
+
 describe("HolderJournals.check (16.18 4i-4a)", () => {
-  it("takes the first head of a holder and state_id, also an empty journal", () => {
+  it("takes the first head of a holder and state_id, also an empty journal, in the level of its source", () => {
     const r = rig();
-    expect(r.journals.check(H1, head(0, ZERO, ZERO), NOW)).toBe("ok");
-    expect(r.stored()).toEqual([{ holder_id: H1, state_id: "a".repeat(32), lines: 0, sha256: ZERO, behind: 0 }]);
+    expect(r.check(H1, head(0, ZERO, ZERO))).toBe("ok");
+    expect(r.check(H1, head(2, L2, L1), "outcome")).toBe("ok");
+    expect(r.stored()).toEqual([row({ outcome_lines: 2, outcome_sha256: L2, channel_lines: 0, channel_sha256: ZERO })]);
     expect(r.alarms("sealed-holder-state-changed")).toEqual([]);
   });
 
   it("refuses fewer lines than stored, and as many with another last line (S1/R1)", () => {
-    const fewer = rig();
-    fewer.journals.check(H1, head(3, L3, L2), NOW);
-    expect(fewer.journals.check(H1, head(2, L2, L1), NOW)).toBe("behind");
-    const emptied = rig();
-    emptied.journals.check(H1, head(3, L3, L2), NOW);
-    expect(emptied.journals.check(H1, head(0, ZERO, ZERO), NOW)).toBe("behind");
-    const changed = rig();
-    changed.journals.check(H1, head(3, L3, L2), NOW);
-    expect(changed.journals.check(H1, head(3, L4, L2), NOW)).toBe("behind");
-    expect(changed.alarms("sealed-holder-journal-behind")).toEqual([{ event: "sealed-holder-journal-behind", fields: expect.objectContaining({ holder: H1, state_id: "a".repeat(32), stored_lines: 3, lines: 3 }) as unknown }]);
+    for (const source of ["channel", "outcome"] as const) {
+      const fewer = rig();
+      fewer.check(H1, head(3, L3, L2), source);
+      expect(fewer.check(H1, head(2, L2, L1), source), source).toBe("behind");
+      const emptied = rig();
+      emptied.check(H1, head(3, L3, L2), source);
+      expect(emptied.check(H1, head(0, ZERO, ZERO), source), source).toBe("behind");
+      const changed = rig();
+      changed.check(H1, head(3, L3, L2), source);
+      expect(changed.check(H1, head(3, L4, L2), source), source).toBe("behind");
+      expect(changed.alarms("sealed-holder-journal-behind"), source).toEqual([{ event: "sealed-holder-journal-behind", fields: expect.objectContaining({ holder: H1, state_id: "a".repeat(32), source, lines: 3 }) as unknown }]);
+    }
   });
 
   it("takes the same head again without a change", () => {
     const r = rig();
-    r.journals.check(H1, head(3, L3, L2), NOW);
-    expect(r.journals.check(H1, head(3, L3, L2), NOW)).toBe("ok");
-    expect(r.stored()).toEqual([{ holder_id: H1, state_id: "a".repeat(32), lines: 3, sha256: L3, behind: 0 }]);
+    r.check(H1, head(3, L3, L2));
+    expect(r.check(H1, head(3, L3, L2))).toBe("ok");
+    expect(r.stored()).toEqual([row({ channel_lines: 3, channel_sha256: L3 })]);
   });
 
   it("at one line more checks prev against the stored last line (R11); further on it cannot and takes the head", () => {
     const wrong = rig();
-    wrong.journals.check(H1, head(3, L3, L2), NOW);
-    expect(wrong.journals.check(H1, head(4, L4, L1), NOW)).toBe("behind");
+    wrong.check(H1, head(3, L3, L2));
+    expect(wrong.check(H1, head(4, L4, L1))).toBe("behind");
     const right = rig();
-    right.journals.check(H1, head(3, L3, L2), NOW);
-    expect(right.journals.check(H1, head(4, L4, L3), NOW)).toBe("ok");
-    expect(right.stored()).toEqual([{ holder_id: H1, state_id: "a".repeat(32), lines: 4, sha256: L4, behind: 0 }]);
+    right.check(H1, head(3, L3, L2));
+    expect(right.check(H1, head(4, L4, L3))).toBe("ok");
+    expect(right.stored()).toEqual([row({ channel_lines: 4, channel_sha256: L4 })]);
     const far = rig();
-    far.journals.check(H1, head(3, L3, L2), NOW);
-    expect(far.journals.check(H1, head(5, L1, L1), NOW)).toBe("ok");
-    expect(far.stored()).toEqual([{ holder_id: H1, state_id: "a".repeat(32), lines: 5, sha256: L1, behind: 0 }]);
+    far.check(H1, head(3, L3, L2));
+    expect(far.check(H1, head(5, L1, L1))).toBe("ok");
+    expect(far.stored()).toEqual([row({ channel_lines: 5, channel_sha256: L1 })]);
+  });
+
+  it("checks an outcome against the outcomes' head only: one from the spool below a later poll passes (R1 of the review)", () => {
+    const r = rig();
+    expect(r.check(H1, head(1, L1, ZERO), "outcome")).toBe("ok");
+    expect(r.check(H1, head(4, L4, L3))).toBe("ok");
+    expect(r.check(H1, head(2, L2, L1), "outcome")).toBe("ok");
+    expect(r.stored()).toEqual([row({ outcome_lines: 2, outcome_sha256: L2, channel_lines: 4, channel_sha256: L4 })]);
+    expect(r.check(H1, head(1, L1, ZERO), "outcome")).toBe("behind");
+  });
+
+  it("checks a hello or poll against the greater of both heads", () => {
+    const belowOutcome = rig();
+    belowOutcome.check(H1, head(2, L2, L1));
+    belowOutcome.check(H1, head(4, L4, L3), "outcome");
+    expect(belowOutcome.check(H1, head(3, L3, L2))).toBe("behind");
+    const prevOfOutcome = rig();
+    prevOfOutcome.check(H1, head(2, L2, L1));
+    prevOfOutcome.check(H1, head(4, L4, L3), "outcome");
+    expect(prevOfOutcome.check(H1, head(5, L1, L2))).toBe("behind");
+    const ahead = rig();
+    ahead.check(H1, head(2, L2, L1));
+    ahead.check(H1, head(4, L4, L3), "outcome");
+    expect(ahead.check(H1, head(5, L1, L4))).toBe("ok");
   });
 
   it("keeps a step back marked: every later head of that state_id is behind, the alarm raised once (d5)", () => {
     const r = rig();
-    r.journals.check(H1, head(3, L3, L2), NOW);
-    expect(r.journals.check(H1, head(2, L2, L1), NOW)).toBe("behind");
-    expect(r.journals.check(H1, head(3, L3, L2), NOW)).toBe("behind");
-    expect(r.journals.check(H1, head(9, L1, L1), NOW)).toBe("behind");
+    r.check(H1, head(3, L3, L2));
+    expect(r.check(H1, head(2, L2, L1))).toBe("behind");
+    expect(r.check(H1, head(3, L3, L2))).toBe("behind");
+    expect(r.check(H1, head(9, L1, L1), "outcome")).toBe("behind");
     expect(r.alarms("sealed-holder-journal-behind")).toHaveLength(1);
-    expect(r.stored()).toEqual([{ holder_id: H1, state_id: "a".repeat(32), lines: 3, sha256: L3, behind: 1 }]);
+    expect(r.stored()).toEqual([row({ channel_lines: 3, channel_sha256: L3, behind: 1 })]);
   });
 
-  it("a new state_id starts anew, and every change of it raises an alarm, also back to an older one (R9)", () => {
+  it("a new state_id starts anew; every change of it raises an alarm, and an earlier one is behind (R9, S1 of the review)", () => {
     const r = rig();
-    r.journals.check(H1, head(3, L3, L2), NOW);
-    r.journals.check(H1, head(2, L2, L1), NOW);
-    expect(r.journals.check(H1, head(0, ZERO, ZERO, "b"), NOW)).toBe("ok");
-    expect(r.journals.check(H1, head(0, ZERO, ZERO, "b"), NOW)).toBe("ok");
+    r.check(H1, head(3, L3, L2));
+    expect(r.check(H1, head(0, ZERO, ZERO, "b"))).toBe("ok");
+    expect(r.check(H1, head(0, ZERO, ZERO, "b"))).toBe("ok");
     expect(r.alarms("sealed-holder-state-changed")).toEqual([{ event: "sealed-holder-state-changed", fields: expect.objectContaining({ holder: H1, from: "a".repeat(32), to: "b".repeat(32) }) as unknown }]);
-    expect(r.journals.check(H1, head(3, L3, L2, "a"), NOW)).toBe("behind");
+    expect(r.check(H1, head(4, L4, L3, "a"))).toBe("behind");
     expect(r.alarms("sealed-holder-state-changed")).toHaveLength(2);
+    expect(r.alarms("sealed-holder-journal-behind")).toHaveLength(1);
+    expect(r.check(H1, head(5, L1, L4, "a"), "outcome")).toBe("behind");
   });
 
   it("keeps heads per holder: another holder's head is no step back", () => {
     const r = rig();
-    r.journals.check(H1, head(3, L3, L2), NOW);
-    expect(r.journals.check(H2, head(1, L1, ZERO), NOW)).toBe("ok");
+    r.check(H1, head(3, L3, L2));
+    expect(r.check(H2, head(1, L1, ZERO))).toBe("ok");
     expect(r.alarms("sealed-holder-state-changed")).toEqual([]);
   });
 
-  it("holds over a restart of the host: the head lies in the ops file", () => {
+  it("holds over a restart of the host: the heads lie in the ops file", () => {
     const r = rig();
-    r.journals.check(H1, head(3, L3, L2), NOW);
-    const again = new HolderJournals(r.db, r.log);
-    expect(again.check(H1, head(2, L2, L1), NOW)).toBe("behind");
-    expect(new HolderJournals(r.db, r.log).check(H1, head(3, L3, L2), NOW)).toBe("behind");
+    r.check(H1, head(3, L3, L2));
+    expect(new HolderJournals(r.db, r.log).check(H1, head(2, L2, L1), "channel", NOW)).toBe("behind");
+    expect(new HolderJournals(r.db, r.log).check(H1, head(3, L3, L2), "channel", NOW)).toBe("behind");
   });
 });

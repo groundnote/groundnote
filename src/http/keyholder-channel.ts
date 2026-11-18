@@ -242,7 +242,7 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
     const holder = c.get("holder");
     // A journal that stepped back under this `state_id` is handed nothing until a new one comes (d5).
-    if (deps.journals.check(holder, parsed.data, deps.gate.now()) === "behind") return Response.json({ error: "sealed-holder-journal-behind" }, { status: 409 });
+    if (deps.journals.check(holder, parsed.data, "channel", deps.gate.now()) === "behind") return Response.json({ error: "sealed-holder-journal-behind" }, { status: 409 });
     if (polling.has(holder)) return Response.json({ error: "keyholder-busy" }, { status: 503 });
     polling.add(holder);
     try {
@@ -334,7 +334,7 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     const now = deps.gate.now();
     deps.presence.hello(c.get("holder"), parsed.data, deps.peer(c.env), now);
     // A step back is taken here and only raises the alarm (d5): presence and doctor need the hello; the poll refuses.
-    deps.journals.check(c.get("holder"), parsed.data, now);
+    deps.journals.check(c.get("holder"), parsed.data, "channel", now);
     return c.body(null, 204);
   });
 
