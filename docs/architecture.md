@@ -8453,7 +8453,7 @@ head checked only after its signature, two heads per holder and `state_id` (deci
 4i-4b built 2026-11-18 ("As built, 4i-4b" below); 4i-4c built 2026-11-18 ("As built, 4i-4c" below), proposed for the
 review; 4i-5 built 2026-11-18 ("As built, 4i-5" below), proposed for the review; 4i-6 cut in 4i-6a to 4i-6c (decided
 by the coordinator, 2026-11-18, "Cut of 4i-6" below); 4i-6a built 2026-11-18 ("As built, 4i-6a" below), proposed for
-the review; 4i-6b and 4i-6c not built.** 4i of 16.14 (release on the
+the review; 4i-6b built 2026-11-18 ("As built, 4i-6b" below), proposed for the review; 4i-6c not built.** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -9221,6 +9221,55 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   `HeldRevocations`); without the block nothing of release is made; the mapping per answer and code, no value, label or
   subject in any event (raw, base64, base64url, hex), the throttle at its bound. About 350 lines of code and 550 of
   tests.
+
+**As built, 4i-6b** (2026-11-18). `src/holder/client.ts` (`ChannelQueue`), `src/holder/run.ts` (`releaseWiring`,
+`hello`, `helloHead`, `outcomePorts`), `src/holder/events.ts` (the mapping), and beyond the files of the cut
+`src/holder/outcomes.ts` (the port `held`). `run` makes the wiring with the block; nothing calls `toEndpoint` or
+`toCaller` and nothing asks `GET /keyholder/v1/requests`, so release stays off. The hello's field `release` (k3, w21) is
+4i-6c's as the cut places it; the hello is unchanged on the wire. Choices beyond the cut, proposed for the review:
+
+- w6: `ChannelQueue` is one `SerialWriter` over the plain client, made by `run` with or without the block, so the hello
+  always goes through it; `headed(head, build)` reads the head in the queue's turn and builds the request from it, for
+  the hello now and the poll of 4i-6c. Each request gets the run's signal, combined with its own. `chains`, the relay,
+  `verify`, `integrity` (the gate's request runs inside a decision's turn, which a queued hello waits for) and the
+  attestations stay on the plain client.
+- w5: `helloHead(state, release)` reads `ReleaseDecisions.head()` with the wiring, and the state's head without it.
+- w7, w18, w19, S4: `releaseWiring(input)` returns null without the block, before anything is made. Its input carries the
+  run's `HeldRevocations`, the opened state itself, the queue, the own unwrap, the gate as a port
+  (`integrityGate(integrity, signal)` under `run`), the run's signal, `send` and `BoundedOnce`; the list check of V1 is
+  `unlistedScopes` on the same state and `HeldRevocations`; signers of outcome and report from `signing_key`. The input
+  has no field of the sinks' test seam, and a test checks that no source of `src/holder/` but `sinks.ts` names it. With
+  the block but without the own unwrap (`age` failed its check) `run` makes nothing and logs `holder-release-off` with
+  the code, since no value could be opened.
+- w11, w9, w15, w16, w24: `releaseEvents(task, answer, once)` maps an `EndpointRelease` or `CallerRelease` to events with
+  `scope`, `op` and `ref` of the task and codes only. `sealed-release` once per entry (the ref without its version) and
+  requester grant; `sealed-release-denied` with the denial's code as `reason`, and its alarm as an event of its own
+  code, each time, but `sealed-dates-pin-behind`, `sealed-blob-mismatch` and `sealed-blob-structure` once per operation
+  and code (`UNSIGNED_ALARMS`, the run's `BoundedOnce`, at most `MAX_ALARM_KEYS` keys); `sealed-endpoint-failed` and
+  `sealed-caller-undelivered` with the sink's code as `reason`; `sealed-release-unreported` for a delivery whose report
+  the host did not take or whose signature failed. `toEndpoint` and `toCaller` send the events after the release.
+- w13, S1, S2: `refusedEvents` gives `sealed-holder-journal-behind` for `sealed-outcome-journal-behind`, and
+  `sealed-release-outcome-refused` for a dropped `released` outcome with the host's code only from `REFUSED_CODES`
+  (`sealed-outcome-exists`, `sealed-outcome-journal-behind`), else `other`. `outcomePorts` sends without waiting and
+  catches any throw of the mapping or the send, logged by its class (`holder-release-event-failed`).
+- w14: `OutcomeDeps.held` (required, as `refused` is) hears every outcome answered 4xx but 409, with the host's `reason`
+  (or `error`); `sealed-holder-outcome-held` once per release id, the code as `reason` only in the form of an event code
+  (64 characters of `a-z`, `0-9`, `-`), else `other`.
+- w12, S4: a release that throws `sealed-holder-outcome-spool-broken` sends `sealed-holder-outcome-spool-broken` with its
+  `scope`, `op` and `ref` once per release id before the error goes on, also after the value reached an endpoint.
+- Residuals, part of the contract: a hello waits in the queue for a decision in its turn, so a decision that waits for
+  the integrity gate's request holds the hello up to `REQUEST_DEADLINE_MS`; the heartbeat reads the round, not the
+  hello. The events of the ports go out without waiting, so at the run's end they may stay in the spool for the next run.
+- Tests: `test/holder/release-wiring.test.ts` (the queue with a counting fake channel, the run's signal on every request;
+  without the block nothing made; S4; w18 with an unreachable listed endpoint and an unlisted one; w5 with a decision
+  held in the gate; T3 with a lock held through the run's `HeldRevocations` in the gate; a broken spool after a
+  delivery to a local endpoint; w19 by source), `test/holder/release-events.test.ts` (the mapping per answer and code,
+  the throttle at its bound, S1, S2, no value, label or subject raw, base64, base64url or hex),
+  `test/holder/caller-sink.test.ts` (the port `held` hears a 400 with the host's reason, not a 503). Each condition red
+  under its mutation: the queue bypassed, the run's signal dropped, the head read from the state, a second
+  `HeldRevocations`, other endpoints for the sink, the seam set in `run`, a copy of the state, a wiring without the
+  block, the ports' catch removed, the host's code passed on, the throttle removed, the reason instead of the code, the
+  entry keyed by version, the event of a broken spool removed, the once of `held` removed, the port `held` never called.
 
 **4i-6c The request loop, status, guide, proof description.** Release asks for requests only with the block.
 - w1, w2: a loop of its own beside the poll loop, as the stop timer is, so a release never holds the round the heartbeat
