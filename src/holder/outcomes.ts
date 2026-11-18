@@ -101,9 +101,11 @@ export class ReleaseOutcomes {
     });
     await this.sending.run(async () => {
       const empty = await this.send();
-      // Its head is the journal's now, ahead of every outcome still spooled: sent before them, it would make the host
-      // see their heads as a step back. Behind a spool that holds one it is not sent, and the request expires.
-      if (empty && once.outcome !== null) await this.post(await this.signed(once.outcome));
+      // Read with the spool's emptiness in one turn of the state's writer, through which outcomes are spooled: every
+      // outcome spooled later is sent after it and carries this head or a later one. Its head runs ahead of every
+      // outcome still spooled, which the host would then refuse as behind (S1/R1 of the 4i-4b review), so behind a
+      // spool that holds one it is not sent, and the request expires.
+      if (empty !== null && once.outcome !== null) await this.post(await this.signed(once.outcome, empty));
     });
     return result;
   }
@@ -115,12 +117,16 @@ export class ReleaseOutcomes {
     });
   }
 
-  /** The outcome signed over its canonical bytes, with the journal's head as it is now and the current `state_id`. */
-  private async signed(outcome: Unsigned): Promise<SignedLine> {
-    const statement = canonicalJson(SealedReleaseOutcome.parse({ ...outcome, state_id: this.deps.state.current().state_id, ...this.deps.state.journal().head() }));
+  /** The outcome signed over its canonical bytes with `head`, or the journal's head as it is now and the `state_id`. */
+  private async signed(outcome: Unsigned, head: JournalHead = this.head()): Promise<SignedLine> {
+    const statement = canonicalJson(SealedReleaseOutcome.parse({ ...outcome, ...head }));
     const signed = await this.deps.sign(Buffer.from(statement, "utf8"));
     if (!signed.ok) throw new HolderError("sealed-holder-outcome-unsigned", signed.started ? `ssh-keygen -Y sign exited with ${String(signed.exit)}` : "ssh-keygen could not be started");
     return { statement, signature: signed.signature };
+  }
+
+  private head(): JournalHead {
+    return { state_id: this.deps.state.current().state_id, ...this.deps.state.journal().head() };
   }
 
   private spooled(releaseId: string): boolean {
@@ -139,27 +145,28 @@ export class ReleaseOutcomes {
     return SETTLED.has(answer.status);
   }
 
-  /** One pass over the spool; true when it is empty after it. */
-  private async send(): Promise<boolean> {
+  /** One pass over the spool; the journal's head when the spool is empty after it (read as `drop` reads), else null. */
+  private async send(): Promise<JournalHead | null> {
     const lines = readSpool(this.deps.state.dir, OUTCOME_SPOOL);
     let settled = 0;
     for (const line of lines) {
       if (!(await this.post(SignedLine.parse(JSON.parse(line))))) break;
       settled += 1;
     }
-    if (settled > 0) await this.drop(settled);
-    return settled === lines.length;
+    return this.drop(settled);
   }
 
   /**
    * Drops the first `count` lines in one turn of the state's writer, read again there: a decision may have appended
-   * outcomes meanwhile through the same writer, and they stay.
+   * outcomes meanwhile through the same writer, and they stay. In the same turn: the journal's head when nothing is
+   * left, else null, so no outcome is spooled between the look at the spool and the head.
    */
-  private drop(count: number): Promise<void> {
+  private drop(count: number): Promise<JournalHead | null> {
     const { dir, writer } = this.deps.state;
     return writer.run(() => {
       const rest = readSpool(dir, OUTCOME_SPOOL).slice(count);
-      writeAtomically(join(dir, SPOOL_DIR), OUTCOME_SPOOL, rest.map((line) => `${line}\n`).join(""));
+      if (count > 0) writeAtomically(join(dir, SPOOL_DIR), OUTCOME_SPOOL, rest.map((line) => `${line}\n`).join(""));
+      return rest.length === 0 ? this.head() : null;
     });
   }
 }

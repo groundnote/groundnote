@@ -315,17 +315,24 @@ describe("the signed outcome (16.18 4i-4b)", () => {
     expect(text).not.toContain(VALUE);
     expect(text).not.toContain(Buffer.from(VALUE, "utf8").toString("base64"));
     expect(text).not.toContain(Buffer.from(VALUE, "utf8").toString("hex"));
+    // Handed again while the host is still away: a `replay` journals nothing, so it adds no spool line (d7, R2 of the review).
+    expect(await h.outcomes.release(h.decisions, task, s.handOver)).toMatchObject({ verdict: "denied", reason: "replay" });
+    expect(spoolLines(h.state)).toEqual(kept);
+    expect(h.decrypt.calls).toBe(1);
 
     const dir = h.state.dir;
     await close(h.state);
     const again = await listener(f);
     const channelAgain = client(f, again.port);
-    h = holder(f, await holderState(dir), channelAgain);
+    const seen = counted(channelAgain);
+    h = holder(f, await holderState(dir), seen.client);
     const handedAgain = await poll(channelAgain, h.state);
     expect(handedAgain.release_id).toBe(id);
     expect(await h.outcomes.release(h.decisions, handedAgain, s.handOver)).toMatchObject({ verdict: "denied", reason: "replay" });
     expect(h.decrypt.calls).toBe(0);
     expect(s.handed).toEqual([VALUE]);
+    // Exactly one POST for the id: the spooled bytes, and no `replay` denial beside them (R4 of the review).
+    expect(seen.posts).toEqual([{ release_id: id, status: 201 }]);
     expect(storedStatement(f, id)).toBe(kept[0]?.statement);
     expect(spoolLines(h.state)).toEqual([]);
     // The host answers the same bytes again as a repeat (200), which settles them too.
@@ -528,5 +535,76 @@ describe("the signed outcome (16.18 4i-4b)", () => {
     expect(back.most).toBe(1);
     expect(spoolLines(state)).toEqual([]);
     expect(readRelease(f.stores.scopes.open("acme"), ids[2] ?? "")?.outcome).toBeNull();
+  });
+
+  it("a denial without a line never overtakes outcomes spooled while the pass before it waited for the host (S1/R1 of the review)", async () => {
+    const f = await host();
+    const first = await listener(f);
+    const channel = client(f, first.port);
+    const state = await holderState();
+    const tasks: ReleaseTask[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const id = await request(f);
+      const task = await poll(channel, state);
+      expect(task.release_id).toBe(id);
+      tasks.push(task);
+    }
+    const [b, a, c, d] = tasks as [ReleaseTask, ReleaseTask, ReleaseTask, ReleaseTask];
+    await stop(first.listener);
+    const s = sink();
+    let h = holder(f, state, channel);
+    expect(await h.outcomes.release(h.decisions, b, s.handOver)).toMatchObject({ verdict: "released" });
+    expect(spoolLines(state)).toHaveLength(1);
+
+    // The host is back, and the POST of B hangs until `open`; meanwhile A is denied without a line, C and D are spooled.
+    const again = await listener(f);
+    const inner = client(f, again.port);
+    let open: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const names = new Map([
+      [a.release_id, "A"],
+      [b.release_id, "B"],
+      [c.release_id, "C"],
+      [d.release_id, "D"],
+    ]);
+    const posts: { who: string; status: number }[] = [];
+    const gated: Pick<HolderClient, "request"> = {
+      request: async (...args: Parameters<HolderClient["request"]>): Promise<ChannelAnswer> => {
+        const [, path, sent] = args;
+        if (path !== "/keyholder/v1/outcomes") return inner.request(...args);
+        const id = SealedReleaseOutcome.parse(JSON.parse(SignedLine.parse(sent).statement)).release_id;
+        if (id === b.release_id) await held;
+        const answer = await inner.request(...args);
+        posts.push({ who: names.get(id) ?? id, status: answer.status });
+        return answer;
+      },
+    };
+    h = holder(f, state, gated);
+    const saved = f.clock.now;
+    f.clock.now = new Date(Date.parse(a.expires_at) + 1000);
+    const deniedA = h.outcomes.release(h.decisions, a, s.handOver);
+    await h.decisions.head();
+    f.clock.now = saved;
+    const releasedC = h.outcomes.release(h.decisions, c, s.handOver);
+    const releasedD = h.outcomes.release(h.decisions, d, s.handOver);
+    await h.decisions.head();
+    expect(spoolLines(state)).toHaveLength(3);
+    // Within the grace, so the host would take A's denial if it came: what keeps it back is the holder alone.
+    f.clock.now = new Date(Date.parse(a.expires_at) + 2000);
+    open();
+    expect((await Promise.all([deniedA, releasedC, releasedD])).map((result) => result.verdict)).toEqual(["denied", "released", "released"]);
+    expect(posts.slice(0, 3)).toEqual([
+      { who: "B", status: 201 },
+      { who: "C", status: 201 },
+      { who: "D", status: 201 },
+    ]);
+    expect(posts.slice(3).every((post) => post.who === "A")).toBe(true);
+    expect(spoolLines(state)).toEqual([]);
+    for (const task of [b, c, d]) expect(readRelease(f.stores.scopes.open("acme"), task.release_id)?.outcome).toMatchObject({ outcome: "released" });
+    const head = await h.decisions.head();
+    const polled = await inner.request("GET", `/keyholder/v1/requests?state_id=${head.state_id}&journal_lines=${String(head.journal_lines)}&journal_sha256=${head.journal_sha256}&journal_prev=${head.journal_prev}`);
+    expect(polled.status).not.toBe(409);
   });
 });

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { DecryptPort } from "../../src/holder/decrypt.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, suppressedCode, type DecisionDeps } from "../../src/holder/release.js";
@@ -239,6 +239,40 @@ describe("a release (16.18 4i-3)", () => {
     for (const plain of plains) expect(plain.every((byte) => byte === 0)).toBe(true);
     expect(handed?.length).toBeGreaterThan(0);
     expect(handed?.every((byte) => byte === 0)).toBe(true);
+    await r.close();
+  });
+
+  it("zeroes the value when its outcome cannot be recorded, so it reaches nobody (R3 of the 4i-4b review)", async () => {
+    const r = await rig();
+    const s = await seal();
+    const values: Buffer[] = [];
+    const original = Buffer.from.bind(Buffer);
+    // The value leaves the envelope as `Buffer.from(value, "utf8")`; the buffers made from the invented value are kept.
+    const made = (...args: unknown[]): Buffer => {
+      const result: unknown = Reflect.apply(original, undefined, args);
+      if (!(result instanceof Buffer)) throw new Error("Buffer.from gave no buffer");
+      if (args[0] === VALUE) values.push(result);
+      return result;
+    };
+    const spy = vi.spyOn(Buffer, "from").mockImplementation(made as typeof Buffer.from);
+    let handed = false;
+    try {
+      const thrown = r.decisions.release(
+        task(s),
+        () => {
+          handed = true;
+          return Promise.resolve();
+        },
+        () => Promise.reject(new Error("the outcome failed, invented")),
+      );
+      await expect(thrown).rejects.toThrow("the outcome failed, invented");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(handed).toBe(false);
+    expect(values).toHaveLength(1);
+    expect(values[0]?.length).toBe(Buffer.byteLength(VALUE));
+    expect(values[0]?.every((byte) => byte === 0)).toBe(true);
     await r.close();
   });
 
