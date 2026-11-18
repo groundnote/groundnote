@@ -4,11 +4,13 @@ import type { KnowledgeReadPort } from "../../contracts/ports.js";
 import { cutOpenItems, fitAnswer, readOpen } from "../../knowledge/read.js";
 import type { ToolContext } from "../context.js";
 import { runToolAsync, tooLarge } from "../result.js";
-import { resultChars } from "./entity-knowledge.js";
+import { TRUST_LIMIT } from "../../trust/schemas.js";
+import { resultChars, TRUST_LINE_HINT } from "./entity-knowledge.js";
 
 export const OPEN_ITEMS_DESCRIPTION =
   "What is open in a scope, or for one entity or person: open and overdue commitments (overdue is computed today, due none means no due date was said), open questions, rules due for a recheck, and proposals waiting for approval. " +
-  "Cite each with its ref; a handed-off commitment names its task, whose current state you fetch in that system.";
+  "Cite each with its ref; a handed-off commitment names its task, whose current state you fetch in that system. " +
+  `${TRUST_LINE_HINT} ${TRUST_LIMIT}`;
 
 /** `open_items` (docs/memory.md §9); `handoff=pending` is the query of a task writer over HTTP, not offered here. */
 export function openItemsTool(knowledge: KnowledgeReadPort): (server: McpServer, ctx: ToolContext) => void {

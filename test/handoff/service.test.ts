@@ -29,7 +29,7 @@ function subject(target: HandoffConnector | null, statusMap: Record<string, "ope
   const service = new HandoffService({ scopes: f.stores.scopes, entries, state, now: () => NOW, target: (scope) => (scope === "acme" && target !== null ? { id: "acme-tasks", system: "clickup", connector: target, statusMap } : null) });
   const add = (commitment: EntryRef, value: FakeCommitment): void => {
     entries.byRef.set(commitment, {
-      line: { ref: commitment, kind: "commitment", statement: value.item.statement, said_at: "2026-03-12T09:00:00.000Z", source_kind: "mail", origin: value.confirmed ? "person-confirmed" : "proposed", recheck: false, corroborated_by: 0, via: null },
+      line: { ref: commitment, kind: "commitment", statement: value.item.statement, said_at: "2026-03-12T09:00:00.000Z", source_kind: "mail", origin: value.confirmed ? "person-confirmed" : "proposed", recheck: false, corroborated_by: 0, via: null, trust: value.confirmed ? { level: "confirmed", basis: "person", conflicts: [] } : { level: "unconfirmed", basis: null, conflicts: [] } },
       details: { debtor: value.item.debtor.entity, creditor: null, due: value.item.due ?? "none", due_basis: "stated", state: value.open ? "open" : "done", handoff: null },
       reading: null,
       speaker: null,

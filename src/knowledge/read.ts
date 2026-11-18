@@ -40,13 +40,14 @@ function scopeOf(id: string): string {
 /**
  * The scope check (section 5.2) and one access-log row for the three reads of docs/memory.md §9, the
  * same for HTTP and MCP. The check runs before the port is asked, so a refused caller learns nothing
- * of whether the entity exists. Null: no page.
+ * of whether the entity exists. Page and timeline read the default view (architecture.md §17.2, §17.10 V1b), like a
+ * search without `include_proposals`. Null: no page.
  */
 export async function readPage(deps: ReadDeps, caller: Caller, id: string, cache: KnowledgeCache): Promise<Scoped<KnowledgePage | null>> {
   const scope = scopeOf(id);
   const log = admit(deps, caller, "read_knowledge", [scope], scope);
   const ref: EntityRef = entityRef(id);
-  const page = await deps.knowledge.page(scope, ref, cache);
+  const page = await deps.knowledge.page(scope, ref, cache, "default");
   log(page === null ? [ref] : [ref, ...Object.values(page.sections).flatMap((s) => s.items.map((l) => l.ref))], page === null ? 404 : 200);
   return { scope, value: page };
 }
@@ -54,7 +55,7 @@ export async function readPage(deps: ReadDeps, caller: Caller, id: string, cache
 export async function readTimeline(deps: ReadDeps, caller: Caller, query: TimelineQuery): Promise<Scoped<Timeline>> {
   const scope = scopeOf(query.entity);
   const log = admit(deps, caller, "read_timeline", [scope], scope);
-  const timeline = await deps.knowledge.timeline(scope, query);
+  const timeline = await deps.knowledge.timeline(scope, query, "default");
   log([entityRef(query.entity), ...timeline.items.flatMap((i) => (i.type === "entry" ? [i.line.ref] : []))]);
   return { scope, value: timeline };
 }

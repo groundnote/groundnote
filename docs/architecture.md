@@ -847,7 +847,7 @@ writes for a person only, the check before quoting runs for a person or a servic
 | — (`POST /v1/feedback`, `api`) | `feedback` | a `feedback` row: a verdict on search results in the grant's name | no: right `read`, but it writes a judgment |
 | — (`GET /v1/sources/:id`, `api`) | `read_source` | its access row | no: right `propose` (D92) |
 
-**Read-only knowledge page** (R2, slice G4, built; owner `src/knowledge/service.ts`): `page(scope, entity, cache)` with
+**Read-only knowledge page** (R2, slice G4, built; owner `src/knowledge/service.ts`): `page(scope, entity, cache, view)` (`view`: section 17.2, V1b) with
 `cache: "write" | "read"` (`KnowledgeCache`), a required parameter of `KnowledgeReadPort.page` in
 `src/contracts/ports.ts` and of `readPage` in `src/knowledge/read.ts`, so every caller chooses; `entity_knowledge`
 passes `"write"` for a person grant only and `"read"` for every other kind (`knowledgeCacheOf`), and the person-only and service reads (the approval
@@ -1133,6 +1133,7 @@ const ProposalCreated = z.object({ ref: RuleRef, status: z.literal("proposed"),
 const ProposalSummary = z.object({ ref: RuleRef, kind: z.enum(["rule", "note"]), statement: z.string(),
   said_at: Instant, source: z.object({ kind: z.string(), id: z.string() }), supersedes: RuleId.nullable(),
   created_at: Instant, approval_url: z.string().url() });
+// + trust: Trust (17.2, V1b): always unconfirmed, so the model text marks every proposal of the list
 ```
 
 Order: `jamie`/`mail` source must exist in the scope (**422 source-unknown**); quote check (**422
@@ -8732,9 +8733,9 @@ without `integrity_gate: true` and `ok` before each release, and none while any 
 releases nothing until `keyholder resume` and the list of the scope; (4) no deploy file, service definition or example
 holder file sets `release`; the guide names it for the test instance only.
 
-## 17. Trust levels of statements (E-008, V1 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1 and V1b built, rest proposed)
 
-**Status: proposed 2026-11-17 (D445); V1 built 2026-11-18, V2–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+**Status: proposed 2026-11-17 (D445); V1 and V1b built 2026-11-18, V2–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -8832,8 +8833,20 @@ The limit chooses by relevance and trust orders, so a weak confirmed hit never p
 has one. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation and renders `human-confirmed`;
 `operator_self` and `two_sources` render like an auto-adopted statement (framed, marked `auto-adopted`). `Head.status`
 and `Head.unconfirmed` stay. `POST /v1/search`, `search_rules` (both forms), `read_rule` and `GET /v1/rules/:id` carry
-`trust`; `entity_knowledge`, `timeline` and `open_items` carry it on every statement they return, while which
-statements they list stays as memory.md §9 says.
+`trust`; `entity_knowledge`, `timeline` and `open_items` carry it on every statement they return (`EntryLine.trust`,
+V1b), and the model text puts the same marker line before every such line. Which statements they list stays as
+memory.md §9 says, except that `entity_knowledge`, `timeline` and the sections of `open_items` other than its waiting
+proposals show the default view and leave out a proposal it holds. The waiting proposals of `open_items`, like
+`open_proposals`, list every proposal that waits, held ones too, each with `trust` and marked: they are what a person
+decides. A line has date and
+source kind but no quote: their descriptions tell the agent to read quote and source with `provenance` before citing an
+unconfirmed line. The view is the caller's choice (`KnowledgeView`, a required parameter of `KnowledgeReadPort.page` and
+`.timeline`): the MCP tools and `GET /v1/entities/:id/knowledge` and `GET /v1/timeline` (both through
+`src/knowledge/read.ts`) read `default`, like a search without `include_proposals`; the approval pages of an entity
+(`/approval/knowledge/entities/:id` and its `/timeline`), where a person decides, and the quality suites read `all`, held
+proposals too, each marked by its `trust`. The optional summary of a knowledge page is written from its confirmed lines
+only, so no unconfirmed statement turns into unmarked prose, and the page's `input_hash` covers only those lines, so both
+views share one cache row.
 
 ### 17.3 Ground `operator-self`
 
@@ -9039,7 +9052,7 @@ Name check: AT4 (`/confirm|reject|revoke|review|decide|approve|archive|revert/`)
 "confirm", also `unconfirmed`; `rule_ask_operator` and `rule_attest` pass. Error codes are no tool names.
 
 `TRUST_LIMIT`, verbatim, in the descriptions of `search_rules`, `read_rule`, `entity_knowledge`, `timeline`,
-`open_items`, `trust_weekly`, `rule_ask_operator` and `rule_attest`, and appended to the server instructions (graph.md §9.1): "A
+`open_items`, `open_proposals`, `provenance`, `trust_weekly`, `rule_ask_operator` and `rule_attest`, and appended to the server instructions (graph.md §9.1): "A
 statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an
 action with effect outside (a message, an order, a filing)." German original in the glossary (Hinweis-Grenze).
 
@@ -9152,6 +9165,7 @@ watch (V5) measures before any ground adopts (V7, V9).
 | Sub-PR | Needs | Migration | Security review |
 |---|---|---|---|
 | V1 default view and marking | – | – | yes |
+| V1b lines of the memory tools | V1 | – | yes |
 | V2 conflicts | V1 | – | yes |
 | V3a asking (person and agent grants) | V1 | A: `trust_ask` | yes |
 | V3b attesting by CLI, `attest()` | V3a | – | yes |
@@ -9171,6 +9185,23 @@ V3/V6); `src/search/schemas.ts:24` (optional; absent means the default view of 1
 `src/quality/nutzen/probe.ts:37` pass `include_proposals` explicitly. Docs: §6.5 schema line, graph.md §9.1,
 agents.md §3. Proof: a scope with confirmed, proposed and auto-adopted heads; the default request returns all three,
 order after the limit, each level and basis; model text with marker line and `TRUST_LIMIT`; descriptions verbatim.
+
+**V1b Lines of the memory tools (built, `test/trust/trust-lines.test.ts`).** Finding H1 of the security review of V1:
+`entity_knowledge` and `timeline` listed every proposal, held ones too, as an `EntryLine` without trust. Now
+`EntryLine.trust` (`src/contracts/output.ts`, read in `src/domain/kinds/read-port.ts` with `trustOf`), `EntryFilter.defaultView`
+(`src/contracts/ports.ts`, `heldFromDefaultView` in the port after the entity match, set by `src/knowledge/service.ts` for
+page and timeline from the caller's `KnowledgeView`: `default` for MCP and HTTP `/v1`, `all` for the approval pages of an
+entity and the quality suites, decided by the coordinator 2026-11-18 after review finding R1 and security finding S1; the
+waiting proposals of `open_items` stay unfiltered, decided by the coordinator 2026-11-18), the summary of a knowledge page
+from its confirmed lines only (security finding S2), `ProposalSummary.trust` (`src/domain/proposals.ts`), the marker line before any record with
+`trust` outside a bundle (`src/security/model-output.ts`), and `TRUST_LIMIT` plus the `provenance` hint in the
+descriptions of `entity_knowledge`, `timeline`, `open_items`, `TRUST_LIMIT` in those of `open_proposals` and
+`provenance`. Proof: a held `payment` proposal is missing from `entity_knowledge` and `timeline`, from
+`GET /v1/entities/:id/knowledge` and `GET /v1/timeline`, is listed on the approval pages of the entity, and is listed,
+marked, among the waiting proposals of `open_items` and in `open_proposals`; a classified waiting one without exception
+is listed with `trust` and marked, one marker right before each unconfirmed line and none before a confirmed one, the same
+for a person and an agent grant; the five descriptions carry `TRUST_LIMIT` verbatim, the three of the memory tools the
+`provenance` hint; the summary writer is given confirmed lines only (`test/knowledge/service.test.ts`).
 
 **V2 Conflicts.** `src/decision/policy/classify.ts:95-96,674-690` (contra-key over open proposals);
 `src/trust/level.ts` (c1–c3). Proof: contra-key pair of two proposals → both `conflict`, never adopted in mode
