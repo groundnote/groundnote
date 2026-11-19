@@ -170,6 +170,15 @@ The first release. Groundnote is early: the API may still change.
 
 ### Added
 
+- The always-on holder's key generator (architecture.md §16.5, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift`
+  makes a Secure Enclave key usable after the first unlock without Touch ID, writes it in `age-plugin-se`'s identity
+  encoding to a new file of mode 0600 and prints the holder's `age1tag1…` recipient. The stock `age-plugin-se` decrypts
+  with it while the screen is locked, which a key of `age-plugin-se keygen` cannot (`OSStatus -25308`). Existing
+  instances: an always-on holder enrolled with an `age-plugin-se keygen` key stops decrypting whenever its machine
+  locks the screen. Enroll a new holder (new holder id, new `auth_key`, the generator's recipient; a key is accepted
+  only once), name it in the next standard epoch of each scope, then `keyholder disable` the old one; values sealed in
+  earlier epochs stay readable only for the recipients of their own epoch, since the new holder cannot re-seal them
+  (docs/guide/keyholder-channel.md).
 - The same statement from another source corroborates its head instead of filing a proposal of its own (E-008 V8,
   D452, architecture.md §17.4): the extraction's proposal answers `corroborated`, a code-written link
   `source/<new> corroborates rule/<head>` counts at once in the head's `evidence.sources`, and a second run of the same
