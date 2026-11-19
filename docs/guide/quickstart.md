@@ -10,17 +10,16 @@ For a real installation use [Install with Docker](install-docker.md).
 ## Prerequisites
 
 - Docker, running. An x86-64 or arm64 machine.
-- `git`, `openssl`, `curl`. `jq` is optional (for readable search output).
-- About 10 minutes. The first image build downloads the dependencies and takes several minutes.
+- `openssl`, `curl`. `jq` is optional (for readable search output).
+- About 10 minutes, most of it the first download of the image.
 - An MCP client such as Claude Code is optional. Step 6 works with the terminal alone.
 
 ## Steps
 
-1. Build the image. There is no published image before the first release.
+1. Pull the image of the release.
 
    ```sh
-   git clone https://github.com/groundnote/groundnote.git && cd groundnote
-   docker build -t groundnote .
+   docker pull ghcr.io/groundnote/groundnote:0.1.0
    ```
 
 2. Write the configuration. It holds no secrets. `workshop` is the name of your first scope, a separate
@@ -59,7 +58,7 @@ For a real installation use [Install with Docker](install-docker.md).
      -e GROUNDNOTE_DEV_MCP_TOKEN="$GN_MCP_TOKEN" -e GROUNDNOTE_DEV_APPROVAL_TOKEN="$GN_APPROVAL_TOKEN" \
      -e GROUNDNOTE_DEV_IDENTITY=you@example.org \
      -e GROUNDNOTE_SESSION_SECRET="$(openssl rand -hex 32)" -e GROUNDNOTE_OPS_TOKEN="$(openssl rand -hex 32)" \
-     groundnote
+     ghcr.io/groundnote/groundnote:0.1.0
    ```
 
    `GROUNDNOTE_DEV_ALLOW_NON_LOOPBACK` is needed because the server listens on all interfaces inside the container.

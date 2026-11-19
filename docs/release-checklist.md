@@ -199,7 +199,7 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.
-  Check: `rg -n -i "unreleased|unveröffentlicht|noch nicht veröffentlicht" README.md README.de.md site/src/content`
+  Check: `rg -n -i "unreleased|unveröffentlicht|noch nicht veröffentlicht|no published image" README.md README.de.md site/src/content docs/guide llms.txt`
   finds nothing, and `rg -n -i "sealed" README.md` finds the Status section (it does since 2026-11-18; the wording
   "early, unreleased" goes in releasing.md step 3).
 - [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the

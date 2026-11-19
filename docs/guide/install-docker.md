@@ -6,8 +6,8 @@ own machine use [Quickstart](quickstart.md). Without Docker see [Install without
 The result: one container behind Cloudflare Access, three volumes, and a nightly backup timer.
 
 > [!NOTE]
-> There is no published image before the first release. Build it from the repository (step 1).
-> The image runs as the unprivileged user `10001` and holds the service, `sqlite3`, `age` and Litestream.
+> Every release publishes the image at `ghcr.io/groundnote/groundnote`. Start it by the release's digest, not by a
+> tag: [Report the host's integrity](host-integrity.md) needs the digest. The image runs as the unprivileged user `10001` and holds the service, `sqlite3`, `age` and Litestream.
 
 ## Prerequisites
 
@@ -17,16 +17,19 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
 - A Cloudflare account with Cloudflare Access (Zero Trust) and a hostname you control, for example
   `groundnote.example.org`.
 - An HTTPS ping URL from a dead-man switch service. `backup nightly` calls it only after a successful backup.
-- `git`, `openssl`.
+- `curl`, `openssl`.
 
 ## Steps
 
-1. Build the image from a checkout.
+1. Pull the image of the release by its digest. The release carries the digest as `image-digest.txt`, one line
+   `sha256:<64 hex>`.
 
    ```sh
-   git clone https://github.com/groundnote/groundnote.git && cd groundnote
-   docker build -t groundnote .
+   curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.1.0/image-digest.txt
+   docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
    ```
+
+   Keep `image-digest.txt`: step 5 starts the container by it.
 
 2. Create the Cloudflare Access applications. Use three applications with **separate audiences**,
    one each for `/mcp`, `/approval` and the rest of `/v1/*`. Enable **Managed OAuth** on the MCP
@@ -79,7 +82,7 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
      "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > /srv/groundnote/groundnote.env
    ```
 
-5. Start the container. Do not set any `GROUNDNOTE_DEV_*` variable: in this mode they refuse the start.
+5. Start the container, from the directory that holds `image-digest.txt` of step 1. Do not set any `GROUNDNOTE_DEV_*` variable: in this mode they refuse the start.
 
    ```sh
    docker run -d --name groundnote --restart unless-stopped --ulimit core=0 \
@@ -89,7 +92,7 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
      --env-file /srv/groundnote/groundnote.env \
      -e GROUNDNOTE_CONFIG=/app/groundnote.json -e GROUNDNOTE_KEY_DIR=/keys \
      -e GROUNDNOTE_AUTH_MODE=cloudflare-access \
-     groundnote
+     "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
    ```
 
    `--ulimit core=0` keeps a crash from writing the process memory to a core file: a value released to the sink
@@ -240,12 +243,13 @@ volume; delete `/data/models` there to free the disk, and remove the memory limi
 
 ## Update the image
 
-Back up first, then rebuild and replace the container with the same volumes. Migrations run when the
+Back up first, then pull the new release by its digest and replace the container with the same volumes. Migrations run when the
 new version starts. Details and the way back: [Backup, restore, upgrade](backup-restore-upgrade.md#upgrade).
 
 ```sh
 docker exec groundnote groundnote backup nightly --json
-git pull --ff-only && docker build -t groundnote .
+curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v<version>/image-digest.txt
+docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
 docker stop groundnote && docker rm groundnote
 ```
 

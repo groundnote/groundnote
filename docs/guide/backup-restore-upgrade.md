@@ -125,10 +125,11 @@ service and is often run while the container is stopped; then use the throw-away
 ### Upgrade
 
 11. Read the [changelog](../../CHANGELOG.md) for changes that need action. Entries marked as breaking (`!`) or "Existing instances" tell you what to change in `groundnote.json` or the environment first.
-    The project is unreleased: every change sits under "Unreleased".
+    Each release has its own section; the section above the newest release holds what no release has shipped yet.
 
 12. Take a fresh backup, prove it and set it aside. `backup.directory` keeps only one file per scope and the next nightly run
-    overwrites it, so stop the timer until you have decided about the upgrade. Docker: tag the current image so that you can start it again.
+    overwrites it, so stop the timer until you have decided about the upgrade. Docker: keep the digest you run
+    (`image-digest.txt` of your install) so that you can start it again; run the commands from that directory.
     Bare metal: note the commit with `git rev-parse HEAD`.
 
     ```sh
@@ -136,7 +137,7 @@ service and is often run while the container is stopped; then use the throw-away
     groundnote backup nightly --json
     groundnote backup verify
     cp -a /var/lib/groundnote/backups /var/lib/groundnote/backups-before-upgrade
-    docker tag groundnote groundnote:previous
+    cp image-digest.txt image-digest-previous.txt
     ```
 
     The `cp -a` keeps every `.age`, `.sha256` and `.mac` file together (run these commands as root or the service user). In Docker copy the volume instead:
@@ -145,7 +146,8 @@ service and is often run while the container is stopped; then use the throw-away
 13. Fetch the new version and replace the program. Docker:
 
     ```sh
-    git pull --ff-only && docker build -t groundnote .
+    curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v<version>/image-digest.txt
+    docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
     docker stop groundnote && docker rm groundnote
     ```
 
@@ -182,7 +184,7 @@ the old service refuses to start on a newer `ops.sqlite` (`schema_version … is
 (`503 scope-locked`, reason `schema-unknown`). So go back to the old program **and** the data from before the upgrade:
 
 1. Stop the new service.
-2. Put the old program back: Docker `docker tag groundnote:previous groundnote` (or check out the old commit and build); bare metal `git checkout <old commit>`, `pnpm install --frozen-lockfile`, `pnpm build`. `<old commit>` is the commit you ran before.
+2. Put the old program back: Docker `cp image-digest-previous.txt image-digest.txt`, then the `docker run` command of your install, which starts the old digest again; bare metal `git checkout <old commit>`, `pnpm install --frozen-lockfile`, `pnpm build`. `<old commit>` is the commit you ran before.
 3. Restore `ops.sqlite` and every scope from the copy you set aside in step 12 (put its files back into `backup.directory` first, because later nightly runs overwrote it), as in steps 6 to 8. Rules written after that backup are lost; export or note them first if needed.
 4. Start the service and run `doctor`.
 5. Start the backup timer again (`systemctl start groundnote-nightly.timer`, or the timer you set up), so nightly backups resume.
