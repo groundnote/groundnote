@@ -486,6 +486,18 @@ describe("architecture", () => {
     expect(filesContaining(writerOf("rule_source_check")).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/source-refresh.ts", "src/domain/proposals.ts"]);
   });
 
+  it("AT3, architecture.md §17.3: source_sighting has one writer, and only the feeder store path calls it", () => {
+    expect(filesContaining(writerOf("source_sighting")).filter((file) => !isMigration(file))).toEqual(["src/trust/sightings.ts"]);
+    const importsRecordSighting = /import\s*\{[^}]*\brecordSighting\b[^}]*\}\s*from\s*["'][^"']*trust\/sightings\.js["']/;
+    expect(filesContaining(importsRecordSighting)).toEqual(["src/feeders/ingest.ts"]);
+    expect(importsRecordSighting.test('import { recordSighting, type Sighting } from "../trust/sightings.js"')).toBe(true);
+    expect(importsRecordSighting.test('import type { Sighting } from "../trust/sightings.js"')).toBe(false);
+    // Only a mail feeder names a sighting: the copy sighting and a store with `sighting` stay under src/feeders/.
+    const namesSighting = /\brecordCopySighting\b|\bsighting\s*:\s*\{/;
+    expect(filesContaining(namesSighting).filter((file) => !file.startsWith("src/feeders/"))).toEqual([]);
+    expect(filesContaining(namesSighting)).toEqual(expect.arrayContaining(["src/feeders/graph-delegated.ts", "src/feeders/graph-worker.ts", "src/feeders/gmail/runner.ts", "src/feeders/imap/runner.ts"]));
+  });
+
   it("AT3, docs/feeders.md §19: the mark feeder-refresh@ occurs only in migrations and in source-refresh", () => {
     expect(filesContaining(/feeder-refresh@/).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/source-refresh.ts"]);
   });

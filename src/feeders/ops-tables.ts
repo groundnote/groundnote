@@ -258,8 +258,9 @@ export function recordGraphNotifications(db: Db, feeder: string, jobs: readonly 
 
 export type LifecycleEvent = "reauthorizationRequired" | "subscriptionRemoved" | "missed";
 
-export function mailJob(mailbox: string, messageId: string): NotifiedJob {
-  return { kind: "graph-mail", dedupe: `${mailbox}/${messageId}`, locator: { mailbox, message_id: messageId }, revive: false };
+/** The folder rides in the locator for the sighting (architecture.md §17.3); the dedupe stays mailbox and message. */
+export function mailJob(mailbox: string, messageId: string, folder: MailFolder): NotifiedJob {
+  return { kind: "graph-mail", dedupe: `${mailbox}/${messageId}`, locator: { mailbox, message_id: messageId, folder }, revive: false };
 }
 
 export function chatsJob(mailbox: string): NotifiedJob {

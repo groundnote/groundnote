@@ -189,7 +189,7 @@ describe("a notification (§8.2 steps 3 to 6)", () => {
     const response = await post(f, BODY);
     expect(response.status).toBe(202);
     expect(await response.json()).toEqual({ accepted: true });
-    expect(jobs(f)).toEqual([{ kind: "graph-mail", dedupe: `${MAILBOX}/${MESSAGE_ID}`, state: "queued", locator: JSON.stringify({ mailbox: MAILBOX, message_id: MESSAGE_ID }) }]);
+    expect(jobs(f)).toEqual([{ kind: "graph-mail", dedupe: `${MAILBOX}/${MESSAGE_ID}`, state: "queued", locator: JSON.stringify({ mailbox: MAILBOX, message_id: MESSAGE_ID, folder: "inbox" }) }]);
     expect(lastEvent(f)).toEqual({ at: AT.toISOString() });
   });
 

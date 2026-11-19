@@ -205,7 +205,7 @@ async function storedMail(changes: Record<string, unknown> = {}): Promise<Harnes
   const h = await subscribed();
   h.mail(changes);
   h.attachments();
-  h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+  h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
   await h.worker.tick();
   expect(h.job().state).toBe("stored");
   return h;
@@ -466,7 +466,7 @@ describe("a mail (§10.2, §10.3)", () => {
     const h = await subscribed();
     h.mail();
     h.attachments(() => json('{"value":[{"id":"item-one","name":null,"contentType":null,"size":10}]}'));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.version().attachments[0]).toMatchObject({ filename: "(no name)", media_type: "application/octet-stream", external: "graph:item-one" });
   });
@@ -480,7 +480,7 @@ describe("a mail (§10.2, §10.3)", () => {
     const h = await subscribed();
     h.mail(changes);
     h.attachments();
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state, code });
     expect(h.count("SELECT count(*) AS n FROM source")).toBe(0);
@@ -494,7 +494,7 @@ describe("a mail (§10.2, §10.3)", () => {
     const h = await subscribed();
     h.mail(changes);
     h.attachments();
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job().state).toBe("stored");
     expect(h.count("SELECT count(*) AS n FROM source WHERE excerpt = ''")).toBe(1);
@@ -509,7 +509,7 @@ describe("a mail (§10.2, §10.3)", () => {
     h.mail(changes);
     h.attachments();
     h.fake.on("GET", `${mailPath()}/attachments/attachment-one/$value`, () => new Response("", { status: 503 }));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "empty", code: "mail-no-text" });
     expect(h.count("SELECT count(*) AS n FROM source")).toBe(0);
@@ -519,7 +519,7 @@ describe("a mail (§10.2, §10.3)", () => {
   it("the checks run in the table's order: a draft never asks for attachments", async () => {
     const h = await subscribed();
     h.mail({ isDraft: true });
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.fake.refused).toEqual([]);
     expect(h.job().code).toBe("mail-draft");
@@ -535,7 +535,7 @@ describe("a mail (§10.2, §10.3)", () => {
       page2 = true;
       return json(JSON.stringify({ value: [{ id: "eins", name: "a.pdf", contentType: "application/pdf", size: 1 }], "@odata.nextLink": `${GRAPH}${path}?$skip=1` }));
     });
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.version().attachments.map((a) => a.external)).toEqual(["graph:eins", "graph:zwei"]);
   });
@@ -549,7 +549,7 @@ describe("a mail (§10.2, §10.3)", () => {
       if (!call.url.includes("$skip")) return json(JSON.stringify({ value: [{ id: "eins", name: "a.pdf", contentType: "application/pdf", size: 1 }], "@odata.nextLink": `${GRAPH}${path}?$skip=1` }));
       return failing ? new Response(null, { status: 503 }) : json('{"value":[{"id":"zwei","name":"b.pdf","contentType":"application/pdf","size":2}]}');
     });
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "waiting", code: "attachments-pending", attempts: 1 });
     expect(h.count("SELECT count(*) AS n FROM source")).toBe(0);
@@ -564,7 +564,7 @@ describe("a mail (§10.2, §10.3)", () => {
     const h = await subscribed();
     h.mail();
     h.attachments(() => json(JSON.stringify({ value: [], "@odata.nextLink": "https://example.com/x" })));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "failed", code: "graph-bad-link" });
     expect(h.count("SELECT count(*) AS n FROM source")).toBe(0);
@@ -574,7 +574,7 @@ describe("a mail (§10.2, §10.3)", () => {
     const h = await subscribed();
     h.mail({ hasAttachments: true });
     h.attachments(emptyPage);
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "waiting", code: "attachments-pending", next_try: new Date(START.getTime() + 10 * MINUTE).toISOString() });
     h.advance(50 * MINUTE);
@@ -591,7 +591,7 @@ describe("a mail (§10.2, §10.3)", () => {
     const h = await subscribed();
     h.mail({ hasAttachments: true });
     h.attachments(emptyPage);
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     h.attachments();
     h.advance(10 * MINUTE);
@@ -616,7 +616,7 @@ describe("a mail (§10.2, §10.3)", () => {
     h.mail();
     h.attachments();
     h.fake.on("GET", `${mailPath()}/attachments/attachment-one/$value`, () => new Response("", { status: 503 }));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job().state).toBe("stored");
     expect(h.version().attachments[0]?.text_origin).toBe("none");
@@ -686,14 +686,17 @@ describe("the same mail twice (§10.4)", () => {
     h.attachments();
     h.mail({ body: { content: "Die Kopie aus dem Gesendet-Ordner hat einen anderen Text." }, hasAttachments: false, internetMessageHeaders: [] }, SENT_ID);
     h.attachments(emptyPage, SENT_ID);
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
-    h.enqueue(mailJob(MAILBOX, SENT_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
+    h.enqueue(mailJob(MAILBOX, SENT_ID, "sentitems"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "stored", code: null });
     expect(h.job(`${MAILBOX}/${SENT_ID}`)).toMatchObject({ state: "stored", code: "duplicate-copy", source_id: SOURCE });
     expect(h.versions()).toBe(1);
     expect(h.watches()).toHaveLength(1);
     expect(h.count("SELECT count(*) AS n FROM source_auth")).toBe(1);
+    // The Sent copy says something else than what is stored: it is sighted nowhere (architecture.md §17.3).
+    expect(h.count("SELECT count(*) AS n FROM source_sighting WHERE folder = 'received'")).toBe(1);
+    expect(h.count("SELECT count(*) AS n FROM source_sighting WHERE folder = 'sent'")).toBe(0);
     for (const at of [2 * HOUR, 22 * HOUR, 48 * HOUR]) {
       h.advance(at);
       await h.worker.tick();
@@ -709,12 +712,24 @@ describe("the same mail twice (§10.4)", () => {
     h.attachments(undefined, SENT_ID);
     h.mail();
     h.attachments();
-    h.enqueue(mailJob(MAILBOX, SENT_ID));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, SENT_ID, "sentitems"));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job().code).toBe("duplicate-copy");
     expect(h.count("SELECT count(*) AS n FROM source_auth")).toBe(0);
     expect(h.versions()).toBe(1);
+    // The identical Inbox copy is not stored again, but it was found there: both folders are sighted.
+    expect(h.count(`SELECT count(*) AS n FROM source_sighting WHERE source_id = '${SOURCE}' AND feeder = 'feeder:graph-one' AND mailbox = '${MAILBOX}'`)).toBe(2);
+  });
+
+  it("a job queued before V6 names no folder: stored, sighted nowhere", async () => {
+    const h = await subscribed([TWO_FOLDERS]);
+    h.mail();
+    h.attachments();
+    h.enqueue({ ...mailJob(MAILBOX, MESSAGE_ID, "inbox"), locator: { mailbox: MAILBOX, message_id: MESSAGE_ID } });
+    await h.worker.tick();
+    expect(h.job()).toMatchObject({ state: "stored", code: null });
+    expect(h.count("SELECT count(*) AS n FROM source_sighting")).toBe(0);
   });
 
   it("two mailboxes of one feeder: the same", async () => {
@@ -724,8 +739,8 @@ describe("the same mail twice (§10.4)", () => {
     h.attachments();
     h.fake.on("GET", mailPath(MESSAGE_ID, other), () => json(mailAnswer({ body: { content: "Andere Fassung." } })));
     h.fake.on("GET", `${mailPath(MESSAGE_ID, other)}/attachments`, () => json(recording("graph-attachments.json")));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
-    h.enqueue(mailJob(other, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
+    h.enqueue(mailJob(other, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job(`${other}/${MESSAGE_ID}`)).toMatchObject({ state: "stored", code: "duplicate-copy" });
     expect(h.versions()).toBe(1);
@@ -738,21 +753,23 @@ describe("the same mail twice (§10.4)", () => {
     h.attachments();
     h.fake.on("GET", mailPath(MESSAGE_ID, other), () => json(mailAnswer({ body: { content: "Andere Fassung." } })));
     h.fake.on("GET", `${mailPath(MESSAGE_ID, other)}/attachments`, () => json(recording("graph-attachments.json")));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
-    h.enqueue(mailJob(other, MESSAGE_ID), "graph-two");
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
+    h.enqueue(mailJob(other, MESSAGE_ID, "inbox"), "graph-two");
     await h.worker.tick();
     expect(h.job(`${other}/${MESSAGE_ID}`)).toMatchObject({ state: "foreign-copy", code: "duplicate-copy" });
     expect(h.versions()).toBe(1);
     expect(h.version().title).toBe("Lieferzeit schwarze Haken");
     expect(h.count("SELECT count(*) AS n FROM source_event WHERE kind = 'foreign-copy'")).toBe(1);
     expect(h.watches()).toHaveLength(1);
+    // A foreign copy records no sighting: the content stored is the first feeder's (architecture.md §17.3).
+    expect(h.count("SELECT count(*) AS n FROM source_sighting WHERE feeder = 'feeder:graph-two'")).toBe(0);
   });
 });
 
 describe("routing and answers (§11, §12)", () => {
   it("a mailbox no longer configured: unrouted, no request; back again after a catch-up", async () => {
     const h = await subscribed();
-    h.enqueue(mailJob("alt@example.org", MESSAGE_ID));
+    h.enqueue(mailJob("alt@example.org", MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job(`alt@example.org/${MESSAGE_ID}`)).toMatchObject({ state: "unrouted", code: "no-route" });
     expect(h.fake.refused).toEqual([]);
@@ -771,7 +788,7 @@ describe("routing and answers (§11, §12)", () => {
     const h = await subscribed([graphFeeder({ mailboxes: [{ address: MAILBOX, scope: "beta", folders: ["inbox"] }] })]);
     h.mail();
     h.attachments();
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "waiting", code: "scope-unavailable", scope: "beta" });
     expect(h.fake.to("GET", mailPath())).toEqual([]);
@@ -780,7 +797,7 @@ describe("routing and answers (§11, §12)", () => {
   it("a 5xx backs off and fails after 24 h", async () => {
     const h = await subscribed();
     h.fake.on("GET", mailPath(), status(503));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "waiting", code: "upstream-unavailable", attempts: 1, next_try: new Date(START.getTime() + MINUTE).toISOString() });
     h.setNow(new Date(START.getTime() + DAY));
@@ -791,8 +808,8 @@ describe("routing and answers (§11, §12)", () => {
   it("a 429 waits for Retry-After, costs no attempt and blocks the feeder", async () => {
     const h = await subscribed();
     h.fake.on("GET", mailPath(), status(429, { "retry-after": "300" }));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
-    h.enqueue(mailJob(MAILBOX, "zweite"));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
+    h.enqueue(mailJob(MAILBOX, "zweite", "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "waiting", code: "rate-limited", attempts: 0, next_try: new Date(START.getTime() + 300_000).toISOString() });
     expect(h.job(`${MAILBOX}/zweite`).state).toBe("queued");
@@ -802,7 +819,7 @@ describe("routing and answers (§11, §12)", () => {
   it.each([401, 403])("a %i is auth-failed for a mail", async (code) => {
     const h = await subscribed();
     h.fake.on("GET", mailPath(), status(code));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "waiting", code: "auth-failed" });
     expect(h.logs.join("\n")).toContain("feeder-auth-failed");
@@ -811,7 +828,7 @@ describe("routing and answers (§11, §12)", () => {
   it("a notified mail that answers 404 is retried, never read as anything else", async () => {
     const h = await subscribed();
     h.fake.on("GET", mailPath(), status(404));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "waiting", code: "upstream-unavailable", attempts: 1 });
   });
@@ -820,8 +837,8 @@ describe("routing and answers (§11, §12)", () => {
     const h = await subscribed();
     h.mail({}, "gute");
     h.attachments(undefined, "gute");
-    h.enqueue(mailJob(MAILBOX, "ohne-attrappe"));
-    h.enqueue(mailJob(MAILBOX, "gute"));
+    h.enqueue(mailJob(MAILBOX, "ohne-attrappe", "inbox"));
+    h.enqueue(mailJob(MAILBOX, "gute", "inbox"));
     await h.worker.tick();
     expect(h.job(`${MAILBOX}/ohne-attrappe`)).toMatchObject({ state: "waiting", code: "internal" });
     expect(h.job(`${MAILBOX}/gute`).state).toBe("stored");
@@ -903,7 +920,7 @@ describe("the watch of a mail (§12)", () => {
     const h = await storedMail();
     h.stores.ops.db.prepare("DELETE FROM feeder_job").run();
     h.mail({ body: { content: "Inzwischen korrigierter Text der gleichen Mail." } });
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "stored", code: null, source_id: SOURCE });
     expect(h.versions()).toBe(2);
@@ -1034,7 +1051,7 @@ describe("chats (§7)", () => {
     h.mail();
     h.attachments();
     h.enqueue(chatsJob(MAILBOX));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     const chatsRow = (): unknown => FeedersStatus.parse(h.worker.status()).feeders[0]?.subscriptions.find((s) => s.folder === "chats");
     expect(h.job(`chats:${MAILBOX}`)).toMatchObject({ state: "waiting", code: "chats-forbidden" });
@@ -1268,7 +1285,7 @@ describe("§18: what the log and the ops file never hold", () => {
     h.attachments();
     h.fake.on("GET", CHAT_MESSAGES, chatAnswer());
     h.fake.on("GET", CHAT_MEMBERS, () => json(recording("graph-chat-members.json")));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     h.enqueue(chatsJob(MAILBOX));
     await h.worker.tick();
     h.setNow(new Date("2026-11-06T00:00:00.000Z"));
@@ -1325,7 +1342,7 @@ describe("the look at each folder every 6 h (§10.1)", () => {
     h.fake.on("GET", INBOX_DELTA, () => page([MESSAGE_ID]));
     h.mail();
     h.attachments();
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.versions()).toBe(1);
     const before = h.jobs().filter((j) => j.kind === "graph-mail");
@@ -1593,7 +1610,7 @@ describe("control characters and size on the feeder path (§6.1a)", () => {
     blank.mail({ body: { contentType: "text", content: "\f\u0000 " } });
     blank.attachments();
     blank.fake.on("GET", `${mailPath()}/attachments/attachment-one/$value`, () => new Response("", { status: 503 }));
-    blank.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    blank.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await blank.worker.tick();
     expect(blank.job()).toMatchObject({ state: "empty", code: "mail-no-text" });
     const forged = await storedMail({ internetMessageHeaders: [{ name: "From", value: "einkauf@example.org" }, { name: "Authentication-Results", value: "mx.example.org;\u0000 dmarc=pass" }] });
@@ -1619,7 +1636,7 @@ describe("control characters and size on the feeder path (§6.1a)", () => {
     h.withFeeders([graphFeeder()], { limits: { source_max_bytes: 1200 } });
     h.mail({ body: { contentType: "text", content: `${text}x` } });
     h.attachments();
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "failed", code: "source-too-large" });
     expect(h.versions()).toBeUndefined();
@@ -1628,7 +1645,7 @@ describe("control characters and size on the feeder path (§6.1a)", () => {
     fits.withFeeders([graphFeeder()], { limits: { source_max_bytes: 1200 } });
     fits.mail({ body: { contentType: "text", content: text } });
     fits.attachments();
-    fits.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    fits.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await fits.worker.tick();
     expect(fits.job().state).toBe("stored");
     expect(fits.version().fulltext_sha256).toBeTruthy();
@@ -1668,7 +1685,7 @@ describe("an attachment that came later (§6.1, §13)", () => {
     const h = await subscribed();
     h.mail(first);
     h.attachments(emptyPage);
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.job().state).toBe("stored");
     expect(h.version().attachments).toEqual([]);
@@ -1733,7 +1750,7 @@ describe("an attachment that came later (§6.1, §13)", () => {
     const reads = h.fake.to("GET", mailPath()).length;
     h.mail({ hasAttachments: true });
     h.attachments();
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
     await h.worker.tick();
     expect(h.fake.to("GET", mailPath())).toHaveLength(reads);
     expect(h.versions()).toBe(1);
@@ -1794,8 +1811,8 @@ describe("graph: failures nobody would see (§10.1, §12)", () => {
   it("a delta run revives a job an outage ended, and leaves one that read something", async () => {
     const h = await subscribed();
     h.fake.on("GET", mailPath(), status(503));
-    h.enqueue(mailJob(MAILBOX, MESSAGE_ID));
-    h.enqueue(mailJob(MAILBOX, "entwurf"));
+    h.enqueue(mailJob(MAILBOX, MESSAGE_ID, "inbox"));
+    h.enqueue(mailJob(MAILBOX, "entwurf", "inbox"));
     h.stores.ops.db.prepare("UPDATE feeder_job SET state = 'failed', code = 'upstream-unavailable' WHERE dedupe = ?").run(`${MAILBOX}/${MESSAGE_ID}`);
     h.stores.ops.db.prepare("UPDATE feeder_job SET state = 'empty', code = 'mail-draft' WHERE dedupe = ?").run(`${MAILBOX}/entwurf`);
     h.mail();

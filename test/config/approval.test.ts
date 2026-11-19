@@ -45,6 +45,7 @@ describe("approval config", () => {
       subtree_max_nodes: 25,
       internal_senders: [],
       authserv_ids: [],
+      operator_mailboxes: [],
       model_classifier: false,
       digest: null,
       proposal_ttl_days: 14,
@@ -109,6 +110,66 @@ describe("approval config", () => {
       const refusal = refusalOf(withApproval(approval));
       expect(refusal.reason).toBe("config-invalid");
       expect(refusal.message).toContain(`${path}: ${message}`);
+    });
+
+    describe("trust grounds (architecture.md §17.3, E-008 V6)", () => {
+      const TENANT = "00000000-0000-4000-8000-000000000001";
+      const CLIENT = "00000000-0000-4000-8000-000000000002";
+      const OPERATOR = "anna@example.org";
+      const withFeeders = (feeders: unknown[], approval: Record<string, unknown>) => ({ ...validConfig(), feeders, approval: { mode: "manual", ...approval } });
+      const readers: Record<string, unknown> = {
+        graph: { id: "graph-one", kind: "graph", tenant_id: TENANT, client_id: CLIENT, mailboxes: [{ address: OPERATOR, scope: "acme", folders: ["inbox", "sentitems"] }] },
+        "graph-delegated": { id: "me-mail", kind: "graph-delegated", tenant_id: TENANT, client_id: CLIENT, mailbox: OPERATOR, scope: "acme" },
+        gmail: { id: "gmail-one", kind: "gmail", mailbox: OPERATOR, scope: "acme", client_id: "1234567890-abc.apps.googleusercontent.com" },
+        imap: { id: "proton-one", kind: "imap", mailbox: OPERATOR, username: OPERATOR, folders: [{ path: "INBOX", scope: "acme" }, { path: "Sent", scope: "acme", role: "sent" }] },
+      };
+      const blind: Record<string, unknown> = {
+        graph: { ...(readers.graph as object), mailboxes: [{ address: OPERATOR, scope: "acme", folders: ["inbox"] }] },
+        "graph-delegated": { ...(readers["graph-delegated"] as object), folders: ["inbox"] },
+        gmail: { ...(readers.gmail as object), labels: ["INBOX"] },
+        imap: { ...(readers.imap as object), folders: [{ path: "INBOX", scope: "acme" }, { path: "Sent", scope: "acme" }] },
+      };
+
+      it("defaults: no operator mailbox, no ground in a scope; an IMAP folder is received", () => {
+        const config = parseConfig(withFeeders([readers.imap], { scopes: { acme: { mode: "manual" } } }));
+        expect(config.approval?.operator_mailboxes).toEqual([]);
+        expect(config.approval?.scopes.acme?.trust).toEqual([]);
+        expect(parseConfig(withFeeders([blind.imap], {})).feeders[0]).toMatchObject({ folders: [{ role: "received" }, { role: "received" }] });
+      });
+
+      it.each(Object.keys(readers))("accepts an operator mailbox a %s feeder reads with its sent folder, and both grounds", (kind) => {
+        const config = parseConfig(withFeeders([readers[kind]], { operator_mailboxes: [OPERATOR], scopes: { acme: { mode: "manual", trust: ["operator-self", "two-sources"] } } }));
+        expect(config.approval?.scopes.acme?.trust).toEqual(["operator-self", "two-sources"]);
+      });
+
+      it.each(Object.keys(blind))("operator-mailbox-unread: a %s feeder without the sent folder", (kind) => {
+        const refusal = refusalOf(withFeeders([blind[kind]], { operator_mailboxes: [OPERATOR] }));
+        expect(refusal.message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
+      });
+
+      it("feeder-sent-folder-inbox: an IMAP INBOX never has the role sent, whatever its case", () => {
+        for (const inbox of ["INBOX", "Inbox", "inbox"]) {
+          const feeder = { ...(readers.imap as object), folders: [{ path: inbox, scope: "acme", role: "sent" }] };
+          expect(refusalOf(withFeeders([feeder], {})).message, inbox).toContain("feeders.0.folders.0.role: feeder-sent-folder-inbox");
+        }
+      });
+
+      it("operator-mailbox-unread: an IMAP feeder whose login is another account sights nothing", () => {
+        const assistant = { ...(readers.imap as object), username: "assistenz@example.org" };
+        expect(refusalOf(withFeeders([assistant], { operator_mailboxes: [OPERATOR] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
+      });
+
+      it("operator-mailbox-unread: another mailbox than the feeder's", () => {
+        expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: ["chef@example.org"] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
+      });
+
+      it("trust-operator-without-mailbox, trust-duplicate, an unknown ground, a mailbox not lower case", () => {
+        expect(refusalOf(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["operator-self"] } } })).message).toContain("approval.scopes.acme.trust: trust-operator-without-mailbox");
+        expect(refusalOf(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["two-sources", "two-sources"] } } })).message).toContain("approval.scopes.acme.trust: trust-duplicate");
+        expect(refusalOf(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["policy"] } } })).reason).toBe("config-invalid");
+        expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: ["Anna@example.org"] })).reason).toBe("config-invalid");
+        expect(parseConfig(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["two-sources"] } } })).approval?.scopes.acme?.trust).toEqual(["two-sources"]);
+      });
     });
 
     it("AT7: every mandatory exception as a classes key is refused, with auto and with review", () => {

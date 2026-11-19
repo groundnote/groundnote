@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Re-seal under `keyholder run` (architecture.md §16.19 4j-4, D444): with the `release` block and the own unwrap the
+  always-on holder re-seals the `standard` values of each scope it serves to its newest pinned standard epoch, at its
+  start and after each pin of a standard epoch, once the poll round ended; a halted run is not continued, the next pin
+  or start takes what is left. New notifier events `sealed-reseal-started`, `sealed-reseal-skipped` (code and count),
+  `sealed-reseal-ended` (count) and `sealed-reseal-halted` (reason); an event's `count` may now be 0 or 1. Without the
+  block nothing is re-sealed, whatever `integrity_gate` says. The holder's guide `docs/guide/holder-release.md` (test
+  instance only) describes the re-seal and the three residuals of the always-on holder's machine, which SECURITY.md
+  names too.
+
 - Re-seal on the host (architecture.md §16.19 4j-1, D444): scope migration 0054 adds `sealed_reseal_run`,
   `sealed_reseal_run_end` and `sealed_reseal_map`, append-only and exported with every column; a blob above
   generation 1 is refused without the holder-signed map from the generation before it. The key-holder channel takes

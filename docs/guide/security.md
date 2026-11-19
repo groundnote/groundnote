@@ -186,7 +186,9 @@ contain no content, but check them before posting.
 The sealed store keeps values such as tax ids out of the host's reach: the host holds no private key and no value,
 and nothing is released without an operation a signer signed ([SECURITY.md](../../SECURITY.md#sealed-store),
 [architecture.md §16.1](../architecture.md)). These limits stay, by design. The ones that concern the always-on
-holder's machine follow with the holder's release guide.
+holder's machine (host and holder on one machine, root on the holder's machine, a fresh holder state) stand in the
+holder's release guide ([What stays risky on the always-on holder's
+machine](holder-release.md#what-stays-risky-on-the-always-on-holders-machine)), which stays in the repository.
 
 - **Revocations can be withheld.** A revocation (`revoke-op`, `lock`, `delete`) reaches the holder through the host and
   over the direct path of the signer tool ([Open the key-holder channel](keyholder-channel.md#the-direct-path-for-revocations)).

@@ -7,7 +7,8 @@ import { isPdf, readAttachments, type FetchedAttachment } from "../attachments/r
 import { checkSourceContent, checkSourceShape, type SourceLimits, type SourceRequest } from "../domain/source-schemas.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
 import { appTokens, graphClient, type GraphAnswer, type GraphAttachment, type GraphClient, type GraphFailure, type SubscriptionAnswer } from "./graph-client.js";
-import { buildChatRequest, buildMailRequest, feederName, FINISHED_STEP, noteDropped, noteReplaced, openScope, recordStored, storeRequest, type IngestDeps } from "./ingest.js";
+import { buildChatRequest, buildMailRequest, feederName, FINISHED_STEP, noteDropped, noteReplaced, openScope, recordCopySighting, recordStored, storeRequest, type IngestDeps } from "./ingest.js";
+import type { Sighting } from "../trust/sightings.js";
 import { retryAt, type JobControl } from "./job-control.js";
 import {
   CATCH_UP_LIMIT_CODE,
@@ -68,7 +69,8 @@ const ATTACHMENTS_DEADLINE_MS = HOUR_MS;
 /** §7: a chat day is stored this long after it closed. */
 const DAY_CLOSE_DELAY_MS = HOUR_MS;
 
-const MailLocator = z.object({ mailbox: z.string(), message_id: z.string() });
+/** `folder` is absent in a job queued before V6 (architecture.md §17.3): such a store records no sighting. */
+const MailLocator = z.object({ mailbox: z.string(), message_id: z.string(), folder: z.enum(["inbox", "sentitems"]).optional() });
 const ChatsLocator = z.object({ mailbox: z.string() });
 const DayLocator = z.object({ mailbox: z.string(), chat: z.string(), day: z.string() });
 /** `next_link`, `started_at` and `step_at` only while a run that stopped at its limit waits for the next look. */
@@ -285,7 +287,7 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
     if (!answer.ok) return { kind: "failure", failure: answer.kind === "not-found" ? { ok: false, kind: "unreachable", code: "http-404" } : answer };
     deps.ops.transaction(() => {
       for (const id of answer.value.ids) {
-        const job = mailJob(mailbox, id);
+        const job = mailJob(mailbox, id, folder);
         if (watchOfExternal(deps.ops, feeder.id, job.dedupe) === undefined) enqueueOrReviveTransient(deps.ops, { feeder: feeder.id, ...job }, deps.now());
       }
       requeueUnrouted(deps.ops, feeder.id, deps.now());
@@ -400,15 +402,20 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
     }
   }
 
-  /** §10.4: the first copy holds the watch; a later one calls no store, or versions would flip at every check. */
-  function storeFirst(job: JobRow, feeder: string, db: Db, scope: string, request: SourceRequest, externalId: string): void {
+  /**
+   * §10.4: the first copy holds the watch; a later one calls no store, or versions would flip at every check. A later
+   * copy is still a sighting of its folder (the operator's mail in Sent, first read from a colleague's Inbox).
+   */
+  function storeFirst(job: JobRow, feeder: string, db: Db, target: { scope: string; externalId: string; sighting?: Sighting }, request: SourceRequest): void {
+    const { scope, externalId, sighting } = target;
     const sourceId = request.source.id;
     const holder = watchOfSource(deps.ops, feeder, scope, sourceId);
     if (holder !== undefined && holder.external_id !== externalId) {
+      if (sighting !== undefined) recordCopySighting(deps, feeder, db, request, sighting);
       setJob(job, { state: "stored", code: "duplicate-copy", scope, sourceId });
       return;
     }
-    const outcome = storeRequest(deps, feeder, db, request);
+    const outcome = storeRequest(deps, feeder, db, request, sighting === undefined ? {} : { sighting });
     if (outcome.kind === "conflict") {
       setJob(job, { state: "conflict", code: "source-conflict", scope, sourceId });
       return;
@@ -530,7 +537,7 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
   }
 
   async function runMailJob(job: JobRow, feeder: GraphFeederConfig, wire: Wired): Promise<void> {
-    const { mailbox, message_id: messageId } = MailLocator.parse(JSON.parse(job.locator));
+    const { mailbox, message_id: messageId, folder } = MailLocator.parse(JSON.parse(job.locator));
     const route = routeMailbox(feeder, mailbox);
     if (route.kind === "unrouted") {
       deps.log.warn("feeder-unrouted", { feeder: feeder.id, job: job.seq, reason: route.reason, candidates: route.candidates.length });
@@ -550,7 +557,8 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
     }
     await inChain(`graph:${externalId}`, async () => {
       const fetched = await fetchMail(wire.client, mailbox, messageId, { scope: route.scope, limits: deps.config.limits, onReplaced: (n) => { noteReplaced(deps, feeder.id, "graph-mail", n); }, onNoText: (reason) => { deps.log.info("graph-attachment-no-text", { feeder: feeder.id, reason }); } });
-      if (fetched.kind === "request") storeFirst(job, feeder.id, db, route.scope, fetched.request, externalId);
+      const sighting = folder === undefined ? {} : { sighting: { mailbox, folder: folder === "sentitems" ? "sent" : "received" } as const };
+      if (fetched.kind === "request") storeFirst(job, feeder.id, db, { scope: route.scope, externalId, ...sighting }, fetched.request);
       else failMailFetch(job, fetched);
     });
   }
@@ -609,7 +617,7 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
       const fetched = await readChatDay(wire.client, { feeder: feeder.id, mailbox, chat, day, scope: box.scope, sourceId: null });
       switch (fetched.kind) {
         case "request":
-          storeFirst(job, feeder.id, db, box.scope, fetched.request, externalId);
+          storeFirst(job, feeder.id, db, { scope: box.scope, externalId }, fetched.request);
           return;
         case "final":
           setJob(job, { state: fetched.state, code: fetched.code });

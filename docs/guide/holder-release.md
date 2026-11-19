@@ -8,7 +8,9 @@
 With the `release` block in `groundnote-holder.json` the always-on holder asks the host for release requests
 (`GET /keyholder/v1/requests`), decides each against the signed operation, its own pins and its stops, journals it,
 opens the value with its own key and hands it to the sink the request names: an `endpoint:<id>` the block lists, or
-`caller`, through the host to the requester once. Without the block it asks for nothing, as before.
+`caller`, through the host to the requester once. With the same block it re-seals the `standard` values of its scopes
+to each new standard epoch it pins ([Re-seal](#re-seal)). Without the block it asks for nothing and re-seals nothing,
+as before, whatever `integrity_gate` says.
 
 ## Prerequisites
 
@@ -82,6 +84,54 @@ opens the value with its own key and hands it to the sink the request names: an 
 - After a denial, and after an empty answer the host gave before its wait, the holder waits a minute before it asks
   again, so a host that sends invalid requests gets at most one check a minute.
 
+## Re-seal
+
+A new standard epoch (another always-on holder, an added or removed interactive holder) applies to values sealed
+after it. The values sealed before it stay readable only for the recipients of their own epoch until the always-on
+holder re-seals them ([architecture.md §16.19](../architecture.md)). It has no switch of its own: it runs where release
+runs, with the block and the own unwrap, and only while the state is not fresh, no stop stands and the integrity gate
+answers `ok`; it reads all three again before every value and halts when one changes.
+
+- **When.** `keyholder run` asks for a run of each scope it serves at its start and for a scope after each pin of a
+  standard epoch, and starts the runs once that poll round ended. A run goes to the newest standard epoch the holder
+  pinned, and only where that epoch names this holder as its always-on holder; the host refuses it
+  (`sealed-reseal-not-pinned`, logged as `holder-reseal-refused`) while its own newest epoch is another one.
+- **Per value.** The host hands one value at a time. The holder checks the blob's hash, the chain of maps the host
+  serves, its hash pin and its date pin, opens the value with its own key, checks that it belongs to that entry and
+  version, encrypts it to the recipients of its newest epoch, signs the map from the old blob's hash to the new one,
+  moves its hash pin to the new hash and only then uploads the new blob. The value is in its memory between the
+  two steps and zeroed after; nothing of it is written to disk or logged. A value that fails a check is skipped and
+  stays as it was.
+- **Stopped runs.** A stop, a fresh state, an integrity check other than `ok`, a failure or the end of the service
+  halts a run before its next value. A halted run is not continued: the next pin of a standard epoch, or the next
+  start of the service, starts a new run that takes what is left. What a halted run re-sealed stands.
+- **Events.** The notifier gets `sealed-reseal-started`, `sealed-reseal-skipped` once per code with the code as
+  `reason` and the number of values as `count`, then `sealed-reseal-ended` with the number of re-sealed values as
+  `count` or `sealed-reseal-halted` with its reason (`stopped`, `fresh`, `integrity`, `host`, `ended` and others). A
+  skip for `sealed-release-hash-pin`, `sealed-dates-mismatch`, `sealed-blob-mismatch`, `sealed-blob-structure` or
+  `sealed-dates-pin-behind` raises that alarm as well, once per scope and code until the service restarts. No event
+  carries a value, a label or a subject. The events are made from the run's report once the run ended, so
+  `sealed-reseal-started` carries the time of its end; a run the host keeps going (it decides how many values it
+  hands) stays silent until then, and a crash leaves no event, only the run without an end on the host.
+- **A version that stays denied.** The holder moves its hash pin before the upload, so the host can never serve the
+  old blob after it served the new one. An upload the host answers `503 keyholder-busy` goes again, the same signed
+  upload a minute later, until the run ends or a stop, a fresh state or the integrity gate halts it, read before each
+  attempt. While it waits, the holder releases nothing and its poll rounds rest, so a host that answers busy for good
+  holds it until then; the dead-man check raises its alarm once the heartbeat falls silent, a stop on the holder's
+  machine ends it, and no value is exposed by it. Its hash pin moved before the first attempt, though, so a run halted
+  during the wait (by a stop, a fresh state, the integrity gate, which may itself meet the busy host, or the end of the
+  service) leaves that version denied as below. If the upload fails otherwise (the host refuses it because its epoch
+  changed, the request takes longer than 10 s, or the holder's machine stops in between), the pin names a blob the host
+  does not hold: that version is denied with the alarm `sealed-release-hash-pin`, and later runs skip it with the same
+  code. Nothing is lost on the host, which still holds the old blob. Leaving that version denied is the first choice.
+  `keyholder reset-state` keeps `hash-pins.json` and does not lift it. Only a new, empty `state_dir`, set up as for a
+  new holder ([Open the key-holder channel](keyholder-channel.md#on-the-always-on-holders-machine)), does, and it drops
+  every hash pin, highest version, confirmation time and date pin of every scope, with the limits of a fresh state
+  ([below](#what-stays-risky-on-the-always-on-holders-machine)). Keep the old `state_dir` with the service stopped
+  instead of deleting it.
+- **Generation 1 stays.** The host keeps every earlier blob (append-only), so a re-seal takes nothing from whoever
+  holds a key of the old epoch and that blob.
+
 ## Roll back
 
 After the proof, and whenever release is not meant to run:
@@ -93,4 +143,22 @@ After the proof, and whenever release is not meant to run:
 
 Outcomes the host has not taken yet stay in the holder's `spool/outcomes.jsonl` and go out with the next run that has
 the block; without it they wait there. A `caller` value is never kept on disk: one that was not handed over before the
-run ended lets its request expire.
+run ended lets its request expire. Without the block the holder re-seals nothing more; what it re-sealed stays on the
+host with its maps, and its hash pins stay moved.
+
+## What stays risky on the always-on holder's machine
+
+These limits stay, by design ([architecture.md §16.8, §16.14 4d-2](../architecture.md)); the host's own are in
+[Security for operators](security.md#sealed-store-what-stays-risky-on-the-host).
+
+- **Host and always-on holder on one machine.** The holder's identity works without a person, so root on a machine
+  that runs both decrypts every `standard` value there, without an operation, a cap or a journal line, and can withhold
+  a revocation from the holder and sign its receipt. Run the always-on holder on a machine of its own; `groundnote
+  doctor` warns `sealed-holder-same-machine` where it can tell that both share one.
+- **Root on the always-on holder's own machine** reads every `standard` value there the same way, and caps and
+  `max_releases` do not bind it. `strict` values stay with the interactive holder, which asks one Touch ID per value on
+  its own machine; keep the kinds sealed in `standard` few.
+- **A fresh holder state.** A holder that starts in a new, empty `state_dir` has no hash pins, no highest version, no
+  confirmation times and no date pins. Until it sees them anew, an older blob with an older confirmation passes the
+  rollback and hash pin checks for a new operation that names its ref, and any validly signed statement of a version's
+  days passes until the holder pins one again.

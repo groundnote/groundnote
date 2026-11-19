@@ -218,7 +218,7 @@ export function registerEvents<E extends Env>(app: Hono<E>, deps: EventDeps): vo
       deps.feederCounters.count(feeder.id, "id_rejected");
       return null;
     }
-    return mailJob(row.mailbox, id);
+    return mailJob(row.mailbox, id, row.folder);
   }
 
   function lifecycleJobOf(feeder: GraphFeederConfig, row: SubscriptionRow, item: GraphItem): NotifiedJob | null {
