@@ -490,6 +490,12 @@ describe("architecture", () => {
     expect(filesContaining(writerOf("rule_source_check")).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/source-refresh.ts", "src/domain/proposals.ts"]);
   });
 
+  it("AT3, architecture.md §17.5: quote_supported has one writer, and only the judge's settle calls it", () => {
+    expect(filesContaining(writerOf("quote_supported")).filter((file) => !isMigration(file))).toEqual(["src/trust/supported.ts"]);
+    const importsRecordSupported = /import\s*\{[^}]*\brecordSupported\b[^}]*\}\s*from\s*["'][^"']*trust\/supported\.js["']/;
+    expect(filesContaining(importsRecordSupported)).toEqual(["src/domain/kinds/proposal-port.ts"]);
+  });
+
   it("AT3, architecture.md §17.3: source_sighting has one writer, and only the feeder store path calls it", () => {
     expect(filesContaining(writerOf("source_sighting")).filter((file) => !isMigration(file))).toEqual(["src/trust/sightings.ts"]);
     const importsRecordSighting = /import\s*\{[^}]*\brecordSighting\b[^}]*\}\s*from\s*["'][^"']*trust\/sightings\.js["']/;

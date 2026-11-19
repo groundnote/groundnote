@@ -187,8 +187,36 @@ describe("operator-self after the judge (architecture.md §17.3, §17.5, option 
     expect(own.windows[0]).toContain(OWN_QUOTE);
     expect(own.windows[0]).not.toContain(CUSTOMER_QUOTE);
     expect(own.windows[0]).not.toContain("schrieb");
+    // V7c security review S3: a reply's title is the customer's subject, so the own-text window leaves it out.
+    expect(own.windows[0]).not.toContain("Title:");
     const without = await settled(scope(), config({ scopes: { acme: { mode: "manual" } } }), { support: "supported", confidence: 0.9 });
     expect(without.windows[0]).toContain(CUSTOMER_QUOTE);
+    expect(without.windows[0]).toContain("Title: Verpackung Haken");
+  });
+
+  it("V7c security review S4: a source version that comes in while the judge runs voids its supported", async () => {
+    const db = scope();
+    const c = config();
+    if (c.approval === undefined) throw new Error("approval missing");
+    const judge: QuoteSupportPort = {
+      judge: () => {
+        const newer = SourceRequest.parse({
+          scope: "acme",
+          source: { kind: "mail", id: MAIL, title: "Verpackung Haken", occurred_at: "2026-03-12T09:00:00Z", sender: `Anna Beispiel <${ANNA}>`, thread: MAIL, link: null },
+          text: `${TEXT}\nP.S. Gilt ab Montag.`,
+          attachments: [],
+        });
+        const stored = storeSource(db, newer, { feeder: FEEDER, now: NOW });
+        if (!stored.ok) throw new Error(stored.conflict);
+        return Promise.resolve({ support: "supported", confidence: 0.9 });
+      },
+    };
+    const port = kindsPort({ db, judge, approval: c.approval, feeders: c.feeders });
+    const waiting = await port.propose(entry("Schwarze Haken einzeln verpackt liefern.", OWN_QUOTE));
+    if (waiting.outcome !== "waiting") throw new Error(`expected waiting, got ${waiting.outcome}`);
+    expect(await port.settle(waiting.ref, 0)).toMatchObject({ status: "proposed" });
+    expect(classificationOf(db).trust_bases).toEqual(["self-no-sighting"]);
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(0);
   });
 
   it("a judge that is off proves no support: the ground fails with self-not-supported", async () => {
@@ -341,9 +369,17 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     sentLater(db);
     const answer = rerun(db, c);
     expect(answer).toMatchObject({ scope: "acme", grounds: ["operator-self"], examined: 1, held: {}, next_after: null });
-    expect(answer.adopted).toHaveLength(1);
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    expect(answer.adopted).toEqual([`rule/${ruleId}@3`]);
     expect(classificationOf(db)).toEqual({ mode: "manual", outcome: "auto", basis: "trust-operator-self", trust: "operator-self", trust_bases: [] });
-    expect(db.prepare("SELECT origin, mode FROM decision").all()).toEqual([{ origin: "auto", mode: "manual" }]);
+    expect(db.prepare("SELECT version, status, reason, substr(changed_by, 1, 7) AS by FROM rule_version ORDER BY version").all()).toEqual([
+      { version: 1, status: "proposed", reason: expect.any(String) as unknown, by: expect.any(String) as unknown },
+      { version: 2, status: "proposed", reason: "trust-refresh:reclassify", by: "policy@" },
+      { version: 3, status: "confirmed", reason: expect.stringContaining("auto-adopted") as unknown, by: "policy@" },
+    ]);
+    expect(db.prepare("SELECT version FROM classification ORDER BY id").pluck().all()).toEqual([1, 2]);
+    expect(db.prepare("SELECT version, new_version, origin, mode FROM decision").all()).toEqual([{ version: 2, new_version: 3, origin: "auto", mode: "manual" }]);
+    expect(basisOf(db, { rule_id: ruleId, version: 3, status: "confirmed" })).toBe("operator_self");
     expect(rerun(db, c)).toMatchObject({ examined: 0, adopted: [] });
   });
 

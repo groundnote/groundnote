@@ -48,18 +48,25 @@ export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, af
   const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
   if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
+  // A held proposal writes no `daily-limit` row, so `limitLoggedToday` never sees one: one line per run instead.
+  const limit: { count: number | null } = { count: null };
+  const onLimit = (count: number): void => {
+    limit.count = count;
+  };
   for (const row of read) {
     answer.examined += 1;
-    const adopted = db.transaction(() => rerunOne(db, scope, row, context))();
+    const adopted = db.transaction(() => rerunOne(db, scope, row, context, onLimit))();
     if (adopted.ref !== null) answer.adopted.push(adopted.ref);
     else answer.held[adopted.reason] = (answer.held[adopted.reason] ?? 0) + 1;
   }
+  if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
   return answer;
 }
 
-function rerunOne(db: Db, scope: string, row: StoredRow, context: TrustRerunContext): { ref: string; reason?: never } | { ref: null; reason: string } {
+function rerunOne(db: Db, scope: string, row: StoredRow, context: TrustRerunContext, onLimit: (count: number) => void): { ref: string; reason?: never } | { ref: null; reason: string } {
   const request = requestOf(scope, row);
   const classification = classify(db, request, { ruleId: row.rule_id, now: context.now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
+  if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
   const sourceVersion = latestSourceVersion(db, row.source_id);
   const supported = sourceVersion !== undefined && supportedAt(db, row.rule_id, row.version, sourceVersion);
   const ground = groundOf(db, request, row.rule_id, classification, { approval: context.approval, feeders: context.feeders, supported });
@@ -67,9 +74,7 @@ function rerunOne(db: Db, scope: string, row: StoredRow, context: TrustRerunCont
     approval: context.approval,
     zone: context.search.zone,
     now: context.now,
-    onLimit: (count) => {
-      context.log.info("approval-daily-limit", { scope, count });
-    },
+    onLimit,
     ground,
   });
   if (resolution.outcome !== "auto" || resolution.trust !== "operator-self") return { ref: null, reason: resolution.trustBases?.[0] ?? resolution.basis };

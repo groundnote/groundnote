@@ -10441,7 +10441,7 @@ and 3 (mode `manual`): a ground of 17.3 or 17.4 holds → `auto`, reasons `[]`, 
 
 **Trust follow-up** (`src/decision/policy/trust-refresh.ts`, new): after (a) a new `source_sighting` with folder `sent`,
 (b) a new `corroboration_check` with verdict `independent`, (c) `POST /ops/trust/:scope/rerun` (CLI
-`groundnote trust rerun <scope>`, backlog), every open proposal concerned is classified again at its current version
+`groundnote trust rerun <scope> [--after <seq>]`, built in V7c-1), every open proposal concerned is classified again at its current version
 and resolved; on `auto` `adopt()` runs as in intake. Never for a version a person decided or reviewed, a redacted one,
 one with `supersedes`, one with a mandatory exception or an open conflict. This is the second exception to "a proposal
 that went to review is never adopted later" (approval-modes.md §2, beside slice F); V7 writes it there and names
