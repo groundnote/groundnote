@@ -215,9 +215,7 @@ describe("KindsProposalPort: the same statement from another source corroborates
 
   it("security S1: a head a person later rejects or retracts does not swallow the other source's statement", async () => {
     const { db, port } = withCopy(ApprovalConfig.parse({ mode: "manual" }));
-    const first = await port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
-    if (first.outcome !== "created") throw new Error(first.outcome);
-    const head = idOf(first.ref);
+    expect(await port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT))).toMatchObject({ outcome: "created" });
     const context = { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE };
     // An open proposal is no head: it may be the suspicious one a person will reject.
     expect(await port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
@@ -230,7 +228,13 @@ describe("KindsProposalPort: the same statement from another source corroborates
     // The next run of the other source releases its key and ends its link, so its statement is filed on its own.
     expect(await other.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
     expect(other.db.prepare("SELECT count(*) FROM link WHERE type = 'corroborates' AND valid_to IS NULL").pluck().get()).toBe(0);
-    expect(head).not.toBe("");
+
+    // The same once the head's source is redacted after the corroboration (review round 2).
+    const hidden = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    await confirmedHead(hidden, note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    expect(await hidden.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "corroborated" });
+    insert(hidden.db, "redaction", { seq: 1, id: "acme-t0001", target: `source/${MAILS[0][0]}`, category: "other", decided_by: "person:1", decided_by_identity: "anna@example.org", redacted_at: NOW.toISOString() });
+    expect(await hidden.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
   });
 
   it("review R1: where the proposal waits for the judge, it is filed and waits; no link counts unjudged", async () => {

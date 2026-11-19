@@ -10424,7 +10424,9 @@ and stores it in `extraction_entry` (scope 0064), the process log writes `propos
 `evidenceOf` counts a confirmed or deterministic link from a source like one from a confirmed rule, dated by the
 source's `occurred_at`; a redacted link counts nothing. `MEMORY_LINK_ENDS` stays as it was: no agent proposes a link from a
 source. Residuals (security review V8, no self-confirmation, no data leak): R11 until V9 checks independence,
-`evidence.sources` counts every corroborating source, also N mails of one sender; no ground adopts on it before V9. R12 the
+`evidence.sources` counts every corroborating source, also N mails of one sender, and across sources no `speaker` is
+compared; no ground adopts on it before V9. R14 a key of a head that is no longer confirmed is given up only on that
+source's next extraction run, so until then its statement is neither counted nor filed. R12 the
 recheck clock (`corroboratedAt`) takes the link's `valid_from`, the time of capture, so a late backfill of an old mail
 moves it. R13 V8 keeps only the hash of the corroborating quote (`proposal_key`); V9 conditions 3 and 7 need its text and
 place, and V9 stores them per pair or fails closed.

@@ -169,8 +169,9 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
   );
   if (sourceVersion !== null) db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
   if (by === null) db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(ruleId);
-  // The further evidence of the same statement (D437) goes with the key to the successor. A key of another source never
-  // points at a proposal: only a confirmed rule is corroborated (V8), and only a proposal is replaced.
+  // The further evidence of the same statement (D437) goes with the key to the successor. A key of another source (V8)
+  // was set on a confirmed rule; should a source refresh have sent that rule back to proposed and it is replaced now,
+  // the key follows too and is given up on that source's next run (`releaseStaleCorroboration`).
   else db.prepare("UPDATE proposal_key SET rule_id = ? WHERE rule_id = ?").run(by, ruleId);
   endLinksFrom(db, `rule/${ruleId}`, at);
 }
@@ -230,7 +231,10 @@ function corroboratedHead(db: Db, scope: string, sourceId: string, request: Prop
  */
 function releaseStaleCorroboration(db: Db, sourceId: string, ruleId: string, at: Date): boolean {
   const head = db
-    .prepare(`SELECT c.source_id, c.status FROM current_version c JOIN rule r ON r.id = c.rule_id WHERE c.rule_id = ? AND ${RULE_NOT_REDACTED}`)
+    .prepare(
+      `SELECT c.source_id, c.status FROM current_version c JOIN rule r ON r.id = c.rule_id WHERE c.rule_id = ? AND ${RULE_NOT_REDACTED}
+          AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || c.source_id)`,
+    )
     .get(ruleId) as { source_id: string; status: string } | undefined;
   if (head?.source_id === sourceId) return false;
   if (head?.status === "confirmed") return false;
