@@ -52,10 +52,13 @@ Classification runs in **every** mode, also `manual`, so the log and the excepti
 complete. Row 2a keeps the scope's real mode in the classification and the decision, also `manual` (the CHECK of
 `classification` and the trigger `decision_auto_guard` admit `auto` in `manual` only with `trust`); `trust_bases` stores the
 first failing id of each enabled ground. A source refresh (slice F) asks no ground: a rule a ground adopted goes back to
-review when its source changes, unless mode or class adopt it anyway, until the trust follow-up (architecture.md §17.5, V7c) classifies it again. A proposal that went to `review` is never adopted later by the policy (not on the next
+review when its source changes, unless mode or class adopt it anyway; the trust follow-up (architecture.md §17.5, V7c) asks the ground again, and only a rule that was never confirmed. A proposal that went to `review` is never adopted later by the policy (not on the next
 day, not after a config change); only a person decides it. **One exception (slice F, feeders.md §13.1, D126):** a new
 version of its source re-classifies a proposal that was never confirmed, and it may then be adopted under every rule of
-this table. A rule that was confirmed once and went back to review needs a person.
+this table. A rule that was confirmed once and went back to review needs a person. **Second exception (trust follow-up,
+architecture.md §17.5, V7c):** `rerunTrust` (`src/decision/policy/trust-refresh.ts`, `POST /ops/trust/:scope/rerun`,
+`groundnote trust rerun`) adopts an open proposal that was never decided when a ground of row 2a holds now, and only
+then: an outcome `auto` by mode or class is not written, so the rule above holds for everything else.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
@@ -563,6 +566,7 @@ fails is logged (`expiry-tick-failed`) and the other scopes still run.
 | `rule_version` next version `confirmed` by the policy, `decision` `origin = 'auto'` | `src/decision/policy/adopt.ts` | `'confirmed'`, `'auto'` |
 | `rule_version` `superseded` by retract, `decision` `kind = 'retract'` | `src/decision/policy/retract.ts` | `'superseded'`, `'retract'` |
 | `rule_version` with `changed_by` `feeder-refresh@…` (speaker, back to review, re-classification) | `src/decision/policy/source-refresh.ts`; no `decision` row | `feeder-refresh@` |
+| `rule_version` `proposed` with reason `trust-refresh:reclassify` by `policy@…`, then `adopt()` (architecture.md §17.5, V7c) | `src/decision/policy/trust-refresh.ts`; the `decision` row by `adopt.ts` | `'trust-refresh:reclassify'` |
 | every other `rule_version`/`decision` row | as today (`proposals.ts`, `decide.ts`) | as today |
 
 **`adopt(db, ruleId, classification, context)`**: the next version = copy of the current `proposed` version (at intake
@@ -689,6 +693,7 @@ of a short PIN could be brute-forced.
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13), `src/trust/grounds.ts` and `src/config/feeders.ts` (the trust ground `operator-self`, architecture.md §17.3, V7b) |
 | `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts); `adopt.ts` also `src/trust/asks.ts` (closes an open ask as `adopted`, architecture.md §17.6) |
 | `src/decision/policy/source-refresh.ts` | slice F, feeders.md §13: `storeAndRefresh`, writer of `feeder-refresh@` versions | the above, `domain/sources.ts`, `domain/quote-check.ts`, `graph/links.ts`, `graph/resolve.ts`, `db/passages.ts` (D403), security (injection signals) |
+| `src/decision/policy/trust-refresh.ts` | the trust follow-up (architecture.md §17.5, V7c): `rerunTrust`, writer of `trust-refresh:reclassify` versions | the above, `domain/kinds/stored-request.ts`, `src/trust/supported.ts` (the judge's kept `supported`), `src/trust/rerun-schemas.ts`; called by `src/main.ts` for `POST /ops/trust/:scope/rerun` |
 | `src/http/routes/retract.ts` | `POST /v1/rules/:id/retract` | auth, decision/policy |
 | `src/mcp/tools/rule-retract.ts` | `rule_retract` | decision/policy |
 | `src/ops/cli-commands.ts` (dispatched from `cli-run.ts`, as `export`) | `rule retract` | config, domain (`parseRuleRef`), security (`model-output.ts`) |
@@ -710,7 +715,8 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and
   `src/decision/policy/retract.ts` (`'superseded'`), and `src/decision/policy/source-refresh.ts` (the literal `feeder-refresh@`
-  only there and in migrations, feeders.md §5.5); `INSERT INTO decision` only in `decide.ts`,
+  only there and in migrations, feeders.md §5.5), and `src/decision/policy/trust-refresh.ts` (`'proposed',
+  'trust-refresh:reclassify'`, no `decision` row of its own; architecture.md §17.5, V7c); `INSERT INTO decision` only in `decide.ts`,
   `adopt.ts` (`'auto'`), `retract.ts` (`'retract'`) and migrations; `rejected_fts` never in
   `src/decision/policy/**`; the three new tables per §7.2.
 - **AT4** unchanged regex; the tool list is exactly 15 names; no tool input schema has a key

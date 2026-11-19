@@ -39,6 +39,8 @@ const NO_SCORE: JevClient = { score: () => Promise.resolve({ ok: false, reason: 
 import { randomSecret } from "../support/secrets.js";
 import { NO_STAGES } from "../../src/search/search.js";
 import { memoryOps } from "../../src/memory/ops.js";
+import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
+import { searchSettings } from "../../src/domain/rules.js";
 import type { ExtractionModel } from "../../src/contracts/extraction.js";
 
 export const PUBLIC_URL = "https://groundnote.example.org";
@@ -160,7 +162,14 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
       configured: startup.config.scopes.map((s) => s.name),
       vectorIndex: null,
       sealed: null,
-      trust: { lexical: DEFAULT_OPTIONS, approval: startup.config.approval, publicUrl: startup.config.public_url, agentApplicationEmails: new Set() },
+      trust: {
+        lexical: DEFAULT_OPTIONS,
+        approval: startup.config.approval,
+        publicUrl: startup.config.public_url,
+        agentApplicationEmails: new Set(),
+        rerun: (db, scope, after) =>
+          rerunTrust(db, scope, { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate }, after),
+      },
     keyDir,
       feeders,
       memory: memoryOps({ config: startup.config, ops: ops.db, scopes, stages: NO_STAGES, extraction: memory.extractionSettings, evalDir: startup.env.evalDir, dataDir: startup.env.dataDir, snapshot: vacuumInto, runners: memory.runners, logins: memory.logins, connectorEnv: memory.connectorEnv, probe: options.probe ?? null, now, log }),

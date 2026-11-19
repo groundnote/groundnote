@@ -10441,11 +10441,40 @@ and 3 (mode `manual`): a ground of 17.3 or 17.4 holds → `auto`, reasons `[]`, 
 
 **Trust follow-up** (`src/decision/policy/trust-refresh.ts`, new): after (a) a new `source_sighting` with folder `sent`,
 (b) a new `corroboration_check` with verdict `independent`, (c) `POST /ops/trust/:scope/rerun` (CLI
-`groundnote trust rerun <scope>`, backlog), every open proposal concerned is classified again at its current version
+`groundnote trust rerun <scope> [--after <seq>]`, built in V7c-1), every open proposal concerned is classified again at its current version
 and resolved; on `auto` `adopt()` runs as in intake. Never for a version a person decided or reviewed, a redacted one,
 one with `supersedes`, one with a mandatory exception or an open conflict. This is the second exception to "a proposal
 that went to review is never adopted later" (approval-modes.md §2, beside slice F); V7 writes it there and names
 `trust-refresh.ts` in invariant 2.
+
+As built (V7c-1, 2026-11-19): `rerunTrust` (`src/decision/policy/trust-refresh.ts`) runs for (c) only; (a) follows in
+V7c-2, (b) with V8/V9. It reads at most 200 open proposals of the scope in `rule.seq` after the request's `after`
+(`next_after` names the next start, so proposals that stay never block the rest): open as in every queue (`open_proposal`,
+not replaced, not expired, D393), never anything but `proposed`, no `decision`, not waiting for the judge, no
+`supersedes`, not redacted. It writes only an
+adoption by the ground: an `auto` by mode or class, a mandatory exception or a failed ground write nothing, the answer
+counts them per first failing basis. `classification` holds one row per version, so the ground's verdict gets a version
+of its own: a `proposed` copy with reason `trust-refresh:reclassify` by `policy@<ruleset>`, which scope 0062 admits in
+`rule_version_transition` and `rule_version_trust_refresh` checks column by column; `adopt()` confirms it. Condition 7
+reads the judge's `supported` from `quote_supported` (scope 0062, `src/trust/supported.ts`): `KindsProposalPort.settle`
+keeps it for the source version whose window the judge saw, and only when that window showed the own text alone
+(`ownTextOnly`, its header then without the title, a reply's title being the customer's subject), so a verdict on the
+whole mail never carries the ground after a later switch to `operator-self` (S6); a version that came in while the judge
+ran makes the verdict count as not supported, in `decide` too, and a newer source version needs the judge again. A
+dismissed ask (17.6) writes no decision, so the follow-up still reads its proposal. A proposal filed through intake alone never met the judge and is never
+adopted. A rule a ground adopted that a source refresh sends back to review was confirmed once and needs a person.
+
+```sql
+-- V7c-1, scope 0062
+CREATE TABLE quote_supported (
+  rule_id TEXT NOT NULL, rule_version INTEGER NOT NULL CHECK (rule_version >= 1),
+  source_version INTEGER NOT NULL CHECK (source_version >= 1),
+  judged_at TEXT NOT NULL CHECK (judged_at GLOB '????-??-??T??:??:??*Z'),
+  PRIMARY KEY (rule_id, rule_version),
+  FOREIGN KEY (rule_id, rule_version) REFERENCES rule_version(rule_id, version)) WITHOUT ROWID;  -- append-only
+-- rule_version_transition: a proposed version after the first also with reason 'trust-refresh:reclassify' by 'policy@*';
+-- rule_version_trust_refresh: then status proposed after proposed, every content column unchanged
+```
 
 Migration (V6) rebuilds `classification` and `decision` by the procedure of 0004 (ids, `sqlite_sequence`, triggers,
 `foreign_key_check` empty): `classification` + `trust TEXT CHECK (trust IS NULL OR trust IN ('operator-self','two-sources'))`,
@@ -10900,9 +10929,11 @@ Cut into three (2026-11-19): **V7a** the proof of a sighting and the declaration
 declaration rows of `test/config/approval.test.ts`, `operator-mailboxes` in `test/ops/doctor-approval.test.ts`);
 **V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption when the quote judge settles a
 held proposal, scope 0061 `text_form`; built 2026-11-19, `test/trust/operator-self.test.ts`, `test/trust/own-text.test.ts`,
-`test/db/migrations-0061.test.ts`); **V7c** the trust follow-up with `POST /ops/trust/:scope/rerun` and
-`groundnote trust rerun`, and the display of `trust_bases` on the asks page (17.1.4, 17.7: V7b stores them, nothing reads
-them yet).
+`test/db/migrations-0061.test.ts`); **V7c** the trust follow-up, cut into three: **V7c-1** `POST
+/ops/trust/:scope/rerun`, `groundnote trust rerun` and the kept `supported` (scope 0062; built 2026-11-19, "the trust
+follow-up" in `test/trust/operator-self.test.ts`, `test/trust/trust-rerun-ops.test.ts`, `test/db/migrations-0062.test.ts`);
+**V7c-2** the follow-up after a new `sent` sighting; **V7c-3** the display of `trust_bases` on the asks page (17.1.4,
+17.7: V7b stores them, nothing reads them yet).
 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin
 `deterministic` and the `evidenceOf` change: `src/domain/kinds/same-statement.ts:70`, `proposal-port.ts:235-300`,

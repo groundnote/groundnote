@@ -6,6 +6,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake, type IntakeResult } from "../../src/decision/policy/intake.js";
+import { rerunTrust, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -186,8 +187,36 @@ describe("operator-self after the judge (architecture.md §17.3, §17.5, option 
     expect(own.windows[0]).toContain(OWN_QUOTE);
     expect(own.windows[0]).not.toContain(CUSTOMER_QUOTE);
     expect(own.windows[0]).not.toContain("schrieb");
+    // V7c security review S3: a reply's title is the customer's subject, so the own-text window leaves it out.
+    expect(own.windows[0]).not.toContain("Title:");
     const without = await settled(scope(), config({ scopes: { acme: { mode: "manual" } } }), { support: "supported", confidence: 0.9 });
     expect(without.windows[0]).toContain(CUSTOMER_QUOTE);
+    expect(without.windows[0]).toContain("Title: Verpackung Haken");
+  });
+
+  it("V7c security review S4: a source version that comes in while the judge runs voids its supported", async () => {
+    const db = scope();
+    const c = config();
+    if (c.approval === undefined) throw new Error("approval missing");
+    const judge: QuoteSupportPort = {
+      judge: () => {
+        const newer = SourceRequest.parse({
+          scope: "acme",
+          source: { kind: "mail", id: MAIL, title: "Verpackung Haken", occurred_at: "2026-03-12T09:00:00Z", sender: `Anna Beispiel <${ANNA}>`, thread: MAIL, link: null },
+          text: `${TEXT}\nP.S. Gilt ab Montag.`,
+          attachments: [],
+        });
+        const stored = storeSource(db, newer, { feeder: FEEDER, now: NOW });
+        if (!stored.ok) throw new Error(stored.conflict);
+        return Promise.resolve({ support: "supported", confidence: 0.9 });
+      },
+    };
+    const port = kindsPort({ db, judge, approval: c.approval, feeders: c.feeders });
+    const waiting = await port.propose(entry("Schwarze Haken einzeln verpackt liefern.", OWN_QUOTE));
+    if (waiting.outcome !== "waiting") throw new Error(`expected waiting, got ${waiting.outcome}`);
+    expect(await port.settle(waiting.ref, 0)).toMatchObject({ status: "proposed" });
+    expect(classificationOf(db).trust_bases).toEqual(["self-no-sighting"]);
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(0);
   });
 
   it("a judge that is off proves no support: the ground fails with self-not-supported", async () => {
@@ -315,5 +344,123 @@ describe("operatorSelf, the conditions read alone", () => {
 describe("the config asks the judge where the ground is on", () => {
   it("trust-operator-without-support: operator-self in a scope without quote support refuses the start", () => {
     expect(() => config({}, {})).toThrow(/approval\.scopes\.acme\.trust: trust-operator-without-support/);
+  });
+});
+
+describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
+  const SUPPORTED = { support: "supported", confidence: 0.9 } as const;
+  const rerun = (db: Db, c: Config) =>
+    rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) });
+  const sentLater = (db: Db, sourceVersion = 1) => {
+    insert(db, "source_sighting", { source_id: MAIL, source_version: sourceVersion, feeder: FEEDER, mailbox: ANNA, folder: "sent", first_seen_at: NOW.toISOString(), proof: "gmail-account", text_form: "plain" });
+  };
+  const counts = (db: Db) => ({
+    classifications: db.prepare("SELECT count(*) FROM classification").pluck().get(),
+    decisions: db.prepare("SELECT count(*) FROM decision").pluck().get(),
+  });
+
+  it("adopts a proposal the judge found supported once its Sent sighting arrives; the judge's verdict is kept for that source version", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    const { result, classification } = await settled(db, c, SUPPORTED);
+    expect(result).toMatchObject({ status: "proposed" });
+    expect(classification.trust_bases).toEqual(["self-no-sighting"]);
+    expect(db.prepare("SELECT rule_version, source_version FROM quote_supported").all()).toEqual([{ rule_version: 1, source_version: 1 }]);
+    sentLater(db);
+    const answer = rerun(db, c);
+    expect(answer).toMatchObject({ scope: "acme", grounds: ["operator-self"], examined: 1, held: {}, next_after: null });
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    expect(answer.adopted).toEqual([`rule/${ruleId}@3`]);
+    expect(classificationOf(db)).toEqual({ mode: "manual", outcome: "auto", basis: "trust-operator-self", trust: "operator-self", trust_bases: [] });
+    expect(db.prepare("SELECT version, status, reason, substr(changed_by, 1, 7) AS by FROM rule_version ORDER BY version").all()).toEqual([
+      { version: 1, status: "proposed", reason: expect.any(String) as unknown, by: expect.any(String) as unknown },
+      { version: 2, status: "proposed", reason: "trust-refresh:reclassify", by: "policy@" },
+      { version: 3, status: "confirmed", reason: expect.stringContaining("auto-adopted") as unknown, by: "policy@" },
+    ]);
+    expect(db.prepare("SELECT version FROM classification ORDER BY id").pluck().all()).toEqual([1, 2]);
+    expect(db.prepare("SELECT version, new_version, origin, mode FROM decision").all()).toEqual([{ version: 2, new_version: 3, origin: "auto", mode: "manual" }]);
+    expect(basisOf(db, { rule_id: ruleId, version: 3, status: "confirmed" })).toBe("operator_self");
+    expect(rerun(db, c)).toMatchObject({ examined: 0, adopted: [] });
+  });
+
+  it("without the judge's supported nothing is adopted and nothing is written", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, { support: "unsupported", confidence: 0.9 });
+    sentLater(db);
+    const before = counts(db);
+    expect(rerun(db, c)).toMatchObject({ examined: 1, adopted: [], held: { "self-not-supported": 1 } });
+    expect(counts(db)).toEqual(before);
+  });
+
+  it("a verdict on an older version of the source does not count for the newer one", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, SUPPORTED);
+    const newer = SourceRequest.parse({
+      scope: "acme",
+      source: { kind: "mail", id: MAIL, title: "Verpackung Haken", occurred_at: "2026-03-12T09:00:00Z", sender: `Anna Beispiel <${ANNA}>`, thread: MAIL, link: null },
+      text: `${TEXT}\nP.S. Gilt ab Montag.`,
+      attachments: [],
+    });
+    const stored = storeSource(db, newer, { feeder: FEEDER, now: NOW });
+    if (!stored.ok) throw new Error(stored.conflict);
+    sentLater(db, 2);
+    expect(rerun(db, c)).toMatchObject({ adopted: [], held: { "self-not-supported": 1 } });
+  });
+
+  it("keeps no verdict where the judge saw more than the own text, so a later switch to operator-self cannot use it (S6)", async () => {
+    const db = scope({ folder: "received" });
+    const off = config({ scopes: { acme: { mode: "manual" } } });
+    await settled(db, off, SUPPORTED);
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(0);
+    sentLater(db);
+    expect(rerun(db, config())).toMatchObject({ examined: 1, adopted: [], held: { "self-not-supported": 1 } });
+  });
+
+  it("never adopts by mode or class: in mode classified a proposal held by the daily limit stays", async () => {
+    const db = scope({ folder: "received" });
+    const c = config({ mode: "classified", max_auto_per_day: 0, scopes: { acme: { mode: "classified", trust: ["operator-self"] } } });
+    await settled(db, c, { support: "unsupported", confidence: 0.9 });
+    const before = counts(db);
+    expect(rerun(db, config({ mode: "classified", scopes: { acme: { mode: "classified", trust: ["operator-self"] } } }))).toMatchObject({ adopted: [], held: { "self-no-sighting": 1 } });
+    expect(counts(db)).toEqual(before);
+  });
+
+  it("a scope without a ground reads nothing", async () => {
+    const db = scope({ folder: "received" });
+    const off = config({ scopes: { acme: { mode: "manual" } } });
+    await settled(db, off, SUPPORTED);
+    expect(rerun(db, off)).toEqual({ scope: "acme", grounds: [], examined: 0, adopted: [], held: {}, next_after: null });
+  });
+
+  it("V7c security review S2, S5: an expired proposal and one a person reviewed are not read", async () => {
+    const expired = scope({ folder: "received" });
+    const c = config();
+    await settled(expired, c, SUPPORTED);
+    const ruleId = expired.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    insert(expired, "proposal_expiry", { rule_id: ruleId, version: 1, expired_at: NOW.toISOString(), ttl_days: 14 });
+    sentLater(expired);
+    expect(rerun(expired, c)).toMatchObject({ examined: 0, adopted: [] });
+
+    const reviewed = scope({ folder: "received" });
+    await settled(reviewed, c, SUPPORTED);
+    const reviewedId = reviewed.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    insert(reviewed, "decision", { rule_id: reviewedId, version: 1, kind: "review", origin: "grant", decided_by: "person:anna@example.org", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "geprüft", new_version: null, mode: null, classification_id: null });
+    sentLater(reviewed);
+    expect(rerun(reviewed, c)).toMatchObject({ examined: 0, adopted: [] });
+  });
+
+  it("V7c security review S1: a run over the limit names where the next starts, and held proposals do not block it", () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    for (let i = 0; i < TRUST_RERUN_LIMIT + 2; i += 1) {
+      addRule(db, { status: "proposed", statement: `Haken-Regel Nummer ${String(i)} für den Versand.`, sourceId: MAIL, quote: OWN_QUOTE, timestampS: null });
+    }
+    const first = rerun(db, c);
+    expect(first.examined).toBe(TRUST_RERUN_LIMIT);
+    expect(first.next_after).not.toBeNull();
+    const second = rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) }, first.next_after ?? 0);
+    expect(second).toMatchObject({ examined: 2, next_after: null });
   });
 });

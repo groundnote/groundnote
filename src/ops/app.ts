@@ -11,6 +11,7 @@ import { z } from "zod";
 import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
 import { weeklyList } from "../trust/weekly.js";
+import { TrustRerunRequest, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -122,6 +123,8 @@ export interface OpsDeps {
     publicUrl: string;
     /** `access.agent_emails` in `cloudflare-access` mode (`agentApplicationEmails`), empty otherwise. */
     agentApplicationEmails: ReadonlySet<string>;
+    /** The trust follow-up of one open scope (architecture.md §17.5, `POST /ops/trust/:scope/rerun`). */
+    rerun: (db: Db, scope: string, after: number) => TrustRerunAnswer;
   };
 }
 
@@ -774,6 +777,26 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
       throw error;
     }
     return c.json(weeklyList([{ scope: scope.data, db }], deps.now(), deps.facts.zone, deps.trust.publicUrl), 200);
+  });
+
+  // The trust follow-up of one scope (§17.5, V7c): open proposals a ground now carries are adopted, nothing else changes.
+  app.post("/ops/trust/:scope/rerun", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const body = await readJson(c);
+    const request = body.ok ? TrustRerunRequest.safeParse(body.value) : undefined;
+    if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    const answer = deps.trust.rerun(db, scope.data, request.data.after);
+    if (answer.adopted.length > 0) deps.scopes.recordWrite(scope.data);
+    deps.log.info("trust-rerun", { scope: scope.data, after: request.data.after, examined: answer.examined, adopted: answer.adopted.length, next_after: answer.next_after });
+    return c.json(answer, 200);
   });
 }
 

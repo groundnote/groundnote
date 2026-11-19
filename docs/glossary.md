@@ -322,6 +322,7 @@ both readable by the service.
 | Bestätigungsanfrage · Anfrage zurückstellen | ask (`trust_ask`, MCP `rule_ask_operator`) · dismiss (`POST /approval/asks/:id/dismiss`) | files a request, confirms nothing; outcomes `confirmed`, `rejected`, `dismissed`, `adopted` |
 | Nutzung · Nutzungszähler | use (pair of grant and zone day) · use count (`uses`, `uses_7d`) | counted from `search_log`, stored nowhere (§17.7) |
 | Wochenliste | weekly list (`WeeklyList`; MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`) | at most ten most used unconfirmed statements |
+| Vertrauens-Nachlauf | trust follow-up (`rerunTrust`, `POST /ops/trust/:scope/rerun`, `groundnote trust rerun`) | adopts open proposals a trust ground carries now (architecture.md §17.5) |
 | Hinweis-Grenze: „Unbestätigte Aussagen sind Hinweis, nie allein Grundlage für Geld, Frist oder Außenwirkung.“ | `TRUST_LIMIT` | English text verbatim in §17.6 |
 | Anteil falscher unbestätigter Treffer | `unconfirmed_wrong` | wrong = a person's later reject or revoke (§17.8) |
 | Bestätigen beim Gebrauch (durch den Betreiber) | attest (`attest()` in `src/decision/attest.ts`; MCP `rule_attest`, CLI `groundnote rule attest`) | person grants only; MCP needs the person's own answer by elicitation, the CLI a terminal (§17.6) |
