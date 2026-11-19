@@ -98,7 +98,7 @@ describe("one-off in classification and resolution", () => {
     }) as ProposalRequest;
   const outcome = (statement: string) => {
     const classification = classifyFacts(request(statement), internal, [], approval);
-    return { classification, resolution: resolve(classification, effectivePolicy(config, "acme"), false) };
+    return { classification, resolution: resolve(classification, effectivePolicy(config, "acme"), false, null) };
   };
 
   it("holds a one-off for a person in mode autonomous, with the reason one-off and the anchor among the patterns", () => {

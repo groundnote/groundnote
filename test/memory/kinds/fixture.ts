@@ -1,4 +1,5 @@
 import { ApprovalConfig } from "../../../src/config/approval.js";
+import type { FeederConfig } from "../../../src/config/feeders.js";
 import { parseConfig } from "../../../src/config/file.js";
 import type { EntryProposal, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -44,7 +45,7 @@ export function closeAll(opened: Stores[]): void {
   for (const s of opened.splice(0)) closeStores(s);
 }
 
-export function intakeContext(grant: string, canRead: boolean, approval: ApprovalConfig | undefined, logs: string[] = []): IntakeContext {
+export function intakeContext(grant: string, canRead: boolean, approval: ApprovalConfig | undefined, logs: string[] = [], feeders: readonly FeederConfig[] = []): IntakeContext {
   return {
     channel: "mcp",
     grantId: grant,
@@ -53,6 +54,7 @@ export function intakeContext(grant: string, canRead: boolean, approval: Approva
     publicUrl: "https://groundnote.example.org",
     search: SETTINGS,
     approval,
+    feeders,
     release: undefined, log: jsonLogger((line) => logs.push(line), () => NOW),
   };
 }
@@ -70,6 +72,8 @@ export interface PortOptions {
   logs?: string[];
   /** Stands in for the runtime's link filing. */
   links?: FileProposalLink;
+  /** The configured feeders, which condition 3 of `operator-self` reads (architecture.md §17.3). */
+  feeders?: readonly FeederConfig[];
 }
 
 export function kindsPort(options: PortOptions): KindsProposalPort {
@@ -77,8 +81,8 @@ export function kindsPort(options: PortOptions): KindsProposalPort {
   return new KindsProposalPort({
     open: () => options.db,
     context: (proposal: EntryProposal) =>
-      intakeContext(proposal.origin.by === "agent" ? proposal.origin.grant : "service:extraction", proposal.origin.by === "extraction" || proposal.origin.can_read, approval, options.logs),
-    settleContext: () => ({ ...intakeContext("service:policy", true, approval), channel: "mcp", ...(options.settleNow === undefined ? {} : { now: options.settleNow() }) }),
+      intakeContext(proposal.origin.by === "agent" ? proposal.origin.grant : "service:extraction", proposal.origin.by === "extraction" || proposal.origin.can_read, approval, options.logs, options.feeders),
+    settleContext: () => ({ ...intakeContext("service:policy", true, approval, [], options.feeders), channel: "mcp", ...(options.settleNow === undefined ? {} : { now: options.settleNow() }) }),
     extractionGrant: "service:extraction",
     judge: options.judge,
     supportOn: () => options.supportOn ?? true,

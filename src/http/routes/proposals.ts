@@ -56,6 +56,7 @@ export function registerProposals(app: App, deps: RouteDeps): void {
           publicUrl: deps.config.public_url,
           search: searchSettings(deps.config),
           approval: deps.config.approval,
+          feeders: deps.config.feeders,
           log: deps.log,
           onQuoteNotFound: () => deps.quoteRefusals.take(caller.grant.id),
           hold: deps.memory.supportOn(request.scope),

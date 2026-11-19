@@ -169,8 +169,10 @@ folder `sent` is Graph `sentitems`, a Gmail message with label `SENT` and withou
 `"role": "sent"` (default `"received"`; give your Sent folder that role). The start is refused when an operator mailbox is read
 by no feeder with its sent folder (`operator-mailbox-unread`: a Graph mailbox with `sentitems`, a Gmail feeder whose `labels`
 hold `SENT`, an IMAP feeder with a `sent` folder whose `username` is its `mailbox`), when a scope names `operator-self` without an operator mailbox
-(`trust-operator-without-mailbox`), when it names a ground twice (`trust-duplicate`) and when an address stands twice in `operator_mailboxes` (`operator-mailbox-duplicate`). Until the grounds are built (§17.10 V7,
-V9) the switch changes nothing. A note of the folder `sent` counts only with its proof: Graph compares the
+(`trust-operator-without-mailbox`), when it names `operator-self` without `"support"` in `memory.scopes.<s>.jev_uses`
+(`trust-operator-without-support`: the quote-support judge must find each statement supported by its quote), when it names a ground twice (`trust-duplicate`) and when an address stands twice in `operator_mailboxes` (`operator-mailbox-duplicate`).
+`operator-self` adopts a statement only when it quotes your own text of a mail sighted in your Sent folder, read as plain
+text (a mail sent as HTML only does not count), and the judge found it supported; `two-sources` changes nothing until V9. A note of the folder `sent` counts only with its proof: Graph compares the
 message's folder id with the id of the Sent folder, the delegated Graph feeder lists that folder with the signed-in owner's token, Gmail's profile must name the
 configured mailbox, and the IMAP server must flag the folder `\Sent` itself (SPECIAL-USE, RFC 6154; a name like "Sent" is not enough); without the proof the mail is stored but not noted as
 sent. Notes written before this proof existed never count. An IMAP feeder notes only when its `username` is its `mailbox`.
@@ -180,8 +182,12 @@ sent. Notes written before this proof existed never count. An IMAP feeder notes 
   "mode": "manual",
   "operator_mailboxes": [{ "address": "anna@example.org", "senders": "person-only" }],
   "scopes": { "sales": { "mode": "manual", "trust": ["operator-self"] } }
-}
+},
+"memory": { "scopes": { "sales": { "jev_uses": ["support"] } } }
 ```
+
+Quote support sends quote windows to the scope's reranker provider (`jev_uses`, [memory](memory.md)), so the scope needs
+`reranker: true` and that provider in `providers_allowed`.
 
 `Mail.Read` (Application) reads every mailbox of the tenant: limit the app in Exchange to the configured mailboxes (the setup script
 does it with RBAC for Applications, [m365.md](m365.md) §2).

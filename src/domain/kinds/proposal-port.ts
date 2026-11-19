@@ -4,8 +4,8 @@ import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, Quot
 import type { Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
 import { classify } from "../../decision/policy/classify.js";
-import { fileScreened, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
-import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../../config/approval.js";
+import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
+import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
 import { endLinksFrom } from "../../graph/links.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
@@ -319,11 +319,16 @@ export class KindsProposalPort implements ProposalPort {
     const window: SupportWindow =
       rationale !== null && quoteFromAttachment(db, row.source_id, rationale)
         ? { from: "attachment" }
-        : (this.deps.window ?? supportWindow)(db, { sourceId: row.source_id, quote: row.quote, canRead: row.can_read === 1 });
+        : (this.deps.window ?? supportWindow)(db, {
+            sourceId: row.source_id,
+            quote: row.quote,
+            canRead: row.can_read === 1,
+            ownTextOnly: trustGroundsOf(this.deps.settleContext(parsed.scope).approval, parsed.scope).includes("operator-self"),
+          });
     const verdict = await this.deps.judge.judge({ ...window, scope: parsed.scope, statement: row.statement });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };
-    return db.transaction(() => this.decide(db, parsed.scope, parsed.id, effect === "person"))();
+    return db.transaction(() => this.decide(db, parsed.scope, parsed.id, effect === "person", verdict.support === "supported"))();
   }
 
   /**
@@ -350,7 +355,7 @@ export class KindsProposalPort implements ProposalPort {
   }
 
   /** Classifies and resolves now, as intake would have; `held` adds the exception `quote-support`. */
-  private decide(db: Db, scope: string, ruleId: string, held: boolean): ProposalResult {
+  private decide(db: Db, scope: string, ruleId: string, held: boolean, supported: boolean): ProposalResult {
     const row = this.waitingRow(db, ruleId);
     if (row === undefined) return NOT_WAITING;
     db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
@@ -360,10 +365,12 @@ export class KindsProposalPort implements ProposalPort {
     const raised = new Set<MandatoryException>(found.exceptions);
     if (held) raised.add("quote-support");
     const classification = { ...found, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)) };
-    const resolution = resolveWithLimit(db, classification, scope, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit: () => undefined });
+    // `effect` none also follows a judge that is off; only `supported` binds the statement to the quote (option A).
+    const ground = groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders, supported });
+    const resolution = resolveWithLimit(db, classification, scope, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit: () => undefined, ground });
     const classificationId = insertClassification(db, ruleId, 1, classification, resolution, context.now);
     const exception = reportedException(classification.exceptions);
-    if (resolution.outcome === "review" || resolution.mode === "manual") return { outcome: "created", ref: ruleRef(ruleId, 1), status: "proposed", exception };
+    if (resolution.outcome === "review" || (resolution.mode === "manual" && resolution.trust === undefined)) return { outcome: "created", ref: ruleRef(ruleId, 1), status: "proposed", exception };
     const adopted = adopt(db, ruleId, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release });
     return { outcome: "created", ref: adopted, status: "confirmed", exception: null };
   }

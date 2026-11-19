@@ -8,7 +8,7 @@ import { buildRawMailRequest, feederName, noteReplaced, openScope, storeRequest,
 import { parseRawMail } from "../mail-parse.js";
 import { FeederCounters } from "../ops-tables.js";
 import { ImapSessionError, MAX_RAW_MAIL_BYTES, realSession, type ImapSession, type OpenSession } from "./session.js";
-import type { Sighting } from "../../trust/sightings.js";
+import type { Sighting, SightingTextForm } from "../../trust/sightings.js";
 
 /**
  * The Proton feeder (docs/memory.md §8): IMAP over the Proton Mail Bridge, one pass per `poll_minutes`.
@@ -107,10 +107,10 @@ export function imapRunner(feeder: ImapFeederConfig, secrets: ImapSecrets, deps:
    * Where the mail was found (architecture.md §17.3, §17.9 S2): only when the login is the mailbox itself, and a
    * folder with `role: "sent"` counts as sent only when the server marks it `\Sent`; otherwise it is not sighted.
    */
-  function sightingOf(folder: Folder): Sighting | null {
+  function sightingOf(folder: Folder, textForm: SightingTextForm): Sighting | null {
     if (feeder.username.toLowerCase() !== feeder.mailbox) return null;
     if (folder.role === "received") return { mailbox: feeder.mailbox, folder: "received" };
-    if (sentFolders.has(folder.path)) return { mailbox: feeder.mailbox, folder: "sent", proof: "imap-special-use" };
+    if (sentFolders.has(folder.path)) return { mailbox: feeder.mailbox, folder: "sent", proof: "imap-special-use", textForm };
     counters.count("sighting-unproven");
     return null;
   }
@@ -158,7 +158,8 @@ export function imapRunner(feeder: ImapFeederConfig, secrets: ImapSecrets, deps:
       return;
     }
     noteReplaced(ingest, feeder.id, "imap-mail", built.replaced);
-    const sighting = sightingOf(folder);
+    // A mail without text has nothing to quote; it counts as not plain, so it never carries a ground.
+    const sighting = sightingOf(folder, mail.textForm ?? "html");
     const outcome = storeRequest(ingest, feeder.id, db, built.request, sighting === null ? {} : { sighting });
     if (outcome.kind === "conflict") {
       refuse("source-conflict");

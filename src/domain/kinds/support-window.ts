@@ -1,6 +1,7 @@
 import type { SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
+import { ownText } from "../../trust/own-text.js";
 import { attachmentHolding, normalizeQuote, quoteFromAttachment, quoteSpan } from "../quote-check.js";
 import { latestSourceVersion, readSourceVersion, type SourceVersion, type VersionSegment } from "../source-read.js";
 
@@ -26,6 +27,11 @@ export interface WindowQuery {
   quote: string;
   /** False for an agent without `read`: retract would tell it what a verdict on hidden text said. */
   canRead: boolean;
+  /**
+   * The scope trusts `operator-self`: the judge sees only the mail's own text (`ownText`), never the quoted customer below,
+   * or a statement of the customer would pass as following from the operator's context (V7b security review, S6).
+   */
+  ownTextOnly: boolean;
 }
 
 /**
@@ -47,7 +53,7 @@ export function supportWindow(db: Db, query: WindowQuery): SupportWindow {
   const header = headerOf(source);
   const span = source.segments.length === 0 ? null : quoteSpan(source.segments, query.quote);
   if (span !== null) return scanned("segments", header, segmentBlocks(source.segments, span), query.quote);
-  const paragraphs = paragraphBlocks(source.excerpt, query.quote);
+  const paragraphs = paragraphBlocks(query.ownTextOnly && source.excerpt !== null ? ownText(source.excerpt) : source.excerpt, query.quote);
   if (paragraphs !== null) return scanned("excerpt", header, paragraphs, query.quote);
   if (attachmentHolding(source.attachments, query.quote) !== null) return { from: "attachment" };
   return scanned("quote", header, [{ quote: true, text: query.quote }], query.quote);

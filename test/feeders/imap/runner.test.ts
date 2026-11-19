@@ -190,8 +190,15 @@ describe("imapRunner: one mail, one source", () => {
   it("a marked Sent folder proves the sighting, read by one LIST per pass", async () => {
     imap.deliver("Sent", rawMail({ id: "out@example.org" }));
     await imapRunner(feederOf(), SECRETS, deps(), imap.open).tick();
-    expect(acme.prepare("SELECT folder, proof FROM source_sighting").all()).toEqual([{ folder: "sent", proof: "imap-special-use" }]);
+    expect(acme.prepare("SELECT folder, proof, text_form FROM source_sighting").all()).toEqual([{ folder: "sent", proof: "imap-special-use", text_form: "plain" }]);
     expect(imap.commands.filter((command) => command.startsWith("LIST"))).toHaveLength(1);
+  });
+
+  it("V7b: a Sent mail of HTML alone is sighted with text_form html (architecture.md §17.3, condition 5)", async () => {
+    const html = ["Message-ID: <h1@example.org>", "Date: Tue, 03 Nov 2026 09:15:00 +0100", "From: Anna Muster <anna@example.org>", "Subject: Haken", "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8", "", "<p>Bitte die Lieferzeit der Haken bis Freitag bestätigen.</p>"];
+    imap.deliver("Sent", Buffer.from(html.join("\r\n"), "utf8"));
+    await imapRunner(feederOf(), SECRETS, deps(), imap.open).tick();
+    expect(acme.prepare("SELECT folder, text_form FROM source_sighting").all()).toEqual([{ folder: "sent", text_form: "html" }]);
   });
 
   it("a login other than the mailbox stores the mail but sights it nowhere (architecture.md §17.3)", async () => {

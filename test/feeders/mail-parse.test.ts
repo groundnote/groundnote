@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { MailId } from "../../src/domain/schemas.js";
-import { mailAuthOf, threadOf } from "../../src/feeders/mail-parse.js";
+import { mailAuthOf, parseRawMail, threadOf } from "../../src/feeders/mail-parse.js";
 
 const RESULT = "mx.example.org; dmarc=pass header.from=example.org";
 const OWN = "mail:<own@example.org>";
@@ -75,5 +75,26 @@ describe("threadOf", () => {
         expect(MailId.safeParse(threadOf([{ name: "References", value: references }, { name: "In-Reply-To", value: reply }], OWN)).success).toBe(true);
       }),
     );
+  });
+});
+
+describe("parseRawMail textForm (architecture.md §17.3, condition 5; V7b security review, blocker 2)", () => {
+  const raw = (lines: readonly string[]) => new TextEncoder().encode(lines.join("\r\n"));
+  const head = ["From: Anna <anna@example.org>", "Message-ID: <form@example.org>", "Date: Thu, 19 Nov 2026 09:00:00 +0000", "MIME-Version: 1.0"];
+  const html = "<p>Eigener Text</p><p>Am 11.03.2026 schrieb Kunde:</p><blockquote>Kundentext</blockquote>";
+
+  it("plain for a text/plain mail and for an alternative with a plain part; html for HTML alone or an empty plain part", () => {
+    expect(parseRawMail(raw([...head, "Content-Type: text/plain; charset=utf-8", "", "Eigener Text", "> Kundentext"]))?.textForm).toBe("plain");
+    expect(parseRawMail(raw([...head, "Content-Type: text/html; charset=utf-8", "", html]))?.textForm).toBe("html");
+    const alternative = (plain: string) => raw([...head, 'Content-Type: multipart/alternative; boundary="b"', "", "--b", "Content-Type: text/plain; charset=utf-8", "", plain, "--b", "Content-Type: text/html; charset=utf-8", "", html, "--b--"]);
+    expect(parseRawMail(alternative("Eigener Text\r\n> Kundentext"))?.textForm).toBe("plain");
+    expect(parseRawMail(alternative(""))?.textForm).toBe("html");
+  });
+
+  it("html when a mixed mail joins a flattened HTML part to its text; null without any text", () => {
+    const mixed = raw([...head, 'Content-Type: multipart/mixed; boundary="m"', "", "--m", "Content-Type: text/plain; charset=utf-8", "", "Eigener Text", "--m", "Content-Type: text/html; charset=utf-8", "", html, "--m--"]);
+    expect(parseRawMail(mixed)?.textForm).toBe("html");
+    const empty = raw([...head, 'Content-Type: multipart/mixed; boundary="m"', "", "--m", "Content-Type: application/pdf", 'Content-Disposition: attachment; filename="a.pdf"', "", "JVBERi0=", "--m--"]);
+    expect(parseRawMail(empty)?.textForm).toBeNull();
   });
 });

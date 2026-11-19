@@ -69,8 +69,8 @@ export interface DecisionView {
   /** The grant id, or `policy@<ruleset>` for an adoption. */
   decidedBy: string;
   origin: "grant" | "auto";
-  /** The approval mode of an adoption; `null` for a decision of a grant. */
-  mode: "autonomous" | "classified" | null;
+  /** The approval mode of an adoption, `manual` when a trust ground adopted it (architecture.md §17.5); `null` for a decision of a grant. */
+  mode: "autonomous" | "classified" | "manual" | null;
   decidedAt: string;
   reason: string | null;
 }

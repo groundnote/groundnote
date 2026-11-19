@@ -1,4 +1,4 @@
-import { effectivePolicy, type ApprovalConfig } from "../../config/approval.js";
+import { effectivePolicy, trustGroundsOf, type ApprovalConfig } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
 import { adoptionMarking } from "../../domain/adoption.js";
 import { ruleRef } from "../../domain/ids.js";
@@ -23,9 +23,13 @@ import { resolve, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
+import type { FeederConfig } from "../../config/feeders.js";
+import { operatorSelf, type GroundVerdict, type TrustSettings } from "../../trust/grounds.js";
 import type { ReleaseLinks } from "../../domain/release-links.js";
 
 export interface IntakeContext extends ProposeContext {
+  /** The configured feeders: condition 3 of `operator-self` counts only a sighting by one that reads the mailbox now. */
+  feeders: readonly FeederConfig[];
   /** Told of a `quote-not-found`, however the proposal came in: such probes have a bucket of their own (D245). */
   onQuoteNotFound?: () => void;
   approval: ApprovalConfig | undefined;
@@ -105,24 +109,34 @@ export function resolveWithLimit(
   db: Db,
   classification: Classification,
   scope: string,
-  context: { approval: ApprovalConfig | undefined; zone: string; now: Date; onLimit: (count: number) => void },
+  context: { approval: ApprovalConfig | undefined; zone: string; now: Date; onLimit: (count: number) => void; ground: GroundVerdict | null },
 ): Resolution {
   const { start, end } = dayBoundsInZone(todayIn(context.zone, context.now), context.zone);
   const adopted = countAuto(db, start, end);
   const limitReached = adopted >= (context.approval?.max_auto_per_day ?? 0);
-  const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached);
+  const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached, context.ground);
   if (resolution.basis === "daily-limit" && !limitLoggedToday(db, start, end)) {
     context.onLimit(adopted);
   }
   return resolution;
 }
 
+/**
+ * The ground `operator-self` of a stored proposal (architecture.md §17.3), null when the scope did not switch it on; read
+ * after the classification, whose mandatory exceptions stop it. `supported`: the quote-support judge answered `supported`.
+ */
+export function groundOf(db: Db, request: ProposalRequest, ruleId: string, classification: Classification, settings: TrustSettings & { supported: boolean }): GroundVerdict | null {
+  if (!trustGroundsOf(settings.approval, request.scope).includes("operator-self")) return null;
+  const source = request.source.kind === "manual" ? null : { id: request.source.id, quote: request.source.quote };
+  return operatorSelf(db, { scope: request.scope, ruleId, source, exceptions: classification.exceptions, supported: settings.supported }, settings);
+}
+
 export function insertClassification(db: Db, ruleId: string, version: number, c: Classification, r: Resolution, now: Date): number {
   const result = db
     .prepare(
       `INSERT INTO classification (rule_id, version, ruleset, mode, classes, exceptions, patterns, detector, sender,
-         sender_basis, model, outcome, reasons, basis, classified_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+         sender_basis, model, outcome, reasons, basis, classified_at, trust, trust_bases)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       ruleId,
@@ -139,6 +153,8 @@ export function insertClassification(db: Db, ruleId: string, version: number, c:
       JSON.stringify(r.reasons),
       r.basis,
       now.toISOString(),
+      r.outcome === "auto" ? (r.trust ?? null) : null,
+      JSON.stringify(r.trustBases ?? []),
     );
   return Number(result.lastInsertRowid);
 }
@@ -227,6 +243,8 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
     approval: context.approval,
     zone,
     now,
+    // No judge ran on this path: a scope with the ground holds its proposals for the judge (`checkTrust`), so here it fails.
+    ground: groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders, supported: false }),
     onLimit: (count) => {
       afterCheck.push(() => {
         context.log.info("approval-daily-limit", { scope: request.scope, count });
@@ -243,8 +261,8 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
       refs: [created.ref],
     };
   }
-  // resolve() never yields auto for mode manual, and a manual source always raises unchecked-quote.
-  if (mode === "manual" || request.source.kind === "manual") throw new Error("auto outcome without a mode or a source");
+  // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.
+  if ((mode === "manual" && resolution.trust === undefined) || request.source.kind === "manual") throw new Error("auto outcome without a mode or a source");
   const ref = adopt(db, ruleId, { id: classificationId, ruleset: classification.ruleset, mode }, { now, lexical: context.search.lexical, release: context.release });
   return {
     ok: true,

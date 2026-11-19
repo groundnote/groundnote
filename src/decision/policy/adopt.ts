@@ -9,7 +9,8 @@ export interface Adoptable {
   /** `classification.id` of the `auto` row the decision rests on. */
   id: number;
   ruleset: string;
-  mode: "autonomous" | "classified";
+  /** `manual` only with a trust ground (architecture.md §17.5; trigger `decision_auto_guard`). */
+  mode: "autonomous" | "classified" | "manual";
 }
 
 export interface AdoptContext {

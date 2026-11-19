@@ -10138,10 +10138,10 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
   the skip's alarm without its once; from round 1 the poll's `pinned` call removed, `due` read anew after each run, no
   log after the run's end, no resend after `503`, and the wait not ended by the run's end (the run hangs).
 
-## 17. Trust levels of statements (E-008, V1–V6 and V7a built, rest proposed)
+## 17. Trust levels of statements (E-008, V1–V6, V7a and V7b built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b, V7c, V8, V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b built 2026-11-19 (`src/trust/own-text.ts`, `src/trust/grounds.ts`, row 2a of `resolve()`, adoption in mode `manual`, `basis` `operator_self`), V7c, V8, V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10314,7 +10314,8 @@ Validator refusals: an address of `operator_mailboxes` that no configured feeder
 `folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail feeder whose `labels` hold `SENT`; an IMAP folder with `role: "sent"` of a feeder whose `username` is its `mailbox`) →
 `operator-mailbox-unread`; `operator-self` in a scope's `trust` with `operator_mailboxes` empty →
 `trust-operator-without-mailbox`; a value twice → `trust-duplicate`; an address twice in `operator_mailboxes` →
-`operator-mailbox-duplicate`; an entry without `senders: "person-only"` → `config-invalid`.
+`operator-mailbox-duplicate`; an entry without `senders: "person-only"` → `config-invalid`; `operator-self` in a scope
+whose `memory.scopes.<s>.jev_uses` lacks `support` → `trust-operator-without-support` (V7b, option A below).
 
 **Signal: the sighting.** The feeder records in which folder of which mailbox it found a mail; that is a fact of the
 operator's own account, not a header. Recorded on every store, a repeat included, since one Message-ID is one source in
@@ -10334,6 +10335,11 @@ ALTER TABLE source_sighting ADD COLUMN proof TEXT
   CHECK (proof IS NULL OR proof IN ('graph-folder','graph-delta','gmail-account','imap-special-use'));
 CREATE TRIGGER source_sighting_sent_proven BEFORE INSERT ON source_sighting
 WHEN (NEW.folder = 'sent') <> (NEW.proof IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'sighting-proof'); END;
+-- V7b, scope 0061: in which form the feeder read the text of a sent mail; NULL for received and for every row of 0060
+ALTER TABLE source_sighting ADD COLUMN text_form TEXT
+  CHECK (text_form IS NULL OR text_form IN ('plain','graph-text','html'));
+CREATE TRIGGER source_sighting_sent_text_form BEFORE INSERT ON source_sighting
+WHEN (NEW.folder = 'sent') <> (NEW.text_form IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'sighting-text-form'); END;
 ```
 
 Folder `sent` is Graph `sentitems` (`src/feeders/graph-delegated.ts`, the folder of the job in `src/feeders/graph-worker.ts`),
@@ -10360,8 +10366,37 @@ older rows); whether mail stored before the upgrade is read again for its folder
 | 2 | the source is `mail`; meeting, chat, Notion and manual stay proposals, confirmable on use (17.6); chat later by the Graph user id (decided, 17.11 item 1) | `self-not-mail` |
 | 3 | a `source_sighting` of the source's current version with folder `sent` and a `proof` (V7a), a mailbox of `operator_mailboxes`, by a feeder that reads that mailbox in the current config | `self-no-sighting` |
 | 4 | the From address of the stored mail equals that mailbox (a cross-check against send-as delegates, never the signal) | `self-from-mismatch` · `self-from-unparsable` |
-| 5 | the quote is found (normalisation of `checkQuote`) in the own text of the current version: the mail text before the first reply or forward marker (`src/trust/own-text.ts`, new: a `>` line, `-----Original Message-----`, a `From:`/`Von:` header block, `On … wrote:`/`Am … schrieb …:`, a forwarded-message line) and not only in an attachment | `self-quote-outside-own-text` |
-| 6 | no mandatory exception and no open conflict | the exception id · `self-conflict` |
+| 5 | the feeder read the text with its lines: a sighting of 3 for that mailbox has `text_form` `plain` or `graph-text`, not `html` (V7b) | `self-text-not-plain` |
+| 6 | the quote is found (normalisation of `checkQuote`) in the own text of the current version: the mail text before the first reply or forward marker (`src/trust/own-text.ts`, new: a `>` line, `-----Original Message-----`, a `From:`/`Von:` header block, `On … wrote:`/`Am … schrieb …:`, a forwarded-message line) and not only in an attachment | `self-quote-outside-own-text` |
+| 7 | the quote-support judge answered `supported` for the statement and its quote (docs/memory.md, "Quote support"; V7b) | `self-not-supported` |
+| 8 | no mandatory exception and no open conflict | the exception id · `self-conflict` |
+
+As built (V7b, 2026-11-19): `operatorSelf` (`src/trust/grounds.ts`) reads the conditions in this order. Condition 3 counts a
+sighting with a `proof` by an owner that `sentReaders` (`src/config/approval.ts`) lists for that mailbox in the current
+config, so a sighting by a removed or reconfigured feeder no longer counts; condition 4 parses the stored `From`
+(`source.sender`, since a mail found in Sent first has no `source_auth`) to exactly one address, a group or a list being
+`self-from-unparsable`; condition 5 reads `source_sighting.text_form` (scope 0061 `sighting-text-form`, a trigger asks every
+`sent` sighting for it): `parseRawMail` (`src/feeders/mail-parse.ts`) answers `html` when some of the text is HTML flattened by
+`htmlToText`, which keeps no line, so no marker could cut a quote off (V7b security review, blocker 2); Graph reads the body
+as text (`graph-text`); a sent sighting of 0060 has none and fails; condition 6 searches the quote with `textPlaces` in
+`ownText` (`src/trust/own-text.ts`; besides the markers above the German forms of Outlook's original-message line and of
+the forward lines, and Apple Mail's `Begin forwarded message:`; the attribution is read in string steps, linear in the
+line), and a search out of budget fails; condition 7 binds the statement to the quote (V7b security review, blocker 1,
+decided by the coordinator 2026-11-19, option A): without it a grant with `propose` or the extraction could pair any
+statement with a greeting of own text; condition 8 reads `conflictsOf(…, "all")`, held proposals included, fail closed.
+The ground holds only when the quote judge settles a held proposal with `supported` (`KindsProposalPort.decide`): intake
+alone reads it with `supported` false, and `trust-operator-without-support` makes every proposal of such a scope wait for
+the judge; never in a source refresh. It needs the configured feeders, which every intake context names
+(`IntakeContext.feeders`). In a scope with `operator-self` the judge's window is cut from `ownText` of the mail text
+(`WindowQuery.ownTextOnly`, `src/domain/kinds/support-window.ts`), so the quoted customer below never stands in the
+context a statement could follow from (V7b security review S6, decided by the coordinator 2026-11-19, option B); a quote
+outside the own text shows the judge the quote alone. Graph's `text_form` follows `body.contentType` of its answer:
+`graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers `supported` for a statement the quote
+does not carry (its own error or an injection in the window, the window's header included, whose title of a reply is the
+customer's subject); the ground then adopts it, as the daily limit allows.
+Residual R8: an attribution line a client wraps onto three or more lines leaves its first lines in the own text.
+Residual R9: the judge reads only the statement; the `details` of a fact or commitment (key, value, due date) are adopted
+with it unchecked against the quote.
 
 ### 17.4 Ground `two-sources`
 
@@ -10423,7 +10458,7 @@ As built (V6): scope `0055-trust-grounds`, the next free number after 0054 on `o
 rebuilt as 0038 rebuilt `link` (stored text through `replaceOnce`, triggers of other tables that name them dropped and
 created again, rows by `rowid`, a count check before the copy goes, `sqlite_sequence` kept at its value even above the
 newest id); `decision_auto_guard` gains its own clause `auto-manual-without-trust`, though the CHECK of `classification`
-and `c.mode = NEW.mode` already imply it. No code writes `trust` or `trust_bases` yet (V7, V9).
+and `c.mode = NEW.mode` already imply it. As built (V7b): `insertClassification` writes `trust` with an `auto` outcome on a ground and `trust_bases` with the first failing id of `operator-self` when the scope switched it on; `two-sources` follows in V9.
 
 ### 17.6 Asking the operator and attesting on use (`rule_ask_operator`, `rule_attest`, `groundnote rule attest`)
 
@@ -10863,8 +10898,11 @@ classification mode `manual`; payment and conflict win; daily limit; the red-tea
 Cut into three (2026-11-19): **V7a** the proof of a sighting and the declaration of the operator mailboxes (scope 0060,
 §17.9 S2; built 2026-11-19, `test/db/migrations-0060.test.ts`, the proof cases of the four feeder tests, the
 declaration rows of `test/config/approval.test.ts`, `operator-mailboxes` in `test/ops/doctor-approval.test.ts`);
-**V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption in intake); **V7c** the
-trust follow-up with `POST /ops/trust/:scope/rerun` and `groundnote trust rerun`.
+**V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption when the quote judge settles a
+held proposal, scope 0061 `text_form`; built 2026-11-19, `test/trust/operator-self.test.ts`, `test/trust/own-text.test.ts`,
+`test/db/migrations-0061.test.ts`); **V7c** the trust follow-up with `POST /ops/trust/:scope/rerun` and
+`groundnote trust rerun`, and the display of `trust_bases` on the asks page (17.1.4, 17.7: V7b stores them, nothing reads
+them yet).
 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin
 `deterministic` and the `evidenceOf` change: `src/domain/kinds/same-statement.ts:70`, `proposal-port.ts:235-300`,

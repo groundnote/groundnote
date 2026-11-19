@@ -2,6 +2,9 @@ import type { EffectivePolicy, MandatoryException, Mode, SensitiveClass } from "
 import { Reason } from "../../domain/proposals.js";
 import type { Classification } from "./classify.js";
 
+/** What a trust ground answered (`src/trust/grounds.ts`): it holds, or the first id that failed. */
+export type GroundAnswer = { holds: true } | { holds: false; basis: string };
+
 /**
  * §5.5: the outward reason of each mandatory exception. `injection` is `review`, so nothing about
  * the detector leaves the approval channel; `access` is `review` too, so the class stays there
@@ -31,15 +34,26 @@ export interface Resolution {
   /** Stored `classification.basis` (§2). */
   basis: string;
   mode: Mode;
+  /** The ground the adoption rests on (`classification.trust`, architecture.md §17.5); only with `auto`. */
+  trust?: "operator-self";
+  /** The first failing id of each enabled ground (`classification.trust_bases`); absent where none was asked. */
+  trustBases?: string[];
 }
 
 const ordered = (found: ReadonlySet<Reason>): Reason[] => Reason.options.filter((r) => found.has(r));
 
 /**
- * §2, first match wins: mandatory exception, mode `manual`, a touched sensitive class set to
- * `review`, the daily limit, else `auto`. The secret (row 1) is refused by intake before.
+ * §2, first match wins: mandatory exception, a trust ground that holds (architecture.md §17.5), mode `manual`, a touched
+ * sensitive class set to `review`, the daily limit, else `auto`. The secret (row 1) is refused by intake before. `ground`
+ * is null where no ground was asked (the ground is off for the scope, or the caller does not evaluate grounds).
  */
-export function resolve(classification: Classification, policy: EffectivePolicy, dailyLimitReached: boolean): Resolution {
+export function resolve(classification: Classification, policy: EffectivePolicy, dailyLimitReached: boolean, ground: GroundAnswer | null): Resolution {
+  const resolved = resolveRows(classification, policy, dailyLimitReached, ground);
+  if (ground === null || ground.holds) return resolved;
+  return { ...resolved, trustBases: [ground.basis] };
+}
+
+function resolveRows(classification: Classification, policy: EffectivePolicy, dailyLimitReached: boolean, ground: GroundAnswer | null): Resolution {
   const { mode } = policy;
   const sensitive = classification.classes.filter((c): c is SensitiveClass => c !== "payment");
   const reviewed = sensitive.filter((c) => policy.classes[c] === "review");
@@ -55,6 +69,11 @@ export function resolve(classification: Classification, policy: EffectivePolicy,
     if (byMode) reasons.add("mode");
     if (reasons.size === 0) throw new Error(`exception ${first} has no outward reason`);
     return { outcome: "review", reasons: ordered(reasons), basis: `exception:${first}`, mode };
+  }
+  if (ground?.holds === true) {
+    // The daily limit holds for a ground too (§17.5); `trust` is written only with the adoption.
+    if (dailyLimitReached) return { outcome: "review", reasons: ["daily-limit"], basis: "daily-limit", mode };
+    return { outcome: "auto", reasons: [], basis: "trust-operator-self", mode, trust: "operator-self" };
   }
   if (mode === "manual") return { outcome: "review", reasons: ["mode"], basis: "mode-manual", mode };
   const firstReviewed = reviewed[0];
