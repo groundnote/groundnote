@@ -151,10 +151,11 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    It writes a new file of mode 0600 and prints the holder's recipient `age1tag1…`, which its enrollment names. Exit 0
    means written; 1 means nothing usable was written (an existing file is never replaced, and a run cut off between
    creating and writing the file leaves it empty: delete that empty file and run again); 2 means a wrong call (the path
-   must be absolute). Check that the plugin reads the same recipient from the file and that the mode is 0600:
+   must be absolute). Check that the plugin of `age.plugin` (installed as below) reads the same recipient from the file
+   and that the mode is 0600:
 
    ```sh
-   age-plugin-se recipients --recipient-type tag -i /Users/holder/.groundnote/age-identity.txt; echo
+   /usr/local/libexec/groundnote/age-plugin-se recipients --recipient-type tag -i /Users/holder/.groundnote/age-identity.txt; echo
    cat recipient.txt
    stat -f %Lp /Users/holder/.groundnote/age-identity.txt
    ```
@@ -167,7 +168,7 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
    is accepted only once over all holders, revoked ones included ([architecture.md §16.9](../architecture.md)). Name it
    in the next standard epoch of each scope as the always-on holder, then `groundnote keyholder disable <old h-id>`. The
    new holder re-seals only what it can open with its own key: values sealed in earlier epochs stay readable only for
-   the recipients of their own epoch (the recovery holder, and the old holder while its screen is unlocked)
+   the recipients of their own epoch (its interactive holders, the recovery holder, and the old holder while its screen is unlocked)
    ([Release on the holder, re-seal](holder-release.md#re-seal)).
 
    The key lives in this Mac's Secure Enclave, usable after the first unlock without Touch ID, so the holder keeps
