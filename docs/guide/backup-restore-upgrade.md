@@ -71,12 +71,12 @@ service and is often run while the container is stopped; then use the throw-away
 
    In Docker, with the container running: `docker exec groundnote sh -c 'mkdir -m 0700 -p /data/restore && groundnote restore --to /data/restore/<scope>.sqlite --scope <scope>'`.
    With the container stopped, run `restore` in a throw-away container on the same volumes. The image runs as user 10001,
-   which owns the volumes, so the result has the right owner. `<config>` is the absolute path of your `groundnote.json` on the host.
+   which owns the volumes, so the result has the right owner. `<config>` is the absolute path of your `groundnote.json` on the host; run it from the directory with the `image-digest.txt` of your install.
 
    ```sh
    docker run --rm -v groundnote-data:/data -v groundnote-backups:/backups -v groundnote-keys:/keys \
      -v <config>:/app/groundnote.json:ro -e GROUNDNOTE_CONFIG=/app/groundnote.json -e GROUNDNOTE_KEY_DIR=/keys \
-     --entrypoint sh groundnote -c 'mkdir -m 0700 -p /data/restore && groundnote restore --to /data/restore/<scope>.sqlite --scope <scope>'
+     --entrypoint sh "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)" -c 'mkdir -m 0700 -p /data/restore && groundnote restore --to /data/restore/<scope>.sqlite --scope <scope>'
    ```
 
 7. To replace a live scope: stop the service, move the result to `<data dir>/scopes/<scope>.sqlite`, remove stale
@@ -183,10 +183,10 @@ A failed upgrade cannot be undone by starting the old program on the migrated fi
 the old service refuses to start on a newer `ops.sqlite` (`schema_version … is newer than the known …`) and locks a scope file with a newer schema
 (`503 scope-locked`, reason `schema-unknown`). So go back to the old program **and** the data from before the upgrade:
 
-1. Stop the new service.
-2. Put the old program back: Docker `cp image-digest-previous.txt image-digest.txt`, then the `docker run` command of your install, which starts the old digest again; bare metal `git checkout <old commit>`, `pnpm install --frozen-lockfile`, `pnpm build`. `<old commit>` is the commit you ran before.
+1. Stop the new service. Docker: `docker stop groundnote && docker rm groundnote`; the volumes stay.
+2. Put the old program back, without starting it yet: Docker `cp image-digest-previous.txt image-digest.txt`, so step 3 and step 4 use the old digest; bare metal `git checkout <old commit>`, `pnpm install --frozen-lockfile`, `pnpm build`. `<old commit>` is the commit you ran before.
 3. Restore `ops.sqlite` and every scope from the copy you set aside in step 12 (put its files back into `backup.directory` first, because later nightly runs overwrote it), as in steps 6 to 8. Rules written after that backup are lost; export or note them first if needed.
-4. Start the service and run `doctor`.
+4. Start the service (Docker: the `docker run` command of your install, which now starts the old digest) and run `doctor`.
 5. Start the backup timer again (`systemctl start groundnote-nightly.timer`, or the timer you set up), so nightly backups resume.
 
 An interrupted start does not leave half a migration in a file: each migration is one transaction. If a start fails midway, fix the cause and start again.
