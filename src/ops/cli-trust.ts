@@ -4,6 +4,7 @@ import { parseRuleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleRefInput, ScopeName } from "../domain/schemas.js";
 import { annotateForeign } from "../security/model-output.js";
 import { TRUST_LIMIT } from "../trust/schemas.js";
+import { TrustRerunAnswer } from "../trust/rerun-schemas.js";
 import { WeeklyList } from "../trust/weekly-schemas.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { apiCredential } from "./cli-credentials.js";
@@ -122,7 +123,32 @@ const trustWeekly: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
+/**
+ * `groundnote trust rerun <scope> [--json]` (§17.5, V7c): the trust follow-up of one scope through the ops route. Adopts
+ * only what a ground carries now; the counts per reason say why the rest stays.
+ */
+const trustRerun: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, after: { type: "string" } } });
+  const scope = ScopeName.safeParse(one(positionals, "<scope>"));
+  if (!scope.success) throw new CommandUsageError("a valid scope name is required");
+  if (values.after !== undefined && !/^\d{1,15}$/.test(values.after)) throw new CommandUsageError("--after takes the next_after of the previous run");
+  const after = values.after === undefined ? 0 : Number(values.after);
+  const answer = TrustRerunAnswer.parse(await callOps(ops, "trustRerun", { params: { scope: scope.data }, body: { after } }));
+  emit(io, values.json, answer, () => {
+    if (answer.grounds.length === 0) {
+      io.stderr(`no trust ground is switched on in ${scope.data}; nothing was read\n`);
+      return;
+    }
+    const more = answer.next_after === null ? "" : `, more remain: run it again with --after ${String(answer.next_after)}`;
+    io.stderr(`${String(answer.examined)} open proposals read, ${String(answer.adopted.length)} adopted${more}\n`);
+    for (const ref of answer.adopted) io.stdout(`adopted ${visible(ref)}\n`);
+    for (const [reason, count] of Object.entries(answer.held)) io.stdout(`held ${String(count)}: ${visible(reason)}\n`);
+  });
+  return EXIT.ok;
+};
+
 export const TRUST_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "rule attest": ruleAttest,
   "trust weekly": trustWeekly,
+  "trust rerun": trustRerun,
 };

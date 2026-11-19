@@ -11,6 +11,8 @@ import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from ".
 import type { Db } from "./db/connection.js";
 import type { ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
+import { rerunTrust } from "./decision/policy/trust-refresh.js";
+import { searchSettings } from "./domain/rules.js";
 import { FeederCounters } from "./feeders/ops-tables.js";
 import { feederWorker, type FeederWorker } from "./feeders/worker.js";
 import { createApp } from "./http/app.js";
@@ -283,7 +285,13 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       feeders,
       sealed,
       channel: channelView,
-      trust: { lexical, approval: config.approval, publicUrl: config.public_url, agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)) },
+      trust: {
+        lexical,
+        approval: config.approval,
+        publicUrl: config.public_url,
+        agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)),
+        rerun: (db, scope, after) => rerunTrust(db, scope, { now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate }, after),
+      },
       memory: memoryOps({
         config,
         ops: ops.db,

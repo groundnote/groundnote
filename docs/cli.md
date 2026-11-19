@@ -85,6 +85,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `grants disable` | `POST /ops/grants/:id/disable` | ops token | ops |
 | `rule attest` | `GET /v1/rules/:id`, then `POST /ops/rules/:scope/:id/attest` | api, then ops token | read; the named person grant needs `decide` |
 | `trust weekly` | `GET /ops/trust/weekly?scope=` | ops token | ops |
+| `trust rerun` | `POST /ops/trust/:scope/rerun` | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -295,6 +296,19 @@ then accesses, then the oldest statement, then the ref), each with trust, statem
 an ask is open and its `approval_url`. A statement the default view holds for a person, a redacted one and one nobody
 used are not listed. Without `--json` the list is printed framed like an MCP answer, statement, quote and source as
 foreign text. The list confirms nothing: confirm on the approval page or with `rule attest`.
+
+### `trust rerun`
+
+```
+groundnote trust rerun <scope> [--after <seq>] [--json]
+```
+
+The trust follow-up of one scope (architecture.md §17.5, V7c) through `POST /ops/trust/:scope/rerun`: every open
+proposal that was never decided, has not expired, does not wait for the quote judge and replaces no rule is classified again, and a
+proposal a trust ground carries now is adopted (`operator-self`: a later sighting in your Sent folder, and the quote
+judge's `supported` for the current version of the source). Nothing else changes: a proposal mode or class would
+adopt stays for a person. The answer names the adopted refs and, per reason, how many stay; at most 200 proposals a
+run, and when more remain `next_after` is the `--after` of the next run. A scope without a ground reads nothing.
 
 ### `entity …`
 

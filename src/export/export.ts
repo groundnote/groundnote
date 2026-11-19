@@ -8,7 +8,7 @@ import { tarGz } from "./tar.js";
 
 /**
  * Tables whose every row goes to history.jsonl: the append-only source of truth of the scope (0001),
- * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421; the operations of 0046, D434; the signed days of 0048, 16.14 4e-1b; the releases and events of 0051, D442; the asks of 0052, D445, whose reason leaves with the rule it names; the sightings of 0055, §17.3, ids, a version, the feeder's mailbox, a folder and a time; the re-seal runs and maps of 0054, 16.19 4j-1, with every column, their statements holding ids, refs, hashes and times, never a label or a value). An allowlist, so a new table is exported
+ * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421; the operations of 0046, D434; the signed days of 0048, 16.14 4e-1b; the releases and events of 0051, D442; the asks of 0052, D445, whose reason leaves with the rule it names; the sightings of 0055, §17.3, ids, a version, the feeder's mailbox, a folder and a time; the judge's kept `supported` of 0062, §17.5, ids, two versions and a time; the re-seal runs and maps of 0054, 16.19 4j-1, with every column, their statements holding ids, refs, hashes and times, never a label or a value). An allowlist, so a new table is exported
  * only after someone decided it belongs there; derived tables (indexes, closure) are rebuilt from these rows and stay out.
  */
 export const EXPORTED_TABLES: readonly string[] = [
@@ -20,7 +20,7 @@ export const EXPORTED_TABLES: readonly string[] = [
   "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke", "sealed_version_dates",
   "sealed_release", "sealed_release_outcome", "sealed_release_delivery", "sealed_event",
   "sealed_reseal_run", "sealed_reseal_run_end", "sealed_reseal_map",
-  "trust_ask", "source_sighting",
+  "trust_ask", "source_sighting", "quote_supported",
 ];
 
 /**
