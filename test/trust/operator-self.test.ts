@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { openAsks } from "../../src/approval/ask-queries.js";
 import type { Config } from "../../src/config/file.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { QuoteSupportVerdict } from "../../src/contracts/extraction.js";
@@ -451,6 +452,28 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const stored = storeSource(db, newer, { feeder: FEEDER, now: later });
     if (!stored.ok) throw new Error(stored.conflict);
     expect(dismissedByPerson(db, ruleId)).toBe(false);
+  });
+
+  it("V8b (coordinator 2026-11-19, option b): the asks page asks the ground at reading, not the stored reason of intake", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, SUPPORTED);
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    const first = openAsk(db, { ruleId, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!first.ok) throw new Error(JSON.stringify(first.refusal));
+    const trust = { approval: c.approval, feeders: c.feeders };
+    const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ({ bases: ask.bases, holds: ask.holds }));
+    expect(shown()).toEqual([{ bases: ["self-no-sighting"], holds: false }]);
+    sentLater(db);
+    // Stored at intake, and stale now: the mail has been seen in the Sent folder since.
+    expect(db.prepare("SELECT trust_bases FROM classification WHERE rule_id = ? ORDER BY id DESC LIMIT 1").pluck().get(ruleId)).toBe('["self-no-sighting"]');
+    expect(shown()).toEqual([{ bases: [], holds: true }]);
+    expect(dismissAsk(db, first.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    const later = new Date(NOW.getTime() + 8 * 86_400_000);
+    const second = openAsk(db, { ruleId, version: 1, askedBy: "agent:2", kind: "agent", reason: "Brauche die Regel erneut", now: later, zone: "Europe/Berlin" });
+    if (!second.ok) throw new Error(JSON.stringify(second.refusal));
+    expect(shown()).toEqual([{ bases: ["ask-dismissed"], holds: false }]);
+    expect(openAsks(db, "acme", NOW, "Europe/Berlin", { approval: undefined, feeders: [] }).map((ask) => ask.bases)).toEqual([[]]);
   });
 
   it("V7c-2: a later sent sighting adopts on the next pass, once; a received one and a pass without news read nothing", async () => {

@@ -31,7 +31,7 @@ describe("the asks page takes bounded time (§17.6, §17.7)", () => {
       }
     })();
     const before = referenceRuns(wall);
-    const { value, ms } = timed(() => openAsks(acme, NOW, "Europe/Berlin"));
+    const { value, ms } = timed(() => openAsks(acme, "acme", NOW, "Europe/Berlin", { approval: undefined, feeders: [] }));
     const limit = timing(ms, wall, before);
     expect(value).toHaveLength(ASK_SCOPE_OPEN);
     expect(value.every((ask, i) => i === 0 || (value[i - 1]?.uses7d ?? 0) >= ask.uses7d)).toBe(true);

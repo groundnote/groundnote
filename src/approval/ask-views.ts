@@ -47,7 +47,7 @@ function isKnownGround(basis: string): basis is keyof typeof GROUND_FAILED {
   return Object.hasOwn(GROUND_FAILED, basis);
 }
 
-function groundFailed(basis: string): string | null {
+export function groundFailed(basis: string): string | null {
   if ((MANDATORY_EXCEPTIONS as readonly string[]).includes(basis)) return null;
   return isKnownGround(basis) ? GROUND_FAILED[basis] : basis;
 }
@@ -97,7 +97,7 @@ export function dismissForm(viewer: Viewer, scope: string, ask: Pick<AskView, "i
   return html`<form method="post" action="/approval/asks/${ask.id}/dismiss"><input type="hidden" name="scope" value="${scope}"><input type="hidden" name="csrf" value="${viewer.csrf}"><button class="quiet" type="submit">Dismiss request</button></form>`;
 }
 
-/** Why no ground held: the level, its basis, the conflicts, the mandatory exceptions and the failed grounds (V7c-3). */
+/** Why no ground held: the level, its basis, the conflicts, the mandatory exceptions and the ground as it stands now (V8b). */
 function whyUnconfirmed(ask: OpenAskView): Html {
   const trust = ask.trust;
   const level =
@@ -107,9 +107,13 @@ function whyUnconfirmed(ask: OpenAskView): Html {
           trust.conflicts.length > 0 || trust.held_conflicts !== undefined || trust.more_conflicts === true ? html`; other statements oppose it` : html``
         }.`;
   const held = ask.exceptions.length === 0 ? html`` : html` Held for a person: ${ask.exceptions.join(", ")}.`;
-  const failed = ask.trustBases.map(groundFailed).filter((text): text is string => text !== null);
-  const grounds = failed.length === 0 ? html`` : html` No trust ground carried it: ${failed.join("; ")}.`;
-  return html`<p class="meta" data-bases="${ask.trustBases.join(" ")}" data-trust="${trust?.level ?? "none"}">${level}${held}${grounds}</p>`;
+  const failed = ask.bases.map(groundFailed).filter((text): text is string => text !== null);
+  const grounds = ask.holds
+    ? html` A trust ground carries it now: the next pass adopts it unless a person decides first.`
+    : failed.length === 0
+      ? html``
+      : html` No trust ground carries it: ${failed.join("; ")}.`;
+  return html`<p class="meta" data-bases="${ask.bases.join(" ")}" data-holds="${ask.holds ? "yes" : "no"}" data-trust="${trust?.level ?? "none"}">${level}${held}${grounds}</p>`;
 }
 
 function openItem(viewer: Viewer, scope: string, ask: OpenAskView): Html {
