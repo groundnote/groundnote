@@ -4,7 +4,7 @@ import { FakeQuoteSupportPort } from "../../../src/contracts/fakes/index.js";
 import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
-import { decide } from "../../../src/decision/decide.js";
+import { decide, writeEntryState } from "../../../src/decision/decide.js";
 import { expireProposals } from "../../../src/decision/policy/expire.js";
 import { DECIDE_STRUCTURE } from "../identity/support.js";
 import { normaliseWording, statementKey } from "../../../src/domain/kinds/same-statement.js";
@@ -162,71 +162,121 @@ describe("KindsProposalPort: the same statement from another source corroborates
     return { db, logs, port: kindsPort({ db, judge: new FakeQuoteSupportPort(), supportOn: false, logs, ...(approval === undefined ? {} : { approval }) }) };
   }
 
-  for (const status of ["proposed", "confirmed"] as const) {
-    it(`files no second entry for a ${status} head: a code-written link, the key, a duplicate on the next run`, async () => {
-      const { db, port, logs } = withCopy(ApprovalConfig.parse({ mode: "manual" }));
-      const head = await port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
-      if (head.outcome !== "created") throw new Error(head.outcome);
-      if (status === "confirmed") {
-        const decided = decide(db, idOf(head.ref), { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE });
-        expect(decided.ok).toBe(true);
-      }
-      expect(db.prepare("SELECT status FROM current_version WHERE rule_id = ?").pluck().get(idOf(head.ref))).toBe(status);
-      const rules = db.prepare("SELECT count(*) FROM rule").pluck().get();
-      const again = await port.propose(note(COPY, QUOTE, STATEMENT));
-      const current = `rule/${idOf(head.ref)}@${String(db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(idOf(head.ref)))}`;
-      expect(again).toEqual({ outcome: "corroborated", ref: current, link: expect.stringMatching(/^acme-l\d+$/u) as string });
-      expect(db.prepare("SELECT count(*) FROM rule").pluck().get()).toBe(rules);
-      expect(db.prepare("SELECT from_ref, to_ref, type, origin, created_by, evidence FROM link WHERE type = 'corroborates'").all()).toEqual([
-        { from_ref: `source/${COPY}`, to_ref: `rule/${idOf(head.ref)}`, type: "corroborates", origin: "deterministic", created_by: "code", evidence: null },
-      ]);
-      expect(await port.propose(note(COPY, QUOTE, STATEMENT))).toEqual({ outcome: "duplicate", ref: current });
-      expect(logs.some((line) => line.includes('"proposal-corroborated"'))).toBe(true);
-    });
+  /** Files `proposal` and has a person confirm it; answers the head's current ref. */
+  async function confirmedHead(w: { db: Db; port: ReturnType<typeof kindsPort> }, proposal: EntryProposal): Promise<string> {
+    const head = await w.port.propose(proposal);
+    if (head.outcome !== "created" && head.outcome !== "waiting") throw new Error(head.outcome);
+    const id = idOf(head.ref);
+    const decided = decide(w.db, id, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE });
+    if (!decided.ok) throw new Error("confirm failed");
+    return `rule/${id}@${String(w.db.prepare("SELECT version FROM current_version WHERE rule_id = ? AND status = 'confirmed'").pluck().get(id))}`;
   }
 
+  it("files no second entry for a confirmed head: a code-written link, the key, a duplicate on the next run", async () => {
+    const w = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    const current = await confirmedHead(w, note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    const rules = w.db.prepare("SELECT count(*) FROM rule").pluck().get();
+    expect(await w.port.propose(note(COPY, QUOTE, STATEMENT))).toEqual({ outcome: "corroborated", ref: current, link: expect.stringMatching(/^acme-l\d+$/u) as string });
+    expect(w.db.prepare("SELECT count(*) FROM rule").pluck().get()).toBe(rules);
+    expect(w.db.prepare("SELECT from_ref, to_ref, type, origin, created_by, evidence FROM link WHERE type = 'corroborates'").all()).toEqual([
+      { from_ref: `source/${COPY}`, to_ref: `rule/${idOf(current)}`, type: "corroborates", origin: "deterministic", created_by: "code", evidence: null },
+    ]);
+    expect(await w.port.propose(note(COPY, QUOTE, STATEMENT))).toEqual({ outcome: "duplicate", ref: current });
+    expect(w.logs.some((line) => line.includes('"proposal-corroborated"'))).toBe(true);
+  });
+
   it("refuses a quote the other source does not hold and writes nothing", async () => {
-    const { db, port } = withCopy();
-    await port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    const w = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    const { db, port } = w;
+    await confirmedHead(w, note(MAILS[0][0], MAILS[0][1], STATEMENT));
     expect(await port.propose(note(COPY, "Ihr Abschlag wird ab sofort per Lastschrift eingezogen", STATEMENT))).toMatchObject({ outcome: "refused", code: "quote-not-found" });
     expect(db.prepare("SELECT count(*) FROM link WHERE type = 'corroborates'").pluck().get()).toBe(0);
     expect(db.prepare("SELECT count(*) FROM proposal_key WHERE source_id = ?").pluck().get(COPY)).toBe(0);
   });
 
   it("files a proposal of its own for an agent (D351) and for another wording", async () => {
-    const agent = withCopy();
-    await agent.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    const agent = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    await confirmedHead(agent, note(MAILS[0][0], MAILS[0][1], STATEMENT));
     expect(await agent.port.propose(note(COPY, QUOTE, STATEMENT, "agent"))).toMatchObject({ outcome: "created" });
-    const worded = withCopy();
-    await worded.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    const worded = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    await confirmedHead(worded, note(MAILS[0][0], MAILS[0][1], STATEMENT));
     expect(await worded.port.propose(note(COPY, QUOTE, "Der Abschlag wird monatlich per Lastschrift eingezogen."))).toMatchObject({ outcome: "created" });
   });
 
-  it("does not corroborate an expired, a redacted or a rejected head", async () => {
-    const expired = withCopy();
-    await expired.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
-    expect(expireProposals(expired.db, ApprovalConfig.parse({ mode: "autonomous" }), new Date(NOW.getTime() + 15 * 86_400_000))).toBe(1);
-    expect(await expired.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
+  it("does not corroborate a redacted head or a head whose source is redacted", async () => {
+    for (const target of ["rule", "source"] as const) {
+      const w = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+      const current = await confirmedHead(w, note(MAILS[0][0], MAILS[0][1], STATEMENT));
+      const ref = target === "rule" ? `rule/${idOf(current)}` : `source/${MAILS[0][0]}`;
+      insert(w.db, "redaction", { seq: 1, id: "acme-t0001", target: ref, category: "other", decided_by: "person:1", decided_by_identity: "anna@example.org", redacted_at: NOW.toISOString() });
+      expect(await w.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
+    }
+  });
 
-    const redacted = withCopy(ApprovalConfig.parse({ mode: "manual" }));
-    const head = await redacted.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
-    if (head.outcome !== "created") throw new Error(head.outcome);
-    insert(redacted.db, "redaction", { seq: 1, id: "acme-t0001", target: `rule/${idOf(head.ref)}`, category: "other", decided_by: "person:1", decided_by_identity: "anna@example.org", redacted_at: NOW.toISOString() });
-    expect(await redacted.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
+  it("security S1: a head a person later rejects or retracts does not swallow the other source's statement", async () => {
+    const { db, port } = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    const first = await port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    if (first.outcome !== "created") throw new Error(first.outcome);
+    const head = idOf(first.ref);
+    const context = { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE };
+    // An open proposal is no head: it may be the suspicious one a person will reject.
+    expect(await port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
+    expect(db.prepare("SELECT count(*) FROM link WHERE type = 'corroborates'").pluck().get()).toBe(0);
+
+    const other = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    const id = idOf(await confirmedHead(other, note(MAILS[0][0], MAILS[0][1], STATEMENT)));
+    expect(await other.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "corroborated" });
+    expect(decide(other.db, id, { decision: "revoke", version: 2, reason: "nicht mehr gültig", valid_until: "2026-12-31" }, context).ok).toBe(true);
+    // The next run of the other source releases its key and ends its link, so its statement is filed on its own.
+    expect(await other.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
+    expect(other.db.prepare("SELECT count(*) FROM link WHERE type = 'corroborates' AND valid_to IS NULL").pluck().get()).toBe(0);
+    expect(head).not.toBe("");
+  });
+
+  it("review R1: where the proposal waits for the judge, it is filed and waits; no link counts unjudged", async () => {
+    const db = kindsScope(opened);
+    seedMail(db, MAILS[0][0], [MAILS[0][1]]);
+    seedMail(db, COPY, [QUOTE]);
+    const port = kindsPort({ db, judge: new FakeQuoteSupportPort(), supportOn: true, approval: ApprovalConfig.parse({ mode: "manual" }) });
+    await confirmedHead({ db, port }, note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    expect(await port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "waiting" });
+    expect(db.prepare("SELECT count(*) FROM link WHERE type = 'corroborates'").pluck().get()).toBe(0);
+  });
+
+  it("review R3: does not corroborate for a proposal that supersedes", async () => {
+    const w = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    const current = await confirmedHead(w, note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    const replacing = note(COPY, QUOTE, STATEMENT);
+    expect(await w.port.propose({ ...replacing, body: { ...replacing.body, supersedes: current } })).not.toMatchObject({ outcome: "corroborated" });
+  });
+
+  it("review R3: a settled duty is no head for the next one of the same wording", async () => {
+    const { db, port } = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    const fixture = validFixture("proposals", "commitment", EntryProposalBody);
+    const duty = (sourceId: string, quote: string): EntryProposal => {
+      const p = note(sourceId, quote, "Der Abschlag von 84 Euro ist fällig.");
+      return { ...p, body: EntryProposalBody.parse({ ...fixture, statement: "Der Abschlag von 84 Euro ist fällig.", supersedes: null, details: { ...(fixture.details as object), due: "2026-10-15" } }) };
+    };
+    const october = await port.propose(duty(MAILS[0][0], MAILS[0][1]));
+    if (october.outcome !== "created") throw new Error(october.outcome);
+    const id = idOf(october.ref);
+    expect(decide(db, id, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE }).ok).toBe(true);
+    const stored = JSON.parse(String(db.prepare("SELECT details FROM current_version WHERE rule_id = ?").pluck().get(id))) as Record<string, unknown>;
+    expect(writeEntryState(db, id, { details: JSON.stringify({ ...stored, state: "done" }), reason: "paid", changedBy: "person:1" }, { now: NOW, lexical: SETTINGS.lexical })).toMatchObject({ ok: true });
+    expect(await port.propose(duty(COPY, QUOTE))).toMatchObject({ outcome: "created" });
   });
 
   it("keeps each month's duty of the series: another `due` is a new commitment, the same one corroborates", async () => {
-    const { db, port } = withCopy(ApprovalConfig.parse({ mode: "manual" }));
-    seedMail(db, "mail:energie-5", [QUOTE]);
+    const w = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    seedMail(w.db, "mail:energie-5", [QUOTE]);
     const fixture = validFixture("proposals", "commitment", EntryProposalBody);
     const duty = (sourceId: string, quote: string, due: string): EntryProposal => {
       const p = note(sourceId, quote, "Der Abschlag von 84 Euro ist fällig.");
       return { ...p, body: EntryProposalBody.parse({ ...fixture, statement: "Der Abschlag von 84 Euro ist fällig.", supersedes: null, details: { ...(fixture.details as object), due } }) };
     };
-    const october = await port.propose(duty(MAILS[0][0], MAILS[0][1], "2026-10-15"));
-    if (october.outcome !== "created") throw new Error(october.outcome);
-    expect(await port.propose(duty(COPY, QUOTE, "2026-11-15"))).toMatchObject({ outcome: "created" });
-    expect(await port.propose(duty("mail:energie-5", QUOTE, "2026-10-15"))).toMatchObject({ outcome: "corroborated", ref: october.ref });
+    const october = await confirmedHead(w, duty(MAILS[0][0], MAILS[0][1], "2026-10-15"));
+    expect(await w.port.propose(duty(COPY, QUOTE, "2026-11-15"))).toMatchObject({ outcome: "created" });
+    expect(await w.port.propose(duty("mail:energie-5", QUOTE, "2026-10-15"))).toMatchObject({ outcome: "corroborated", ref: october });
   });
 });
 
@@ -258,9 +308,8 @@ describe("duplicates_against_store on the Beispiel Energie series (D437)", () =>
     expect(await series("agent")).toEqual({ created: 9, same: 0, other: 0, proposals: 0 });
   });
 
-  it("after D437 and V8: no repeat is filed, neither of the same source nor of another one", async () => {
-    // Before V8 the copy of each mail filed a proposal of its own: { created: 6, same: 0, other: 3, proposals: 6 }.
-    expect(await series("extraction")).toEqual({ created: 3, same: 0, other: 0, proposals: 3 });
+  it("after D437: no repeat of the same source is filed; the other source keeps its own proposal while the head is open (V8)", async () => {
+    expect(await series("extraction")).toEqual({ created: 6, same: 0, other: 3, proposals: 6 });
   });
 
   it("does not count a wanted successor of an expired proposal (D393) as a repeat", async () => {

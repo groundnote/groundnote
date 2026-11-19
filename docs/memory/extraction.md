@@ -357,7 +357,7 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
 
 Not measurable in this package: the rate comes from the approval modes of package 1 on real data, and
 the ports here are fakes. What the extractor itself holds back is countable from `extraction_entry`
-(`refused`, `held`) and the job outcomes (`rejected_output`); package 8 reports `AutonomyMeasure` with
+(`refused`, `held`; `corroborated` names the head another source already holds, V8, D452) and the job outcomes (`rejected_output`); package 8 reports `AutonomyMeasure` with
 `package: "extraction"` from those rows and the decisions of the proposals they name. Two choices raise
 the rate: one more attempt with the remedy before an output is refused (§2, P5), and refs given on as
 the pack's versioned ref when a model drops the version.

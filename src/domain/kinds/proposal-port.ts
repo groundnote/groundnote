@@ -7,7 +7,7 @@ import { FIRST_MARK, followSentSightings, type SightingMark } from "../../decisi
 import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
-import { endLinksFrom, linkCorroboration } from "../../graph/links.js";
+import { endLink, endLinksFrom, linkCorroboration } from "../../graph/links.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
@@ -169,7 +169,8 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
   );
   if (sourceVersion !== null) db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
   if (by === null) db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(ruleId);
-  // The further evidence of the same statement (D437) goes with the key to the successor.
+  // The further evidence of the same statement (D437) goes with the key to the successor. A key of another source never
+  // points at a proposal: only a confirmed rule is corroborated (V8), and only a proposal is replaced.
   else db.prepare("UPDATE proposal_key SET rule_id = ? WHERE rule_id = ?").run(by, ruleId);
   endLinksFrom(db, `rule/${ruleId}`, at);
 }
@@ -198,8 +199,9 @@ const CORROBORATION_CANDIDATES = 20;
 
 /**
  * V8 (architecture.md §17.4, docs/proposals/same-statement-corroboration.md): the head of another source whose
- * `statementKey` equals the proposal's, first filed first. A head is a confirmed rule or an open proposal (not expired,
- * not replaced), of the same kind, not redacted, its source not redacted; a commitment or question only while `open`.
+ * `statementKey` equals the proposal's, first filed first. A head is a confirmed rule (an open proposal may be the
+ * suspicious one a person rejects, which would swallow this statement: security review S1), of the same kind, not
+ * redacted, its source not redacted; a commitment or question only while `open`.
  * A proposal that sets `supersedes` or misses a part of its key matches nothing: when in doubt, a new entry.
  */
 function corroboratedHead(db: Db, scope: string, sourceId: string, request: ProposalRequest, context: IntakeContext): { ruleId: string; version: number } | undefined {
@@ -209,8 +211,7 @@ function corroboratedHead(db: Db, scope: string, sourceId: string, request: Prop
   const candidates = duplicateCandidates(db, { statement: request.statement, keywords: [] }, [], context.search, context.now, CORROBORATION_CANDIDATES);
   const head = db.prepare(
     `SELECT c.*, r.seq AS seq FROM current_version c JOIN rule r ON r.id = c.rule_id
-      WHERE c.rule_id = ? AND c.kind = ? AND c.source_id <> ?
-        AND (c.status = 'confirmed' OR (c.status = 'proposed' AND EXISTS (SELECT 1 FROM open_proposal o WHERE o.rule_id = c.rule_id)))
+      WHERE c.rule_id = ? AND c.kind = ? AND c.source_id <> ? AND c.status = 'confirmed'
         AND ${RULE_NOT_REDACTED}
         AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || c.source_id)`,
   );
@@ -220,6 +221,23 @@ function corroboratedHead(db: Db, scope: string, sourceId: string, request: Prop
     .sort((a, b) => a.seq - b.seq);
   const first = matches[0];
   return first === undefined ? undefined : { ruleId: first.rule_id, version: first.version };
+}
+
+/**
+ * The key of a source that corroborates another source's rule (V8) answers only while that rule is still a confirmed
+ * head. Once a person rejected, revoked or replaced it, or it was redacted, the key is given up and the link ends, so
+ * the source's own statement is filed on this run instead of answering `duplicate` for good (security review S1).
+ */
+function releaseStaleCorroboration(db: Db, sourceId: string, ruleId: string, at: Date): boolean {
+  const head = db
+    .prepare(`SELECT c.source_id, c.status FROM current_version c JOIN rule r ON r.id = c.rule_id WHERE c.rule_id = ? AND ${RULE_NOT_REDACTED}`)
+    .get(ruleId) as { source_id: string; status: string } | undefined;
+  if (head?.source_id === sourceId) return false;
+  if (head?.status === "confirmed") return false;
+  db.prepare("DELETE FROM proposal_key WHERE source_id = ? AND rule_id = ?").run(sourceId, ruleId);
+  const open = db.prepare("SELECT id FROM link WHERE from_ref = ? AND type = 'corroborates' AND to_ref = ? AND valid_to IS NULL").pluck().all(`source/${sourceId}`, `rule/${ruleId}`) as string[];
+  for (const id of open) endLink(db, id, at);
+  return true;
 }
 
 /** A commitment or question is a head for a repeat only while open: a settled duty must not swallow the next one. */
@@ -257,7 +275,8 @@ export class KindsProposalPort implements ProposalPort {
       // Screened first: a duplicate answers from the store, so it must not show a source the caller may not see.
       const screened = screenProposal(db, input, context);
       if (!screened.ok) return { answer: refusedOf(screened), filed: null };
-      const byQuote = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
+      const keyed = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
+      const byQuote = keyed !== undefined && releaseStaleCorroboration(db, sourceId, keyed, context.now) ? undefined : keyed;
       // The same statement under another quote of the same source takes the path of a quote hit (D437).
       const byStatement = byQuote === undefined && proposal.origin.by === "extraction" ? sameStatementHead(db, proposal.scope, sourceId, screened.request) : undefined;
       const known = byQuote ?? byStatement;
@@ -279,8 +298,11 @@ export class KindsProposalPort implements ProposalPort {
         db.prepare("INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?)").run(...key, known);
         return { answer: { outcome: "duplicate", ref: ruleRef(known, version), match: "statement" }, filed: null };
       }
-      // V8: the same statement of another source corroborates its head instead of filing a second proposal.
-      const corroborated = known === undefined && proposal.origin.by === "extraction" ? corroboratedHead(db, proposal.scope, sourceId, screened.request, context) : undefined;
+      // V8: the same statement of another source corroborates its head instead of filing a second proposal. Not where
+      // the proposal would wait (`hold`): the code-written link counts at once, so nobody would have judged that the new
+      // quote carries the statement, neither the judge nor, for an attachment's quote, a person (V8 review R1).
+      const corroborated =
+        known === undefined && !hold && proposal.origin.by === "extraction" ? corroboratedHead(db, proposal.scope, sourceId, screened.request, context) : undefined;
       if (corroborated !== undefined) {
         // The source's quote must stand in it like the quote of a filed proposal: the link counts as evidence (S15).
         const refused = quoteRefusal(db, screened.request.source, context.rights);
