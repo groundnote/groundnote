@@ -39,7 +39,7 @@ const GROUND_FAILED: Readonly<Record<Exclude<OperatorSelfBasis, MandatoryExcepti
   "self-from-unparsable": "the mail's sender could not be read",
   "self-text-not-plain": "the mail was read without its lines, so the own text cannot be told from quoted text",
   "self-quote-outside-own-text": "the quote is not in the operator's own text of the mail",
-  "self-not-supported": "the quote check did not find the statement supported by its quote",
+  "self-not-supported": "the quote judge did not find the statement supported by its quote",
   "self-conflict": "another statement opposes it",
 };
 

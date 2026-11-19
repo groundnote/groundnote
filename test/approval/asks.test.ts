@@ -267,7 +267,9 @@ describe("what the asks page shows and logs (R2, R5, S2)", () => {
     classified("acme-0001", ["self-no-sighting"]);
     classified("acme-0002", ["payment"], ["payment"]);
     classified("acme-0003", ["indep-<b>later</b>"]);
-    for (const ruleId of ["acme-0001", "acme-0002", "acme-0003", "acme-0004"]) s.ask(s.acme, ruleId, NOW);
+    // Review R4: an id named like a property of every object is still an unknown id, not that property.
+    classified("acme-0005", ["constructor"]);
+    for (const ruleId of ["acme-0001", "acme-0002", "acme-0003", "acme-0004", "acme-0005"]) s.ask(s.acme, ruleId, NOW);
     const page = await (await s.get("/approval/asks?scope=acme")).text();
     const item = (ruleId: string) => page.slice(page.indexOf(`data-rule="${ruleId}"`), page.indexOf("</li>", page.indexOf(`data-rule="${ruleId}"`)));
     expect(item("acme-0001")).toContain('data-bases="self-no-sighting"');
@@ -277,6 +279,7 @@ describe("what the asks page shows and logs (R2, R5, S2)", () => {
     expect(item("acme-0003")).toContain("No trust ground carried it: indep-&lt;b&gt;later&lt;/b&gt;.");
     expect(item("acme-0004")).toContain('data-bases=""');
     expect(item("acme-0004")).not.toContain("No trust ground carried it");
+    expect(item("acme-0005")).toContain("No trust ground carried it: constructor.");
   });
 
   it("the dismissal logs decide with the rule ref; a bad id, a missing or twice given scope are 400", async () => {
