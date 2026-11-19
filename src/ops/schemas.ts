@@ -189,6 +189,7 @@ export const CHECK_IDS = [
   "extraction-overdue",
   "extraction-failed",
   "extraction-token-limit",
+  "extraction-estimate-exhausted",
   "extraction-job-limit",
   "extraction-cap",
   "extraction-batch",

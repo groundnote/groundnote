@@ -93,12 +93,15 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
   line `extraction-cap` fails while it is above a scope's cap other than 0, since no job would start. An open Message Batch (D415, switch per scope, docs/memory/extraction.md) holds half of its jobs' reservations until collected. `cost_usd: null` on a subscription is booked at `memory.extraction.price`, else at the model's list price
   (`src/config/memory/prices.ts`), cache reads and writes in the usage at their own rates, the rest of the input at the
   input price; an enabled extraction whose model has neither
-  is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` counts input, cached input included,
-  and output of every call of a job, per kind of source (`source.kind`): `jamie` 400 000 (Q14), `mail` 1 000 000
+  is refused (`extraction-needs-price`, practice test 3, Q15). `max_tokens_per_job` counts input and output of every call of a job as charged, cache reads and
+  writes at their price over the input price (D449), per kind of source (`source.kind`): `jamie` 400 000 (Q14), `mail` 1 000 000
   (D436), `chat` and `notion` 400 000; a number holds for every kind. A job whose measured need passes it makes no call
   and waits in `budget` as `job-limit` until the limit allows it (`doctor` line `extraction-job-limit`). A job that
-  reaches its grant or limit anyway (the estimate fell short) ends as `failed(token-limit:<limit>)`, which `extraction
-  status` (`source_kinds.<kind>.token_limit`) and the `doctor` line `extraction-token-limit` show per kind.
+  reaches its limit, or whose grant the rest of the limit cut, ends as `failed(token-limit:<limit>)` (`extraction status`
+  `source_kinds.<kind>.token_limit`, `doctor` line `extraction-token-limit`); one granted its whole estimated need that
+  ran out of it below the limit ends as `failed(token-estimate-exhausted:<mark>)` (`source_kinds.<kind>.estimate_exhausted`
+  beside `estimate_mark`, `doctor` line `extraction-estimate-exhausted`, D451). The subscription runner's input is
+  estimated by `EXTERNAL_INPUT_FACTOR` 2.4 on the live lane; the batch lane keeps 1 (D450).
 - **Retry.** Transient failures follow `RETRY_DELAYS_S`, then `failed`. An invalid output gets `INVALID_OUTPUT_RETRIES`
   further attempt with the remedy of the check (P5), then `rejected_output`.
 - **Completeness.** Every stored source version has exactly one result per profile (`RESULT_STATES`). A source version without

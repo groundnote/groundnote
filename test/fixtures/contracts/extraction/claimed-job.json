@@ -7,6 +7,7 @@
         "lease": "lease-0123456789abcdef",
         "lease_until": "2026-03-12T09:15:00.000Z",
         "max_tokens": 100000,
+        "charge": { "cache_read": 0.1, "cache_write": 1.25, "input_factor": 2.4 },
         "model": "beispiel-modell-1",
         "windows": [
           {
@@ -88,6 +89,7 @@
         "lease": "lease-0123456789abcdef",
         "lease_until": "2026-03-12T09:15:00.000Z",
         "max_tokens": 100000,
+        "charge": { "cache_read": 0.1, "cache_write": 1.25, "input_factor": 2.4 },
         "model": "beispiel-modell-1",
         "windows": [],
         "output_schema": {
@@ -103,6 +105,7 @@
         "lease": "kurz",
         "lease_until": "2026-03-12T09:15:00.000Z",
         "max_tokens": 100000,
+        "charge": { "cache_read": 0.1, "cache_write": 1.25, "input_factor": 2.4 },
         "model": "beispiel-modell-1",
         "windows": [
           {
@@ -182,6 +185,7 @@
         "lease": "lease-0123456789abcdef",
         "lease_until": "2026-03-12T09:15:00.000Z",
         "max_tokens": 100000,
+        "charge": { "cache_read": 0.1, "cache_write": 1.25, "input_factor": 2.4 },
         "model": "beispiel-modell-1",
         "windows": [
           {
@@ -261,6 +265,7 @@
         "lease": "lease-0123456789abcdef",
         "lease_until": "2026-03-12T09:15:00.000Z",
         "max_tokens": 100000,
+        "charge": { "cache_read": 0.1, "cache_write": 1.25, "input_factor": 2.4 },
         "model": "beispiel-modell-1",
         "windows": [
           {

@@ -21,6 +21,11 @@ export const RETRY_DELAYS_S = [60, 600, 3600, 21_600, 86_400] as const;
 export const DELIVER_FAILED = "deliver-failed";
 /** The error code of a job that reached `max_tokens_per_job`, before `:` and the limit then in force. */
 export const TOKEN_LIMIT = "token-limit";
+/**
+ * The error code of a job whose grant, its whole estimated need and not cut by the rest of `max_tokens_per_job`, ran out
+ * below that limit (D451), before `:` and the `estimateMark` then in force: raising the limit would not have carried it.
+ */
+export const TOKEN_ESTIMATE_EXHAUSTED = "token-estimate-exhausted";
 /** An invalid output gets this many more attempts, carrying the remedy of the check. */
 export const INVALID_OUTPUT_RETRIES = 1;
 /** A source version without a result after this long turns `doctor` red. */
@@ -323,13 +328,29 @@ export type ClaimRequest = z.infer<typeof ClaimRequest>;
 
 const LeaseToken = z.string().min(16).max(128);
 
+/**
+ * How a usage counts against `max_tokens` and `max_tokens_per_job` (D449): cache reads and writes at their price over
+ * the input price, as `listCostUsd` books them; uncached input and output count one each. The server sets it from the
+ * price, so runner and server count on one yardstick.
+ */
+export const Charge = z
+  .object({
+    cache_read: z.number().min(0),
+    cache_write: z.number().min(0),
+    /** What a call charges for its input over the estimate of it (D450): `inputTokens` by this factor before a call. */
+    input_factor: z.number().min(1),
+  })
+  .strict();
+export type Charge = z.infer<typeof Charge>;
+
 export const ClaimedJob = z
   .object({
     job: JobId,
     lease: LeaseToken,
     lease_until: Instant,
-    /** Upper bound over all windows of this job. */
+    /** Upper bound over all windows of this job, on the yardstick of `charge`. */
     max_tokens: z.number().int().min(1),
+    charge: Charge,
     model: z.string().min(1).max(100),
     windows: z.array(z.object({ pack: ContextPack, prompt: RenderedPrompt }).strict()).min(1).max(200),
     /** JSON Schema of `ExtractionResult`, for a model API that enforces one. */

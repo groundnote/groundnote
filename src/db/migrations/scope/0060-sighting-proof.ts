@@ -6,7 +6,7 @@ import type { Migration } from "../../migrate.js";
  * `operator-self`, since it was written before any proof was asked. A `received` sighting needs none.
  */
 export const migration: Migration = {
-  version: 56,
+  version: 60,
   sql: `
 ALTER TABLE source_sighting ADD COLUMN proof TEXT
   CHECK (proof IS NULL OR proof IN ('graph-folder','graph-delta','gmail-account','imap-special-use'));

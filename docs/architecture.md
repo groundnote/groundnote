@@ -9558,6 +9558,18 @@ log (step 3). In this order, each step ending the run with the step's name when 
    holder file has no `release` block and that `keyholder list` shows `release` `off` after the next hello, and writes
    its result file.
 
+**As built, found while building the operator proof** (decided by the orchestrator, 2026-11-19, review R7):
+1. The run starts on the signer's machine (hardware key, touch confirmation), not on the holder's: the signer tool
+   refuses every ssh session. The holder's side runs over ssh on the holder's machine (so the proof names that machine
+   and its Groundnote checkout besides `--host-groundnote`), the host's side over ssh as `--host`.
+2. Further inputs of the script: the environment file on the host (mode 0600), the scope, the holder file
+   (`--config`), the service label, the recovery key file for the fixture `SealedConfirm` (R15), and optionally a pin
+   directory.
+3. The operator confirms the notifier's arrival (yes or no); the re-seal's result is also read from the holder's log
+   line `holder-reseal`.
+4. The operation of the proof allows two releases: with one, the reason `stopped` in step 4 would not be unambiguous,
+   and 4j-5 needs the second release for generation 2 (16.19, 4j-5).
+
 **Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
 them touch `src/holder/release.ts`.
 
@@ -9809,6 +9821,13 @@ fails:
 7. The service stopped, `keyholder reset-state`, the lists sent again (`sealed revocations resend`), `keyholder
    resume`, the service started: both values verify through the chains the host serves, the first through two maps.
 8. As step 5 of 4i-7: the block removed, `release` `off` after the next hello, the result file written.
+
+**As built, found while building the operator proof** (decided by the orchestrator, 2026-11-19, review R7): points 1 to 4
+of 4i-7 above hold here too (start on the signer's machine, the further inputs, the operator's confirmation of the
+notifier with the log line `holder-reseal`, two releases in the operation for generation 2). Besides, step 7 runs in
+this order: the service stopped (`reset-state` takes the lock, else `sealed-holder-state-busy`), `reset-state`, the
+service started, `sealed revocations resend`, the service stopped, `keyholder resume`, the service started; the direct
+way of `resend` needs the running holder.
 
 **Decided by the coordinator** (2026-11-18):
 
@@ -10122,7 +10141,7 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
 ## 17. Trust levels of statements (E-008, V1–V6 and V7a built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0056 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b, V7c, V8, V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b, V7c, V8, V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10310,7 +10329,7 @@ CREATE TABLE source_sighting (            -- append-only; single writer src/trus
   folder TEXT NOT NULL CHECK (folder IN ('sent','received')),
   first_seen_at TEXT NOT NULL CHECK (first_seen_at GLOB '????-??-??T??:??:??*Z'),
   PRIMARY KEY (source_id, source_version, feeder, mailbox, folder)) WITHOUT ROWID;
--- V7a, scope 0056: the proof of a sent sighting; NULL for received and for every row of 0055, which never counts
+-- V7a, scope 0060: the proof of a sent sighting; NULL for received and for every row of 0055, which never counts
 ALTER TABLE source_sighting ADD COLUMN proof TEXT
   CHECK (proof IS NULL OR proof IN ('graph-folder','graph-delta','gmail-account','imap-special-use'));
 CREATE TRIGGER source_sighting_sent_proven BEFORE INSERT ON source_sighting
@@ -10686,7 +10705,7 @@ run's refs never leave the server.
   forgeable and an endless chase): each entry of `approval.operator_mailboxes` is `{address, senders: "person-only"}`,
   the literal required (the start refuses anything else), `groundnote doctor` shows the declaration (`operator-mailboxes`),
   and what breaks it (an agent, app, delegate or rule sending from that mailbox) stays residual R1, the declaration being
-  the boundary as the ops token is for R5. A `sent` sighting carries its proof (scope 0056 `sighting-proof`, a trigger
+  the boundary as the ops token is for R5. A `sent` sighting carries its proof (scope 0060 `sighting-proof`, a trigger
   refuses one without): the Graph worker compares the message's `parentFolderId` with the id of `mailFolders/sentitems` (`graph-folder`; the subscription
   row alone is no longer trusted), the delegated Graph feeder lists the folder by its delta with the token bound to the
   mailbox (`graph-delta`), Gmail's profile names the configured mailbox (`gmail-account`, else no sent sighting and a
@@ -10841,8 +10860,8 @@ rows in `test/config/approval.test.ts`); beyond the cut, a sighting names the so
 `groundnote trust rerun`; docs approval-modes.md §2, §7, invariant 2. Proof: each basis id of 17.3; a received mail
 with the operator's From stays proposed; a sent reply quoting a customer stays proposed; mode `manual` adopts with
 classification mode `manual`; payment and conflict win; daily limit; the red-team cases of S4.
-Cut into three (2026-11-19): **V7a** the proof of a sighting and the declaration of the operator mailboxes (scope 0056,
-§17.9 S2; built 2026-11-19, `test/db/migrations-0056.test.ts`, the proof cases of the four feeder tests, the
+Cut into three (2026-11-19): **V7a** the proof of a sighting and the declaration of the operator mailboxes (scope 0060,
+§17.9 S2; built 2026-11-19, `test/db/migrations-0060.test.ts`, the proof cases of the four feeder tests, the
 declaration rows of `test/config/approval.test.ts`, `operator-mailboxes` in `test/ops/doctor-approval.test.ts`);
 **V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption in intake); **V7c** the
 trust follow-up with `POST /ops/trust/:scope/rerun` and `groundnote trust rerun`.

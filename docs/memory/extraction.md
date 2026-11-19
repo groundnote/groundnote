@@ -258,13 +258,16 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   whose measured need is larger and no longer fits goes back to `budget` (log line `extraction-cap-held`).
   The runner spends at most the grant, over every window and the retry: a call gets what is left after its estimated
   input, a window whose input no longer fits is not called and goes out as `not_called`, and the delivery ends the job as
-  `failed(token-limit:<limit>)`. The delivery checks booked tokens against the limit of the kind, not the grant: the
+  `failed(token-estimate-exhausted:<mark>)` when the claim granted its whole need with retry, as `failed(token-limit:<limit>)`
+  when the rest of the limit cut the grant (`extraction_job.granted_tokens`, D451). Usage counts as charged, cache reads and
+  writes at their price (D449); the subscription runner's input is estimated by `EXTERNAL_INPUT_FACTOR` 2.4 on the live
+  lane, the batch lane keeps 1 (D450). The delivery checks booked tokens against the limit of the kind, not the grant: the
   internal and the batch runner hold the grant, an external runner reports its usage itself. A model call's input is not capped by `max_tokens`, so a job whose estimate fell
   short may pass its grant by one call before that; the log line `extraction-estimate` shows need and booked tokens.
 - The correction run of the batch lane repeats the whole job, not only the refused windows as the live runner does
   (D436): a batch request knows no held outputs.
-- `max_tokens_per_job` (per kind of source; meetings 400 000) counts cached input in full, so a long meeting reaches it sooner than its
-  text suggests: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
+- `max_tokens_per_job` (per kind of source; meetings 400 000) counted cached input in full before D449 (now at its price), so a long meeting reached it sooner than its
+  text suggested: one window took about 22 000 tokens, the largest meeting of practice test 3 235 000. A job ended
   at the limit stays `failed(token-limit:<limit>)`; a plain `extraction backfill` does not queue it again, since the tokens
   it spent would count against the next run too; after raising the limit `extraction backfill --cut` does (D438). Raising the limit helps versions stored afterwards, and the
   `doctor` line turns ok once the limit of the kind is above every limit a job of that kind ran into.

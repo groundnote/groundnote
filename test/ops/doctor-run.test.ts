@@ -214,6 +214,7 @@ describe("groundnote doctor", () => {
       "extraction-overdue": "skip",
       "extraction-failed": "skip",
       "extraction-token-limit": "skip",
+      "extraction-estimate-exhausted": "skip",
       "extraction-job-limit": "skip",
       "extraction-cap": "skip",
       "extraction-batch": "skip",

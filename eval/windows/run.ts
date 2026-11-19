@@ -13,7 +13,7 @@ import { INVALID_OUTPUT_RETRIES, type ExtractionModel, type Usage } from "../../
 import type { ExtractedEntry } from "../../src/contracts/kinds.js";
 import { checkWindow, dedupeAcrossWindows, remedyOf, type CheckedEntry } from "../../src/extraction/check.js";
 import { claudeCliModel } from "../../src/extraction/claude-cli.js";
-import { grantEstimateUsd, neededWithRetry, promptNeed } from "../../src/extraction/estimate.js";
+import { inputFactorOf, grantEstimateUsd, neededWithRetry, promptNeed } from "../../src/extraction/estimate.js";
 import { buildPacks, type BuiltWindow } from "../../src/extraction/pack.js";
 import type { ExtractionSettings } from "../../src/extraction/profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "../../src/extraction/prompt.js";
@@ -166,7 +166,7 @@ async function main(): Promise<void> {
   console.log(`mails ${String(mails.length)}, characters ${String(chars)}, planted ${String(planted)}, at a 20 000 seam ${String(seam.size)}`);
   for (const size of SIZES) {
     const windows = mails.flatMap((m) => built.get(`${String(size)} ${m.version.id}`) ?? []);
-    const needs = mails.map((m) => promptNeed((built.get(`${String(size)} ${m.version.id}`) ?? []).map((w) => renderPrompt(w.pack)), outputSchema()));
+    const needs = mails.map((m) => promptNeed((built.get(`${String(size)} ${m.version.id}`) ?? []).map((w) => renderPrompt(w.pack)), outputSchema(), inputFactorOf("internal", "live")));
     const need = needs.reduce((n, x) => n + neededWithRetry(x), 0);
     const estimate = price === undefined ? null : needs.reduce((n, x) => n + grantEstimateUsd(neededWithRetry(x), x.windows, price), 0);
     console.log(`windows ${String(size)}: ${String(windows.length)} windows, need_tokens ${String(need)}, estimate_usd ${estimate === null ? "n/a" : estimate.toFixed(2)}`);

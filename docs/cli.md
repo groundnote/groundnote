@@ -563,7 +563,10 @@ attempts and remedy start over; `doctor` warns on `extraction-failed` while such
 versions a job read in part (D438), and none of the plain backfill above, so it goes without `--expired`: jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
 prompt version it supersedes, and results of a superseded prompt version that name `attachments_not_read` (the current
 one never writes it). A `token-limit` job stays failed while `max_tokens_per_job` of its kind is no higher than `<n>`,
-as `doctor` judges it. The old job of a superseded version stays as its history and the version gets a new job; a
+as `doctor` judges it. A job ended as `failed(token-estimate-exhausted:<mark>)`, whose grant, its estimated need, ran
+out below the limit (D451), runs again in place the same way once the estimate in force gives another mark (status
+`estimate_mark`); at that very mark it stays failed and counts as `estimate_exhausted_held`, as `doctor`
+(`extraction-estimate-exhausted`) judges it. The old job of a superseded version stays as its history and the version gets a new job; a
 `token-limit` job of the current profile runs again in place, its entries go, its usage stays and no longer counts
 against its grant (a new pass, scope migration 0047). A version that has a job of the current profile already gets none, so a second
 call queues nothing. `--dry-run` runs the same call in a transaction it rolls back and keeps nothing: the answer shows
@@ -672,6 +675,7 @@ would tell a `read` grant that something was erased. An identity never enters a 
 | `extraction-failed` | no job ended by a fault of the service (`deliver-failed:*`) or a lost lease (`lease-expired`) | such jobs exist; remedy: `groundnote extraction backfill <scope> --expired` | — | the service did not answer |
 | `extraction-job-limit` | no job waits as `job-limit` | jobs measured before their first call as larger than `max_tokens_per_job` of their kind or over 200 windows wait in `budget` (D436); remedy: raise the limit, they run on their own | — | the service did not answer |
 | `extraction-token-limit` | no job ended at the current `memory.extraction.max_tokens_per_job` | a job ended at that limit; remedy: raise the limit, then `groundnote extraction backfill <scope> --cut` | — | the service did not answer |
+| `extraction-estimate-exhausted` | no job ran out of the estimate in force below its limit | a job granted its whole estimated need ran out of it below `max_tokens_per_job`; remedy: recalibrate the estimate (`EXTRACTION_CHARS_PER_TOKEN`, `EXTERNAL_INPUT_FACTOR`, log line `extraction-estimate`); once the estimate in force gives another mark (status `estimate_mark`), `extraction backfill <scope> --cut` queues the jobs again; a higher limit would not carry them (D451) | — | the service did not answer |
 | `extraction-batch` | no Message Batch of any scope is open, undeleted or lost, or the open ones are younger than 25 h | a batch is open longer than 25 h, its DELETE failed or the provider lost it; remedy: see the service log (`extraction-batch-*`) | an open batch failed 10 steps or more in a row (scope, batch, count, last error); remedy: fix the cause from `extraction-batch-call-failed` | the service did not answer |
 | `quality` | the newest quality run of every scope is younger than 26 h and no metric is red | the run is older than 26 h or measured too little | a metric is red | no quality run yet, or the service did not answer |
 | `notion-verification` | no Notion verification token waits | a token waits for a connector; remedy: enter it in Notion, then set the connector's webhook secret | — | the service did not answer |
