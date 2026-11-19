@@ -43,7 +43,7 @@ export function registerAskPages(app: App, deps: RouteDeps): void {
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();
-    const asks = openAsks(db, at, deps.config.zone);
+    const asks = openAsks(db, scope, at, deps.config.zone, { approval: deps.config.approval, feeders: deps.config.feeders });
     const weekly = weeklyList([{ scope, db }], at, deps.config.zone, deps.config.public_url);
     logAccess([db], { caller, operation: "list_proposals", outcome: 200, crossScope: false, refs: [], at });
     return send(c, asksPage(viewer(caller, deps), scope, asks, weekly));

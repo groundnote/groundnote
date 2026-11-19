@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { groundFailed } from "../../src/approval/ask-views.js";
 import { csrfToken } from "../../src/auth/csrf.js";
 import { logAccess, type Caller } from "../../src/auth/scope-check.js";
 import type { Db } from "../../src/db/connection.js";
@@ -260,26 +261,22 @@ describe("what the asks page shows and logs (R2, R5, S2)", () => {
     expect(s.acme.prepare("SELECT outcome, refs FROM search_log WHERE operation = 'list_proposals'").all()).toEqual([{ outcome: 200, refs: "[]" }]);
   });
 
-  it("V7c-3: names why each trust ground failed, a mandatory exception once, a later ground's id as stored and escaped", async () => {
-    const s = await setup();
-    const classified = (ruleId: string, bases: string[], exceptions: string[] = []) =>
-      insert(s.acme, "classification", { rule_id: ruleId, version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: JSON.stringify(exceptions), patterns: "[]", detector: "[]", sender: "internal", sender_basis: "domain", model: null, outcome: "review", reasons: JSON.stringify(exceptions.length > 0 ? exceptions : ["mode-review"]), basis: "mode-review", classified_at: NOW.toISOString(), trust: null, trust_bases: JSON.stringify(bases) });
-    classified("acme-0001", ["self-no-sighting"]);
-    classified("acme-0002", ["payment"], ["payment"]);
-    classified("acme-0003", ["indep-<b>later</b>"]);
+  it("V7c-3: names why a trust ground fails in a person's words, a mandatory exception not again, another id as it is", () => {
+    expect(groundFailed("self-no-sighting")).toBe("the mail was not seen in the operator's Sent folder");
+    expect(groundFailed("ask-dismissed")).toBe("a person dismissed a request about this version");
+    expect(groundFailed("payment")).toBeNull();
+    expect(groundFailed("indep-later")).toBe("indep-later");
     // Review R4: an id named like a property of every object is still an unknown id, not that property.
-    classified("acme-0005", ["constructor"]);
-    for (const ruleId of ["acme-0001", "acme-0002", "acme-0003", "acme-0004", "acme-0005"]) s.ask(s.acme, ruleId, NOW);
+    expect(groundFailed("constructor")).toBe("constructor");
+  });
+
+  it("V8b: a scope without a ground shows no ground line, whatever intake stored", async () => {
+    const s = await setup();
+    insert(s.acme, "classification", { rule_id: "acme-0001", version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "internal", sender_basis: "domain", model: null, outcome: "review", reasons: '["mode-review"]', basis: "mode-review", classified_at: NOW.toISOString(), trust: null, trust_bases: '["self-no-sighting"]' });
+    s.ask(s.acme, "acme-0001", NOW);
     const page = await (await s.get("/approval/asks?scope=acme")).text();
-    const item = (ruleId: string) => page.slice(page.indexOf(`data-rule="${ruleId}"`), page.indexOf("</li>", page.indexOf(`data-rule="${ruleId}"`)));
-    expect(item("acme-0001")).toContain('data-bases="self-no-sighting"');
-    expect(item("acme-0001")).toContain("No trust ground carried it: the mail was not seen in the operator&#39;s Sent folder.");
-    expect(item("acme-0002")).toContain("Held for a person: payment.");
-    expect(item("acme-0002")).not.toContain("No trust ground carried it");
-    expect(item("acme-0003")).toContain("No trust ground carried it: indep-&lt;b&gt;later&lt;/b&gt;.");
-    expect(item("acme-0004")).toContain('data-bases=""');
-    expect(item("acme-0004")).not.toContain("No trust ground carried it");
-    expect(item("acme-0005")).toContain("No trust ground carried it: constructor.");
+    expect(page).toContain('data-bases="" data-holds="no"');
+    expect(page).not.toContain("No trust ground carries it");
   });
 
   it("the dismissal logs decide with the rule ref; a bad id, a missing or twice given scope are 400", async () => {

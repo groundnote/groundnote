@@ -1,6 +1,7 @@
 import { sentReaders, trustGroundsOf, type ApprovalConfig, type MandatoryException } from "../config/approval.js";
 import type { FeederConfig } from "../config/feeders.js";
 import type { Db } from "../db/connection.js";
+import type { KeyedReader } from "../domain/keyed-opposites.js";
 import { MAX_PROBE_CHARS, textPlaces } from "../domain/quote-check.js";
 import { conflictsOf } from "./level.js";
 import { ownText } from "./own-text.js";
@@ -101,9 +102,10 @@ export function dismissedByPerson(db: Db, ruleId: string): boolean {
 
 /**
  * The ground `operator-self` (architecture.md §17.3): all conditions in order, the first that fails named. Reads only;
- * the sighting is the signal, the `From` a cross-check against send-as delegates.
+ * the sighting is the signal, the `From` a cross-check against send-as delegates. `keyed`: the keyed statements a page
+ * read once for all its heads (V2 S1); a single question reads its own.
  */
-export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSettings): GroundVerdict {
+export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSettings, keyed?: KeyedReader): GroundVerdict {
   if (!trustGroundsOf(settings.approval, question.scope).includes("operator-self")) return { holds: false, basis: "self-off" };
   const { source } = question;
   const row = source === null ? undefined : (db.prepare("SELECT kind, version, sender, excerpt FROM current_source WHERE id = ?").get(source.id) as MailRow | undefined);
@@ -120,7 +122,7 @@ export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSe
   if (!question.supported) return { holds: false, basis: "self-not-supported" };
   const exception = question.exceptions[0];
   if (exception !== undefined) return { holds: false, basis: exception };
-  const conflicts = conflictsOf(db, question.ruleId, "all");
+  const conflicts = keyed === undefined ? conflictsOf(db, question.ruleId, "all") : conflictsOf(db, question.ruleId, "all", keyed);
   if (conflicts.refs.length > 0 || conflicts.held > 0 || conflicts.more) return { holds: false, basis: "self-conflict" };
   return { holds: true };
 }
