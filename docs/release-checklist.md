@@ -93,6 +93,10 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   `rg -n -i "proof[^.]*is open|open manual proof" docs/architecture.md` finds none of these rows
   (on 2026-11-17 it finds 4c with 4e-1b, 4d-2 and 4h). The 4h proof checks the always-on holder's entry of
   `status --json`; interactive holders stay named until PR 6 (§16.14 4h).
+  4h passed with a reservation on 2026-11-19 on `33cd4d90`: `sealed revocations status` ends with exit 1 there,
+  as §16.14 4h specifies until PR 6, since the interactive holder has no direct path and so no receipt. That is the
+  residual of 4h for 0.1.0, closed with PR 6, which is not in this release. Its record in §16.14 4h "Proof" is still
+  to follow; until then the check above still finds 4h.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
@@ -223,9 +227,13 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
   `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked on `fb627718`,
   2026-11-19), so the release pull request of [releasing.md](releasing.md#steps) step 3 changes no version for 0.1.0.
-- [ ] **SECURITY.md**: the private reporting route works once public: `security@groundnote.dev`
-  receives (send one test mail), and private vulnerability reporting is on
-  (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`).
+- [x] **SECURITY.md, mail**: `security@groundnote.dev` receives. Checked 2026-11-19: a test mail sent at
+  14:30:51 UTC was forwarded by the Email Routing rule `security` (literal match on that address, action forward)
+  and logged as `delivered` at 14:30:53 UTC, SPF, DKIM and DMARC `pass` (Cloudflare Email Routing activity, read
+  with a read-only token).
+- [ ] **SECURITY.md, private vulnerability reporting** is on once public
+  (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`; while the repository
+  is private the endpoint answers 404).
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
