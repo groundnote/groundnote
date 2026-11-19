@@ -159,7 +159,10 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   at load, so the embedder of stages b and c needs it. Fixed in #254: `NOTICE` names it with its
   bundled libraries, their source and the offer of it, and the image carries
   `licenses/LGPL-3.0-or-later.txt`. Check: `rg -n libvips NOTICE` finds that section. Each licence
-  of the list is then one the maintainers accept, recorded in the pull request.
+  of the list is then one the maintainers accept, recorded in the pull request. Again on 2026-11-19 (`main` at
+  `fb627718`, on the MacBook, so the native packages are the `darwin-arm64` builds; the image carries their
+  `linux-*` builds): the same nine licences, 174 packages, LGPL-3.0-or-later still only `@img/sharp-libvips-*`.
+  The maintainers' acceptance of the list is still to do.
 - [x] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
   the image: Debian's base, Node, Litestream, `age`, `sqlite3` and the native libraries of the
   image's own platforms. Checked from the image's SBOM for amd64 and arm64 and fixed in the pull
@@ -190,12 +193,15 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   docker buildx build --platform linux/arm64 --sbom=true --output type=local,dest=<dir> .
   .github/scripts/check-image-licenses.sh <dir>/sbom.spdx.json licenses
   ```
-- [ ] **Open dependency alerts.** Dependabot #9 (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7,
+- [x] **Open dependency alerts.** Dependabot #9 (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7,
   high) stays open on purpose (decided by the coordinator, 2026-11-18): no fixed version exists yet,
   and `picomatch` is a development dependency only (typescript-eslint, vite, vitest; `pnpm why
   picomatch --prod` is empty), its patterns come from the repository's own configuration. Once
   4.0.8 is out, merge Dependabot's update. Check: `gh api repos/groundnote/groundnote/dependabot/alerts
   --jq '.[] | select(.state == "open") | .number'` names no alert other than one recorded here.
+  Done 2026-11-19: GitHub withdrew the advisory on 2026-11-18 (`withdrawn_at` 15:38 UTC), so Dependabot closed #9 as
+  `fixed` with `picomatch` still at 4.0.7 and no patched version; the check names no
+  open alert, and `pnpm audit` finds no known vulnerability, also not among the development dependencies.
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.
@@ -205,9 +211,10 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 - [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
   older heading `## [0.1.0] - Unreleased` is merged into it, so `release-notes.sh` finds one dated
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
-- [ ] **Versions.** `package.json` and `server.json` (`version`, the tag of
+- [x] **Versions.** `package.json` and `server.json` (`version`, the tag of
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
-  `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`.
+  `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked
+  2026-11-19), so the release pull request of [releasing.md](releasing.md#steps) step 3 changes no version for 0.1.0.
 - [ ] **SECURITY.md**: the private reporting route works once public: `security@groundnote.dev`
   receives (send one test mail), and private vulnerability reporting is on
   (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`).
@@ -217,7 +224,8 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   maintainers have looked at `eval/` and `test/` for real data. Scanned on 2026-11-18 with gitleaks
   and `scripts/scan-test-data.mjs` over all refs: [test-data-scan.md](test-data-scan.md) lists the hits
   without their values; the two IBANs and two role addresses it raised are replaced in HEAD, and the
-  history stays as it is (nothing in it belongs to a real person). The maintainers' look is still to do.
+  history stays as it is (nothing in it belongs to a real person). Again on 2026-11-19 over what came since: see the
+  last section of the report. The maintainers' look is still to do.
 
 ## 5. GitHub, CI and the release workflow
 
