@@ -36,8 +36,8 @@ describe("the report's repo digest", () => {
     }
   });
 
-  it("refuses a port without a path behind it, a second colon, a port of six digits, a tag and more than 255 characters", () => {
-    for (const name of ["groundnote:5000", "host:5000/x:tag", "host:123456/x", "host:5000:6000/x", "host/x:latest", `a${"b".repeat(255)}`]) {
+  it("refuses a port without a path behind it, a port after the first slash, a second colon, a port of six digits, a tag and more than 255 characters", () => {
+    for (const name of ["groundnote:5000", "a/b:5000/c", "host:5000/x:tag", "host:123456/x", "host:5000:6000/x", "host/x:latest", `a${"b".repeat(255)}`]) {
       expect(withStart("/usr/local/bin/groundnote", `${name}@sha256:${H("2")}`), name).toBe(false);
     }
     expect(withStart("/usr/local/bin/groundnote", `a${"b".repeat(254)}@sha256:${H("2")}`)).toBe(true);

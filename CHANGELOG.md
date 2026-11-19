@@ -809,7 +809,7 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
-- The host integrity report of a container started from the image is valid again: the image's `ENTRYPOINT` is the
+- The host integrity report of a container started from the image is valid: the image's `ENTRYPOINT` is the
   absolute `/usr/local/bin/groundnote`, so the report's `start.path` is absolute as its schema requires; before, every
   report said `groundnote` and the service refused it as `unreadable`. The report's `repo_digest` takes a registry with
   a port (`host:5000/groundnote@sha256:…`). Rebuild or pull the image and start the container again.
