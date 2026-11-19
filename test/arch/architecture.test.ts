@@ -496,6 +496,12 @@ describe("architecture", () => {
     expect(filesContaining(importsRecordSupported)).toEqual(["src/domain/kinds/proposal-port.ts"]);
   });
 
+  it("AT3, architecture.md §17.4: corroboration_check has one writer, and only the trust follow-up calls it", () => {
+    expect(filesContaining(writerOf("corroboration_check")).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/independence.ts"]);
+    const importsRecord = /import\s*\{[^}]*\brecordIndependence\b[^}]*\}\s*from\s*["'][^"']*independence\.js["']/;
+    expect(filesContaining(importsRecord)).toEqual(["src/decision/policy/trust-refresh.ts"]);
+  });
+
   it("AT3, architecture.md §17.3: source_sighting has one writer, and only the feeder store path calls it", () => {
     expect(filesContaining(writerOf("source_sighting")).filter((file) => !isMigration(file))).toEqual(["src/trust/sightings.ts"]);
     const importsRecordSighting = /import\s*\{[^}]*\brecordSighting\b[^}]*\}\s*from\s*["'][^"']*trust\/sightings\.js["']/;

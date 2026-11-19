@@ -249,6 +249,20 @@ function meetingVerdict(facts: Extract<SenderFacts, { kind: "jamie" | "chat" }>,
   return { sender: "internal", basis: "sender-jamie-internal" };
 }
 
+/**
+ * The From address of a stored mail whose topmost `Authentication-Results` of a trusted authserv-id says `dmarc=pass` for
+ * its domain, lower case; null otherwise. §4 conditions 3, 5 and 6 without the list of internal senders: an author known,
+ * internal or not (architecture.md §17.4 condition 4).
+ */
+export function dmarcAuthor(facts: Extract<SenderFacts, { kind: "mail" }>, config: SenderConfig | undefined): string | null {
+  if (!facts.feeder.startsWith("service:") && !facts.feeder.startsWith("feeder:")) return null;
+  if (facts.auth === null) return null;
+  const authservIds = config?.authserv_ids ?? [];
+  if ([facts.auth.from, ...authservIds].some((text) => NON_ASCII.test(text))) return null;
+  const from = asciiLower(facts.auth.from);
+  return dmarcVerdict(from, facts.auth.authenticationResults, new Set(authservIds.map(asciiLower))).sender === "internal" ? from : null;
+}
+
 /** §4: the sender of a source and the basis id stored as `classification.sender_basis`. */
 export function classifySender(facts: SenderFacts, config: SenderConfig | undefined): SenderVerdict {
   if (facts.kind === "manual") return { sender: "none", basis: "sender-manual" };

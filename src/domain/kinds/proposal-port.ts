@@ -3,7 +3,7 @@ import type { EntryRef } from "../../contracts/kinds.js";
 import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
-import { FIRST_MARK, followSentSightings, type SightingMark } from "../../decision/policy/trust-refresh.js";
+import { FIRST_MARK, followPair, followSentSightings, type SightingMark, type TrustRerunContext } from "../../decision/policy/trust-refresh.js";
 import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
@@ -17,7 +17,7 @@ import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { quoteRefusal } from "../proposals.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
-import { statementKey } from "./same-statement.js";
+import { isOpenWhereStated, statementKey } from "./same-statement.js";
 import { requestOf, sourceKindOf, type StoredRow } from "./stored-request.js";
 import { supportWindow, type WindowQuery } from "./support-window.js";
 
@@ -158,12 +158,12 @@ function outdatedProposals(db: Db, sourceId: string, version: number, grant: str
  * without a successor, it gives its `proposal_key` up: the quote, said again in a later version, is filed anew instead of
  * answering `duplicate` with a proposal nobody can decide any more. Its links end with it (D416).
  */
-function replace(db: Db, ruleId: string, version: number, by: string | null, sourceVersion: number | null, at: Date): void {
+function replace(db: Db, ruleId: string, version: number, by: string | null, sourceVersion: number | null, at: Date, cause: "expired" | "source-version" | "corroborated" = sourceVersion === null ? "expired" : "source-version"): void {
   db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, ?, ?, ?, ?, ?)").run(
     ruleId,
     version,
     by,
-    sourceVersion === null ? "expired" : "source-version",
+    cause,
     sourceVersion,
     at.toISOString(),
   );
@@ -174,6 +174,18 @@ function replace(db: Db, ruleId: string, version: number, by: string | null, sou
   // the key follows too and is given up on that source's next run (`releaseStaleCorroboration`).
   else db.prepare("UPDATE proposal_key SET rule_id = ? WHERE rule_id = ?").run(by, ruleId);
   endLinksFrom(db, `rule/${ruleId}`, at);
+}
+
+/**
+ * The ground `two-sources` adopted `headId` on the independence of `other` (architecture.md §17.4, decision A): the other
+ * proposal becomes the evidence `source/<its source> corroborates rule/<head>`, as V8 files a repeat of a confirmed head,
+ * and is replaced with cause `corroborated`. Its quote and place stay in its own version, read through
+ * `proposal_replaced.by_rule_id` (residual R13). Its key goes to the head, so the source's next run answers `duplicate`
+ * while the head is confirmed and files the statement anew once it is not (`releaseStaleCorroboration`).
+ */
+export function absorbCorroborating(db: Db, scope: string, other: { ruleId: string; version: number; sourceId: string }, headId: string, at: Date): void {
+  linkCorroboration({ db, scope, now: at }, other.sourceId, headId);
+  replace(db, other.ruleId, other.version, headId, null, at, "corroborated");
 }
 
 /**
@@ -242,13 +254,6 @@ function releaseStaleCorroboration(db: Db, sourceId: string, ruleId: string, at:
   const open = db.prepare("SELECT id FROM link WHERE from_ref = ? AND type = 'corroborates' AND to_ref = ? AND valid_to IS NULL").pluck().all(`source/${sourceId}`, `rule/${ruleId}`) as string[];
   for (const id of open) endLink(db, id, at);
   return true;
-}
-
-/** A commitment or question is a head for a repeat only while open: a settled duty must not swallow the next one. */
-function isOpenWhereStated(row: StoredRow): boolean {
-  if (row.kind !== "commitment" && row.kind !== "question") return true;
-  const details = row.details === null ? null : (JSON.parse(row.details) as { state?: unknown });
-  return details?.state === "open";
 }
 
 /** What `take` commits, and the links it filed, for the log line after the commit. */
@@ -399,7 +404,7 @@ export class KindsProposalPort implements ProposalPort {
     if (row === undefined) return NOT_WAITING;
     // A rationale from an attachment goes to a person like a quote from one; the window shows only the quote (D414).
     const rationale = rationaleQuote(row.kind, row.details === null ? null : JSON.parse(row.details));
-    const ownTextOnly = trustGroundsOf(this.deps.settleContext(parsed.scope).approval, parsed.scope).includes("operator-self");
+    const ownTextOnly = trustGroundsOf(this.deps.settleContext(parsed.scope).approval, parsed.scope).length > 0;
     // Read with the window, which shows the latest version: the verdict holds for that version only (§17.5, V7c).
     const judgedVersion = latestSourceVersion(db, row.source_id);
     const window: SupportWindow =
@@ -414,16 +419,25 @@ export class KindsProposalPort implements ProposalPort {
     return db.transaction(() => {
       const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
       // Kept for the trust follow-up only when the judge saw the own text alone, or S6 would come back through a later
-      // switch of the scope to `operator-self` (V7b security review).
-      if (result.outcome === "created" && supported && ownTextOnly && judgedVersion !== undefined) {
-        recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: this.deps.settleContext(parsed.scope).now });
-      }
-      return result;
+      // switch of the scope to a ground (V7b security review); a quoted customer never corroborates either (§17.4).
+      if (result.outcome !== "created" || !supported || !ownTextOnly || judgedVersion === undefined) return result;
+      recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: this.deps.settleContext(parsed.scope).now });
+      // Trigger (b) of §17.5 under decision A: a supported proposal may complete a pair of `two-sources`.
+      const adopted = followPair(db, parsed.scope, parsed.id, this.followContext(parsed.scope));
+      const own = adopted.find((ref) => parseRuleRef(ref)?.id === parsed.id);
+      if (own === undefined) return result;
+      const confirmed: ProposalResult = { outcome: "created", ref: own, status: "confirmed", exception: null };
+      return confirmed;
     })();
   }
 
   /** Per scope, where the follow-up stands; {@link FIRST_MARK} after a start, so it reads every sighting once. */
   private readonly sightingMarks = new Map<string, SightingMark>();
+
+  /** What the trust follow-up reads in a pass of the policy, with the writer that absorbs a corroborating proposal. */
+  private followContext(scope: string): TrustRerunContext {
+    return { ...this.deps.settleContext(scope), ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }), absorb: absorbCorroborating };
+  }
 
   /**
    * Trigger (a) of the trust follow-up (architecture.md §17.5, V7c-2): the open proposals of sources sighted as sent since
@@ -431,8 +445,7 @@ export class KindsProposalPort implements ProposalPort {
    */
   followSentSightings(scope: string): string[] {
     const db = this.deps.open(scope);
-    const context = this.deps.settleContext(scope);
-    const followed = followSentSightings(db, scope, { ...context, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) }, this.sightingMarks.get(scope) ?? FIRST_MARK);
+    const followed = followSentSightings(db, scope, this.followContext(scope), this.sightingMarks.get(scope) ?? FIRST_MARK);
     this.sightingMarks.set(scope, followed.mark);
     return followed.adopted;
   }

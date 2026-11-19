@@ -207,6 +207,10 @@ function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], 
     if (policy.trust.includes("operator-self") && memory?.scopes[scope]?.jev_uses.includes("support") !== true) {
       ctx.addIssue({ code: "custom", path, message: "trust-operator-without-support" });
     }
+    // Both statements of a pair must be supported by their own quotes (decision A of the coordinator 2026-11-19).
+    if (policy.trust.includes("two-sources") && memory?.scopes[scope]?.jev_uses.includes("support") !== true) {
+      ctx.addIssue({ code: "custom", path, message: "trust-two-sources-without-support" });
+    }
   }
 }
 

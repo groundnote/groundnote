@@ -1,9 +1,9 @@
-import type { EffectivePolicy, MandatoryException, Mode, SensitiveClass } from "../../config/approval.js";
+import type { EffectivePolicy, MandatoryException, Mode, SensitiveClass, TrustGround } from "../../config/approval.js";
 import { Reason } from "../../domain/proposals.js";
 import type { Classification } from "./classify.js";
 
 /** What a trust ground answered (`src/trust/grounds.ts`): it holds, or the first id that failed. */
-export type GroundAnswer = { holds: true } | { holds: false; basis: string };
+export type GroundAnswer = { holds: true; ground: TrustGround } | { holds: false; basis: string };
 
 /**
  * §5.5: the outward reason of each mandatory exception. `injection` is `review`, so nothing about
@@ -35,7 +35,7 @@ export interface Resolution {
   basis: string;
   mode: Mode;
   /** The ground the adoption rests on (`classification.trust`, architecture.md §17.5); only with `auto`. */
-  trust?: "operator-self";
+  trust?: TrustGround;
   /** The first failing id of each enabled ground (`classification.trust_bases`); absent where none was asked. */
   trustBases?: string[];
 }
@@ -73,7 +73,7 @@ function resolveRows(classification: Classification, policy: EffectivePolicy, da
   if (ground?.holds === true) {
     // The daily limit holds for a ground too (§17.5); `trust` is written only with the adoption.
     if (dailyLimitReached) return { outcome: "review", reasons: ["daily-limit"], basis: "daily-limit", mode };
-    return { outcome: "auto", reasons: [], basis: "trust-operator-self", mode, trust: "operator-self" };
+    return { outcome: "auto", reasons: [], basis: `trust-${ground.ground}`, mode, trust: ground.ground };
   }
   if (mode === "manual") return { outcome: "review", reasons: ["mode"], basis: "mode-manual", mode };
   const firstReviewed = reviewed[0];

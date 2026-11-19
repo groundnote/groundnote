@@ -74,3 +74,10 @@ export function statementKey(kind: EntryKind, body: StatementBody): string | nul
   if (parts === null || parts.some((p) => p === undefined)) return null;
   return JSON.stringify([kind, ...parts.map(part)]);
 }
+
+/** A commitment or question is a head for a repeat only while open: a settled duty must not swallow the next one. */
+export function isOpenWhereStated(row: { kind: string; details: string | null }): boolean {
+  if (row.kind !== "commitment" && row.kind !== "question") return true;
+  const details = row.details === null ? null : (JSON.parse(row.details) as { state?: unknown });
+  return details?.state === "open";
+}

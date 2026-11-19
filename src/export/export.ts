@@ -20,7 +20,7 @@ export const EXPORTED_TABLES: readonly string[] = [
   "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke", "sealed_version_dates",
   "sealed_release", "sealed_release_outcome", "sealed_release_delivery", "sealed_event",
   "sealed_reseal_run", "sealed_reseal_run_end", "sealed_reseal_map",
-  "trust_ask", "source_sighting", "quote_supported",
+  "trust_ask", "source_sighting", "quote_supported", "corroboration_check",
 ];
 
 /**

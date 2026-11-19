@@ -12,6 +12,7 @@ import type { Db } from "./db/connection.js";
 import type { ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { rerunTrust } from "./decision/policy/trust-refresh.js";
+import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
 import { FeederCounters } from "./feeders/ops-tables.js";
 import { feederWorker, type FeederWorker } from "./feeders/worker.js";
@@ -290,7 +291,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         approval: config.approval,
         publicUrl: config.public_url,
         agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)),
-        rerun: (db, scope, after) => rerunTrust(db, scope, { now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate }, after),
+        rerun: (db, scope, after) => rerunTrust(db, scope, { now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating }, after),
       },
       memory: memoryOps({
         config,

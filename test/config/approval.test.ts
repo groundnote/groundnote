@@ -145,11 +145,11 @@ describe("approval config", () => {
         expect(config.approval?.scopes.acme?.trust).toEqual(["operator-self", "two-sources"]);
       });
 
-      it("trust-operator-without-support: operator-self needs the quote-support judge in its scope (V7b, option A)", () => {
+      it("trust-operator-without-support, trust-two-sources-without-support: each ground needs the quote-support judge in its scope (V7b option A, V9 decision A)", () => {
         const without = { ...withFeeders([readers.gmail], { operator_mailboxes: [declared(OPERATOR)], scopes: { acme: { mode: "manual", trust: ["operator-self"] } } }), memory: {} };
         expect(refusalOf(without).message).toContain("approval.scopes.acme.trust: trust-operator-without-support");
         const twoSourcesOnly = { ...withFeeders([readers.gmail], { scopes: { acme: { mode: "manual", trust: ["two-sources"] } } }), memory: {} };
-        expect(parseConfig(twoSourcesOnly).approval?.scopes.acme?.trust).toEqual(["two-sources"]);
+        expect(refusalOf(twoSourcesOnly).message).toContain("approval.scopes.acme.trust: trust-two-sources-without-support");
       });
 
       it.each(Object.keys(blind))("operator-mailbox-unread: a %s feeder without the sent folder", (kind) => {
