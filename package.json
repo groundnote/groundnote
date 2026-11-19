@@ -48,7 +48,7 @@
     "age-encryption": "0.3.1",
     "better-sqlite3": "13.0.3",
     "hono": "4.13.16",
-    "imapflow": "2.10.2",
+    "imapflow": "2.12.1",
     "jose": "6.2.15",
     "pdfjs-dist": "6.4.299",
     "snowball-stemmers": "0.6.0",
