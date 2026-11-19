@@ -102,7 +102,7 @@ describe("first sync", () => {
     expect(acme.prepare("SELECT folder, proof FROM source_sighting").all()).toEqual([{ folder: "sent", proof: "gmail-account" }]);
   });
 
-  it("a profile that does not answer proves nothing: stored, not sighted as sent, counted, asked again next time", async () => {
+  it("a profile that does not answer proves nothing: stored, not sighted as sent, counted", async () => {
     const acme = createScope("acme");
     gmail.messages.set("m2", { bytes: rawMail({ messageId: "a2@example.org" }), labels: ["SENT"] });
     gmail.profileFailsFrom = 2;

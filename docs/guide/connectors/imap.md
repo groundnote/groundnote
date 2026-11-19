@@ -111,7 +111,7 @@ Stored mail stays in its scope; stopping the feeder deletes nothing. To erase ma
 | `failing: "imap-command-failed"` | The server refused a command | Check the Bridge log |
 | `failing: "scope-unavailable"` | The folder's scope cannot be opened (for example a locked scope file) | Run `groundnote doctor` and fix the scope |
 | Counter `uidvalidity-changed` | The Bridge renumbered the folder | None; the folder is read again and the message ID keeps sources unique |
-| Counter `sighting-unproven` | A folder with `role: "sent"` that the server does not flag `\Sent`: its mail is stored but not noted as sent | Use the folder the Bridge flags `\Sent`, or leave the trust ground off |
+| Counter `sighting-unproven` | A folder with `role: "sent"` that the server does not flag `\Sent`, or a pass whose `LIST` was refused (see `sent-list-failed`): its mail is stored but not noted as sent | With `sent-list-failed` none, the next pass lists again; otherwise use the folder the Bridge flags `\Sent`, or leave the trust ground off |
 | Counter `sent-list-failed:<code>` | `LIST` was refused, so no folder of this pass is noted as sent | None; the next pass lists again |
 
 Background: [feeders and memory](../../memory.md) (sections 8 and 11), [operations](../operations.md).
