@@ -54,6 +54,12 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "Lists the at most ten unconfirmed or disputed statements of the scope that were used most in the last seven days, with quote, source, uses (grant-days and grants) and whether an agent asked. Confirms nothing: confirm on the approval page or with rule attest.",
     examples: ["groundnote trust weekly acme --json"],
   },
+  "trust rerun": {
+    usage: ["groundnote trust rerun <scope> [--json]"],
+    about:
+      "Reads the open proposals of the scope again and adopts those a trust ground now carries (operator-self: your own text of a mail sighted in your Sent folder, which the quote-support judge found supported). Nothing else changes; the counts per reason say why the rest stays. At most 200 a run; run it again when it says more remain.",
+    examples: ["groundnote trust rerun acme"],
+  },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
   "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },
   "entity tree": { usage: ["groundnote entity tree <entity-id> [--depth <1-3>] [--page <n>] [--json]"], about: "Shows an entity with its children.", examples: ["groundnote entity tree acme-e0002 --depth 2"] },

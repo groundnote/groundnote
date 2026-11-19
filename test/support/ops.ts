@@ -44,6 +44,8 @@ export interface OpsFixtureOptions {
   authMode?: OpsDeps["authMode"];
   /** `access.agent_emails` for `rule attest`; none unless set. */
   agentApplicationEmails?: ReadonlySet<string>;
+  /** The trust follow-up behind `POST /ops/trust/:scope/rerun`; by default a scope without a ground. */
+  rerun?: OpsDeps["trust"]["rerun"];
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -82,7 +84,13 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
     memory: options.memory ?? NO_MEMORY,
     sealed: options.sealed ?? null,
     channel: options.channel,
-    trust: { lexical: DEFAULT_OPTIONS, approval: undefined, publicUrl: "https://groundnote.example.org", agentApplicationEmails: options.agentApplicationEmails ?? new Set() },
+    trust: {
+      lexical: DEFAULT_OPTIONS,
+      approval: undefined,
+      publicUrl: "https://groundnote.example.org",
+      agentApplicationEmails: options.agentApplicationEmails ?? new Set(),
+      rerun: options.rerun ?? ((_, scope) => ({ scope, grounds: [], examined: 0, adopted: [], held: {}, more: false })),
+    },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
     probe: options.probe ?? ((scopes) => probeBackups({ ...base, snapshot: vacuumInto }, scopes)),

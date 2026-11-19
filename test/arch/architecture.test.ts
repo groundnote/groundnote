@@ -395,8 +395,10 @@ describe("architecture", () => {
     const adopt = "src/decision/policy/adopt.ts";
     const retract = "src/decision/policy/retract.ts";
     const refresh = "src/decision/policy/source-refresh.ts";
+    // architecture.md §17.5 (V7c): the trust follow-up writes a proposed copy, `rule_version_trust_refresh` checks it.
+    const trustRefresh = "src/decision/policy/trust-refresh.ts";
     // 0012 rebuilds the table to widen `kind`, copying every row as it is.
-    const versionAllowed = new Set(["src/domain/proposals.ts", "src/decision/decide.ts", adopt, retract, refresh, "src/db/migrations/scope/0012-kinds.ts"]);
+    const versionAllowed = new Set(["src/domain/proposals.ts", "src/decision/decide.ts", adopt, retract, refresh, trustRefresh, "src/db/migrations/scope/0012-kinds.ts"]);
     const versionWriters = filesContaining(writerOf("rule_version"));
     expect(versionWriters.filter((file) => !versionAllowed.has(file))).toEqual([]);
     expect(versionWriters).toEqual(expect.arrayContaining(["src/domain/proposals.ts", "src/decision/decide.ts", adopt]));
@@ -406,6 +408,8 @@ describe("architecture", () => {
     expect(flatText(retract)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'superseded'/);
     expect(versionWriters).toContain(refresh);
     expect(filesContaining(writerOf("decision"))).not.toContain(refresh);
+    expect(flatText(trustRefresh)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'proposed', 'trust-refresh:reclassify'/);
+    expect(filesContaining(writerOf("decision"))).not.toContain(trustRefresh);
 
     const decisionAllowed = new Set(["src/decision/decide.ts", adopt, retract]);
     expect(filesContaining(writerOf("decision")).filter((file) => !decisionAllowed.has(file) && !isMigration(file))).toEqual([]);

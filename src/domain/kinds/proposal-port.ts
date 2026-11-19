@@ -9,7 +9,8 @@ import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from ".
 import { endLinksFrom } from "../../graph/links.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
-import { hasNewerOwnVersion } from "../source-read.js";
+import { hasNewerOwnVersion, latestSourceVersion } from "../source-read.js";
+import { recordSupported } from "../../trust/supported.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { quoteRefusal } from "../proposals.js";
@@ -316,19 +317,26 @@ export class KindsProposalPort implements ProposalPort {
     if (row === undefined) return NOT_WAITING;
     // A rationale from an attachment goes to a person like a quote from one; the window shows only the quote (D414).
     const rationale = rationaleQuote(row.kind, row.details === null ? null : JSON.parse(row.details));
+    const ownTextOnly = trustGroundsOf(this.deps.settleContext(parsed.scope).approval, parsed.scope).includes("operator-self");
+    // Read with the window, which shows the latest version: the verdict holds for that version only (§17.5, V7c).
+    const judgedVersion = latestSourceVersion(db, row.source_id);
     const window: SupportWindow =
       rationale !== null && quoteFromAttachment(db, row.source_id, rationale)
         ? { from: "attachment" }
-        : (this.deps.window ?? supportWindow)(db, {
-            sourceId: row.source_id,
-            quote: row.quote,
-            canRead: row.can_read === 1,
-            ownTextOnly: trustGroundsOf(this.deps.settleContext(parsed.scope).approval, parsed.scope).includes("operator-self"),
-          });
+        : (this.deps.window ?? supportWindow)(db, { sourceId: row.source_id, quote: row.quote, canRead: row.can_read === 1, ownTextOnly });
     const verdict = await this.deps.judge.judge({ ...window, scope: parsed.scope, statement: row.statement });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };
-    return db.transaction(() => this.decide(db, parsed.scope, parsed.id, effect === "person", verdict.support === "supported"))();
+    const supported = verdict.support === "supported";
+    return db.transaction(() => {
+      const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
+      // Kept for the trust follow-up only when the judge saw the own text alone, or S6 would come back through a later
+      // switch of the scope to `operator-self` (V7b security review).
+      if (result.outcome === "created" && supported && ownTextOnly && judgedVersion !== undefined) {
+        recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: this.deps.settleContext(parsed.scope).now });
+      }
+      return result;
+    })();
   }
 
   /**

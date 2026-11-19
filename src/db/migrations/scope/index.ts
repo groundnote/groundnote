@@ -50,7 +50,8 @@ import { migration as m0058 } from "./0058-extraction-granted.js";
 import { migration as m0059 } from "./0059-extraction-estimate-exhausted.js";
 import { migration as m0060 } from "./0060-sighting-proof.js";
 import { migration as m0061 } from "./0061-sighting-text-form.js";
+import { migration as m0062 } from "./0062-quote-supported.js";
 
 export const scopeMigrations: readonly Migration[] = [
-  m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0008, m0009, m0010, m0011, m0012, m0013, m0014, m0017, m0020, m0023, m0024, m0029, m0030, m0031, m0032, m0033, m0034, m0035, m0036, m0037, m0038, m0039, m0040, m0041, m0042, m0043, m0044, m0045, m0046, m0047, m0048, m0049, m0050, m0051, m0052, m0053, m0054, m0055, m0056, m0057, m0058, m0059, m0060, m0061,
+  m0001, m0002, m0003, m0004, m0005, m0006, m0007, m0008, m0009, m0010, m0011, m0012, m0013, m0014, m0017, m0020, m0023, m0024, m0029, m0030, m0031, m0032, m0033, m0034, m0035, m0036, m0037, m0038, m0039, m0040, m0041, m0042, m0043, m0044, m0045, m0046, m0047, m0048, m0049, m0050, m0051, m0052, m0053, m0054, m0055, m0056, m0057, m0058, m0059, m0060, m0061, m0062,
 ];

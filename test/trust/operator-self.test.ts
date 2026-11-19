@@ -6,6 +6,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake, type IntakeResult } from "../../src/decision/policy/intake.js";
+import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -315,5 +316,85 @@ describe("operatorSelf, the conditions read alone", () => {
 describe("the config asks the judge where the ground is on", () => {
   it("trust-operator-without-support: operator-self in a scope without quote support refuses the start", () => {
     expect(() => config({}, {})).toThrow(/approval\.scopes\.acme\.trust: trust-operator-without-support/);
+  });
+});
+
+describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
+  const SUPPORTED = { support: "supported", confidence: 0.9 } as const;
+  const rerun = (db: Db, c: Config) =>
+    rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) });
+  const sentLater = (db: Db, sourceVersion = 1) => {
+    insert(db, "source_sighting", { source_id: MAIL, source_version: sourceVersion, feeder: FEEDER, mailbox: ANNA, folder: "sent", first_seen_at: NOW.toISOString(), proof: "gmail-account", text_form: "plain" });
+  };
+  const counts = (db: Db) => ({
+    classifications: db.prepare("SELECT count(*) FROM classification").pluck().get(),
+    decisions: db.prepare("SELECT count(*) FROM decision").pluck().get(),
+  });
+
+  it("adopts a proposal the judge found supported once its Sent sighting arrives; the judge's verdict is kept for that source version", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    const { result, classification } = await settled(db, c, SUPPORTED);
+    expect(result).toMatchObject({ status: "proposed" });
+    expect(classification.trust_bases).toEqual(["self-no-sighting"]);
+    expect(db.prepare("SELECT rule_version, source_version FROM quote_supported").all()).toEqual([{ rule_version: 1, source_version: 1 }]);
+    sentLater(db);
+    const answer = rerun(db, c);
+    expect(answer).toMatchObject({ scope: "acme", grounds: ["operator-self"], examined: 1, held: {}, more: false });
+    expect(answer.adopted).toHaveLength(1);
+    expect(classificationOf(db)).toEqual({ mode: "manual", outcome: "auto", basis: "trust-operator-self", trust: "operator-self", trust_bases: [] });
+    expect(db.prepare("SELECT origin, mode FROM decision").all()).toEqual([{ origin: "auto", mode: "manual" }]);
+    expect(rerun(db, c)).toMatchObject({ examined: 0, adopted: [] });
+  });
+
+  it("without the judge's supported nothing is adopted and nothing is written", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, { support: "unsupported", confidence: 0.9 });
+    sentLater(db);
+    const before = counts(db);
+    expect(rerun(db, c)).toMatchObject({ examined: 1, adopted: [], held: { "self-not-supported": 1 } });
+    expect(counts(db)).toEqual(before);
+  });
+
+  it("a verdict on an older version of the source does not count for the newer one", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, SUPPORTED);
+    const newer = SourceRequest.parse({
+      scope: "acme",
+      source: { kind: "mail", id: MAIL, title: "Verpackung Haken", occurred_at: "2026-03-12T09:00:00Z", sender: `Anna Beispiel <${ANNA}>`, thread: MAIL, link: null },
+      text: `${TEXT}\nP.S. Gilt ab Montag.`,
+      attachments: [],
+    });
+    const stored = storeSource(db, newer, { feeder: FEEDER, now: NOW });
+    if (!stored.ok) throw new Error(stored.conflict);
+    sentLater(db, 2);
+    expect(rerun(db, c)).toMatchObject({ adopted: [], held: { "self-not-supported": 1 } });
+  });
+
+  it("keeps no verdict where the judge saw more than the own text, so a later switch to operator-self cannot use it (S6)", async () => {
+    const db = scope({ folder: "received" });
+    const off = config({ scopes: { acme: { mode: "manual" } } });
+    await settled(db, off, SUPPORTED);
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(0);
+    sentLater(db);
+    expect(rerun(db, config())).toMatchObject({ examined: 1, adopted: [], held: { "self-not-supported": 1 } });
+  });
+
+  it("never adopts by mode or class: in mode classified a proposal held by the daily limit stays", async () => {
+    const db = scope({ folder: "received" });
+    const c = config({ mode: "classified", max_auto_per_day: 0, scopes: { acme: { mode: "classified", trust: ["operator-self"] } } });
+    await settled(db, c, { support: "unsupported", confidence: 0.9 });
+    const before = counts(db);
+    expect(rerun(db, config({ mode: "classified", scopes: { acme: { mode: "classified", trust: ["operator-self"] } } }))).toMatchObject({ adopted: [], held: { "self-no-sighting": 1 } });
+    expect(counts(db)).toEqual(before);
+  });
+
+  it("a scope without a ground reads nothing", async () => {
+    const db = scope({ folder: "received" });
+    const off = config({ scopes: { acme: { mode: "manual" } } });
+    await settled(db, off, SUPPORTED);
+    expect(rerun(db, off)).toEqual({ scope: "acme", grounds: [], examined: 0, adopted: [], held: {}, more: false });
   });
 });

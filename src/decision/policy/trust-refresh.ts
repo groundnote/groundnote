@@ -1,0 +1,86 @@
+import type { Db } from "../../db/connection.js";
+import { requestOf, type StoredRow } from "../../domain/kinds/stored-request.js";
+import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
+import { latestSourceVersion } from "../../domain/source-read.js";
+import { trustGroundsOf } from "../../config/approval.js";
+import type { TrustRerunAnswer } from "../../trust/rerun-schemas.js";
+import { supportedAt } from "../../trust/supported.js";
+import { adopt } from "./adopt.js";
+import { classify } from "./classify.js";
+import { groundOf, insertClassification, resolveWithLimit, type IntakeContext } from "./intake.js";
+
+/** Proposals one rerun reads at most; `more` says the operator should run it again. */
+export const TRUST_RERUN_LIMIT = 200;
+
+export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate">;
+
+/**
+ * The open proposals a ground may still adopt (architecture.md §17.5): proposed, never decided, never anything but
+ * proposed, not waiting for the judge, not replacing another rule, not replaced, not erased.
+ */
+function openProposals(db: Db): StoredRow[] {
+  return db
+    .prepare(
+      `SELECT c.* FROM rule r JOIN current_version c ON c.rule_id = r.id
+        WHERE c.status = 'proposed' AND c.supersedes IS NULL
+          AND NOT EXISTS (SELECT 1 FROM rule_version o WHERE o.rule_id = r.id AND o.status <> 'proposed')
+          AND NOT EXISTS (SELECT 1 FROM decision d WHERE d.rule_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM proposal_replaced x WHERE x.rule_id = r.id)
+          AND ${RULE_NOT_REDACTED}
+        ORDER BY r.seq
+        LIMIT ?`,
+    )
+    .all(TRUST_RERUN_LIMIT + 1) as StoredRow[];
+}
+
+/**
+ * The trust follow-up (architecture.md §17.5, E-008 V7c): every open proposal of the scope is classified again at its
+ * current version and resolved with the ground; only an adoption by the ground is written, so a proposal that went to
+ * review is never adopted later by mode or class (approval-modes.md §2). The judge's `supported` is read from
+ * `quote_supported` for the source's current version, so a newer version of the source needs the judge again.
+ */
+export function rerunTrust(db: Db, scope: string, context: TrustRerunContext): TrustRerunAnswer {
+  const grounds = trustGroundsOf(context.approval, scope);
+  const answer: TrustRerunAnswer = { scope, grounds: [...grounds], examined: 0, adopted: [], held: {}, more: false };
+  if (!grounds.includes("operator-self")) return answer;
+  const rows = openProposals(db);
+  answer.more = rows.length > TRUST_RERUN_LIMIT;
+  for (const row of rows.slice(0, TRUST_RERUN_LIMIT)) {
+    answer.examined += 1;
+    const adopted = db.transaction(() => rerunOne(db, scope, row, context))();
+    if (adopted.ref !== null) answer.adopted.push(adopted.ref);
+    else answer.held[adopted.reason] = (answer.held[adopted.reason] ?? 0) + 1;
+  }
+  return answer;
+}
+
+function rerunOne(db: Db, scope: string, row: StoredRow, context: TrustRerunContext): { ref: string; reason?: never } | { ref: null; reason: string } {
+  const request = requestOf(scope, row);
+  const classification = classify(db, request, { ruleId: row.rule_id, now: context.now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
+  const sourceVersion = latestSourceVersion(db, row.source_id);
+  const supported = sourceVersion !== undefined && supportedAt(db, row.rule_id, row.version, sourceVersion);
+  const ground = groundOf(db, request, row.rule_id, classification, { approval: context.approval, feeders: context.feeders, supported });
+  const resolution = resolveWithLimit(db, classification, scope, {
+    approval: context.approval,
+    zone: context.search.zone,
+    now: context.now,
+    onLimit: (count) => {
+      context.log.info("approval-daily-limit", { scope, count });
+    },
+    ground,
+  });
+  if (resolution.outcome !== "auto" || resolution.trust !== "operator-self") return { ref: null, reason: resolution.trustBases?.[0] ?? resolution.basis };
+  // One classification per version: the ground's verdict gets a version of its own, a proposed copy (scope 0062).
+  const version = row.version + 1;
+  db.prepare(
+    `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
+       said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
+       changed_by, changed_at, details, reading)
+     SELECT rule_id, ?, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations,
+       keywords, valid_from, NULL, expires_on, supersedes, NULL, 'proposed', 'trust-refresh:reclassify', ?, ?, details, reading
+     FROM rule_version WHERE rule_id = ? AND version = ?`,
+  ).run(version, `policy@${classification.ruleset}`, context.now.toISOString(), row.rule_id, row.version);
+  const classificationId = insertClassification(db, row.rule_id, version, classification, resolution, context.now);
+  return { ref: adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release }) };
+}
