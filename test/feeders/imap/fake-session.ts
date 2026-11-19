@@ -23,6 +23,8 @@ export class FakeImap {
   sizes = new Map<number, number>();
   /** The paths `LIST` marks `\Sent` (RFC 6154). */
   sentPaths = new Set<string>(["Sent"]);
+  /** Thrown by the next `LIST`, then cleared. */
+  failList: ImapSessionError | null = null;
 
   folder(path: string, validity = "7"): FakeFolder {
     const existing = this.folders.get(path);
@@ -91,6 +93,11 @@ export class FakeImap {
       },
       sentFolders: () => {
         this.commands.push('LIST "" "*"');
+        if (this.failList !== null) {
+          const error = this.failList;
+          this.failList = null;
+          return Promise.reject(error);
+        }
         return Promise.resolve([...this.sentPaths].filter((path) => this.folders.has(path)));
       },
       close: () => {

@@ -92,7 +92,7 @@ describe("realSession against imapflow on the wire", () => {
   }
 
   it("sentFolders: only a folder the server flags \\Sent under SPECIAL-USE, never one named like Sent", async () => {
-    wire = await listingServer("IMAP4rev1 SPECIAL-USE", ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren \\Sent) "/" "Outbox Archive"', '(\\HasNoChildren) "/" "Sent Items"', '(\\HasNoChildren) "/" "Gesendet"']);
+    wire = await listingServer("IMAP4rev1 SPECIAL-USE", ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren \\sent) "/" "Outbox Archive"', '(\\HasNoChildren) "/" "Sent Items"', '(\\HasNoChildren) "/" "Gesendet"']);
     const session = await realSession(feederOn(wire.port), SECRETS);
     expect(await session.sentFolders()).toEqual(["Outbox Archive"]);
     await session.close();

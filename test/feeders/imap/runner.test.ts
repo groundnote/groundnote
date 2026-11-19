@@ -172,6 +172,21 @@ describe("imapRunner: one mail, one source", () => {
     expect(acme.prepare("SELECT source_id, folder, proof FROM source_sighting").all()).toEqual([{ source_id: "mail:<in@example.org>", folder: "received", proof: null }]);
   });
 
+  it("a refused LIST stores without a sent sighting and goes on; a LIST timeout fails the pass", async () => {
+    imap.deliver("Sent", rawMail({ id: "out@example.org" }));
+    imap.failList = new ImapSessionError("imap-command-failed");
+    const runner = imapRunner(feederOf(), SECRETS, deps(), imap.open);
+    await runner.tick();
+    expect(sources()).toEqual(["mail:<out@example.org>"]);
+    expect(acme.prepare("SELECT count(*) FROM source_sighting").pluck().get()).toBe(0);
+    expect(runner.status()).toMatchObject({ failing: null, counters: { "sent-list-failed:imap-command-failed": 1, "sighting-unproven": 1 } });
+
+    imap.failList = new ImapSessionError("imap-timeout");
+    later(6 * 60_000);
+    await runner.tick();
+    expect(runner.status()).toMatchObject({ failing: "imap-timeout" });
+  });
+
   it("a marked Sent folder proves the sighting, read by one LIST per pass", async () => {
     imap.deliver("Sent", rawMail({ id: "out@example.org" }));
     await imapRunner(feederOf(), SECRETS, deps(), imap.open).tick();

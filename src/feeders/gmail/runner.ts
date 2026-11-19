@@ -92,7 +92,6 @@ export function gmailRunner(feeder: GmailFeederConfig, secrets: GmailSecrets, de
     return at === null || deps.now().getTime() - Date.parse(at) >= everyMs;
   }
 
-  /** A refused mail is counted and passed: a retry cannot change a provider's message. */
   /** What the profile answered about the account, null until it answered; the token comes from the environment, so it holds for the run. */
   let accountProven: boolean | null = null;
 
@@ -111,6 +110,7 @@ export function gmailRunner(feeder: GmailFeederConfig, secrets: GmailSecrets, de
     return accountProven === true ? { mailbox: feeder.mailbox, folder: "sent", proof: "gmail-account" } : null;
   }
 
+  /** A refused mail is counted and passed: a retry cannot change a provider's message. */
   function refused(code: string): Step {
     counters.count(`refused_${code}`);
     deps.log.info("gmail-mail-refused", { feeder: feeder.id, code });

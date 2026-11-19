@@ -26,6 +26,9 @@ export class FakeGmail {
   /** Every request, as method and URL without the host. */
   readonly calls: string[] = [];
   readonly bodies: string[] = [];
+  /** From this (1-based) profile request on, the profile answers 503. */
+  profileFailsFrom: number | null = null;
+  private profileCalls = 0;
 
   readonly fetch: FetchLike = (input, init) => {
     const url = new URL(input);
@@ -35,6 +38,9 @@ export class FakeGmail {
     if (input === TOKEN_URL && method === "POST") return Promise.resolve(json(recording("gmail/token.json")));
     if (!input.startsWith(API)) throw new Error(`unexpected URL ${input}`);
     const path = url.pathname.slice(new URL(API).pathname.length);
+    if (path === "profile" && this.profileFailsFrom !== null && ++this.profileCalls >= this.profileFailsFrom) {
+      return Promise.resolve(json('{"error":{"code":503,"message":"Backend Error","status":"UNAVAILABLE"}}', 503));
+    }
     if (path === "profile") return Promise.resolve(json(JSON.stringify({ ...JSON.parse(recording("gmail/profile.json")), historyId: this.historyId })));
     if (path === "watch" && method === "POST") return Promise.resolve(json(recording("gmail/watch.json")));
     if (path === "history") return Promise.resolve(this.history(url.searchParams.get("startHistoryId") ?? ""));

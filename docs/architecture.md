@@ -10285,7 +10285,8 @@ views share one cache row.
 
 ```ts
 // src/config/approval.ts (approval-modes.md §3), additive
-ApprovalConfig: operator_mailboxes: z.array(Address).max(10).default([]),   // the operator's own mailboxes, exact
+ApprovalConfig: operator_mailboxes: z.array(z.object({ address: Address, senders: z.literal("person-only") }).strict()).max(10).default([]),
+                // the operator's own mailboxes, exact, each with the declaration that only a person sends from it (V7a, §17.9 S2)
 ScopePolicy:    trust: z.array(z.enum(["operator-self", "two-sources"])).max(2).default([]),   // opt-in per scope
 // src/config/feeders.ts, IMAP folder (today only `path` and `scope`): role: z.enum(["received", "sent"]).default("received")
 ```
@@ -10293,7 +10294,8 @@ ScopePolicy:    trust: z.array(z.enum(["operator-self", "two-sources"])).max(2).
 Validator refusals: an address of `operator_mailboxes` that no configured feeder reads with a sent folder (Graph
 `folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail feeder whose `labels` hold `SENT`; an IMAP folder with `role: "sent"` of a feeder whose `username` is its `mailbox`) →
 `operator-mailbox-unread`; `operator-self` in a scope's `trust` with `operator_mailboxes` empty →
-`trust-operator-without-mailbox`; a value twice → `trust-duplicate`.
+`trust-operator-without-mailbox`; a value twice → `trust-duplicate`; an address twice in `operator_mailboxes` →
+`operator-mailbox-duplicate`; an entry without `senders: "person-only"` → `config-invalid`.
 
 **Signal: the sighting.** The feeder records in which folder of which mailbox it found a mail; that is a fact of the
 operator's own account, not a header. Recorded on every store, a repeat included, since one Message-ID is one source in
@@ -10308,6 +10310,11 @@ CREATE TABLE source_sighting (            -- append-only; single writer src/trus
   folder TEXT NOT NULL CHECK (folder IN ('sent','received')),
   first_seen_at TEXT NOT NULL CHECK (first_seen_at GLOB '????-??-??T??:??:??*Z'),
   PRIMARY KEY (source_id, source_version, feeder, mailbox, folder)) WITHOUT ROWID;
+-- V7a, scope 0056: the proof of a sent sighting; NULL for received and for every row of 0055, which never counts
+ALTER TABLE source_sighting ADD COLUMN proof TEXT
+  CHECK (proof IS NULL OR proof IN ('graph-folder','graph-delta','gmail-account','imap-special-use'));
+CREATE TRIGGER source_sighting_sent_proven BEFORE INSERT ON source_sighting
+WHEN (NEW.folder = 'sent') <> (NEW.proof IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'sighting-proof'); END;
 ```
 
 Folder `sent` is Graph `sentitems` (`src/feeders/graph-delegated.ts`, the folder of the job in `src/feeders/graph-worker.ts`),
@@ -10685,6 +10692,10 @@ leave the server.
   mailbox (`graph-delta`), Gmail's profile names the configured mailbox (`gmail-account`, else no sent sighting and a
   counter), and the IMAP server marks the folder `\Sent` by `LIST` (`imap-special-use`, RFC 6154, read once per pass, only the server's own flag under SPECIAL-USE or XLIST, never imapflow's guess from a folder name; security review V7a, S1).
   Without the proof the mail is stored and not sighted as sent; a sighting of 0055 has no proof and never counts.
+  Residual R6 (code review V7a, R8): a proof that fails for a passing reason (Graph throttled or unavailable, the Gmail
+  profile not answering, an IMAP `LIST` refused) stores the mail without a sent sighting, and the job is done; that
+  mail is not sighted again, so it stays proposed under `operator-self` until a person decides it. Fail-closed, accepted
+  over a retry loop for one optional signal.
 - **S3 Independence.** 17.4; the same mail in two mailboxes is one source, forward and reply quote fail
   `indep-copy`, unknown authors fail. Residual R3: an internal author and an external one agreeing on a false fact.
 - **S4 Injection.** A source can propose (extraction) or an agent can link `contradicts`: both only lower trust. No

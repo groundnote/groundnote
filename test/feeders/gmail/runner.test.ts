@@ -95,11 +95,22 @@ describe("first sync", () => {
     ]);
   });
 
-  it("proves a sent sighting by the profile's address; another account sights no sent mail (architecture.md §17.9 S2)", async () => {
+  it("proves a sent sighting by the profile's address (architecture.md §17.9 S2)", async () => {
     const acme = createScope("acme");
     gmail.messages.set("m2", { bytes: rawMail({ messageId: "a2@example.org" }), labels: ["SENT"] });
     await setup().runner.tick();
     expect(acme.prepare("SELECT folder, proof FROM source_sighting").all()).toEqual([{ folder: "sent", proof: "gmail-account" }]);
+  });
+
+  it("a profile that does not answer proves nothing: stored, not sighted as sent, counted, asked again next time", async () => {
+    const acme = createScope("acme");
+    gmail.messages.set("m2", { bytes: rawMail({ messageId: "a2@example.org" }), labels: ["SENT"] });
+    gmail.profileFailsFrom = 2;
+    const { runner } = setup();
+    await runner.tick();
+    expect(sources(acme)).toEqual(["mail:<a2@example.org>"]);
+    expect(acme.prepare("SELECT count(*) FROM source_sighting").pluck().get()).toBe(0);
+    expect(runner.status().counters.sighting_unproven).toBe(1);
   });
 
   it("a token of another account than the mailbox: the mail is stored, the sent sighting is not", async () => {

@@ -135,8 +135,10 @@ export async function realSession(feeder: ImapFeederConfig, secrets: ImapSecrets
     async sentFolders() {
       const listed = await bounded(client, timeouts.commandMs, () => client.list(), "imap-command-failed");
       // Only the server's own flag: imapflow also guesses `specialUse` from a folder name ("Sent Items", "Gesendet"),
-      // which proves nothing about the folder (security review V7a, S1).
-      return listed.filter((box) => box.specialUse === "\\Sent" && box.specialUseSource === "extension" && box.flags.has("\\Sent")).map((box) => box.path);
+      // which proves nothing about the folder (security review V7a, S1). Flags are case-insensitive atoms (RFC 9051 §9).
+      return listed
+        .filter((box) => box.specialUse === "\\Sent" && box.specialUseSource === "extension" && [...box.flags].some((flag) => flag.toLowerCase() === "\\sent"))
+        .map((box) => box.path);
     },
     async fetchRaw(uid, maxBytes) {
       const sized = await bounded(client, timeouts.commandMs, () => client.fetchOne(String(uid), { uid: true, size: true }, { uid: true }), "imap-command-failed");

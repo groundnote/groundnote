@@ -115,14 +115,17 @@ export function imapRunner(feeder: ImapFeederConfig, secrets: ImapSecrets, deps:
     return null;
   }
 
-  /** `LIST` only when a `sent` folder could be sighted; a failed `LIST` proves nothing and stops no pass. */
+  /**
+   * `LIST` only when a `sent` folder could be sighted; a refused `LIST` proves nothing and stops no pass. A timeout has
+   * already dropped the connection, so it fails the pass like any other command.
+   */
   async function readSentFolders(session: ImapSession): Promise<void> {
     sentFolders = new Set();
     if (feeder.username.toLowerCase() !== feeder.mailbox || !feeder.folders.some((folder) => folder.role === "sent")) return;
     try {
       sentFolders = new Set(await session.sentFolders());
     } catch (error) {
-      if (!(error instanceof ImapSessionError)) throw error;
+      if (!(error instanceof ImapSessionError) || error.code === "imap-timeout") throw error;
       counters.count(`sent-list-failed:${error.code}`);
     }
   }

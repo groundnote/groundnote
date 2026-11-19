@@ -207,9 +207,9 @@ describe("delta sync", () => {
     await runner.tick();
     const db = stores.scopes.open("acme");
     expect(db.prepare("SELECT count(*) FROM source_version").pluck().get()).toBe(0);
-    expect(db.prepare("SELECT source_id, source_version, feeder, mailbox, folder FROM source_sighting ORDER BY folder").all()).toEqual([
-      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "received" },
-      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "sent" },
+    expect(db.prepare("SELECT source_id, source_version, feeder, mailbox, folder, proof FROM source_sighting ORDER BY folder").all()).toEqual([
+      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "received", proof: null },
+      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "sent", proof: "graph-delta" },
     ]);
   });
 
