@@ -71,7 +71,7 @@ function undecidableText(why: Undecidable): Html {
       return html`${cause}${next}`;
     }
     case "corroborated":
-      return html`Another source said the same independently, so it confirmed <a href="${ruleHref(why.by ?? "")}">${why.by ?? ""}</a> and keeps this quote as evidence.`;
+      return html`Another source said the same independently, so it confirmed <a href="${ruleHref(why.by)}">${why.by}</a> and keeps this quote as evidence.`;
   }
 }
 

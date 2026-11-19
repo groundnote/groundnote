@@ -197,7 +197,8 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
   if (!rowSupported) return { holds: false, basis: "two-not-supported" };
   const settings = { approval: context.approval, feeders: context.feeders };
   let first: string | null = null;
-  for (const other of partners.slice(0, PAIR_CHECKS)) {
+  let checks = 0;
+  for (const other of partners) {
     if (!supportedNow(db, other)) {
       first ??= "two-not-supported";
       continue;
@@ -206,6 +207,9 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
       first ??= "ask-dismissed";
       continue;
     }
+    // Only a pair checked for independence counts against the bound (review R12).
+    if (checks === PAIR_CHECKS) break;
+    checks += 1;
     const [a, b] = other.seq < row.seq ? [other, row] : [row, other];
     const classified = (): [Classification, Classification] => [classifyRow(db, scope, a, context, [b.rule_id]), classifyRow(db, scope, b, context, [a.rule_id])];
     let read: [Classification, Classification] | undefined;
@@ -233,10 +237,11 @@ function reclassifiedCopy(db: Db, row: StoredRow, ruleset: string, now: Date): n
   return version;
 }
 
-function adoptOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, context: TrustRerunContext): string {
+/** Writes the ground's copy, its classification and the adoption; the copy's version is the one the decision confirmed. */
+function adoptOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, context: TrustRerunContext): { ref: string; decided: number } {
   const version = reclassifiedCopy(db, row, classification.ruleset, context.now);
   const classificationId = insertClassification(db, row.rule_id, version, classification, resolution, context.now);
-  return adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release });
+  return { ref: adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release }), decided: version };
 }
 
 /**
@@ -255,15 +260,14 @@ function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunCont
   if (self?.holds === true) {
     const resolution = resolveWithLimit(db, plain, scope, { ...limits, ground: self });
     if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
-    return { ref: adoptOn(db, row, plain, resolution, context) };
+    return { ref: adoptOn(db, row, plain, resolution, context).ref };
   }
   const pair = twoSources(db, scope, row, supported, context);
   if (!pair.holds) return { ref: null, reasons: self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis] };
   const resolution = resolveWithLimit(db, pair.classification, scope, { ...limits, ground: { holds: true, ground: "two-sources" } });
   if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
-  const ref = adoptOn(db, pair.confirm, pair.classification, resolution, context);
-  // On the version the ground confirmed, the reclassified copy `adoptOn` wrote.
-  recordIndependence(db, pair.confirm.rule_id, pair.confirm.version + 1, pair.absorb.source_id, context.now);
+  const { ref, decided } = adoptOn(db, pair.confirm, pair.classification, resolution, context);
+  recordIndependence(db, pair.confirm.rule_id, decided, pair.absorb.source_id, context.now);
   context.absorb(db, scope, { ruleId: pair.absorb.rule_id, version: pair.absorb.version, sourceId: pair.absorb.source_id }, pair.confirm.rule_id, context.now);
   return { ref };
 }

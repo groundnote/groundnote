@@ -10460,7 +10460,7 @@ As built (V9, 2026-11-19, decision A of the coordinator 2026-11-19): V8 corrobor
 S1), so no link ever points at a proposal; `two-sources` reads pairs of open proposals instead. A proposal's pair
 (`twoSources`, `src/decision/policy/trust-refresh.ts`) is a proposal of another source the follow-up would read too,
 older or newer, with the same `statementKey` (candidates from `duplicateCandidates`, at most 20, of which at most 5 are
-checked in full per run; the same kind, a commitment or question only while open, neither rule nor source redacted);
+checked for independence per run, partners without `supported` or with a dismissed ask not counted; the same kind, a commitment or question only while open, neither rule nor source redacted);
 both found `supported` by the quote-support judge for their sources' current versions (`two-sources` needs `support`
 in the scope's `jev_uses`, `trust-two-sources-without-support`, and in a scope with any ground the judge sees the own
 text alone); no dismissed ask on either; and conditions 1–8, read in `src/decision/policy/independence.ts` rather than
@@ -10475,7 +10475,7 @@ a declared mailbox sighted the mail in Sent, read with its lines, its `From` tha
 other mail is known by a trusted `dmarc=pass` for its From domain (`dmarcAuthor`) and stays outside. Condition 6
 therefore reads "the operator" for "the operator or internal": the text form of a received mail is not stored, so a
 colleague's flattened HTML reply could carry a customer's words in its own text (residual R19). Condition 5 compares
-the addresses, and two external authors of one domain are one author. Condition 3 searches each quote in the other
+the addresses; two external authors of one domain are one author, and so are two declared mailboxes (security review V9 round 2, S2). Condition 3 searches each quote in the other
 source's stored text forms and attachments with wording; a form over the probe budget or a spent budget counts as
 found. Conditions 7 and 8 read both classifications (both are proposals; the id is `indep-exception-<id>`, so every
 basis keeps its prefix) and the conflicts of the operator's statement. On `independent` the ground confirms the
@@ -10501,7 +10501,7 @@ open proposals of one statement wait for a person; R17 two addresses of two doma
 private mailbox beside the company's); condition 3 finds a quoted text only as far as the stored forms keep it word for
 word; R18 a later version of the corroborating source that no longer says the statement leaves the confirmed rule
 confirmed: the replaced proposal is not read by the source follow-up, and the head rests on the operator's own text;
-R19 an internal colleague's mail is outside until received mails keep their text form.
+R19 an internal colleague's mail is outside until received mails keep their text form. The operator's side inherits residuals R1 and R2 of 17.9 S2: a mail agent with send rights or an unknown reply marker defeats `two-sources` as it defeats `operator-self`, and a mail of the attacker's own domain then completes the pair, which gives no more than R1 already gives against `operator-self`. A person's decision on an absorbed proposal answers `409 corroborated` with the confirmed ref (review R9).
 
 ### 17.5 Resolution, follow-up, schema of the grounds
 
@@ -11042,7 +11042,7 @@ Decided by the coordinator on 2026-11-17 (in substance; Q1–Q3 of the draft are
 
 1. **Operator's own statement:** auto-adoption only for mail from the operator's sent folder (17.3); meetings and chat
    stay proposals, confirmable on use (17.6); chat later through the Graph user id.
-2. **Two sources** count only when at least one comes from the operator or an internal sender (17.4 condition 6).
+2. **Two sources** count only when at least one comes from the operator or an internal sender (17.4 condition 6). As built (V9, security review blocker 1): only from the operator, a Sent mail read with lines; an internal sender stays outside until received mails keep their text form (residual R19).
 3. **Asking and confirming:** agent grants may ask for a confirmation (it only files an open request, changes no
    state, with a rate limit); only a person grant confirms: the operator by CLI or through the operator's own MCP
    access, besides the approval form (17.6, against the draft's recommendation to keep agents out). Reads by agents

@@ -114,7 +114,9 @@ export function independence(
   const authorB = authorOf(db, sourceB, b.quote, scope, settings);
   if (authorA === null || authorB === null) return dependent("indep-author-unknown");
   const bothOutside = !authorA.inside && !authorB.inside;
-  if (authorA.address === authorB.address || (bothOutside && domainOf(authorA.address) === domainOf(authorB.address))) return dependent("indep-same-author");
+  // Every declared mailbox is the operator's, so two of them are one author (security review V9 round 2, S2).
+  const bothInside = authorA.inside && authorB.inside;
+  if (bothInside || authorA.address === authorB.address || (bothOutside && domainOf(authorA.address) === domainOf(authorB.address))) return dependent("indep-same-author");
   if (bothOutside) return dependent("indep-external-only");
   if (standsIn(db, sourceB, a.quote) || standsIn(db, sourceA, b.quote)) return dependent("indep-copy");
   const [classA, classB] = classified();

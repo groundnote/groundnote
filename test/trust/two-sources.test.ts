@@ -18,7 +18,11 @@ import { jsonLogger } from "../../src/log.js";
 import { dismissAsk, openAsk } from "../../src/trust/asks.js";
 import { basisOf } from "../../src/trust/level.js";
 import { recordSupported } from "../../src/trust/supported.js";
+import { decide } from "../../src/decision/decide.js";
+import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import { closeStores, insert, NOW, openStores, tempDir, type Stores } from "../support/db.js";
+import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
+import { addRule } from "../search/support.js";
 import { validConfig } from "../support/config.js";
 import { validFixture } from "../fixtures/contracts/index.js";
 import { kindsPort } from "../memory/kinds/fixture.js";
@@ -42,11 +46,11 @@ afterEach(() => {
   for (const s of opened.splice(0)) closeStores(s);
 });
 
-function config(trust: string[] = ["two-sources"], approval: Record<string, unknown> = {}): Config {
+function config(trust: string[] = ["two-sources"], approval: Record<string, unknown> = {}, more: Record<string, unknown>[] = []): Config {
   return parseConfig({
     ...validConfig(),
     scopes: [{ name: "acme", providers_allowed: ["local", "typesafe"], reranker: true }],
-    feeders: [{ id: "gmail-one", kind: "gmail", mailbox: ANNA, scope: "acme", client_id: "1234567890-abc.apps.googleusercontent.com", labels: ["INBOX", "SENT"] }],
+    feeders: [{ id: "gmail-one", kind: "gmail", mailbox: ANNA, scope: "acme", client_id: "1234567890-abc.apps.googleusercontent.com", labels: ["INBOX", "SENT"] }, ...more],
     memory: { scopes: { acme: { jev_uses: ["support"] } } },
     approval: {
       mode: "manual",
@@ -183,6 +187,36 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     expect(db.prepare("SELECT source_id, quote FROM current_version WHERE rule_id = ?").get(other)).toEqual({ source_id: MAIL_B, quote: QUOTE_B });
     expect(db.prepare("SELECT DISTINCT rule_id FROM proposal_key WHERE source_id = ?").pluck().all(MAIL_B)).toEqual([own]);
     expect(rerunTrust(db, "acme", context(c)).adopted).toEqual([]);
+    // Review R9: a person's decision on the absorbed proposal names why, and the confirmed statement.
+    const decided = decide(db, other, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: ANNA, now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });
+    expect(decided).toMatchObject({ ok: false, error: { status: 409, code: "corroborated", current: `rule/${own}@3` } });
+  });
+
+  it("indep-conflict: an open contradicts link to the operator's statement stops the pair (§17.10: a conflict wins)", () => {
+    const c = config();
+    const db = scope();
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    file(db, c, KUNDE_MAIL, QUOTE_B);
+    const opposing = addRule(db, { status: "confirmed", statement: "Schwarze Haken im Sammelkarton liefern.", keywords: ["sammelkarton"], sourceId: MAIL_B, quote: QUOTE_B, timestampS: null });
+    db.prepare(
+      `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, valid_from, created_at, created_by, follows_proposal)
+       VALUES (1, 'acme-l0001', ?, ?, 'contradicts', 'proposed', 0.4, 'the packing differs', '2026-11-04T10:00:00Z', '2026-11-04T10:00:00Z', 'agent:1', 0)`,
+    ).run(`rule/${own}`, `rule/${opposing}`);
+    const answer = rerunTrust(db, "acme", context(c));
+    expect(answer.adopted).toEqual([]);
+    expect(answer.held["indep-conflict"]).toBe(2);
+    expect(nothingStored(db)).toBe(0);
+  });
+
+  it("security review V9 round 2, S2: two declared mailboxes of the operator are one author", () => {
+    const chef = { id: "gmail-two", kind: "gmail", mailbox: "chef@example.org", scope: "acme", client_id: "1234567890-abc.apps.googleusercontent.com", labels: ["INBOX", "SENT"] };
+    const c = config(["two-sources"], { operator_mailboxes: [{ address: ANNA, senders: "person-only" }, { address: "chef@example.org", senders: "person-only" }] }, [chef]);
+    const second: MailSpec = { id: "mail:<v9-chef-0001@example.org>", from: "chef@example.org", dmarc: null, text: `${QUOTE_B}\nGruß`, sent: undefined };
+    const db = scope([ANNA_MAIL, second]);
+    insert(db, "source_sighting", { source_id: second.id, source_version: 1, feeder: "feeder:gmail-two", mailbox: "chef@example.org", folder: "sent", first_seen_at: NOW.toISOString(), proof: "gmail-account", text_form: "plain" });
+    file(db, c, ANNA_MAIL, QUOTE_A);
+    file(db, c, second, QUOTE_B);
+    expect(rerunTrust(db, "acme", context(c)).held["indep-same-author"]).toBe(2);
   });
 
   it("security review V9, blocker 2: the operator's statement is confirmed even when the customer's came first", () => {
@@ -362,5 +396,24 @@ describe("two-sources through the port: the judge's settle is trigger (b) (archi
     expect(db.prepare("SELECT DISTINCT rule_id FROM proposal_key WHERE source_id = ?").pluck().all(MAIL_B)).toEqual([own]);
     expect(judge.windows).toHaveLength(2);
     expect(judge.windows[1]).not.toContain("Title:");
+  });
+
+  it("review R4: a failing follow-up rolls back only itself; the judge's verdict and the settle stay", async () => {
+    const c = config();
+    if (c.approval === undefined) throw new Error("approval missing");
+    const db = scope();
+    const port = kindsPort({ db, judge: new Supported(), approval: c.approval, feeders: c.feeders });
+    const first = await port.propose(extracted(ANNA_MAIL, QUOTE_A));
+    const second = await port.propose(extracted(KUNDE_MAIL, QUOTE_B));
+    if (first.outcome !== "waiting" || second.outcome !== "waiting") throw new Error("expected both waiting");
+    await port.settle(first.ref, 0);
+    db.exec("CREATE TEMP TRIGGER v9_fail BEFORE INSERT ON corroboration_check BEGIN SELECT RAISE(ABORT, 'forced failure'); END;");
+    expect(await port.settle(second.ref, 0)).toMatchObject({ outcome: "created", status: "proposed" });
+    const own = first.ref.slice("rule/".length).split("@")[0] ?? "";
+    const customer = second.ref.slice("rule/".length).split("@")[0] ?? "";
+    expect([statusOf(db, own), statusOf(db, customer)]).toEqual(["proposed", "proposed"]);
+    expect(db.prepare("SELECT rule_id FROM quote_supported ORDER BY rule_id").pluck().all()).toEqual([own, customer]);
+    expect(db.prepare("SELECT count(*) FROM classification WHERE rule_id = ?").pluck().get(customer)).toBe(1);
+    expect(nothingStored(db)).toBe(0);
   });
 });

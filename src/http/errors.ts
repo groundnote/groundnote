@@ -30,6 +30,7 @@ export type ErrorCode =
   | "already-decided"
   | "not-expired"
   | "proposed-again"
+  | "corroborated"
   | "source-version-replaced"
   | "mandatory-exception"
   | "hold-mismatch"
