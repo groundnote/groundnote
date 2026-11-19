@@ -327,7 +327,8 @@ export class KindsProposalPort implements ProposalPort {
     const verdict = await this.deps.judge.judge({ ...window, scope: parsed.scope, statement: row.statement });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };
-    const supported = verdict.support === "supported";
+    // A version that came in while the judge ran was not what it saw (V7c security review, S4).
+    const supported = verdict.support === "supported" && latestSourceVersion(db, row.source_id) === judgedVersion;
     return db.transaction(() => {
       const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
       // Kept for the trust follow-up only when the judge saw the own text alone, or S6 would come back through a later

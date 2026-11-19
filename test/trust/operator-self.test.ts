@@ -6,7 +6,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake, type IntakeResult } from "../../src/decision/policy/intake.js";
-import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
+import { rerunTrust, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -340,7 +340,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     expect(db.prepare("SELECT rule_version, source_version FROM quote_supported").all()).toEqual([{ rule_version: 1, source_version: 1 }]);
     sentLater(db);
     const answer = rerun(db, c);
-    expect(answer).toMatchObject({ scope: "acme", grounds: ["operator-self"], examined: 1, held: {}, more: false });
+    expect(answer).toMatchObject({ scope: "acme", grounds: ["operator-self"], examined: 1, held: {}, next_after: null });
     expect(answer.adopted).toHaveLength(1);
     expect(classificationOf(db)).toEqual({ mode: "manual", outcome: "auto", basis: "trust-operator-self", trust: "operator-self", trust_bases: [] });
     expect(db.prepare("SELECT origin, mode FROM decision").all()).toEqual([{ origin: "auto", mode: "manual" }]);
@@ -395,6 +395,36 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const db = scope({ folder: "received" });
     const off = config({ scopes: { acme: { mode: "manual" } } });
     await settled(db, off, SUPPORTED);
-    expect(rerun(db, off)).toEqual({ scope: "acme", grounds: [], examined: 0, adopted: [], held: {}, more: false });
+    expect(rerun(db, off)).toEqual({ scope: "acme", grounds: [], examined: 0, adopted: [], held: {}, next_after: null });
+  });
+
+  it("V7c security review S2, S5: an expired proposal and one a person reviewed are not read", async () => {
+    const expired = scope({ folder: "received" });
+    const c = config();
+    await settled(expired, c, SUPPORTED);
+    const ruleId = expired.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    insert(expired, "proposal_expiry", { rule_id: ruleId, version: 1, expired_at: NOW.toISOString(), ttl_days: 14 });
+    sentLater(expired);
+    expect(rerun(expired, c)).toMatchObject({ examined: 0, adopted: [] });
+
+    const reviewed = scope({ folder: "received" });
+    await settled(reviewed, c, SUPPORTED);
+    const reviewedId = reviewed.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    insert(reviewed, "decision", { rule_id: reviewedId, version: 1, kind: "review", origin: "grant", decided_by: "person:anna@example.org", decided_by_identity: "anna@example.org", decided_at: NOW.toISOString(), reason: "geprüft", new_version: null, mode: null, classification_id: null });
+    sentLater(reviewed);
+    expect(rerun(reviewed, c)).toMatchObject({ examined: 0, adopted: [] });
+  });
+
+  it("V7c security review S1: a run over the limit names where the next starts, and held proposals do not block it", () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    for (let i = 0; i < TRUST_RERUN_LIMIT + 2; i += 1) {
+      addRule(db, { status: "proposed", statement: `Haken-Regel Nummer ${String(i)} für den Versand.`, sourceId: MAIL, quote: OWN_QUOTE, timestampS: null });
+    }
+    const first = rerun(db, c);
+    expect(first.examined).toBe(TRUST_RERUN_LIMIT);
+    expect(first.next_after).not.toBeNull();
+    const second = rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) }, first.next_after ?? 0);
+    expect(second).toMatchObject({ examined: 2, next_after: null });
   });
 });

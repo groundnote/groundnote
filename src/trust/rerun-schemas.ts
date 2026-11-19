@@ -12,8 +12,11 @@ export const TrustRerunAnswer = z
     adopted: z.array(z.string()),
     /** Per reason a proposal stays: the ground's first failing basis id, or the resolution's basis. */
     held: z.record(z.string(), z.number().int().positive()),
-    /** More open proposals than one run reads: run it again. */
-    more: z.boolean(),
+    /** More open proposals than one run reads: the `after` of the next run, else null. */
+    next_after: z.number().int().positive().nullable(),
   })
   .strict();
 export type TrustRerunAnswer = z.infer<typeof TrustRerunAnswer>;
+
+/** The body of `POST /ops/trust/:scope/rerun`: where to start, in `rule.seq`; 0 or absent starts at the first proposal. */
+export const TrustRerunRequest = z.object({ after: z.number().int().nonnegative().default(0) }).strict();

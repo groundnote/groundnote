@@ -128,16 +128,19 @@ const trustWeekly: OpsHandler = async (args, io, ops) => {
  * only what a ground carries now; the counts per reason say why the rest stays.
  */
 const trustRerun: OpsHandler = async (args, io, ops) => {
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, after: { type: "string" } } });
   const scope = ScopeName.safeParse(one(positionals, "<scope>"));
   if (!scope.success) throw new CommandUsageError("a valid scope name is required");
-  const answer = TrustRerunAnswer.parse(await callOps(ops, "trustRerun", { params: { scope: scope.data }, body: {} }));
+  const after = values.after === undefined ? 0 : Number(values.after);
+  if (!Number.isSafeInteger(after) || after < 0) throw new CommandUsageError("--after takes the next_after of the previous run");
+  const answer = TrustRerunAnswer.parse(await callOps(ops, "trustRerun", { params: { scope: scope.data }, body: { after } }));
   emit(io, values.json, answer, () => {
     if (answer.grounds.length === 0) {
       io.stderr(`no trust ground is switched on in ${scope.data}; nothing was read\n`);
       return;
     }
-    io.stderr(`${String(answer.examined)} open proposals read, ${String(answer.adopted.length)} adopted${answer.more ? ", more remain: run it again" : ""}\n`);
+    const more = answer.next_after === null ? "" : `, more remain: run it again with --after ${String(answer.next_after)}`;
+    io.stderr(`${String(answer.examined)} open proposals read, ${String(answer.adopted.length)} adopted${more}\n`);
     for (const ref of answer.adopted) io.stdout(`adopted ${visible(ref)}\n`);
     for (const [reason, count] of Object.entries(answer.held)) io.stdout(`held ${String(count)}: ${visible(reason)}\n`);
   });

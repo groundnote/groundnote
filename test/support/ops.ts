@@ -89,7 +89,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
       approval: undefined,
       publicUrl: "https://groundnote.example.org",
       agentApplicationEmails: options.agentApplicationEmails ?? new Set(),
-      rerun: options.rerun ?? ((_, scope) => ({ scope, grounds: [], examined: 0, adopted: [], held: {}, more: false })),
+      rerun: options.rerun ?? ((_, scope) => ({ scope, grounds: [], examined: 0, adopted: [], held: {}, next_after: null })),
     },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),

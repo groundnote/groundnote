@@ -55,10 +55,10 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     examples: ["groundnote trust weekly acme --json"],
   },
   "trust rerun": {
-    usage: ["groundnote trust rerun <scope> [--json]"],
+    usage: ["groundnote trust rerun <scope> [--after <seq>] [--json]"],
     about:
-      "Reads the open proposals of the scope again and adopts those a trust ground now carries (operator-self: your own text of a mail sighted in your Sent folder, which the quote-support judge found supported). Nothing else changes; the counts per reason say why the rest stays. At most 200 a run; run it again when it says more remain.",
-    examples: ["groundnote trust rerun acme"],
+      "Reads the open proposals of the scope again and adopts those a trust ground now carries (operator-self: your own text of a mail sighted in your Sent folder, which the quote-support judge found supported). Nothing else changes; the counts per reason say why the rest stays. At most 200 a run; when more remain, run it again with the --after it names.",
+    examples: ["groundnote trust rerun acme", "groundnote trust rerun acme --after 812"],
   },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
   "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },

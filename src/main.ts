@@ -290,7 +290,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         approval: config.approval,
         publicUrl: config.public_url,
         agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)),
-        rerun: (db, scope) => rerunTrust(db, scope, { now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate }),
+        rerun: (db, scope, after) => rerunTrust(db, scope, { now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate }, after),
       },
       memory: memoryOps({
         config,

@@ -50,7 +50,7 @@ export function supportWindow(db: Db, query: WindowQuery): SupportWindow {
   const version = latestSourceVersion(db, query.sourceId);
   const source = version === undefined ? undefined : readSourceVersion(db, query.sourceId, version);
   if (source === undefined) return alone;
-  const header = headerOf(source);
+  const header = headerOf(source, query.ownTextOnly);
   const span = source.segments.length === 0 ? null : quoteSpan(source.segments, query.quote);
   if (span !== null) return scanned("segments", header, segmentBlocks(source.segments, span), query.quote);
   const paragraphs = paragraphBlocks(query.ownTextOnly && source.excerpt !== null ? ownText(source.excerpt) : source.excerpt, query.quote);
@@ -67,8 +67,10 @@ interface Block {
 
 const field = (text: string | null, empty: string): string => (text === null ? empty : Array.from(text).slice(0, HEADER_FIELD_CHARS).join(""));
 
-function headerOf(source: SourceVersion): string {
-  return `From: ${field(source.sender, "unknown")} | Title: ${field(source.title, "")} | Date: ${field(source.occurred_at, "")}`.split(LINE_BREAK).map((part) => part.trim()).join(" ");
+/** Without the title where only the own text counts: a reply's title is the customer's subject (V7c security review, S3). */
+function headerOf(source: SourceVersion, ownTextOnly: boolean): string {
+  const title = ownTextOnly ? "" : ` | Title: ${field(source.title, "")}`;
+  return `From: ${field(source.sender, "unknown")}${title} | Date: ${field(source.occurred_at, "")}`.split(LINE_BREAK).map((part) => part.trim()).join(" ");
 }
 
 function segmentBlocks(segments: readonly VersionSegment[], span: { first: number; last: number }): Block[] {

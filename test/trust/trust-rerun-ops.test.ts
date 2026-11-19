@@ -14,13 +14,13 @@ afterEach(() => {
   for (const f of fixtures.splice(0)) closeStores(f.stores);
 });
 
-const ANSWER: TrustRerunAnswer = { scope: "acme", grounds: ["operator-self"], examined: 3, adopted: ["rule/acme-r0001@3"], held: { "self-no-sighting": 2 }, more: false };
+const ANSWER: TrustRerunAnswer = { scope: "acme", grounds: ["operator-self"], examined: 3, adopted: ["rule/acme-r0001@3"], held: { "self-no-sighting": 2 }, next_after: null };
 
 function setup(answer: TrustRerunAnswer = ANSWER): { f: OpsFixture; scopes: string[] } {
   const scopes: string[] = [];
   const f = opsFixture({
-    rerun: (_, scope) => {
-      scopes.push(scope);
+    rerun: (_, scope, after) => {
+      scopes.push(`${scope}@${String(after)}`);
       return { ...answer, scope };
     },
   });
@@ -68,7 +68,10 @@ describe("POST /ops/trust/:scope/rerun and groundnote trust rerun (§17.5, V7c)"
     expect(await response.json()).toEqual(ANSWER);
     expect((await f.post("/ops/trust/nope/rerun", {})).status).toBe(400);
     expect((await f.post("/ops/trust/acme/rerun", {}, null)).status).toBe(401);
-    expect(scopes).toEqual(["acme"]);
+    expect((await f.post("/ops/trust/acme/rerun", { after: -1 })).status).toBe(400);
+    expect((await f.post("/ops/trust/acme/rerun", { after: 5, more: true })).status).toBe(400);
+    expect((await f.post("/ops/trust/acme/rerun", { after: 812 })).status).toBe(200);
+    expect(scopes).toEqual(["acme@0", "acme@812"]);
     expect(f.logs.some((line) => line.includes('"trust-rerun"') && line.includes('"adopted":1'))).toBe(true);
   });
 
@@ -83,8 +86,18 @@ describe("POST /ops/trust/:scope/rerun and groundnote trust rerun (§17.5, V7c)"
     expect(human.out()).toBe("adopted rule/acme-r0001@3\nheld 2: self-no-sighting\n");
   });
 
+  it("passes --after on and names the next one when more remain", async () => {
+    const { f, scopes } = setup({ ...ANSWER, next_after: 912 });
+    const human = cli(f);
+    expect(await runCommand(["trust", "rerun", "acme", "--after", "812"], human.io, () => human.ops)).toBe(EXIT.ok);
+    expect(scopes).toEqual(["acme@812"]);
+    expect(human.err()).toContain("more remain: run it again with --after 912");
+    const bad = cli(f);
+    expect(await runCommand(["trust", "rerun", "acme", "--after", "x"], bad.io, () => bad.ops)).not.toBe(EXIT.ok);
+  });
+
   it("says so when no ground is switched on", async () => {
-    const { f } = setup({ scope: "acme", grounds: [], examined: 0, adopted: [], held: {}, more: false });
+    const { f } = setup({ scope: "acme", grounds: [], examined: 0, adopted: [], held: {}, next_after: null });
     const human = cli(f);
     expect(await runCommand(["trust", "rerun", "acme"], human.io, () => human.ops)).toBe(EXIT.ok);
     expect(human.err()).toBe("no trust ground is switched on in acme; nothing was read\n");

@@ -300,15 +300,15 @@ foreign text. The list confirms nothing: confirm on the approval page or with `r
 ### `trust rerun`
 
 ```
-groundnote trust rerun <scope> [--json]
+groundnote trust rerun <scope> [--after <seq>] [--json]
 ```
 
 The trust follow-up of one scope (architecture.md §17.5, V7c) through `POST /ops/trust/:scope/rerun`: every open
-proposal that was never decided, does not wait for the quote judge and replaces no rule is classified again, and a
+proposal that was never decided, has not expired, does not wait for the quote judge and replaces no rule is classified again, and a
 proposal a trust ground carries now is adopted (`operator-self`: a later sighting in your Sent folder, and the quote
 judge's `supported` for the current version of the source). Nothing else changes: a proposal mode or class would
 adopt stays for a person. The answer names the adopted refs and, per reason, how many stay; at most 200 proposals a
-run, `more` says to run it again. A scope without a ground reads nothing.
+run, and when more remain `next_after` is the `--after` of the next run. A scope without a ground reads nothing.
 
 ### `entity …`
 

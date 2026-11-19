@@ -167,7 +167,8 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
         approval: startup.config.approval,
         publicUrl: startup.config.public_url,
         agentApplicationEmails: new Set(),
-        rerun: (db, scope) => rerunTrust(db, scope, { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate }),
+        rerun: (db, scope, after) =>
+          rerunTrust(db, scope, { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate }, after),
       },
     keyDir,
       feeders,

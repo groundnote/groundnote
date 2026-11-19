@@ -9,29 +9,29 @@ import { adopt } from "./adopt.js";
 import { classify } from "./classify.js";
 import { groundOf, insertClassification, resolveWithLimit, type IntakeContext } from "./intake.js";
 
-/** Proposals one rerun reads at most; `more` says the operator should run it again. */
+/** Proposals one rerun reads at most; `next_after` names where the next run starts. */
 export const TRUST_RERUN_LIMIT = 200;
 
 export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate">;
 
 /**
- * The open proposals a ground may still adopt (architecture.md §17.5): proposed, never decided, never anything but
- * proposed, not waiting for the judge, not replacing another rule, not replaced, not erased.
+ * The open proposals a ground may still adopt (architecture.md §17.5), after `after` in `rule.seq`: open in the sense of
+ * every queue (`open_proposal`: not replaced, not expired, D393), never decided, never anything but proposed, not waiting
+ * for the judge, not replacing another rule, not erased.
  */
-function openProposals(db: Db): StoredRow[] {
+function openProposals(db: Db, after: number): (StoredRow & { seq: number })[] {
   return db
     .prepare(
-      `SELECT c.* FROM rule r JOIN current_version c ON c.rule_id = r.id
-        WHERE c.status = 'proposed' AND c.supersedes IS NULL
+      `SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id
+        WHERE r.seq > ? AND c.supersedes IS NULL
           AND NOT EXISTS (SELECT 1 FROM rule_version o WHERE o.rule_id = r.id AND o.status <> 'proposed')
           AND NOT EXISTS (SELECT 1 FROM decision d WHERE d.rule_id = r.id)
           AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM proposal_replaced x WHERE x.rule_id = r.id)
           AND ${RULE_NOT_REDACTED}
         ORDER BY r.seq
         LIMIT ?`,
     )
-    .all(TRUST_RERUN_LIMIT + 1) as StoredRow[];
+    .all(after, TRUST_RERUN_LIMIT + 1) as (StoredRow & { seq: number })[];
 }
 
 /**
@@ -40,13 +40,15 @@ function openProposals(db: Db): StoredRow[] {
  * review is never adopted later by mode or class (approval-modes.md §2). The judge's `supported` is read from
  * `quote_supported` for the source's current version, so a newer version of the source needs the judge again.
  */
-export function rerunTrust(db: Db, scope: string, context: TrustRerunContext): TrustRerunAnswer {
+export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, after = 0): TrustRerunAnswer {
   const grounds = trustGroundsOf(context.approval, scope);
-  const answer: TrustRerunAnswer = { scope, grounds: [...grounds], examined: 0, adopted: [], held: {}, more: false };
+  const answer: TrustRerunAnswer = { scope, grounds: [...grounds], examined: 0, adopted: [], held: {}, next_after: null };
   if (!grounds.includes("operator-self")) return answer;
-  const rows = openProposals(db);
-  answer.more = rows.length > TRUST_RERUN_LIMIT;
-  for (const row of rows.slice(0, TRUST_RERUN_LIMIT)) {
+  const rows = openProposals(db, after);
+  const read = rows.slice(0, TRUST_RERUN_LIMIT);
+  // A held proposal stays open and would come first again: the next run starts after the last one read.
+  if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
+  for (const row of read) {
     answer.examined += 1;
     const adopted = db.transaction(() => rerunOne(db, scope, row, context))();
     if (adopted.ref !== null) answer.adopted.push(adopted.ref);

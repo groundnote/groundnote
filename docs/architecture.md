@@ -10448,16 +10448,20 @@ that went to review is never adopted later" (approval-modes.md §2, beside slice
 `trust-refresh.ts` in invariant 2.
 
 As built (V7c-1, 2026-11-19): `rerunTrust` (`src/decision/policy/trust-refresh.ts`) runs for (c) only; (a) follows in
-V7c-2, (b) with V8/V9. It reads at most 200 open proposals of the scope (`more` says to run again): `proposed`, never
-anything else, no `decision`, not waiting for the judge, no `supersedes`, not replaced, not redacted. It writes only an
+V7c-2, (b) with V8/V9. It reads at most 200 open proposals of the scope in `rule.seq` after the request's `after`
+(`next_after` names the next start, so proposals that stay never block the rest): open as in every queue (`open_proposal`,
+not replaced, not expired, D393), never anything but `proposed`, no `decision`, not waiting for the judge, no
+`supersedes`, not redacted. It writes only an
 adoption by the ground: an `auto` by mode or class, a mandatory exception or a failed ground write nothing, the answer
 counts them per first failing basis. `classification` holds one row per version, so the ground's verdict gets a version
 of its own: a `proposed` copy with reason `trust-refresh:reclassify` by `policy@<ruleset>`, which scope 0062 admits in
 `rule_version_transition` and `rule_version_trust_refresh` checks column by column; `adopt()` confirms it. Condition 7
 reads the judge's `supported` from `quote_supported` (scope 0062, `src/trust/supported.ts`): `KindsProposalPort.settle`
 keeps it for the source version whose window the judge saw, and only when that window showed the own text alone
-(`ownTextOnly`), so a verdict on the whole mail never carries the ground after a later switch to `operator-self` (S6); a
-newer source version needs the judge again. A proposal filed through intake alone never met the judge and is never
+(`ownTextOnly`, its header then without the title, a reply's title being the customer's subject), so a verdict on the
+whole mail never carries the ground after a later switch to `operator-self` (S6); a version that came in while the judge
+ran makes the verdict count as not supported, in `decide` too, and a newer source version needs the judge again. A
+dismissed ask (17.6) writes no decision, so the follow-up still reads its proposal. A proposal filed through intake alone never met the judge and is never
 adopted. A rule a ground adopted that a source refresh sends back to review was confirmed once and needs a person.
 
 ```sql
