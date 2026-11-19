@@ -57,6 +57,9 @@ export interface UseScopeReport {
   reported: {
     recall_at_5: Fraction;
     default_top5: Fraction;
+    default_top1: Fraction;
+    default_confirmed_share: Fraction;
+    unconfirmed_off_target: Fraction;
     wrong_top1_message: Fraction;
     fidelity_source_unknown: number;
     stage_b_ran: number;
@@ -74,7 +77,7 @@ function failed(scope: string, error: UseServerError, durationMs: number): UseSc
     cases: { question: 0, mail: 0, negative: 0 },
     metrics: { top1: zero(), top5: zero(), quote_fidelity: zero(), false_hits: zero() },
     by_art: { question: { top1: zero(), top5: zero() }, mail: { top1: zero(), top5: zero() } },
-    reported: { recall_at_5: zero(), default_top5: zero(), wrong_top1_message: zero(), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: durationMs },
+    reported: { recall_at_5: zero(), default_top5: zero(), default_top1: zero(), default_confirmed_share: zero(), unconfirmed_off_target: zero(), wrong_top1_message: zero(), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: durationMs },
   };
 }
 
@@ -102,10 +105,9 @@ async function measureOnCopy(deps: UseServerDeps, scope: string, cases: Paramete
 }
 
 /*
- * The answer keeps the shape hq's reader checks key by key (`groundnote-lesen nutzen`, SCHNITT §4): the four case
- * metrics, and `default_top5` among the reported numbers, now asked with an agent's default request (architecture.md
- * §17.8, V5). The other numbers of §17.8 are stage 1's until hq reads them; the verdicts need the previous run's refs,
- * which never leave the server.
+ * The answer is the shape hq's reader checks key by key (`groundnote-lesen nutzen`, SCHNITT §4): the four case metrics,
+ * and among the reported numbers those of the default request (architecture.md §17.8, V5). The verdicts stay with
+ * stage 1: they need the previous run's refs, which never leave the server.
  */
 function caseMetrics(n: UseNumbers): UseScopeReport["metrics"] {
   const { top1, top5, quote_fidelity, false_hits } = n.metrics;
@@ -113,8 +115,20 @@ function caseMetrics(n: UseNumbers): UseScopeReport["metrics"] {
 }
 
 function answerReported(n: UseNumbers, durationMs: number): UseScopeReport["reported"] {
-  const { recall_at_5, wrong_top1_message, fidelity_source_unknown, stage_b_ran, vectors_missing } = n.reported;
-  return { recall_at_5, default_top5: n.metrics.default_top5, wrong_top1_message, fidelity_source_unknown, stage_b_ran, vectors_missing, duration_ms: durationMs };
+  const { recall_at_5, default_confirmed_share, unconfirmed_off_target, wrong_top1_message, fidelity_source_unknown, stage_b_ran, vectors_missing } = n.reported;
+  const { default_top5, default_top1 } = n.metrics;
+  return {
+    recall_at_5,
+    default_top5,
+    default_top1,
+    default_confirmed_share,
+    unconfirmed_off_target,
+    wrong_top1_message,
+    fidelity_source_unknown,
+    stage_b_ran,
+    vectors_missing,
+    duration_ms: durationMs,
+  };
 }
 
 async function measureScope(deps: UseServerDeps, scope: string, stop: () => boolean): Promise<UseScopeReport> {
