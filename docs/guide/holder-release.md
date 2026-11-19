@@ -67,8 +67,10 @@ as before, whatever `integrity_gate` says.
   warns `sealed-holder-release` while it lasts.
 - The holder's log has no line with the value; its notifier gets `sealed-release` once per entry and requester, and
   `sealed-release-denied` with the denial's code as `reason` for each refusal.
-- The release audit (`GET /v1/sealed/releases?scope=<scope>`) shows the outcome `released` and, for an endpoint, the
-  report of the delivery.
+- The release audit (`GET /v1/sealed/releases?scope=<scope>&from=<instant>&to=<instant>`, both ends required, in UTC
+  with seconds, for example `from=2026-11-19T09:00:00Z&to=2026-11-19T10:00:00Z`) shows the outcome `released` and, for
+  an endpoint, the report of the delivery. It needs the right `decide` and is served on the `approval` channel, to a
+  person's grant (the approval page's session), not to the bearer of the `api` channel.
 
 ## Check
 
