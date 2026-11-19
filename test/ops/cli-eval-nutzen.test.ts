@@ -38,7 +38,7 @@ function scopeAnswer(scope: string, error: "use-set-invalid" | "run-failed" | nu
     cases: { question: 1, mail: 0, negative: 1 },
     metrics: { top1: f(1, 1), top5: f(1, 1), quote_fidelity: f(1, 1), false_hits: f(0, 1) },
     by_art: { question: { top1: f(1, 1), top5: f(1, 1) }, mail: { top1: f(0, 0), top5: f(0, 0) } },
-    reported: { recall_at_5: f(1, 1), default_top5: f(0, 1), wrong_top1_message: f(0, 0), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: 12 },
+    reported: { recall_at_5: f(1, 1), default_top5: f(0, 1), default_top1: f(0, 1), default_confirmed_share: f(0, 0), unconfirmed_off_target: f(0, 0), wrong_top1_message: f(0, 0), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: 12 },
   };
 }
 
@@ -131,8 +131,13 @@ describe("POST /ops/eval/nutzen (SCHNITT §4)", () => {
       error: null,
       cases: { question: 1, mail: 0, negative: 1 },
       metrics: { top1: f(1, 1), top5: f(1, 1), quote_fidelity: f(1, 1) },
-      reported: { default_top5: f(0, 1), stage_b_ran: 0, vectors_missing: 0 },
+      reported: { default_top5: f(0, 1), default_top1: f(0, 1), default_confirmed_share: f(0, 0), unconfirmed_off_target: f(0, 0), stage_b_ran: 0, vectors_missing: 0 },
     });
+    // hq's `groundnote-lesen nutzen` admits exactly these keys (hq workers/wissensdienst/ops/groundnote-lesen.js); the
+    // verdicts stay with stage 1, since the previous run's refs never leave the server.
+    expect(Object.keys(answer.scopes[0]?.reported ?? {}).sort()).toEqual(
+      ["recall_at_5", "default_top5", "default_top1", "default_confirmed_share", "unconfirmed_off_target", "wrong_top1_message", "fidelity_source_unknown", "stage_b_ran", "vectors_missing", "duration_ms"].sort(),
+    );
     for (const secret of [QUOTE, QUESTION, MAIL, "gu-fixture", "rule/acme-"]) expect(text).not.toContain(secret);
     expect(readdirSync(s.dataDir).filter((name) => name.startsWith(".eval-"))).toEqual([]);
   });

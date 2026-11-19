@@ -67,6 +67,9 @@ export const EvalUseAnswer = z
             .object({
               recall_at_5: Fraction,
               default_top5: Fraction,
+              default_top1: Fraction,
+              default_confirmed_share: Fraction,
+              unconfirmed_off_target: Fraction,
               wrong_top1_message: Fraction,
               fidelity_source_unknown: Int,
               stage_b_ran: Int,
