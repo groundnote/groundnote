@@ -10408,6 +10408,19 @@ cut, test plan and key table) with two settlements: the link `source/<new> corro
 counts a `source/` start too. Code against the proposal: it says readers count only `to_ref`, but `evidenceOf` joins
 `from_ref` to a confirmed rule's version, so a source start counts nowhere today.
 
+As built (V8, 2026-11-19, D452): `KindsProposalPort.take`, after the screen of intake and a miss of `proposal_key` and of
+the same-source match (D437), looks for an extraction proposal without `supersedes` for a head of another source with the
+same `statementKey`: candidates from `duplicateCandidates` with the statement as query (at most 20), a confirmed rule or
+an open proposal of the same kind, neither it nor its source redacted, a commitment or question only while `open`, first
+filed first. On a match the quote check of the new source runs as for a filed proposal (`refused` writes nothing), the
+new source's `proposal_key` row points to the head (a second run answers `duplicate`), `linkCorroboration`
+(`src/graph/links.ts`) writes `source/<new> corroborates rule/<head>` with origin `deterministic`, no evidence text, and
+the answer is `corroborated` with the head's current ref and the link id; the extraction counts it as an accepted entry
+and stores it in `extraction_entry` (scope 0064), the process log writes `proposal-corroborated` (ref, link, job).
+`evidenceOf` counts a confirmed or deterministic link from a source like one from a confirmed rule, dated by the
+source's `occurred_at`; a redacted link counts nothing. `MEMORY_LINK_ENDS` stays as it was: no agent proposes a link from a
+source.
+
 **Independence**, checked per pair (head version, corroborating source) and stored:
 
 ```sql
@@ -10959,7 +10972,7 @@ dismissed ask" in `test/trust/operator-self.test.ts`); **V7c-3** the display of 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin
 `deterministic` and the `evidenceOf` change: `src/domain/kinds/same-statement.ts:70`, `proposal-port.ts:235-300`,
 `src/contracts/ports.ts`, `src/contracts/kinds.ts`, `src/graph/links.ts`, `src/extraction/service.ts`,
-`src/search/bundle.ts:95-115`. Proof: that proposal's test plan; `evidence.sources` counts the source start.
+`src/search/bundle.ts:95-115`. Proof: that proposal's test plan; `evidence.sources` counts the source start. Built 2026-11-19 (D452; "V8" in `test/memory/kinds/same-statement.test.ts`, `test/search/output.test.ts`, `test/db/migrations-0064.test.ts`).
 
 **V9 Independence and ground `two-sources`.** Migration D; `src/trust/independence.ts`, `src/trust/grounds.ts`,
 `trust-refresh.ts` (b); the approval rule page shows the basis ids. Proof: each basis id of 17.4 (the same mail in two

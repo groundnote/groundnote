@@ -4,7 +4,9 @@ import { FakeQuoteSupportPort } from "../../../src/contracts/fakes/index.js";
 import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
+import { decide } from "../../../src/decision/decide.js";
 import { expireProposals } from "../../../src/decision/policy/expire.js";
+import { DECIDE_STRUCTURE } from "../identity/support.js";
 import { normaliseWording, statementKey } from "../../../src/domain/kinds/same-statement.js";
 import { scopeFacts } from "../../../src/quality/facts.js";
 import { validFixture } from "../../fixtures/contracts/index.js";
@@ -104,13 +106,6 @@ describe("KindsProposalPort: the same statement from the same source (D437)", ()
     expect(rulePage(db, "acme", ruleId, SETTINGS, NOW)?.furtherEvidence).toBe(1);
   });
 
-  it("files the same statement from another source as a proposal of its own", async () => {
-    const { db, port } = setup();
-    seedMail(db, "mail:energie-4", ["Ihr Abschlag wird per Lastschrift eingezogen."]);
-    await port.propose(note(MAILS[0][0], MAILS[0][1], "Der Abschlag wird per Lastschrift eingezogen."));
-    expect(await port.propose(note("mail:energie-4", "Ihr Abschlag wird per Lastschrift eingezogen.", "Der Abschlag wird per Lastschrift eingezogen."))).toMatchObject({ outcome: "created" });
-  });
-
   it("never matches a head in another scope", async () => {
     const one = setup();
     const other = setup();
@@ -153,6 +148,88 @@ describe("KindsProposalPort: the same statement from the same source (D437)", ()
   });
 });
 
+describe("KindsProposalPort: the same statement from another source corroborates its head (V8, architecture.md §17.4)", () => {
+  const STATEMENT = "Der Abschlag wird per Lastschrift eingezogen.";
+  const COPY = "mail:energie-4";
+  const QUOTE = "Ihr Abschlag wird per Lastschrift eingezogen.";
+  const idOf = (ref: string): string => ref.replace(/^rule\//u, "").replace(/@\d+$/u, "");
+
+  function withCopy(approval?: ApprovalConfig): { db: Db; port: ReturnType<typeof kindsPort>; logs: string[] } {
+    const db = kindsScope(opened);
+    for (const [id, first, second] of MAILS) seedMail(db, id, [first, second]);
+    seedMail(db, COPY, [QUOTE]);
+    const logs: string[] = [];
+    return { db, logs, port: kindsPort({ db, judge: new FakeQuoteSupportPort(), supportOn: false, logs, ...(approval === undefined ? {} : { approval }) }) };
+  }
+
+  for (const status of ["proposed", "confirmed"] as const) {
+    it(`files no second entry for a ${status} head: a code-written link, the key, a duplicate on the next run`, async () => {
+      const { db, port, logs } = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+      const head = await port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+      if (head.outcome !== "created") throw new Error(head.outcome);
+      if (status === "confirmed") {
+        const decided = decide(db, idOf(head.ref), { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE });
+        expect(decided.ok).toBe(true);
+      }
+      expect(db.prepare("SELECT status FROM current_version WHERE rule_id = ?").pluck().get(idOf(head.ref))).toBe(status);
+      const rules = db.prepare("SELECT count(*) FROM rule").pluck().get();
+      const again = await port.propose(note(COPY, QUOTE, STATEMENT));
+      const current = `rule/${idOf(head.ref)}@${String(db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(idOf(head.ref)))}`;
+      expect(again).toEqual({ outcome: "corroborated", ref: current, link: expect.stringMatching(/^acme-l\d+$/u) as string });
+      expect(db.prepare("SELECT count(*) FROM rule").pluck().get()).toBe(rules);
+      expect(db.prepare("SELECT from_ref, to_ref, type, origin, created_by, evidence FROM link WHERE type = 'corroborates'").all()).toEqual([
+        { from_ref: `source/${COPY}`, to_ref: `rule/${idOf(head.ref)}`, type: "corroborates", origin: "deterministic", created_by: "code", evidence: null },
+      ]);
+      expect(await port.propose(note(COPY, QUOTE, STATEMENT))).toEqual({ outcome: "duplicate", ref: current });
+      expect(logs.some((line) => line.includes('"proposal-corroborated"'))).toBe(true);
+    });
+  }
+
+  it("refuses a quote the other source does not hold and writes nothing", async () => {
+    const { db, port } = withCopy();
+    await port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    expect(await port.propose(note(COPY, "Ihr Abschlag wird ab sofort per Lastschrift eingezogen", STATEMENT))).toMatchObject({ outcome: "refused", code: "quote-not-found" });
+    expect(db.prepare("SELECT count(*) FROM link WHERE type = 'corroborates'").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT count(*) FROM proposal_key WHERE source_id = ?").pluck().get(COPY)).toBe(0);
+  });
+
+  it("files a proposal of its own for an agent (D351) and for another wording", async () => {
+    const agent = withCopy();
+    await agent.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    expect(await agent.port.propose(note(COPY, QUOTE, STATEMENT, "agent"))).toMatchObject({ outcome: "created" });
+    const worded = withCopy();
+    await worded.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    expect(await worded.port.propose(note(COPY, QUOTE, "Der Abschlag wird monatlich per Lastschrift eingezogen."))).toMatchObject({ outcome: "created" });
+  });
+
+  it("does not corroborate an expired, a redacted or a rejected head", async () => {
+    const expired = withCopy();
+    await expired.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    expect(expireProposals(expired.db, ApprovalConfig.parse({ mode: "autonomous" }), new Date(NOW.getTime() + 15 * 86_400_000))).toBe(1);
+    expect(await expired.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
+
+    const redacted = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    const head = await redacted.port.propose(note(MAILS[0][0], MAILS[0][1], STATEMENT));
+    if (head.outcome !== "created") throw new Error(head.outcome);
+    insert(redacted.db, "redaction", { seq: 1, id: "acme-t0001", target: `rule/${idOf(head.ref)}`, category: "other", decided_by: "person:1", decided_by_identity: "anna@example.org", redacted_at: NOW.toISOString() });
+    expect(await redacted.port.propose(note(COPY, QUOTE, STATEMENT))).toMatchObject({ outcome: "created" });
+  });
+
+  it("keeps each month's duty of the series: another `due` is a new commitment, the same one corroborates", async () => {
+    const { db, port } = withCopy(ApprovalConfig.parse({ mode: "manual" }));
+    seedMail(db, "mail:energie-5", [QUOTE]);
+    const fixture = validFixture("proposals", "commitment", EntryProposalBody);
+    const duty = (sourceId: string, quote: string, due: string): EntryProposal => {
+      const p = note(sourceId, quote, "Der Abschlag von 84 Euro ist fällig.");
+      return { ...p, body: EntryProposalBody.parse({ ...fixture, statement: "Der Abschlag von 84 Euro ist fällig.", supersedes: null, details: { ...(fixture.details as object), due } }) };
+    };
+    const october = await port.propose(duty(MAILS[0][0], MAILS[0][1], "2026-10-15"));
+    if (october.outcome !== "created") throw new Error(october.outcome);
+    expect(await port.propose(duty(COPY, QUOTE, "2026-11-15"))).toMatchObject({ outcome: "created" });
+    expect(await port.propose(duty("mail:energie-5", QUOTE, "2026-10-15"))).toMatchObject({ outcome: "corroborated", ref: october.ref });
+  });
+});
+
 describe("duplicates_against_store on the Beispiel Energie series (D437)", () => {
   const statements = ["Der Abschlag wird per Lastschrift eingezogen.", "Die Kundennummer lautet 4711-0815.", "Die Kündigungsfrist beträgt einen Monat."];
 
@@ -181,8 +258,9 @@ describe("duplicates_against_store on the Beispiel Energie series (D437)", () =>
     expect(await series("agent")).toEqual({ created: 9, same: 0, other: 0, proposals: 0 });
   });
 
-  it("after D437: no repeat of the same source is filed, the other source keeps its own proposal", async () => {
-    expect(await series("extraction")).toEqual({ created: 6, same: 0, other: 3, proposals: 6 });
+  it("after D437 and V8: no repeat is filed, neither of the same source nor of another one", async () => {
+    // Before V8 the copy of each mail filed a proposal of its own: { created: 6, same: 0, other: 3, proposals: 6 }.
+    expect(await series("extraction")).toEqual({ created: 3, same: 0, other: 0, proposals: 3 });
   });
 
   it("does not count a wanted successor of an expired proposal (D393) as a repeat", async () => {

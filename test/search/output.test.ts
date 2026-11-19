@@ -101,6 +101,20 @@ describe("evidence and why_found in the head (evaluation, measure 6)", () => {
     expect(ruleHead(bundle).evidence).toMatchObject({ sources: 2, channels: ["jamie"], last_evidence_at: "2026-04-01T09:05:00Z" });
   });
 
+  it("V8: counts a code-written corroborates link from another source, once, and not a redacted link", async () => {
+    const { stores, acme } = searchScopes();
+    const target = addRule(acme, { status: "confirmed" });
+    insert(acme, "source", jamieSource({ id: "jamie:m2", occurred_at: "2026-04-01T09:00:00Z" }));
+    insert(acme, "source", jamieSource({ id: "jamie:m3", occurred_at: "2026-05-01T09:00:00Z" }));
+    const link = (seq: number, from: string) =>
+      insert(acme, "link", { follows_proposal: 0, seq, id: `acme-l${String(seq).padStart(4, "0")}`, from_ref: `source/${from}`, to_ref: `rule/${target}`, type: "corroborates", origin: "deterministic", confidence: null, reason: null, evidence: null, valid_from: "2026-04-01T10:00:00Z", valid_to: null, created_at: "2026-04-01T10:00:00Z", created_by: "code" });
+    link(1, "jamie:m2");
+    link(2, "jamie:m3");
+    insert(acme, "redaction", { seq: 1, id: "acme-t0001", target: "link/acme-l0002", category: "other", decided_by: "person:1", decided_by_identity: "anna@example.org", redacted_at: "2026-05-02T10:00:00Z" });
+    const bundle = (await run(stores, { scopes: ["acme"], text: "Lieferzeit abfragen" })).bundles.find((b) => b.head.ref.startsWith(`rule/${target}@`));
+    expect(ruleHead(bundle).evidence).toMatchObject({ sources: 2, channels: ["jamie"], last_evidence_at: "2026-04-01T09:00:00Z" });
+  });
+
   it("names at most WHY_TERMS terms, the stage when no term matched, nothing for a read", () => {
     expect(buildWhy(["a", "b", "c", "d", "e"], null)).toBe(`matches a, b, c and ${String(5 - WHY_TERMS)} more`);
     expect(buildWhy(["semantic"], "x")).toBe("found by meaning, not by a word of the query");

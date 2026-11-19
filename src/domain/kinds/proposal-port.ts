@@ -7,7 +7,8 @@ import { FIRST_MARK, followSentSightings, type SightingMark } from "../../decisi
 import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
-import { endLinksFrom } from "../../graph/links.js";
+import { endLinksFrom, linkCorroboration } from "../../graph/links.js";
+import { duplicateCandidates } from "../../search/duplicates.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
 import { hasNewerOwnVersion, latestSourceVersion } from "../source-read.js";
@@ -192,6 +193,42 @@ function sameStatementHead(db: Db, scope: string, sourceId: string, request: Pro
   return heads.find((row) => statementKey(row.kind, requestOf(scope, row)) === wanted)?.rule_id;
 }
 
+/** Candidates the stage-a search hands the cross-source match; an exact repeat has coverage 1 and ranks first. */
+const CORROBORATION_CANDIDATES = 20;
+
+/**
+ * V8 (architecture.md §17.4, docs/proposals/same-statement-corroboration.md): the head of another source whose
+ * `statementKey` equals the proposal's, first filed first. A head is a confirmed rule or an open proposal (not expired,
+ * not replaced), of the same kind, not redacted, its source not redacted; a commitment or question only while `open`.
+ * A proposal that sets `supersedes` or misses a part of its key matches nothing: when in doubt, a new entry.
+ */
+function corroboratedHead(db: Db, scope: string, sourceId: string, request: ProposalRequest, context: IntakeContext): { ruleId: string; version: number } | undefined {
+  if (request.supersedes !== null) return undefined;
+  const wanted = statementKey(request.kind, request);
+  if (wanted === null) return undefined;
+  const candidates = duplicateCandidates(db, { statement: request.statement, keywords: [] }, [], context.search, context.now, CORROBORATION_CANDIDATES);
+  const head = db.prepare(
+    `SELECT c.*, r.seq AS seq FROM current_version c JOIN rule r ON r.id = c.rule_id
+      WHERE c.rule_id = ? AND c.kind = ? AND c.source_id <> ?
+        AND (c.status = 'confirmed' OR (c.status = 'proposed' AND EXISTS (SELECT 1 FROM open_proposal o WHERE o.rule_id = c.rule_id)))
+        AND ${RULE_NOT_REDACTED}
+        AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || c.source_id)`,
+  );
+  const matches = candidates
+    .map((candidate) => head.get(candidate.row.rule_id, request.kind, sourceId) as (StoredRow & { seq: number }) | undefined)
+    .filter((row): row is StoredRow & { seq: number } => row !== undefined && isOpenWhereStated(row) && statementKey(row.kind, requestOf(scope, row)) === wanted)
+    .sort((a, b) => a.seq - b.seq);
+  const first = matches[0];
+  return first === undefined ? undefined : { ruleId: first.rule_id, version: first.version };
+}
+
+/** A commitment or question is a head for a repeat only while open: a settled duty must not swallow the next one. */
+function isOpenWhereStated(row: StoredRow): boolean {
+  if (row.kind !== "commitment" && row.kind !== "question") return true;
+  const details = row.details === null ? null : (JSON.parse(row.details) as { state?: unknown });
+  return details?.state === "open";
+}
+
 /** What `take` commits, and the links it filed, for the log line after the commit. */
 interface Taken {
   answer: ProposalResult;
@@ -242,6 +279,21 @@ export class KindsProposalPort implements ProposalPort {
         db.prepare("INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?)").run(...key, known);
         return { answer: { outcome: "duplicate", ref: ruleRef(known, version), match: "statement" }, filed: null };
       }
+      // V8: the same statement of another source corroborates its head instead of filing a second proposal.
+      const corroborated = known === undefined && proposal.origin.by === "extraction" ? corroboratedHead(db, proposal.scope, sourceId, screened.request, context) : undefined;
+      if (corroborated !== undefined) {
+        // The source's quote must stand in it like the quote of a filed proposal: the link counts as evidence (S15).
+        const refused = quoteRefusal(db, screened.request.source, context.rights);
+        if (refused !== null) {
+          if (refused.diagnosis?.cause === "dense-window") context.log.warn("quote-window-too-dense", { scope: proposal.scope, source: input.source.kind });
+          if (refused.refusal === "quote-not-found") context.onQuoteNotFound?.();
+          return { answer: refusedOf(refused), filed: null };
+        }
+        // A second run of the same mail answers `duplicate` from the key at once.
+        db.prepare("INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?)").run(...key, corroborated.ruleId);
+        const link = linkCorroboration({ db, scope: proposal.scope, now: context.now }, sourceId, corroborated.ruleId);
+        return { answer: { outcome: "corroborated", ref: ruleRef(corroborated.ruleId, corroborated.version), link }, filed: null };
+      }
       // Taking over the key of an expired or outdated proposal is what the source limit lets past (D393, D410).
       const filing = known === undefined ? context : expired ? { ...context, takesOverExpired: known } : { ...context, takesOverOutdated: known };
       const result = fileScreened(db, screened.request, filing);
@@ -276,6 +328,9 @@ export class KindsProposalPort implements ProposalPort {
     // its Message-ID, which the sender chooses (D119).
     if (answer.outcome === "duplicate" && answer.match === "statement" && proposal.origin.by === "extraction") {
       context.log.info("proposal-same-statement", { ref: answer.ref, job: proposal.origin.job });
+    }
+    if (answer.outcome === "corroborated" && proposal.origin.by === "extraction") {
+      context.log.info("proposal-corroborated", { ref: answer.ref, link: answer.link, job: proposal.origin.job });
     }
     return answer;
   }
