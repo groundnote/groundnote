@@ -260,6 +260,28 @@ describe("what the asks page shows and logs (R2, R5, S2)", () => {
     expect(s.acme.prepare("SELECT outcome, refs FROM search_log WHERE operation = 'list_proposals'").all()).toEqual([{ outcome: 200, refs: "[]" }]);
   });
 
+  it("V7c-3: names why each trust ground failed, a mandatory exception once, a later ground's id as stored and escaped", async () => {
+    const s = await setup();
+    const classified = (ruleId: string, bases: string[], exceptions: string[] = []) =>
+      insert(s.acme, "classification", { rule_id: ruleId, version: 1, ruleset: "r1", mode: "manual", classes: "[]", exceptions: JSON.stringify(exceptions), patterns: "[]", detector: "[]", sender: "internal", sender_basis: "domain", model: null, outcome: "review", reasons: JSON.stringify(exceptions.length > 0 ? exceptions : ["mode-review"]), basis: "mode-review", classified_at: NOW.toISOString(), trust: null, trust_bases: JSON.stringify(bases) });
+    classified("acme-0001", ["self-no-sighting"]);
+    classified("acme-0002", ["payment"], ["payment"]);
+    classified("acme-0003", ["indep-<b>later</b>"]);
+    // Review R4: an id named like a property of every object is still an unknown id, not that property.
+    classified("acme-0005", ["constructor"]);
+    for (const ruleId of ["acme-0001", "acme-0002", "acme-0003", "acme-0004", "acme-0005"]) s.ask(s.acme, ruleId, NOW);
+    const page = await (await s.get("/approval/asks?scope=acme")).text();
+    const item = (ruleId: string) => page.slice(page.indexOf(`data-rule="${ruleId}"`), page.indexOf("</li>", page.indexOf(`data-rule="${ruleId}"`)));
+    expect(item("acme-0001")).toContain('data-bases="self-no-sighting"');
+    expect(item("acme-0001")).toContain("No trust ground carried it: the mail was not seen in the operator&#39;s Sent folder.");
+    expect(item("acme-0002")).toContain("Held for a person: payment.");
+    expect(item("acme-0002")).not.toContain("No trust ground carried it");
+    expect(item("acme-0003")).toContain("No trust ground carried it: indep-&lt;b&gt;later&lt;/b&gt;.");
+    expect(item("acme-0004")).toContain('data-bases=""');
+    expect(item("acme-0004")).not.toContain("No trust ground carried it");
+    expect(item("acme-0005")).toContain("No trust ground carried it: constructor.");
+  });
+
   it("the dismissal logs decide with the rule ref; a bad id, a missing or twice given scope are 400", async () => {
     const s = await setup();
     const id = s.ask(s.acme, "acme-0002", NOW);
