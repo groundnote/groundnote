@@ -25,6 +25,7 @@ const MessageId = z.string().regex(GMAIL_MESSAGE_ID);
 
 const TokenAnswer = z.object({ access_token: z.string().min(1), expires_in: z.number().positive() });
 const ProfileAnswer = z.object({ historyId: HistoryId });
+const ProfileAddress = z.object({ emailAddress: z.string().min(3).max(320) });
 const WatchAnswer = z.object({ historyId: HistoryId, expiration: z.string().regex(/^\d{1,16}$/) });
 const MessageRef = z.object({ id: MessageId, labelIds: z.array(z.string()).nullish() });
 const HistoryRecord = z.object({
@@ -57,6 +58,8 @@ export interface History {
 
 export interface GmailClient {
   profileHistoryId(): Promise<GmailAnswer<string>>;
+  /** The address of the account the token reads (`users/me`), the proof of a `sent` sighting (architecture.md §17.9 S2). */
+  profileAddress(): Promise<GmailAnswer<string>>;
   watch(topic: string, labels: readonly string[]): Promise<GmailAnswer<{ historyId: string; expiration: string }>>;
   /** Every page from `startHistoryId`, or a failure: a partial history never comes back. */
   history(startHistoryId: string): Promise<GmailAnswer<History> | HistoryExpired>;
@@ -173,6 +176,11 @@ export function gmailClient(options: { clientId: string; clientSecret: string; r
     async profileHistoryId() {
       const answer = plain(await parsed(url("profile"), ProfileAnswer));
       return answer.ok ? { ok: true, value: answer.value.historyId } : answer;
+    },
+
+    async profileAddress() {
+      const answer = plain(await parsed(url("profile"), ProfileAddress));
+      return answer.ok ? { ok: true, value: answer.value.emailAddress } : answer;
     },
 
     async watch(topic, labels) {

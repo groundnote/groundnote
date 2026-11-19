@@ -116,6 +116,7 @@ describe("approval config", () => {
       const TENANT = "00000000-0000-4000-8000-000000000001";
       const CLIENT = "00000000-0000-4000-8000-000000000002";
       const OPERATOR = "anna@example.org";
+      const declared = (address: string) => ({ address, senders: "person-only" });
       const withFeeders = (feeders: unknown[], approval: Record<string, unknown>) => ({ ...validConfig(), feeders, approval: { mode: "manual", ...approval } });
       const readers: Record<string, unknown> = {
         graph: { id: "graph-one", kind: "graph", tenant_id: TENANT, client_id: CLIENT, mailboxes: [{ address: OPERATOR, scope: "acme", folders: ["inbox", "sentitems"] }] },
@@ -138,13 +139,21 @@ describe("approval config", () => {
       });
 
       it.each(Object.keys(readers))("accepts an operator mailbox a %s feeder reads with its sent folder, and both grounds", (kind) => {
-        const config = parseConfig(withFeeders([readers[kind]], { operator_mailboxes: [OPERATOR], scopes: { acme: { mode: "manual", trust: ["operator-self", "two-sources"] } } }));
+        const config = parseConfig(withFeeders([readers[kind]], { operator_mailboxes: [declared(OPERATOR)], scopes: { acme: { mode: "manual", trust: ["operator-self", "two-sources"] } } }));
         expect(config.approval?.scopes.acme?.trust).toEqual(["operator-self", "two-sources"]);
       });
 
       it.each(Object.keys(blind))("operator-mailbox-unread: a %s feeder without the sent folder", (kind) => {
-        const refusal = refusalOf(withFeeders([blind[kind]], { operator_mailboxes: [OPERATOR] }));
+        const refusal = refusalOf(withFeeders([blind[kind]], { operator_mailboxes: [declared(OPERATOR)] }));
         expect(refusal.message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
+      });
+
+      it("an operator mailbox needs the declaration person-only, word for word (option B, 2026-11-19), and once only", () => {
+        for (const entry of [OPERATOR, { address: OPERATOR }, { address: OPERATOR, senders: "agents" }, { address: OPERATOR, senders: "person-only", note: "x" }]) {
+          expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: [entry] })).message, JSON.stringify(entry)).toContain("approval.operator_mailboxes.0");
+        }
+        expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: [declared(OPERATOR), declared(OPERATOR)] })).message).toContain("approval.operator_mailboxes: operator-mailbox-duplicate");
+        expect(parseConfig(withFeeders([readers.gmail], { operator_mailboxes: [declared(OPERATOR)] })).approval?.operator_mailboxes).toEqual([{ address: OPERATOR, senders: "person-only" }]);
       });
 
       it("feeder-sent-folder-inbox: an IMAP INBOX never has the role sent, whatever its case", () => {
@@ -156,18 +165,18 @@ describe("approval config", () => {
 
       it("operator-mailbox-unread: an IMAP feeder whose login is another account sights nothing", () => {
         const assistant = { ...(readers.imap as object), username: "assistenz@example.org" };
-        expect(refusalOf(withFeeders([assistant], { operator_mailboxes: [OPERATOR] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
+        expect(refusalOf(withFeeders([assistant], { operator_mailboxes: [declared(OPERATOR)] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
       });
 
       it("operator-mailbox-unread: another mailbox than the feeder's", () => {
-        expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: ["chef@example.org"] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
+        expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: [declared("chef@example.org")] })).message).toContain("approval.operator_mailboxes.0: operator-mailbox-unread");
       });
 
       it("trust-operator-without-mailbox, trust-duplicate, an unknown ground, a mailbox not lower case", () => {
         expect(refusalOf(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["operator-self"] } } })).message).toContain("approval.scopes.acme.trust: trust-operator-without-mailbox");
         expect(refusalOf(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["two-sources", "two-sources"] } } })).message).toContain("approval.scopes.acme.trust: trust-duplicate");
         expect(refusalOf(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["policy"] } } })).reason).toBe("config-invalid");
-        expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: ["Anna@example.org"] })).reason).toBe("config-invalid");
+        expect(refusalOf(withFeeders([readers.gmail], { operator_mailboxes: [declared("Anna@example.org")] })).reason).toBe("config-invalid");
         expect(parseConfig(withFeeders([], { scopes: { acme: { mode: "manual", trust: ["two-sources"] } } })).approval?.scopes.acme?.trust).toEqual(["two-sources"]);
       });
     });

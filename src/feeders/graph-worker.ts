@@ -536,6 +536,19 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
     }
   }
 
+  /**
+   * The folder of a mail job is the subscription's or the delta's; a `sent` sighting is proven by asking the folder
+   * itself (architecture.md §17.9 S2), and without that answer the mail is stored but not sighted as sent.
+   */
+  async function sightingOf(feeder: GraphFeederConfig, client: GraphClient, mail: { mailbox: string; messageId: string; folder: MailFolder | undefined }): Promise<Sighting | null> {
+    if (mail.folder === undefined) return null;
+    if (mail.folder === "inbox") return { mailbox: mail.mailbox, folder: "received" };
+    const inFolder = await client.messageInFolder(mail.mailbox, "sentitems", mail.messageId);
+    if (inFolder.ok && inFolder.value) return { mailbox: mail.mailbox, folder: "sent", proof: "graph-folder" };
+    deps.log.info("graph-sighting-unproven", { feeder: feeder.id, code: inFolder.ok ? "not-in-folder" : inFolder.kind });
+    return null;
+  }
+
   async function runMailJob(job: JobRow, feeder: GraphFeederConfig, wire: Wired): Promise<void> {
     const { mailbox, message_id: messageId, folder } = MailLocator.parse(JSON.parse(job.locator));
     const route = routeMailbox(feeder, mailbox);
@@ -557,9 +570,12 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
     }
     await inChain(`graph:${externalId}`, async () => {
       const fetched = await fetchMail(wire.client, mailbox, messageId, { scope: route.scope, limits: deps.config.limits, onReplaced: (n) => { noteReplaced(deps, feeder.id, "graph-mail", n); }, onNoText: (reason) => { deps.log.info("graph-attachment-no-text", { feeder: feeder.id, reason }); } });
-      const sighting = folder === undefined ? {} : { sighting: { mailbox, folder: folder === "sentitems" ? "sent" : "received" } as const };
-      if (fetched.kind === "request") storeFirst(job, feeder.id, db, { scope: route.scope, externalId, ...sighting }, fetched.request);
-      else failMailFetch(job, fetched);
+      if (fetched.kind !== "request") {
+        failMailFetch(job, fetched);
+        return;
+      }
+      const sighting = await sightingOf(feeder, wire.client, { mailbox, messageId, folder });
+      storeFirst(job, feeder.id, db, { scope: route.scope, externalId, ...(sighting === null ? {} : { sighting }) }, fetched.request);
     });
   }
 

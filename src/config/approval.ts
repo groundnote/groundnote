@@ -74,6 +74,21 @@ export const Address = z
 /** The two grounds of architecture.md §17.3 and §17.4, switched on per scope (invariant 17.1.3). */
 const TRUST_GROUNDS = ["operator-self", "two-sources"] as const;
 
+/**
+ * One of the operator's mailboxes with the operator's declaration that only a person sends from it (decided by the
+ * coordinator 2026-11-19, option B): no agent, app, rule or delegate puts mail into its Sent folder. The server cannot
+ * check that; the declaration is the boundary, and what breaks it is residual R1 of architecture.md §17.9 S2.
+ */
+const OperatorMailbox = z
+  .object({
+    address: Address.meta({ description: "Address of the mailbox, lower case." }),
+    senders: z.literal("person-only").meta({
+      description:
+        "Required: your declaration that only a person sends from this mailbox, no agent or app with send rights, no delegate, no rule that moves mail to Sent.",
+    }),
+  })
+  .strict();
+
 const ScopePolicy = z
   .object({
     mode: z.enum(MODES).meta({ description: "Approval mode of this scope; overrides `approval.mode`." }),
@@ -129,9 +144,9 @@ export const ApprovalConfig = z
     authserv_ids: z.array(Domain).max(10).default([]).meta({
       description: "authserv-ids of your mail servers whose topmost `Authentication-Results` header is trusted for `internal_senders`.",
     }),
-    operator_mailboxes: z.array(Address).max(10).default([]).meta({
+    operator_mailboxes: z.array(OperatorMailbox).max(10).default([]).meta({
       description:
-        "The operator's own mailboxes, exact addresses: mail a feeder finds in the sent folder of one of them is the signal of the trust ground `operator-self`. Each must be read by a feeder with its sent folder.",
+        "The operator's own mailboxes: mail a feeder finds in the sent folder of one of them is the signal of the trust ground `operator-self`. Each must be read by a feeder with its sent folder.",
     }),
     model_classifier: z.literal(false).default(false).meta({ description: "Reserved; only `false`: no model decides on adoption (D81)." }),
     digest: z.null().default(null).meta({ description: "Reserved; only `null`: there is no daily digest (D82)." }),
@@ -162,8 +177,11 @@ function mailboxesReadWithSent(feeders: readonly FeederConfig[]): ReadonlySet<st
 function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], ctx: z.RefinementCtx): void {
   const read = mailboxesReadWithSent(feeders);
   approval.operator_mailboxes.forEach((mailbox, i) => {
-    if (!read.has(mailbox)) ctx.addIssue({ code: "custom", path: ["approval", "operator_mailboxes", i], message: "operator-mailbox-unread" });
+    if (!read.has(mailbox.address)) ctx.addIssue({ code: "custom", path: ["approval", "operator_mailboxes", i], message: "operator-mailbox-unread" });
   });
+  if (new Set(approval.operator_mailboxes.map((mailbox) => mailbox.address)).size !== approval.operator_mailboxes.length) {
+    ctx.addIssue({ code: "custom", path: ["approval", "operator_mailboxes"], message: "operator-mailbox-duplicate" });
+  }
   for (const [scope, policy] of Object.entries(approval.scopes)) {
     const path = ["approval", "scopes", scope, "trust"];
     if (new Set(policy.trust).size !== policy.trust.length) ctx.addIssue({ code: "custom", path, message: "trust-duplicate" });

@@ -183,6 +183,7 @@ export const CHECK_IDS = [
   "feeders-proxy",
   "feeders-delegated",
   "approval-participants",
+  "operator-mailboxes",
   "approval-expiry",
   "memory-runners",
   "extraction-overdue",

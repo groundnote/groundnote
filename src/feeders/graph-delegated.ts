@@ -18,6 +18,7 @@ import {
 } from "./graph-client.js";
 import { fetchMail } from "./graph-worker.js";
 import { buildChatRequest, noteDropped, noteReplaced, openScope, storeRequest, type IngestDeps } from "./ingest.js";
+import type { Sighting } from "../trust/sightings.js";
 import { FeederCounters } from "./ops-tables.js";
 import type { LoginStarted, LoginState } from "../ops/schemas.js";
 import type { TokenBinding, TokenVault, VaultCode } from "./token-vault.js";
@@ -184,7 +185,9 @@ export function graphDelegatedRunner(feeder: GraphDelegatedFeederConfig, deps: D
       case "request": {
         pendingAttachments.delete(id);
         const request = fetched.request;
-        const outcome = storeRequest(ingest, feeder.id, db, request, { sighting: { mailbox: feeder.mailbox, folder: folder === "sentitems" ? "sent" : "received" } });
+        // The id came from the delta of this very folder, read with the token bound to this mailbox (`ownsMailbox`).
+        const sighting: Sighting = folder === "sentitems" ? { mailbox: feeder.mailbox, folder: "sent", proof: "graph-delta" } : { mailbox: feeder.mailbox, folder: "received" };
+        const outcome = storeRequest(ingest, feeder.id, db, request, { sighting });
         if (outcome.kind === "conflict") return refused(`conflict-${outcome.reason}`);
         counters.count(outcome.kind === "foreign-copy" ? "foreign_copy" : outcome.stored.created ? "stored" : "unchanged");
         saveItem(deps.ops, owner, { external_id: externalId, scope: feeder.scope, source_id: request.source.id, state: "present" }, deps.now());

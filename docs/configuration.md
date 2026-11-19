@@ -159,22 +159,26 @@ The same tag twice in a feeder or the same mailbox twice refuses the start. Seve
 `groundnote doctor`, and it is retried once the tag or config is fixed. `approval.scopes.<s>.internal_participants` lists exact addresses; only a
 speaker matched to one of them counts as internal.
 
-**Trust grounds** ([architecture.md](architecture.md) §17.3, §17.4). `approval.operator_mailboxes` lists your own mailboxes, exact
-lower-case addresses, at most 10; `approval.scopes.<s>.trust` switches the grounds `operator-self` and `two-sources` on for one
+**Trust grounds** ([architecture.md](architecture.md) §17.3, §17.4). `approval.operator_mailboxes` lists your own mailboxes, at most 10,
+each as `{"address": "<exact lower-case address>", "senders": "person-only"}`: `senders` is required and is your declaration
+that only a person sends from that mailbox, no agent or app with send rights, no delegate, no rule that moves mail to Sent.
+Groundnote cannot check it; `groundnote doctor` shows it (`operator-mailboxes`), and whatever breaks it is a residual risk
+(architecture.md §17.9 S2, R1). Do not list a mailbox an agent may send from; `approval.scopes.<s>.trust` switches the grounds `operator-self` and `two-sources` on for one
 scope (default `[]`: no ground confirms anything, in any mode). Every feeder of a mail notes where it found each mail: the
 folder `sent` is Graph `sentitems`, a Gmail message with label `SENT` and without `DRAFT`, and an IMAP folder with
 `"role": "sent"` (default `"received"`; give your Sent folder that role). The start is refused when an operator mailbox is read
 by no feeder with its sent folder (`operator-mailbox-unread`: a Graph mailbox with `sentitems`, a Gmail feeder whose `labels`
 hold `SENT`, an IMAP feeder with a `sent` folder whose `username` is its `mailbox`), when a scope names `operator-self` without an operator mailbox
-(`trust-operator-without-mailbox`) and when it names a ground twice (`trust-duplicate`). Until the grounds are built (§17.10 V7,
-V9) the switch changes nothing. The notes written now are kept but do not count for a ground on their own: V7 decides how a
-note is proven (account and folder checks of §17.9 S2) and whether mail stored before the upgrade is read again. An IMAP
-feeder notes only when its `username` is its `mailbox`.
+(`trust-operator-without-mailbox`), when it names a ground twice (`trust-duplicate`) and when an address stands twice in `operator_mailboxes` (`operator-mailbox-duplicate`). Until the grounds are built (§17.10 V7,
+V9) the switch changes nothing. A note of the folder `sent` counts only with its proof: Graph compares the
+message's folder id with the id of the Sent folder, the delegated Graph feeder lists that folder with the signed-in owner's token, Gmail's profile must name the
+configured mailbox, and the IMAP server must flag the folder `\Sent` itself (SPECIAL-USE, RFC 6154; a name like "Sent" is not enough); without the proof the mail is stored but not noted as
+sent. Notes written before this proof existed never count. An IMAP feeder notes only when its `username` is its `mailbox`.
 
 ```json
 "approval": {
   "mode": "manual",
-  "operator_mailboxes": ["anna@example.org"],
+  "operator_mailboxes": [{ "address": "anna@example.org", "senders": "person-only" }],
   "scopes": { "sales": { "mode": "manual", "trust": ["operator-self"] } }
 }
 ```

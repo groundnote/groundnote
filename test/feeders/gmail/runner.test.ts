@@ -95,6 +95,35 @@ describe("first sync", () => {
     ]);
   });
 
+  it("proves a sent sighting by the profile's address (architecture.md §17.9 S2)", async () => {
+    const acme = createScope("acme");
+    gmail.messages.set("m2", { bytes: rawMail({ messageId: "a2@example.org" }), labels: ["SENT"] });
+    await setup().runner.tick();
+    expect(acme.prepare("SELECT folder, proof FROM source_sighting").all()).toEqual([{ folder: "sent", proof: "gmail-account" }]);
+  });
+
+  it("a profile that does not answer proves nothing: stored, not sighted as sent, counted", async () => {
+    const acme = createScope("acme");
+    gmail.messages.set("m2", { bytes: rawMail({ messageId: "a2@example.org" }), labels: ["SENT"] });
+    gmail.profileFailsFrom = 2;
+    const { runner } = setup();
+    await runner.tick();
+    expect(sources(acme)).toEqual(["mail:<a2@example.org>"]);
+    expect(acme.prepare("SELECT count(*) FROM source_sighting").pluck().get()).toBe(0);
+    expect(runner.status().counters.sighting_unproven).toBe(1);
+  });
+
+  it("a token of another account than the mailbox: the mail is stored, the sent sighting is not", async () => {
+    const acme = createScope("acme");
+    gmail.messages.set("m1", { bytes: rawMail({ messageId: "a1@example.org" }), labels: ["INBOX"] });
+    gmail.messages.set("m2", { bytes: rawMail({ messageId: "a2@example.org" }), labels: ["SENT"] });
+    const { runner } = setup({ mailbox: "chef@example.org" });
+    await runner.tick();
+    expect(sources(acme)).toEqual(["mail:<a1@example.org>", "mail:<a2@example.org>"]);
+    expect(acme.prepare("SELECT source_id, folder FROM source_sighting").all()).toEqual([{ source_id: "mail:<a1@example.org>", folder: "received" }]);
+    expect(gmail.calls.filter((call) => call === "GET /gmail/v1/users/me/profile")).toHaveLength(2);
+  });
+
   it("sights by label: SENT is sent, a draft nowhere (architecture.md §17.3)", () => {
     expect(gmailFolderOf(["INBOX"])).toBe("received");
     expect(gmailFolderOf(["SENT"])).toBe("sent");

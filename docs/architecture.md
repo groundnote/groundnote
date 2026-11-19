@@ -10138,10 +10138,10 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
   the skip's alarm without its once; from round 1 the poll's `pinned` call removed, `due` read anew after each run, no
   log after the run's end, no resend after `503`, and the wait not ended by the run's end (the run hangs).
 
-## 17. Trust levels of statements (E-008, V1–V6 built, rest proposed)
+## 17. Trust levels of statements (E-008, V1–V6 and V7a built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7–V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b, V7c, V8, V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10304,7 +10304,8 @@ views share one cache row.
 
 ```ts
 // src/config/approval.ts (approval-modes.md §3), additive
-ApprovalConfig: operator_mailboxes: z.array(Address).max(10).default([]),   // the operator's own mailboxes, exact
+ApprovalConfig: operator_mailboxes: z.array(z.object({ address: Address, senders: z.literal("person-only") }).strict()).max(10).default([]),
+                // the operator's own mailboxes, exact, each with the declaration that only a person sends from it (V7a, §17.9 S2)
 ScopePolicy:    trust: z.array(z.enum(["operator-self", "two-sources"])).max(2).default([]),   // opt-in per scope
 // src/config/feeders.ts, IMAP folder (today only `path` and `scope`): role: z.enum(["received", "sent"]).default("received")
 ```
@@ -10312,7 +10313,8 @@ ScopePolicy:    trust: z.array(z.enum(["operator-self", "two-sources"])).max(2).
 Validator refusals: an address of `operator_mailboxes` that no configured feeder reads with a sent folder (Graph
 `folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail feeder whose `labels` hold `SENT`; an IMAP folder with `role: "sent"` of a feeder whose `username` is its `mailbox`) →
 `operator-mailbox-unread`; `operator-self` in a scope's `trust` with `operator_mailboxes` empty →
-`trust-operator-without-mailbox`; a value twice → `trust-duplicate`.
+`trust-operator-without-mailbox`; a value twice → `trust-duplicate`; an address twice in `operator_mailboxes` →
+`operator-mailbox-duplicate`; an entry without `senders: "person-only"` → `config-invalid`.
 
 **Signal: the sighting.** The feeder records in which folder of which mailbox it found a mail; that is a fact of the
 operator's own account, not a header. Recorded on every store, a repeat included, since one Message-ID is one source in
@@ -10327,6 +10329,11 @@ CREATE TABLE source_sighting (            -- append-only; single writer src/trus
   folder TEXT NOT NULL CHECK (folder IN ('sent','received')),
   first_seen_at TEXT NOT NULL CHECK (first_seen_at GLOB '????-??-??T??:??:??*Z'),
   PRIMARY KEY (source_id, source_version, feeder, mailbox, folder)) WITHOUT ROWID;
+-- V7a, scope 0060: the proof of a sent sighting; NULL for received and for every row of 0055, which never counts
+ALTER TABLE source_sighting ADD COLUMN proof TEXT
+  CHECK (proof IS NULL OR proof IN ('graph-folder','graph-delta','gmail-account','imap-special-use'));
+CREATE TRIGGER source_sighting_sent_proven BEFORE INSERT ON source_sighting
+WHEN (NEW.folder = 'sent') <> (NEW.proof IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'sighting-proof'); END;
 ```
 
 Folder `sent` is Graph `sentitems` (`src/feeders/graph-delegated.ts`, the folder of the job in `src/feeders/graph-worker.ts`),
@@ -10351,7 +10358,7 @@ older rows); whether mail stored before the upgrade is read again for its folder
 |---|---|---|
 | 1 | the scope's `trust` holds `operator-self` | `self-off` |
 | 2 | the source is `mail`; meeting, chat, Notion and manual stay proposals, confirmable on use (17.6); chat later by the Graph user id (decided, 17.11 item 1) | `self-not-mail` |
-| 3 | a `source_sighting` of the source's current version with folder `sent`, a mailbox of `operator_mailboxes`, by a feeder that reads that mailbox in the current config | `self-no-sighting` |
+| 3 | a `source_sighting` of the source's current version with folder `sent` and a `proof` (V7a), a mailbox of `operator_mailboxes`, by a feeder that reads that mailbox in the current config | `self-no-sighting` |
 | 4 | the From address of the stored mail equals that mailbox (a cross-check against send-as delegates, never the signal) | `self-from-mismatch` · `self-from-unparsable` |
 | 5 | the quote is found (normalisation of `checkQuote`) in the own text of the current version: the mail text before the first reply or forward marker (`src/trust/own-text.ts`, new: a `>` line, `-----Original Message-----`, a `From:`/`Von:` header block, `On … wrote:`/`Am … schrieb …:`, a forwarded-message line) and not only in an attachment | `self-quote-outside-own-text` |
 | 6 | no mandatory exception and no open conflict | the exception id · `self-conflict` |
@@ -10692,12 +10699,22 @@ run's refs never leave the server.
   From), Gmail `messages.insert`, an IMAP `APPEND`, a rule moving mail to Sent (condition 4 narrows only the first); R2: a
   customer's text quoted in a sent reply without a marker `own-text.ts` knows. V6 security review (round 1, no
   blocker): a sighting is written only by the feeder that owns the source, an IMAP feeder sights only when its `username`
-  is its `mailbox`, and an IMAP `INBOX` with `role: "sent"` refuses the start (`feeder-sent-folder-inbox`). Required
-  before V7 adopts anything: the guard against R1's senders without a person (E-008 open question for the coordinator);
-  Gmail sights only when the profile's `emailAddress` is the configured mailbox; an IMAP folder with `role: "sent"` is
-  checked against `\Sent` (RFC 6154) or the sighting keeps its folder path, which condition 3 requires to be still
-  configured as `sent`; the Graph worker checks the fetched message's `parentFolderId` against `sentitems` instead of
-  trusting the subscription row alone.
+  is its `mailbox`, and an IMAP `INBOX` with `role: "sent"` refuses the start (`feeder-sent-folder-inbox`). Built in V7a
+  (2026-11-19), before any ground adopts: R1 is met by the operator's declaration, not by detection (decided by the
+  coordinator 2026-11-19, option B; option C, recognising machine-sent mail by headers, was refused as provider-bound,
+  forgeable and an endless chase): each entry of `approval.operator_mailboxes` is `{address, senders: "person-only"}`,
+  the literal required (the start refuses anything else), `groundnote doctor` shows the declaration (`operator-mailboxes`),
+  and what breaks it (an agent, app, delegate or rule sending from that mailbox) stays residual R1, the declaration being
+  the boundary as the ops token is for R5. A `sent` sighting carries its proof (scope 0060 `sighting-proof`, a trigger
+  refuses one without): the Graph worker compares the message's `parentFolderId` with the id of `mailFolders/sentitems` (`graph-folder`; the subscription
+  row alone is no longer trusted), the delegated Graph feeder lists the folder by its delta with the token bound to the
+  mailbox (`graph-delta`), Gmail's profile names the configured mailbox (`gmail-account`, else no sent sighting and a
+  counter), and the IMAP server marks the folder `\Sent` by `LIST` (`imap-special-use`, RFC 6154, read once per pass, only the server's own flag under SPECIAL-USE or XLIST, never imapflow's guess from a folder name; security review V7a, S1).
+  Without the proof the mail is stored and not sighted as sent; a sighting of 0055 has no proof and never counts.
+  Residual R6 (code review V7a, R8): a proof that fails for a passing reason (Graph throttled or unavailable, the Gmail
+  profile not answering, an IMAP `LIST` refused) stores the mail without a sent sighting, and the job is done; that
+  mail is not sighted again, so it stays proposed under `operator-self` until a person decides it. Fail-closed, accepted
+  over a retry loop for one optional signal.
 - **S3 Independence.** 17.4; the same mail in two mailboxes is one source, forward and reply quote fail
   `indep-copy`, unknown authors fail. Residual R3: an internal author and an external one agreeing on a false fact.
 - **S4 Injection.** A source can propose (extraction) or an agent can link `contradicts`: both only lower trust. No
@@ -10843,6 +10860,11 @@ rows in `test/config/approval.test.ts`); beyond the cut, a sighting names the so
 `groundnote trust rerun`; docs approval-modes.md §2, §7, invariant 2. Proof: each basis id of 17.3; a received mail
 with the operator's From stays proposed; a sent reply quoting a customer stays proposed; mode `manual` adopts with
 classification mode `manual`; payment and conflict win; daily limit; the red-team cases of S4.
+Cut into three (2026-11-19): **V7a** the proof of a sighting and the declaration of the operator mailboxes (scope 0060,
+§17.9 S2; built 2026-11-19, `test/db/migrations-0060.test.ts`, the proof cases of the four feeder tests, the
+declaration rows of `test/config/approval.test.ts`, `operator-mailboxes` in `test/ops/doctor-approval.test.ts`);
+**V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption in intake); **V7c** the
+trust follow-up with `POST /ops/trust/:scope/rerun` and `groundnote trust rerun`.
 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin
 `deterministic` and the `evidenceOf` change: `src/domain/kinds/same-statement.ts:70`, `proposal-port.ts:235-300`,
