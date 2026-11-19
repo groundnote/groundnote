@@ -52,7 +52,7 @@ Classification runs in **every** mode, also `manual`, so the log and the excepti
 complete. Row 2a keeps the scope's real mode in the classification and the decision, also `manual` (the CHECK of
 `classification` and the trigger `decision_auto_guard` admit `auto` in `manual` only with `trust`); `trust_bases` stores the
 first failing id of each enabled ground. A source refresh (slice F) asks no ground: a rule a ground adopted goes back to
-review when its source changes, until the trust follow-up (architecture.md §17.5, V7c) classifies it again. A proposal that went to `review` is never adopted later by the policy (not on the next
+review when its source changes, unless mode or class adopt it anyway, until the trust follow-up (architecture.md §17.5, V7c) classifies it again. A proposal that went to `review` is never adopted later by the policy (not on the next
 day, not after a config change); only a person decides it. **One exception (slice F, feeders.md §13.1, D126):** a new
 version of its source re-classifies a proposal that was never confirmed, and it may then be adopted under every rule of
 this table. A rule that was confirmed once and went back to review needs a person.

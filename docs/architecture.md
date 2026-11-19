@@ -10335,6 +10335,11 @@ ALTER TABLE source_sighting ADD COLUMN proof TEXT
   CHECK (proof IS NULL OR proof IN ('graph-folder','graph-delta','gmail-account','imap-special-use'));
 CREATE TRIGGER source_sighting_sent_proven BEFORE INSERT ON source_sighting
 WHEN (NEW.folder = 'sent') <> (NEW.proof IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'sighting-proof'); END;
+-- V7b, scope 0061: in which form the feeder read the text of a sent mail; NULL for received and for every row of 0060
+ALTER TABLE source_sighting ADD COLUMN text_form TEXT
+  CHECK (text_form IS NULL OR text_form IN ('plain','graph-text','html'));
+CREATE TRIGGER source_sighting_sent_text_form BEFORE INSERT ON source_sighting
+WHEN (NEW.folder = 'sent') <> (NEW.text_form IS NOT NULL) BEGIN SELECT RAISE(ABORT, 'sighting-text-form'); END;
 ```
 
 Folder `sent` is Graph `sentitems` (`src/feeders/graph-delegated.ts`, the folder of the job in `src/feeders/graph-worker.ts`),
@@ -10387,7 +10392,8 @@ the judge; never in a source refresh. It needs the configured feeders, which eve
 context a statement could follow from (V7b security review S6, decided by the coordinator 2026-11-19, option B); a quote
 outside the own text shows the judge the quote alone. Graph's `text_form` follows `body.contentType` of its answer:
 `graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers `supported` for a statement the quote
-does not carry (its own error or an injection in the window); the ground then adopts it, as the daily limit allows.
+does not carry (its own error or an injection in the window, the window's header included, whose title of a reply is the
+customer's subject); the ground then adopts it, as the daily limit allows.
 Residual R8: an attribution line a client wraps onto three or more lines leaves its first lines in the own text.
 Residual R9: the judge reads only the statement; the `details` of a fact or commitment (key, value, due date) are adopted
 with it unchecked against the quote.
@@ -10892,9 +10898,11 @@ classification mode `manual`; payment and conflict win; daily limit; the red-tea
 Cut into three (2026-11-19): **V7a** the proof of a sighting and the declaration of the operator mailboxes (scope 0060,
 §17.9 S2; built 2026-11-19, `test/db/migrations-0060.test.ts`, the proof cases of the four feeder tests, the
 declaration rows of `test/config/approval.test.ts`, `operator-mailboxes` in `test/ops/doctor-approval.test.ts`);
-**V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption in intake; built 2026-11-19,
-`test/trust/operator-self.test.ts`, `test/trust/own-text.test.ts`); **V7c** the
-trust follow-up with `POST /ops/trust/:scope/rerun` and `groundnote trust rerun`.
+**V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption when the quote judge settles a
+held proposal, scope 0061 `text_form`; built 2026-11-19, `test/trust/operator-self.test.ts`, `test/trust/own-text.test.ts`,
+`test/db/migrations-0061.test.ts`); **V7c** the trust follow-up with `POST /ops/trust/:scope/rerun` and
+`groundnote trust rerun`, and the display of `trust_bases` on the asks page (17.1.4, 17.7: V7b stores them, nothing reads
+them yet).
 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin
 `deterministic` and the `evidenceOf` change: `src/domain/kinds/same-statement.ts:70`, `proposal-port.ts:235-300`,

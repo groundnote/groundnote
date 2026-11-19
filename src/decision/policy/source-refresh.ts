@@ -230,8 +230,8 @@ function evaluateAdopted(run: Refresh, row: RuleRow, entries: RefreshedRule[]): 
   const { approval } = run.context;
   const classification = classifyAfterSourceChange(run.db, requestOf(run, row), approval, run.reads);
   logClassifierError(run, classification);
-  // No trust ground here: a changed source has no sighting of its new version, so a rule a ground adopted goes back
-  // to review; the trust follow-up of V7c classifies it again (architecture.md §17.5).
+  // No trust ground here: a refresh asks none, so a rule a ground adopted goes back to review unless mode or class
+  // adopt it anyway; the trust follow-up of V7c asks the ground again (architecture.md §17.5).
   const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null);
   if (resolution.outcome === "auto") return row;
   const next = demote(run, row, "source-refresh:review", classification, resolution);

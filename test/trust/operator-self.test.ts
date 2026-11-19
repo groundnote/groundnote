@@ -271,10 +271,22 @@ describe("operatorSelf, the conditions read alone", () => {
     expect(operatorSelf(db, { ...question("acme-r0001"), source: null }, settings(config()))).toEqual({ holds: false, basis: "self-not-mail" });
   });
 
-  it("graph-text counts like plain; an html sighting beside a plain one of the same mailbox does not stop it", () => {
-    const db = scope({ textForm: "graph-text" });
-    insert(db, "source_sighting", { source_id: MAIL, source_version: 1, feeder: FEEDER, mailbox: ANNA, folder: "received", first_seen_at: NOW.toISOString(), proof: null, text_form: null });
-    expect(operatorSelf(db, question("acme-r0001"), settings(config()))).toEqual({ holds: true });
+  it("graph-text counts like plain", () => {
+    expect(operatorSelf(scope({ textForm: "graph-text" }), question("acme-r0001"), settings(config()))).toEqual({ holds: true });
+  });
+
+  it("an html sighting of one feeder beside a plain one of another feeder of the same mailbox holds; html alone does not", () => {
+    const base = config();
+    const imap = parseConfig({
+      ...validConfig(),
+      scopes: [{ name: "acme", providers_allowed: ["local", "typesafe"], reranker: true }],
+      feeders: [{ id: "proton-one", kind: "imap", mailbox: ANNA, username: ANNA, folders: [{ path: "INBOX", scope: "acme" }, { path: "Sent", scope: "acme", role: "sent" }] }],
+    }).feeders;
+    const both = { approval: base.approval, feeders: [...base.feeders, ...imap] };
+    const db = scope({ textForm: "html" });
+    expect(operatorSelf(db, question("acme-r0001"), both)).toEqual({ holds: false, basis: "self-text-not-plain" });
+    insert(db, "source_sighting", { source_id: MAIL, source_version: 1, feeder: "feeder:proton-one", mailbox: ANNA, folder: "sent", first_seen_at: NOW.toISOString(), proof: "imap-special-use", text_form: "plain" });
+    expect(operatorSelf(db, question("acme-r0001"), both)).toEqual({ holds: true });
   });
 
   it("self-conflict: an open contradicts link to the statement stops the ground", () => {

@@ -86,8 +86,8 @@ export interface DecisionOut {
   kind: "confirm" | "reject" | "revoke" | "review" | "retract";
   /** `auto`: the policy adopted the version (docs/approval-modes.md §9). */
   origin: "grant" | "auto";
-  /** The approval mode of an `auto` decision; null for a grant. */
-  mode: "autonomous" | "classified" | null;
+  /** The approval mode of an `auto` decision, `manual` when a trust ground adopted it (architecture.md §17.5); null for a grant. */
+  mode: "autonomous" | "classified" | "manual" | null;
   version: number;
   decided_by: string;
   decided_at: string;
