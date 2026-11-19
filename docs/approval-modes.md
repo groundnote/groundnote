@@ -58,7 +58,9 @@ version of its source re-classifies a proposal that was never confirmed, and it 
 this table. A rule that was confirmed once and went back to review needs a person. **Second exception (trust follow-up,
 architecture.md §17.5, V7c):** `rerunTrust` (`src/decision/policy/trust-refresh.ts`, `POST /ops/trust/:scope/rerun`,
 `groundnote trust rerun`) adopts an open proposal that was never decided when a ground of row 2a holds now, and only
-then: an outcome `auto` by mode or class is not written, so the rule above holds for everything else.
+then: an outcome `auto` by mode or class is not written, so the rule above holds for everything else. It runs on the
+operator's call and in every pass of the memory runtime for sources newly sighted as sent (V7c-2). A person's dismissal
+of an ask of that version stops it (architecture.md §17.3 condition 1a).
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
@@ -669,13 +671,16 @@ Per scope: the number of `decision` rows with `origin = 'auto'` and `decided_at`
 calendar day in `config.zone` (bounds from `src/domain/time.ts`, as UTC instants), counted inside
 the intake transaction. `count ≥ max_auto_per_day` → outcome `review`, reason `daily-limit`; the
 first such proposal of a scope and day writes the process log line `approval-daily-limit` (scope,
-count). Retracted adoptions still count.
+count); the trust follow-up writes no classification for a held proposal, so it writes the line once per run instead.
+Retracted adoptions still count.
 
 ## 13. Logging
 
 `classification` + `decision` are the complete record (contract rule 4). Neither stores text of a
 proposal or source; `detector` and `patterns` hold ids. The process log gets codes only:
-`secret-detected` (grant, scope, pattern count), `classify-error` (error name), `approval-daily-limit`. The expiry
+`secret-detected` (grant, scope, pattern count), `classify-error` (error name), `approval-daily-limit`; the trust
+follow-up `trust-rerun` (scope, after, counts), `trust-follow-up` (scope, adopted) and `trust-follow-up-failed` (scope,
+error name). The expiry
 tick logs `proposals-expired` (scope, count) when it expired any; `doctor` names on the line `approval-expiry` how many
 the next tick lets expire per scope.
 `search_log` rows of `propose` with outcome 422 `secret-detected` have `input_sha256 = NULL`: a hash
@@ -693,7 +698,7 @@ of a short PIN could be brute-forced.
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13), `src/trust/grounds.ts` and `src/config/feeders.ts` (the trust ground `operator-self`, architecture.md §17.3, V7b) |
 | `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts); `adopt.ts` also `src/trust/asks.ts` (closes an open ask as `adopted`, architecture.md §17.6) |
 | `src/decision/policy/source-refresh.ts` | slice F, feeders.md §13: `storeAndRefresh`, writer of `feeder-refresh@` versions | the above, `domain/sources.ts`, `domain/quote-check.ts`, `graph/links.ts`, `graph/resolve.ts`, `db/passages.ts` (D403), security (injection signals) |
-| `src/decision/policy/trust-refresh.ts` | the trust follow-up (architecture.md §17.5, V7c): `rerunTrust`, writer of `trust-refresh:reclassify` versions | the above, `domain/kinds/stored-request.ts`, `src/trust/supported.ts` (the judge's kept `supported`), `src/trust/rerun-schemas.ts`; called by `src/main.ts` for `POST /ops/trust/:scope/rerun` |
+| `src/decision/policy/trust-refresh.ts` | the trust follow-up (architecture.md §17.5, V7c): `rerunTrust`, writer of `trust-refresh:reclassify` versions | the above, `domain/kinds/stored-request.ts`, `src/trust/supported.ts` (the judge's kept `supported`), `src/trust/rerun-schemas.ts`, `source_sighting` (read: `sentSightedSince`); called by `src/main.ts` for `POST /ops/trust/:scope/rerun` and by `src/domain/kinds/proposal-port.ts` (`followSentSightings`, in every pass of the memory runtime, V7c-2) |
 | `src/http/routes/retract.ts` | `POST /v1/rules/:id/retract` | auth, decision/policy |
 | `src/mcp/tools/rule-retract.ts` | `rule_retract` | decision/policy |
 | `src/ops/cli-commands.ts` (dispatched from `cli-run.ts`, as `export`) | `rule retract` | config, domain (`parseRuleRef`), security (`model-output.ts`) |
