@@ -10670,7 +10670,7 @@ The asks page names the asking grant's kind (person or agent).
 
 As built (V3a-2): the page needs `scope` like the exceptions page and runs the scope check of `list_proposals`; why
 no ground held is read as far as it exists today (`trust` with its basis and conflicts, the mandatory exceptions of the
-newest classification), `trust_bases` and `corroboration_check` come with V6–V9 and the weekly list with V4. The quote
+newest classification), `corroboration_check` comes with V8 and V9 and the weekly list with V4. As built (V7c-3): `trust_bases` of the same classification, each failed ground in a person's words, a mandatory exception only once under "Held for a person", an id of a later ground as stored and escaped (`data-bases` on the line); the trust follow-up writes no classification for what it holds, so the line shows the reason of intake. The quote
 links to its stored source as on the rule page, without a source link to the rule page, and gets its injection signals
 like the reason. Conflicts and uses are read once per page (`scopeKeyedReader`, `usesOfRules` with the counting rule of
 `usesOf`). An ask on a statement nobody can decide any more stays listed with that cause and can be dismissed:
@@ -10953,8 +10953,8 @@ held proposal, scope 0061 `text_form`; built 2026-11-19, `test/trust/operator-se
 /ops/trust/:scope/rerun`, `groundnote trust rerun` and the kept `supported` (scope 0062; built 2026-11-19, "the trust
 follow-up" in `test/trust/operator-self.test.ts`, `test/trust/trust-rerun-ops.test.ts`, `test/db/migrations-0062.test.ts`);
 **V7c-2** the follow-up after a new `sent` sighting and the stop of a dismissed ask (built 2026-11-19, "V7c-2" and "a
-dismissed ask" in `test/trust/operator-self.test.ts`); **V7c-3** the display of `trust_bases` on the asks page (17.1.4,
-17.7: V7b stores them, nothing reads them yet).
+dismissed ask" in `test/trust/operator-self.test.ts`); **V7c-3** the display of `trust_bases` on the asks page (built 2026-11-19, "V7c-3" in `test/approval/asks.test.ts`; 17.1.4,
+17.7).
 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin
 `deterministic` and the `evidenceOf` change: `src/domain/kinds/same-statement.ts:70`, `proposal-port.ts:235-300`,

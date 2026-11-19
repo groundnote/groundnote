@@ -1,5 +1,7 @@
 import { html } from "hono/html";
+import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approval.js";
 import { neutralize } from "../security/untrusted.js";
+import type { OperatorSelfBasis } from "../trust/grounds.js";
 import type { TrustBasis, TrustLevel } from "../trust/schemas.js";
 import type { WeeklyItem, WeeklyList } from "../trust/weekly-schemas.js";
 import type { AskOutcome, AskView, OpenAskView, Undecidable } from "./ask-queries.js";
@@ -24,6 +26,32 @@ const BASIS: Readonly<Record<TrustBasis, string>> = {
   two_sources: "two sources agree",
   policy: "the policy adopted it without a person",
 };
+/**
+ * Why a trust ground did not hold (`trust_bases`, architecture.md §17.3, V7c-3), in a person's words. A mandatory
+ * exception is named under "Held for a person" already; an id this page does not know (a later ground) shows as stored.
+ */
+const GROUND_FAILED: Readonly<Record<Exclude<OperatorSelfBasis, MandatoryException>, string>> = {
+  "self-off": "the scope does not trust the operator's own mails",
+  "ask-dismissed": "a person dismissed a request about this version",
+  "self-not-mail": "it does not come from a mail",
+  "self-no-sighting": "the mail was not seen in the operator's Sent folder",
+  "self-from-mismatch": "the mail's sender is not the operator's mailbox",
+  "self-from-unparsable": "the mail's sender could not be read",
+  "self-text-not-plain": "the mail was read without its lines, so the own text cannot be told from quoted text",
+  "self-quote-outside-own-text": "the quote is not in the operator's own text of the mail",
+  "self-not-supported": "the quote check did not find the statement supported by its quote",
+  "self-conflict": "another statement opposes it",
+};
+
+function isKnownGround(basis: string): basis is keyof typeof GROUND_FAILED {
+  return Object.hasOwn(GROUND_FAILED, basis);
+}
+
+function groundFailed(basis: string): string | null {
+  if ((MANDATORY_EXCEPTIONS as readonly string[]).includes(basis)) return null;
+  return isKnownGround(basis) ? GROUND_FAILED[basis] : basis;
+}
+
 /** Why nobody can decide it, in the words of the rule page's notice (`replacedNotice`) for a replaced proposal. */
 function undecidableText(why: Undecidable): Html {
   switch (why.cause) {
@@ -69,7 +97,7 @@ export function dismissForm(viewer: Viewer, scope: string, ask: Pick<AskView, "i
   return html`<form method="post" action="/approval/asks/${ask.id}/dismiss"><input type="hidden" name="scope" value="${scope}"><input type="hidden" name="csrf" value="${viewer.csrf}"><button class="quiet" type="submit">Dismiss request</button></form>`;
 }
 
-/** Why no ground held, as far as it is read today: the level, its basis, the conflicts and the mandatory exceptions. */
+/** Why no ground held: the level, its basis, the conflicts, the mandatory exceptions and the failed grounds (V7c-3). */
 function whyUnconfirmed(ask: OpenAskView): Html {
   const trust = ask.trust;
   const level =
@@ -79,7 +107,9 @@ function whyUnconfirmed(ask: OpenAskView): Html {
           trust.conflicts.length > 0 || trust.held_conflicts !== undefined || trust.more_conflicts === true ? html`; other statements oppose it` : html``
         }.`;
   const held = ask.exceptions.length === 0 ? html`` : html` Held for a person: ${ask.exceptions.join(", ")}.`;
-  return html`<p class="meta" data-trust="${trust?.level ?? "none"}">${level}${held}</p>`;
+  const failed = ask.trustBases.map(groundFailed).filter((text): text is string => text !== null);
+  const grounds = failed.length === 0 ? html`` : html` No trust ground carried it: ${failed.join("; ")}.`;
+  return html`<p class="meta" data-bases="${ask.trustBases.join(" ")}" data-trust="${trust?.level ?? "none"}">${level}${held}${grounds}</p>`;
 }
 
 function openItem(viewer: Viewer, scope: string, ask: OpenAskView): Html {

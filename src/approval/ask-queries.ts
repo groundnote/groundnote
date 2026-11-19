@@ -44,6 +44,8 @@ export interface OpenAskView extends AskView {
   trust: Trust | null;
   /** The mandatory exceptions of the newest classification up to the current version (approval-modes.md §5.4). */
   exceptions: string[];
+  /** Why each enabled trust ground failed, from the same classification (`trust_bases`, §17.3, V7c-3); empty where none was asked. */
+  trustBases: string[];
   uses7d: number;
   undecidable: Undecidable | null;
 }
@@ -94,11 +96,12 @@ function undecidableOf(db: Db, ruleId: string, current: CurrentRow): Undecidable
   return replaced === null ? null : { cause: replaced.cause, by: replaced.by, sourceVersion: replaced.source_version };
 }
 
-function exceptionsOf(db: Db, ruleId: string, version: number): string[] {
-  const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1").pluck().get(ruleId, version) as
-    | string
+/** The mandatory exceptions and the trust bases of the newest classification up to `version`. */
+function classifiedOf(db: Db, ruleId: string, version: number): { exceptions: string[]; trustBases: string[] } {
+  const stored = db.prepare("SELECT exceptions, trust_bases FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1").get(ruleId, version) as
+    | { exceptions: string; trust_bases: string }
     | undefined;
-  return stored === undefined ? [] : (JSON.parse(stored) as string[]);
+  return stored === undefined ? { exceptions: [], trustBases: [] } : { exceptions: JSON.parse(stored.exceptions) as string[], trustBases: JSON.parse(stored.trust_bases) as string[] };
 }
 
 const HEAD_STATUSES: readonly string[] = ["confirmed", "proposed", "superseded"] satisfies HeadStatus[];
@@ -141,7 +144,7 @@ export function openAsks(db: Db, now: Date, zone: string): OpenAskView[] {
         sourceLink: undecidable?.cause === "redacted" ? null : head.source_link,
       },
       trust: trustOfHead(db, row.rule_id, head, undecidable, keyed),
-      exceptions: exceptionsOf(db, row.rule_id, head.version),
+      ...classifiedOf(db, row.rule_id, head.version),
       uses7d: uses.get(row.rule_id) ?? 0,
       undecidable,
     };
