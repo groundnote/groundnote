@@ -26,6 +26,7 @@ import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
 import { addRule } from "../search/support.js";
 import { validConfig } from "../support/config.js";
 import { validFixture } from "../fixtures/contracts/index.js";
+import { accessApp, AUD, type AppFixture } from "../http/fixture.js";
 import { kindsPort } from "../memory/kinds/fixture.js";
 
 // E-008 V9: the ground `two-sources` (architecture.md §17.4), decision A of the coordinator 2026-11-19: two open proposals of
@@ -43,12 +44,18 @@ const MAIL_B = "mail:<v9-kunde-0001@kunde.example>";
 const VIEWER: Viewer = { identity: ANNA, csrf: "erfundenes-csrf", canSignOut: false, canRedact: () => false, zone: "Europe/Berlin", today: "2026-11-05", grantLabel: (id) => id };
 
 const opened: Stores[] = [];
+const fixtures: AppFixture[] = [];
 afterEach(() => {
   for (const s of opened.splice(0)) closeStores(s);
+  for (const f of fixtures.splice(0)) f.close();
 });
 
 function config(trust: string[] = ["two-sources"], approval: Record<string, unknown> = {}, more: Record<string, unknown>[] = []): Config {
-  return parseConfig({
+  return parseConfig(rawConfig(trust, approval, more));
+}
+
+function rawConfig(trust: string[], approval: Record<string, unknown>, more: Record<string, unknown>[]): Record<string, unknown> {
+  return {
     ...validConfig(),
     scopes: [{ name: "acme", providers_allowed: ["local", "typesafe"], reranker: true }],
     feeders: [{ id: "gmail-one", kind: "gmail", mailbox: ANNA, scope: "acme", client_id: "1234567890-abc.apps.googleusercontent.com", labels: ["INBOX", "SENT"] }, ...more],
@@ -61,7 +68,7 @@ function config(trust: string[] = ["two-sources"], approval: Record<string, unkn
       scopes: { acme: { mode: "manual", trust } },
       ...approval,
     },
-  });
+  };
 }
 
 interface MailSpec {
@@ -365,6 +372,34 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     if (!other.ok) throw new Error(JSON.stringify(other.refusal));
     expect(dismissAsk(db, other.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
     expect(await page(reading)).toContain("No trust ground carries it: a person dismissed a request about the other statement.");
+  });
+
+  it("V9b review R8: GET /approval/asks classifies the pair with the app's quality gate", async () => {
+    const page = async (gate: QualityGatePort): Promise<string> => {
+      // Invented secrets: the app checks the feeder's environment at start, and no feeder runs here.
+      const f = await accessApp(["acme"], { config: rawConfig(["two-sources"], {}, []), memory: { gate }, env: { GROUNDNOTE_FEEDER_GMAIL_ONE_CLIENT_SECRET: "erfundenes-geheimnis", GROUNDNOTE_FEEDER_GMAIL_ONE_REFRESH_TOKEN: "erfundenes-token" } });
+      fixtures.push(f);
+      f.person(ANNA, ["acme"], ["read", "decide"]);
+      const agent = f.stores.ops.createGrant({ kind: "agent", auth: "access-agent", identity: "ci-reader", scopes: ["acme"], rights: ["read"], label: "Nord-Bot", expiresInDays: 30 });
+      const db = f.stores.scopes.open("acme");
+      const c = config();
+      store(db, ANNA_MAIL);
+      store(db, KUNDE_MAIL);
+      const own = file(db, c, ANNA_MAIL, QUOTE_A);
+      file(db, c, KUNDE_MAIL, QUOTE_B);
+      const asked = openAsk(db, { ruleId: own, version: 1, askedBy: agent.id, kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+      if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+      const jwt = await f.sign({ email: ANNA }, { aud: AUD.approval });
+      const response = await f.app.request("/approval/asks?scope=acme", { headers: { "cf-access-jwt-assertion": jwt } });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const green: QualityGatePort = { isBlocked: () => false, adoptionPaused: () => false, proactivePaused: () => false, red: () => [] };
+    expect(await page(green)).toContain('data-holds="yes"');
+    const red: QualityGatePort = { ...green, isBlocked: () => true };
+    const held = await page(red);
+    expect(held).toContain('data-bases="indep-exception-quality-gate"');
+    expect(held).toContain('data-holds="no"');
   });
 
   it("V9b review R5: an independence reason in the page's words, and an unsupported statement fails before the search", async () => {
