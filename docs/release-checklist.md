@@ -6,7 +6,7 @@ file is the gate in front of both for the first one. Every item names its check.
 its check passed and the result (date in UTC, commit, outcome) is written next to it in the pull
 request that ticks it; "built" alone is not done.
 
-State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18. CI has never run on this repository: GitHub
+State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18, issue #82 narrowed 2026-11-19. CI has never run on this repository: GitHub
 Actions is disabled until the release (decided by the operator on 2026-11-12: "nein machen wir erst
 wenn wir alles fertig und abgeschlossen sind"); until then reviewer, security review and full test
 runs of each pull request count.
@@ -63,9 +63,11 @@ After the release (proposed by the coordinator, 2026-11-17; decided by the opera
   above. The decision on #239 says 4f-2 is done only after 4f-2b-3; E-009 changes that for the first
   release, so the release names the residual of section 3 (a root session's push not shown by
   `doctor`, not bound by the manifest).
-- [ ] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release
+- [x] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release
   (`gh issue view 82 -R groundnote/groundnote --json state` → `CLOSED`, or its text names only
-  PR 6–12).
+  what follows the release: PR 6–12 and 4f-2b-2 and 4f-2b-3 (E-009), and spike S2b, which the interactive holder of
+  PR 6 needs and §2 names as residual). Narrowed 2026-11-19 at 13:48 UTC: its text names exactly these and points to §2
+  for the manual proofs; it stays open.
 
 ## 2. Manual proofs on the real system
 
@@ -214,6 +216,9 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 - [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
   older heading `## [0.1.0] - Unreleased` is merged into it, so `release-notes.sh` finds one dated
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
+  Prepared 2026-11-19: the older `## [0.1.0] - Unreleased` is merged into `[Unreleased]`, one subsection per kind
+  (Breaking, Added, Changed, Removed, Fixed), every line kept; the release pull request only dates the heading and
+  opens a new empty `[Unreleased]` above it. With the heading dated in a scratch copy the script exits 0.
 - [x] **Versions.** `package.json` and `server.json` (`version`, the tag of
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
   `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked on `fb627718`,
