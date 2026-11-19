@@ -52,8 +52,9 @@ function sampleQuery(db: Db): Check {
   if (probe === undefined) return { check: "sample-query", ok: true, detail: "no searchable rule (skipped)" };
   const word = /[\p{L}\p{N}]{3,}/u.exec(probe.statement)?.[0];
   if (word === undefined) return { check: "sample-query", ok: false, detail: `${probe.id}: no word to search` };
-  const hits = db.prepare("SELECT rowid FROM rule_fts WHERE rule_fts MATCH ? LIMIT 1000").all(`"${word}"`) as { rowid: number }[];
-  const found = hits.some((h) => h.rowid === probe.seq);
+  // Asked for the rule's own row: a window of hits comes in rowid order and loses the newest rule, the highest rowid, once
+  // more rules than the window share the word (found 2026-11-19 on a scope that every backup then refused).
+  const found = db.prepare("SELECT 1 FROM rule_fts WHERE rule_fts MATCH ? AND rowid = ?").get(`"${word}"`, probe.seq) !== undefined;
   return { check: "sample-query", ok: found, detail: `${probe.id}${found ? "" : " not found"}` };
 }
 
