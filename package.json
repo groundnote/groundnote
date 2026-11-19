@@ -43,7 +43,7 @@
     "eval:windows": "tsx eval/windows/run.ts"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.6",
+    "@hono/node-server": "2.1.8",
     "@modelcontextprotocol/sdk": "1.32.2",
     "age-encryption": "0.3.1",
     "better-sqlite3": "13.0.3",
