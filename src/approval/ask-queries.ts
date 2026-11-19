@@ -51,7 +51,7 @@ export interface OpenAskView extends AskView {
   exceptions: string[];
   /** Why the enabled trust ground fails now, asked at reading (§17.3, V8b); empty where none is enabled or it holds. */
   bases: string[];
-  /** The ground carries it now: the follow-up adopts it on its next pass. */
+  /** The ground carries it now: the follow-up adopts it on its next run that reads it. */
   holds: boolean;
   uses7d: number;
   undecidable: Undecidable | null;
@@ -118,7 +118,7 @@ function isMandatory(exception: string): exception is MandatoryException {
  * Why no trust ground carries the proposal now (architecture.md §17.6, V8b, coordinator 2026-11-19 option b): the grounds
  * asked again at reading, with the judge's kept `supported` of the source's current version, so a sighting or a
  * dismissal after intake shows at once. Nothing for a scope without a ground, a statement no longer proposed, or one
- * nobody can decide; `holds` when the ground carries it and the follow-up adopts it on its next pass.
+ * nobody can decide; `holds` when the ground carries it and the follow-up adopts it on its next run that reads it.
  */
 function groundsNow(db: Db, scope: string, ruleId: string, head: CurrentRow, exceptions: readonly string[], context: { trust: TrustSettings; keyed: KeyedReader }): { bases: string[]; holds: boolean } {
   const { trust, keyed } = context;

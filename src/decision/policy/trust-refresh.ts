@@ -15,9 +15,9 @@ export const TRUST_RERUN_LIMIT = 200;
 export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate">;
 
 /**
- * The open proposals a ground may still adopt (architecture.md §17.5), after `after` in `rule.seq`: open in the sense of
- * every queue (`open_proposal`: not replaced, not expired, D393), never decided, never anything but proposed, not waiting
- * for the judge, not replacing another rule, not erased.
+ * The open proposals a ground may still adopt (architecture.md §17.5): open in the sense of every queue (`open_proposal`:
+ * not replaced, not expired, D393), never decided, never anything but proposed, not waiting for the judge, not replacing
+ * another rule, not erased. Shared by `openProposals` and `followable`.
  */
 const FOLLOWED = `c.supersedes IS NULL
           AND NOT EXISTS (SELECT 1 FROM rule_version o WHERE o.rule_id = r.id AND o.status <> 'proposed')
@@ -25,6 +25,7 @@ const FOLLOWED = `c.supersedes IS NULL
           AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = r.id)
           AND ${RULE_NOT_REDACTED}`;
 
+/** The proposals of `FOLLOWED` after `after` in `rule.seq`, of `sources` where given. */
 function openProposals(db: Db, after: number, sources: readonly string[] | null): (StoredRow & { seq: number })[] {
   const only = sources === null ? null : JSON.stringify(sources);
   return db

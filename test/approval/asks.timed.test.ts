@@ -37,6 +37,8 @@ describe("the asks page takes bounded time (§17.6, §17.7)", () => {
     const { value, ms } = timed(() => openAsks(acme, "acme", NOW, "Europe/Berlin", trust));
     const limit = timing(ms, wall, before);
     expect(value).toHaveLength(ASK_SCOPE_OPEN);
+    // The ground was asked for every ask; the fixture holds no mail, so it stops at condition 2 (review R7).
+    expect(value.every((ask) => ask.bases[0] === "self-not-mail")).toBe(true);
     expect(value.every((ask, i) => i === 0 || (value[i - 1]?.uses7d ?? 0) >= ask.uses7d)).toBe(true);
     expectWithinLimit(limit, LIMIT_MS);
   });

@@ -102,9 +102,9 @@ export function dismissedByPerson(db: Db, ruleId: string): boolean {
 
 /**
  * The ground `operator-self` (architecture.md §17.3): all conditions in order, the first that fails named. Reads only;
- * the sighting is the signal, the `From` a cross-check against send-as delegates.
+ * the sighting is the signal, the `From` a cross-check against send-as delegates. `keyed`: the keyed statements a page
+ * read once for all its heads (V2 S1); a single question reads its own.
  */
-/** `keyed`: the keyed statements a page read once for all its heads (V2 S1); a single question reads its own. */
 export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSettings, keyed?: KeyedReader): GroundVerdict {
   if (!trustGroundsOf(settings.approval, question.scope).includes("operator-self")) return { holds: false, basis: "self-off" };
   const { source } = question;
