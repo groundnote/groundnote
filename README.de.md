@@ -4,7 +4,7 @@ Groundnote ist ein selbst betriebener [MCP](https://modelcontextprotocol.io)-Ser
 aus Besprechungen und Mails mit Zitat, Quelle und Datum fest, damit ein KI-Assistent sie Monate
 später wiederfindet. Die ausführliche Beschreibung steht in der [englischen README](README.md).
 
-> **Stand: früh, noch nicht veröffentlicht.** Gebaut sind die Suchstufen a, b (lokales
+> **Stand: früh.** Gebaut sind die Suchstufen a, b (lokales
 > Embedding-Modell) und c (JEV-Prüfer mit Monatsdeckel), die Freigabeseite mit den
 > Freigabemodi A, B und C für Regeln und Struktur, der Wissensgraph, der MCP-Server, die CLI mit
 > `doctor`, die nächtliche Datensicherung für einen Timer des Betriebssystems, die Zubringer für

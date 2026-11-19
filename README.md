@@ -15,7 +15,7 @@
   <a href="https://github.com/groundnote/groundnote/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/groundnote/groundnote/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/groundnote/groundnote"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/groundnote/groundnote/badge"></a>
   <a href="https://github.com/groundnote/groundnote/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/groundnote/groundnote?color=2E6A4C"></a>
-  <a href="#status"><img alt="Status: early, unreleased" src="https://img.shields.io/badge/status-early%2C%20unreleased-55615A"></a>
+  <a href="#status"><img alt="Status: early" src="https://img.shields.io/badge/status-early-55615A"></a>
 </p>
 
 <p align="center">
@@ -131,12 +131,10 @@ of any depth, and **links** tie them to rules and sources. More in [docs/graph.m
 
 ## Quickstart
 
-There is no published image before the first release, so build it from this repository. This runs
-in **dev-token mode**, which is meant for your own machine only.
+This runs the published image in **dev-token mode**, which is meant for your own machine only.
 
 ```sh
-git clone https://github.com/groundnote/groundnote.git && cd groundnote
-docker build -t groundnote .
+docker pull ghcr.io/groundnote/groundnote:0.1.0
 
 cat > groundnote.json <<'EOF'
 {
@@ -162,7 +160,7 @@ docker run -d --name groundnote -p 127.0.0.1:8794:8794 -v groundnote-data:/data 
   -e GROUNDNOTE_DEV_MCP_TOKEN="$GN_MCP_TOKEN" -e GROUNDNOTE_DEV_APPROVAL_TOKEN="$GN_APPROVAL_TOKEN" \
   -e GROUNDNOTE_DEV_IDENTITY=you@example.org \
   -e GROUNDNOTE_SESSION_SECRET="$(openssl rand -hex 32)" -e GROUNDNOTE_OPS_TOKEN="$(openssl rand -hex 32)" \
-  groundnote
+  ghcr.io/groundnote/groundnote:0.1.0
 
 curl -sf --retry 30 --retry-all-errors --retry-delay 1 localhost:8794/health >/dev/null
 docker exec groundnote groundnote scope create workshop
@@ -285,7 +283,7 @@ switch it on.
 
 ## Status
 
-Groundnote is early and unreleased; the API may still change.
+Groundnote is early; the API may still change.
 
 **Built:** search stages a, b (local embeddings) and c (JEV reranker with a monthly cap), the approval
 page with approval modes A, B and C for rules and for structure
