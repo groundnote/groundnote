@@ -94,8 +94,9 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   (on 2026-11-17 it finds 4c with 4e-1b, 4d-2 and 4h). The 4h proof checks the always-on holder's entry of
   `status --json`; interactive holders stay named until PR 6 (§16.14 4h).
   4h passed with a reservation on 2026-11-19 on `33cd4d90`: `sealed revocations status` ends with exit 1 there,
-  since the interactive holder has no direct path and so no receipt. That is the residual of 4h for 0.1.0, closed
-  with PR 6, which is not in this release.
+  as §16.14 4h specifies until PR 6, since the interactive holder has no direct path and so no receipt. That is the
+  residual of 4h for 0.1.0, closed with PR 6, which is not in this release. Its record in §16.14 4h "Proof" is still
+  to follow; until then the check above still finds 4h.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
