@@ -348,6 +348,7 @@ per scope:
 | `extraction-failed`, code `deliver-failed:<class>` | An unexpected error inside the service. `<class>` is the error class. | Read the service log line `extraction-deliver-failed`, fix the cause, then `extraction backfill <scope>`. |
 | `extraction-job-limit` | A job was measured before its first call as larger than `max_tokens_per_job` or over 200 windows, and waits. | Raise the limit to the need it names; the jobs run on their own. |
 | `extraction-token-limit` | A job hit `max_tokens_per_job` although its estimate fit. | Raise the limit; the line turns ok. Then `extraction backfill <scope> --cut` queues the old jobs again. |
+| `extraction-estimate-exhausted` | A job granted its whole estimated need ran out of it below `max_tokens_per_job`. | Recalibrate the estimate (`EXTRACTION_CHARS_PER_TOKEN`, `EXTERNAL_INPUT_FACTOR`, log line `extraction-estimate`); once the estimate in force gives another mark (status `estimate_mark`), `extraction backfill <scope> --cut` queues the jobs again; a higher limit would not carry them (D451) |
 
 ```sh
 docker exec groundnote groundnote extraction backfill sales --expired
