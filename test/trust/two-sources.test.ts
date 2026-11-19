@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { QualityGatePort } from "../../src/contracts/ports.js";
 import { openAsks } from "../../src/approval/ask-queries.js";
 import { asksPage } from "../../src/approval/ask-views.js";
 import type { Viewer } from "../../src/approval/views.js";
@@ -337,8 +338,47 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     expect(dismissAsk(db, asked.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
     const answer = rerunTrust(db, "acme", context(c));
     expect(answer.adopted).toEqual([]);
-    expect(answer.held["ask-dismissed"]).toBe(2);
+    // The dismissed side names its own dismissal, its partner the other's (V9b review R1).
+    expect(answer.held).toMatchObject({ "ask-dismissed": 1, "two-partner-dismissed": 1 });
     expect(statusOf(db, own)).toBe("proposed");
+  });
+
+  it("V9b review R1, R2, R5: the asks page names each reason of the pair, a held gate, and the own statement it carries", async () => {
+    const c = config();
+    const db = scope([ANNA_MAIL, KUNDE_MAIL, LIEFERANT_MAIL]);
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    const asked = openAsk(db, { ruleId: own, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
+    const page = async (trust: typeof reading & { gate?: QualityGatePort }): Promise<string> =>
+      String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
+    // The pair confirms the asked statement itself: the line says a ground carries it, naming no other statement.
+    expect(await page(reading)).toContain("A trust ground carries it now:");
+    // A red gate holds the pair for a person, as the follow-up does with the gate it classifies with.
+    const red: QualityGatePort = { isBlocked: () => true, adoptionPaused: () => false, proactivePaused: () => false, red: () => [] };
+    const held = await page({ ...reading, gate: red });
+    expect(held).toContain('data-bases="indep-exception-quality-gate"');
+    expect(held).toContain("one of the two statements is held for a person (quality-gate)");
+    // A partner's dismissal in the page's words.
+    const other = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:2", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!other.ok) throw new Error(JSON.stringify(other.refusal));
+    expect(dismissAsk(db, other.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    expect(await page(reading)).toContain("No trust ground carries it: a person dismissed a request about the other statement.");
+  });
+
+  it("V9b review R5: an independence reason in the page's words, and an unsupported statement fails before the search", async () => {
+    const c = config();
+    const db = scope([KUNDE_MAIL, LIEFERANT_MAIL]);
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B, false);
+    expect(rerunTrust(db, "acme", context(c)).held).toEqual({ "two-not-supported": 1 });
+    file(db, c, LIEFERANT_MAIL, QUOTE_C);
+    recordSupported(db, { ruleId: customer, ruleVersion: 1, sourceVersion: 1, at: NOW });
+    const asked = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
+    const html = String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    expect(html).toContain("No trust ground carries it: neither comes from the operator.");
   });
 
   it("two-not-supported, two-no-second-source, both grounds' reasons (review R7), nothing without a ground", () => {

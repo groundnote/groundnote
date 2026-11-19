@@ -49,6 +49,7 @@ const PAIR_FAILED: Readonly<Record<Exclude<TwoSourcesBasis, `indep-exception-${s
   "two-off": "the scope does not trust two sources",
   "two-no-second-source": "no other source says the same",
   "two-not-supported": "the quote judge did not find both statements supported by their quotes",
+  "two-partner-dismissed": "a person dismissed a request about the other statement",
   "indep-same-source": "both come from one source",
   "indep-same-thread": "both come from one mail thread",
   "indep-copy": "one source quotes the other",

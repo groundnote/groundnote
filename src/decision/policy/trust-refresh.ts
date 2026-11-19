@@ -186,7 +186,7 @@ function sameStatement(db: Db, scope: string, row: StoredRow, context: PairReadi
 const PAIR_CHECKS = 5;
 
 /** The first failing id of `two-sources` (§17.4): its own, a person's dismissal, or a failing condition of independence. */
-export type TwoSourcesBasis = "two-off" | "two-no-second-source" | "two-not-supported" | "ask-dismissed" | Exclude<IndependenceBasis, "indep-ok">;
+export type TwoSourcesBasis = "two-off" | "two-no-second-source" | "two-not-supported" | "ask-dismissed" | "two-partner-dismissed" | Exclude<IndependenceBasis, "indep-ok">;
 
 type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classification: Classification } | { holds: false; basis: TwoSourcesBasis };
 
@@ -213,7 +213,7 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
       continue;
     }
     if (dismissedByPerson(db, other.rule_id)) {
-      first ??= "ask-dismissed";
+      first ??= "two-partner-dismissed";
       continue;
     }
     // Only a pair checked for independence counts against the bound (review R12).
@@ -221,7 +221,7 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
     checks += 1;
     const [a, b] = other.seq < row.seq ? [other, row] : [row, other];
     let read: [Classification, Classification] | undefined;
-    // Read once, and only when conditions 1–6 and 3 hold (security review V9, S3).
+    // Read once, and only after conditions 1, 2, 4–6 and 3 hold (security review V9, S3).
     const classified = (): [Classification, Classification] => (read ??= [classifyRow(db, scope, a, context, [b.rule_id]), classifyRow(db, scope, b, context, [a.rule_id])]);
     const check = independence(db, scope, a, b, classified, settings);
     if (check.verdict === "dependent") {

@@ -29,7 +29,7 @@ describe("the asks page takes bounded time (§17.6, §17.7)", () => {
     acme.transaction(() => {
       proposals.forEach((ruleId, i) => {
         insert(acme, "trust_ask", { rule_id: ruleId, version: 1, asked_by: "agent:1", reason: "Ich brauche das für das Angebot an Kunde Nord", asked_at: new Date(NOW.getTime() - (i + 1) * HOUR).toISOString() });
-        // The worst case of V9b: every ask supported by the judge, so the pair search runs for each.
+        // Every ask supported by the judge, so each reaches the pair; no other source shares a key, which one read answers (V9b).
         acme.prepare("INSERT INTO quote_supported (rule_id, rule_version, source_version, judged_at) SELECT c.rule_id, c.version, s.version, ? FROM current_version c JOIN current_source s ON s.id = c.source_id WHERE c.rule_id = ?").run(NOW.toISOString(), ruleId);
       });
       for (let i = 0; i < 20_000; i++) {
@@ -47,7 +47,7 @@ describe("the asks page takes bounded time (§17.6, §17.7)", () => {
     expect(value).toHaveLength(ASK_SCOPE_OPEN);
     // The ground was asked for every ask; the fixture holds no mail, so it stops at condition 2 (review R7).
     expect(value.every((ask) => ask.bases[0] === "self-not-mail")).toBe(true);
-    // And the pair was searched for every ask: none finds a second source of its statement.
+    // And the pair was asked for every ask: none has a second source of its statement.
     expect(value.every((ask) => ask.bases[1] === "two-no-second-source")).toBe(true);
     expect(value.every((ask, i) => i === 0 || (value[i - 1]?.uses7d ?? 0) >= ask.uses7d)).toBe(true);
     expectWithinLimit(limit, LIMIT_MS);
