@@ -19,11 +19,13 @@ export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval
  * every queue (`open_proposal`: not replaced, not expired, D393), never decided, never anything but proposed, not waiting
  * for the judge, not replacing another rule, not erased.
  */
-function openProposals(db: Db, after: number): (StoredRow & { seq: number })[] {
+function openProposals(db: Db, after: number, sources: readonly string[] | null): (StoredRow & { seq: number })[] {
+  const only = sources === null ? null : JSON.stringify(sources);
   return db
     .prepare(
       `SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id
         WHERE r.seq > ? AND c.supersedes IS NULL
+          AND (? IS NULL OR c.source_id IN (SELECT value FROM json_each(?)))
           AND NOT EXISTS (SELECT 1 FROM rule_version o WHERE o.rule_id = r.id AND o.status <> 'proposed')
           AND NOT EXISTS (SELECT 1 FROM decision d WHERE d.rule_id = r.id)
           AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = r.id)
@@ -31,7 +33,7 @@ function openProposals(db: Db, after: number): (StoredRow & { seq: number })[] {
         ORDER BY r.seq
         LIMIT ?`,
     )
-    .all(after, TRUST_RERUN_LIMIT + 1) as (StoredRow & { seq: number })[];
+    .all(after, only, only, TRUST_RERUN_LIMIT + 1) as (StoredRow & { seq: number })[];
 }
 
 /**
@@ -40,11 +42,11 @@ function openProposals(db: Db, after: number): (StoredRow & { seq: number })[] {
  * review is never adopted later by mode or class (approval-modes.md §2). The judge's `supported` is read from
  * `quote_supported` for the source's current version, so a newer version of the source needs the judge again.
  */
-export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, after = 0): TrustRerunAnswer {
+export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, after = 0, sources: readonly string[] | null = null): TrustRerunAnswer {
   const grounds = trustGroundsOf(context.approval, scope);
   const answer: TrustRerunAnswer = { scope, grounds: [...grounds], examined: 0, adopted: [], held: {}, next_after: null };
   if (!grounds.includes("operator-self")) return answer;
-  const rows = openProposals(db, after);
+  const rows = openProposals(db, after, sources);
   const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
   if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
@@ -61,6 +63,52 @@ export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, af
   }
   if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
   return answer;
+}
+
+/**
+ * Trigger (a) of the follow-up (architecture.md §17.5, V7c-2): the sources with a proven `sent` sighting first seen after
+ * `since`, and the newest such time, for the next call. Equal times are not read twice, so a sighting stored in the same
+ * millisecond as the mark after it was read waits for the operator's rerun.
+ */
+export function sentSightedSince(db: Db, since: string, upTo: string | null = null): { sources: string[]; until: string | null } {
+  const rows = db
+    .prepare(
+      `SELECT source_id, max(first_seen_at) AS seen FROM source_sighting
+        WHERE folder = 'sent' AND proof IS NOT NULL AND first_seen_at > ? AND (? IS NULL OR first_seen_at <= ?) GROUP BY source_id`,
+    )
+    .all(since, upTo, upTo) as { source_id: string; seen: string }[];
+  const until = rows.reduce<string | null>((max, row) => (max === null || row.seen > max ? row.seen : max), null);
+  return { sources: rows.map((row) => row.source_id), until };
+}
+
+/**
+ * Where the automatic follow-up of a scope stands. A sweep reads the sightings in (`since`, `until`], fixed when it starts,
+ * page by page after `after` in `rule.seq`; a sighting that comes during the sweep waits for the next one, so no proposal
+ * below the cursor is passed over (V7c-2 review R8). `limited`: a page of this sweep held a proposal for the daily limit.
+ */
+export interface SightingMark {
+  since: string;
+  until: string | null;
+  after: number;
+  limited: boolean;
+}
+
+export const FIRST_MARK: SightingMark = { since: "", until: null, after: 0, limited: false };
+
+/**
+ * One page of the follow-up for the sources sighted as sent in the sweep (V7c security review S2: one page a pass, so a
+ * start never reads every proposal at once). At its end the sweep moves past its sightings, unless a page held a
+ * proposal for the daily limit: then the same sightings are read again on the next pass (review R4, R9).
+ */
+export function followSentSightings(db: Db, scope: string, context: TrustRerunContext, mark: SightingMark): { mark: SightingMark; examined: number; adopted: string[] } {
+  const sighted = sentSightedSince(db, mark.since, mark.until);
+  if (sighted.until === null) return { mark: { since: mark.since, until: null, after: 0, limited: false }, examined: 0, adopted: [] };
+  const until = mark.until ?? sighted.until;
+  const answer = rerunTrust(db, scope, context, mark.after, sighted.sources);
+  const limited = mark.limited || (answer.held["daily-limit"] ?? 0) > 0;
+  const next: SightingMark =
+    answer.next_after !== null ? { since: mark.since, until, after: answer.next_after, limited } : { since: limited ? mark.since : until, until: null, after: 0, limited: false };
+  return { mark: next, examined: answer.examined, adopted: answer.adopted };
 }
 
 function rerunOne(db: Db, scope: string, row: StoredRow, context: TrustRerunContext, onLimit: (count: number) => void): { ref: string; reason?: never } | { ref: null; reason: string } {

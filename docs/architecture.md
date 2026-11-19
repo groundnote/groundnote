@@ -10363,6 +10363,7 @@ older rows); whether mail stored before the upgrade is read again for its folder
 | # | Condition (all, in this order) | Basis id when it fails |
 |---|---|---|
 | 1 | the scope's `trust` holds `operator-self` | `self-off` |
+| 1a | no person dismissed an ask (17.6) of the rule's current version, unless a source version was fetched after the dismissal (coordinator 2026-11-19, V7c-2; `dismissedByPerson`) | `ask-dismissed` |
 | 2 | the source is `mail`; meeting, chat, Notion and manual stay proposals, confirmable on use (17.6); chat later by the Graph user id (decided, 17.11 item 1) | `self-not-mail` |
 | 3 | a `source_sighting` of the source's current version with folder `sent` and a `proof` (V7a), a mailbox of `operator_mailboxes`, by a feeder that reads that mailbox in the current config | `self-no-sighting` |
 | 4 | the From address of the stored mail equals that mailbox (a cross-check against send-as delegates, never the signal) | `self-from-mismatch` · `self-from-unparsable` |
@@ -10461,8 +10462,27 @@ keeps it for the source version whose window the judge saw, and only when that w
 (`ownTextOnly`, its header then without the title, a reply's title being the customer's subject), so a verdict on the
 whole mail never carries the ground after a later switch to `operator-self` (S6); a version that came in while the judge
 ran makes the verdict count as not supported, in `decide` too, and a newer source version needs the judge again. A
-dismissed ask (17.6) writes no decision, so the follow-up still reads its proposal. A proposal filed through intake alone never met the judge and is never
-adopted. A rule a ground adopted that a source refresh sends back to review was confirmed once and needs a person.
+dismissed ask (17.6) writes no decision, but it is a person's no: condition 1a stops every ground for that version
+until a source version is fetched after the dismissal (decided by the coordinator 2026-11-19, V7c-2). A proposal filed
+through intake alone never met the judge and is never adopted. A rule a ground adopted that a source refresh sends back
+to review was confirmed once and needs a person.
+
+As built (V7c-2, 2026-11-19): trigger (a) runs in every pass of the memory runtime (`kick`, after a commit and on the
+timer), after the waiting proposals are settled: `KindsProposalPort.followSentSightings` reads the sources with a proven
+`sent` sighting first seen after the scope's mark (`sentSightedSince`, `src/decision/policy/trust-refresh.ts`, index
+`source_sighting_sent_seen` of scope 0063) and runs one page of `rerunTrust` over their open proposals a pass
+(`followSentSightings`; security review S2). The mark (`SightingMark`) lives in the process, so a start reads every
+sighting once: a sweep reads the sightings in (`since`, `until`], `until` fixed when it starts, page by page after `after`
+in `rule.seq`, so a sighting that comes during the sweep waits for the next one and no proposal below the cursor is
+passed over (review R8); at its end the sweep moves `since` to `until`, unless a page of it held a proposal for the daily
+limit (`limited`), so such a proposal comes again on the next pass (R4, R9). A sighting stored in the
+same millisecond as the mark after it was read, or after the clock went back, waits for the operator's rerun. A failure
+of the follow-up is logged (`trust-follow-up-failed`) and the pass goes on with held links and answers. Not in the
+feeder's store transaction: the quality gate and the release of links come with the memory runtime, not with the feeders.
+Condition 1a sits in `groundOf` (`src/decision/policy/intake.ts`), before any ground. Residual R10: the stop holds the
+rule id and its version; the same statement filed again under a new id is a duplicate of the open proposal
+(`contra-duplicate`, a mandatory exception) as long as that one is open, but after its expiry (D393) or worded below the
+duplicate coverage a judge's `supported` and a sighting may adopt it.
 
 ```sql
 -- V7c-1, scope 0062
@@ -10642,7 +10662,7 @@ exception or a conflict are confirmed only on the approval page: give the person
 | `GET /approval/asks?scope=` | open asks of the grant's scopes, most used first (17.7), then oldest: statement, quote with link, date, `trust`, why no ground held (`trust_bases`, `corroboration_check.basis`, exceptions), who asked (grant label), when, the reason as foreign text (escaped, framed, with its injection signals); below it the weekly list |
 | `GET /approval` | the count of open asks at the top |
 | `GET /approval/rules/:id` | block "Asked by agents": open and closed asks of the rule |
-| `POST /approval/asks/:id/dismiss` | same origin and `csrf` (5.3), right `decide`; closes with `dismissed`, writes no decision |
+| `POST /approval/asks/:id/dismiss` | same origin and `csrf` (5.3), right `decide`; closes with `dismissed`, writes no decision, and stops every trust ground for that version until a newer source version (17.3 condition 1a) |
 
 Confirm and reject on the page are the existing forms and `POST /v1/rules/:id/decision`. Besides the page only
 `attest()` decides (CLI, `rule_attest`), and only `confirm` (or `review` of an adopted rule); rejecting stays on the page.
@@ -10932,7 +10952,8 @@ held proposal, scope 0061 `text_form`; built 2026-11-19, `test/trust/operator-se
 `test/db/migrations-0061.test.ts`); **V7c** the trust follow-up, cut into three: **V7c-1** `POST
 /ops/trust/:scope/rerun`, `groundnote trust rerun` and the kept `supported` (scope 0062; built 2026-11-19, "the trust
 follow-up" in `test/trust/operator-self.test.ts`, `test/trust/trust-rerun-ops.test.ts`, `test/db/migrations-0062.test.ts`);
-**V7c-2** the follow-up after a new `sent` sighting; **V7c-3** the display of `trust_bases` on the asks page (17.1.4,
+**V7c-2** the follow-up after a new `sent` sighting and the stop of a dismissed ask (built 2026-11-19, "V7c-2" and "a
+dismissed ask" in `test/trust/operator-self.test.ts`); **V7c-3** the display of `trust_bases` on the asks page (17.1.4,
 17.7: V7b stores them, nothing reads them yet).
 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin

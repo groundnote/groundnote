@@ -308,7 +308,10 @@ proposal that was never decided, has not expired, does not wait for the quote ju
 proposal a trust ground carries now is adopted (`operator-self`: a later sighting in your Sent folder, and the quote
 judge's `supported` for the current version of the source). Nothing else changes: a proposal mode or class would
 adopt stays for a person. The answer names the adopted refs and, per reason, how many stay; at most 200 proposals a
-run, and when more remain `next_after` is the `--after` of the next run. A scope without a ground reads nothing.
+run, and when more remain `next_after` is the `--after` of the next run. A scope without a ground reads nothing. The
+service runs the same follow-up on its own for mails newly sighted in your Sent folder (V7c-2); run it by hand after a
+restart gap, a clock change or when you want an answer now. A proposal whose ask you dismissed stays for you until its
+source changes.
 
 ### `entity …`
 
