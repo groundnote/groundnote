@@ -5,11 +5,15 @@ import type { SourceRequest } from "../domain/source-schemas.js";
 /** The folder of a sighting (architecture.md §17.3): Graph `sentitems`, Gmail `SENT` without `DRAFT`, IMAP `role: "sent"`. */
 export type SightingFolder = "sent" | "received";
 
-/** Where a feeder found a mail: one of the mailboxes it reads, and the kind of folder. */
-export interface Sighting {
-  mailbox: string;
-  folder: SightingFolder;
-}
+/**
+ * How the provider proved a `sent` sighting (architecture.md §17.9 S2, V7a): Graph asked of the folder itself
+ * (`graph-folder`) or listed by the delta of that folder for the signed-in owner (`graph-delta`), Gmail's profile names
+ * the configured mailbox (`gmail-account`), the IMAP folder carries `\Sent` (`imap-special-use`).
+ */
+export type SightingProof = "graph-folder" | "graph-delta" | "gmail-account" | "imap-special-use";
+
+/** Where a feeder found a mail: one of the mailboxes it reads, and the kind of folder; `sent` only with its proof. */
+export type Sighting = { mailbox: string; folder: "received" } | { mailbox: string; folder: "sent"; proof: SightingProof };
 
 /**
  * Records that `feeder` found the stored mail in `folder` of `mailbox` (architecture.md §17.3, E-008 V6): the signal of
@@ -29,9 +33,9 @@ export function recordSighting(db: Db, input: { request: SourceRequest; feeder: 
   if (version === null) return false;
   const inserted = db
     .prepare(
-      `INSERT INTO source_sighting (source_id, source_version, feeder, mailbox, folder, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO source_sighting (source_id, source_version, feeder, mailbox, folder, first_seen_at, proof) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (source_id, source_version, feeder, mailbox, folder) DO NOTHING`,
     )
-    .run(input.request.source.id, version, input.feeder, input.sighting.mailbox, input.sighting.folder, input.at.toISOString());
+    .run(input.request.source.id, version, input.feeder, input.sighting.mailbox, input.sighting.folder, input.at.toISOString(), input.sighting.folder === "sent" ? input.sighting.proof : null);
   return inserted.changes > 0;
 }

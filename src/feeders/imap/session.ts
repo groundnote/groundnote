@@ -22,6 +22,8 @@ export interface ImapSession {
    * "too-large" when it holds more than `maxBytes`, which then is never read.
    */
   fetchRaw(uid: number, maxBytes: number): Promise<Uint8Array | null | "too-large">;
+  /** The paths the server marks `\Sent` (RFC 6154 SPECIAL-USE), from `LIST`: the proof of a `sent` sighting (architecture.md §17.9 S2). */
+  sentFolders(): Promise<string[]>;
   close(): Promise<void>;
 }
 
@@ -130,6 +132,14 @@ export async function realSession(feeder: ImapFeederConfig, secrets: ImapSecrets
       return (await search(`${String(uid + 1)}:*`)).filter((found) => found > uid);
     },
     allUids: () => search("1:*"),
+    async sentFolders() {
+      const listed = await bounded(client, timeouts.commandMs, () => client.list(), "imap-command-failed");
+      // Only the server's own flag: imapflow also guesses `specialUse` from a folder name ("Sent Items", "Gesendet"),
+      // which proves nothing about the folder (security review V7a, S1). Flags are case-insensitive atoms (RFC 9051 §9).
+      return listed
+        .filter((box) => box.specialUse === "\\Sent" && box.specialUseSource === "extension" && [...box.flags].some((flag) => flag.toLowerCase() === "\\sent"))
+        .map((box) => box.path);
+    },
     async fetchRaw(uid, maxBytes) {
       const sized = await bounded(client, timeouts.commandMs, () => client.fetchOne(String(uid), { uid: true, size: true }, { uid: true }), "imap-command-failed");
       if (sized === false) return null;

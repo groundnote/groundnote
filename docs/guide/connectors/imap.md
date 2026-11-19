@@ -49,7 +49,7 @@ The `imap` feeder reads mail from a local IMAP server and stores each message as
    }
    ```
 
-   `mailbox` is the account address in lower case. `username` is the Bridge's IMAP username. `path` is the folder name exactly as the Bridge lists it; check it in a mail client. `scope` is `<scope>` from above. `role: "sent"` marks the folder of the mail you sent (default `received`; never `INBOX`): Groundnote notes it for the trust ground `operator-self` ([architecture.md](../../architecture.md) §17.3), and only when `username` is `mailbox`. `tls: "none"` exists only for a loopback test server.
+   `mailbox` is the account address in lower case. `username` is the Bridge's IMAP username. `path` is the folder name exactly as the Bridge lists it; check it in a mail client. `scope` is `<scope>` from above. `role: "sent"` marks the folder of the mail you sent (default `received`; never `INBOX`): Groundnote notes it for the trust ground `operator-self` ([architecture.md](../../architecture.md) §17.3), and only when `username` is `mailbox` and the server flags that folder `\Sent` itself (SPECIAL-USE or XLIST, RFC 6154; a name like "Sent" is not enough, architecture.md §17.9 S2). `tls: "none"` exists only for a loopback test server.
 
 4. Put the Bridge password into the environment as `GROUNDNOTE_FEEDER_PROTON_MAIN_PASSWORD`. Docker: recreate the container with your quick-start options plus this one:
 
@@ -111,5 +111,7 @@ Stored mail stays in its scope; stopping the feeder deletes nothing. To erase ma
 | `failing: "imap-command-failed"` | The server refused a command | Check the Bridge log |
 | `failing: "scope-unavailable"` | The folder's scope cannot be opened (for example a locked scope file) | Run `groundnote doctor` and fix the scope |
 | Counter `uidvalidity-changed` | The Bridge renumbered the folder | None; the folder is read again and the message ID keeps sources unique |
+| Counter `sighting-unproven` | A folder with `role: "sent"` that the server does not flag `\Sent`, or a pass whose `LIST` was refused (see `sent-list-failed`): its mail is stored but not noted as sent | With `sent-list-failed` none, the next pass lists again; otherwise use the folder the Bridge flags `\Sent`, or leave the trust ground off |
+| Counter `sent-list-failed:<code>` | `LIST` was refused, so no folder of this pass is noted as sent | None; the next pass lists again |
 
 Background: [feeders and memory](../../memory.md) (sections 8 and 11), [operations](../operations.md).

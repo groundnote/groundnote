@@ -493,7 +493,10 @@ describe("architecture", () => {
     expect(importsRecordSighting.test('import { recordSighting, type Sighting } from "../trust/sightings.js"')).toBe(true);
     expect(importsRecordSighting.test('import type { Sighting } from "../trust/sightings.js"')).toBe(false);
     // Only a mail feeder names a sighting: the copy sighting and a store with `sighting` stay under src/feeders/.
-    const namesSighting = /\brecordCopySighting\b|\bsighting\s*:\s*\{/;
+    // Long form, or the shorthand closing an object literal (`{ sighting }`, `{ scope, sighting }`); a shorthand in the
+    // middle cannot be told from a function argument by a pattern.
+    const namesSighting = /\brecordCopySighting\b|\bsighting\s*:\s*\{|\{\s*sighting\s*:|[{,]\s*sighting\s*\}/;
+    expect(["{ scope, sighting }", "{ sighting }", "{ ...x, sighting }", "{ sighting: { mailbox } }", "{ sighting: forged }", "{ sighting: sightingOf(x) }"].every((code) => namesSighting.test(code))).toBe(true);
     expect(filesContaining(namesSighting).filter((file) => !file.startsWith("src/feeders/"))).toEqual([]);
     expect(filesContaining(namesSighting)).toEqual(expect.arrayContaining(["src/feeders/graph-delegated.ts", "src/feeders/graph-worker.ts", "src/feeders/gmail/runner.ts", "src/feeders/imap/runner.ts"]));
   });
