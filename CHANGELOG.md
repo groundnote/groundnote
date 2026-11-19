@@ -49,8 +49,11 @@ All notable changes to this project are documented here. The format follows
   always-on holder, the signer tool and the direct path for revocations, for test instances only. It ships
   without the interactive holder: its window and local socket, `lock` and `delete`, intake and the DMS, `display` and
   `restore` follow in a later release. Until then no software answers for an interactive holder, so
-  `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The `sealed`
-  block stays out of a production `groundnote.json` until the store is complete.
+  `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The always-on
+  holder pins a new strict epoch signed by an online signer only after an interactive holder's confirmation, which no
+  software gives yet, so such an epoch stays unpinned and the holder keeps the one before; sign a new epoch of this
+  release with the recovery signer, which the holder pins at once (§16.14 P4). The `sealed` block stays out of a
+  production `groundnote.json` until the store is complete.
 - MCP release tools of the sealed store (architecture.md §16.15 5e, D440): `sealed_release` `{ref, operation, sink,
   version?}` and `sealed_release_status` `{ref, release_id, wait?}` ask and read a release as
   `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid` do, through the same functions. A value
