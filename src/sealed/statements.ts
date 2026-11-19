@@ -475,7 +475,8 @@ const Mount = z.object({ source: AbsPath, target: AbsPath, read_only: z.boolean(
 const Device = z.object({ host: AbsPath, container: AbsPath, permissions: z.string().regex(/^[rwm]{1,3}$/) }).strict();
 const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), host_ip: Text(45), host_port: z.string().regex(/^\d{1,5}$/) }).strict();
 export const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
-const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
+/** A name of at most 255 characters before `@`; a registry port only right after the first component (`host:5000/name`). */
+const RepoDigest = z.string().regex(/^(?=[^@]{1,255}@)[a-z0-9][a-z0-9._-]*(?::[0-9]{1,5}(?=\/))?[a-z0-9./_-]*@sha256:[0-9a-f]{64}$/);
 /**
  * Why the reporter did not read a file an account controls (security review condition, decided by the orchestrator,
  * 2026-11-15): not a regular file, a symlink along a level of another account, into /proc, /sys or /dev or to a file of
