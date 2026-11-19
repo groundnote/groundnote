@@ -193,15 +193,14 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   docker buildx build --platform linux/arm64 --sbom=true --output type=local,dest=<dir> .
   .github/scripts/check-image-licenses.sh <dir>/sbom.spdx.json licenses
   ```
-- [x] **Open dependency alerts.** Dependabot #9 (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7,
-  high) stays open on purpose (decided by the coordinator, 2026-11-18): no fixed version exists yet,
-  and `picomatch` is a development dependency only (typescript-eslint, vite, vitest; `pnpm why
-  picomatch --prod` is empty), its patterns come from the repository's own configuration. Once
-  4.0.8 is out, merge Dependabot's update. Check: `gh api repos/groundnote/groundnote/dependabot/alerts
+- [x] **Open dependency alerts.** Check: `gh api repos/groundnote/groundnote/dependabot/alerts
   --jq '.[] | select(.state == "open") | .number'` names no alert other than one recorded here.
-  Done 2026-11-19: GitHub withdrew the advisory on 2026-11-18 (`withdrawn_at` 15:38 UTC), so Dependabot closed #9 as
-  `fixed` with `picomatch` still at 4.0.7 and no patched version; the check names no
-  open alert, and `pnpm audit` finds no known vulnerability, also not among the development dependencies.
+  Done 2026-11-19 at 13:50 UTC on `fb627718`: the check names no open alert, and `pnpm audit` finds no known
+  vulnerability, also not among the development dependencies. The one alert recorded before, Dependabot #9
+  (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7, high, a development dependency only), was kept open on purpose
+  (decided by the coordinator, 2026-11-18) while no fixed version existed; GitHub withdrew that advisory on
+  2026-11-18 at 15:38 UTC, and Dependabot then closed #9 as `fixed` with `picomatch` still at 4.0.7, so no update is
+  waiting for it.
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.
@@ -213,7 +212,7 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
 - [x] **Versions.** `package.json` and `server.json` (`version`, the tag of
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
-  `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked
+  `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked on `fb627718`,
   2026-11-19), so the release pull request of [releasing.md](releasing.md#steps) step 3 changes no version for 0.1.0.
 - [ ] **SECURITY.md**: the private reporting route works once public: `security@groundnote.dev`
   receives (send one test mail), and private vulnerability reporting is on
