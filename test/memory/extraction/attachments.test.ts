@@ -225,7 +225,7 @@ function mailWith(text: string, attachments: Omit<VersionAttachment, "n">[]): Db
 }
 const file = (text: string, text_origin: Exclude<Origin, "none">): Omit<VersionAttachment, "n"> => ({ filename: "liste.pdf", media_type: "application/pdf", size: 10, external: null, text, text_origin });
 const found = (db: Db, quote: string): string => checkQuote(db, { kind: "mail", id: MAIL, quote });
-const from = (db: Db, quote: string): string => supportWindow(db, { sourceId: MAIL, quote, canRead: true }).from;
+const from = (db: Db, quote: string): string => supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false }).from;
 
 describe("a quote from an attachment", () => {
   it("passes checkQuote and goes the attachment's way in the support window", () => {
@@ -303,8 +303,8 @@ describe("a quote from an attachment outside intake (D414)", () => {
 
   it("goes the attachment's way in the window of an agent without read, never the quote alone to the judge", () => {
     const db = ONLY(listed());
-    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: false })).toEqual({ from: "attachment" });
-    expect(supportWindow(db, { sourceId: MAIL, quote: TEXT_QUOTE, canRead: false })).toEqual({ from: "quote", window: TEXT_QUOTE });
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: false, ownTextOnly: false })).toEqual({ from: "attachment" });
+    expect(supportWindow(db, { sourceId: MAIL, quote: TEXT_QUOTE, canRead: false, ownTextOnly: false })).toEqual({ from: "quote", window: TEXT_QUOTE });
   });
 
   it("goes to a person where support is off and the mode autonomous, from the extraction and from an agent", async () => {

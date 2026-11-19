@@ -207,10 +207,26 @@ describe("delta sync", () => {
     await runner.tick();
     const db = stores.scopes.open("acme");
     expect(db.prepare("SELECT count(*) FROM source_version").pluck().get()).toBe(0);
-    expect(db.prepare("SELECT source_id, source_version, feeder, mailbox, folder, proof FROM source_sighting ORDER BY folder").all()).toEqual([
-      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "received", proof: null },
-      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "sent", proof: "graph-delta" },
+    expect(db.prepare("SELECT source_id, source_version, feeder, mailbox, folder, proof, text_form FROM source_sighting ORDER BY folder").all()).toEqual([
+      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "received", proof: null, text_form: null },
+      { source_id: "mail:<mail-one@example.org>", source_version: 1, feeder: OWNER, mailbox: MAILBOX, folder: "sent", proof: "graph-delta", text_form: "graph-text" },
     ]);
+  });
+
+  it("V7b S7: a Sent body Graph answers as HTML despite the Prefer header is sighted with text_form html", async () => {
+    stores.scopes.create("acme");
+    const sentId = "AAMkAGraphMessage-sent=";
+    const sentDelta = `/users/${encodeURIComponent(MAILBOX)}/mailFolders/sentitems/messages/delta`;
+    answerMail();
+    graph.on("GET", mailPath(sentId), () => json(mailAnswer({ body: { contentType: "html", content: "<p>Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen, bevor wir bestellen.</p>" } })));
+    graph.on("GET", `${mailPath(sentId)}/attachments`, () => json(JSON.stringify({ value: [{ id: "att-1", name: "a.txt", contentType: "text/plain", size: 3, isInline: false }] })));
+    graph.on("POST", TOKEN_PATH, () => tokenAnswer("refresh-two"));
+    graph.on("GET", DELTA_PATH, () => json(JSON.stringify({ value: [{ id: MESSAGE_ID }], "@odata.deltaLink": DELTA_LINK })));
+    graph.on("GET", sentDelta, () => json(JSON.stringify({ value: [{ id: sentId }], "@odata.deltaLink": `https://graph.microsoft.com/v1.0${sentDelta}?$deltatoken=s` })));
+    const { runner } = setup({ folders: ["inbox", "sentitems"] });
+    await runner.tick();
+    const db = stores.scopes.open("acme");
+    expect(db.prepare("SELECT proof, text_form FROM source_sighting WHERE folder = 'sent'").all()).toEqual([{ proof: "graph-delta", text_form: "html" }]);
   });
 
   it("a Sent copy with other content is a new version, and only that version is sighted as sent", async () => {

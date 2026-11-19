@@ -40,7 +40,7 @@ export const GraphMail = z.object({
   receivedDateTime: GraphDate.nullish(),
   isDraft: z.boolean(),
   hasAttachments: z.boolean(),
-  body: z.object({ content: z.string().nullish() }).nullish(),
+  body: z.object({ contentType: z.string().nullish(), content: z.string().nullish() }).nullish(),
   internetMessageHeaders: z.array(z.object({ name: z.string(), value: z.string() })).nullish(),
 });
 export type GraphMail = z.infer<typeof GraphMail>;

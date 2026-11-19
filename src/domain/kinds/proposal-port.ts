@@ -5,7 +5,7 @@ import type { Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
 import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
-import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../../config/approval.js";
+import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
 import { endLinksFrom } from "../../graph/links.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED } from "../redacted.js";
@@ -319,7 +319,12 @@ export class KindsProposalPort implements ProposalPort {
     const window: SupportWindow =
       rationale !== null && quoteFromAttachment(db, row.source_id, rationale)
         ? { from: "attachment" }
-        : (this.deps.window ?? supportWindow)(db, { sourceId: row.source_id, quote: row.quote, canRead: row.can_read === 1 });
+        : (this.deps.window ?? supportWindow)(db, {
+            sourceId: row.source_id,
+            quote: row.quote,
+            canRead: row.can_read === 1,
+            ownTextOnly: trustGroundsOf(this.deps.settleContext(parsed.scope).approval, parsed.scope).includes("operator-self"),
+          });
     const verdict = await this.deps.judge.judge({ ...window, scope: parsed.scope, statement: row.statement });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };

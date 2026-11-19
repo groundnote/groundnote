@@ -734,7 +734,17 @@ describe("the same mail twice (§10.4)", () => {
     expect(h.versions()).toBe(1);
     // The identical Inbox copy is not stored again, but it was found there: both folders are sighted.
     expect(h.count(`SELECT count(*) AS n FROM source_sighting WHERE source_id = '${SOURCE}' AND feeder = 'feeder:graph-one' AND mailbox = '${MAILBOX}'`)).toBe(2);
-    expect(h.count("SELECT count(*) AS n FROM source_sighting WHERE folder = 'sent' AND proof = 'graph-folder'")).toBe(1);
+    expect(h.count("SELECT count(*) AS n FROM source_sighting WHERE folder = 'sent' AND proof = 'graph-folder' AND text_form = 'graph-text'")).toBe(1);
+  });
+
+  it("V7b S7: a Sent body Graph answers as HTML is sighted with text_form html", async () => {
+    const h = await subscribed([TWO_FOLDERS]);
+    h.mail({ body: { contentType: "html", content: "<p>Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen.</p>" } }, SENT_ID);
+    h.attachments(undefined, SENT_ID);
+    h.inSent(SENT_ID);
+    h.enqueue(mailJob(MAILBOX, SENT_ID, "sentitems"));
+    await h.worker.tick();
+    expect(h.count("SELECT count(*) AS n FROM source_sighting WHERE folder = 'sent' AND proof = 'graph-folder' AND text_form = 'html'")).toBe(1);
   });
 
   it("a sent job whose message Sent does not hold: stored, but not sighted as sent (architecture.md §17.9 S2)", async () => {

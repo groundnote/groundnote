@@ -186,7 +186,7 @@ export function graphDelegatedRunner(feeder: GraphDelegatedFeederConfig, deps: D
         pendingAttachments.delete(id);
         const request = fetched.request;
         // The id came from the delta of this very folder, read with the token bound to this mailbox (`ownsMailbox`).
-        const sighting: Sighting = folder === "sentitems" ? { mailbox: feeder.mailbox, folder: "sent", proof: "graph-delta", textForm: "graph-text" } : { mailbox: feeder.mailbox, folder: "received" };
+        const sighting: Sighting = folder === "sentitems" ? { mailbox: feeder.mailbox, folder: "sent", proof: "graph-delta", textForm: fetched.textForm } : { mailbox: feeder.mailbox, folder: "received" };
         const outcome = storeRequest(ingest, feeder.id, db, request, { sighting });
         if (outcome.kind === "conflict") return refused(`conflict-${outcome.reason}`);
         counters.count(outcome.kind === "foreign-copy" ? "foreign_copy" : outcome.stored.created ? "stored" : "unchanged");

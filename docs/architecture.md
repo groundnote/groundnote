@@ -10382,9 +10382,15 @@ statement with a greeting of own text; condition 8 reads `conflictsOf(…, "all"
 The ground holds only when the quote judge settles a held proposal with `supported` (`KindsProposalPort.decide`): intake
 alone reads it with `supported` false, and `trust-operator-without-support` makes every proposal of such a scope wait for
 the judge; never in a source refresh. It needs the configured feeders, which every intake context names
-(`IntakeContext.feeders`). Residual R7: the judge answers `supported` for a statement the quote does not carry (its own
-error or an injection in the window); the ground then adopts it, as the daily limit allows. Residual R8: an attribution
-line a client wraps onto three or more lines leaves its first lines in the own text.
+(`IntakeContext.feeders`). In a scope with `operator-self` the judge's window is cut from `ownText` of the mail text
+(`WindowQuery.ownTextOnly`, `src/domain/kinds/support-window.ts`), so the quoted customer below never stands in the
+context a statement could follow from (V7b security review S6, decided by the coordinator 2026-11-19, option B); a quote
+outside the own text shows the judge the quote alone. Graph's `text_form` follows `body.contentType` of its answer:
+`graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers `supported` for a statement the quote
+does not carry (its own error or an injection in the window); the ground then adopts it, as the daily limit allows.
+Residual R8: an attribution line a client wraps onto three or more lines leaves its first lines in the own text.
+Residual R9: the judge reads only the statement; the `details` of a fact or commitment (key, value, due date) are adopted
+with it unchecked against the quote.
 
 ### 17.4 Ground `two-sources`
 

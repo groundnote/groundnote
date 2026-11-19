@@ -3,7 +3,7 @@ import type { Config } from "../../src/config/file.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { QuoteSupportVerdict } from "../../src/contracts/extraction.js";
 import { EntryProposalBody } from "../../src/contracts/kinds.js";
-import type { EntryProposal, QuoteSupportPort } from "../../src/contracts/ports.js";
+import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake, type IntakeResult } from "../../src/decision/policy/intake.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
@@ -120,8 +120,10 @@ function filed(db: Db, request: ProposalRequest, c: Config) {
 }
 
 class Judge implements QuoteSupportPort {
+  readonly windows: string[] = [];
   constructor(private readonly verdict: QuoteSupportVerdict) {}
-  judge(): Promise<QuoteSupportVerdict> {
+  judge(request: QuoteSupportRequest): Promise<QuoteSupportVerdict> {
+    if (request.from !== "attachment") this.windows.push(request.window);
     return Promise.resolve(this.verdict);
   }
 }
@@ -152,10 +154,11 @@ function entry(statement: string, quote: string): EntryProposal {
 /** Proposed through the port (held for the judge), then settled with the judge's verdict. */
 async function settled(db: Db, c: Config, verdict: QuoteSupportVerdict, statement = "Schwarze Haken einzeln verpackt liefern.", quote = OWN_QUOTE) {
   if (c.approval === undefined) throw new Error("approval missing");
-  const port = kindsPort({ db, judge: new Judge(verdict), approval: c.approval, feeders: c.feeders });
+  const judge = new Judge(verdict);
+  const port = kindsPort({ db, judge, approval: c.approval, feeders: c.feeders });
   const waiting = await port.propose(entry(statement, quote));
   if (waiting.outcome !== "waiting") throw new Error(`expected waiting, got ${waiting.outcome}`);
-  return { result: await port.settle(waiting.ref, 0), classification: classificationOf(db) };
+  return { result: await port.settle(waiting.ref, 0), classification: classificationOf(db), windows: judge.windows };
 }
 
 describe("operator-self after the judge (architecture.md §17.3, §17.5, option A)", () => {
@@ -175,6 +178,16 @@ describe("operator-self after the judge (architecture.md §17.3, §17.5, option 
     const { result, classification } = await settled(db, config(), { support: "unsupported", confidence: 0.9 }, statement);
     expect(result).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
     expect(classification).toMatchObject({ outcome: "review", basis: "exception:quote-support", trust: null, trust_bases: ["self-not-supported"] });
+  });
+
+  it("security review V7b, S6: in a scope with the ground the judge sees only the own text, never the quoted customer", async () => {
+    const own = await settled(scope(), config(), { support: "supported", confidence: 0.9 });
+    expect(own.windows).toHaveLength(1);
+    expect(own.windows[0]).toContain(OWN_QUOTE);
+    expect(own.windows[0]).not.toContain(CUSTOMER_QUOTE);
+    expect(own.windows[0]).not.toContain("schrieb");
+    const without = await settled(scope(), config({ scopes: { acme: { mode: "manual" } } }), { support: "supported", confidence: 0.9 });
+    expect(without.windows[0]).toContain(CUSTOMER_QUOTE);
   });
 
   it("a judge that is off proves no support: the ground fails with self-not-supported", async () => {
