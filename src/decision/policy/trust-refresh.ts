@@ -10,7 +10,7 @@ import type { TrustRerunAnswer } from "../../trust/rerun-schemas.js";
 import { supportedAt } from "../../trust/supported.js";
 import { adopt } from "./adopt.js";
 import { classify, type Classification } from "./classify.js";
-import { independence, recordIndependence } from "./independence.js";
+import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
 import { groundOf, insertClassification, resolveWithLimit, type IntakeContext } from "./intake.js";
 import type { Resolution } from "./resolve.js";
 
@@ -24,6 +24,9 @@ export const TRUST_RERUN_LIMIT = 200;
 export type AbsorbCorroborating = (db: Db, scope: string, other: { ruleId: string; version: number; sourceId: string }, headId: string, at: Date) => void;
 
 export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate"> & { absorb: AbsorbCorroborating };
+
+/** What reading the ground `two-sources` needs, without the writers of an adoption: the asks page reads it too (V9b). */
+export type PairReading = Pick<TrustRerunContext, "now" | "search" | "approval" | "feeders" | "log" | "gate">;
 
 /**
  * The open proposals a ground may still adopt (architecture.md §17.5): open in the sense of every queue (`open_proposal`:
@@ -138,7 +141,7 @@ function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | un
     | undefined;
 }
 
-function classifyRow(db: Db, scope: string, row: StoredRow, context: TrustRerunContext, replaces: readonly string[]): Classification {
+function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): Classification {
   const classification = classify(db, requestOf(scope, row), {
     ruleId: row.rule_id,
     replaces,
@@ -166,9 +169,11 @@ const SOURCE_NOT_REDACTED = "NOT EXISTS (SELECT 1 FROM redaction x WHERE x.targe
  * The followable proposals of other sources with the same statement key as `row` (§17.4, decision A), oldest first: the
  * same kind, a commitment or question only while open, neither source redacted.
  */
-function sameStatement(db: Db, scope: string, row: StoredRow, context: TrustRerunContext): (StoredRow & { seq: number })[] {
+function sameStatement(db: Db, scope: string, row: StoredRow, context: PairReading, keys?: StatementSources): (StoredRow & { seq: number })[] {
   const wanted = statementKey(row.kind, requestOf(scope, row));
   if (wanted === null || !isOpenWhereStated(row)) return [];
+  // No other source of the scope says it: the search below could only come back empty (V9b).
+  if (keys !== undefined && ![...(keys.get(`${row.kind} ${wanted}`) ?? [])].some((source) => source !== row.source_id)) return [];
   if (db.prepare(`SELECT 1 FROM rule_version c WHERE c.rule_id = ? AND c.version = ? AND ${SOURCE_NOT_REDACTED}`).get(row.rule_id, row.version) === undefined) return [];
   const read = db.prepare(`SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE r.id = ? AND c.kind = ? AND c.source_id <> ? AND ${FOLLOWED} AND ${SOURCE_NOT_REDACTED}`);
   return duplicateCandidates(db, { statement: row.statement, keywords: [] }, [row.rule_id], context.search, context.now, PAIR_CANDIDATES)
@@ -180,7 +185,10 @@ function sameStatement(db: Db, scope: string, row: StoredRow, context: TrustReru
 /** Pairs one proposal is checked in at most per run: each costs two classifications (security review V9, S3). */
 const PAIR_CHECKS = 5;
 
-type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classification: Classification } | { holds: false; basis: string };
+/** The first failing id of `two-sources` (§17.4): its own, a person's dismissal, or a failing condition of independence. */
+export type TwoSourcesBasis = "two-off" | "two-no-second-source" | "two-not-supported" | "ask-dismissed" | "two-partner-dismissed" | Exclude<IndependenceBasis, "indep-ok">;
+
+type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classification: Classification } | { holds: false; basis: TwoSourcesBasis };
 
 /**
  * The ground `two-sources` for `row` (architecture.md §17.4, decision A of the coordinator 2026-11-19): a followable
@@ -189,14 +197,15 @@ type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classif
  * other as evidence (security review V9, blocker 2). Each side is classified with the other alone excluded: their
  * `contra-duplicate` is what the pair absorbs, while a third proposal of the statement holds both for a person (review R1).
  */
-function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, rowSupported: boolean, context: TrustRerunContext): PairVerdict {
+function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, rowSupported: boolean, context: PairReading, keys?: StatementSources): PairVerdict {
   if (!trustGroundsOf(context.approval, scope).includes("two-sources")) return { holds: false, basis: "two-off" };
   if (dismissedByPerson(db, row.rule_id)) return { holds: false, basis: "ask-dismissed" };
-  const partners = sameStatement(db, scope, row, context);
-  if (partners.length === 0) return { holds: false, basis: "two-no-second-source" };
+  // Before the search, the cost of a page that asks every open ask (V9b).
   if (!rowSupported) return { holds: false, basis: "two-not-supported" };
+  const partners = sameStatement(db, scope, row, context, keys);
+  if (partners.length === 0) return { holds: false, basis: "two-no-second-source" };
   const settings = { approval: context.approval, feeders: context.feeders };
-  let first: string | null = null;
+  let first: TwoSourcesBasis | null = null;
   let checks = 0;
   for (const other of partners) {
     if (!supportedNow(db, other)) {
@@ -204,21 +213,23 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
       continue;
     }
     if (dismissedByPerson(db, other.rule_id)) {
-      first ??= "ask-dismissed";
+      first ??= "two-partner-dismissed";
       continue;
     }
     // Only a pair checked for independence counts against the bound (review R12).
     if (checks === PAIR_CHECKS) break;
     checks += 1;
     const [a, b] = other.seq < row.seq ? [other, row] : [row, other];
-    const classified = (): [Classification, Classification] => [classifyRow(db, scope, a, context, [b.rule_id]), classifyRow(db, scope, b, context, [a.rule_id])];
     let read: [Classification, Classification] | undefined;
-    const check = independence(db, scope, a, b, () => (read ??= classified()), settings);
-    if (check.verdict === "independent" && read !== undefined) {
-      const [confirm, absorb, classification] = check.confirm === "a" ? [a, b, read[0]] : [b, a, read[1]];
-      return { holds: true, confirm, absorb, classification };
+    // Read once, and only after conditions 1, 2, 4–6 and 3 hold (security review V9, S3).
+    const classified = (): [Classification, Classification] => (read ??= [classifyRow(db, scope, a, context, [b.rule_id]), classifyRow(db, scope, b, context, [a.rule_id])]);
+    const check = independence(db, scope, a, b, classified, settings);
+    if (check.verdict === "dependent") {
+      first ??= check.basis;
+      continue;
     }
-    first ??= check.basis;
+    const [classA, classB] = classified();
+    return check.confirm === "a" ? { holds: true, confirm: a, absorb: b, classification: classA } : { holds: true, confirm: b, absorb: a, classification: classB };
   }
   return { holds: false, basis: first ?? "two-no-second-source" };
 }
@@ -282,4 +293,36 @@ export function followPair(db: Db, scope: string, ruleId: string, context: Trust
     context.log.info("approval-daily-limit", { scope, count });
   });
   return outcome.ref === null ? [] : [outcome.ref];
+}
+
+/**
+ * The ground `two-sources` of one proposal as the asks page shows it (architecture.md §17.6, V9b), read only: null where
+ * the follow-up would not read the proposal; `confirms` the statement an adoption would confirm, this one or the
+ * operator's partner, which would keep this one as its evidence.
+ */
+export function twoSourcesNow(db: Db, scope: string, ruleId: string, context: PairReading, keys?: StatementSources): { holds: true; confirms: string } | { holds: false; basis: TwoSourcesBasis } | null {
+  const row = followedRow(db, ruleId);
+  if (row === undefined) return null;
+  const pair = twoSources(db, scope, row, supportedNow(db, row), context, keys);
+  return pair.holds ? { holds: true, confirms: pair.confirm.rule_id } : { holds: false, basis: pair.basis };
+}
+
+/** Per kind and statement key, the sources of the scope's followed proposals that state it (V9b). */
+export type StatementSources = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * One read of every followed proposal of the scope by statement key, for a reader that asks the pair of many: a
+ * proposal whose key no other source shares is answered without the search (§17.4 condition "same statement").
+ */
+export function statementSources(db: Db, scope: string): StatementSources {
+  const rows = db.prepare(`SELECT c.* FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE ${FOLLOWED} AND ${SOURCE_NOT_REDACTED}`).all() as StoredRow[];
+  const keys = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const key = isOpenWhereStated(row) ? statementKey(row.kind, requestOf(scope, row)) : null;
+    if (key === null) continue;
+    const sources = keys.get(`${row.kind} ${key}`) ?? new Set<string>();
+    sources.add(row.source_id);
+    keys.set(`${row.kind} ${key}`, sources);
+  }
+  return keys;
 }

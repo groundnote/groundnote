@@ -467,7 +467,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
     const first = openAsk(db, { ruleId, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
     if (!first.ok) throw new Error(JSON.stringify(first.refusal));
-    const trust = { approval: c.approval, feeders: c.feeders };
+    const trust = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
     const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ({ bases: ask.bases, holds: ask.holds }));
     const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
     expect(shown()).toEqual([{ bases: ["self-no-sighting"], holds: false }]);
@@ -483,7 +483,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const second = openAsk(db, { ruleId, version: 1, askedBy: "agent:2", kind: "agent", reason: "Brauche die Regel erneut", now: later, zone: "Europe/Berlin" });
     if (!second.ok) throw new Error(JSON.stringify(second.refusal));
     expect(shown()).toEqual([{ bases: ["ask-dismissed"], holds: false }]);
-    expect(openAsks(db, "acme", NOW, "Europe/Berlin", { approval: undefined, feeders: [] }).map((ask) => ask.bases)).toEqual([[]]);
+    expect(openAsks(db, "acme", NOW, "Europe/Berlin", { ...trust, approval: undefined, feeders: [] }).map((ask) => ask.bases)).toEqual([[]]);
   });
 
   it("V8b review R1: the page promises no adoption for a proposal the follow-up never reads (expired)", async () => {
@@ -494,7 +494,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const asked = openAsk(db, { ruleId, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     sentLater(db);
-    const trust = { approval: c.approval, feeders: c.feeders };
+    const trust = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
     expect(openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ask.holds)).toEqual([true]);
     expect(expireProposals(db, ApprovalConfig.parse({ mode: "manual" }), new Date(NOW.getTime() + 15 * 86_400_000))).toBe(1);
     expect(openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ({ bases: ask.bases, holds: ask.holds }))).toEqual([{ bases: [], holds: false }]);

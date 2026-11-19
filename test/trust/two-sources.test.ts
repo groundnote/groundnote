@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { QualityGatePort } from "../../src/contracts/ports.js";
 import { openAsks } from "../../src/approval/ask-queries.js";
 import { asksPage } from "../../src/approval/ask-views.js";
 import type { Viewer } from "../../src/approval/views.js";
@@ -8,7 +9,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake } from "../../src/decision/policy/intake.js";
-import { FIRST_MARK, followPair, followSentSightings, rerunTrust, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
+import { FIRST_MARK, followPair, followSentSightings, rerunTrust, twoSourcesNow, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -25,6 +26,7 @@ import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
 import { addRule } from "../search/support.js";
 import { validConfig } from "../support/config.js";
 import { validFixture } from "../fixtures/contracts/index.js";
+import { accessApp, AUD, type AppFixture } from "../http/fixture.js";
 import { kindsPort } from "../memory/kinds/fixture.js";
 
 // E-008 V9: the ground `two-sources` (architecture.md §17.4), decision A of the coordinator 2026-11-19: two open proposals of
@@ -42,12 +44,18 @@ const MAIL_B = "mail:<v9-kunde-0001@kunde.example>";
 const VIEWER: Viewer = { identity: ANNA, csrf: "erfundenes-csrf", canSignOut: false, canRedact: () => false, zone: "Europe/Berlin", today: "2026-11-05", grantLabel: (id) => id };
 
 const opened: Stores[] = [];
+const fixtures: AppFixture[] = [];
 afterEach(() => {
   for (const s of opened.splice(0)) closeStores(s);
+  for (const f of fixtures.splice(0)) f.close();
 });
 
 function config(trust: string[] = ["two-sources"], approval: Record<string, unknown> = {}, more: Record<string, unknown>[] = []): Config {
-  return parseConfig({
+  return parseConfig(rawConfig(trust, approval, more));
+}
+
+function rawConfig(trust: string[], approval: Record<string, unknown>, more: Record<string, unknown>[]): Record<string, unknown> {
+  return {
     ...validConfig(),
     scopes: [{ name: "acme", providers_allowed: ["local", "typesafe"], reranker: true }],
     feeders: [{ id: "gmail-one", kind: "gmail", mailbox: ANNA, scope: "acme", client_id: "1234567890-abc.apps.googleusercontent.com", labels: ["INBOX", "SENT"] }, ...more],
@@ -60,7 +68,7 @@ function config(trust: string[] = ["two-sources"], approval: Record<string, unkn
       scopes: { acme: { mode: "manual", trust } },
       ...approval,
     },
-  });
+  };
 }
 
 interface MailSpec {
@@ -169,7 +177,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     expect(rerunTrust(db, "acme", context(c)).adopted).toEqual([`rule/${own}@3`]);
     // Review R2: the ask on the absorbed proposal names the new cause and the confirmed statement.
-    const asks = openAsks(db, "acme", NOW, "Europe/Berlin", { approval: c.approval, feeders: c.feeders });
+    const asks = openAsks(db, "acme", NOW, "Europe/Berlin", { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) });
     expect(asks.map((ask) => ask.undecidable)).toEqual([{ cause: "corroborated", by: own, sourceVersion: null }]);
     const page = String(await asksPage(VIEWER, "acme", asks, { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
     expect(page).toContain("Another source said the same independently, so it confirmed");
@@ -276,6 +284,45 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     expect(rerunTrust(same, "acme", context(c)).held["indep-same-author"]).toBe(2);
   });
 
+  it("V9b: the asks page asks the pair at reading, names the statement it would confirm, and why it fails", async () => {
+    const c = config();
+    const db = scope();
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
+    const asked = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
+    const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", reading).map((ask) => ({ bases: ask.bases, holds: ask.holds, confirms: ask.confirms }));
+    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    expect(shown()).toEqual([{ bases: ["two-no-second-source"], holds: false, confirms: null }]);
+    expect(await page()).toContain("No trust ground carries it: no other source says the same.");
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    expect(shown()).toEqual([{ bases: [], holds: true, confirms: own }]);
+    const html = await page();
+    expect(html).toContain(`The operator said the same in another source: the trust follow-up confirms <a href="/approval/rules/${own}">${own}</a>`);
+    // Read only: the page adopted nothing and stored no verdict.
+    expect([statusOf(db, own), statusOf(db, customer)]).toEqual(["proposed", "proposed"]);
+    expect(nothingStored(db)).toBe(0);
+  });
+
+  it("review R13 of V9: only pairs checked for independence count against the bound of five", () => {
+    const c = config();
+    const extra = (n: number, dmarc: string | null): MailSpec => ({ id: `mail:<v9-extra-${String(n)}@extra${String(n)}.example>`, from: `info@extra${String(n)}.example`, dmarc, text: `Hallo,\n${QUOTE_C}\nGruß` });
+    const unsupported = [1, 2, 3].map((n) => extra(n, `extra${String(n)}.example`));
+    const unknown = [4, 5, 6, 7, 8, 9].map((n) => extra(n, null));
+    const db = scope([...unsupported, ...unknown, ANNA_MAIL]);
+    for (const mail of unsupported) file(db, c, mail, QUOTE_C, false);
+    for (const mail of unknown) file(db, c, mail, QUOTE_C);
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    // Every independence check reads both sources once; count those reads.
+    const prepare = vi.spyOn(db, "prepare");
+    const answer = twoSourcesNow(db, "acme", own, context(c));
+    const reads = prepare.mock.calls.filter(([sql]) => sql.startsWith("SELECT id, kind, version, thread, sender, excerpt, feeder FROM current_source")).length;
+    prepare.mockRestore();
+    expect(answer).toEqual({ holds: false, basis: "two-not-supported" });
+    // Three unsupported partners took no slot, so five of the six with an unknown author were checked, not two.
+    expect(reads).toBe(5 * 2);
+  });
+
   it("review R1: a third proposal of the statement holds the pair for a person (contra-duplicate)", () => {
     const c = config();
     const db = scope([ANNA_MAIL, KUNDE_MAIL, LIEFERANT_MAIL]);
@@ -298,8 +345,75 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     expect(dismissAsk(db, asked.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
     const answer = rerunTrust(db, "acme", context(c));
     expect(answer.adopted).toEqual([]);
-    expect(answer.held["ask-dismissed"]).toBe(2);
+    // The dismissed side names its own dismissal, its partner the other's (V9b review R1).
+    expect(answer.held).toMatchObject({ "ask-dismissed": 1, "two-partner-dismissed": 1 });
     expect(statusOf(db, own)).toBe("proposed");
+  });
+
+  it("V9b review R1, R2, R5: the asks page names each reason of the pair, a held gate, and the own statement it carries", async () => {
+    const c = config();
+    const db = scope([ANNA_MAIL, KUNDE_MAIL, LIEFERANT_MAIL]);
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    const asked = openAsk(db, { ruleId: own, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
+    const page = async (trust: typeof reading & { gate?: QualityGatePort }): Promise<string> =>
+      String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
+    // The pair confirms the asked statement itself: the line says a ground carries it, naming no other statement.
+    expect(await page(reading)).toContain("A trust ground carries it now:");
+    // A red gate holds the pair for a person, as the follow-up does with the gate it classifies with.
+    const red: QualityGatePort = { isBlocked: () => true, adoptionPaused: () => false, proactivePaused: () => false, red: () => [] };
+    const held = await page({ ...reading, gate: red });
+    expect(held).toContain('data-bases="indep-exception-quality-gate"');
+    expect(held).toContain("one of the two statements is held for a person (quality-gate)");
+    // A partner's dismissal in the page's words.
+    const other = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:2", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!other.ok) throw new Error(JSON.stringify(other.refusal));
+    expect(dismissAsk(db, other.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    expect(await page(reading)).toContain("No trust ground carries it: a person dismissed a request about the other statement.");
+  });
+
+  it("V9b review R8: GET /approval/asks classifies the pair with the app's quality gate", async () => {
+    const page = async (gate: QualityGatePort): Promise<string> => {
+      // Invented secrets: the app checks the feeder's environment at start, and no feeder runs here.
+      const f = await accessApp(["acme"], { config: rawConfig(["two-sources"], {}, []), memory: { gate }, env: { GROUNDNOTE_FEEDER_GMAIL_ONE_CLIENT_SECRET: "erfundenes-geheimnis", GROUNDNOTE_FEEDER_GMAIL_ONE_REFRESH_TOKEN: "erfundenes-token" } });
+      fixtures.push(f);
+      f.person(ANNA, ["acme"], ["read", "decide"]);
+      const agent = f.stores.ops.createGrant({ kind: "agent", auth: "access-agent", identity: "ci-reader", scopes: ["acme"], rights: ["read"], label: "Nord-Bot", expiresInDays: 30 });
+      const db = f.stores.scopes.open("acme");
+      const c = config();
+      store(db, ANNA_MAIL);
+      store(db, KUNDE_MAIL);
+      const own = file(db, c, ANNA_MAIL, QUOTE_A);
+      file(db, c, KUNDE_MAIL, QUOTE_B);
+      const asked = openAsk(db, { ruleId: own, version: 1, askedBy: agent.id, kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+      if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+      const jwt = await f.sign({ email: ANNA }, { aud: AUD.approval });
+      const response = await f.app.request("/approval/asks?scope=acme", { headers: { "cf-access-jwt-assertion": jwt } });
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const green: QualityGatePort = { isBlocked: () => false, adoptionPaused: () => false, proactivePaused: () => false, red: () => [] };
+    expect(await page(green)).toContain('data-holds="yes"');
+    const red: QualityGatePort = { ...green, isBlocked: () => true };
+    const held = await page(red);
+    expect(held).toContain('data-bases="indep-exception-quality-gate"');
+    expect(held).toContain('data-holds="no"');
+  });
+
+  it("V9b review R5: an independence reason in the page's words, and an unsupported statement fails before the search", async () => {
+    const c = config();
+    const db = scope([KUNDE_MAIL, LIEFERANT_MAIL]);
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B, false);
+    expect(rerunTrust(db, "acme", context(c)).held).toEqual({ "two-not-supported": 1 });
+    file(db, c, LIEFERANT_MAIL, QUOTE_C);
+    recordSupported(db, { ruleId: customer, ruleVersion: 1, sourceVersion: 1, at: NOW });
+    const asked = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
+    const html = String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    expect(html).toContain("No trust ground carries it: neither comes from the operator.");
   });
 
   it("two-not-supported, two-no-second-source, both grounds' reasons (review R7), nothing without a ground", () => {
