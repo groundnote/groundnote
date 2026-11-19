@@ -590,6 +590,8 @@ describe("architecture", () => {
       [policy("intake")]: (target: string): boolean =>
         classifyMay(target) ||
         target === "src/log.ts" ||
+        target === "src/trust/grounds.ts" ||
+        target === "src/config/feeders.ts" ||
         [policy("classify"), policy("resolve"), policy("adopt"), policy("secrets")].includes(target),
       [policy("source-refresh")]: (target: string): boolean =>
         classifyMay(target) ||

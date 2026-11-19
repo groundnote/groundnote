@@ -183,7 +183,7 @@ function fixedClassification(
     ...storedSender(run.db, requestOf(run, row), approval, run.reads),
     error: null,
   };
-  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false) };
+  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false, null) };
 }
 
 function demote(run: Refresh, row: RuleRow, reason: string, classification: Classification, resolution: Resolution): RuleRow {
@@ -230,7 +230,9 @@ function evaluateAdopted(run: Refresh, row: RuleRow, entries: RefreshedRule[]): 
   const { approval } = run.context;
   const classification = classifyAfterSourceChange(run.db, requestOf(run, row), approval, run.reads);
   logClassifierError(run, classification);
-  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false);
+  // No trust ground here: a changed source has no sighting of its new version, so a rule a ground adopted goes back
+  // to review; the trust follow-up of V7c classifies it again (architecture.md §17.5).
+  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null);
   if (resolution.outcome === "auto") return row;
   const next = demote(run, row, "source-refresh:review", classification, resolution);
   entries.push({ ref: ruleRef(row.rule_id, next.version), action: "moved-to-review" });
@@ -248,7 +250,7 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     // Reads of the scope only add reasons: what stays in review without them is kept without searching the scope for each rule.
     const cheap = classifyAfterSourceChange(run.db, request, approval, run.reads);
     logClassifierError(run, cheap);
-    if (resolve(cheap, policy, false).outcome !== "auto") return row;
+    if (resolve(cheap, policy, false, null).outcome !== "auto") return row;
   }
   const classification = classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads });
   logClassifierError(run, classification);
@@ -259,6 +261,7 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     onLimit: (count) => {
       log.info("approval-daily-limit", { scope: run.scope, count });
     },
+    ground: null,
   });
   if (resolution.outcome === "review") {
     if (speakerWritten) insertClassification(run.db, row.rule_id, row.version, classification, resolution, now);

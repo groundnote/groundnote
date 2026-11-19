@@ -1589,7 +1589,7 @@ describe("control characters and size on the feeder path (§6.1a)", () => {
     expect(h.logs.join("\n")).not.toContain("schwarzen");
     expect(h.dump()).not.toContain("schwarzen");
     const config = parseConfig(validConfig());
-    const filed = intake(db, proposal({ source: { kind: "mail", id: SOURCE, quote: "Bei den schwarzen Haken bitte immer", link: null }, speaker: null }), { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: h.at(), publicUrl: "https://groundnote.example.org", search: searchSettings(config), approval: config.approval, release: undefined, log: jsonLogger(() => undefined, () => h.at()) });
+    const filed = intake(db, proposal({ source: { kind: "mail", id: SOURCE, quote: "Bei den schwarzen Haken bitte immer", link: null }, speaker: null }), { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: h.at(), publicUrl: "https://groundnote.example.org", search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: undefined, log: jsonLogger(() => undefined, () => h.at()) });
     expect(filed.ok).toBe(true);
   });
 
@@ -1731,6 +1731,7 @@ describe("an attachment that came later (§6.1, §13)", () => {
       publicUrl: "https://groundnote.example.org",
       search: searchSettings(config),
       approval: config.approval,
+      feeders: config.feeders,
       release: undefined, log: jsonLogger(() => undefined, () => h.at()),
     });
     expect(filed.ok).toBe(true);

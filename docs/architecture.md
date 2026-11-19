@@ -10138,10 +10138,10 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
   the skip's alarm without its once; from round 1 the poll's `pinned` call removed, `due` read anew after each run, no
   log after the run's end, no resend after `503`, and the wait not ended by the run's end (the run hangs).
 
-## 17. Trust levels of statements (E-008, V1–V6 and V7a built, rest proposed)
+## 17. Trust levels of statements (E-008, V1–V6, V7a and V7b built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b, V7c, V8, V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b built 2026-11-19 (`src/trust/own-text.ts`, `src/trust/grounds.ts`, row 2a of `resolve()`, adoption in mode `manual`, `basis` `operator_self`), V7c, V8, V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10363,6 +10363,17 @@ older rows); whether mail stored before the upgrade is read again for its folder
 | 5 | the quote is found (normalisation of `checkQuote`) in the own text of the current version: the mail text before the first reply or forward marker (`src/trust/own-text.ts`, new: a `>` line, `-----Original Message-----`, a `From:`/`Von:` header block, `On … wrote:`/`Am … schrieb …:`, a forwarded-message line) and not only in an attachment | `self-quote-outside-own-text` |
 | 6 | no mandatory exception and no open conflict | the exception id · `self-conflict` |
 
+As built (V7b, 2026-11-19): `operatorSelf` (`src/trust/grounds.ts`) reads the conditions in this order. Condition 3 counts a
+sighting with a `proof` by an owner that `sentReaders` (`src/config/approval.ts`) lists for that mailbox in the current
+config, so a sighting by a removed or reconfigured feeder no longer counts; condition 4 parses the stored `From`
+(`source.sender`, since a mail found in Sent first has no `source_auth`) to exactly one address, a group or a list being
+`self-from-unparsable`; condition 5 searches the quote with `textPlaces` in `ownText` (`src/trust/own-text.ts`; besides the
+markers above the German forms of Outlook's original-message line and of the forward lines, and Apple Mail's
+`Begin forwarded message:`), and a search out of budget fails; condition 6 reads `conflictsOf(…, "all")`, held proposals
+included, fail closed. The ground runs in intake and when the quote judge settles a held proposal
+(`KindsProposalPort.decide`), never in a source refresh; it needs the configured feeders, which every intake context names
+(`IntakeContext.feeders`).
+
 ### 17.4 Ground `two-sources`
 
 **Corroboration across sources.** D437 matches only inside one `source_id` (`src/domain/kinds/proposal-port.ts:235-250`,
@@ -10423,7 +10434,7 @@ As built (V6): scope `0055-trust-grounds`, the next free number after 0054 on `o
 rebuilt as 0038 rebuilt `link` (stored text through `replaceOnce`, triggers of other tables that name them dropped and
 created again, rows by `rowid`, a count check before the copy goes, `sqlite_sequence` kept at its value even above the
 newest id); `decision_auto_guard` gains its own clause `auto-manual-without-trust`, though the CHECK of `classification`
-and `c.mode = NEW.mode` already imply it. No code writes `trust` or `trust_bases` yet (V7, V9).
+and `c.mode = NEW.mode` already imply it. As built (V7b): `insertClassification` writes `trust` with an `auto` outcome on a ground and `trust_bases` with the first failing id of `operator-self` when the scope switched it on; `two-sources` follows in V9.
 
 ### 17.6 Asking the operator and attesting on use (`rule_ask_operator`, `rule_attest`, `groundnote rule attest`)
 
@@ -10863,7 +10874,8 @@ classification mode `manual`; payment and conflict win; daily limit; the red-tea
 Cut into three (2026-11-19): **V7a** the proof of a sighting and the declaration of the operator mailboxes (scope 0060,
 §17.9 S2; built 2026-11-19, `test/db/migrations-0060.test.ts`, the proof cases of the four feeder tests, the
 declaration rows of `test/config/approval.test.ts`, `operator-mailboxes` in `test/ops/doctor-approval.test.ts`);
-**V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption in intake); **V7c** the
+**V7b** the ground itself (own text, the conditions of 17.3, the row of `resolve()`, adoption in intake; built 2026-11-19,
+`test/trust/operator-self.test.ts`, `test/trust/own-text.test.ts`); **V7c** the
 trust follow-up with `POST /ops/trust/:scope/rerun` and `groundnote trust rerun`.
 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin

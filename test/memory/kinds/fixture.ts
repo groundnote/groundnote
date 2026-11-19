@@ -53,6 +53,7 @@ export function intakeContext(grant: string, canRead: boolean, approval: Approva
     publicUrl: "https://groundnote.example.org",
     search: SETTINGS,
     approval,
+    feeders: [],
     release: undefined, log: jsonLogger((line) => logs.push(line), () => NOW),
   };
 }

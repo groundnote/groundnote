@@ -202,8 +202,8 @@ export function conflictsOf(db: Db, ruleId: string, view: ConflictView, keyed: K
 }
 
 /**
- * `basis` of a version (§17.2), from the newest `confirm`/`review` decision up to it, as `adoptionOf` reads it: `policy`
- * for origin `auto` (until V6 names its ground), for a person's decision `operator_on_use` when it closed a `trust_ask`
+ * `basis` of a version (§17.2), from the newest `confirm`/`review` decision up to it, as `adoptionOf` reads it: for origin
+ * `auto` the ground its classification names (`operator_self`, `two_sources`, §17.5), else `policy`; for a person's decision `operator_on_use` when it closed a `trust_ask`
  * (scope 0052) or its reason starts `attest:` (§17.6), else `person`; null for a proposal, a rejected version and a
  * version no decision led to. Neither the ask's reason nor any other text is read (invariant 17.1.5).
  */
@@ -211,13 +211,14 @@ export function basisOf(db: Db, row: { rule_id: string; version: number; status:
   if (row.status === "proposed" || row.status === "rejected") return null;
   const decision = db
     .prepare(
-      `SELECT d.origin, d.decided_by GLOB 'person:*' AND (d.reason GLOB 'attest:*' OR EXISTS (SELECT 1 FROM trust_ask a WHERE a.decision_id = d.id)) AS on_use
+      `SELECT d.origin, d.decided_by GLOB 'person:*' AND (d.reason GLOB 'attest:*' OR EXISTS (SELECT 1 FROM trust_ask a WHERE a.decision_id = d.id)) AS on_use,
+              (SELECT c.trust FROM classification c WHERE c.id = d.classification_id) AS trust
          FROM decision d WHERE d.rule_id = ? AND d.kind IN ('confirm', 'review') AND coalesce(d.new_version, d.version) <= ?
         ORDER BY d.id DESC LIMIT 1`,
     )
-    .get(row.rule_id, row.version) as { origin: "grant" | "auto"; on_use: number } | undefined;
+    .get(row.rule_id, row.version) as { origin: "grant" | "auto"; on_use: number; trust: "operator-self" | "two-sources" | null } | undefined;
   if (decision === undefined) return null;
-  if (decision.origin === "auto") return "policy";
+  if (decision.origin === "auto") return decision.trust === "operator-self" ? "operator_self" : decision.trust === "two-sources" ? "two_sources" : "policy";
   return decision.on_use === 1 ? "operator_on_use" : "person";
 }
 

@@ -120,6 +120,7 @@ export function refresher(config: ApprovalConfig | undefined, first: SourceReque
         publicUrl: "https://groundnote.example.org",
         search: SETTINGS,
         approval: holder.current,
+        feeders: [],
         release: undefined, log,
       });
       if (!result.ok) throw new Error(result.refusal);
