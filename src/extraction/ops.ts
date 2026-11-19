@@ -68,7 +68,7 @@ function dryRun(db: Db, scope: string, settings: ExtractionSettings, now: Date, 
     const before = states();
     const answer = queue(db, scope, settings, now, requeue);
     const queued = [...states()].filter(([id, state]) => OPEN.has(state) && before.get(id) !== state);
-    measureOpen(db);
+    measureOpen(db, settings);
     return { ...answer, dry_run: previewOf(db, scope, settings, queued, before) };
   } finally {
     // SQLite may have rolled back on its own after an I/O or full-disk error; a second ROLLBACK would hide that error.

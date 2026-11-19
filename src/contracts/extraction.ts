@@ -332,6 +332,8 @@ export const Charge = z
   .object({
     cache_read: z.number().min(0),
     cache_write: z.number().min(0),
+    /** What a call charges for its input over the estimate of it (D450): `inputTokens` by this factor before a call. */
+    input_factor: z.number().min(1),
   })
   .strict();
 export type Charge = z.infer<typeof Charge>;

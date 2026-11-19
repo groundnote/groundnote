@@ -15,10 +15,9 @@ import {
 import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, type ExtractionSourceKind } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
-import { claimNeed, MAX_WINDOWS, neededWithRetry, type JobNeed } from "./estimate.js";
+import { inputFactorOf, claimNeed, MAX_WINDOWS, neededWithRetry, type JobNeed } from "./estimate.js";
 import { segmentsOf } from "./segments.js";
 import { chargedTokens, chargeOf } from "./usage.js";
-import { priceOf } from "../config/memory/prices.js";
 import { readSourceVersion } from "../domain/source-read.js";
 import { ExtractionListener } from "./listener.js";
 import { LEASE_EXPIRED } from "./ops-schemas.js";
@@ -284,7 +283,7 @@ export function recordNeed(db: Db, id: string, need: JobNeed, mark: string | nul
  * limit (D436). Counts characters only, once per job; a version that can no longer be read stays unmeasured and
  * reserves the limit until `prepare` ends it.
  */
-export function measureOpen(db: Db): number {
+export function measureOpen(db: Db, settings: ExtractionSettings): number {
   const rows = db
     .prepare("SELECT id, source_id, source_version FROM extraction_job WHERE need_tokens IS NULL AND state IN ('queued','retry_wait','budget')")
     .all() as { id: string; source_id: string; source_version: number }[];
@@ -292,7 +291,7 @@ export function measureOpen(db: Db): number {
   for (const row of rows) {
     const version = readSourceVersion(db, row.source_id, row.source_version);
     if (version === undefined) continue;
-    recordNeed(db, row.id, claimNeed(segmentsOf(version)));
+    recordNeed(db, row.id, claimNeed(segmentsOf(version), inputFactorOf(settings.memory.extraction.runner)));
     measured += 1;
   }
   return measured;
@@ -489,7 +488,7 @@ export function recordJobUsage(db: Db, id: string, usage: Usage, settings: Extra
     usage.cache_creation_input_tokens ?? null,
     usage.cost_usd,
     iso(now),
-    chargedTokens(usage, chargeOf(priceOf(settings.memory.extraction))),
+    chargedTokens(usage, chargeOf(settings.memory.extraction)),
   );
 }
 

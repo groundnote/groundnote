@@ -506,9 +506,10 @@ describe("a mail over its job limit (D436)", () => {
     expect(row.windows).toBeGreaterThan(200);
   });
 
-  it("claims an ordinary mail in a scope with 0.50 USD left: it reserves its need, not the default limit of 1 000 000 tokens (D436)", async () => {
-    // claude-sonnet-5-5 at 10 USD per million tokens: the limit would reserve 10 USD, the need of this mail a few cents.
-    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL }, budgets: { extraction_usd_month: 0.5 } }));
+  it("claims an ordinary mail in a scope with 1 USD left: it reserves its need, not the default limit of 1 000 000 tokens (D436)", async () => {
+    // claude-sonnet-5-5 at 10 USD per million tokens: the limit would reserve 10 USD, the need of this mail about half a
+    // dollar at the subscription runner's input factor (D450).
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL }, budgets: { extraction_usd_month: 1 } }));
     worlds.push(w);
     storeMail(w, [file("Abschlag Strom März: 84,00 EUR, fällig am 15.04.2026.", "text-layer")]);
     const [claimed] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
@@ -518,7 +519,7 @@ describe("a mail over its job limit (D436)", () => {
     expect(granted).toBeLessThan(1_000_000);
     const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
     expect(status.source_kinds.mail.reserve_usd_job).toBeGreaterThan(0);
-    expect(status.source_kinds.mail.reserve_usd_job).toBeLessThan(0.5);
+    expect(status.source_kinds.mail.reserve_usd_job).toBeLessThan(1);
   });
 
   it("keeps need_tokens and windows NULL for a job never claimed (scope 0045)", () => {
@@ -568,7 +569,8 @@ describe("the mail limit and the shape of the 18 failed mail jobs (D436)", () =>
   }
 
   it("takes max_tokens_per_job.mail on one path: config, the claim's grant, the error code, the probe and the status", async () => {
-    const LIMIT = 70_000;
+    // Above the need of the short mail at the subscription runner's input factor (D450).
+    const LIMIT = 150_000;
     const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: { mail: LIMIT } } }));
     worlds.push(w);
     const limits = w.settings.memory.extraction.max_tokens_per_job;

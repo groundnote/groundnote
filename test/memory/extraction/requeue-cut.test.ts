@@ -215,7 +215,7 @@ describe("what --dry-run counts is what the call queues and its claims would gra
     seedRest(w.db, hashes(w));
     const preview = extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true }).dry_run;
     extractionBackfill(w.db, "acme", w.settings, w.now.at);
-    measureOpen(w.db);
+    measureOpen(w.db, w.settings);
     const limit = w.settings.memory.extraction.max_tokens_per_job.jamie;
     const granted = queuedIds(w.db).reduce((sum, id) => sum + grantedTokens(needTokens(w.db, id), limit), 0);
     expect(preview?.need_tokens).toBe(granted);

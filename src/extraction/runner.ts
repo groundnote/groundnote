@@ -76,7 +76,7 @@ async function runWindows(
   // delivered as `not_called`, so the server ends the job as failed(token-limit:<limit>). What was spent counts as the
   // server charges it (D449), cache reads and writes at their price over the input price.
   for (const prompt of prompts) {
-    const input = inputTokens(prompt, schema);
+    const input = inputTokens(prompt, schema, charge.input_factor);
     const rest = left - chargedTokens(usage, charge) - input;
     if (rest <= 0) {
       outputs.push(null);

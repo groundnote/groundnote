@@ -8,20 +8,20 @@ const segment = (n: number, chars: number): NumberedSegment => ({ n, speaker: nu
 
 describe("the need of a job before its first call (D436)", () => {
   it("yields a fixed number for a fixed prompt: characters over EXTRACTION_CHARS_PER_TOKEN plus the expected output", () => {
-    const need = promptNeed([{ system: "s".repeat(3000), user: "u".repeat(6000) }], { type: "object" });
+    const need = promptNeed([{ system: "s".repeat(3000), user: "u".repeat(6000) }], { type: "object" }, 1);
     const schema = JSON.stringify({ type: "object" }).length;
     expect(need).toEqual({ tokens: Math.ceil((9000 + schema) / EXTRACTION_CHARS_PER_TOKEN) + OUTPUT_TOKENS_EXPECTED, largest: need.tokens, windows: 1 });
-    expect(promptNeed([{ system: "s".repeat(3000), user: "u".repeat(6000) }], { type: "object" })).toEqual(need);
+    expect(promptNeed([{ system: "s".repeat(3000), user: "u".repeat(6000) }], { type: "object" }, 1)).toEqual(need);
   });
 
   it("grows with the characters and counts every window, the largest once more for a retry", () => {
-    const small = textNeed([segment(1, 5000)]);
-    const larger = textNeed([segment(1, 9000)]);
+    const small = textNeed([segment(1, 5000)], 1);
+    const larger = textNeed([segment(1, 9000)], 1);
     expect(larger.tokens).toBeGreaterThan(small.tokens);
-    const two = textNeed([segment(1, (WINDOW_MAX_CHARS * 3) / 4), segment(2, (WINDOW_MAX_CHARS * 3) / 4)]);
+    const two = textNeed([segment(1, (WINDOW_MAX_CHARS * 3) / 4), segment(2, (WINDOW_MAX_CHARS * 3) / 4)], 1);
     expect(two.windows).toBe(2);
     expect(neededWithRetry(two)).toBe(two.tokens + two.largest);
-    expect(textNeed([])).toEqual({ tokens: 0, largest: 0, windows: 0 });
+    expect(textNeed([], 1)).toEqual({ tokens: 0, largest: 0, windows: 0 });
   });
 });
 

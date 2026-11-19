@@ -1,15 +1,19 @@
-import type { TokenPrice } from "../config/memory/prices.js";
+import { inputFactorOf } from "./estimate.js";
+import { priceOf, type TokenPrice } from "../config/memory/prices.js";
 import type { Charge, Usage } from "../contracts/extraction.js";
 
 /**
  * The charge of a price (D449): cache reads and writes over the input rate. A rate the price lacks is taken as
  * `listCostUsd` books it, reads at the input rate and writes at twice of it, so the charge is never below the cost.
  * Without a price, or with a free input that leaves no rate to relate to, every token counts in full, as before D449.
+ * The input factor is the runner's (D450).
  */
-export function chargeOf(price: TokenPrice | undefined): Charge {
+export function chargeOf(extraction: { model?: string | undefined; price?: TokenPrice | undefined; runner: "external" | "internal" }): Charge {
+  const price = priceOf(extraction);
+  const input_factor = inputFactorOf(extraction.runner);
   const input = price?.input_usd_per_mtok ?? 0;
-  if (price === undefined || input === 0) return { cache_read: 1, cache_write: 1 };
-  return { cache_read: (price.cache_read_usd_per_mtok ?? input) / input, cache_write: (price.cache_write_usd_per_mtok ?? 2 * input) / input };
+  if (price === undefined || input === 0) return { cache_read: 1, cache_write: 1, input_factor };
+  return { cache_read: (price.cache_read_usd_per_mtok ?? input) / input, cache_write: (price.cache_write_usd_per_mtok ?? 2 * input) / input, input_factor };
 }
 
 /**

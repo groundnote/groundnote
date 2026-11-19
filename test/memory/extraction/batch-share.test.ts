@@ -27,7 +27,7 @@ describe("the output share of a window in a batch (D436, R2)", () => {
   it("leaves a job of 3 windows of 20 000 characters in the batch with about the expected output per window", () => {
     const schema = outputSchema();
     const windows = [1, 2, 3].map((i) => ({ pack: pack(i, 3, 20_000), prompt: renderPrompt(pack(i, 3, 20_000)) }));
-    const granted = neededWithRetry(promptNeed(windows.map((w) => w.prompt), schema));
+    const granted = neededWithRetry(promptNeed(windows.map((w) => w.prompt), schema, 1));
     const share = batchWindowTokens({ max_tokens: granted, windows, output_schema: schema });
     expect(share).toBeGreaterThanOrEqual(Math.max(BATCH_MIN_WINDOW_TOKENS, OUTPUT_TOKENS_EXPECTED));
   });

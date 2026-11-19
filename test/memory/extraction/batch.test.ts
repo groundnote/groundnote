@@ -4,7 +4,7 @@ import type { Db } from "../../../src/db/connection.js";
 import { readSourceVersion } from "../../../src/domain/source-read.js";
 import { ANTHROPIC_BATCHES_URL, anthropicBatchClient } from "../../../src/extraction/anthropic-batch.js";
 import { BatchRunner, batchHealth } from "../../../src/extraction/batch.js";
-import { claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
+import { inputFactorOf, claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
 import { backfill, batchReservedUsd, requeueSecretRejected, reservationOf } from "../../../src/extraction/jobs.js";
 import { segmentsOf } from "../../../src/extraction/segments.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
@@ -197,7 +197,7 @@ function batchReservationOf(source: string, need?: number): number {
   const reserveUsd = reservationsUsd(w.settings.memory.extraction);
   if (reserveUsd === undefined) throw new Error("a model with a price expected");
   const limits = w.settings.memory.extraction.max_tokens_per_job;
-  return reservationOf({ reserveUsd, limits }, "jamie", need ?? neededWithRetry(claimNeed(segmentsOf(version)))) * BATCH_PRICE_FACTOR;
+  return reservationOf({ reserveUsd, limits }, "jamie", need ?? neededWithRetry(claimNeed(segmentsOf(version), inputFactorOf(w.settings.memory.extraction.runner)))) * BATCH_PRICE_FACTOR;
 }
 const later = (minutes: number): void => {
   w.now.at = new Date(w.now.at.getTime() + minutes * 60_000);

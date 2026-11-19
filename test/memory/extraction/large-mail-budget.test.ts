@@ -3,7 +3,7 @@ import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { finish, openReservationsUsd, recordJobUsage } from "../../../src/extraction/jobs.js";
-import { claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
+import { inputFactorOf, claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { segmentsOf } from "../../../src/extraction/segments.js";
 import { readSourceVersion } from "../../../src/domain/source-read.js";
@@ -38,7 +38,8 @@ function setup(model: string, limit?: number): World {
   const paid = w.db.prepare("SELECT id FROM extraction_job WHERE source_id = 'jamie:paid'").pluck().get() as string;
   finish(w.db, paid, { state: "empty" }, w.now.at);
   recordJobUsage(w.db, paid, { input_tokens: 1, output_tokens: 1, cost_usd: 6 }, w.settings, w.now.at);
-  const pdf = Array.from({ length: 20 }, (_, i) => PAGE(i)).join("\n\n").slice(0, 1_200_000);
+  // 600 000 characters need about 800 000 tokens at the subscription runner's input factor (D450): under the limit, over the rest.
+  const pdf = Array.from({ length: 20 }, (_, i) => PAGE(i)).join("\n\n").slice(0, 600_000);
   storeMail(w, "mail:<big@example.org>", "Anbei die Unterlagen.", [file(pdf)]);
   storeMail(w, "mail:<small@example.org>", "Bernd schickt bis Freitag die Preisliste.", []);
   seedMeeting(w.db, "jamie:small");
@@ -75,7 +76,7 @@ describe("a large mail that does not fit the rest of the month (D436, S1)", () =
     const version = readSourceVersion(w.db, "mail:<big@example.org>", 1);
     if (version === undefined) throw new Error("version expected");
     const held = w.db.prepare("SELECT need_tokens AS need, json_extract(outcome, '$.need') AS held FROM extraction_job WHERE source_id = ?").get("mail:<big@example.org>");
-    const need = neededWithRetry(claimNeed(segmentsOf(version)));
+    const need = neededWithRetry(claimNeed(segmentsOf(version), inputFactorOf(w.settings.memory.extraction.runner)));
     expect(held).toEqual({ need, held: need });
   });
 
