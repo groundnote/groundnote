@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { openAsks } from "../../src/approval/ask-queries.js";
 import { asksPage } from "../../src/approval/ask-views.js";
 import type { Viewer } from "../../src/approval/views.js";
@@ -8,7 +8,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake } from "../../src/decision/policy/intake.js";
-import { FIRST_MARK, followPair, followSentSightings, rerunTrust, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
+import { FIRST_MARK, followPair, followSentSightings, rerunTrust, twoSourcesNow, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -169,7 +169,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     expect(rerunTrust(db, "acme", context(c)).adopted).toEqual([`rule/${own}@3`]);
     // Review R2: the ask on the absorbed proposal names the new cause and the confirmed statement.
-    const asks = openAsks(db, "acme", NOW, "Europe/Berlin", { approval: c.approval, feeders: c.feeders });
+    const asks = openAsks(db, "acme", NOW, "Europe/Berlin", { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) });
     expect(asks.map((ask) => ask.undecidable)).toEqual([{ cause: "corroborated", by: own, sourceVersion: null }]);
     const page = String(await asksPage(VIEWER, "acme", asks, { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
     expect(page).toContain("Another source said the same independently, so it confirmed");
@@ -274,6 +274,45 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     file(same, c, LIEFERANT_MAIL, QUOTE_C);
     file(same, c, colleague, QUOTE_B);
     expect(rerunTrust(same, "acme", context(c)).held["indep-same-author"]).toBe(2);
+  });
+
+  it("V9b: the asks page asks the pair at reading, names the statement it would confirm, and why it fails", async () => {
+    const c = config();
+    const db = scope();
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
+    const asked = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
+    const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", reading).map((ask) => ({ bases: ask.bases, holds: ask.holds, confirms: ask.confirms }));
+    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    expect(shown()).toEqual([{ bases: ["two-no-second-source"], holds: false, confirms: null }]);
+    expect(await page()).toContain("No trust ground carries it: no other source says the same.");
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    expect(shown()).toEqual([{ bases: [], holds: true, confirms: own }]);
+    const html = await page();
+    expect(html).toContain(`The operator said the same in another source: the trust follow-up confirms <a href="/approval/rules/${own}">${own}</a>`);
+    // Read only: the page adopted nothing and stored no verdict.
+    expect([statusOf(db, own), statusOf(db, customer)]).toEqual(["proposed", "proposed"]);
+    expect(nothingStored(db)).toBe(0);
+  });
+
+  it("review R13 of V9: only pairs checked for independence count against the bound of five", () => {
+    const c = config();
+    const extra = (n: number, dmarc: string | null): MailSpec => ({ id: `mail:<v9-extra-${String(n)}@extra${String(n)}.example>`, from: `info@extra${String(n)}.example`, dmarc, text: `Hallo,\n${QUOTE_C}\nGruß` });
+    const unsupported = [1, 2, 3].map((n) => extra(n, `extra${String(n)}.example`));
+    const unknown = [4, 5, 6, 7, 8, 9].map((n) => extra(n, null));
+    const db = scope([...unsupported, ...unknown, ANNA_MAIL]);
+    for (const mail of unsupported) file(db, c, mail, QUOTE_C, false);
+    for (const mail of unknown) file(db, c, mail, QUOTE_C);
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    // Every independence check reads both sources once; count those reads.
+    const prepare = vi.spyOn(db, "prepare");
+    const answer = twoSourcesNow(db, "acme", own, context(c));
+    const reads = prepare.mock.calls.filter(([sql]) => sql.startsWith("SELECT id, kind, version, thread, sender, excerpt, feeder FROM current_source")).length;
+    prepare.mockRestore();
+    expect(answer).toEqual({ holds: false, basis: "two-not-supported" });
+    // Three unsupported partners took no slot, so five of the six with an unknown author were checked, not two.
+    expect(reads).toBe(5 * 2);
   });
 
   it("review R1: a third proposal of the statement holds the pair for a person (contra-duplicate)", () => {

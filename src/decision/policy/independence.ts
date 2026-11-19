@@ -29,7 +29,7 @@ export type IndependenceBasis =
   | "indep-conflict";
 
 /** `confirm`: the side whose statement the ground confirms, the operator's (security review V9, blocker 2). */
-export type IndependenceVerdict = { verdict: "independent"; basis: "indep-ok"; confirm: "a" | "b" } | { verdict: "dependent"; basis: IndependenceBasis };
+export type IndependenceVerdict = { verdict: "independent"; basis: "indep-ok"; confirm: "a" | "b" } | { verdict: "dependent"; basis: Exclude<IndependenceBasis, "indep-ok"> };
 
 interface SourceFacts {
   id: string;
@@ -89,7 +89,7 @@ function authorOf(db: Db, source: SourceFacts, quote: string, scope: string, set
 
 const domainOf = (address: string): string => address.slice(address.lastIndexOf("@") + 1);
 
-const dependent = (basis: IndependenceBasis): IndependenceVerdict => ({ verdict: "dependent", basis });
+const dependent = (basis: Exclude<IndependenceBasis, "indep-ok">): IndependenceVerdict => ({ verdict: "dependent", basis });
 
 /**
  * Whether two proposals of two sources say the same statement independently (§17.4). The cheap conditions come first

@@ -1,9 +1,9 @@
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
-import { followable } from "../decision/policy/trust-refresh.js";
+import { followable, statementSources, twoSourcesNow, type PairReading, type StatementSources } from "../decision/policy/trust-refresh.js";
 import { latestSourceVersion } from "../domain/source-read.js";
-import { dismissedByPerson, operatorSelf, type TrustSettings } from "../trust/grounds.js";
+import { dismissedByPerson, operatorSelf } from "../trust/grounds.js";
 import { supportedAt } from "../trust/supported.js";
 import { scopeKeyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
 import { replacedOf } from "../domain/provenance.js";
@@ -50,10 +50,12 @@ export interface OpenAskView extends AskView {
   trust: Trust | null;
   /** The mandatory exceptions of the newest classification up to the current version (approval-modes.md §5.4). */
   exceptions: string[];
-  /** Why the enabled trust ground fails now, asked at reading (§17.3, V8b); empty where none is enabled or it holds. */
+  /** Why each enabled trust ground fails now, asked at reading (§17.3, §17.4, V8b, V9b); empty where none is enabled or one holds. */
   bases: string[];
   /** The ground carries it now: the follow-up adopts it on its next run that reads it. */
   holds: boolean;
+  /** Where the ground `two-sources` holds by the operator's partner: the statement it confirms, keeping this one as its evidence. */
+  confirms: string | null;
   uses7d: number;
   undecidable: Undecidable | null;
 }
@@ -117,21 +119,35 @@ function isMandatory(exception: string): exception is MandatoryException {
   return (MANDATORY_EXCEPTIONS as readonly string[]).includes(exception);
 }
 
+type GroundsNow = Pick<OpenAskView, "bases" | "holds" | "confirms">;
+
+const NO_GROUND: GroundsNow = { bases: [], holds: false, confirms: null };
+
 /**
  * Why no trust ground carries the proposal now (architecture.md §17.6, V8b, coordinator 2026-11-19 option b): the grounds
  * asked again at reading, with the judge's kept `supported` of the source's current version, so a sighting or a
  * dismissal after intake shows at once. Nothing for a scope without a ground, a statement no longer proposed, or one
  * nobody can decide; `holds` when the ground carries it and the follow-up adopts it on its next run that reads it.
  */
-function groundsNow(db: Db, scope: string, ruleId: string, head: CurrentRow, exceptions: readonly string[], context: { trust: TrustSettings; keyed: KeyedReader }): { bases: string[]; holds: boolean } {
-  const { trust, keyed } = context;
+function groundsNow(db: Db, scope: string, ruleId: string, head: CurrentRow, exceptions: readonly string[], context: { trust: PairReading; keyed: KeyedReader; statements: () => StatementSources }): GroundsNow {
+  const { trust, keyed, statements } = context;
+  const grounds = trustGroundsOf(trust.approval, scope);
   // Only what the follow-up would read: an expired, waiting, replacing or decided proposal is never adopted by it.
-  if (!trustGroundsOf(trust.approval, scope).includes("operator-self") || !followable(db, ruleId)) return { bases: [], holds: false };
-  if (dismissedByPerson(db, ruleId)) return { bases: ["ask-dismissed"], holds: false };
-  const sourceVersion = latestSourceVersion(db, head.source_id);
-  const supported = sourceVersion !== undefined && supportedAt(db, ruleId, head.version, sourceVersion);
-  const verdict = operatorSelf(db, { scope, ruleId, source: { id: head.source_id, quote: head.quote }, exceptions: exceptions.filter(isMandatory), supported }, trust, keyed);
-  return verdict.holds ? { bases: [], holds: true } : { bases: [verdict.basis], holds: false };
+  if (grounds.length === 0 || !followable(db, ruleId)) return NO_GROUND;
+  if (dismissedByPerson(db, ruleId)) return { bases: ["ask-dismissed"], holds: false, confirms: null };
+  const bases: string[] = [];
+  if (grounds.includes("operator-self")) {
+    const sourceVersion = latestSourceVersion(db, head.source_id);
+    const supported = sourceVersion !== undefined && supportedAt(db, ruleId, head.version, sourceVersion);
+    const verdict = operatorSelf(db, { scope, ruleId, source: { id: head.source_id, quote: head.quote }, exceptions: exceptions.filter(isMandatory), supported }, trust, keyed);
+    if (verdict.holds) return { bases: [], holds: true, confirms: null };
+    bases.push(verdict.basis);
+  }
+  // The pair as the follow-up reads it (V9b); it may confirm the operator's partner and keep this one as its evidence.
+  const pair = grounds.includes("two-sources") ? twoSourcesNow(db, scope, ruleId, trust, statements()) : null;
+  if (pair?.holds === true) return { bases: [], holds: true, confirms: pair.confirms === ruleId ? null : pair.confirms };
+  if (pair !== null) bases.push(pair.basis);
+  return { bases, holds: false, confirms: null };
 }
 
 const HEAD_STATUSES: readonly string[] = ["confirmed", "proposed", "superseded"] satisfies HeadStatus[];
@@ -147,18 +163,25 @@ function trustOfHead(db: Db, ruleId: string, current: CurrentRow, undecidable: U
   return trustOf(current.status, basisOf(db, row), conflictsOf(db, ruleId, "all", keyed), shownExceptionsOf(db, row));
 }
 
+/** What the page reads of the instance to ask both grounds (§17.3, §17.4); `now` comes with the page. */
+export type AskReading = Omit<PairReading, "now">;
+
 /**
  * The open asks of one scope file, most used first (`uses_7d`, §17.7), then oldest, then by id. An ask on a statement
  * nobody can decide any more stays listed with its cause, so a person can dismiss it (S3 of V3a-1). One read of the
- * keyed statements and one of `search_log` serve the whole page (V2 S1), at most `ASK_SCOPE_OPEN` asks.
+ * keyed statements, one of `search_log` and one of the statement keys of the open proposals serve the whole page (V2 S1,
+ * V9b), at most `ASK_SCOPE_OPEN` asks.
  */
-export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: TrustSettings): OpenAskView[] {
+export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: AskReading): OpenAskView[] {
   const rows = db.prepare(`SELECT ${ASK_COLUMNS} FROM trust_ask WHERE closed_at IS NULL`).all() as AskRow[];
   const current = db.prepare(
     "SELECT c.version, c.status, c.statement, c.quote, c.said_at, c.source_id, s.link AS source_link FROM current_version c LEFT JOIN current_source s ON s.id = c.source_id WHERE c.rule_id = ?",
   );
   const keyed = scopeKeyedReader(db);
   const uses = usesOfRules(db, rows.map((row) => row.rule_id), now, zone);
+  // One read of the statement keys for the whole page, and only when an ask reaches the pair (V9b).
+  let read: StatementSources | undefined;
+  const statements = (): StatementSources => (read ??= statementSources(db, scope));
   const asks = rows.map((row): OpenAskView => {
     const head = current.get(row.rule_id) as CurrentRow;
     const undecidable = undecidableOf(db, row.rule_id, head);
@@ -176,7 +199,7 @@ export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: 
       },
       trust: trustOfHead(db, row.rule_id, head, undecidable, keyed),
       exceptions,
-      ...(undecidable === null ? groundsNow(db, scope, row.rule_id, head, exceptions, { trust, keyed }) : { bases: [], holds: false }),
+      ...(undecidable === null ? groundsNow(db, scope, row.rule_id, head, exceptions, { trust: { ...trust, now }, keyed, statements }) : NO_GROUND),
       uses7d: uses.get(row.rule_id) ?? 0,
       undecidable,
     };

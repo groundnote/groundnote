@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { checkAccess, logAccess } from "../auth/scope-check.js";
 import { ruleRef } from "../domain/ids.js";
+import { searchSettings } from "../domain/rules.js";
 import { ScopeName } from "../domain/schemas.js";
 import { callerOf } from "../http/route-context.js";
 import type { App, RouteDeps } from "../http/app.js";
@@ -43,7 +44,7 @@ export function registerAskPages(app: App, deps: RouteDeps): void {
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();
-    const asks = openAsks(db, scope, at, deps.config.zone, { approval: deps.config.approval, feeders: deps.config.feeders });
+    const asks = openAsks(db, scope, at, deps.config.zone, { approval: deps.config.approval, feeders: deps.config.feeders, search: searchSettings(deps.config), log: deps.log });
     const weekly = weeklyList([{ scope, db }], at, deps.config.zone, deps.config.public_url);
     logAccess([db], { caller, operation: "list_proposals", outcome: 200, crossScope: false, refs: [], at });
     return send(c, asksPage(viewer(caller, deps), scope, asks, weekly));
