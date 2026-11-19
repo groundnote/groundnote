@@ -8,7 +8,7 @@ import { ClaimedJob, ContextPack, ExtractionResult } from "../../../src/contract
 import { ApiResult, apiFormSchema, DETAILS_GUIDE, fromApiForm } from "../../../src/extraction/api-form.js";
 import { anthropicModel, apiSchema } from "../../../src/extraction/anthropic.js";
 import { CLAUDE_ARGS, claudeCliModel, parseCliAnswer } from "../../../src/extraction/claude-cli.js";
-import { inputTokens } from "../../../src/extraction/estimate.js";
+import { inputFactorOf, inputTokens } from "../../../src/extraction/estimate.js";
 import { chargeOf } from "../../../src/extraction/usage.js";
 import { health, measureOpen, reservationOf } from "../../../src/extraction/jobs.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
@@ -162,12 +162,16 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
   });
 
   it("takes the charge from the price of the configured model, and counts in full without a price (D449)", () => {
-    const external = { runner: "external" as const };
     // claude-opus-5-5: reads at 0.20 and writes at 5 of 4 USD per million; claude-sonnet-5-5: 0.20 and 2.50 of 2.
-    expect(chargeOf({ ...external, model: "claude-opus-5-5" })).toEqual({ cache_read: 0.05, cache_write: 1.25, input_factor: 2.4 });
-    expect(chargeOf({ ...external, model: "claude-sonnet-5-5" })).toEqual({ cache_read: 0.1, cache_write: 1.25, input_factor: 2.4 });
-    expect(chargeOf({ ...external, model: "unbekannt" })).toEqual({ cache_read: 1, cache_write: 1, input_factor: 2.4 });
-    expect(chargeOf({ runner: "internal", model: "claude-opus-5-5" }).input_factor).toBe(1);
+    expect(chargeOf({ model: "claude-opus-5-5" })).toEqual({ cache_read: 0.05, cache_write: 1.25 });
+    expect(chargeOf({ model: "claude-sonnet-5-5" })).toEqual({ cache_read: 0.1, cache_write: 1.25 });
+    expect(chargeOf({ model: "unbekannt" })).toEqual({ cache_read: 1, cache_write: 1 });
+  });
+
+  it("takes the input factor from the runner that calls the lane: the subscription runner's only on the live lane (D450, review R3)", () => {
+    expect(inputFactorOf("external", "live")).toBe(2.4);
+    expect(inputFactorOf("external", "batch")).toBe(1);
+    expect(inputFactorOf("internal", "live")).toBe(1);
   });
 
   it("grants the subscription runner what `claude -p` charges for a window read through the cache, so the retry of a refused output still runs (D450)", async () => {
@@ -197,7 +201,7 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
       seedMeeting(w.db, id, [1, 2, 3, 4, 5, 6].map(long));
       new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: id, version: 1, extract: true });
     }
-    measureOpen(w.db, w.settings);
+    measureOpen(w.db, "acme", w.settings);
     const reserveUsd = reservationsUsd(w.settings.memory.extraction);
     if (reserveUsd === undefined) throw new Error("a model with a price expected");
     const needs = w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().all() as number[];

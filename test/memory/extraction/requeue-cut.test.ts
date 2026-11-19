@@ -233,7 +233,7 @@ describe("what --dry-run counts is what the call queues and its claims would gra
     seedRest(w.db, hashes(w));
     const preview = extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true }).dry_run;
     extractionBackfill(w.db, "acme", w.settings, w.now.at);
-    measureOpen(w.db, w.settings);
+    measureOpen(w.db, "acme", w.settings);
     const limit = w.settings.memory.extraction.max_tokens_per_job.jamie;
     const granted = queuedIds(w.db).reduce((sum, id) => sum + grantedTokens(needTokens(w.db, id), limit), 0);
     expect(preview?.need_tokens).toBe(granted);
@@ -253,8 +253,10 @@ describe("what --dry-run counts is what the call queues and its claims would gra
   });
 
   it("prices a job of the batch lane at the batch price, as its claim reserves it", () => {
-    const live = world();
-    const batch = world(settingsWith({ scopes: { acme: { trait_keys: ["contact.preferred_channel"], extraction_batch: true } } }));
+    // The batch runner calls the API, so its lane is measured at the input factor of `internal` (D450, review R3).
+    const extraction = { enabled: true, model: MODEL, runner: "internal", api_key_env: "GROUNDNOTE_EXTRACTION_KEY", price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } };
+    const live = world(settingsWith({ extraction }));
+    const batch = world(settingsWith({ extraction, scopes: { acme: { trait_keys: ["contact.preferred_channel"], extraction_batch: true } } }));
     worlds.push(live, batch);
     seedRest(live.db, hashes(live));
     seedRest(batch.db, hashes(batch));

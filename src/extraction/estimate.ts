@@ -22,9 +22,12 @@ export const OUTPUT_TOKENS_EXPECTED = 4_000;
  */
 export const EXTERNAL_INPUT_FACTOR = 2.4;
 
-/** The input factor of a runner: the subscription runner's for `external`, 1 for the API of `internal` and the batch. */
-export function inputFactorOf(runner: "external" | "internal"): number {
-  return runner === "external" ? EXTERNAL_INPUT_FACTOR : 1;
+/**
+ * The input factor of the runner that calls a job: the subscription runner's for `external` on the live lane, 1 for the
+ * API of `internal` and of the batch runner, which calls the batch lane whatever runner serves the live one (review R3).
+ */
+export function inputFactorOf(runner: "external" | "internal", lane: "live" | "batch"): number {
+  return runner === "external" && lane === "live" ? EXTERNAL_INPUT_FACTOR : 1;
 }
 
 /** A claim holds at most this many windows (`ClaimedJob.windows`); a longer source waits as `job-limit` (D436). */

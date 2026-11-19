@@ -76,7 +76,7 @@ describe("a large mail that does not fit the rest of the month (D436, S1)", () =
     const version = readSourceVersion(w.db, "mail:<big@example.org>", 1);
     if (version === undefined) throw new Error("version expected");
     const held = w.db.prepare("SELECT need_tokens AS need, json_extract(outcome, '$.need') AS held FROM extraction_job WHERE source_id = ?").get("mail:<big@example.org>");
-    const need = neededWithRetry(claimNeed(segmentsOf(version), inputFactorOf(w.settings.memory.extraction.runner)));
+    const need = neededWithRetry(claimNeed(segmentsOf(version), inputFactorOf(w.settings.memory.extraction.runner, "live")));
     expect(held).toEqual({ need, held: need });
   });
 

@@ -35,7 +35,7 @@ function deliver(w: World, job: ClaimedJob, output: unknown, usage: Usage = USAG
 
 /** What the open job of `source` reserves at its claim (D436): its need measured from the text, at the price of its kind. */
 function reservation(w: World, source = SOURCE): number {
-  measureOpen(w.db, w.settings);
+  measureOpen(w.db, "acme", w.settings);
   const row = w.db
     .prepare("SELECT need_tokens AS need, (SELECT kind FROM source WHERE id = extraction_job.source_id) AS kind FROM extraction_job WHERE source_id = ?")
     .get(source) as { need: number; kind: ExtractionSourceKind };
@@ -434,7 +434,7 @@ describe("acceptance §2", () => {
     it("sends a claimed job back to budget when its exact need no longer fits the cap, and runs it once the cap has room (security finding jobs.ts)", async () => {
       const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
       // An estimate from the text far below what prepare measures, as candidates and the frame can make it.
-      measureOpen(w.db, w.settings);
+      measureOpen(w.db, "acme", w.settings);
       w.db.prepare("UPDATE extraction_job SET need_tokens = 1000").run();
       capAt(w, 2 * reservation(w));
       expect(await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);

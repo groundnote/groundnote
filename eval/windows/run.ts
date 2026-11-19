@@ -166,7 +166,7 @@ async function main(): Promise<void> {
   console.log(`mails ${String(mails.length)}, characters ${String(chars)}, planted ${String(planted)}, at a 20 000 seam ${String(seam.size)}`);
   for (const size of SIZES) {
     const windows = mails.flatMap((m) => built.get(`${String(size)} ${m.version.id}`) ?? []);
-    const needs = mails.map((m) => promptNeed((built.get(`${String(size)} ${m.version.id}`) ?? []).map((w) => renderPrompt(w.pack)), outputSchema(), inputFactorOf("internal")));
+    const needs = mails.map((m) => promptNeed((built.get(`${String(size)} ${m.version.id}`) ?? []).map((w) => renderPrompt(w.pack)), outputSchema(), inputFactorOf("internal", "live")));
     const need = needs.reduce((n, x) => n + neededWithRetry(x), 0);
     const estimate = price === undefined ? null : needs.reduce((n, x) => n + grantEstimateUsd(neededWithRetry(x), x.windows, price), 0);
     console.log(`windows ${String(size)}: ${String(windows.length)} windows, need_tokens ${String(need)}, estimate_usd ${estimate === null ? "n/a" : estimate.toFixed(2)}`);

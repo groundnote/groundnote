@@ -44,9 +44,11 @@ export interface JobRow {
   source_kind: ExtractionSourceKind;
   /** Scope 0045: what the job needs with one retry, NULL before it is measured (D436). */
   need_tokens: number | null;
+  /** Scope 0037: the lane the job waits on; it picks the runner that calls it and so its input factor (D450). */
+  lane: Lane;
 }
 
-const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at, need_tokens,
+const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at, need_tokens, lane,
   (SELECT kind FROM source WHERE id = extraction_job.source_id) AS source_kind`;
 
 /** The kind of a stored source; a job of a missing source or of `manual` breaks an invariant of intake. */
@@ -280,19 +282,27 @@ export function recordNeed(db: Db, id: string, need: JobNeed, mark: string | nul
 }
 
 /**
+ * The input factor of the runner that will call a job of `lane` (D450): the batch runner takes the `batch` lane while
+ * batch is on for the scope (D415), and the single claim takes every other job for the configured runner.
+ */
+export function inputFactorIn(settings: ExtractionSettings, scope: string, lane: Lane): number {
+  return inputFactorOf(settings.memory.extraction.runner, extractionBatchOn(settings.memory, scope) && lane === "batch" ? "batch" : "live");
+}
+
+/**
  * Measures the open jobs not measured yet from their text (`claimNeed`), so a claim reserves by need and not by the
  * limit (D436). Counts characters only, once per job; a version that can no longer be read stays unmeasured and
  * reserves the limit until `prepare` ends it.
  */
-export function measureOpen(db: Db, settings: ExtractionSettings): number {
+export function measureOpen(db: Db, scope: string, settings: ExtractionSettings): number {
   const rows = db
-    .prepare("SELECT id, source_id, source_version FROM extraction_job WHERE need_tokens IS NULL AND state IN ('queued','retry_wait','budget')")
-    .all() as { id: string; source_id: string; source_version: number }[];
+    .prepare("SELECT id, source_id, source_version, lane FROM extraction_job WHERE need_tokens IS NULL AND state IN ('queued','retry_wait','budget')")
+    .all() as { id: string; source_id: string; source_version: number; lane: Lane }[];
   let measured = 0;
   for (const row of rows) {
     const version = readSourceVersion(db, row.source_id, row.source_version);
     if (version === undefined) continue;
-    recordNeed(db, row.id, claimNeed(segmentsOf(version), inputFactorOf(settings.memory.extraction.runner)));
+    recordNeed(db, row.id, claimNeed(segmentsOf(version), inputFactorIn(settings, scope, row.lane)));
     measured += 1;
   }
   return measured;
@@ -762,7 +772,7 @@ export function requeueCut(db: Db, scope: string, settings: ExtractionSettings, 
   const lane: Lane = extractionBatchOn(settings.memory, scope) ? "batch" : "live";
   const listener = new ExtractionListener(settings, () => now);
   const limits = settings.memory.extraction.max_tokens_per_job;
-  const mark = estimateMark(inputFactorOf(settings.memory.extraction.runner));
+  const mark = estimateMark(inputFactorIn(settings, scope, lane));
   const tokenLimit = `${TOKEN_LIMIT}:[0-9]*`;
   const exhausted = `${TOKEN_ESTIMATE_EXHAUSTED}:[0-9]*`;
   return db.transaction(() => {

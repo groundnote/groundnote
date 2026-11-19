@@ -1,19 +1,19 @@
-import { inputFactorOf } from "./estimate.js";
 import { priceOf, type TokenPrice } from "../config/memory/prices.js";
 import type { Charge, Usage } from "../contracts/extraction.js";
+
+/** The part of a charge the price sets; the input factor is the calling runner's (`inputFactorOf`, D450). */
+export type CacheCharge = Pick<Charge, "cache_read" | "cache_write">;
 
 /**
  * The charge of a price (D449): cache reads and writes over the input rate. A rate the price lacks is taken as
  * `listCostUsd` books it, reads at the input rate and writes at twice of it, so the charge is never below the cost.
  * Without a price, or with a free input that leaves no rate to relate to, every token counts in full, as before D449.
- * The input factor is the runner's (D450).
  */
-export function chargeOf(extraction: { model?: string | undefined; price?: TokenPrice | undefined; runner: "external" | "internal" }): Charge {
+export function chargeOf(extraction: { model?: string | undefined; price?: TokenPrice | undefined }): CacheCharge {
   const price = priceOf(extraction);
-  const input_factor = inputFactorOf(extraction.runner);
   const input = price?.input_usd_per_mtok ?? 0;
-  if (price === undefined || input === 0) return { cache_read: 1, cache_write: 1, input_factor };
-  return { cache_read: (price.cache_read_usd_per_mtok ?? input) / input, cache_write: (price.cache_write_usd_per_mtok ?? 2 * input) / input, input_factor };
+  if (price === undefined || input === 0) return { cache_read: 1, cache_write: 1 };
+  return { cache_read: (price.cache_read_usd_per_mtok ?? input) / input, cache_write: (price.cache_write_usd_per_mtok ?? 2 * input) / input };
 }
 
 /**
@@ -21,7 +21,7 @@ export function chargeOf(extraction: { model?: string | undefined; price?: Token
  * and writes (`Usage`); counting them in full made the subscription runner, whose `claude -p` reads every prompt back
  * from the cache, spend a grant at the rate of uncached input although a read costs a tenth of it.
  */
-export function chargedTokens(usage: Pick<Usage, "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens">, charge: Charge): number {
+export function chargedTokens(usage: Pick<Usage, "input_tokens" | "output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens">, charge: CacheCharge): number {
   const read = usage.cache_read_input_tokens ?? 0;
   const write = usage.cache_creation_input_tokens ?? 0;
   return Math.ceil(usage.input_tokens - read - write + usage.output_tokens + read * charge.cache_read + write * charge.cache_write);

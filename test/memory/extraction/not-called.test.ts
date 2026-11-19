@@ -33,7 +33,7 @@ describe("a window without a model answer (D436, R3)", () => {
     const { w, job, lease } = await claimed();
     await w.service.deliver(job, ResultRequest.parse({ lease, windows: [{ index: 1, not_called: TOKEN_LIMIT }], usage: USAGE }));
     // The grant that ran out is the estimate, not the limit: the code names the mark of the estimate in force.
-    const mark = estimateMark(inputFactorOf(w.settings.memory.extraction.runner));
+    const mark = estimateMark(inputFactorOf(w.settings.memory.extraction.runner, "live"));
     expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe(JSON.stringify({ state: "failed", error: `${TOKEN_ESTIMATE_EXHAUSTED}:${String(mark)}` }));
   });
 });

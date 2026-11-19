@@ -5,7 +5,7 @@ import type { Db } from "../db/connection.js";
 import { hasTombstone } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
 import { BatchCallError, type BatchRequest, type BatchResult, type BatchStatus, type CollectedBatch, type ExtractionBatchClient } from "./anthropic-batch.js";
-import { inputFactorOf, inputTokens } from "./estimate.js";
+import { inputTokens } from "./estimate.js";
 import {
   batchFailure,
   errorClass,
@@ -97,8 +97,8 @@ export function customId(batch: string, job: string, window: number): string {
  * the job has left after its input (the single runner passes the rest on). The input is counted on the yardstick of the
  * grant (`inputTokens`, the estimate `prepare` measures by), so the share is not taken on a second scale (D436, R2).
  */
-export function batchWindowTokens(job: Pick<ClaimedJob, "max_tokens" | "windows" | "output_schema">): number {
-  const input = job.windows.reduce((n, w) => n + inputTokens(w.prompt, job.output_schema, inputFactorOf("internal")), 0);
+export function batchWindowTokens(job: Pick<ClaimedJob, "max_tokens" | "windows" | "output_schema" | "charge">): number {
+  const input = job.windows.reduce((n, w) => n + inputTokens(w.prompt, job.output_schema, job.charge.input_factor), 0);
   return Math.floor((job.max_tokens - input) / job.windows.length);
 }
 

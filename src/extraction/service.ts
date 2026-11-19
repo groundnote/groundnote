@@ -40,6 +40,7 @@ import {
   fitsCap,
   grantedTokens,
   holdForCap,
+  inputFactorIn,
   measureOpen,
   needTokens,
   recordJobUsage,
@@ -53,7 +54,7 @@ import {
   type LaneFilter,
   type Rejection,
 } from "./jobs.js";
-import { estimateMark, inputFactorOf, MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
+import { estimateMark, MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
 import { currentProfileHash, profileOf, providerAllowed, supersededHashes, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
@@ -163,7 +164,7 @@ export class ExtractionService {
       this.backfilled.add(`${scope} ${hash}`);
     }
     const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, limits: this.deps.settings.memory.extraction.max_tokens_per_job, zone: this.deps.settings.zone };
-    measureOpen(db, this.deps.settings);
+    measureOpen(db, scope, this.deps.settings);
     holdOverJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     releaseJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
@@ -205,7 +206,9 @@ export class ExtractionService {
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // Size first (D436): a mail may carry hundreds of millions of characters, so candidates are searched and packs
     // built only for a job its limit can carry; its text is never cut.
-    const early = claimNeed(segmentsOf(version), inputFactorOf(this.deps.settings.memory.extraction.runner));
+    // The runner that calls the job charges its input by its own factor (D450): the batch runner calls the API (R3).
+    const factor = inputFactorIn(this.deps.settings, scope, row.lane);
+    const early = claimNeed(segmentsOf(version), factor);
     if (early.windows > MAX_WINDOWS || neededWithRetry(early) > limit) {
       recordNeed(db, row.id, early, lease);
       holdForJobLimit(db, row.id, lease, neededWithRetry(early), now);
@@ -229,7 +232,7 @@ export class ExtractionService {
     const need = promptNeed(
       rendered.map((w) => w.prompt),
       schema,
-      inputFactorOf(this.deps.settings.memory.extraction.runner),
+      factor,
     );
     const exact = neededWithRetry(need);
     recordNeed(db, row.id, need, lease);
@@ -269,7 +272,7 @@ export class ExtractionService {
       lease: token,
       lease_until: leaseUntil,
       max_tokens: maxTokens,
-      charge: chargeOf(this.deps.settings.memory.extraction),
+      charge: { ...chargeOf(this.deps.settings.memory.extraction), input_factor: factor },
       model,
       windows: rendered.map(({ pack, prompt }) => ({ pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) })),
       output_schema: schema,
@@ -331,7 +334,7 @@ export class ExtractionService {
     // the limit that grant is the estimate, so the code names the estimate's mark, not the limit (D451). An empty output
     // is an invalid output like any other and takes the retry path.
     if (request.windows.some((w) => "not_called" in w)) {
-      const mark = estimateMark(inputFactorOf(this.deps.settings.memory.extraction.runner));
+      const mark = estimateMark(inputFactorIn(this.deps.settings, scope, row.lane));
       return this.ended(d, { state: "failed", error: `${TOKEN_ESTIMATE_EXHAUSTED}:${String(mark)}` });
     }
     const profile = profileOf(this.deps.settings);
