@@ -6047,7 +6047,7 @@ const Device = z.object({ host: AbsPath, container: AbsPath, permissions: z.stri
 const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), host_ip: z.string().max(45),
   host_port: z.string().regex(/^\d{1,5}$/) }).strict();
 const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
-const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
+const RepoDigest = z.string().regex(/^(?=[^@]{1,255}@)[a-z0-9][a-z0-9._-]*(?::[0-9]{1,5}(?=\/))?[a-z0-9./_-]*@sha256:[0-9a-f]{64}$/);   // D453
 const FileRefusal = z.enum(["not-regular", "unsafe-path", "too-large", "timeout", "unreadable", "unparsed"]);   // 4f-1b, below
 const KeyFile = z.object({ path: AbsPath, owner: Account.nullable(), mode: Mode.nullable(),
   keys: z.array(SshFingerprint).max(64), refused: FileRefusal.optional() }).strict();
