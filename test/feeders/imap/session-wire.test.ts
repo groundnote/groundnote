@@ -67,4 +67,41 @@ describe("realSession against imapflow on the wire", () => {
     await expect(realSession(feederOn(wire.port), SECRETS)).rejects.toMatchObject({ code: "imap-auth-failed" });
   });
 
+  // Security review V7a, S1: imapflow guesses `specialUse` from names; only the server's flag proves a Sent folder.
+  function listingServer(capabilities: string, entries: readonly string[]): Promise<Wire> {
+    return startServer([], {
+      answer: (tag, line, socket) => {
+        if (/^\S+ CAPABILITY$/i.test(line)) {
+          socket.write(`* CAPABILITY ${capabilities}\r\n${tag} OK done\r\n`);
+          return true;
+        }
+        if (/^\S+ LOGIN /i.test(line)) {
+          socket.write(`${tag} OK [CAPABILITY ${capabilities}] logged in\r\n`);
+          return true;
+        }
+        if (!/^\S+ LIST /i.test(line)) return false;
+        // The delimiter probe `LIST "" ""` names only the root.
+        if (/ LIST "" ""$/i.test(line)) {
+          socket.write(`* LIST (\\Noselect) "/" ""\r\n${tag} OK done\r\n`);
+          return true;
+        }
+        socket.write(`${entries.map((entry) => `* LIST ${entry}\r\n`).join("")}${tag} OK done\r\n`);
+        return true;
+      },
+    });
+  }
+
+  it("sentFolders: only a folder the server flags \\Sent under SPECIAL-USE, never one named like Sent", async () => {
+    wire = await listingServer("IMAP4rev1 SPECIAL-USE", ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren \\Sent) "/" "Outbox Archive"', '(\\HasNoChildren) "/" "Sent Items"', '(\\HasNoChildren) "/" "Gesendet"']);
+    const session = await realSession(feederOn(wire.port), SECRETS);
+    expect(await session.sentFolders()).toEqual(["Outbox Archive"]);
+    await session.close();
+  });
+
+  it("sentFolders: a server without SPECIAL-USE proves no folder, whatever its name", async () => {
+    wire = await listingServer("IMAP4rev1", ['(\\HasNoChildren) "/" "INBOX"', '(\\HasNoChildren) "/" "Sent"', '(\\HasNoChildren) "/" "Sent Items"']);
+    const session = await realSession(feederOn(wire.port), SECRETS);
+    expect(await session.sentFolders()).toEqual([]);
+    await session.close();
+  });
 });

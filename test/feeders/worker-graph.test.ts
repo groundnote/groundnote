@@ -21,6 +21,7 @@ import { ACCESS_TOKEN, CLIENT_SECRET, CLIENT_STATE, fakeGraph, GRAPH, GRAPH_ENV,
 
 const START = new Date("2026-11-05T12:00:00.000Z");
 const MINUTE = 60_000;
+const SENT_FOLDER_ID = "AAMkSentItemsFolder=";
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SOURCE = "mail:<mail-one@example.org>";
@@ -136,6 +137,7 @@ function harness(feeders: Record<string, unknown>[] = [graphFeeder()], start: Da
   const logs: string[] = [];
   const log = jsonLogger((line) => logs.push(line), clock);
   const fake = withPdfContent(fakeGraph());
+  const mailChanges = new Map<string, Record<string, unknown>>();
   let created = 0;
   fake.on("POST", "/subscriptions", () => json(subscriptionAnswer(`subscription-${String(++created)}`, new Date(now.getTime() + 10_080 * MINUTE))));
   const build = (list: Record<string, unknown>[], overrides: Record<string, unknown> = {}): FeederWorker => {
@@ -182,13 +184,17 @@ function harness(feeders: Record<string, unknown>[] = [graphFeeder()], start: Da
       enqueueOrRevive(stores.ops.db, { feeder: "graph-one", ...lifecycleJob(id, event) }, now);
     },
     mail: (changes = {}, id = MESSAGE_ID) => {
+      mailChanges.set(id, changes);
       fake.on("GET", mailPath(id), () => json(mailAnswer(changes)));
     },
     attachments: (answer = () => json(recording("graph-attachments.json")), id = MESSAGE_ID) => {
       fake.on("GET", `${mailPath(id)}/attachments`, answer);
     },
     inSent: (id, there = true) => {
-      fake.on("GET", `/users/${encodeURIComponent(MAILBOX)}/mailFolders/sentitems/messages/${encodeURIComponent(id)}`, () => (there ? json(JSON.stringify({ id })) : new Response(JSON.stringify({ error: { code: "ErrorItemNotFound" } }), { status: 404, headers: { "content-type": "application/json" } })));
+      // The fake answers by path, so the message route serves getMail and the `parentFolderId` question alike.
+      const changes = { ...mailChanges.get(id), id, parentFolderId: there ? SENT_FOLDER_ID : "AAMkInboxFolder=" };
+      fake.on("GET", mailPath(id), () => json(mailAnswer(changes)));
+      fake.on("GET", `/users/${encodeURIComponent(MAILBOX)}/mailFolders/sentitems`, () => json(JSON.stringify({ id: SENT_FOLDER_ID })));
     },
     dump: () => {
       const tables = stores.ops.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'feeder_%'").all() as { name: string }[];
@@ -708,7 +714,8 @@ describe("the same mail twice (§10.4)", () => {
       await h.worker.tick();
       expect(h.versions(), String(at)).toBe(1);
     }
-    expect(h.fake.to("GET", mailPath(SENT_ID))).toHaveLength(1);
+    // Fetched once, beside the one question for its folder (architecture.md §17.9 S2).
+    expect(h.fake.to("GET", mailPath(SENT_ID)).map((call) => new URL(call.url).searchParams.get("$select"))).toEqual([expect.not.stringContaining("parentFolderId"), "id,parentFolderId"]);
     expect(h.watches()[0]?.step).toBe(3);
   });
 

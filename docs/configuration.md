@@ -170,9 +170,9 @@ folder `sent` is Graph `sentitems`, a Gmail message with label `SENT` and withou
 by no feeder with its sent folder (`operator-mailbox-unread`: a Graph mailbox with `sentitems`, a Gmail feeder whose `labels`
 hold `SENT`, an IMAP feeder with a `sent` folder whose `username` is its `mailbox`), when a scope names `operator-self` without an operator mailbox
 (`trust-operator-without-mailbox`) and when it names a ground twice (`trust-duplicate`). Until the grounds are built (§17.10 V7,
-V9) the switch changes nothing. A note of the folder `sent` counts only with its proof: Graph asks the Sent folder for the
-message, the delegated Graph feeder lists that folder with the signed-in owner's token, Gmail's profile must name the
-configured mailbox, and the IMAP server must mark the folder `\Sent`; without the proof the mail is stored but not noted as
+V9) the switch changes nothing. A note of the folder `sent` counts only with its proof: Graph compares the
+message's folder id with the id of the Sent folder, the delegated Graph feeder lists that folder with the signed-in owner's token, Gmail's profile must name the
+configured mailbox, and the IMAP server must flag the folder `\Sent` itself (SPECIAL-USE, RFC 6154; a name like "Sent" is not enough); without the proof the mail is stored but not noted as
 sent. Notes written before this proof existed never count. An IMAP feeder notes only when its `username` is its `mailbox`.
 
 ```json

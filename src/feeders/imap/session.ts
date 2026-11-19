@@ -134,7 +134,9 @@ export async function realSession(feeder: ImapFeederConfig, secrets: ImapSecrets
     allUids: () => search("1:*"),
     async sentFolders() {
       const listed = await bounded(client, timeouts.commandMs, () => client.list(), "imap-command-failed");
-      return listed.filter((box) => box.specialUse === "\\Sent").map((box) => box.path);
+      // Only the server's own flag: imapflow also guesses `specialUse` from a folder name ("Sent Items", "Gesendet"),
+      // which proves nothing about the folder (security review V7a, S1).
+      return listed.filter((box) => box.specialUse === "\\Sent" && box.specialUseSource === "extension" && box.flags.has("\\Sent")).map((box) => box.path);
     },
     async fetchRaw(uid, maxBytes) {
       const sized = await bounded(client, timeouts.commandMs, () => client.fetchOne(String(uid), { uid: true, size: true }, { uid: true }), "imap-command-failed");

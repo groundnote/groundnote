@@ -10680,10 +10680,10 @@ leave the server.
   the literal required (the start refuses anything else), `groundnote doctor` shows the declaration (`operator-mailboxes`),
   and what breaks it (an agent, app, delegate or rule sending from that mailbox) stays residual R1, the declaration being
   the boundary as the ops token is for R5. A `sent` sighting carries its proof (scope 0056 `sighting-proof`, a trigger
-  refuses one without): the Graph worker asks `mailFolders/sentitems/messages/<id>` (`graph-folder`; the subscription
+  refuses one without): the Graph worker compares the message's `parentFolderId` with the id of `mailFolders/sentitems` (`graph-folder`; the subscription
   row alone is no longer trusted), the delegated Graph feeder lists the folder by its delta with the token bound to the
   mailbox (`graph-delta`), Gmail's profile names the configured mailbox (`gmail-account`, else no sent sighting and a
-  counter), and the IMAP server marks the folder `\Sent` by `LIST` (`imap-special-use`, RFC 6154, read once per pass).
+  counter), and the IMAP server marks the folder `\Sent` by `LIST` (`imap-special-use`, RFC 6154, read once per pass, only the server's own flag under SPECIAL-USE or XLIST, never imapflow's guess from a folder name; security review V7a, S1).
   Without the proof the mail is stored and not sighted as sent; a sighting of 0055 has no proof and never counts.
 - **S3 Independence.** 17.4; the same mail in two mailboxes is one source, forward and reply quote fail
   `indep-copy`, unknown authors fail. Residual R3: an internal author and an external one agreeing on a false fact.

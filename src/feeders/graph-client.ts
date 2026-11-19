@@ -134,7 +134,7 @@ export interface GraphClient {
   reauthorizeSubscription(id: string): Promise<GraphLookup<null>>;
   deleteSubscription(id: string): Promise<GraphLookup<null>>;
   getMail(mailbox: string, messageId: string): Promise<GraphLookup<GraphMail>>;
-  /** Whether the message lies in the mail folder now, asked of that folder (architecture.md §17.9 S2: the proof of a sighting). */
+  /** Whether the message lies in the mail folder now, by its `parentFolderId` against the folder's id (architecture.md §17.9 S2: the proof of a sighting). */
   messageInFolder(mailbox: string, folder: string, messageId: string): Promise<GraphAnswer<boolean>>;
   /** Every page, or a failure: a partial list never comes back. */
   listAttachments(mailbox: string, messageId: string): Promise<GraphLookup<GraphAttachment[]>>;
@@ -541,11 +541,15 @@ export function graphClient(options: { tokens: TokenSource; fetch: FetchLike; no
       return callParsed(`${messageUrl(mailbox, messageId)}?$select=${MAIL_SELECT}`, { method: "GET", prefer: MAIL_PREFER }, GraphMail);
     },
 
+    // The message's own `parentFolderId` against the id of the folder, both asked with the same id format: a folder in
+    // the path of an item request is not proven to be checked by Exchange (security review V7a, S2).
     async messageInFolder(mailbox, folder, messageId) {
-      const url = `${GRAPH_ROOT}users/${encodeURIComponent(mailbox)}/mailFolders/${encodeURIComponent(folder)}/messages/${encodeURIComponent(messageId)}?$select=id`;
-      const answer = await callParsed(url, { method: "GET", prefer: IMMUTABLE_ID }, z.object({ id: z.string() }));
-      if (answer.ok) return { ok: true, value: answer.value.id === messageId };
-      return answer.kind === "not-found" ? { ok: true, value: false } : answer;
+      const user = `${GRAPH_ROOT}users/${encodeURIComponent(mailbox)}`;
+      const target = await callParsed(`${user}/mailFolders/${encodeURIComponent(folder)}?$select=id`, { method: "GET", prefer: IMMUTABLE_ID }, z.object({ id: z.string().min(1) }));
+      if (!target.ok) return target.kind === "not-found" ? { ok: true, value: false } : target;
+      const message = await callParsed(`${user}/messages/${encodeURIComponent(messageId)}?$select=id,parentFolderId`, { method: "GET", prefer: IMMUTABLE_ID }, z.object({ id: z.string(), parentFolderId: z.string().min(1) }));
+      if (message.ok) return { ok: true, value: message.value.id === messageId && message.value.parentFolderId === target.value.id };
+      return message.kind === "not-found" ? { ok: true, value: false } : message;
     },
 
     async listAttachments(mailbox, messageId) {
