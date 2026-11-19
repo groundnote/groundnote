@@ -4,7 +4,7 @@ import type { Db } from "../../../src/db/connection.js";
 import { readSourceVersion } from "../../../src/domain/source-read.js";
 import { ANTHROPIC_BATCHES_URL, anthropicBatchClient } from "../../../src/extraction/anthropic-batch.js";
 import { BatchRunner, batchHealth } from "../../../src/extraction/batch.js";
-import { claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
+import { inputFactorOf, claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
 import { backfill, batchReservedUsd, requeueSecretRejected, reservationOf } from "../../../src/extraction/jobs.js";
 import { segmentsOf } from "../../../src/extraction/segments.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
@@ -197,13 +197,25 @@ function batchReservationOf(source: string, need?: number): number {
   const reserveUsd = reservationsUsd(w.settings.memory.extraction);
   if (reserveUsd === undefined) throw new Error("a model with a price expected");
   const limits = w.settings.memory.extraction.max_tokens_per_job;
-  return reservationOf({ reserveUsd, limits }, "jamie", need ?? neededWithRetry(claimNeed(segmentsOf(version)))) * BATCH_PRICE_FACTOR;
+  return reservationOf({ reserveUsd, limits }, "jamie", need ?? neededWithRetry(claimNeed(segmentsOf(version), inputFactorOf(w.settings.memory.extraction.runner, "batch")))) * BATCH_PRICE_FACTOR;
 }
 const later = (minutes: number): void => {
   w.now.at = new Date(w.now.at.getTime() + minutes * 60_000);
 };
 
 describe("the batch runner (D415)", () => {
+  it("measures and grants the batch lane at the API's input factor 1, also while the subscription runner serves the live lane (D450, review R3)", async () => {
+    const claimedWith = async (runner: "internal" | "external") => {
+      setup(batchSettings({ runner }));
+      const [job] = await w.service.claimBatch("acme", "batch", 1);
+      return { factor: job?.charge.input_factor, max_tokens: job?.max_tokens, need: needOf("jamie:m1") };
+    };
+    const internal = await claimedWith("internal");
+    w.close();
+    expect(await claimedWith("external")).toEqual(internal);
+    expect(internal.factor).toBe(1);
+  });
+
   it("submits the batch lane, collects once ended, delivers through deliver, books at the batch price and deletes", async () => {
     const api = setup();
     const runner = runnerOf(api);

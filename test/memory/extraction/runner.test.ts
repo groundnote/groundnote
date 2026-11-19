@@ -8,6 +8,8 @@ import { ClaimedJob, ContextPack, ExtractionResult } from "../../../src/contract
 import { ApiResult, apiFormSchema, DETAILS_GUIDE, fromApiForm } from "../../../src/extraction/api-form.js";
 import { anthropicModel, apiSchema } from "../../../src/extraction/anthropic.js";
 import { CLAUDE_ARGS, claudeCliModel, parseCliAnswer } from "../../../src/extraction/claude-cli.js";
+import { inputFactorOf, inputTokens } from "../../../src/extraction/estimate.js";
+import { chargeOf } from "../../../src/extraction/usage.js";
 import { health, measureOpen, reservationOf } from "../../../src/extraction/jobs.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
@@ -114,14 +116,15 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
   });
 
-  it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-limit (security findings runner.ts, jobs.ts)", async () => {
-    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
+  it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-estimate-exhausted below its limit (security findings runner.ts, jobs.ts; D451)", async () => {
+    // 104 000 is the mark of the estimate in force: 2 × (60 000 / 3 × 2.4 + 4 000), one window of WINDOW_MAX_CHARS with its retry.
+    const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 400_000 } }));
     worlds.push(w);
     const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(3600)}` });
     seedMeeting(w.db, SOURCE, [long(1), long(2)]);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
     const caps: number[] = [];
-    const call = { input_tokens: 99_000, output_tokens: 200, cost_usd: 0.01 };
+    const call = { input_tokens: 300_000, output_tokens: 200, cost_usd: 0.01 };
     const model = {
       complete: (_prompt: RenderedPrompt, limits: ModelLimits) => {
         caps.push(limits.maxTokens);
@@ -133,9 +136,61 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(granted).toBeLessThan(call.input_tokens + call.output_tokens);
     expect(caps).toHaveLength(1);
     expect(caps[0]).toBeLessThan(granted);
-    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-limit:100000"}');
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-estimate-exhausted:104000"}');
     const used = w.db.prepare("SELECT sum(input_tokens + output_tokens) FROM extraction_usage").pluck().get() as number;
     expect(used).toBeLessThanOrEqual(granted + call.input_tokens + call.output_tokens);
+  });
+
+  it("counts a call read back from the cache at the read price against the grant, so the retry of a refused output still runs (D449)", async () => {
+    const w = setup();
+    const need = () => w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().get() as number;
+    const answers = ["{}", JSON.stringify({ nothing_found: true })];
+    let read = 0;
+    const model = {
+      complete: () => {
+        // As `claude -p` reports it: the whole grant read from the cache, which costs a tenth of uncached input.
+        read = need();
+        const usage = { input_tokens: read + 100, output_tokens: 100, cache_read_input_tokens: read, cache_creation_input_tokens: 0, cost_usd: null };
+        return Promise.resolve({ text: answers.shift() ?? "{}", usage });
+      },
+    };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
+    expect(answers).toHaveLength(0);
+    expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
+    // claude-sonnet-5-5 reads at 0.2 of 2 USD per million: a tenth.
+    expect(w.db.prepare("SELECT sum(charged_tokens) FROM extraction_usage").pluck().get()).toBe(2 * (200 + Math.ceil(read / 10)));
+  });
+
+  it("takes the charge from the price of the configured model, and counts in full without a price (D449)", () => {
+    // claude-opus-5-5: reads at 0.20 and writes at 5 of 4 USD per million; claude-sonnet-5-5: 0.20 and 2.50 of 2.
+    expect(chargeOf({ model: "claude-opus-5-5" })).toEqual({ cache_read: 0.05, cache_write: 1.25 });
+    expect(chargeOf({ model: "claude-sonnet-5-5" })).toEqual({ cache_read: 0.1, cache_write: 1.25 });
+    expect(chargeOf({ model: "unbekannt" })).toEqual({ cache_read: 1, cache_write: 1 });
+  });
+
+  it("takes the input factor from the runner that calls the lane: the subscription runner's only on the live lane (D450, review R3)", () => {
+    expect(inputFactorOf("external", "live")).toBe(2.4);
+    expect(inputFactorOf("external", "batch")).toBe(1);
+    expect(inputFactorOf("internal", "live")).toBe(1);
+  });
+
+  it("grants the subscription runner what `claude -p` charges for a window read through the cache, so the retry of a refused output still runs (D450)", async () => {
+    const w = setup();
+    const answers = ["{}", JSON.stringify({ nothing_found: true })];
+    const model = {
+      complete: (prompt: RenderedPrompt, limits: ModelLimits) => {
+        // As measured with a cold cache (D450): the prompt written once and read back once, 1.75 and 1.68 times its estimate.
+        const estimate = inputTokens(prompt, limits.schema, 1);
+        const written = Math.ceil(estimate * 1.75);
+        const read = Math.ceil(estimate * 1.68);
+        const usage = { input_tokens: written + read + 4, output_tokens: 1_300, cache_read_input_tokens: read, cache_creation_input_tokens: written, cost_usd: null };
+        return Promise.resolve({ text: answers.shift() ?? "{}", usage });
+      },
+    };
+    expect(w.settings.memory.extraction.runner).toBe("external");
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "external", log }).tick(1)).toBe(1);
+    expect(answers).toHaveLength(0);
+    expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
   });
 
   it("keeps two parallel claims within the rest of the month when the model spends more than estimated: at most one call over each grant (security finding jobs.ts)", async () => {
@@ -146,7 +201,7 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
       seedMeeting(w.db, id, [1, 2, 3, 4, 5, 6].map(long));
       new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: id, version: 1, extract: true });
     }
-    measureOpen(w.db);
+    measureOpen(w.db, "acme", w.settings);
     const reserveUsd = reservationsUsd(w.settings.memory.extraction);
     if (reserveUsd === undefined) throw new Error("a model with a price expected");
     const needs = w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().all() as number[];
@@ -173,14 +228,14 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
   });
 
   it("delivers at the token limit, so the server books the usage and ends the job as failed(token-limit)", async () => {
-    const base = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 } });
+    const base = settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } });
     const w = world(base);
     worlds.push(w);
     seedMeeting(w.db);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
-    const model = { complete: () => Promise.resolve({ text: result(), usage: { input_tokens: 49_900, output_tokens: 200, cost_usd: 0.01 } }) };
+    const model = { complete: () => Promise.resolve({ text: result(), usage: { input_tokens: 99_900, output_tokens: 200, cost_usd: 0.01 } }) };
     expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
-    expect(w.db.prepare("SELECT state, outcome FROM extraction_job").get()).toEqual({ state: "failed", outcome: '{"state":"failed","error":"token-limit:50000"}' });
+    expect(w.db.prepare("SELECT state, outcome FROM extraction_job").get()).toEqual({ state: "failed", outcome: '{"state":"failed","error":"token-limit:100000"}' });
     expect(w.db.prepare("SELECT sum(cost_usd) AS usd FROM extraction_usage").get()).toEqual({ usd: 0.01 });
   });
 

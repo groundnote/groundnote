@@ -1,6 +1,7 @@
 import {
   DELIVER_FAILED,
   TOKEN_LIMIT,
+  TOKEN_ESTIMATE_EXHAUSTED,
   INVALID_OUTPUT_RETRIES,
   MAX_ENTRIES_HARD,
   MAX_ENTRIES_PER_SOURCE,
@@ -19,6 +20,7 @@ import { BATCH_PRICE_FACTOR, extractionBatchOn, extractionBudgetUsd, listCostUsd
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
+import { chargeOf } from "./usage.js";
 import { checkWindow, dedupeAcrossWindows, handlesOf, remedyOf, type CheckedEntry, type WindowFrame } from "./check.js";
 import {
   applyBudget,
@@ -38,6 +40,7 @@ import {
   fitsCap,
   grantedTokens,
   holdForCap,
+  inputFactorIn,
   measureOpen,
   needTokens,
   recordJobUsage,
@@ -51,7 +54,7 @@ import {
   type LaneFilter,
   type Rejection,
 } from "./jobs.js";
-import { MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
+import { estimateMark, MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
 import { currentProfileHash, profileOf, providerAllowed, supersededHashes, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
@@ -161,7 +164,7 @@ export class ExtractionService {
       this.backfilled.add(`${scope} ${hash}`);
     }
     const cap = { usd: extractionBudgetUsd(this.deps.settings.memory, scope), reserveUsd, limits: this.deps.settings.memory.extraction.max_tokens_per_job, zone: this.deps.settings.zone };
-    measureOpen(db);
+    measureOpen(db, scope, this.deps.settings);
     holdOverJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     releaseJobLimit(db, this.deps.settings.memory.extraction.max_tokens_per_job, now);
     if (applyBudget(db, cap, now, extractionBatchOn(this.deps.settings.memory, scope))) return [];
@@ -203,7 +206,9 @@ export class ExtractionService {
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // Size first (D436): a mail may carry hundreds of millions of characters, so candidates are searched and packs
     // built only for a job its limit can carry; its text is never cut.
-    const early = claimNeed(segmentsOf(version));
+    // The runner that calls the job charges its input by its own factor (D450): the batch runner calls the API (R3).
+    const factor = inputFactorIn(this.deps.settings, scope, row.lane);
+    const early = claimNeed(segmentsOf(version), factor);
     if (early.windows > MAX_WINDOWS || neededWithRetry(early) > limit) {
       recordNeed(db, row.id, early, lease);
       holdForJobLimit(db, row.id, lease, neededWithRetry(early), now);
@@ -227,6 +232,7 @@ export class ExtractionService {
     const need = promptNeed(
       rendered.map((w) => w.prompt),
       schema,
+      factor,
     );
     const exact = neededWithRetry(need);
     recordNeed(db, row.id, need, lease);
@@ -244,10 +250,14 @@ export class ExtractionService {
     const insert = db.prepare(
       "INSERT OR REPLACE INTO extraction_claim (job_id, source_id, window_index, window_count, first_segment, last_segment, refs, participants) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    // Exactly what the claim reserves (`grantedTokens`), less what earlier attempts of the job booked. Kept with the job,
+    // so the delivery can tell a grant the rest of the limit cut from the estimate (D451, review R2).
+    const maxTokens = Math.max(1, grantedTokens(exact, limit - tokensUsed(db, row.id)));
     // The frames go in only while this claim still holds the job; the lease, lengthened by the windows, checks it.
     const leaseUntil = db.transaction(() => {
       const until = extendLease(db, row.id, lease, leaseSecondsFor(this.leaseSeconds, rendered.length), this.deps.now());
       if (until === null) return null;
+      db.prepare("UPDATE extraction_job SET granted_tokens = ? WHERE id = ?").run(maxTokens, row.id);
       db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
       for (const { pack, bounds } of built.windows) {
         const refs = [...pack.candidates.map((c) => c.ref), ...(pack.previous?.entries.map((e) => e.ref) ?? [])];
@@ -259,13 +269,12 @@ export class ExtractionService {
       this.deps.log.info("extraction-lease-lost", { scope, job: row.id });
       return null;
     }
-    // Exactly what the claim reserves (`grantedTokens`), less what earlier attempts of the job booked.
-    const maxTokens = Math.max(1, grantedTokens(exact, limit - tokensUsed(db, row.id)));
     return {
       job: row.id,
       lease: token,
       lease_until: leaseUntil,
       max_tokens: maxTokens,
+      charge: { ...chargeOf(this.deps.settings.memory.extraction), input_factor: factor },
       model,
       windows: rendered.map(({ pack, prompt }) => ({ pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) })),
       output_schema: schema,
@@ -314,7 +323,7 @@ export class ExtractionService {
   private async delivered(d: Delivery, scope: string, frames: readonly ClaimFrame[], request: ResultRequest): Promise<DeliverAnswer> {
     const { db, row, now } = d;
     const jobId = row.id;
-    recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
+    recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings, now);
     this.deps.log.info("extraction-estimate", { scope, job: jobId, need: needTokens(db, jobId), booked: tokensUsed(db, jobId) });
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });
@@ -322,10 +331,17 @@ export class ExtractionService {
     if (hasNewerOwnVersion(db, row.source_id, row.source_version)) return this.ended(d, { state: "skipped", reason: "version-replaced" });
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
-    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`); an
-    // empty output is an invalid output like any other and takes the retry path.
-    if (tokensUsed(db, jobId) >= limit || request.windows.some((w) => "not_called" in w)) {
-      return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`). A grant
+    // the rest of the limit cut below the need with retry ran into the limit (review R2); else the grant was the
+    // estimate, so the code names the estimate's mark, not the limit (D451). A job claimed before scope 0058 holds no
+    // grant and is taken as granted its need. An empty output is an invalid output like any other and takes the retry path.
+    if (request.windows.some((w) => "not_called" in w)) {
+      if (row.granted_tokens !== null && row.need_tokens !== null && row.granted_tokens < row.need_tokens) {
+        return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+      }
+      const mark = estimateMark(inputFactorIn(this.deps.settings, scope, row.lane));
+      return this.ended(d, { state: "failed", error: `${TOKEN_ESTIMATE_EXHAUSTED}:${String(mark)}` });
     }
     const profile = profileOf(this.deps.settings);
     const segments = segmentsOf(version);
