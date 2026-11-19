@@ -24,7 +24,7 @@ import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
 import type { FeederConfig } from "../../config/feeders.js";
-import { operatorSelf, type GroundVerdict, type TrustSettings } from "../../trust/grounds.js";
+import { dismissedByPerson, operatorSelf, type GroundVerdict, type TrustSettings } from "../../trust/grounds.js";
 import type { ReleaseLinks } from "../../domain/release-links.js";
 
 export interface IntakeContext extends ProposeContext {
@@ -127,6 +127,8 @@ export function resolveWithLimit(
  */
 export function groundOf(db: Db, request: ProposalRequest, ruleId: string, classification: Classification, settings: TrustSettings & { supported: boolean }): GroundVerdict | null {
   if (!trustGroundsOf(settings.approval, request.scope).includes("operator-self")) return null;
+  // A person's no stops every ground, not one of them (architecture.md §17.3 condition 1a).
+  if (dismissedByPerson(db, ruleId)) return { holds: false, basis: "ask-dismissed" };
   const source = request.source.kind === "manual" ? null : { id: request.source.id, quote: request.source.quote };
   return operatorSelf(db, { scope: request.scope, ruleId, source, exceptions: classification.exceptions, supported: settings.supported }, settings);
 }

@@ -422,15 +422,23 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const relationDeps = { open, approval: config.approval, zone: config.zone, now, log, isWaiting: (ref: string) => proposals.isWaiting(ref), gate };
   const settler = new RelationSettler(relationDeps);
   const relationJudge = new ScopedRelationJudge({ rerank: deps.rerank, relationOn: (scope) => jevAllowed(config.memory, scope, "relation") });
+  // The trust follow-up of new sent sightings (architecture.md §17.5, V7c-2). A failure is logged and the pass goes on: held
+  // links and answers do not wait on it, and the mark stays, so the next pass reads the same page again.
+  const followSightings = (scope: string): void => {
+    try {
+      const adopted = proposals.followSentSightings(scope);
+      if (adopted.length === 0) return;
+      scopes.recordWrite(scope);
+      log.info("trust-follow-up", { scope, adopted: adopted.length });
+    } catch (error) {
+      log.error("trust-follow-up-failed", { scope, name: error instanceof Error ? error.name : typeof error });
+    }
+  };
   const passes = new Map<string, Promise<void>>();
   const pass = async (scope: string): Promise<void> => {
     if (!scopes.exists(scope)) return;
     await proposals.settleWaiting(scope);
-    const followed = proposals.followSentSightings(scope);
-    if (followed.length > 0) {
-      scopes.recordWrite(scope);
-      log.info("trust-follow-up", { scope, adopted: followed.length });
-    }
+    followSightings(scope);
     await askHeld(scope, relationDeps, relationJudge, settler);
     await applyAnswers(open(scope), scope, state);
   };

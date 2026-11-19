@@ -6,7 +6,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake, type IntakeResult } from "../../src/decision/policy/intake.js";
-import { rerunTrust, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
+import { FIRST_MARK, followSentSightings, rerunTrust, sentSightedSince, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -469,6 +469,42 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
     expect(port.followSentSightings("acme")).toEqual([`rule/${ruleId}@3`]);
     expect(port.followSentSightings("acme")).toEqual([]);
+  });
+
+  it("V7c-2 review R2: sentSightedSince reads proven sent sightings after the mark only, equal times not again", () => {
+    const db = scope({ folder: "received" });
+    insert(db, "source_sighting", { source_id: MAIL, source_version: 1, feeder: "feeder:other", mailbox: ANNA, folder: "received", first_seen_at: "2026-03-12T10:00:00.000Z", proof: null, text_form: null });
+    expect(sentSightedSince(db, "")).toEqual({ sources: [], until: null });
+    insert(db, "source_sighting", { source_id: MAIL, source_version: 1, feeder: FEEDER, mailbox: ANNA, folder: "sent", first_seen_at: "2026-03-12T11:00:00.000Z", proof: "gmail-account", text_form: "plain" });
+    expect(sentSightedSince(db, "")).toEqual({ sources: [MAIL], until: "2026-03-12T11:00:00.000Z" });
+    expect(sentSightedSince(db, "2026-03-12T11:00:00.000Z")).toEqual({ sources: [], until: null });
+  });
+
+  it("V7c-2 security review S2: one page a pass, the mark keeps the cursor, and a proposal held by the daily limit comes again", () => {
+    const db = scope();
+    const c = config();
+    const context = { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    for (let i = 0; i < TRUST_RERUN_LIMIT + 2; i += 1) {
+      addRule(db, { status: "proposed", statement: `Haken-Regel Nummer ${String(i)} für den Versand.`, sourceId: MAIL, quote: OWN_QUOTE, timestampS: null });
+    }
+    const first = followSentSightings(db, "acme", context, FIRST_MARK);
+    expect(first.mark.since).toBe("");
+    expect(first.mark.after).toBeGreaterThan(0);
+    const second = followSentSightings(db, "acme", context, first.mark);
+    expect(second.mark).toEqual({ since: NOW.toISOString(), after: 0 });
+    expect(followSentSightings(db, "acme", context, second.mark)).toEqual({ mark: second.mark, adopted: [] });
+  });
+
+  it("V7c-2 review R4: a proposal the daily limit holds keeps the mark, so the next pass reads it again", async () => {
+    const db = scope({ folder: "received" });
+    const limited = config({ max_auto_per_day: 0 });
+    await settled(db, limited, SUPPORTED);
+    sentLater(db);
+    const context = { now: NOW, search: searchSettings(limited), approval: limited.approval, feeders: limited.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    expect(followSentSightings(db, "acme", context, FIRST_MARK)).toEqual({ mark: FIRST_MARK, adopted: [] });
+    const open = config();
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    expect(followSentSightings(db, "acme", { ...context, approval: open.approval }, FIRST_MARK).adopted).toEqual([`rule/${ruleId}@3`]);
   });
 
   it("a scope without a ground reads nothing", async () => {

@@ -3,7 +3,7 @@ import type { EntryRef } from "../../contracts/kinds.js";
 import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
-import { followSentSightings } from "../../decision/policy/trust-refresh.js";
+import { FIRST_MARK, followSentSightings, type SightingMark } from "../../decision/policy/trust-refresh.js";
 import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
@@ -341,8 +341,8 @@ export class KindsProposalPort implements ProposalPort {
     })();
   }
 
-  /** Per scope, the newest `first_seen_at` of a sent sighting the follow-up read; empty after a start, so it reads all once. */
-  private readonly sightingMarks = new Map<string, string>();
+  /** Per scope, where the follow-up stands; {@link FIRST_MARK} after a start, so it reads every sighting once. */
+  private readonly sightingMarks = new Map<string, SightingMark>();
 
   /**
    * Trigger (a) of the trust follow-up (architecture.md §17.5, V7c-2): the open proposals of sources sighted as sent since
@@ -351,8 +351,8 @@ export class KindsProposalPort implements ProposalPort {
   followSentSightings(scope: string): string[] {
     const db = this.deps.open(scope);
     const context = this.deps.settleContext(scope);
-    const followed = followSentSightings(db, scope, { ...context, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) }, this.sightingMarks.get(scope) ?? "");
-    this.sightingMarks.set(scope, followed.until);
+    const followed = followSentSightings(db, scope, { ...context, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) }, this.sightingMarks.get(scope) ?? FIRST_MARK);
+    this.sightingMarks.set(scope, followed.mark);
     return followed.adopted;
   }
 

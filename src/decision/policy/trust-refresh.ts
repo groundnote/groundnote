@@ -78,19 +78,26 @@ export function sentSightedSince(db: Db, since: string): { sources: string[]; un
   return { sources: rows.map((row) => row.source_id), until };
 }
 
-/** The follow-up for the sources sighted as sent since `since`, page by page; answers the new mark. */
-export function followSentSightings(db: Db, scope: string, context: TrustRerunContext, since: string): { until: string; adopted: string[] } {
-  const sighted = sentSightedSince(db, since);
-  if (sighted.until === null) return { until: since, adopted: [] };
-  const adopted: string[] = [];
-  let after = 0;
-  for (;;) {
-    const answer = rerunTrust(db, scope, context, after, sighted.sources);
-    adopted.push(...answer.adopted);
-    if (answer.next_after === null) break;
-    after = answer.next_after;
-  }
-  return { until: sighted.until, adopted };
+/** Where the automatic follow-up of a scope stands: the sightings after `since`, the proposals after `after` in `rule.seq`. */
+export interface SightingMark {
+  since: string;
+  after: number;
+}
+
+export const FIRST_MARK: SightingMark = { since: "", after: 0 };
+
+/**
+ * One page of the follow-up for the sources sighted as sent since the mark (V7c security review S2: one page a pass, so a
+ * start never reads every proposal at once). The mark moves past the sightings only when the last page held nothing back
+ * for the daily limit, so such a proposal comes again on the next pass, not only on the operator's rerun.
+ */
+export function followSentSightings(db: Db, scope: string, context: TrustRerunContext, mark: SightingMark): { mark: SightingMark; adopted: string[] } {
+  const sighted = sentSightedSince(db, mark.since);
+  if (sighted.until === null) return { mark, adopted: [] };
+  const answer = rerunTrust(db, scope, context, mark.after, sighted.sources);
+  if (answer.next_after !== null) return { mark: { since: mark.since, after: answer.next_after }, adopted: answer.adopted };
+  if ((answer.held["daily-limit"] ?? 0) > 0) return { mark: { since: mark.since, after: 0 }, adopted: answer.adopted };
+  return { mark: { since: sighted.until, after: 0 }, adopted: answer.adopted };
 }
 
 function rerunOne(db: Db, scope: string, row: StoredRow, context: TrustRerunContext, onLimit: (count: number) => void): { ref: string; reason?: never } | { ref: null; reason: string } {

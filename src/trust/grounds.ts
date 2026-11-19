@@ -105,7 +105,6 @@ export function dismissedByPerson(db: Db, ruleId: string): boolean {
  */
 export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSettings): GroundVerdict {
   if (!trustGroundsOf(settings.approval, question.scope).includes("operator-self")) return { holds: false, basis: "self-off" };
-  if (dismissedByPerson(db, question.ruleId)) return { holds: false, basis: "ask-dismissed" };
   const { source } = question;
   const row = source === null ? undefined : (db.prepare("SELECT kind, version, sender, excerpt FROM current_source WHERE id = ?").get(source.id) as MailRow | undefined);
   if (source === null || row?.kind !== "mail") return { holds: false, basis: "self-not-mail" };

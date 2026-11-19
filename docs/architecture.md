@@ -10469,10 +10469,18 @@ to review was confirmed once and needs a person.
 
 As built (V7c-2, 2026-11-19): trigger (a) runs in every pass of the memory runtime (`kick`, after a commit and on the
 timer), after the waiting proposals are settled: `KindsProposalPort.followSentSightings` reads the sources with a proven
-`sent` sighting first seen after the scope's mark (`sentSightedSince`, `src/decision/policy/trust-refresh.ts`) and runs
-`rerunTrust` over their open proposals, page by page; the mark lives in the process, so a start reads every sighting once,
-and a sighting stored in the same millisecond as the mark after it was read waits for the operator's rerun. Not in the
+`sent` sighting first seen after the scope's mark (`sentSightedSince`, `src/decision/policy/trust-refresh.ts`, index
+`source_sighting_sent_seen` of scope 0063) and runs one page of `rerunTrust` over their open proposals a pass
+(`followSentSightings`; security review S2). The mark (`SightingMark`: the sightings' time and the page's `rule.seq`)
+lives in the process, so a start reads every sighting once; it moves past the sightings only after the last page and only
+when no proposal was held for the daily limit, so such a proposal comes again on the next pass. A sighting stored in the
+same millisecond as the mark after it was read, or after the clock went back, waits for the operator's rerun. A failure
+of the follow-up is logged (`trust-follow-up-failed`) and the pass goes on with held links and answers. Not in the
 feeder's store transaction: the quality gate and the release of links come with the memory runtime, not with the feeders.
+Condition 1a sits in `groundOf` (`src/decision/policy/intake.ts`), before any ground. Residual R10: the stop holds the
+rule id and its version; the same statement filed again under a new id is a duplicate of the open proposal
+(`contra-duplicate`, a mandatory exception) as long as that one is open, but after its expiry (D393) or worded below the
+duplicate coverage a judge's `supported` and a sighting may adopt it.
 
 ```sql
 -- V7c-1, scope 0062
