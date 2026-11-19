@@ -269,7 +269,7 @@ export function createApp(deps: AppDeps): App {
   registerStructure(app, routeDeps);
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);
-  registerAskPages(app, routeDeps);
+  registerAskPages(app, routeDeps, memory.gate);
   registerRedactionPages(app, routeDeps);
   registerIdentityPages(app, routeDeps);
   registerExpiredPages(app, routeDeps);

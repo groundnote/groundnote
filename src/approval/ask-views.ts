@@ -1,6 +1,7 @@
 import { html } from "hono/html";
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approval.js";
 import { neutralize } from "../security/untrusted.js";
+import type { TwoSourcesBasis } from "../decision/policy/trust-refresh.js";
 import type { OperatorSelfBasis } from "../trust/grounds.js";
 import type { TrustBasis, TrustLevel } from "../trust/schemas.js";
 import type { WeeklyItem, WeeklyList } from "../trust/weekly-schemas.js";
@@ -43,13 +44,38 @@ const GROUND_FAILED: Readonly<Record<Exclude<OperatorSelfBasis, MandatoryExcepti
   "self-conflict": "another statement opposes it",
 };
 
+/** Why `two-sources` fails (architecture.md §17.4, V9b), in a person's words. */
+const PAIR_FAILED: Readonly<Record<Exclude<TwoSourcesBasis, `indep-exception-${string}` | "ask-dismissed">, string>> = {
+  "two-off": "the scope does not trust two sources",
+  "two-no-second-source": "no other source says the same",
+  "two-not-supported": "the quote judge did not find both statements supported by their quotes",
+  "two-partner-dismissed": "a person dismissed a request about the other statement",
+  "indep-same-source": "both come from one source",
+  "indep-same-thread": "both come from one mail thread",
+  "indep-copy": "one source quotes the other",
+  "indep-author-unknown": "the author of one of them is not known",
+  "indep-same-author": "both come from the same author",
+  "indep-external-only": "neither comes from the operator",
+  "indep-injection": "one of the sources carries an injection signal",
+  "indep-conflict": "another statement opposes it",
+};
+
 function isKnownGround(basis: string): basis is keyof typeof GROUND_FAILED {
   return Object.hasOwn(GROUND_FAILED, basis);
 }
 
+function isKnownPairBasis(basis: string): basis is keyof typeof PAIR_FAILED {
+  return Object.hasOwn(PAIR_FAILED, basis);
+}
+
+const PAIR_EXCEPTION = "indep-exception-";
+
 export function groundFailed(basis: string): string | null {
   if ((MANDATORY_EXCEPTIONS as readonly string[]).includes(basis)) return null;
-  return isKnownGround(basis) ? GROUND_FAILED[basis] : basis;
+  if (isKnownGround(basis)) return GROUND_FAILED[basis];
+  if (isKnownPairBasis(basis)) return PAIR_FAILED[basis];
+  if (basis.startsWith(PAIR_EXCEPTION)) return `one of the two statements is held for a person (${basis.slice(PAIR_EXCEPTION.length)})`;
+  return basis;
 }
 
 /** Why nobody can decide it, in the words of the rule page's notice (`replacedNotice`) for a replaced proposal. */
@@ -111,7 +137,9 @@ function whyUnconfirmed(ask: OpenAskView): Html {
   const held = ask.exceptions.length === 0 ? html`` : html` Held for a person: ${ask.exceptions.join(", ")}.`;
   const failed = ask.bases.map(groundFailed).filter((text): text is string => text !== null);
   const grounds = ask.holds
-    ? html` A trust ground carries it now: the trust follow-up adopts it after the next sighting in the Sent folder or <code>groundnote trust rerun</code>, within the daily limit, unless a person decides first.`
+    ? ask.confirms === null
+      ? html` A trust ground carries it now: the trust follow-up adopts it after the next sighting in the Sent folder or <code>groundnote trust rerun</code>, within the daily limit, unless a person decides first.`
+      : html` The operator said the same in another source: the trust follow-up confirms <a href="${ruleHref(ask.confirms)}">${ask.confirms}</a> on <code>groundnote trust rerun</code> or the next sighting, within the daily limit, and keeps this one as its evidence, unless a person decides first.`
     : failed.length === 0
       ? html``
       : html` No trust ground carries it: ${failed.join("; ")}.`;
