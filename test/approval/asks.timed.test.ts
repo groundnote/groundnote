@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openAsks } from "../../src/approval/ask-queries.js";
+import { ApprovalConfig } from "../../src/config/approval.js";
 import { ASK_SCOPE_OPEN } from "../../src/trust/asks.js";
 import { largeScope } from "../trust/conflicts-fixtures.js";
 import { insert, NOW } from "../support/db.js";
@@ -31,9 +32,13 @@ describe("the asks page takes bounded time (§17.6, §17.7)", () => {
       }
     })();
     const before = referenceRuns(wall);
-    const { value, ms } = timed(() => openAsks(acme, NOW, "Europe/Berlin"));
+    // With `operator-self` on, so the ground is asked for every ask at reading (V8b review R2).
+    const trust = { approval: ApprovalConfig.parse({ mode: "manual", operator_mailboxes: [{ address: "anna@example.org", senders: "person-only" }], scopes: { acme: { mode: "manual", trust: ["operator-self"] } } }), feeders: [] };
+    const { value, ms } = timed(() => openAsks(acme, "acme", NOW, "Europe/Berlin", trust));
     const limit = timing(ms, wall, before);
     expect(value).toHaveLength(ASK_SCOPE_OPEN);
+    // The ground was asked for every ask; the fixture holds no mail, so it stops at condition 2 (review R7).
+    expect(value.every((ask) => ask.bases[0] === "self-not-mail")).toBe(true);
     expect(value.every((ask, i) => i === 0 || (value[i - 1]?.uses7d ?? 0) >= ask.uses7d)).toBe(true);
     expectWithinLimit(limit, LIMIT_MS);
   });

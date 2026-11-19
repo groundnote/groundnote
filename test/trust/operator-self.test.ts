@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { openAsks } from "../../src/approval/ask-queries.js";
+import { asksPage } from "../../src/approval/ask-views.js";
+import type { Viewer } from "../../src/approval/views.js";
+import { ApprovalConfig } from "../../src/config/approval.js";
 import type { Config } from "../../src/config/file.js";
+import { expireProposals } from "../../src/decision/policy/expire.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { QuoteSupportVerdict } from "../../src/contracts/extraction.js";
 import { EntryProposalBody } from "../../src/contracts/kinds.js";
@@ -25,6 +30,7 @@ import { validConfig } from "../support/config.js";
 // `supported` (coordinator 2026-11-19, option A). Every mail, address and statement is invented.
 
 const ANNA = "anna@example.org";
+const VIEWER: Viewer = { identity: ANNA, csrf: "erfundenes-csrf", canSignOut: false, canRedact: () => false, zone: "Europe/Berlin", today: "2026-03-12", grantLabel: (id) => id };
 const FEEDER = "feeder:gmail-one";
 const MAIL = "mail:<v7b-0001@example.org>";
 const OWN_QUOTE = "Ab sofort liefern wir schwarze Haken nur noch einzeln verpackt aus.";
@@ -451,6 +457,46 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const stored = storeSource(db, newer, { feeder: FEEDER, now: later });
     if (!stored.ok) throw new Error(stored.conflict);
     expect(dismissedByPerson(db, ruleId)).toBe(false);
+  });
+
+  it("V8b (coordinator 2026-11-19, option b): the asks page asks the ground at reading, not the stored reason of intake", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, SUPPORTED);
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    const first = openAsk(db, { ruleId, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!first.ok) throw new Error(JSON.stringify(first.refusal));
+    const trust = { approval: c.approval, feeders: c.feeders };
+    const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ({ bases: ask.bases, holds: ask.holds }));
+    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    expect(shown()).toEqual([{ bases: ["self-no-sighting"], holds: false }]);
+    expect(await page()).toContain("No trust ground carries it: the mail was not seen in the operator&#39;s Sent folder.");
+    sentLater(db);
+    // Stored at intake, and stale now: the mail has been seen in the Sent folder since.
+    expect(db.prepare("SELECT trust_bases FROM classification WHERE rule_id = ? ORDER BY id DESC LIMIT 1").pluck().get(ruleId)).toBe('["self-no-sighting"]');
+    expect(shown()).toEqual([{ bases: [], holds: true }]);
+    expect(await page()).toContain('data-holds="yes"');
+    expect(await page()).toContain("the trust follow-up adopts it after the next sighting in the Sent folder");
+    expect(dismissAsk(db, first.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    const later = new Date(NOW.getTime() + 8 * 86_400_000);
+    const second = openAsk(db, { ruleId, version: 1, askedBy: "agent:2", kind: "agent", reason: "Brauche die Regel erneut", now: later, zone: "Europe/Berlin" });
+    if (!second.ok) throw new Error(JSON.stringify(second.refusal));
+    expect(shown()).toEqual([{ bases: ["ask-dismissed"], holds: false }]);
+    expect(openAsks(db, "acme", NOW, "Europe/Berlin", { approval: undefined, feeders: [] }).map((ask) => ask.bases)).toEqual([[]]);
+  });
+
+  it("V8b review R1: the page promises no adoption for a proposal the follow-up never reads (expired)", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, SUPPORTED);
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    const asked = openAsk(db, { ruleId, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    sentLater(db);
+    const trust = { approval: c.approval, feeders: c.feeders };
+    expect(openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ask.holds)).toEqual([true]);
+    expect(expireProposals(db, ApprovalConfig.parse({ mode: "manual" }), new Date(NOW.getTime() + 15 * 86_400_000))).toBe(1);
+    expect(openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ({ bases: ask.bases, holds: ask.holds }))).toEqual([{ bases: [], holds: false }]);
   });
 
   it("V7c-2: a later sent sighting adopts on the next pass, once; a received one and a pass without news read nothing", async () => {

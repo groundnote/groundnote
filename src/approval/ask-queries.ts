@@ -1,5 +1,10 @@
+import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
+import { followable } from "../decision/policy/trust-refresh.js";
+import { latestSourceVersion } from "../domain/source-read.js";
+import { dismissedByPerson, operatorSelf, type TrustSettings } from "../trust/grounds.js";
+import { supportedAt } from "../trust/supported.js";
 import { scopeKeyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
 import { replacedOf } from "../domain/provenance.js";
 import { tombstoneOf } from "../domain/redacted.js";
@@ -44,8 +49,10 @@ export interface OpenAskView extends AskView {
   trust: Trust | null;
   /** The mandatory exceptions of the newest classification up to the current version (approval-modes.md §5.4). */
   exceptions: string[];
-  /** Why each enabled trust ground failed, from the same classification (`trust_bases`, §17.3, V7c-3); empty where none was asked. */
-  trustBases: string[];
+  /** Why the enabled trust ground fails now, asked at reading (§17.3, V8b); empty where none is enabled or it holds. */
+  bases: string[];
+  /** The ground carries it now: the follow-up adopts it on its next run that reads it. */
+  holds: boolean;
   uses7d: number;
   undecidable: Undecidable | null;
 }
@@ -96,12 +103,32 @@ function undecidableOf(db: Db, ruleId: string, current: CurrentRow): Undecidable
   return replaced === null ? null : { cause: replaced.cause, by: replaced.by, sourceVersion: replaced.source_version };
 }
 
-/** The mandatory exceptions and the trust bases of the newest classification up to `version`. */
-function classifiedOf(db: Db, ruleId: string, version: number): { exceptions: string[]; trustBases: string[] } {
-  const stored = db.prepare("SELECT exceptions, trust_bases FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1").get(ruleId, version) as
-    | { exceptions: string; trust_bases: string }
+function exceptionsOf(db: Db, ruleId: string, version: number): string[] {
+  const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1").pluck().get(ruleId, version) as
+    | string
     | undefined;
-  return stored === undefined ? { exceptions: [], trustBases: [] } : { exceptions: JSON.parse(stored.exceptions) as string[], trustBases: JSON.parse(stored.trust_bases) as string[] };
+  return stored === undefined ? [] : (JSON.parse(stored) as string[]);
+}
+
+function isMandatory(exception: string): exception is MandatoryException {
+  return (MANDATORY_EXCEPTIONS as readonly string[]).includes(exception);
+}
+
+/**
+ * Why no trust ground carries the proposal now (architecture.md §17.6, V8b, coordinator 2026-11-19 option b): the grounds
+ * asked again at reading, with the judge's kept `supported` of the source's current version, so a sighting or a
+ * dismissal after intake shows at once. Nothing for a scope without a ground, a statement no longer proposed, or one
+ * nobody can decide; `holds` when the ground carries it and the follow-up adopts it on its next run that reads it.
+ */
+function groundsNow(db: Db, scope: string, ruleId: string, head: CurrentRow, exceptions: readonly string[], context: { trust: TrustSettings; keyed: KeyedReader }): { bases: string[]; holds: boolean } {
+  const { trust, keyed } = context;
+  // Only what the follow-up would read: an expired, waiting, replacing or decided proposal is never adopted by it.
+  if (!trustGroundsOf(trust.approval, scope).includes("operator-self") || !followable(db, ruleId)) return { bases: [], holds: false };
+  if (dismissedByPerson(db, ruleId)) return { bases: ["ask-dismissed"], holds: false };
+  const sourceVersion = latestSourceVersion(db, head.source_id);
+  const supported = sourceVersion !== undefined && supportedAt(db, ruleId, head.version, sourceVersion);
+  const verdict = operatorSelf(db, { scope, ruleId, source: { id: head.source_id, quote: head.quote }, exceptions: exceptions.filter(isMandatory), supported }, trust, keyed);
+  return verdict.holds ? { bases: [], holds: true } : { bases: [verdict.basis], holds: false };
 }
 
 const HEAD_STATUSES: readonly string[] = ["confirmed", "proposed", "superseded"] satisfies HeadStatus[];
@@ -122,7 +149,7 @@ function trustOfHead(db: Db, ruleId: string, current: CurrentRow, undecidable: U
  * nobody can decide any more stays listed with its cause, so a person can dismiss it (S3 of V3a-1). One read of the
  * keyed statements and one of `search_log` serve the whole page (V2 S1), at most `ASK_SCOPE_OPEN` asks.
  */
-export function openAsks(db: Db, now: Date, zone: string): OpenAskView[] {
+export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: TrustSettings): OpenAskView[] {
   const rows = db.prepare(`SELECT ${ASK_COLUMNS} FROM trust_ask WHERE closed_at IS NULL`).all() as AskRow[];
   const current = db.prepare(
     "SELECT c.version, c.status, c.statement, c.quote, c.said_at, c.source_id, s.link AS source_link FROM current_version c LEFT JOIN current_source s ON s.id = c.source_id WHERE c.rule_id = ?",
@@ -132,6 +159,7 @@ export function openAsks(db: Db, now: Date, zone: string): OpenAskView[] {
   const asks = rows.map((row): OpenAskView => {
     const head = current.get(row.rule_id) as CurrentRow;
     const undecidable = undecidableOf(db, row.rule_id, head);
+    const exceptions = exceptionsOf(db, row.rule_id, head.version);
     return {
       ...view(row),
       current: {
@@ -144,7 +172,8 @@ export function openAsks(db: Db, now: Date, zone: string): OpenAskView[] {
         sourceLink: undecidable?.cause === "redacted" ? null : head.source_link,
       },
       trust: trustOfHead(db, row.rule_id, head, undecidable, keyed),
-      ...classifiedOf(db, row.rule_id, head.version),
+      exceptions,
+      ...(undecidable === null ? groundsNow(db, scope, row.rule_id, head, exceptions, { trust, keyed }) : { bases: [], holds: false }),
       uses7d: uses.get(row.rule_id) ?? 0,
       undecidable,
     };
