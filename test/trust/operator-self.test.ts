@@ -484,15 +484,27 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const db = scope();
     const c = config();
     const context = { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    const other = "mail:<v7c2-other@example.org>";
+    const stored = storeSource(
+      db,
+      SourceRequest.parse({ scope: "acme", source: { kind: "mail", id: other, title: "Haken", occurred_at: "2026-03-12T09:00:00Z", sender: `Anna Beispiel <${ANNA}>`, thread: other, link: null }, text: TEXT, attachments: [] }),
+      { feeder: FEEDER, now: NOW },
+    );
+    if (!stored.ok) throw new Error(stored.conflict);
+    // Below the cursor: filed first, its source sighted only while the sweep is on its second page (review R8).
+    addRule(db, { status: "proposed", statement: "Haken der anderen Mail einzeln verpacken.", sourceId: other, quote: OWN_QUOTE, timestampS: null });
     for (let i = 0; i < TRUST_RERUN_LIMIT + 2; i += 1) {
       addRule(db, { status: "proposed", statement: `Haken-Regel Nummer ${String(i)} für den Versand.`, sourceId: MAIL, quote: OWN_QUOTE, timestampS: null });
     }
     const first = followSentSightings(db, "acme", context, FIRST_MARK);
-    expect(first.mark.since).toBe("");
-    expect(first.mark.after).toBeGreaterThan(0);
+    expect(first).toMatchObject({ examined: TRUST_RERUN_LIMIT, mark: { since: "", until: NOW.toISOString(), limited: false } });
+    const later = new Date(NOW.getTime() + 3_600_000).toISOString();
+    insert(db, "source_sighting", { source_id: other, source_version: 1, feeder: FEEDER, mailbox: ANNA, folder: "sent", first_seen_at: later, proof: "gmail-account", text_form: "plain" });
     const second = followSentSightings(db, "acme", context, first.mark);
-    expect(second.mark).toEqual({ since: NOW.toISOString(), after: 0 });
-    expect(followSentSightings(db, "acme", context, second.mark)).toEqual({ mark: second.mark, adopted: [] });
+    expect(second).toMatchObject({ examined: 2, mark: { since: NOW.toISOString(), until: null, after: 0, limited: false } });
+    const third = followSentSightings(db, "acme", context, second.mark);
+    expect(third).toMatchObject({ examined: 1, mark: { since: later, until: null, after: 0 } });
+    expect(followSentSightings(db, "acme", context, third.mark)).toEqual({ mark: third.mark, examined: 0, adopted: [] });
   });
 
   it("V7c-2 review R4: a proposal the daily limit holds keeps the mark, so the next pass reads it again", async () => {
@@ -501,7 +513,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     await settled(db, limited, SUPPORTED);
     sentLater(db);
     const context = { now: NOW, search: searchSettings(limited), approval: limited.approval, feeders: limited.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
-    expect(followSentSightings(db, "acme", context, FIRST_MARK)).toEqual({ mark: FIRST_MARK, adopted: [] });
+    expect(followSentSightings(db, "acme", context, FIRST_MARK)).toEqual({ mark: FIRST_MARK, examined: 1, adopted: [] });
     const open = config();
     const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
     expect(followSentSightings(db, "acme", { ...context, approval: open.approval }, FIRST_MARK).adopted).toEqual([`rule/${ruleId}@3`]);

@@ -70,34 +70,45 @@ export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, af
  * `since`, and the newest such time, for the next call. Equal times are not read twice, so a sighting stored in the same
  * millisecond as the mark after it was read waits for the operator's rerun.
  */
-export function sentSightedSince(db: Db, since: string): { sources: string[]; until: string | null } {
+export function sentSightedSince(db: Db, since: string, upTo: string | null = null): { sources: string[]; until: string | null } {
   const rows = db
-    .prepare("SELECT source_id, max(first_seen_at) AS seen FROM source_sighting WHERE folder = 'sent' AND proof IS NOT NULL AND first_seen_at > ? GROUP BY source_id")
-    .all(since) as { source_id: string; seen: string }[];
+    .prepare(
+      `SELECT source_id, max(first_seen_at) AS seen FROM source_sighting
+        WHERE folder = 'sent' AND proof IS NOT NULL AND first_seen_at > ? AND (? IS NULL OR first_seen_at <= ?) GROUP BY source_id`,
+    )
+    .all(since, upTo, upTo) as { source_id: string; seen: string }[];
   const until = rows.reduce<string | null>((max, row) => (max === null || row.seen > max ? row.seen : max), null);
   return { sources: rows.map((row) => row.source_id), until };
 }
 
-/** Where the automatic follow-up of a scope stands: the sightings after `since`, the proposals after `after` in `rule.seq`. */
+/**
+ * Where the automatic follow-up of a scope stands. A sweep reads the sightings in (`since`, `until`], fixed when it starts,
+ * page by page after `after` in `rule.seq`; a sighting that comes during the sweep waits for the next one, so no proposal
+ * below the cursor is passed over (V7c-2 review R8). `limited`: a page of this sweep held a proposal for the daily limit.
+ */
 export interface SightingMark {
   since: string;
+  until: string | null;
   after: number;
+  limited: boolean;
 }
 
-export const FIRST_MARK: SightingMark = { since: "", after: 0 };
+export const FIRST_MARK: SightingMark = { since: "", until: null, after: 0, limited: false };
 
 /**
- * One page of the follow-up for the sources sighted as sent since the mark (V7c security review S2: one page a pass, so a
- * start never reads every proposal at once). The mark moves past the sightings only when the last page held nothing back
- * for the daily limit, so such a proposal comes again on the next pass, not only on the operator's rerun.
+ * One page of the follow-up for the sources sighted as sent in the sweep (V7c security review S2: one page a pass, so a
+ * start never reads every proposal at once). At its end the sweep moves past its sightings, unless a page held a
+ * proposal for the daily limit: then the same sightings are read again on the next pass (review R4, R9).
  */
-export function followSentSightings(db: Db, scope: string, context: TrustRerunContext, mark: SightingMark): { mark: SightingMark; adopted: string[] } {
-  const sighted = sentSightedSince(db, mark.since);
-  if (sighted.until === null) return { mark, adopted: [] };
+export function followSentSightings(db: Db, scope: string, context: TrustRerunContext, mark: SightingMark): { mark: SightingMark; examined: number; adopted: string[] } {
+  const sighted = sentSightedSince(db, mark.since, mark.until);
+  if (sighted.until === null) return { mark: { since: mark.since, until: null, after: 0, limited: false }, examined: 0, adopted: [] };
+  const until = mark.until ?? sighted.until;
   const answer = rerunTrust(db, scope, context, mark.after, sighted.sources);
-  if (answer.next_after !== null) return { mark: { since: mark.since, after: answer.next_after }, adopted: answer.adopted };
-  if ((answer.held["daily-limit"] ?? 0) > 0) return { mark: { since: mark.since, after: 0 }, adopted: answer.adopted };
-  return { mark: { since: sighted.until, after: 0 }, adopted: answer.adopted };
+  const limited = mark.limited || (answer.held["daily-limit"] ?? 0) > 0;
+  const next: SightingMark =
+    answer.next_after !== null ? { since: mark.since, until, after: answer.next_after, limited } : { since: limited ? mark.since : until, until: null, after: 0, limited: false };
+  return { mark: next, examined: answer.examined, adopted: answer.adopted };
 }
 
 function rerunOne(db: Db, scope: string, row: StoredRow, context: TrustRerunContext, onLimit: (count: number) => void): { ref: string; reason?: never } | { ref: null; reason: string } {
