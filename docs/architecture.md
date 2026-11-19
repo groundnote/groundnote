@@ -9825,8 +9825,9 @@ fails:
 **As built, found while building the operator proof** (decided by the orchestrator, 2026-11-19, review R7): points 1 to 4
 of 4i-7 above hold here too (start on the signer's machine, the further inputs, the operator's confirmation of the
 notifier with the log line `holder-reseal`, two releases in the operation for generation 2). Besides, step 7 runs in
-this order: `reset-state`, the service started, `sealed revocations resend`, the service stopped, `keyholder resume`,
-the service started; the direct way of `resend` needs the running holder.
+this order: the service stopped (`reset-state` takes the lock, else `sealed-holder-state-busy`), `reset-state`, the
+service started, `sealed revocations resend`, the service stopped, `keyholder resume`, the service started; the direct
+way of `resend` needs the running holder.
 
 **Decided by the coordinator** (2026-11-18):
 
