@@ -3,6 +3,7 @@ import type { EntryRef } from "../../contracts/kinds.js";
 import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
+import { followSentSightings } from "../../decision/policy/trust-refresh.js";
 import { classify } from "../../decision/policy/classify.js";
 import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
@@ -338,6 +339,21 @@ export class KindsProposalPort implements ProposalPort {
       }
       return result;
     })();
+  }
+
+  /** Per scope, the newest `first_seen_at` of a sent sighting the follow-up read; empty after a start, so it reads all once. */
+  private readonly sightingMarks = new Map<string, string>();
+
+  /**
+   * Trigger (a) of the trust follow-up (architecture.md §17.5, V7c-2): the open proposals of sources sighted as sent since
+   * the last pass are resolved with the ground again. The memory runtime runs it in every pass, after the waiting ones.
+   */
+  followSentSightings(scope: string): string[] {
+    const db = this.deps.open(scope);
+    const context = this.deps.settleContext(scope);
+    const followed = followSentSightings(db, scope, { ...context, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) }, this.sightingMarks.get(scope) ?? "");
+    this.sightingMarks.set(scope, followed.until);
+    return followed.adopted;
   }
 
   /**

@@ -8,6 +8,7 @@ import { ownText } from "./own-text.js";
 /** The first failing condition of `operator-self` (architecture.md §17.3), or the mandatory exception that stops it. */
 export type OperatorSelfBasis =
   | "self-off"
+  | "ask-dismissed"
   | "self-not-mail"
   | "self-no-sighting"
   | "self-from-mismatch"
@@ -82,11 +83,29 @@ function inOwnText(excerpt: string, quote: string): boolean {
 }
 
 /**
+ * A person dismissed an ask of the rule's current version (§17.6): a person's no, which no ground overrules for that
+ * version until a source version is fetched after it (coordinator 2026-11-19). A person's decision ends the proposal anyway.
+ */
+export function dismissedByPerson(db: Db, ruleId: string): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM trust_ask a
+           JOIN current_version c ON c.rule_id = a.rule_id AND c.version = a.version
+          WHERE a.rule_id = ? AND a.outcome = 'dismissed'
+            AND NOT EXISTS (SELECT 1 FROM source_version v WHERE v.source_id = c.source_id AND v.fetched_at > a.closed_at)`,
+      )
+      .get(ruleId) !== undefined
+  );
+}
+
+/**
  * The ground `operator-self` (architecture.md §17.3): all conditions in order, the first that fails named. Reads only;
  * the sighting is the signal, the `From` a cross-check against send-as delegates.
  */
 export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSettings): GroundVerdict {
   if (!trustGroundsOf(settings.approval, question.scope).includes("operator-self")) return { holds: false, basis: "self-off" };
+  if (dismissedByPerson(db, question.ruleId)) return { holds: false, basis: "ask-dismissed" };
   const { source } = question;
   const row = source === null ? undefined : (db.prepare("SELECT kind, version, sender, excerpt FROM current_source WHERE id = ?").get(source.id) as MailRow | undefined);
   if (source === null || row?.kind !== "mail") return { holds: false, basis: "self-not-mail" };

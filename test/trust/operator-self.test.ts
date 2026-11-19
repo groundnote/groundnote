@@ -12,7 +12,8 @@ import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
 import { storeSource } from "../../src/domain/sources.js";
 import { jsonLogger } from "../../src/log.js";
-import { fromAddress, operatorSelf } from "../../src/trust/grounds.js";
+import { dismissAsk, openAsk } from "../../src/trust/asks.js";
+import { dismissedByPerson, fromAddress, operatorSelf } from "../../src/trust/grounds.js";
 import { basisOf } from "../../src/trust/level.js";
 import { validFixture } from "../fixtures/contracts/index.js";
 import { kindsPort } from "../memory/kinds/fixture.js";
@@ -425,6 +426,49 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const before = counts(db);
     expect(rerun(db, config({ mode: "classified", scopes: { acme: { mode: "classified", trust: ["operator-self"] } } }))).toMatchObject({ adopted: [], held: { "self-no-sighting": 1 } });
     expect(counts(db)).toEqual(before);
+  });
+
+  it("coordinator 2026-11-19: a dismissed ask is a person's no; no ground adopts that version until a newer source version", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, SUPPORTED);
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    const asked = openAsk(db, { ruleId, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    expect(dismissAsk(db, asked.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    sentLater(db);
+    const before = counts(db);
+    expect(rerun(db, c)).toMatchObject({ examined: 1, adopted: [], held: { "ask-dismissed": 1 } });
+    expect(counts(db)).toEqual(before);
+    expect(dismissedByPerson(db, ruleId)).toBe(true);
+    const later = new Date(NOW.getTime() + 3_600_000);
+    const newer = SourceRequest.parse({
+      scope: "acme",
+      source: { kind: "mail", id: MAIL, title: "Verpackung Haken", occurred_at: "2026-03-12T09:00:00Z", sender: `Anna Beispiel <${ANNA}>`, thread: MAIL, link: null },
+      text: `${TEXT}\nP.S. Gilt ab Montag.`,
+      attachments: [],
+    });
+    const stored = storeSource(db, newer, { feeder: FEEDER, now: later });
+    if (!stored.ok) throw new Error(stored.conflict);
+    expect(dismissedByPerson(db, ruleId)).toBe(false);
+  });
+
+  it("V7c-2: a later sent sighting adopts on the next pass, once; a received one and a pass without news read nothing", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    if (c.approval === undefined) throw new Error("approval missing");
+    const port = kindsPort({ db, judge: new Judge(SUPPORTED), approval: c.approval, feeders: c.feeders });
+    const waiting = await port.propose(entry("Schwarze Haken einzeln verpackt liefern.", OWN_QUOTE));
+    if (waiting.outcome !== "waiting") throw new Error(`expected waiting, got ${waiting.outcome}`);
+    expect(await port.settle(waiting.ref, 0)).toMatchObject({ status: "proposed" });
+    expect(port.followSentSightings("acme")).toEqual([]);
+    const before = counts(db);
+    expect(port.followSentSightings("acme")).toEqual([]);
+    expect(counts(db)).toEqual(before);
+    sentLater(db);
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    expect(port.followSentSightings("acme")).toEqual([`rule/${ruleId}@3`]);
+    expect(port.followSentSightings("acme")).toEqual([]);
   });
 
   it("a scope without a ground reads nothing", async () => {

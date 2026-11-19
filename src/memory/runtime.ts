@@ -426,6 +426,11 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const pass = async (scope: string): Promise<void> => {
     if (!scopes.exists(scope)) return;
     await proposals.settleWaiting(scope);
+    const followed = proposals.followSentSightings(scope);
+    if (followed.length > 0) {
+      scopes.recordWrite(scope);
+      log.info("trust-follow-up", { scope, adopted: followed.length });
+    }
     await askHeld(scope, relationDeps, relationJudge, settler);
     await applyAnswers(open(scope), scope, state);
   };

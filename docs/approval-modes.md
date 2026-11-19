@@ -58,7 +58,9 @@ version of its source re-classifies a proposal that was never confirmed, and it 
 this table. A rule that was confirmed once and went back to review needs a person. **Second exception (trust follow-up,
 architecture.md §17.5, V7c):** `rerunTrust` (`src/decision/policy/trust-refresh.ts`, `POST /ops/trust/:scope/rerun`,
 `groundnote trust rerun`) adopts an open proposal that was never decided when a ground of row 2a holds now, and only
-then: an outcome `auto` by mode or class is not written, so the rule above holds for everything else.
+then: an outcome `auto` by mode or class is not written, so the rule above holds for everything else. It runs on the
+operator's call and in every pass of the memory runtime for sources newly sighted as sent (V7c-2). A person's dismissal
+of an ask of that version stops it (architecture.md §17.3 condition 1a).
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
