@@ -9558,6 +9558,18 @@ log (step 3). In this order, each step ending the run with the step's name when 
    holder file has no `release` block and that `keyholder list` shows `release` `off` after the next hello, and writes
    its result file.
 
+**As built, found while building the operator proof** (decided by the orchestrator, 2026-11-19, review R7):
+1. The run starts on the signer's machine (hardware key, touch confirmation), not on the holder's: the signer tool
+   refuses every ssh session. The holder's side runs over ssh on the holder's machine (so the proof names that machine
+   and its Groundnote checkout besides `--host-groundnote`), the host's side over ssh as `--host`.
+2. Further inputs of the script: the environment file on the host (mode 0600), the scope, the holder file
+   (`--config`), the service label, the recovery key file for the fixture `SealedConfirm` (R15), and optionally a pin
+   directory.
+3. The operator confirms the notifier's arrival (yes or no); the re-seal's result is also read from the holder's log
+   line `holder-reseal`.
+4. The operation of the proof allows two releases: with one, the reason `stopped` in step 4 would not be unambiguous,
+   and 4j-5 needs the second release for generation 2 (16.19, 4j-5).
+
 **Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
 them touch `src/holder/release.ts`.
 
@@ -9809,6 +9821,12 @@ fails:
 7. The service stopped, `keyholder reset-state`, the lists sent again (`sealed revocations resend`), `keyholder
    resume`, the service started: both values verify through the chains the host serves, the first through two maps.
 8. As step 5 of 4i-7: the block removed, `release` `off` after the next hello, the result file written.
+
+**As built, found while building the operator proof** (decided by the orchestrator, 2026-11-19, review R7): points 1 to 4
+of 4i-7 above hold here too (start on the signer's machine, the further inputs, the operator's confirmation of the
+notifier with the log line `holder-reseal`, two releases in the operation for generation 2). Besides, step 7 runs in
+this order: `reset-state`, the service started, `sealed revocations resend`, the service stopped, `keyholder resume`,
+the service started; the direct way of `resend` needs the running holder.
 
 **Decided by the coordinator** (2026-11-18):
 
