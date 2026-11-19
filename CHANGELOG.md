@@ -809,6 +809,10 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
+- The host integrity report of a container started from the image is valid: the image's `ENTRYPOINT` is the
+  absolute `/usr/local/bin/groundnote`, so the report's `start.path` is absolute as its schema requires; before, every
+  report said `groundnote` and the service refused it as `unreadable`. The report's `repo_digest` takes a registry with
+  a port (`host:5000/groundnote@sha256:…`). Rebuild or pull the image and start the container again.
 - Small mails on the subscription runner no longer end as `token-limit` (D449–D451). A usage counts against a job's
   grant and `max_tokens_per_job` as charged, cache reads and writes at their price over the input price
   (`extraction_usage.charged_tokens`, scope migration 0056). The input of `runner: external` is estimated by the factor
