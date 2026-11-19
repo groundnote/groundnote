@@ -44,6 +44,8 @@ describe("evalUse, stage 2 of the use watch (SCHNITT §4)", () => {
     };
     const reports = await evalUse(deps);
     expect(reports).toEqual([expect.objectContaining({ scope: "acme", error: "run-failed", cases: { question: 0, mail: 0, negative: 0 } })]);
+    const none = { numerator: 0, denominator: 0 };
+    expect(reports[0]?.reported).toMatchObject({ default_top1: none, default_confirmed_share: none, unconfirmed_off_target: none });
     expect(readdirSync(dataDir)).toEqual([]);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("use-watch-failed");
