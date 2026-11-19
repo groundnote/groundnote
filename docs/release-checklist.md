@@ -98,7 +98,8 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   the MCP fetch, `restore`, error paths, moved small buffers) is the residual the guide already names (plain text through the host's memory, no swap, no core
   dumps). S2b and S8 need the MacBook and stay open. Named as residual 2026-11-19 in
   [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host): S8 with the manual proof of 4c
-  (§2 above), S2b with the interactive holder of a later release.
+  (§2 above), S2b with the interactive holder of a later release. The S8 sentence there goes when the 4c proof of
+  this section is recorded, since that proof is S8.
 - [ ] After the release, once: the image index digest of the real release checked with
   `gh attestation verify` as in [releasing.md](releasing.md#checking-the-image-digest), and
   `groundnote sealed manifest verify --expect` run against it on the production host.
