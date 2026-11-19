@@ -818,6 +818,10 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
+- `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
+  where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
+  a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was
+  refused. The check now asks whether the rule's own row matches its word.
 - The host integrity report of a container started from the image is valid: the image's `ENTRYPOINT` is the
   absolute `/usr/local/bin/groundnote`, so the report's `start.path` is absolute as its schema requires; before, every
   report said `groundnote` and the service refused it as `unreadable`. The report's `repo_digest` takes a registry with
