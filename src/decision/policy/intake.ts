@@ -19,7 +19,7 @@ import type { Logger } from "../../log.js";
 import { adopt } from "./adopt.js";
 import { classify, type Classification } from "./classify.js";
 import { proposalTexts } from "../../domain/kinds/proposal-texts.js";
-import { resolve, type Resolution } from "./resolve.js";
+import { resolve, type GroundAnswer, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
@@ -109,7 +109,7 @@ export function resolveWithLimit(
   db: Db,
   classification: Classification,
   scope: string,
-  context: { approval: ApprovalConfig | undefined; zone: string; now: Date; onLimit: (count: number) => void; ground: GroundVerdict | null },
+  context: { approval: ApprovalConfig | undefined; zone: string; now: Date; onLimit: (count: number) => void; ground: GroundAnswer | null },
 ): Resolution {
   const { start, end } = dayBoundsInZone(todayIn(context.zone, context.now), context.zone);
   const adopted = countAuto(db, start, end);

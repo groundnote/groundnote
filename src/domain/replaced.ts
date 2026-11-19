@@ -1,9 +1,11 @@
 import type { Db } from "../db/connection.js";
 
-/** The successor of a replaced proposal: its id and current version, both null when none took its key over. */
+/** The successor of a replaced proposal: its id and current version, both null when none took its key over, and why. */
 export interface Successor {
   id: string | null;
   version: number | null;
+  /** `corroborated`: the successor is the statement the ground `two-sources` confirmed on this one (V9). */
+  cause: "expired" | "source-version" | "corroborated";
 }
 
 /**
@@ -14,6 +16,6 @@ export interface Successor {
  */
 export function successorOf(db: Db, ruleId: string): Successor | undefined {
   return db
-    .prepare("SELECT x.by_rule_id AS id, c.version FROM proposal_replaced x LEFT JOIN current_version c ON c.rule_id = x.by_rule_id WHERE x.rule_id = ?")
+    .prepare("SELECT x.by_rule_id AS id, c.version, x.cause FROM proposal_replaced x LEFT JOIN current_version c ON c.rule_id = x.by_rule_id WHERE x.rule_id = ?")
     .get(ruleId) as Successor | undefined;
 }

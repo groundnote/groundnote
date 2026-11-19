@@ -10,7 +10,7 @@ export const TrustRerunAnswer = z
     examined: z.number().int().nonnegative(),
     /** Refs of the versions a ground adopted. */
     adopted: z.array(z.string()),
-    /** Per reason a proposal stays: the ground's first failing basis id, or the resolution's basis. */
+    /** Per reason a proposal stays: the first failing basis id of each ground asked, or the resolution's basis; one proposal may count under two, so the sum may exceed `examined`. */
     held: z.record(z.string(), z.number().int().positive()),
     /** More open proposals than one run reads: the `after` of the next run, else null. */
     next_after: z.number().int().positive().nullable(),

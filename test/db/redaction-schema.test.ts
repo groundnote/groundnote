@@ -45,6 +45,8 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   source_sighting: ["source_id", "feeder", "mailbox", "folder", "first_seen_at", "proof", "text_form"],
   // §17.5 (E-008 V7c): the judge's kept `supported`; a rule id and a time, no text, so a rule's tombstone leaves it.
   quote_supported: ["rule_id", "judged_at"],
+  // §17.4 (E-008 V9): the independence verdict that carried an adoption; ids, an enum and a time, no text.
+  corroboration_check: ["rule_id", "source_id", "verdict", "basis", "checked_at"],
   secret_finding: ["source_id", "ruleset", "patterns", "grant_id", "channel", "found_at"],
   redaction: ["id", "target", "category", "decided_by", "decided_by_identity", "redacted_at"],
   redaction_seal: [],

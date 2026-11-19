@@ -21,6 +21,7 @@ import { dismissAsk, openAsk } from "../../src/trust/asks.js";
 import { dismissedByPerson, fromAddress, operatorSelf } from "../../src/trust/grounds.js";
 import { basisOf } from "../../src/trust/level.js";
 import { validFixture } from "../fixtures/contracts/index.js";
+import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { kindsPort } from "../memory/kinds/fixture.js";
 import { addRule } from "../search/support.js";
 import { closeStores, insert, NOW, openStores, tempDir, type Stores } from "../support/db.js";
@@ -308,7 +309,7 @@ describe("operatorSelf, the conditions read alone", () => {
   });
 
   it("graph-text counts like plain", () => {
-    expect(operatorSelf(scope({ textForm: "graph-text" }), question("acme-r0001"), settings(config()))).toEqual({ holds: true });
+    expect(operatorSelf(scope({ textForm: "graph-text" }), question("acme-r0001"), settings(config()))).toEqual({ holds: true, ground: "operator-self" });
   });
 
   it("an html sighting of one feeder beside a plain one of another feeder of the same mailbox holds; html alone does not", () => {
@@ -322,7 +323,7 @@ describe("operatorSelf, the conditions read alone", () => {
     const db = scope({ textForm: "html" });
     expect(operatorSelf(db, question("acme-r0001"), both)).toEqual({ holds: false, basis: "self-text-not-plain" });
     insert(db, "source_sighting", { source_id: MAIL, source_version: 1, feeder: "feeder:proton-one", mailbox: ANNA, folder: "sent", first_seen_at: NOW.toISOString(), proof: "imap-special-use", text_form: "plain" });
-    expect(operatorSelf(db, question("acme-r0001"), both)).toEqual({ holds: true });
+    expect(operatorSelf(db, question("acme-r0001"), both)).toEqual({ holds: true, ground: "operator-self" });
   });
 
   it("self-conflict: an open contradicts link to the statement stops the ground", () => {
@@ -357,7 +358,7 @@ describe("the config asks the judge where the ground is on", () => {
 describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
   const SUPPORTED = { support: "supported", confidence: 0.9 } as const;
   const rerun = (db: Db, c: Config) =>
-    rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) });
+    rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating });
   const sentLater = (db: Db, sourceVersion = 1) => {
     insert(db, "source_sighting", { source_id: MAIL, source_version: sourceVersion, feeder: FEEDER, mailbox: ANNA, folder: "sent", first_seen_at: NOW.toISOString(), proof: "gmail-account", text_form: "plain" });
   };
@@ -529,7 +530,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
   it("V7c-2 security review S2: one page a pass, the mark keeps the cursor, and a proposal held by the daily limit comes again", () => {
     const db = scope();
     const c = config();
-    const context = { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    const context = { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating };
     const other = "mail:<v7c2-other@example.org>";
     const stored = storeSource(
       db,
@@ -558,7 +559,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const limited = config({ max_auto_per_day: 0 });
     await settled(db, limited, SUPPORTED);
     sentLater(db);
-    const context = { now: NOW, search: searchSettings(limited), approval: limited.approval, feeders: limited.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    const context = { now: NOW, search: searchSettings(limited), approval: limited.approval, feeders: limited.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating };
     expect(followSentSightings(db, "acme", context, FIRST_MARK)).toEqual({ mark: FIRST_MARK, examined: 1, adopted: [] });
     const open = config();
     const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
@@ -598,7 +599,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     const first = rerun(db, c);
     expect(first.examined).toBe(TRUST_RERUN_LIMIT);
     expect(first.next_after).not.toBeNull();
-    const second = rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW) }, first.next_after ?? 0);
+    const second = rerunTrust(db, "acme", { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating }, first.next_after ?? 0);
     expect(second).toMatchObject({ examined: 2, next_after: null });
   });
 });

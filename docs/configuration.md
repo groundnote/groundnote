@@ -170,7 +170,7 @@ folder `sent` is Graph `sentitems`, a Gmail message with label `SENT` and withou
 by no feeder with its sent folder (`operator-mailbox-unread`: a Graph mailbox with `sentitems`, a Gmail feeder whose `labels`
 hold `SENT`, an IMAP feeder with a `sent` folder whose `username` is its `mailbox`), when a scope names `operator-self` without an operator mailbox
 (`trust-operator-without-mailbox`), when it names `operator-self` without `"support"` in `memory.scopes.<s>.jev_uses`
-(`trust-operator-without-support`: the quote-support judge must find each statement supported by its quote), when it names a ground twice (`trust-duplicate`) and when an address stands twice in `operator_mailboxes` (`operator-mailbox-duplicate`).
+(`trust-operator-without-support`: the quote-support judge must find each statement supported by its quote), when it names `two-sources` without it (`trust-two-sources-without-support`: both statements of a pair must be supported by their own quotes), when it names a ground twice (`trust-duplicate`) and when an address stands twice in `operator_mailboxes` (`operator-mailbox-duplicate`).
 `operator-self` adopts a statement only when it quotes your own text of a mail sighted in your Sent folder, read as plain
 text (a mail sent as HTML only does not count), and the judge found it supported; `two-sources` changes nothing until V9. A note of the folder `sent` counts only with its proof: Graph compares the
 message's folder id with the id of the Sent folder, the delegated Graph feeder lists that folder with the signed-in owner's token, Gmail's profile must name the

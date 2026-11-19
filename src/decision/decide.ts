@@ -59,6 +59,7 @@ export type DecisionErrorCode =
   | "version-outdated"
   | "already-decided"
   | "proposed-again"
+  | "corroborated"
   | "source-version-replaced"
   | "redacted"
   | "predecessor-not-confirmed"
@@ -355,7 +356,9 @@ function decideRule(db: Db, ruleId: string, request: DecisionRequest, context: D
     const successor = successorOf(db, ruleId);
     if (successor !== undefined) {
       if (successor.id === null || successor.version === null) return { ok: false, error: { status: 409, code: "source-version-replaced" } };
-      return { ok: false, error: { status: 409, code: "proposed-again", current: ruleRef(successor.id, successor.version) } };
+      // Absorbed as evidence (V9): the statement it corroborates is confirmed, nothing is left to decide here.
+      const code = successor.cause === "corroborated" ? "corroborated" : "proposed-again";
+      return { ok: false, error: { status: 409, code, current: ruleRef(successor.id, successor.version) } };
     }
     switch (request.decision) {
       case "confirm":

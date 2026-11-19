@@ -10141,7 +10141,7 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
 ## 17. Trust levels of statements (E-008, V1–V8 built, rest proposed)
 
 **Status: proposed 2026-11-17 (D445); V1, V1b and V2 built 2026-11-18, V3a-1 built 2026-11-18 (asking: scope 0052 `trust_ask`, `src/trust/asks.ts`, `rule_ask_operator`, basis `operator_on_use`), V3a-2 built 2026-11-18 (`GET /approval/asks?scope=`, the count on `/approval`, the block "Asked by agents" on the rule page, `POST /approval/asks/:id/dismiss`; `src/approval/ask-*.ts`), V3b built 2026-11-18 (`src/decision/attest.ts`, `POST /ops/rules/:scope/:id/attest`, `groundnote rule attest`), V3c built 2026-11-18 (`src/mcp/sessions.ts`, `src/mcp/tools/rule-attest.ts`, `decide` on
-`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b built 2026-11-19 (`src/trust/own-text.ts`, `src/trust/grounds.ts`, row 2a of `resolve()`, adoption in mode `manual`, `basis` `operator_self`), V7c built 2026-11-19 (17.5, 17.6), V8 built 2026-11-19 (17.4, 17.6), V9 not built.** Read against `origin/main` `e64e8d94`. Decision of the operator
+`mcp` for `attest` only), V4 built 2026-11-18 (`src/trust/weekly.ts`, `src/trust/weekly-schemas.ts`, `usesInScope` in `src/trust/uses.ts`, MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`, the weekly list on the asks page), V5 built 2026-11-18 (`src/quality/nutzen/verdicts.ts`, the default request and the numbers of 17.8 in stage 1 of the use watch), V6 built 2026-11-18 (scope 0055 `source_sighting` and the rebuild of `classification`, `decision`; `src/trust/sightings.ts`; `operator_mailboxes`, `trust`, IMAP `role`), V7a built 2026-11-19 (scope 0060 `sighting-proof`, the proof of each feeder, `operator_mailboxes` as `{address, senders: "person-only"}`, doctor `operator-mailboxes`), V7b built 2026-11-19 (`src/trust/own-text.ts`, `src/trust/grounds.ts`, row 2a of `resolve()`, adoption in mode `manual`, `basis` `operator_self`), V7c built 2026-11-19 (17.5, 17.6), V8 built 2026-11-19 (17.4, 17.6), V9 built 2026-11-19 (17.4, 17.5; the asks page shows its basis with V9b).** Read against `origin/main` `e64e8d94`. Decision of the operator
 E-008 (2026-11-17): agents see proposals as unconfirmed, always with quote, source and date; only two grounds confirm
 without a person (the operator's own statement, two independent sources); everything else stays `proposed` until the
 operator confirms it when an agent needs it, and that confirmation is kept as a decision; contradictions always go to
@@ -10434,7 +10434,7 @@ place, and V9 stores them per pair or fails closed.
 **Independence**, checked per pair (head version, corroborating source) and stored:
 
 ```sql
-CREATE TABLE corroboration_check (        -- append-only; single writer src/trust/independence.ts
+CREATE TABLE corroboration_check (        -- append-only; single writer src/decision/policy/independence.ts (as built V9)
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   rule_id TEXT NOT NULL REFERENCES rule(id), version INTEGER NOT NULL,
   source_id TEXT NOT NULL REFERENCES source(id),
@@ -10456,6 +10456,53 @@ CREATE TABLE corroboration_check (        -- append-only; single writer src/trus
 | 7 | no injection signal in either source window | `indep-injection` |
 | 8 | the head's current version has no mandatory exception and no open conflict | the exception id · `indep-conflict` |
 
+As built (V9, 2026-11-19, decision A of the coordinator 2026-11-19): V8 corroborates only confirmed heads (security review
+S1), so no link ever points at a proposal; `two-sources` reads pairs of open proposals instead. A proposal's pair
+(`twoSources`, `src/decision/policy/trust-refresh.ts`) is a proposal of another source the follow-up would read too,
+older or newer, with the same `statementKey` (candidates from `duplicateCandidates`, at most 20, of which at most 5 are
+checked for independence per run, partners without `supported` or with a dismissed ask not counted; the same kind, a commitment or question only while open, neither rule nor source redacted);
+both found `supported` by the quote-support judge for their sources' current versions (`two-sources` needs `support`
+in the scope's `jev_uses`, `trust-two-sources-without-support`, and in a scope with any ground the judge sees the own
+text alone); no dismissed ask on either; and conditions 1–8, read in `src/decision/policy/independence.ts` rather than
+`src/trust/`, since they read the sender rules of approval-modes.md §4, which 17.9 S1 keeps out of `src/trust/**`.
+Each side is classified with the other alone excluded (`replaces`): their `contra-duplicate` is what the pair absorbs,
+while a third open proposal of the statement holds both for a person (`indep-exception-contradiction`, review R1).
+Conditions read in the order 1, 2, 4–6, 3, 7, 8: the quote search and the classifications only for a pair whose
+authors hold (security review V9, S3); all eight must hold, so the order changes only the id a pair failing several
+names. Condition 4 (security review V9, blocker 1): a side's author is known only for a mail whose quote stands in its
+own text (`ownText`), since a quote from the part it quotes was said by someone else; the operator is the author when
+a declared mailbox sighted the mail in Sent, read with its lines, its `From` that mailbox (17.3 conditions 3–5); any
+other mail is known by a trusted `dmarc=pass` for its From domain (`dmarcAuthor`) and stays outside. Condition 6
+therefore reads "the operator" for "the operator or internal": the text form of a received mail is not stored, so a
+colleague's flattened HTML reply could carry a customer's words in its own text (residual R19). Condition 5 compares
+the addresses; two external authors of one domain are one author, and so are two declared mailboxes (security review V9 round 2, S2). Condition 3 searches each quote in the other
+source's stored text forms and attachments with wording; a form over the probe budget or a spent budget counts as
+found. Conditions 7 and 8 read both classifications (both are proposals; the id is `indep-exception-<id>`, so every
+basis keeps its prefix) and the conflicts of the operator's statement. On `independent` the ground confirms the
+operator's side in its own words, whichever was filed first, and keeps the other as evidence (security review V9,
+blocker 2: a `statementKey` of a keyed fact leaves the wording out, so the other side's sentence could carry more than
+the operator said): its `trust-refresh:reclassify` copy, the classification with `trust` `two-sources` (basis
+`trust-two-sources`), `adopt()` within the daily limit, `corroboration_check` with the verdict on the confirmed
+version, and `absorbCorroborating` (`src/domain/kinds/proposal-port.ts`, still the single writer of
+`proposal_replaced`) writes `source/<other> corroborates rule/<operator's>` (origin `deterministic`, as V8) and
+replaces the other proposal with cause `corroborated`. Scope 0065 adds the cause and a trigger that admits it only with
+a confirmed head, an `independent` verdict on the version its adoption confirmed and that open link; the rule page, the
+asks page and `provenance` name it (review R2). The other proposal's key goes to the head, so
+`releaseStaleCorroboration` files its statement anew once the head is no longer confirmed. Unlike the table above, a
+failing verdict is not stored: it is read again at every run, and under the UNIQUE key a stored `dependent` would
+outlive the conflict that caused it. Triggers: (c) the operator's rerun, (a) a new Sent sighting, and (b) the judge's
+`settle` of either proposal (`followPair`), in a savepoint of the settle's transaction whose failure is logged
+(`trust-follow-up-failed`) and keeps the judge's verdict (review R4); the settle of the absorbed proposal answers
+`corroborated` with the confirmed ref (review R8). The ground is asked when `operator-self` does not hold; a rerun counts
+the first failing id of each ground (review R7). R13 is met: the corroborating quote keeps its text and place in the
+replaced proposal's own version, found through `proposal_replaced.by_rule_id`. R11 stays for V8's count. Residuals:
+R15 meetings, chats, Notion and manual sources have no known author, so only pairs of mails adopt; R16 three or more
+open proposals of one statement wait for a person; R17 two addresses of two domains may be one person (an operator's
+private mailbox beside the company's); condition 3 finds a quoted text only as far as the stored forms keep it word for
+word; R18 a later version of the corroborating source that no longer says the statement leaves the confirmed rule
+confirmed: the replaced proposal is not read by the source follow-up, and the head rests on the operator's own text;
+R19 an internal colleague's mail is outside until received mails keep their text form. The operator's side inherits residuals R1 and R2 of 17.9 S2: a mail agent with send rights or an unknown reply marker defeats `two-sources` as it defeats `operator-self`, and a mail of the attacker's own domain then completes the pair, which gives no more than R1 already gives against `operator-self`. A person's decision on an absorbed proposal answers `409 corroborated` with the confirmed ref (review R9).
+
 ### 17.5 Resolution, follow-up, schema of the grounds
 
 `resolve()` (`src/decision/policy/resolve.ts:42`, approval-modes.md §2) gets one row between 2 (mandatory exception)
@@ -10464,7 +10511,7 @@ and 3 (mode `manual`): a ground of 17.3 or 17.4 holds → `auto`, reasons `[]`, 
 `manual`.
 
 **Trust follow-up** (`src/decision/policy/trust-refresh.ts`, new): after (a) a new `source_sighting` with folder `sent`,
-(b) a new `corroboration_check` with verdict `independent`, (c) `POST /ops/trust/:scope/rerun` (CLI
+(b) a new `corroboration_check` with verdict `independent` (as built V9: the judge's settle of either proposal of a pair, 17.4), (c) `POST /ops/trust/:scope/rerun` (CLI
 `groundnote trust rerun <scope> [--after <seq>]`, built in V7c-1), every open proposal concerned is classified again at its current version
 and resolved; on `auto` `adopt()` runs as in intake. Never for a version a person decided or reviewed, a redacted one,
 one with `supersedes`, one with a mandatory exception or an open conflict. This is the second exception to "a proposal
@@ -10698,7 +10745,7 @@ links to its stored source as on the rule page, without a source link to the rul
 like the reason. Conflicts and uses are read once per page (`scopeKeyedReader`, `usesOfRules` with the counting rule of
 `usesOf`). An ask on a statement nobody can decide any more stays listed with that cause and can be dismissed:
 redacted, superseded, rejected, or a replaced proposal (`proposal_replaced.cause`: `expired` names its successor,
-`source-version` the source version and the successor if there is one). The dismiss form sends `scope` once and
+`source-version` the source version and the successor if there is one, and since V9 `corroborated` the statement the ground `two-sources` confirmed, whose evidence it now is). The dismiss form sends `scope` once and
 `csrf` (`requireCsrf`); the route counts against `decisions_per_minute`; `closed_by` is the session's grant; the ask
 id is looked up in that scope's file only, so an id of another scope file answers `404 not-found` like an unknown one,
 and a scope outside the grant answers `403 scope-not-allowed` whatever the id; a closed ask answers `409
@@ -10855,7 +10902,7 @@ watch (V5) measures before any ground adopts (V7, V9).
 | V6 storage of the grounds and sightings | V2 | B: `source_sighting`, rebuild `classification`, `decision` | yes |
 | V7 ground `operator-self` and follow-up | V6 | – | yes |
 | V8 corroboration across sources | V2 | C: `extraction_entry.outcome` + `corroborated` (proposal) | yes |
-| V9 independence and ground `two-sources` | V7, V8 | D: `corroboration_check` | yes |
+| V9 independence and ground `two-sources` | V7, V8 | D: `corroboration_check`, `proposal_replaced.cause` `corroborated` (scope 0065) | yes |
 
 **V1 Default view and marking (built, `test/trust/trust.test.ts`).** `src/trust/schemas.ts`, `src/trust/level.ts` (new; bases `person`, `policy` only until
 V3/V6); `src/search/schemas.ts:24` (optional; absent means the default view of 17.2), `:159` (`trust`); `src/search/bundle.ts` beside `evidenceOf`
@@ -10987,7 +11034,7 @@ dismissed ask" in `test/trust/operator-self.test.ts`); **V7c-3** the display of 
 **V9 Independence and ground `two-sources`.** Migration D; `src/trust/independence.ts`, `src/trust/grounds.ts`,
 `trust-refresh.ts` (b); the approval rule page shows the basis ids. Proof: each basis id of 17.4 (the same mail in two
 mailboxes, a forward, a reply quote, one attachment in two mails, two external domains, a chat author, an injection
-signal); an independent internal plus external pair adopts; a conflict wins.
+signal); an independent internal plus external pair adopts; a conflict wins. Built 2026-11-19 under decision A (17.4 "As built (V9)"): `src/decision/policy/independence.ts` instead of `src/trust/independence.ts`, the pair in `trust-refresh.ts`, the absorption in `proposal-port.ts`; proof "V9" in `test/trust/two-sources.test.ts` and `test/db/migrations-0065.test.ts`. Not yet: the basis on the asks page (V9b).
 
 ### 17.11 Decided and open
 
@@ -10995,7 +11042,7 @@ Decided by the coordinator on 2026-11-17 (in substance; Q1–Q3 of the draft are
 
 1. **Operator's own statement:** auto-adoption only for mail from the operator's sent folder (17.3); meetings and chat
    stay proposals, confirmable on use (17.6); chat later through the Graph user id.
-2. **Two sources** count only when at least one comes from the operator or an internal sender (17.4 condition 6).
+2. **Two sources** count only when at least one comes from the operator or an internal sender (17.4 condition 6). As built (V9, security review blocker 1): only from the operator, a Sent mail read with lines; an internal sender stays outside until received mails keep their text form (residual R19).
 3. **Asking and confirming:** agent grants may ask for a confirmation (it only files an open request, changes no
    state, with a rate limit); only a person grant confirms: the operator by CLI or through the operator's own MCP
    access, besides the approval form (17.6, against the draft's recommendation to keep agents out). Reads by agents
