@@ -2374,9 +2374,9 @@ restore, onto `sealed_revocation`, a content-free event to the DMS side).
 
 ### 16.5 Keys, signed statements and recipient chains (PR 2)
 
-| Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`, not a fixed choice) | Recipient |
+| Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`; a fixed choice only where a row says so: `always-on` by D454) | Recipient |
 |---|---|---|
-| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked always-on holder's machine (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the always-on holder's machine keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
+| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked always-on holder's machine (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Built 2026-11-19 (E-019, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift` writes the identity in the plugin's encoding (0600, never replacing a file) and prints the `age1tag1…` recipient; decryption stays `src/holder/decrypt.ts` with the stock plugin, enrollment unchanged; proof in 16.12. Reboot probe open. Operator decision 2026-11-11 (D427): the always-on holder's machine keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
 | `interactive` | operator decision 2026-11-10: the stock `age-plugin-se` with a `current-biometry` key under a dedicated holder user, no own app (PR 6). Measured (S2b 12:26 UTC, S5 12:37 UTC): the prompt is the plugin's generic text; one prompt per file, no reuse window (0.04–0.08 s without Touch ID, ≥ 0.58 s with); two immediate failures without prompt, fail-closed, cause open. S2b from another macOS user open; if it fails, plan B is the companion of proposal §4.2 | `age1tag1…` |
 | `recovery` | X25519 identity generated offline, printed | `age1…` |
 
@@ -3069,8 +3069,22 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5); S7 document round trip and MCP blobs measured on 2026-11-17
 (`eval/s7-documents-mcp/`), decided as no document through MCP (16.15 5g); S6 plaintext lifetime in Node measured
-on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S8 Secretive signing
+on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S3 with a dedicated holder user
+that never logs in at the console (D454), S8 Secretive signing
 from the signed bytes (16.5).
+
+**Spike S3 repeated, and the always-on holder's key generator** (E-019, D454; on the Mac mini over SSH, macOS 27.2.1,
+age v1.3.2, age-plugin-se v0.2.1, Groundnote `main` at `4466a181`; as the user logged in at the console, not a dedicated
+holder user). The screen was locked by `pmset displaysleepnow` and
+the lock delay of 300 s; the lock is shown by the control, not assumed. 2026-11-19 14:33 UTC, `s3-after-first-unlock.swift`
+and `s3-keygen.swift` of the spike branch: "when unlocked" fails with `-25308` (`AKSError=-536870174`), "after first
+unlock" creates, agrees and reloads; the stock `keygen --access-control=none` exits 255; the stock plugin decrypts a file
+from `age -R` with the generated key, equal bytes. 14:40 UTC, `deploy/holder-keygen/groundnote-holder-keygen.swift` of
+this change (changed since only in two error messages, of a failed access control and a failed `fchmod`): the stock
+`keygen` exits 255 again; the tool exits 0, writes mode 0600 and prints an `age1tag1…` recipient
+equal to `age-plugin-se recipients --recipient-type tag` over its file and decoded by `decodeAgeRecipient` as `p256tag`
+of 33 bytes; the stock plugin decrypts a file sealed to it, equal bytes; a second run on the same file exits 1 (`File
+exists`), a symlink path exits 1 without creating its target, a relative path exits 2.
 
 **Spike S6, plaintext lifetime in Node** (2026-11-18, MacBook, Node 24.21.0; `src` as on `main` at `c0900e6f`, repeated after 4i-5 at `3cfa9840`). The
 test "S6: finds no reachable string holding a sealed or a delivered value" in `test/http/keyholder-releases.test.ts`,
