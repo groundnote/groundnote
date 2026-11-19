@@ -21,6 +21,7 @@ export const MEMORY_CHECKS = [
   "extraction-overdue",
   "extraction-failed",
   "extraction-token-limit",
+  "extraction-estimate-exhausted",
   "extraction-job-limit",
   "extraction-cap",
   "extraction-batch",
@@ -123,6 +124,31 @@ function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding 
     );
   }
   return ok("extraction-token-limit", "no job ended at the token limit");
+}
+
+/**
+ * Jobs whose grant, their whole estimated need and not cut by the rest of the limit (review R2), ran out below the token
+ * limit (D451), counted only while the estimate in force gives the very mark they ran out at: such a job would run out
+ * again, and a higher limit would not carry it. Any other mark lets `--cut` queue it.
+ */
+function checkEstimateExhausted(statuses: readonly ExtractionStatus[] | null): Finding {
+  if (statuses === null) return skip("extraction-estimate-exhausted", NOT_ANSWERED);
+  const ended = statuses.flatMap((s) =>
+    Object.entries(s.source_kinds).flatMap(([kind, k]) => {
+      const n = Object.entries(k.estimate_exhausted)
+        .filter(([mark]) => Number(mark) === s.estimate_mark)
+        .reduce((sum, [, count]) => sum + count, 0);
+      return n > 0 ? [`${s.scope}: ${String(n)} ${kind} job(s) ran out of their estimate below max_tokens_per_job.${kind}`] : [];
+    }),
+  );
+  if (ended.length > 0) {
+    return warn(
+      "extraction-estimate-exhausted",
+      ended.join("; "),
+      "the limit is not the cause and a higher one would not carry these jobs: each was granted its whole estimated need, and the estimate fell short of what the runner spends (EXTRACTION_CHARS_PER_TOKEN and EXTERNAL_INPUT_FACTOR in src/extraction/estimate.ts, log line extraction-estimate); once the estimate in force gives another mark (status estimate_mark), after a new calibration or with another runner, `groundnote extraction backfill <scope> --cut` queues them again (D451)",
+    );
+  }
+  return ok("extraction-estimate-exhausted", "no job ran out of its estimate");
 }
 
 /**
@@ -229,5 +255,5 @@ function checkVerification(answer: NotionVerification | null): Finding {
 
 export function checkMemory(facts: MemoryFacts): Finding[] {
   if (!facts.asked) return MEMORY_CHECKS.map((id) => skip(id, NOT_ANSWERED));
-  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkJobLimit(facts.extraction), checkCap(facts.extraction), checkBatches(facts.extraction, facts.now), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
+  return [checkRunners(facts.runners), checkExtraction(facts.extraction), checkFailed(facts.extraction), checkTokenLimit(facts.extraction), checkEstimateExhausted(facts.extraction), checkJobLimit(facts.extraction), checkCap(facts.extraction), checkBatches(facts.extraction, facts.now), checkQuality(facts.quality, facts.now), checkVerification(facts.verification)];
 }

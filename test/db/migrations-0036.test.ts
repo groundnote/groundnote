@@ -51,7 +51,8 @@ describe("migration 0036 on a version-35 file with usage", () => {
     upgrade();
     expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
     expect(db.prepare("SELECT * FROM extraction_usage").all()).toEqual([
-      { id: 1, ...usage(), cache_read_input_tokens: null, cache_creation_input_tokens: null },
+      // 0056 charges a row booked before it every token in full (D449).
+      { id: 1, ...usage(), cache_read_input_tokens: null, cache_creation_input_tokens: null, charged_tokens: 105 },
     ]);
   });
 

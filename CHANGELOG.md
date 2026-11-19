@@ -328,6 +328,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Small mails on the subscription runner no longer end as `token-limit` (D449–D451). A usage counts against a job's
+  grant and `max_tokens_per_job` as charged, cache reads and writes at their price over the input price
+  (`extraction_usage.charged_tokens`, scope migration 0056). The input of `runner: external` is estimated by the factor
+  2.4 on the live lane, the batch lane keeps 1; scope migration 0057 measures the open jobs again. A job granted its
+  whole estimated need that ran out of it below the limit ends as `failed(token-estimate-exhausted:<mark>)`; one that
+  reached the limit, or whose grant the rest of the limit cut (the claim keeps its grant, scope migration 0058), still
+  as `token-limit:<limit>`. Scope migration 0059 renames a `token-limit:<n>` job whose last pass booked less than `<n>`
+  to `token-estimate-exhausted:0`. `extraction status` answers `estimate_mark` and
+  `source_kinds.<kind>.estimate_exhausted`, `extraction backfill --cut` the counts `cut.estimate_exhausted` and
+  `cut.estimate_exhausted_held` and queues such a job again once the estimate in force gives another mark, and `doctor`
+  has the new line `extraction-estimate-exhausted`.
+  **Breaking for an external runner:** `ClaimedJob` gains the required `charge` (`cache_read`, `cache_write`,
+  `input_factor`), by which the runner counts its usage against `max_tokens`; a runner and a server of different
+  versions refuse each other's claim in the strict parse. Update the server and the runner together; the routes keep
+  their paths.
 - The draft of an operation (`POST /v1/sealed/operations`, MCP `sealed_operation_propose`) resolves a ref without `@n`
   to the last confirmed version of its entry (architecture.md §16.6, §16.17 4g-1) instead of the newest one, so a newer
   pending version and its label no longer enter an operation; an entry without a confirmed version answers `409

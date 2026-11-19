@@ -181,7 +181,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "extraction backfill": {
     usage: ["groundnote extraction backfill <scope> [--expired | --cut] [--dry-run] [--json]"],
     about:
-      "Queues an extraction job for every current source version of the scope that has none for the current profile, and again the jobs a fault of the service ended (ops socket). --expired also queues the jobs whose lease ran out after the last retry (failed lease-expired). --cut queues only, under the current profile, the versions a job read in part: failed token-limit:<n>, also of a superseded prompt version, and old results that name attachments_not_read; nothing else, and the old jobs stay as their history (D438). --dry-run counts what the call would queue and the tokens and cost at most of it, and queues nothing.",
+      "Queues an extraction job for every current source version of the scope that has none for the current profile, and again the jobs a fault of the service ended (ops socket). --expired also queues the jobs whose lease ran out after the last retry (failed lease-expired). --cut queues only, under the current profile, the versions a job read in part: failed token-limit:<n>, and failed token-estimate-exhausted:<mark> once the estimate in force gives another mark (D451), also of a superseded prompt version, and old results that name attachments_not_read; nothing else, and the old jobs stay as their history (D438). --dry-run counts what the call would queue and the tokens and cost at most of it, and queues nothing.",
     examples: [
       "groundnote extraction backfill acme --dry-run",
       "groundnote extraction backfill acme",

@@ -64,9 +64,9 @@ describe("which job outcomes retire outdated proposals (D410, case 3)", () => {
   });
 
   it("a failed job retires nothing", async () => {
-    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 50_000 } }));
+    const w = setup(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 100_000 } }));
     const job = await claimOne(w);
-    expect(await deliver(w, job, result(), { input_tokens: 50_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "failed", error: "token-limit:50000" } } });
+    expect(await deliver(w, job, result(), { input_tokens: 100_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "failed", error: "token-limit:100000" } } });
     expect(w.proposals.retirements).toEqual([]);
   });
 
