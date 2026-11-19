@@ -10408,6 +10408,29 @@ cut, test plan and key table) with two settlements: the link `source/<new> corro
 counts a `source/` start too. Code against the proposal: it says readers count only `to_ref`, but `evidenceOf` joins
 `from_ref` to a confirmed rule's version, so a source start counts nowhere today.
 
+As built (V8, 2026-11-19, D452): `KindsProposalPort.take`, after the screen of intake and a miss of `proposal_key` and of
+the same-source match (D437), looks for an extraction proposal without `supersedes` that would not wait (`hold`: the
+quote judge or an attachment's quote, D414; review R1) for a head of another source with the same `statementKey`:
+candidates from `duplicateCandidates` with the statement as query (at most 20), a confirmed rule of the same kind (an
+open proposal may be the suspicious one a person rejects, which would swallow the statement for good: security review
+S1), neither it nor its source redacted, a commitment or question only while `open`, first filed first. A key of a
+source that corroborates a rule which is no longer a confirmed head (rejected, revoked, replaced, redacted) is given up
+on that source's next run and its link ends, so its statement is filed on its own (`releaseStaleCorroboration`). On a
+match the quote check of the new source runs as for a filed proposal (`refused` writes nothing), the
+new source's `proposal_key` row points to the head (a second run answers `duplicate`), `linkCorroboration`
+(`src/graph/links.ts`) writes `source/<new> corroborates rule/<head>` with origin `deterministic`, no evidence text, and
+the answer is `corroborated` with the head's current ref and the link id; the extraction counts it as an accepted entry
+and stores it in `extraction_entry` (scope 0064), the process log writes `proposal-corroborated` (ref, link, job).
+`evidenceOf` counts a confirmed or deterministic link from a source like one from a confirmed rule, dated by the
+source's `occurred_at`; a redacted link counts nothing. `MEMORY_LINK_ENDS` stays as it was: no agent proposes a link from a
+source. Residuals (security review V8, no self-confirmation, no data leak): R11 until V9 checks independence,
+`evidence.sources` counts every corroborating source, also N mails of one sender, and across sources no `speaker` is
+compared; no ground adopts on it before V9. R14 a key of a head that is no longer confirmed is given up only on that
+source's next extraction run, so until then its statement is neither counted nor filed. R12 the
+recheck clock (`corroboratedAt`) takes the link's `valid_from`, the time of capture, so a late backfill of an old mail
+moves it. R13 V8 keeps only the hash of the corroborating quote (`proposal_key`); V9 conditions 3 and 7 need its text and
+place, and V9 stores them per pair or fails closed.
+
 **Independence**, checked per pair (head version, corroborating source) and stored:
 
 ```sql
@@ -10959,7 +10982,7 @@ dismissed ask" in `test/trust/operator-self.test.ts`); **V7c-3** the display of 
 **V8 Corroboration across sources.** As `docs/proposals/same-statement-corroboration.md` "Cut into one PR", with origin
 `deterministic` and the `evidenceOf` change: `src/domain/kinds/same-statement.ts:70`, `proposal-port.ts:235-300`,
 `src/contracts/ports.ts`, `src/contracts/kinds.ts`, `src/graph/links.ts`, `src/extraction/service.ts`,
-`src/search/bundle.ts:95-115`. Proof: that proposal's test plan; `evidence.sources` counts the source start.
+`src/search/bundle.ts:95-115`. Proof: that proposal's test plan; `evidence.sources` counts the source start. Built 2026-11-19 (D452; "V8" in `test/memory/kinds/same-statement.test.ts`, `test/search/output.test.ts`, `test/db/migrations-0064.test.ts`).
 
 **V9 Independence and ground `two-sources`.** Migration D; `src/trust/independence.ts`, `src/trust/grounds.ts`,
 `trust-refresh.ts` (b); the approval rule page shows the basis ids. Proof: each basis id of 17.4 (the same mail in two

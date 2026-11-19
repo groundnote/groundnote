@@ -112,7 +112,7 @@ interface Delivery {
   now: Date;
 }
 
-type Proposed = { outcome: "created" | "waiting" | "duplicate"; ref: string; linksDropped: number } | { outcome: "refused" | "held"; code: string };
+type Proposed = { outcome: "created" | "waiting" | "duplicate" | "corroborated"; ref: string; linksDropped: number } | { outcome: "refused" | "held"; code: string };
 
 /** The output delivered for a window; `deliver` has ended a job with a window `not_called` before it reads one. */
 function outputOf(request: ResultRequest, index: number): unknown {
@@ -365,7 +365,7 @@ export class ExtractionService {
     this.recordEntries(db, jobId, entries, proposed, now);
     const held = proposed.filter((p) => p.outcome === "held").length;
     if (held > 0) this.deps.log.warn("extraction-identity-held", { scope, job: jobId, entries: held });
-    const accepted = proposed.filter((p) => p.outcome === "created" || p.outcome === "waiting" || p.outcome === "duplicate").length;
+    const accepted = proposed.filter((p) => p.outcome === "created" || p.outcome === "waiting" || p.outcome === "duplicate" || p.outcome === "corroborated").length;
     // The links of its proposals that fell away (D416); the log line `proposal-links` names their causes.
     const linksDropped = proposed.reduce((sum, p) => sum + ("linksDropped" in p ? p.linksDropped : 0), 0);
     const dropped = linksDropped > 0 ? { links_dropped: linksDropped } : {};
