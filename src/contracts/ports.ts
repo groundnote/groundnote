@@ -56,7 +56,8 @@ export type ProposalResult =
   | { outcome: "duplicate"; ref: EntryRef; match?: "statement" }
   /**
    * Nothing new was filed: the same statement (`statementKey`) of another source is a head already, so this source
-   * corroborates it through the code-written link `link` (architecture.md §17.4, V8). Extraction only.
+   * corroborates it through the code-written link `link` (architecture.md §17.4, V8); or, from `settle`, the ground
+   * `two-sources` kept this proposal as evidence of the operator's statement `ref` (V9).
    */
   | { outcome: "corroborated"; ref: EntryRef; link: string }
   | { outcome: "refused"; code: string; remedy: string };

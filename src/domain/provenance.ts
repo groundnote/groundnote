@@ -63,13 +63,16 @@ export interface Provenance {
   replaced: ReplacedView | null;
 }
 
-export interface ReplacedView {
-  cause: "expired" | "source-version";
-  /** The successor that took its key over; `null` when a newer source version no longer said it. */
-  by: string | null;
-  source_version: number | null;
-  at: string;
-}
+export type ReplacedView =
+  | {
+      cause: "expired" | "source-version";
+      /** The successor that took its key over; `null` when a newer source version no longer said it. */
+      by: string | null;
+      source_version: number | null;
+      at: string;
+    }
+  /** The ground `two-sources` confirmed `by` and kept this proposal as its evidence (architecture.md §17.4, V9). */
+  | { cause: "corroborated"; by: string; source_version: null; at: string };
 
 /** The replacement of a proposal (D393, D410), as the rule page and provenance show it. */
 export function replacedOf(db: Db, ruleId: string): ReplacedView | null {

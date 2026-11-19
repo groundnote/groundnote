@@ -62,7 +62,7 @@ describe("migration 0033 on a version-32 file with replaced proposals (D410)", (
     migrateAll();
     expect(db.pragma("foreign_key_check")).toEqual([]);
     expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
-    expect(db.prepare(TRIGGERS).pluck().all()).toEqual([...triggers, "proposal_replaced_source_version"].sort());
+    expect(db.prepare(TRIGGERS).pluck().all()).toEqual([...triggers, "proposal_replaced_corroborated", "proposal_replaced_source_version"].sort());
     const fk = db.prepare("SELECT \"from\", \"table\", \"to\" FROM pragma_foreign_key_list('proposal_replaced') ORDER BY \"from\"").all();
     expect(fk).toEqual([
       { from: "by_rule_id", table: "rule", to: "id" },

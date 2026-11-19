@@ -197,6 +197,8 @@ export function redactionScope(): Db {
   insert(db, "source_sighting", { source_id: MAIL, source_version: 1, feeder: "feeder:mail", mailbox: "anna@example.org", folder: "sent", first_seen_at: AT, proof: "graph-delta", text_form: "graph-text" });
   // The judge's kept `supported` of scope 0062 (architecture.md §17.5) for the first version of the confirmed rule.
   insert(db, "quote_supported", { rule_id: "acme-0001", rule_version: 1, source_version: 1, judged_at: AT });
+  // The independence verdict of scope 0065 (architecture.md §17.4) that carried the confirmed rule, from the mail.
+  insert(db, "corroboration_check", { rule_id: "acme-0001", version: 1, source_id: MAIL, verdict: "independent", basis: "indep-ok", checked_at: AT });
   return db;
 }
 

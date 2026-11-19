@@ -682,6 +682,10 @@ function proposedBy(page: RulePage, viewer: Viewer): Html {
 function replacedNotice(page: RulePage, viewer: Viewer): Html | string {
   const r = page.replaced;
   if (r === null) return "";
+  if (r.cause === "corroborated") {
+    const head = r.by;
+    return html`<div class="notice" role="status"><p><strong>Kept as evidence ${when(r.at, viewer.zone)}.</strong> Another source said the same independently, so the trust ground two sources confirmed <a href="${ruleHref(head)}">${head}</a>; this quote is its evidence.</p><p>There is nothing left to decide here.</p></div>`;
+  }
   const why =
     r.cause === "expired"
       ? "It expired, and the same quote was proposed again."
@@ -813,6 +817,7 @@ const ERROR_TEXT: Readonly<Record<string, { title: string; text: string }>> = {
   "not-expired": { title: "Not expired", text: "This proposal is not expired, or it changed since the page was open. Nothing was changed now." },
   "source-version-replaced": { title: "Replaced by a newer source version", text: "A newer version of its source no longer says this, so the proposal was retired. There is nothing left to decide. Nothing was changed now." },
   "proposed-again": { title: "Proposed again", text: "The same quote was proposed again after this one expired, so it stays expired. Decide the new proposal instead. Nothing was changed now." },
+  corroborated: { title: "Kept as evidence", text: "Another source said the same independently, so the trust ground two sources confirmed that statement and keeps this one as its evidence. There is nothing left to decide here. Nothing was changed now." },
   "already-decided": { title: "Already decided", text: "This proposal was already decided, by you or someone else. Nothing was changed now." },
   "predecessor-not-confirmed": { title: "The other rule is not in force", text: "The rule this proposal replaces is not confirmed, so there is nothing to replace yet. Reload the page: it shows what to do." },
   "reference-unknown": { title: "Unknown rule", text: "The rule this proposal replaces does not exist in this scope." },
@@ -842,7 +847,7 @@ export function errorPage(error: ErrorView): Html {
 ${error.issues.length === 0 ? "" : html`<ul>${error.issues.map((i) => html`<li>${i.path === "" ? "" : html`<strong>${i.path}</strong>: `}${i.message}</li>`)}</ul>`}
 ${error.message === undefined ? "" : html`<p class="code">${error.message}</p>`}
 ${signIn}
-${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">${error.code === "mandatory-exception" || error.code === "commitment-due" ? "Open that rule" : error.code === "proposed-again" ? "Open the new proposal" : "View the current state"}</a></p>`}
+${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">${error.code === "mandatory-exception" || error.code === "commitment-due" ? "Open that rule" : error.code === "proposed-again" ? "Open the new proposal" : error.code === "corroborated" ? "Open the confirmed statement" : "View the current state"}</a></p>`}
 ${structure?.[1] === undefined || structure[2] === undefined ? "" : html`<p><a href="/approval/structure?scope=${encodeURIComponent(structure[2])}#${encodeURIComponent(structure[1])}">View the current state</a></p>`}
 <p><a href="${error.back.href}">${error.back.text}</a></p>
 <p class="code">Error ${error.status}: ${error.code}</p></div>`;

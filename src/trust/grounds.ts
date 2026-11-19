@@ -20,7 +20,7 @@ export type OperatorSelfBasis =
   | "self-conflict"
   | MandatoryException;
 
-export type GroundVerdict = { holds: true } | { holds: false; basis: OperatorSelfBasis };
+export type GroundVerdict = { holds: true; ground: "operator-self" } | { holds: false; basis: OperatorSelfBasis };
 
 /** What the grounds read of the instance: the scope's switch and the mailboxes, and who reads them now. */
 export interface TrustSettings {
@@ -64,7 +64,7 @@ export function fromAddress(sender: string): string | null {
  * The operator mailboxes with a proven sent sighting of the source's current version by a feeder that reads them now
  * (condition 3), each with whether one of those sightings read the text with its lines (`plain`, `graph-text`).
  */
-function sightedMailboxes(db: Db, sourceId: string, version: number, settings: TrustSettings): Map<string, boolean> {
+export function sightedMailboxes(db: Db, sourceId: string, version: number, settings: TrustSettings): Map<string, boolean> {
   const declared = new Set((settings.approval?.operator_mailboxes ?? []).map((mailbox) => mailbox.address));
   const readers = sentReaders(settings.feeders);
   const rows = db
@@ -78,7 +78,7 @@ function sightedMailboxes(db: Db, sourceId: string, version: number, settings: T
 }
 
 /** Condition 5: the quote stands in the own text of the mail, as `checkQuote` normalises it; a search out of budget fails. */
-function inOwnText(excerpt: string, quote: string): boolean {
+export function inOwnText(excerpt: string, quote: string): boolean {
   const found = textPlaces(ownText(excerpt))(quote, { left: MAX_PROBE_CHARS });
   return found.complete && found.places.length > 0;
 }
@@ -124,5 +124,5 @@ export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSe
   if (exception !== undefined) return { holds: false, basis: exception };
   const conflicts = keyed === undefined ? conflictsOf(db, question.ruleId, "all") : conflictsOf(db, question.ruleId, "all", keyed);
   if (conflicts.refs.length > 0 || conflicts.held > 0 || conflicts.more) return { holds: false, basis: "self-conflict" };
-  return { holds: true };
+  return { holds: true, ground: "operator-self" };
 }

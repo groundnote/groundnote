@@ -356,7 +356,7 @@ const TEXT_DOUBTS: readonly DoubtId[] = [
 
 const ordered = (found: ReadonlySet<ClassPatternId>): ClassPatternId[] => CLASS_PATTERNS.filter((p) => found.has(p));
 
-function senderConfig(approval: ApprovalConfig, scope: string): SenderConfig {
+export function senderConfig(approval: ApprovalConfig, scope: string): SenderConfig {
   return {
     internal_senders: approval.internal_senders,
     authserv_ids: approval.authserv_ids,
@@ -449,7 +449,7 @@ function touchedLabels(segments: readonly LabelledSegment[], quote: string): (st
   return segments.filter((s) => s.n >= span.first && s.n <= span.last).map((s) => s.speaker);
 }
 
-function storedAuth(db: Db, id: string): { from: string; authenticationResults: readonly string[] } | null {
+export function storedAuth(db: Db, id: string): { from: string; authenticationResults: readonly string[] } | null {
   const auth = db
     .prepare("SELECT from_address, authentication_results FROM source_auth WHERE source_id = ?")
     .get(id) as { from_address: string; authentication_results: string } | undefined;

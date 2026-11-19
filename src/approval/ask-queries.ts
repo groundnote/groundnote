@@ -41,7 +41,8 @@ export interface AskView {
  */
 export type Undecidable =
   | { cause: "redacted" | "superseded" | "rejected" }
-  | { cause: "expired" | "source-version"; by: string | null; sourceVersion: number | null };
+  | { cause: "expired" | "source-version"; by: string | null; sourceVersion: number | null }
+  | { cause: "corroborated"; by: string; sourceVersion: null };
 
 export interface OpenAskView extends AskView {
   current: { version: number; status: string; statement: string; quote: string; saidAt: string; sourceLink: string | null };
@@ -100,7 +101,9 @@ function undecidableOf(db: Db, ruleId: string, current: CurrentRow): Undecidable
   if (tombstoneOf(db, ruleRef(ruleId)) !== undefined || tombstoneOf(db, sourceRef(current.source_id)) !== undefined) return { cause: "redacted" };
   if (current.status === "superseded" || current.status === "rejected") return { cause: current.status };
   const replaced = replacedOf(db, ruleId);
-  return replaced === null ? null : { cause: replaced.cause, by: replaced.by, sourceVersion: replaced.source_version };
+  if (replaced === null) return null;
+  if (replaced.cause === "corroborated") return { cause: "corroborated", by: replaced.by, sourceVersion: null };
+  return { cause: replaced.cause, by: replaced.by, sourceVersion: replaced.source_version };
 }
 
 function exceptionsOf(db: Db, ruleId: string, version: number): string[] {

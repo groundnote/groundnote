@@ -32,6 +32,7 @@ export type ToolErrorCode =
   | "attest-limit"
   | "source-immutable"
   | "proposed-again"
+  | "corroborated"
   | "source-version-replaced"
   | "predecessor-not-confirmed"
   | "secret-detected"
