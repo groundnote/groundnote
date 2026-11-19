@@ -123,12 +123,12 @@ export function resolveWithLimit(
 
 /**
  * The ground `operator-self` of a stored proposal (architecture.md §17.3), null when the scope did not switch it on; read
- * after the classification, whose mandatory exceptions stop it.
+ * after the classification, whose mandatory exceptions stop it. `supported`: the quote-support judge answered `supported`.
  */
-export function groundOf(db: Db, request: ProposalRequest, ruleId: string, classification: Classification, settings: TrustSettings): GroundVerdict | null {
+export function groundOf(db: Db, request: ProposalRequest, ruleId: string, classification: Classification, settings: TrustSettings & { supported: boolean }): GroundVerdict | null {
   if (!trustGroundsOf(settings.approval, request.scope).includes("operator-self")) return null;
   const source = request.source.kind === "manual" ? null : { id: request.source.id, quote: request.source.quote };
-  return operatorSelf(db, { scope: request.scope, ruleId, source, exceptions: classification.exceptions }, settings);
+  return operatorSelf(db, { scope: request.scope, ruleId, source, exceptions: classification.exceptions, supported: settings.supported }, settings);
 }
 
 export function insertClassification(db: Db, ruleId: string, version: number, c: Classification, r: Resolution, now: Date): number {
@@ -243,7 +243,8 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
     approval: context.approval,
     zone,
     now,
-    ground: groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders }),
+    // No judge ran on this path: a scope with the ground holds its proposals for the judge (`checkTrust`), so here it fails.
+    ground: groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders, supported: false }),
     onLimit: (count) => {
       afterCheck.push(() => {
         context.log.info("approval-daily-limit", { scope: request.scope, count });

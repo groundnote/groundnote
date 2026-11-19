@@ -117,7 +117,9 @@ describe("approval config", () => {
       const CLIENT = "00000000-0000-4000-8000-000000000002";
       const OPERATOR = "anna@example.org";
       const declared = (address: string) => ({ address, senders: "person-only" });
-      const withFeeders = (feeders: unknown[], approval: Record<string, unknown>) => ({ ...validConfig(), feeders, approval: { mode: "manual", ...approval } });
+      // operator-self needs quote support in its scope (V7b, option A), and quote support the scope's reranker.
+      const SUPPORTED = { scopes: [{ name: "acme", providers_allowed: ["local", "typesafe"], reranker: true }], memory: { scopes: { acme: { jev_uses: ["support"] } } } };
+      const withFeeders = (feeders: unknown[], approval: Record<string, unknown>) => ({ ...validConfig(), ...SUPPORTED, feeders, approval: { mode: "manual", ...approval } });
       const readers: Record<string, unknown> = {
         graph: { id: "graph-one", kind: "graph", tenant_id: TENANT, client_id: CLIENT, mailboxes: [{ address: OPERATOR, scope: "acme", folders: ["inbox", "sentitems"] }] },
         "graph-delegated": { id: "me-mail", kind: "graph-delegated", tenant_id: TENANT, client_id: CLIENT, mailbox: OPERATOR, scope: "acme" },
@@ -141,6 +143,13 @@ describe("approval config", () => {
       it.each(Object.keys(readers))("accepts an operator mailbox a %s feeder reads with its sent folder, and both grounds", (kind) => {
         const config = parseConfig(withFeeders([readers[kind]], { operator_mailboxes: [declared(OPERATOR)], scopes: { acme: { mode: "manual", trust: ["operator-self", "two-sources"] } } }));
         expect(config.approval?.scopes.acme?.trust).toEqual(["operator-self", "two-sources"]);
+      });
+
+      it("trust-operator-without-support: operator-self needs the quote-support judge in its scope (V7b, option A)", () => {
+        const without = { ...withFeeders([readers.gmail], { operator_mailboxes: [declared(OPERATOR)], scopes: { acme: { mode: "manual", trust: ["operator-self"] } } }), memory: {} };
+        expect(refusalOf(without).message).toContain("approval.scopes.acme.trust: trust-operator-without-support");
+        const twoSourcesOnly = { ...withFeeders([readers.gmail], { scopes: { acme: { mode: "manual", trust: ["two-sources"] } } }), memory: {} };
+        expect(parseConfig(twoSourcesOnly).approval?.scopes.acme?.trust).toEqual(["two-sources"]);
       });
 
       it.each(Object.keys(blind))("operator-mailbox-unread: a %s feeder without the sent folder", (kind) => {

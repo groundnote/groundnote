@@ -10314,7 +10314,8 @@ Validator refusals: an address of `operator_mailboxes` that no configured feeder
 `folders` with `sentitems`, `src/config/feeders.ts:54,84`; a Gmail feeder whose `labels` hold `SENT`; an IMAP folder with `role: "sent"` of a feeder whose `username` is its `mailbox`) →
 `operator-mailbox-unread`; `operator-self` in a scope's `trust` with `operator_mailboxes` empty →
 `trust-operator-without-mailbox`; a value twice → `trust-duplicate`; an address twice in `operator_mailboxes` →
-`operator-mailbox-duplicate`; an entry without `senders: "person-only"` → `config-invalid`.
+`operator-mailbox-duplicate`; an entry without `senders: "person-only"` → `config-invalid`; `operator-self` in a scope
+whose `memory.scopes.<s>.jev_uses` lacks `support` → `trust-operator-without-support` (V7b, option A below).
 
 **Signal: the sighting.** The feeder records in which folder of which mailbox it found a mail; that is a fact of the
 operator's own account, not a header. Recorded on every store, a repeat included, since one Message-ID is one source in
@@ -10360,19 +10361,30 @@ older rows); whether mail stored before the upgrade is read again for its folder
 | 2 | the source is `mail`; meeting, chat, Notion and manual stay proposals, confirmable on use (17.6); chat later by the Graph user id (decided, 17.11 item 1) | `self-not-mail` |
 | 3 | a `source_sighting` of the source's current version with folder `sent` and a `proof` (V7a), a mailbox of `operator_mailboxes`, by a feeder that reads that mailbox in the current config | `self-no-sighting` |
 | 4 | the From address of the stored mail equals that mailbox (a cross-check against send-as delegates, never the signal) | `self-from-mismatch` · `self-from-unparsable` |
-| 5 | the quote is found (normalisation of `checkQuote`) in the own text of the current version: the mail text before the first reply or forward marker (`src/trust/own-text.ts`, new: a `>` line, `-----Original Message-----`, a `From:`/`Von:` header block, `On … wrote:`/`Am … schrieb …:`, a forwarded-message line) and not only in an attachment | `self-quote-outside-own-text` |
-| 6 | no mandatory exception and no open conflict | the exception id · `self-conflict` |
+| 5 | the feeder read the text with its lines: a sighting of 3 for that mailbox has `text_form` `plain` or `graph-text`, not `html` (V7b) | `self-text-not-plain` |
+| 6 | the quote is found (normalisation of `checkQuote`) in the own text of the current version: the mail text before the first reply or forward marker (`src/trust/own-text.ts`, new: a `>` line, `-----Original Message-----`, a `From:`/`Von:` header block, `On … wrote:`/`Am … schrieb …:`, a forwarded-message line) and not only in an attachment | `self-quote-outside-own-text` |
+| 7 | the quote-support judge answered `supported` for the statement and its quote (docs/memory.md, "Quote support"; V7b) | `self-not-supported` |
+| 8 | no mandatory exception and no open conflict | the exception id · `self-conflict` |
 
 As built (V7b, 2026-11-19): `operatorSelf` (`src/trust/grounds.ts`) reads the conditions in this order. Condition 3 counts a
 sighting with a `proof` by an owner that `sentReaders` (`src/config/approval.ts`) lists for that mailbox in the current
 config, so a sighting by a removed or reconfigured feeder no longer counts; condition 4 parses the stored `From`
 (`source.sender`, since a mail found in Sent first has no `source_auth`) to exactly one address, a group or a list being
-`self-from-unparsable`; condition 5 searches the quote with `textPlaces` in `ownText` (`src/trust/own-text.ts`; besides the
-markers above the German forms of Outlook's original-message line and of the forward lines, and Apple Mail's
-`Begin forwarded message:`), and a search out of budget fails; condition 6 reads `conflictsOf(…, "all")`, held proposals
-included, fail closed. The ground runs in intake and when the quote judge settles a held proposal
-(`KindsProposalPort.decide`), never in a source refresh; it needs the configured feeders, which every intake context names
-(`IntakeContext.feeders`).
+`self-from-unparsable`; condition 5 reads `source_sighting.text_form` (scope 0061 `sighting-text-form`, a trigger asks every
+`sent` sighting for it): `parseRawMail` (`src/feeders/mail-parse.ts`) answers `html` when some of the text is HTML flattened by
+`htmlToText`, which keeps no line, so no marker could cut a quote off (V7b security review, blocker 2); Graph reads the body
+as text (`graph-text`); a sent sighting of 0060 has none and fails; condition 6 searches the quote with `textPlaces` in
+`ownText` (`src/trust/own-text.ts`; besides the markers above the German forms of Outlook's original-message line and of
+the forward lines, and Apple Mail's `Begin forwarded message:`; the attribution is read in string steps, linear in the
+line), and a search out of budget fails; condition 7 binds the statement to the quote (V7b security review, blocker 1,
+decided by the coordinator 2026-11-19, option A): without it a grant with `propose` or the extraction could pair any
+statement with a greeting of own text; condition 8 reads `conflictsOf(…, "all")`, held proposals included, fail closed.
+The ground holds only when the quote judge settles a held proposal with `supported` (`KindsProposalPort.decide`): intake
+alone reads it with `supported` false, and `trust-operator-without-support` makes every proposal of such a scope wait for
+the judge; never in a source refresh. It needs the configured feeders, which every intake context names
+(`IntakeContext.feeders`). Residual R7: the judge answers `supported` for a statement the quote does not carry (its own
+error or an injection in the window); the ground then adopts it, as the daily limit allows. Residual R8: an attribution
+line a client wraps onto three or more lines leaves its first lines in the own text.
 
 ### 17.4 Ground `two-sources`
 

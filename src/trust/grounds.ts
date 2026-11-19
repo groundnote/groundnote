@@ -12,7 +12,9 @@ export type OperatorSelfBasis =
   | "self-no-sighting"
   | "self-from-mismatch"
   | "self-from-unparsable"
+  | "self-text-not-plain"
   | "self-quote-outside-own-text"
+  | "self-not-supported"
   | "self-conflict"
   | MandatoryException;
 
@@ -31,6 +33,11 @@ export interface GroundQuestion {
   /** Null for a manual source, which is never mail. */
   source: { id: string; quote: string } | null;
   exceptions: readonly MandatoryException[];
+  /**
+   * The quote-support judge found the statement supported by the quote (docs/memory.md, "Quote support"): the ground
+   * vouches for a statement only as far as the judge bound it to the operator's words (coordinator 2026-11-19, option A).
+   */
+  supported: boolean;
 }
 
 interface MailRow {
@@ -51,14 +58,21 @@ export function fromAddress(sender: string): string | null {
   return address === null ? null : address.toLowerCase();
 }
 
-/** The operator mailboxes with a proven sent sighting of the source's current version by a feeder that reads them now (condition 3). */
-function sightedMailboxes(db: Db, sourceId: string, version: number, settings: TrustSettings): Set<string> {
+/**
+ * The operator mailboxes with a proven sent sighting of the source's current version by a feeder that reads them now
+ * (condition 3), each with whether one of those sightings read the text with its lines (`plain`, `graph-text`).
+ */
+function sightedMailboxes(db: Db, sourceId: string, version: number, settings: TrustSettings): Map<string, boolean> {
   const declared = new Set((settings.approval?.operator_mailboxes ?? []).map((mailbox) => mailbox.address));
   const readers = sentReaders(settings.feeders);
   const rows = db
-    .prepare("SELECT mailbox, feeder FROM source_sighting WHERE source_id = ? AND source_version = ? AND folder = 'sent' AND proof IS NOT NULL")
-    .all(sourceId, version) as { mailbox: string; feeder: string }[];
-  return new Set(rows.filter((row) => declared.has(row.mailbox) && readers.get(row.mailbox)?.has(row.feeder) === true).map((row) => row.mailbox));
+    .prepare("SELECT mailbox, feeder, text_form FROM source_sighting WHERE source_id = ? AND source_version = ? AND folder = 'sent' AND proof IS NOT NULL")
+    .all(sourceId, version) as { mailbox: string; feeder: string; text_form: string | null }[];
+  const sighted = new Map<string, boolean>();
+  for (const row of rows.filter((r) => declared.has(r.mailbox) && readers.get(r.mailbox)?.has(r.feeder) === true)) {
+    sighted.set(row.mailbox, sighted.get(row.mailbox) === true || row.text_form === "plain" || row.text_form === "graph-text");
+  }
+  return sighted;
 }
 
 /** Condition 5: the quote stands in the own text of the mail, as `checkQuote` normalises it; a search out of budget fails. */
@@ -68,7 +82,7 @@ function inOwnText(excerpt: string, quote: string): boolean {
 }
 
 /**
- * The ground `operator-self` (architecture.md §17.3): all six conditions in order, the first that fails named. Reads only;
+ * The ground `operator-self` (architecture.md §17.3): all conditions in order, the first that fails named. Reads only;
  * the sighting is the signal, the `From` a cross-check against send-as delegates.
  */
 export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSettings): GroundVerdict {
@@ -80,8 +94,12 @@ export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSe
   if (sighted.size === 0) return { holds: false, basis: "self-no-sighting" };
   const from = row.sender === null ? null : fromAddress(row.sender);
   if (from === null) return { holds: false, basis: "self-from-unparsable" };
-  if (!sighted.has(from)) return { holds: false, basis: "self-from-mismatch" };
+  const lined = sighted.get(from);
+  if (lined === undefined) return { holds: false, basis: "self-from-mismatch" };
+  // Flattened HTML keeps no line, so no marker can cut the quoted part off (V7b security review, blocker 2).
+  if (!lined) return { holds: false, basis: "self-text-not-plain" };
   if (row.excerpt === null || !inOwnText(row.excerpt, source.quote)) return { holds: false, basis: "self-quote-outside-own-text" };
+  if (!question.supported) return { holds: false, basis: "self-not-supported" };
   const exception = question.exceptions[0];
   if (exception !== undefined) return { holds: false, basis: exception };
   const conflicts = conflictsOf(db, question.ruleId, "all");

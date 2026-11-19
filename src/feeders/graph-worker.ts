@@ -544,7 +544,8 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
     if (mail.folder === undefined) return null;
     if (mail.folder === "inbox") return { mailbox: mail.mailbox, folder: "received" };
     const inFolder = await client.messageInFolder(mail.mailbox, "sentitems", mail.messageId);
-    if (inFolder.ok && inFolder.value) return { mailbox: mail.mailbox, folder: "sent", proof: "graph-folder" };
+    // Graph answers the body as text (`outlook.body-content-type="text"`), lines kept.
+    if (inFolder.ok && inFolder.value) return { mailbox: mail.mailbox, folder: "sent", proof: "graph-folder", textForm: "graph-text" };
     deps.log.info("graph-sighting-unproven", { feeder: feeder.id, code: inFolder.ok ? "not-in-folder" : inFolder.kind });
     return null;
   }

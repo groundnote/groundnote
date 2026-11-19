@@ -21,7 +21,7 @@ afterEach(() => {
   closeStores(stores);
 });
 
-const sent = { mailbox: "anna@example.org", folder: "sent", proof: "graph-delta" } as const;
+const sent = { mailbox: "anna@example.org", folder: "sent", proof: "graph-delta", textForm: "graph-text" } as const;
 const mail = (text?: string): SourceRequest => SourceRequest.parse(text === undefined ? mailRequest() : { ...mailRequest(), text });
 const rows = () => db.prepare("SELECT source_version, feeder, folder FROM source_sighting ORDER BY source_version").all();
 

@@ -323,7 +323,7 @@ export class KindsProposalPort implements ProposalPort {
     const verdict = await this.deps.judge.judge({ ...window, scope: parsed.scope, statement: row.statement });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };
-    return db.transaction(() => this.decide(db, parsed.scope, parsed.id, effect === "person"))();
+    return db.transaction(() => this.decide(db, parsed.scope, parsed.id, effect === "person", verdict.support === "supported"))();
   }
 
   /**
@@ -350,7 +350,7 @@ export class KindsProposalPort implements ProposalPort {
   }
 
   /** Classifies and resolves now, as intake would have; `held` adds the exception `quote-support`. */
-  private decide(db: Db, scope: string, ruleId: string, held: boolean): ProposalResult {
+  private decide(db: Db, scope: string, ruleId: string, held: boolean, supported: boolean): ProposalResult {
     const row = this.waitingRow(db, ruleId);
     if (row === undefined) return NOT_WAITING;
     db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
@@ -360,7 +360,8 @@ export class KindsProposalPort implements ProposalPort {
     const raised = new Set<MandatoryException>(found.exceptions);
     if (held) raised.add("quote-support");
     const classification = { ...found, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)) };
-    const ground = groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders });
+    // `effect` none also follows a judge that is off; only `supported` binds the statement to the quote (option A).
+    const ground = groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders, supported });
     const resolution = resolveWithLimit(db, classification, scope, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit: () => undefined, ground });
     const classificationId = insertClassification(db, ruleId, 1, classification, resolution, context.now);
     const exception = reportedException(classification.exceptions);

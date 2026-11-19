@@ -14,15 +14,24 @@ const MARKER_LINES: readonly RegExp[] = [
   /^\s*(?:begin forwarded message|anfang der weitergeleiteten nachricht)\s*:\s*$/i,
 ];
 
-/** `On … wrote:` and `Am … schrieb …:`, which a client may wrap onto a second line. */
-const ATTRIBUTION = /^\s*(?:on\s.+\swrote|am\s.+\sschrieb.*)\s*:\s*$/i;
+/**
+ * `On … wrote:` and `Am … schrieb …:`, which a client may wrap onto a second line. Read with string steps, not one
+ * pattern: a pattern with two open spans takes quadratic time on a long line (V7b security review, S4).
+ */
+function isAttribution(text: string): boolean {
+  const line = text.replace(/\s+/g, " ").trim().toLowerCase();
+  if (!line.endsWith(":")) return false;
+  const body = line.slice(0, -1).trimEnd();
+  if (body.startsWith("on ")) return body.length > "on  wrote".length && body.endsWith(" wrote");
+  return body.startsWith("am ") && body.indexOf(" schrieb", 2) > 2;
+}
 
 function startsQuote(lines: readonly string[], i: number): boolean {
   const line = lines[i] ?? "";
   if (MARKER_LINES.some((marker) => marker.test(line))) return true;
-  if (ATTRIBUTION.test(line)) return true;
+  if (isAttribution(line)) return true;
   const next = lines[i + 1];
-  return next !== undefined && /^\s*(?:on|am)\s/i.test(line) && ATTRIBUTION.test(`${line} ${next.trim()}`);
+  return next !== undefined && /^\s*(?:on|am)\s/i.test(line) && isAttribution(`${line} ${next}`);
 }
 
 /** The text before the first marker line; the whole text when there is none. */

@@ -181,8 +181,16 @@ export function sentReaders(feeders: readonly FeederConfig[]): ReadonlyMap<strin
   return read;
 }
 
-/** The validator rows of architecture.md §17.3: an operator mailbox no feeder reads with a sent folder signals nothing. */
-function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], ctx: z.RefinementCtx): void {
+/** `memory.scopes.<s>.jev_uses` as far as the trust rows read it; structural, so this file imports nothing of memory (§14). */
+interface JevUses {
+  scopes: Readonly<Record<string, { jev_uses: readonly string[] } | undefined>>;
+}
+
+/**
+ * The validator rows of architecture.md §17.3: an operator mailbox no feeder reads with a sent folder signals nothing, and
+ * `operator-self` needs the quote-support judge in its scope, since only its `supported` binds a statement to the quote.
+ */
+function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], memory: JevUses | undefined, ctx: z.RefinementCtx): void {
   const read = sentReaders(feeders);
   approval.operator_mailboxes.forEach((mailbox, i) => {
     if (!read.has(mailbox.address)) ctx.addIssue({ code: "custom", path: ["approval", "operator_mailboxes", i], message: "operator-mailbox-unread" });
@@ -196,17 +204,20 @@ function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], 
     if (policy.trust.includes("operator-self") && approval.operator_mailboxes.length === 0) {
       ctx.addIssue({ code: "custom", path, message: "trust-operator-without-mailbox" });
     }
+    if (policy.trust.includes("operator-self") && memory?.scopes[scope]?.jev_uses.includes("support") !== true) {
+      ctx.addIssue({ code: "custom", path, message: "trust-operator-without-support" });
+    }
   }
 }
 
 /** The validator rows of §3; runs as `superRefine` on the whole config so it sees `scopes` and `feeders`. */
 export function checkApproval(
-  config: { scopes: readonly { name: string }[]; feeders: readonly FeederConfig[]; approval?: ApprovalConfig | undefined },
+  config: { scopes: readonly { name: string }[]; feeders: readonly FeederConfig[]; approval?: ApprovalConfig | undefined; memory?: JevUses | undefined },
   ctx: z.RefinementCtx,
 ): void {
   const approval = config.approval;
   if (approval === undefined) return;
-  checkTrust(approval, config.feeders, ctx);
+  checkTrust(approval, config.feeders, config.memory, ctx);
   const configured = new Set(config.scopes.map((s) => s.name));
   for (const [scope, policy] of Object.entries(approval.scopes)) {
     const path = ["approval", "scopes", scope];
