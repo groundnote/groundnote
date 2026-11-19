@@ -250,10 +250,14 @@ export class ExtractionService {
     const insert = db.prepare(
       "INSERT OR REPLACE INTO extraction_claim (job_id, source_id, window_index, window_count, first_segment, last_segment, refs, participants) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    // Exactly what the claim reserves (`grantedTokens`), less what earlier attempts of the job booked. Kept with the job,
+    // so the delivery can tell a grant the rest of the limit cut from the estimate (D451, review R2).
+    const maxTokens = Math.max(1, grantedTokens(exact, limit - tokensUsed(db, row.id)));
     // The frames go in only while this claim still holds the job; the lease, lengthened by the windows, checks it.
     const leaseUntil = db.transaction(() => {
       const until = extendLease(db, row.id, lease, leaseSecondsFor(this.leaseSeconds, rendered.length), this.deps.now());
       if (until === null) return null;
+      db.prepare("UPDATE extraction_job SET granted_tokens = ? WHERE id = ?").run(maxTokens, row.id);
       db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
       for (const { pack, bounds } of built.windows) {
         const refs = [...pack.candidates.map((c) => c.ref), ...(pack.previous?.entries.map((e) => e.ref) ?? [])];
@@ -265,8 +269,6 @@ export class ExtractionService {
       this.deps.log.info("extraction-lease-lost", { scope, job: row.id });
       return null;
     }
-    // Exactly what the claim reserves (`grantedTokens`), less what earlier attempts of the job booked.
-    const maxTokens = Math.max(1, grantedTokens(exact, limit - tokensUsed(db, row.id)));
     return {
       job: row.id,
       lease: token,
@@ -330,10 +332,14 @@ export class ExtractionService {
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
     if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
-    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`). Below
-    // the limit that grant is the estimate, so the code names the estimate's mark, not the limit (D451). An empty output
-    // is an invalid output like any other and takes the retry path.
+    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`). A grant
+    // the rest of the limit cut below the need with retry ran into the limit (review R2); else the grant was the
+    // estimate, so the code names the estimate's mark, not the limit (D451). A job claimed before scope 0058 holds no
+    // grant and is taken as granted its need. An empty output is an invalid output like any other and takes the retry path.
     if (request.windows.some((w) => "not_called" in w)) {
+      if (row.granted_tokens !== null && row.need_tokens !== null && row.granted_tokens < row.need_tokens) {
+        return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+      }
       const mark = estimateMark(inputFactorIn(this.deps.settings, scope, row.lane));
       return this.ended(d, { state: "failed", error: `${TOKEN_ESTIMATE_EXHAUSTED}:${String(mark)}` });
     }

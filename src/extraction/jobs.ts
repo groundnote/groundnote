@@ -46,9 +46,11 @@ export interface JobRow {
   need_tokens: number | null;
   /** Scope 0037: the lane the job waits on; it picks the runner that calls it and so its input factor (D450). */
   lane: Lane;
+  /** Scope 0058: what the last claim granted (D451); NULL before a claim and for one made before 0058. */
+  granted_tokens: number | null;
 }
 
-const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at, need_tokens, lane,
+const COLUMNS = `id, source_id, source_version, profile_hash, state, attempts, invalid_attempts, next_attempt_at, lease_sha256, lease_until, remedy, over_volume, created_at, need_tokens, lane, granted_tokens,
   (SELECT kind FROM source WHERE id = extraction_job.source_id) AS source_kind`;
 
 /** The kind of a stored source; a job of a missing source or of `manual` breaks an invariant of intake. */
