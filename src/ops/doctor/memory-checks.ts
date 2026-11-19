@@ -127,15 +127,16 @@ function checkTokenLimit(statuses: readonly ExtractionStatus[] | null): Finding 
 }
 
 /**
- * Jobs whose grant, their estimated need, ran out below the token limit (D451), counted only while the estimate in force
- * gives no more than the mark they ran out at: such a job would run out again, and a higher limit would not carry it.
+ * Jobs whose grant, their whole estimated need and not cut by the rest of the limit (review R2), ran out below the token
+ * limit (D451), counted only while the estimate in force gives the very mark they ran out at: such a job would run out
+ * again, and a higher limit would not carry it. Any other mark lets `--cut` queue it.
  */
 function checkEstimateExhausted(statuses: readonly ExtractionStatus[] | null): Finding {
   if (statuses === null) return skip("extraction-estimate-exhausted", NOT_ANSWERED);
   const ended = statuses.flatMap((s) =>
     Object.entries(s.source_kinds).flatMap(([kind, k]) => {
       const n = Object.entries(k.estimate_exhausted)
-        .filter(([mark]) => Number(mark) >= s.estimate_mark)
+        .filter(([mark]) => Number(mark) === s.estimate_mark)
         .reduce((sum, [, count]) => sum + count, 0);
       return n > 0 ? [`${s.scope}: ${String(n)} ${kind} job(s) ran out of their estimate below max_tokens_per_job.${kind}`] : [];
     }),
@@ -144,7 +145,7 @@ function checkEstimateExhausted(statuses: readonly ExtractionStatus[] | null): F
     return warn(
       "extraction-estimate-exhausted",
       ended.join("; "),
-      "the limit is not the cause and a higher one would not carry these jobs: the estimate of their need fell short of what the runner spends (EXTRACTION_CHARS_PER_TOKEN and EXTERNAL_INPUT_FACTOR in src/extraction/estimate.ts, log line extraction-estimate); once the estimate gives more, `groundnote extraction backfill <scope> --cut` queues them again (D451)",
+      "the limit is not the cause and a higher one would not carry these jobs: each was granted its whole estimated need, and the estimate fell short of what the runner spends (EXTRACTION_CHARS_PER_TOKEN and EXTERNAL_INPUT_FACTOR in src/extraction/estimate.ts, log line extraction-estimate); once the estimate in force gives another mark (status estimate_mark), after a new calibration or with another runner, `groundnote extraction backfill <scope> --cut` queues them again (D451)",
     );
   }
   return ok("extraction-estimate-exhausted", "no job ran out of its estimate");

@@ -22,8 +22,8 @@ export const DELIVER_FAILED = "deliver-failed";
 /** The error code of a job that reached `max_tokens_per_job`, before `:` and the limit then in force. */
 export const TOKEN_LIMIT = "token-limit";
 /**
- * The error code of a job whose grant, its estimated need, ran out while it stayed below `max_tokens_per_job` (D451),
- * before `:` and the `estimateMark` then in force: raising the limit would not have carried it, a larger estimate would.
+ * The error code of a job whose grant, its whole estimated need and not cut by the rest of `max_tokens_per_job`, ran out
+ * below that limit (D451), before `:` and the `estimateMark` then in force: raising the limit would not have carried it.
  */
 export const TOKEN_ESTIMATE_EXHAUSTED = "token-estimate-exhausted";
 /** An invalid output gets this many more attempts, carrying the remedy of the check. */

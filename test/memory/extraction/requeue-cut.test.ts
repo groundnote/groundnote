@@ -49,7 +49,21 @@ function seed(db: Db, h: { p3: string; p4: string }): void {
 const rows = (db: Db): unknown[] => db.prepare("SELECT id, source_id, profile_hash, state, outcome FROM extraction_job ORDER BY seq").all();
 
 describe("extraction backfill --cut queues the versions read in part under the current profile (D438)", () => {
-  it("queues a job that ran out of its estimate only once the estimate gives more than its mark, and counts the others as held (D451)", () => {
+  it("queues a job that ran out on the subscription runner once the API runner serves it, whose estimate gives a lower mark (D451)", () => {
+    const extraction = { enabled: true, model: MODEL, runner: "internal", api_key_env: "GROUNDNOTE_EXTRACTION_KEY", price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } };
+    const w = world(settingsWith({ extraction }));
+    worlds.push(w);
+    // 104 000 is the mark of `external` (factor 2.4), 48 000 the one in force for `internal`: the yardstick changed with the runner.
+    job(w.db, 1, "jamie:external", hashes(w).p4, { state: "failed", error: "token-estimate-exhausted:104000" });
+    job(w.db, 2, "jamie:internal", hashes(w).p4, { state: "failed", error: "token-estimate-exhausted:48000" });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true }).cut).toMatchObject({ estimate_exhausted: 1, estimate_exhausted_held: 1 });
+    expect(w.db.prepare("SELECT source_id, state FROM extraction_job ORDER BY seq").all()).toEqual([
+      { source_id: "jamie:external", state: "queued" },
+      { source_id: "jamie:internal", state: "failed" },
+    ]);
+  });
+
+  it("queues a job that ran out of its estimate once the estimate in force gives another mark, and counts those of the same mark as held (D451)", () => {
     const w = world();
     worlds.push(w);
     const h = hashes(w);

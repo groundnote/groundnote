@@ -93,8 +93,8 @@ export function neededWithRetry(need: JobNeed): number {
 /**
  * The mark of the estimate in force for a runner's `factor` (D451): the need with retry it gives one window of
  * `WINDOW_MAX_CHARS` characters. A job that ran out of its estimate carries it in `token-estimate-exhausted:<mark>`;
- * any change of the calibration (characters per token, expected output, the factor) moves it, and only a larger mark
- * gives such a job more than it ran out of.
+ * any change of the calibration (characters per token, expected output, the factor) moves it, and so does another
+ * runner or lane. Only the very mark it ran out of would end such a job again.
  */
 export function estimateMark(factor: number): number {
   return neededWithRetry(needOf([tokensOf(WINDOW_MAX_CHARS, factor)]));

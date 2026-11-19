@@ -150,8 +150,8 @@ describe("doctor lines of the memory phase", () => {
     expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 3 mail job(s) ended at max_tokens_per_job.mail 1000000" });
   });
 
-  it("warns on extraction-estimate-exhausted for jobs that ran out of an estimate no larger than the one in force, naming the estimate and not the limit (D451)", () => {
-    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, estimate_exhausted: { "104000": 2, "48000": 5 } } };
+  it("warns on extraction-estimate-exhausted only for jobs that ran out of the very estimate in force, naming the estimate and not the limit (D451)", () => {
+    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, estimate_exhausted: { "128000": 3, "104000": 2, "48000": 5 } } };
     const f = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: kinds }] })));
     expect(f["extraction-estimate-exhausted"]).toMatchObject({ status: "warn", message: "acme: 2 mail job(s) ran out of their estimate below max_tokens_per_job.mail" });
     expect(f["extraction-estimate-exhausted"]?.remedy).toContain("EXTERNAL_INPUT_FACTOR");

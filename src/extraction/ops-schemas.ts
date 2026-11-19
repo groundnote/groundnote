@@ -30,7 +30,7 @@ export const ExtractionStatus = z
     cap_usd_month: z.number().min(0),
     /** The largest limit in force over the kinds of source, the biggest job possible; a `token-limit:<n>` failure names the one it ran into. */
     max_tokens_per_job: z.number().int().min(1),
-    /** `estimateMark` in force (D451): a `token-estimate-exhausted:<mark>` job no larger than it would run out again. */
+    /** `estimateMark` in force (D451): a `token-estimate-exhausted:<mark>` job of this very mark would run out again, any other is queued by `--cut`. */
     estimate_mark: z.number().int().min(1),
     /** The largest reservation of one job over the kinds (`reservationsUsd`); null without a price. */
     reserve_usd_job: z.number().min(0).nullable(),

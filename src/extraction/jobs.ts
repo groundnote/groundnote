@@ -805,8 +805,9 @@ export function requeueCut(db: Db, scope: string, settings: ExtractionSettings, 
         out.token_limit_held += 1;
         continue;
       }
-      // An estimate no larger than the one a job ran out of would grant it no more (D451).
-      if (job.reason === "estimate_exhausted" && job.ran_into !== null && mark <= job.ran_into) {
+      // The very estimate a job ran out of would end it again (D451). Any other mark queues it: a larger one grants more,
+      // and a smaller one mostly means another runner with another yardstick, external to internal or to the batch lane.
+      if (job.reason === "estimate_exhausted" && job.ran_into !== null && mark === job.ran_into) {
         out.estimate_exhausted_held += 1;
         continue;
       }
