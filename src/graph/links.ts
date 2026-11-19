@@ -336,6 +336,29 @@ export function linkSameExternal(deps: Pick<GraphDeps, "db" | "scope" | "now">, 
   return id;
 }
 
+/**
+ * Code-written `corroborates` (architecture.md §17.4, V8): a later source repeats the statement of `ruleId` with the same
+ * `statementKey`, so the source corroborates it. Origin `deterministic`, because the key is exact and a person would only
+ * repeat it. No evidence text: the quote stays in its source (the column holds less than a quote may). Idempotent per
+ * open (source, rule). Runs inside the caller's transaction that matched the statement.
+ */
+export function linkCorroboration(deps: Pick<GraphDeps, "db" | "scope" | "now">, sourceId: string, ruleId: string): string {
+  const db = deps.db;
+  const from = `source/${sourceId}`;
+  const to = `rule/${ruleId}`;
+  const open = db.prepare("SELECT id FROM link WHERE from_ref = ? AND type = 'corroborates' AND to_ref = ? AND valid_to IS NULL").get(from, to) as { id: string } | undefined;
+  if (open !== undefined) return open.id;
+  const seq = nextSeq(db, "link");
+  const id = linkId(deps.scope, seq);
+  const at = deps.now.toISOString();
+  db.prepare(
+    `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, evidence, valid_from,
+       valid_to, created_at, created_by, follows_proposal)
+     VALUES (?, ?, ?, ?, 'corroborates', 'deterministic', NULL, NULL, NULL, ?, NULL, ?, 'code', 0)`,
+  ).run(seq, id, from, to, at, at);
+  return id;
+}
+
 export interface RelinkedLink {
   entity: string;
   action: "closed" | "opened" | "unresolved";

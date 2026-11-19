@@ -1,7 +1,7 @@
-# Same statement from another source becomes a corroboration, not a new proposal (proposal, not built)
+# Same statement from another source becomes a corroboration, not a new proposal (built as V8, D452)
 
-Status: proposal, not built, deferred as a quality topic (not a cost lever). No D number is assigned; the
-decision record is written when it is built. Basis: `origin/main` at 14b8d21 (2026-11-09).
+Status: built as E-008 V8 on 2026-11-19 (D452, architecture.md §17.4 "As built (V8)"), with the answers to the open questions there. The text below is the proposal as it was; the
+decision record is D452. Basis of the proposal: `origin/main` at 14b8d21 (2026-11-09).
 
 Goal: a statement that a later source repeats word for word becomes a `corroborates` link to the entry that
 already holds it, instead of a second proposal for the person to read. The count of sources behind an entry then

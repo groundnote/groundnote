@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The same statement from another source corroborates its head instead of filing a proposal of its own (E-008 V8,
+  D452, architecture.md §17.4): the extraction's proposal answers `corroborated`, a code-written link
+  `source/<new> corroborates rule/<head>` counts at once in the head's `evidence.sources`, and a second run of the same
+  mail answers `duplicate`. Each month's payment duty with its own `due` stays its own entry; agent proposals are not
+  matched (D351). Scope migration 0064 lets `extraction_entry` end `corroborated`.
+
 - Re-seal under `keyholder run` (architecture.md §16.19 4j-4, D444): with the `release` block and the own unwrap the
   always-on holder re-seals the `standard` values of each scope it serves to its newest pinned standard epoch, at its
   start and after each pin of a standard epoch, once the poll round ended; a halted run is not continued, the next pin

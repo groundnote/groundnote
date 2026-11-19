@@ -92,7 +92,7 @@ export function shorten(text: string | null): string | null {
 /**
  * What proves a head, counted on reading and stored nowhere. A `corroborates` link counts once it is no
  * longer a mere proposal, like every link of a bundle (G5), and only from a confirmed rule that is not
- * redacted, over a link that is not. A redacted source of such a rule still counts as a source, but
+ * redacted, or from a source (V8), over a link that is not. A redacted source of such a rule still counts as a source, but
  * gives neither channel nor date: the tombstone keeps the frame, not what it says.
  */
 function evidenceOf(db: Db, row: VersionRow, sourceKind: Evidence["channels"][number], adoption: Head["adoption"]): Evidence {
@@ -108,6 +108,18 @@ function evidenceOf(db: Db, row: VersionRow, sourceKind: Evidence["channels"][nu
           AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target IN (l.from_ref, 'link/' || l.id))`,
     )
     .all(ruleRef(row.rule_id), row.source_id) as { source_id: string; kind: Evidence["channels"][number]; said_at: string; source_redacted: number }[];
+  // V8 (architecture.md §17.4): a source that repeats the statement corroborates it directly, dated by when it was said.
+  const sources = db
+    .prepare(
+      `SELECT DISTINCT s.id AS source_id, s.kind, s.occurred_at AS said_at,
+              EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || s.id) AS source_redacted
+         FROM link l
+         JOIN current_source s ON 'source/' || s.id = l.from_ref
+        WHERE l.to_ref = ? AND l.type = 'corroborates' AND l.valid_to IS NULL AND l.origin <> 'proposed' AND s.id <> ?
+          AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'link/' || l.id)`,
+    )
+    .all(ruleRef(row.rule_id), row.source_id) as typeof others;
+  others.push(...sources);
   const readable = others.filter((other) => other.source_redacted === 0);
   return {
     sources: 1 + new Set(others.map((other) => other.source_id)).size,
