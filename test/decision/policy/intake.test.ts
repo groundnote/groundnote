@@ -85,6 +85,7 @@ function run(s: Scope, request: ProposalRequest, config: ApprovalConfig | undefi
     publicUrl: "https://groundnote.example.org",
     search: SETTINGS,
     approval: config,
+    feeders: [],
     release: undefined, log: jsonLogger((line) => s.logs.push(line), () => now),
   });
 }
@@ -288,6 +289,7 @@ describe("the readings of a file from before migration 0010", () => {
       publicUrl: "https://groundnote.example.org",
       search: SETTINGS,
       approval: undefined,
+      feeders: [],
       release: undefined, log: jsonLogger((line) => s.logs.push(line), () => NOW),
     });
   }

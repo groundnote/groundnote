@@ -286,7 +286,7 @@ describe("jamie, as the feeder", () => {
       await worker.tick();
       const db = stores.scopes.open("acme");
       const request = ProposalRequest.parse({ scope: "acme", kind: "rule", statement: "Ask for the delivery time before ordering black hooks.", source: { kind: "jamie", id: `jamie:${MEETING_ID}`, quote: MAIL_QUOTE, timestamp_s: 20, link: null }, said_at: "2026-11-05T09:00:20Z", speaker: null, relations: [{ kind: "product", name: "Haken", ref: null }], keywords: ["haken"], valid_from: "2026-11-05", supersedes: null });
-      const proposed = intake(db, request, { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now, publicUrl: PUBLIC_URL, search: searchSettings(config), approval: config.approval, release: undefined, log });
+      const proposed = intake(db, request, { channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now, publicUrl: PUBLIC_URL, search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: undefined, log });
       expect(proposed.ok).toBe(true);
       const transcript = block("Bert Muster - Firma Muster", "00:05", "00:40", JAMIE_GONE) + block("Anna Beispiel", "00:41", "01:10", "Ja, gut.");
       answer = { transcript };

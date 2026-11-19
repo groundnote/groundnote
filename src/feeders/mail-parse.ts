@@ -117,6 +117,8 @@ interface Walked {
   /** The text of this part, null when it holds none. */
   text: string | null;
   plain: boolean;
+  /** Some of `text` is HTML flattened by `htmlToText`, which keeps no line: a reply marker no longer starts a line. */
+  flattened: boolean;
   attachments: RawAttachment[];
 }
 
@@ -376,12 +378,14 @@ function walkLeaf(entity: Entity, type: Structured): Walked | null {
     if (bytes === null) return null;
     const text = decodeCharset(bytes, type.params.get("charset") ?? "us-ascii");
     if (text === null) return null;
-    return { text: type.value === "text/plain" ? text.trim() : htmlToText(text), plain: type.value === "text/plain", attachments: [] };
+    const plain = type.value === "text/plain";
+    return { text: plain ? text.trim() : htmlToText(text), plain, flattened: !plain, attachments: [] };
   }
   const bytes = decodeBody(entity.body, encoding);
   return {
     text: null,
     plain: false,
+    flattened: false,
     attachments: [{ filename: named === null ? null : decodeHeaderWords(named), mediaType: type.value, size: bytes?.length ?? null, bytes }],
   };
 }
@@ -406,9 +410,10 @@ function walkMultipart(entity: Entity, type: Structured, depth: number): Walked 
   const attachments = parts.flatMap((part) => part.attachments);
   if (type.value === "multipart/alternative") {
     const chosen = parts.find((part) => part.plain && part.text !== null && part.text !== "") ?? parts.find((part) => part.text !== null && part.text !== "");
-    return { text: chosen?.text ?? null, plain: chosen?.plain ?? false, attachments };
+    return { text: chosen?.text ?? null, plain: chosen?.plain ?? false, flattened: chosen?.flattened ?? false, attachments };
   }
-  return { text: joinTexts(parts), plain: parts.some((part) => part.plain), attachments };
+  const flattened = parts.some((part) => part.flattened && part.text !== null && part.text !== "");
+  return { text: joinTexts(parts), plain: parts.some((part) => part.plain), flattened, attachments };
 }
 
 function walk(raw: string, depth: number): Walked | null {
@@ -429,6 +434,8 @@ function occurredAt(headers: readonly MailHeader[]): string | null {
 export interface RawMail {
   headers: MailHeader[];
   text: string | null;
+  /** `html` when some of `text` is flattened HTML (architecture.md §17.3, condition 5); null without text. */
+  textForm: "plain" | "html" | null;
   attachments: RawAttachment[];
 }
 
@@ -441,7 +448,9 @@ export function parseRawMail(bytes: Uint8Array): RawMail | null {
   const entity = entityOf(raw);
   if (entity === null) return null;
   const walked = walk(raw, 0);
-  return walked === null ? null : { headers: entity.headers, text: walked.text, attachments: walked.attachments };
+  if (walked === null) return null;
+  const textForm = walked.text === null ? null : walked.flattened ? "html" : "plain";
+  return { headers: entity.headers, text: walked.text, textForm, attachments: walked.attachments };
 }
 
 /** The `Date` header as an instant, or null when it does not parse. */

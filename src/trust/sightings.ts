@@ -12,8 +12,15 @@ export type SightingFolder = "sent" | "received";
  */
 export type SightingProof = "graph-folder" | "graph-delta" | "gmail-account" | "imap-special-use";
 
-/** Where a feeder found a mail: one of the mailboxes it reads, and the kind of folder; `sent` only with its proof. */
-export type Sighting = { mailbox: string; folder: "received" } | { mailbox: string; folder: "sent"; proof: SightingProof };
+/**
+ * In which form the feeder read the text of a `sent` mail (architecture.md §17.3, condition 5; V7b security review,
+ * blocker 2): a `text/plain` part (`plain`), Graph's body as text (`graph-text`), or HTML flattened to one line
+ * (`html`), where no reply marker starts a line any more, so its own text cannot be told from a quote.
+ */
+export type SightingTextForm = "plain" | "graph-text" | "html";
+
+/** Where a feeder found a mail: one of the mailboxes it reads, and the kind of folder; `sent` only with its proof and text form. */
+export type Sighting = { mailbox: string; folder: "received" } | { mailbox: string; folder: "sent"; proof: SightingProof; textForm: SightingTextForm };
 
 /**
  * Records that `feeder` found the stored mail in `folder` of `mailbox` (architecture.md §17.3, E-008 V6): the signal of
@@ -33,9 +40,18 @@ export function recordSighting(db: Db, input: { request: SourceRequest; feeder: 
   if (version === null) return false;
   const inserted = db
     .prepare(
-      `INSERT INTO source_sighting (source_id, source_version, feeder, mailbox, folder, first_seen_at, proof) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO source_sighting (source_id, source_version, feeder, mailbox, folder, first_seen_at, proof, text_form) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (source_id, source_version, feeder, mailbox, folder) DO NOTHING`,
     )
-    .run(input.request.source.id, version, input.feeder, input.sighting.mailbox, input.sighting.folder, input.at.toISOString(), input.sighting.folder === "sent" ? input.sighting.proof : null);
+    .run(
+      input.request.source.id,
+      version,
+      input.feeder,
+      input.sighting.mailbox,
+      input.sighting.folder,
+      input.at.toISOString(),
+      input.sighting.folder === "sent" ? input.sighting.proof : null,
+      input.sighting.folder === "sent" ? input.sighting.textForm : null,
+    );
   return inserted.changes > 0;
 }

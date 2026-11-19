@@ -6,7 +6,7 @@ import { addPending, clearPending, countItems, cursorOf, itemOf, pendingOf, save
 import type { Db } from "../../db/connection.js";
 import { recordSourceEvent } from "../../domain/sources.js";
 import { buildRawMailRequest, noteReplaced, openScope, storeRequest, trustedAuthOf, type IngestDeps } from "../ingest.js";
-import type { Sighting, SightingFolder } from "../../trust/sightings.js";
+import type { Sighting, SightingFolder, SightingTextForm } from "../../trust/sightings.js";
 import { parseRawMail, type RawAttachment } from "../mail-parse.js";
 import { FeederCounters } from "../ops-tables.js";
 import type { ProviderFailure } from "../provider-http.js";
@@ -99,7 +99,7 @@ export function gmailRunner(feeder: GmailFeederConfig, secrets: GmailSecrets, de
    * A `sent` sighting only when the token reads the configured mailbox (architecture.md §17.9 S2): an assistant's token
    * with send-as would otherwise sight its own Sent mail as the operator's. Without the profile's answer, none.
    */
-  async function sightingOf(labels: readonly string[]): Promise<Sighting | null> {
+  async function sightingOf(labels: readonly string[], textForm: SightingTextForm): Promise<Sighting | null> {
     const folder = gmailFolderOf(labels);
     if (folder !== "sent") return folder === null ? null : { mailbox: feeder.mailbox, folder };
     if (accountProven === null) {
@@ -107,7 +107,7 @@ export function gmailRunner(feeder: GmailFeederConfig, secrets: GmailSecrets, de
       if (address.ok) accountProven = address.value.toLowerCase() === feeder.mailbox;
       if (accountProven !== true) counters.count(address.ok ? "sighting_account_mismatch" : "sighting_unproven");
     }
-    return accountProven === true ? { mailbox: feeder.mailbox, folder: "sent", proof: "gmail-account" } : null;
+    return accountProven === true ? { mailbox: feeder.mailbox, folder: "sent", proof: "gmail-account", textForm } : null;
   }
 
   /** A refused mail is counted and passed: a retry cannot change a provider's message. */
@@ -141,7 +141,8 @@ export function gmailRunner(feeder: GmailFeederConfig, secrets: GmailSecrets, de
     const built = buildRawMailRequest(mail, attachments, { scope: feeder.scope, limits: deps.config.limits, auth: receivedByGmail(raw.value.labels) ? trustedAuthOf(mail.headers, GMAIL_RECEIVING_SERVER) : undefined, link: gmailLink(id) });
     if (!built.ok) return refused(built.code);
     noteReplaced(deps, feeder.id, "gmail-mail", built.replaced);
-    const sighting = await sightingOf(raw.value.labels);
+    // A mail without text has nothing to quote; it counts as not plain, so it never carries a ground.
+    const sighting = await sightingOf(raw.value.labels, mail.textForm ?? "html");
     const outcome = storeRequest(ingest, feeder.id, db, built.request, sighting === null ? {} : { sighting });
     if (outcome.kind === "conflict") return refused(`conflict-${outcome.reason}`);
     counters.count(outcome.kind === "foreign-copy" ? "foreign_copy" : outcome.stored.created ? "stored" : "unchanged");

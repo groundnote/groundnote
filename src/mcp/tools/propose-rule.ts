@@ -40,6 +40,7 @@ function proposeRule(ctx: ToolContext, request: ProposalInput): ProposalCreated 
         publicUrl: ctx.config.public_url,
         search: searchSettings(ctx.config),
         approval: ctx.config.approval,
+        feeders: ctx.config.feeders,
         log: ctx.log,
         onQuoteNotFound: () => ctx.quoteRefusals.take(caller.grant.id),
         hold: ctx.memory.supportOn(request.scope),

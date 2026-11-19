@@ -73,6 +73,7 @@ export const Address = z
 
 /** The two grounds of architecture.md §17.3 and §17.4, switched on per scope (invariant 17.1.3). */
 const TRUST_GROUNDS = ["operator-self", "two-sources"] as const;
+export type TrustGround = (typeof TRUST_GROUNDS)[number];
 
 /**
  * One of the operator's mailboxes with the operator's declaration that only a person sends from it (decided by the
@@ -160,22 +161,37 @@ export type ApprovalConfig = z.infer<typeof ApprovalConfig>;
 const SENSITIVE: ReadonlySet<string> = new Set(SENSITIVE_CLASSES);
 const MANDATORY: ReadonlySet<string> = new Set([...MANDATORY_EXCEPTIONS, ...STRUCTURE_EXCEPTIONS, ...LINK_END_EXCEPTIONS]);
 
-/** The mailboxes some feeder reads with a sent folder (architecture.md §17.3): Graph `sentitems`, Gmail `SENT`, IMAP `role: "sent"`. */
-function mailboxesReadWithSent(feeders: readonly FeederConfig[]): ReadonlySet<string> {
-  const read = new Set<string>();
+/**
+ * Each mailbox some feeder reads with a sent folder (architecture.md §17.3), with the owners (`feeder:<id>`) that read it
+ * so: Graph `sentitems`, Gmail `SENT`, IMAP `role: "sent"`. Condition 3 of `operator-self` counts a sighting only by
+ * such an owner in the current config.
+ */
+export function sentReaders(feeders: readonly FeederConfig[]): ReadonlyMap<string, ReadonlySet<string>> {
+  const read = new Map<string, Set<string>>();
+  const add = (mailbox: string, id: string): void => {
+    read.set(mailbox, (read.get(mailbox) ?? new Set()).add(`feeder:${id}`));
+  };
   for (const feeder of feeders) {
-    if (feeder.kind === "graph") for (const box of feeder.mailboxes.filter((m) => m.folders.includes("sentitems"))) read.add(box.address);
-    if (feeder.kind === "graph-delegated" && feeder.folders.includes("sentitems")) read.add(feeder.mailbox);
-    if (feeder.kind === "gmail" && feeder.labels.includes("SENT")) read.add(feeder.mailbox);
+    if (feeder.kind === "graph") for (const box of feeder.mailboxes.filter((m) => m.folders.includes("sentitems"))) add(box.address, feeder.id);
+    if (feeder.kind === "graph-delegated" && feeder.folders.includes("sentitems")) add(feeder.mailbox, feeder.id);
+    if (feeder.kind === "gmail" && feeder.labels.includes("SENT")) add(feeder.mailbox, feeder.id);
     // The IMAP runner sights only when the login is the mailbox itself (src/feeders/imap/runner.ts).
-    if (feeder.kind === "imap" && feeder.username.toLowerCase() === feeder.mailbox && feeder.folders.some((folder) => folder.role === "sent")) read.add(feeder.mailbox);
+    if (feeder.kind === "imap" && feeder.username.toLowerCase() === feeder.mailbox && feeder.folders.some((folder) => folder.role === "sent")) add(feeder.mailbox, feeder.id);
   }
   return read;
 }
 
-/** The validator rows of architecture.md §17.3: an operator mailbox no feeder reads with a sent folder signals nothing. */
-function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], ctx: z.RefinementCtx): void {
-  const read = mailboxesReadWithSent(feeders);
+/** `memory.scopes.<s>.jev_uses` as far as the trust rows read it; structural, so this file imports nothing of memory (§14). */
+interface JevUses {
+  scopes: Readonly<Record<string, { jev_uses: readonly string[] } | undefined>>;
+}
+
+/**
+ * The validator rows of architecture.md §17.3: an operator mailbox no feeder reads with a sent folder signals nothing, and
+ * `operator-self` needs the quote-support judge in its scope, since only its `supported` binds a statement to the quote.
+ */
+function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], memory: JevUses | undefined, ctx: z.RefinementCtx): void {
+  const read = sentReaders(feeders);
   approval.operator_mailboxes.forEach((mailbox, i) => {
     if (!read.has(mailbox.address)) ctx.addIssue({ code: "custom", path: ["approval", "operator_mailboxes", i], message: "operator-mailbox-unread" });
   });
@@ -188,17 +204,20 @@ function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], 
     if (policy.trust.includes("operator-self") && approval.operator_mailboxes.length === 0) {
       ctx.addIssue({ code: "custom", path, message: "trust-operator-without-mailbox" });
     }
+    if (policy.trust.includes("operator-self") && memory?.scopes[scope]?.jev_uses.includes("support") !== true) {
+      ctx.addIssue({ code: "custom", path, message: "trust-operator-without-support" });
+    }
   }
 }
 
 /** The validator rows of §3; runs as `superRefine` on the whole config so it sees `scopes` and `feeders`. */
 export function checkApproval(
-  config: { scopes: readonly { name: string }[]; feeders: readonly FeederConfig[]; approval?: ApprovalConfig | undefined },
+  config: { scopes: readonly { name: string }[]; feeders: readonly FeederConfig[]; approval?: ApprovalConfig | undefined; memory?: JevUses | undefined },
   ctx: z.RefinementCtx,
 ): void {
   const approval = config.approval;
   if (approval === undefined) return;
-  checkTrust(approval, config.feeders, ctx);
+  checkTrust(approval, config.feeders, config.memory, ctx);
   const configured = new Set(config.scopes.map((s) => s.name));
   for (const [scope, policy] of Object.entries(approval.scopes)) {
     const path = ["approval", "scopes", scope];
@@ -248,6 +267,12 @@ export function effectivePolicy(config: { approval?: ApprovalConfig | undefined 
     SENSITIVE_CLASSES.map((c) => [c, Object.hasOwn(set, c) ? (set[c] ?? fallback) : fallback]),
   ) as Record<SensitiveClass, ClassVerdict>;
   return { mode, classes };
+}
+
+/** The grounds switched on for a scope (architecture.md §17.3, §17.4); none without an approval block or a scope entry. */
+export function trustGroundsOf(approval: ApprovalConfig | undefined, scope: string): readonly TrustGround[] {
+  if (approval === undefined || !Object.hasOwn(approval.scopes, scope)) return [];
+  return approval.scopes[scope]?.trust ?? [];
 }
 
 /** The listed addresses a meeting's speakers are checked against (docs/feeders.md §14). */

@@ -8,7 +8,7 @@ import { checkSourceContent, checkSourceShape, type SourceLimits, type SourceReq
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
 import { appTokens, graphClient, type GraphAnswer, type GraphAttachment, type GraphClient, type GraphFailure, type SubscriptionAnswer } from "./graph-client.js";
 import { buildChatRequest, buildMailRequest, feederName, FINISHED_STEP, noteDropped, noteReplaced, openScope, recordCopySighting, recordStored, storeRequest, type IngestDeps } from "./ingest.js";
-import type { Sighting } from "../trust/sightings.js";
+import type { Sighting, SightingTextForm } from "../trust/sightings.js";
 import { retryAt, type JobControl } from "./job-control.js";
 import {
   CATCH_UP_LIMIT_CODE,
@@ -96,7 +96,7 @@ interface Wired {
 }
 
 type MailFetch =
-  | { kind: "request"; request: SourceRequest }
+  | { kind: "request"; request: SourceRequest; textForm: SightingTextForm }
   | { kind: "final"; state: "empty" | "failed"; code: string }
   | { kind: "attachments-pending" }
   | { kind: "attachments-unread"; failure: GraphFailure }
@@ -124,7 +124,9 @@ export async function fetchMail(client: GraphClient, mailbox: string, messageId:
   const checked = checkSourceContent(await withPdfText(client, { mailbox, messageId, listed: attachments.value }, built.request, target));
   if (!checked.ok) return { kind: "final", state: "empty", code: checked.code };
   target.onReplaced(built.replaced);
-  return { kind: "request", request: checked.request };
+  // `Prefer: outlook.body-content-type="text"` asks for text; only Graph's own answer says it kept the lines (V7b, S7).
+  const textForm = mail.value.body?.contentType?.toLowerCase() === "text" ? "graph-text" : "html";
+  return { kind: "request", request: checked.request, textForm };
 }
 
 /**
@@ -540,11 +542,11 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
    * The folder of a mail job is the subscription's or the delta's; a `sent` sighting is proven by asking the folder
    * itself (architecture.md §17.9 S2), and without that answer the mail is stored but not sighted as sent.
    */
-  async function sightingOf(feeder: GraphFeederConfig, client: GraphClient, mail: { mailbox: string; messageId: string; folder: MailFolder | undefined }): Promise<Sighting | null> {
+  async function sightingOf(feeder: GraphFeederConfig, client: GraphClient, mail: { mailbox: string; messageId: string; folder: MailFolder | undefined; textForm: SightingTextForm }): Promise<Sighting | null> {
     if (mail.folder === undefined) return null;
     if (mail.folder === "inbox") return { mailbox: mail.mailbox, folder: "received" };
     const inFolder = await client.messageInFolder(mail.mailbox, "sentitems", mail.messageId);
-    if (inFolder.ok && inFolder.value) return { mailbox: mail.mailbox, folder: "sent", proof: "graph-folder" };
+    if (inFolder.ok && inFolder.value) return { mailbox: mail.mailbox, folder: "sent", proof: "graph-folder", textForm: mail.textForm };
     deps.log.info("graph-sighting-unproven", { feeder: feeder.id, code: inFolder.ok ? "not-in-folder" : inFolder.kind });
     return null;
   }
@@ -574,7 +576,7 @@ export function graphRunner(deps: GraphDeps, control: JobControl): GraphRunner {
         failMailFetch(job, fetched);
         return;
       }
-      const sighting = await sightingOf(feeder, wire.client, { mailbox, messageId, folder });
+      const sighting = await sightingOf(feeder, wire.client, { mailbox, messageId, folder, textForm: fetched.textForm });
       storeFirst(job, feeder.id, db, { scope: route.scope, externalId, ...(sighting === null ? {} : { sighting }) }, fetched.request);
     });
   }

@@ -393,6 +393,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     publicUrl: config.public_url,
     search,
     approval: config.approval,
+    feeders: config.feeders,
     log,
     release,
   });
