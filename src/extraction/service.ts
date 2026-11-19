@@ -19,6 +19,7 @@ import { BATCH_PRICE_FACTOR, extractionBatchOn, extractionBudgetUsd, listCostUsd
 import type { Db } from "../db/connection.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
+import { chargeOf } from "./usage.js";
 import { checkWindow, dedupeAcrossWindows, handlesOf, remedyOf, type CheckedEntry, type WindowFrame } from "./check.js";
 import {
   applyBudget,
@@ -266,6 +267,7 @@ export class ExtractionService {
       lease: token,
       lease_until: leaseUntil,
       max_tokens: maxTokens,
+      charge: chargeOf(priceOf(this.deps.settings.memory.extraction)),
       model,
       windows: rendered.map(({ pack, prompt }) => ({ pack, prompt: row.remedy === null ? prompt : withRemedy(prompt, row.remedy) })),
       output_schema: schema,
@@ -314,7 +316,7 @@ export class ExtractionService {
   private async delivered(d: Delivery, scope: string, frames: readonly ClaimFrame[], request: ResultRequest): Promise<DeliverAnswer> {
     const { db, row, now } = d;
     const jobId = row.id;
-    recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings.zone, now);
+    recordJobUsage(db, jobId, this.costed(request.usage), this.deps.settings, now);
     this.deps.log.info("extraction-estimate", { scope, job: jobId, need: needTokens(db, jobId), booked: tokensUsed(db, jobId) });
     const version = this.readable(db, row);
     if (frames.length === 0 || version === undefined) return this.ended(d, { state: "skipped", reason: "source-redacted" });

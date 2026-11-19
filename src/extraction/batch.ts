@@ -405,7 +405,7 @@ export class BatchRunner {
   private bookReserved(db: Db, row: BatchRow, jobs: readonly JobRow[]): void {
     const first = jobs[0];
     if (first === undefined || row.reserved_usd <= 0) return;
-    recordJobUsage(db, first.id, { input_tokens: 0, output_tokens: 0, cost_usd: row.reserved_usd }, this.deps.settings.zone, this.deps.now());
+    recordJobUsage(db, first.id, { input_tokens: 0, output_tokens: 0, cost_usd: row.reserved_usd }, this.deps.settings, this.deps.now());
   }
 
   private async collect(scope: string, db: Db, row: BatchRow, providerId: string, jobs: readonly JobRow[], replaced: boolean): Promise<void> {
@@ -440,7 +440,7 @@ export class BatchRunner {
     const foreign = [...collected.results].filter(([id]) => !expected.has(id));
     const stray = sum([collected.unattributed_usage ?? undefined, ...foreign.map(([, r]) => usageOf(r))]);
     const first = jobs[0];
-    if (stray !== null && first !== undefined) recordJobUsage(db, first.id, stray, this.deps.settings.zone, this.deps.now());
+    if (stray !== null && first !== undefined) recordJobUsage(db, first.id, stray, this.deps.settings, this.deps.now());
     if (foreign.length + collected.unattributed > 0) {
       this.deps.log.warn("extraction-batch-unattributed", { scope, batch: row.id, lines: foreign.length + collected.unattributed });
     }
@@ -461,7 +461,7 @@ export class BatchRunner {
     const usage = sum(this.windows(db, batchId, job, results, expected).map((w) => usageOf(w.result)));
     const now = this.deps.now();
     db.transaction(() => {
-      if (usage !== null) recordJobUsage(db, job.id, usage, this.deps.settings.zone, now);
+      if (usage !== null) recordJobUsage(db, job.id, usage, this.deps.settings, now);
       replaceBatched(db, job.id, batchId, now);
     })();
   }
@@ -476,7 +476,7 @@ export class BatchRunner {
       await this.deliver(scope, db, batchId, job, outputs, usage);
       return;
     }
-    if (usage !== null) recordJobUsage(db, job.id, usage, this.deps.settings.zone, now);
+    if (usage !== null) recordJobUsage(db, job.id, usage, this.deps.settings, now);
     const failed = windows.filter((w) => w.result?.type !== "succeeded");
     if (failed.length > 0 && failed.every((w) => w.result?.type === "canceled")) {
       releaseBatched(db, job.id, batchId, now);
@@ -493,7 +493,7 @@ export class BatchRunner {
     const now = this.deps.now();
     const token = reclaimBatched(db, job.id, batchId, this.deps.settings.memory.extraction.claim_seconds, now);
     if (token === null) {
-      if (jobById(db, job.id) !== undefined) recordJobUsage(db, job.id, usage, this.deps.settings.zone, now);
+      if (jobById(db, job.id) !== undefined) recordJobUsage(db, job.id, usage, this.deps.settings, now);
       return;
     }
     const booked = this.usageRows(db, job.id);
@@ -501,7 +501,7 @@ export class BatchRunner {
       const answer = await this.deps.service.deliver(job.id, { lease: token, windows: outputs, usage });
       if (!answer.ok) {
         this.deps.log.warn("extraction-batch-deliver-refused", { scope, job: job.id, error: answer.error });
-        if (this.usageRows(db, job.id) === booked) recordJobUsage(db, job.id, usage, this.deps.settings.zone, this.deps.now());
+        if (this.usageRows(db, job.id) === booked) recordJobUsage(db, job.id, usage, this.deps.settings, this.deps.now());
         const row = jobById(db, job.id);
         if (row?.state === "claimed" && row.lease_until !== null) transientFailure(db, row, `batch-deliver-${answer.error}`, this.deps.now());
       } else if (answer.response.retry !== null) {

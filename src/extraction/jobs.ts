@@ -17,6 +17,8 @@ import type { Db } from "../db/connection.js";
 import { monthIn } from "../search/rerank/budget.js";
 import { claimNeed, MAX_WINDOWS, neededWithRetry, type JobNeed } from "./estimate.js";
 import { segmentsOf } from "./segments.js";
+import { chargedTokens, chargeOf } from "./usage.js";
+import { priceOf } from "../config/memory/prices.js";
 import { readSourceVersion } from "../domain/source-read.js";
 import { ExtractionListener } from "./listener.js";
 import { LEASE_EXPIRED } from "./ops-schemas.js";
@@ -459,31 +461,35 @@ export function claimDue(
   })();
 }
 
-/** Tokens the current pass of a job booked: its usage above the mark an in-place requeue set (D438). */
+/** Tokens the current pass of a job booked, as charged (D449): its usage above the mark an in-place requeue set (D438). */
 export function tokensUsed(db: Db, id: string): number {
   const row = db
-    .prepare(`SELECT coalesce((SELECT sum(input_tokens + output_tokens) FROM extraction_usage WHERE job_id = j.id), 0) - j.tokens_before_pass AS t FROM extraction_job j WHERE j.id = ?`)
+    .prepare(`SELECT coalesce((SELECT sum(charged_tokens) FROM extraction_usage WHERE job_id = j.id), 0) - j.tokens_before_pass AS t FROM extraction_job j WHERE j.id = ?`)
     .get(id) as { t: number } | undefined;
   return row?.t ?? 0;
 }
 
 /** Starts a new pass of a job queued again in place: what it booked so far no longer counts against its grant (D438). */
-const NEW_PASS = "tokens_before_pass = (SELECT coalesce(sum(input_tokens + output_tokens), 0) FROM extraction_usage WHERE job_id = extraction_job.id)";
+const NEW_PASS = "tokens_before_pass = (SELECT coalesce(sum(charged_tokens), 0) FROM extraction_usage WHERE job_id = extraction_job.id)";
 
-/** A cache field the runner left out stays NULL: unknown, not zero (scope migration 0036). */
-export function recordJobUsage(db: Db, id: string, usage: Usage, zone: string, now: Date): void {
+/**
+ * A cache field the runner left out stays NULL: unknown, not zero (scope migration 0036). The charge of the price in
+ * force is booked with the row (D449), as its cost is, so a later change of the price leaves what a job spent alone.
+ */
+export function recordJobUsage(db: Db, id: string, usage: Usage, settings: ExtractionSettings, now: Date): void {
   db.prepare(
-    `INSERT INTO extraction_usage (job_id, month, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, cost_usd, at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO extraction_usage (job_id, month, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, cost_usd, at, charged_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
-    monthIn(zone, now),
+    monthIn(settings.zone, now),
     usage.input_tokens,
     usage.output_tokens,
     usage.cache_read_input_tokens ?? null,
     usage.cache_creation_input_tokens ?? null,
     usage.cost_usd,
     iso(now),
+    chargedTokens(usage, chargeOf(priceOf(settings.memory.extraction))),
   );
 }
 

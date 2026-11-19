@@ -102,7 +102,7 @@ describe("a job queued again in place starts a new pass (D438)", () => {
     worlds.push(w);
     const h = hashes(w);
     job(w.db, 1, "jamie:cut3", h.p4, { state: "failed", error: "token-limit:300000" });
-    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 390_000, output_tokens: 9_000, cost_usd: 0.5, at: AT });
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 390_000, output_tokens: 9_000, charged_tokens: 399_000, cost_usd: 0.5, at: AT });
     const spent = spentUsd(w.db, "Europe/Berlin", w.now.at);
     expect(extractionBackfill(w.db, "acme", w.settings, w.now.at, { cut: true }).cut?.token_limit).toBe(1);
     expect(tokensUsed(w.db, "acme-j0001")).toBe(0);
@@ -118,10 +118,10 @@ describe("a job queued again in place starts a new pass (D438)", () => {
     const h = hashes(w);
     seedMeeting(w.db, "jamie:secret");
     insert(w.db, "extraction_job", { seq: 1, id: "acme-j0001", source_id: "jamie:secret", source_version: 1, profile_hash: h.p4, state: "rejected_output", rejected_code: "secret-detected", rejected_ruleset: "r1", outcome: JSON.stringify({ state: "rejected_output", issues: ["secret"] }), created_at: AT, updated_at: AT });
-    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 5_000, output_tokens: 500, cost_usd: 0.01, at: AT });
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 5_000, output_tokens: 500, charged_tokens: 5_500, cost_usd: 0.01, at: AT });
     expect(requeueSecretRejected(w.db, h.p4, w.settings.ruleset, w.now.at)).toBe(1);
     expect(tokensUsed(w.db, "acme-j0001")).toBe(0);
-    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 700, output_tokens: 50, cost_usd: 0.001, at: AT });
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 700, output_tokens: 50, charged_tokens: 750, cost_usd: 0.001, at: AT });
     expect(tokensUsed(w.db, "acme-j0001")).toBe(750);
   });
 
@@ -130,7 +130,7 @@ describe("a job queued again in place starts a new pass (D438)", () => {
     worlds.push(w);
     const h = hashes(w);
     job(w.db, 1, "jamie:fault", h.p4, { state: "failed", error: "deliver-failed:TypeError" });
-    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 90_000, output_tokens: 4_000, cost_usd: 0.2, at: AT });
+    insert(w.db, "extraction_usage", { job_id: "acme-j0001", month: "2026-03", input_tokens: 90_000, output_tokens: 4_000, charged_tokens: 94_000, cost_usd: 0.2, at: AT });
     extractionBackfill(w.db, "acme", w.settings, w.now.at);
     expect(w.db.prepare("SELECT state FROM extraction_job WHERE id = 'acme-j0001'").pluck().get()).toBe("queued");
     expect(tokensUsed(w.db, "acme-j0001")).toBe(0);

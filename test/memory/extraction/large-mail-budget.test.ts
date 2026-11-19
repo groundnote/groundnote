@@ -37,7 +37,7 @@ function setup(model: string, limit?: number): World {
   new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: "jamie:paid", version: 1, extract: true });
   const paid = w.db.prepare("SELECT id FROM extraction_job WHERE source_id = 'jamie:paid'").pluck().get() as string;
   finish(w.db, paid, { state: "empty" }, w.now.at);
-  recordJobUsage(w.db, paid, { input_tokens: 1, output_tokens: 1, cost_usd: 6 }, "Europe/Berlin", w.now.at);
+  recordJobUsage(w.db, paid, { input_tokens: 1, output_tokens: 1, cost_usd: 6 }, w.settings, w.now.at);
   const pdf = Array.from({ length: 20 }, (_, i) => PAGE(i)).join("\n\n").slice(0, 1_200_000);
   storeMail(w, "mail:<big@example.org>", "Anbei die Unterlagen.", [file(pdf)]);
   storeMail(w, "mail:<small@example.org>", "Bernd schickt bis Freitag die Preisliste.", []);

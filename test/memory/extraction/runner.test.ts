@@ -138,6 +138,26 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(used).toBeLessThanOrEqual(granted + call.input_tokens + call.output_tokens);
   });
 
+  it("counts a call read back from the cache at the read price against the grant, so the retry of a refused output still runs (D449)", async () => {
+    const w = setup();
+    const need = () => w.db.prepare("SELECT need_tokens FROM extraction_job").pluck().get() as number;
+    const answers = ["{}", JSON.stringify({ nothing_found: true })];
+    let read = 0;
+    const model = {
+      complete: () => {
+        // As `claude -p` reports it: the whole grant read from the cache, which costs a tenth of uncached input.
+        read = need();
+        const usage = { input_tokens: read + 100, output_tokens: 100, cache_read_input_tokens: read, cache_creation_input_tokens: 0, cost_usd: null };
+        return Promise.resolve({ text: answers.shift() ?? "{}", usage });
+      },
+    };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
+    expect(answers).toHaveLength(0);
+    expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
+    // claude-sonnet-5-5 reads at 0.2 of 2 USD per million: a tenth.
+    expect(w.db.prepare("SELECT sum(charged_tokens) FROM extraction_usage").pluck().get()).toBe(2 * (200 + Math.ceil(read / 10)));
+  });
+
   it("keeps two parallel claims within the rest of the month when the model spends more than estimated: at most one call over each grant (security finding jobs.ts)", async () => {
     const w = world(settingsWith({ extraction: { enabled: true, model: MODEL }, budgets: { extraction_usd_month: 100 } }));
     worlds.push(w);

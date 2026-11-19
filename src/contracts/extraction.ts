@@ -323,13 +323,27 @@ export type ClaimRequest = z.infer<typeof ClaimRequest>;
 
 const LeaseToken = z.string().min(16).max(128);
 
+/**
+ * How a usage counts against `max_tokens` and `max_tokens_per_job` (D449): cache reads and writes at their price over
+ * the input price, as `listCostUsd` books them; uncached input and output count one each. The server sets it from the
+ * price, so runner and server count on one yardstick.
+ */
+export const Charge = z
+  .object({
+    cache_read: z.number().min(0),
+    cache_write: z.number().min(0),
+  })
+  .strict();
+export type Charge = z.infer<typeof Charge>;
+
 export const ClaimedJob = z
   .object({
     job: JobId,
     lease: LeaseToken,
     lease_until: Instant,
-    /** Upper bound over all windows of this job. */
+    /** Upper bound over all windows of this job, on the yardstick of `charge`. */
     max_tokens: z.number().int().min(1),
+    charge: Charge,
     model: z.string().min(1).max(100),
     windows: z.array(z.object({ pack: ContextPack, prompt: RenderedPrompt }).strict()).min(1).max(200),
     /** JSON Schema of `ExtractionResult`, for a model API that enforces one. */
