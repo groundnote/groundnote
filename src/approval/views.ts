@@ -682,6 +682,10 @@ function proposedBy(page: RulePage, viewer: Viewer): Html {
 function replacedNotice(page: RulePage, viewer: Viewer): Html | string {
   const r = page.replaced;
   if (r === null) return "";
+  if (r.cause === "corroborated") {
+    const head = r.by ?? "";
+    return html`<div class="notice" role="status"><p><strong>Kept as evidence ${when(r.at, viewer.zone)}.</strong> Another source said the same independently, so the trust ground two sources confirmed <a href="${ruleHref(head)}">${head}</a>; this quote is its evidence.</p><p>There is nothing left to decide here.</p></div>`;
+  }
   const why =
     r.cause === "expired"
       ? "It expired, and the same quote was proposed again."

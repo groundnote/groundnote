@@ -78,7 +78,7 @@ export function sightedMailboxes(db: Db, sourceId: string, version: number, sett
 }
 
 /** Condition 5: the quote stands in the own text of the mail, as `checkQuote` normalises it; a search out of budget fails. */
-function inOwnText(excerpt: string, quote: string): boolean {
+export function inOwnText(excerpt: string, quote: string): boolean {
   const found = textPlaces(ownText(excerpt))(quote, { left: MAX_PROBE_CHARS });
   return found.complete && found.places.length > 0;
 }

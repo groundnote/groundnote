@@ -419,16 +419,35 @@ export class KindsProposalPort implements ProposalPort {
     return db.transaction(() => {
       const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
       // Kept for the trust follow-up only when the judge saw the own text alone, or S6 would come back through a later
-      // switch of the scope to a ground (V7b security review); a quoted customer never corroborates either (§17.4).
+      // switch of the scope to a ground (V7b security review).
       if (result.outcome !== "created" || !supported || !ownTextOnly || judgedVersion === undefined) return result;
-      recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: this.deps.settleContext(parsed.scope).now });
-      // Trigger (b) of §17.5 under decision A: a supported proposal may complete a pair of `two-sources`.
-      const adopted = followPair(db, parsed.scope, parsed.id, this.followContext(parsed.scope));
-      const own = adopted.find((ref) => parseRuleRef(ref)?.id === parsed.id);
-      if (own === undefined) return result;
-      const confirmed: ProposalResult = { outcome: "created", ref: own, status: "confirmed", exception: null };
-      return confirmed;
+      const context = this.followContext(parsed.scope);
+      recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: context.now });
+      // Trigger (b) of §17.5 under decision A, in a savepoint of its own: its failure keeps the judge's paid verdict and
+      // the rest of the pass, as the follow-up of trigger (a) does in the runtime (V9 review R4).
+      try {
+        db.transaction(() => followPair(db, parsed.scope, parsed.id, context))();
+      } catch (error) {
+        context.log.error("trust-follow-up-failed", { scope: parsed.scope, name: error instanceof Error ? error.name : "unknown" });
+      }
+      return this.settledAs(db, parsed.id, result);
     })();
+  }
+
+  /** The answer after the follow-up: confirmed by a ground, or absorbed as evidence of another statement (V9 review R8). */
+  private settledAs(db: Db, ruleId: string, result: ProposalResult): ProposalResult {
+    const current = db.prepare("SELECT version, status FROM current_version WHERE rule_id = ?").get(ruleId) as { version: number; status: string } | undefined;
+    if (current?.status === "confirmed") return { outcome: "created", ref: ruleRef(ruleId, current.version), status: "confirmed", exception: null };
+    const absorbed = db
+      .prepare(
+        `SELECT p.by_rule_id AS head, h.version AS version, l.id AS link FROM proposal_replaced p
+           JOIN current_version h ON h.rule_id = p.by_rule_id
+           JOIN rule_version q ON q.rule_id = p.rule_id AND q.version = p.version
+           JOIN link l ON l.from_ref = 'source/' || q.source_id AND l.to_ref = 'rule/' || p.by_rule_id AND l.type = 'corroborates' AND l.valid_to IS NULL
+          WHERE p.rule_id = ? AND p.cause = 'corroborated'`,
+      )
+      .get(ruleId) as { head: string; version: number; link: string } | undefined;
+    return absorbed === undefined ? result : { outcome: "corroborated", ref: ruleRef(absorbed.head, absorbed.version), link: absorbed.link };
   }
 
   /** Per scope, where the follow-up stands; {@link FIRST_MARK} after a start, so it reads every sighting once. */

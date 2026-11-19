@@ -64,7 +64,8 @@ export interface Provenance {
 }
 
 export interface ReplacedView {
-  cause: "expired" | "source-version";
+  /** `corroborated`: the ground `two-sources` confirmed `by` and kept this proposal as its evidence (architecture.md §17.4, V9). */
+  cause: "expired" | "source-version" | "corroborated";
   /** The successor that took its key over; `null` when a newer source version no longer said it. */
   by: string | null;
   source_version: number | null;

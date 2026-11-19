@@ -70,6 +70,8 @@ function undecidableText(why: Undecidable): Html {
       const next = why.by === null ? html` The newer version no longer says it.` : html` Decide the successor <a href="${ruleHref(why.by)}">${why.by}</a> instead.`;
       return html`${cause}${next}`;
     }
+    case "corroborated":
+      return html`Another source said the same independently, so it confirmed <a href="${ruleHref(why.by ?? "")}">${why.by ?? ""}</a> and keeps this quote as evidence.`;
   }
 }
 

@@ -41,7 +41,7 @@ export interface AskView {
  */
 export type Undecidable =
   | { cause: "redacted" | "superseded" | "rejected" }
-  | { cause: "expired" | "source-version"; by: string | null; sourceVersion: number | null };
+  | { cause: "expired" | "source-version" | "corroborated"; by: string | null; sourceVersion: number | null };
 
 export interface OpenAskView extends AskView {
   current: { version: number; status: string; statement: string; quote: string; saidAt: string; sourceLink: string | null };
