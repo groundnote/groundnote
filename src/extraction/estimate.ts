@@ -1,7 +1,7 @@
 import { listCostUsd, type TokenPrice } from "../config/memory/prices.js";
 import type { RenderedPrompt } from "../contracts/extraction.js";
 import { SYSTEM_PROMPT_CHARS } from "./prompt.js";
-import { segmentsIn, windowsOf, type NumberedSegment } from "./segments.js";
+import { segmentsIn, WINDOW_MAX_CHARS, windowsOf, type NumberedSegment } from "./segments.js";
 
 /**
  * What a job needs before its first call (D436): measured from the segments and the rendered prompts, without a
@@ -85,6 +85,16 @@ export function inputTokens(prompt: RenderedPrompt, schema: unknown, factor: num
 /** Tokens the limit must allow: every window once and the largest again, for one retry. */
 export function neededWithRetry(need: JobNeed): number {
   return need.tokens + need.largest;
+}
+
+/**
+ * The mark of the estimate in force for a runner's `factor` (D451): the need with retry it gives one window of
+ * `WINDOW_MAX_CHARS` characters. A job that ran out of its estimate carries it in `token-estimate-exhausted:<mark>`;
+ * any change of the calibration (characters per token, expected output, the factor) moves it, and only a larger mark
+ * gives such a job more than it ran out of.
+ */
+export function estimateMark(factor: number): number {
+  return neededWithRetry(needOf([tokensOf(WINDOW_MAX_CHARS, factor)]));
 }
 
 /** The system prompt of one call on the yardstick of the estimate. */

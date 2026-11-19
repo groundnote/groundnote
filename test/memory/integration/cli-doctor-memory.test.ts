@@ -35,10 +35,10 @@ async function run(argv: string[], body: unknown): Promise<Result> {
 }
 
 const QUIET_KINDS = {
-  jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 1, token_limit: { "100000": 13 }, job_limit: {} },
-  mail: { max_tokens_per_job: 1_000_000, reserve_usd_job: 20, open: 0, token_limit: {}, job_limit: {} },
-  chat: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, job_limit: {} },
-  notion: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, job_limit: {} },
+  jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 1, token_limit: { "100000": 13 }, estimate_exhausted: {}, job_limit: {} },
+  mail: { max_tokens_per_job: 1_000_000, reserve_usd_job: 20, open: 0, token_limit: {}, estimate_exhausted: {}, job_limit: {} },
+  chat: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, estimate_exhausted: {}, job_limit: {} },
+  notion: { max_tokens_per_job: 400_000, reserve_usd_job: 8, open: 0, token_limit: {}, estimate_exhausted: {}, job_limit: {} },
 };
 const STATUS = {
   scope: "acme",
@@ -53,6 +53,7 @@ const STATUS = {
   spent_usd_month: 0,
   cap_usd_month: 20,
   max_tokens_per_job: 400_000,
+  estimate_mark: 104_000,
   reserve_usd_job: 8,
   source_kinds: { ...QUIET_KINDS, jamie: { ...QUIET_KINDS.jamie, token_limit: { "400000": 2, "100000": 13 }, job_limit: {} } },
 };
@@ -69,7 +70,7 @@ describe("the memory commands of the CLI go over the ops routes the integration 
     expect(JSON.parse(backfill.out)).toEqual({ scope: "acme", created: 3 });
     const expired = await run(["extraction", "backfill", "acme", "--expired"], { scope: "acme", created: 1 });
     expect(expired.calls).toEqual([{ method: "POST", path: "/ops/extraction/acme/backfill", body: { expired: true } }]);
-    const answer = { scope: "acme", created: 2, cut: { token_limit: 1, attachments_not_read: 1, token_limit_held: 0 } };
+    const answer = { scope: "acme", created: 2, cut: { token_limit: 1, attachments_not_read: 1, token_limit_held: 0, estimate_exhausted: 0, estimate_exhausted_held: 0 } };
     const cut = await run(["extraction", "backfill", "acme", "--cut", "--json"], answer);
     expect(cut.calls).toEqual([{ method: "POST", path: "/ops/extraction/acme/backfill", body: { cut: true } }]);
     expect(JSON.parse(cut.out)).toEqual(answer);
@@ -147,6 +148,15 @@ describe("doctor lines of the memory phase", () => {
     const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, token_limit: { "1000000": 3 }, job_limit: {} } };
     const f = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: kinds }] })));
     expect(f["extraction-token-limit"]).toMatchObject({ status: "warn", message: "acme: 3 mail job(s) ended at max_tokens_per_job.mail 1000000" });
+  });
+
+  it("warns on extraction-estimate-exhausted for jobs that ran out of an estimate no larger than the one in force, naming the estimate and not the limit (D451)", () => {
+    const kinds = { ...QUIET_KINDS, mail: { ...QUIET_KINDS.mail, estimate_exhausted: { "104000": 2, "48000": 5 } } };
+    const f = byId(checkMemory(facts({ extraction: [{ ...STATUS, overdue: 0, source_kinds: kinds }] })));
+    expect(f["extraction-estimate-exhausted"]).toMatchObject({ status: "warn", message: "acme: 2 mail job(s) ran out of their estimate below max_tokens_per_job.mail" });
+    expect(f["extraction-estimate-exhausted"]?.remedy).toContain("EXTERNAL_INPUT_FACTOR");
+    expect(f["extraction-estimate-exhausted"]?.remedy).not.toContain("raise memory.extraction.max_tokens_per_job");
+    expect(f["extraction-token-limit"]?.status).toBe("ok");
   });
 
   it("warns on extraction-job-limit while mail jobs wait for their limit (D436), with the largest need, and is ok without", () => {

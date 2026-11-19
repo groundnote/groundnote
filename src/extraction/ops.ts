@@ -2,7 +2,7 @@ import { BATCH_PRICE_FACTOR, EXTRACTION_SOURCE_KINDS, extractionBatchOn, extract
 import type { Db } from "../db/connection.js";
 import type { Logger } from "../log.js";
 import { batchHealth } from "./batch.js";
-import { grantEstimateUsd, MAX_WINDOWS } from "./estimate.js";
+import { inputFactorOf, estimateMark, grantEstimateUsd, MAX_WINDOWS } from "./estimate.js";
 import { backfill, extractionKindOf, grantedTokens, health, KIND_OF_JOB, kindHealth, measureOpen, openReservationsUsd, rehashProfiles, requeueCut } from "./jobs.js";
 import type { BackfillAnswer, BackfillRequest, ExtractionStatus } from "./ops-schemas.js";
 import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
@@ -28,6 +28,7 @@ export function extractionStatus(db: Db, scope: string, settings: ExtractionSett
     spent_usd_month: h.spent_usd_month,
     cap_usd_month: extractionBudgetUsd(settings.memory, scope),
     max_tokens_per_job: Math.max(...EXTRACTION_SOURCE_KINDS.map((k) => limits[k])),
+    estimate_mark: estimateMark(inputFactorOf(settings.memory.extraction.runner)),
     reserve_usd_job: reserves === undefined ? null : Math.max(...EXTRACTION_SOURCE_KINDS.map((k) => reserves[k])),
     source_kinds: Object.fromEntries(
       EXTRACTION_SOURCE_KINDS.map((k) => [k, { max_tokens_per_job: limits[k], reserve_usd_job: reserves?.[k] ?? null, ...kinds[k] }]),
@@ -49,7 +50,7 @@ export function extractionBackfill(db: Db, scope: string, settings: ExtractionSe
 function queue(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: BackfillRequest): BackfillAnswer {
   if (requeue.cut === true) {
     const cut = requeueCut(db, scope, settings, now);
-    return { scope, created: cut.token_limit + cut.attachments_not_read, cut };
+    return { scope, created: cut.token_limit + cut.attachments_not_read + cut.estimate_exhausted, cut };
   }
   return { scope, created: backfill(db, scope, settings, now, { faults: true, expired: requeue.expired === true }) };
 }

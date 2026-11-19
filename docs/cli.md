@@ -563,7 +563,10 @@ attempts and remedy start over; `doctor` warns on `extraction-failed` while such
 versions a job read in part (D438), and none of the plain backfill above, so it goes without `--expired`: jobs ended as `failed(token-limit:<n>)`, of the current profile and of a
 prompt version it supersedes, and results of a superseded prompt version that name `attachments_not_read` (the current
 one never writes it). A `token-limit` job stays failed while `max_tokens_per_job` of its kind is no higher than `<n>`,
-as `doctor` judges it. The old job of a superseded version stays as its history and the version gets a new job; a
+as `doctor` judges it. A job ended as `failed(token-estimate-exhausted:<mark>)`, whose grant, its estimated need, ran
+out below the limit (D451), runs again in place the same way only once the estimate in force gives a larger mark (status
+`estimate_mark`); until then it stays failed and counts as `estimate_exhausted_held`, as `doctor`
+(`extraction-estimate-exhausted`) judges it. The old job of a superseded version stays as its history and the version gets a new job; a
 `token-limit` job of the current profile runs again in place, its entries go, its usage stays and no longer counts
 against its grant (a new pass, scope migration 0047). A version that has a job of the current profile already gets none, so a second
 call queues nothing. `--dry-run` runs the same call in a transaction it rolls back and keeps nothing: the answer shows

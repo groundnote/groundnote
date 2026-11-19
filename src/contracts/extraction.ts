@@ -21,6 +21,11 @@ export const RETRY_DELAYS_S = [60, 600, 3600, 21_600, 86_400] as const;
 export const DELIVER_FAILED = "deliver-failed";
 /** The error code of a job that reached `max_tokens_per_job`, before `:` and the limit then in force. */
 export const TOKEN_LIMIT = "token-limit";
+/**
+ * The error code of a job whose grant, its estimated need, ran out while it stayed below `max_tokens_per_job` (D451),
+ * before `:` and the `estimateMark` then in force: raising the limit would not have carried it, a larger estimate would.
+ */
+export const TOKEN_ESTIMATE_EXHAUSTED = "token-estimate-exhausted";
 /** An invalid output gets this many more attempts, carrying the remedy of the check. */
 export const INVALID_OUTPUT_RETRIES = 1;
 /** A source version without a result after this long turns `doctor` red. */

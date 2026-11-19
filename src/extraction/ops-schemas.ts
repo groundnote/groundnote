@@ -30,6 +30,8 @@ export const ExtractionStatus = z
     cap_usd_month: z.number().min(0),
     /** The largest limit in force over the kinds of source, the biggest job possible; a `token-limit:<n>` failure names the one it ran into. */
     max_tokens_per_job: z.number().int().min(1),
+    /** `estimateMark` in force (D451): a `token-estimate-exhausted:<mark>` job no larger than it would run out again. */
+    estimate_mark: z.number().int().min(1),
     /** The largest reservation of one job over the kinds (`reservationsUsd`); null without a price. */
     reserve_usd_job: z.number().min(0).nullable(),
     /** Per kind of source: its limit, its reservation, jobs waiting for or holding a claim (`batched` not), failed jobs of the current profile by the token limit they ran into. */
@@ -41,6 +43,8 @@ export const ExtractionStatus = z
           reserve_usd_job: z.number().min(0).nullable(),
           open: z.number().int().min(0),
           token_limit: z.record(z.string().regex(/^\d{1,9}$/), z.number().int().min(0)),
+          /** Failed jobs that ran out of their estimate (D451), by the mark of that estimate. */
+          estimate_exhausted: z.record(z.string().regex(/^\d{1,9}$/), z.number().int().min(0)),
           /** Jobs waiting as `job-limit` (D436), by the tokens they need with one retry. */
           job_limit: z.record(z.string().regex(/^\d{1,12}$/), z.number().int().min(0)),
         })
@@ -79,7 +83,7 @@ export const BackfillAnswer = z
   .object({
     scope: z.string(),
     created: Count,
-    cut: z.object({ token_limit: Count, attachments_not_read: Count, token_limit_held: Count }).strict().optional(),
+    cut: z.object({ token_limit: Count, attachments_not_read: Count, token_limit_held: Count, estimate_exhausted: Count, estimate_exhausted_held: Count }).strict().optional(),
     dry_run: z
       .object({
         versions_without_job: Count,

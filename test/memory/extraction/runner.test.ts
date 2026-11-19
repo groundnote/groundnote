@@ -116,7 +116,8 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
   });
 
-  it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-limit (security findings runner.ts, jobs.ts)", async () => {
+  it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-estimate-exhausted below its limit (security findings runner.ts, jobs.ts; D451)", async () => {
+    // 104 000 is the mark of the estimate in force: 2 × (60 000 / 3 × 2.4 + 4 000), one window of WINDOW_MAX_CHARS with its retry.
     const w = world(settingsWith({ extraction: { enabled: true, model: MODEL, max_tokens_per_job: 400_000 } }));
     worlds.push(w);
     const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(3600)}` });
@@ -135,7 +136,7 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(granted).toBeLessThan(call.input_tokens + call.output_tokens);
     expect(caps).toHaveLength(1);
     expect(caps[0]).toBeLessThan(granted);
-    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-limit:400000"}');
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"failed","error":"token-estimate-exhausted:104000"}');
     const used = w.db.prepare("SELECT sum(input_tokens + output_tokens) FROM extraction_usage").pluck().get() as number;
     expect(used).toBeLessThanOrEqual(granted + call.input_tokens + call.output_tokens);
   });

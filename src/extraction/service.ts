@@ -1,6 +1,7 @@
 import {
   DELIVER_FAILED,
   TOKEN_LIMIT,
+  TOKEN_ESTIMATE_EXHAUSTED,
   INVALID_OUTPUT_RETRIES,
   MAX_ENTRIES_HARD,
   MAX_ENTRIES_PER_SOURCE,
@@ -52,7 +53,7 @@ import {
   type LaneFilter,
   type Rejection,
 } from "./jobs.js";
-import { inputFactorOf, MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
+import { estimateMark, inputFactorOf, MAX_WINDOWS, neededWithRetry, claimNeed, promptNeed } from "./estimate.js";
 import { buildPacks, participantSightings, type PackEntrySource, type SightingReader } from "./pack.js";
 import { currentProfileHash, profileOf, providerAllowed, supersededHashes, type ExtractionSettings } from "./profile.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
@@ -325,10 +326,13 @@ export class ExtractionService {
     if (hasNewerOwnVersion(db, row.source_id, row.source_version)) return this.ended(d, { state: "skipped", reason: "version-replaced" });
     const limit = this.deps.settings.memory.extraction.max_tokens_per_job[row.source_kind];
     // The limit in the code, so doctor can tell a job the current limit would end again from one it would not.
-    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`); an
-    // empty output is an invalid output like any other and takes the retry path.
-    if (tokensUsed(db, jobId) >= limit || request.windows.some((w) => "not_called" in w)) {
-      return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    if (tokensUsed(db, jobId) >= limit) return this.ended(d, { state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` });
+    // A window the runner did not call because the rest of its grant could not carry it says so (`not_called`). Below
+    // the limit that grant is the estimate, so the code names the estimate's mark, not the limit (D451). An empty output
+    // is an invalid output like any other and takes the retry path.
+    if (request.windows.some((w) => "not_called" in w)) {
+      const mark = estimateMark(inputFactorOf(this.deps.settings.memory.extraction.runner));
+      return this.ended(d, { state: "failed", error: `${TOKEN_ESTIMATE_EXHAUSTED}:${String(mark)}` });
     }
     const profile = profileOf(this.deps.settings);
     const segments = segmentsOf(version);

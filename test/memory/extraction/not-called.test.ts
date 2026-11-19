@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ResultRequest, TOKEN_LIMIT } from "../../../src/contracts/extraction.js";
+import { ResultRequest, TOKEN_ESTIMATE_EXHAUSTED, TOKEN_LIMIT } from "../../../src/contracts/extraction.js";
+import { estimateMark, inputFactorOf } from "../../../src/extraction/estimate.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { MODEL, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
 
@@ -28,10 +29,11 @@ describe("a window without a model answer (D436, R3)", () => {
     expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("claimed");
   });
 
-  it("ends the job as failed(token-limit) when the runner reports a window not called", async () => {
+  it("ends the job as failed(token-estimate-exhausted) when the runner reports a window not called below the limit (D451)", async () => {
     const { w, job, lease } = await claimed();
     await w.service.deliver(job, ResultRequest.parse({ lease, windows: [{ index: 1, not_called: TOKEN_LIMIT }], usage: USAGE }));
-    const limit = w.settings.memory.extraction.max_tokens_per_job.jamie;
-    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe(JSON.stringify({ state: "failed", error: `${TOKEN_LIMIT}:${String(limit)}` }));
+    // The grant that ran out is the estimate, not the limit: the code names the mark of the estimate in force.
+    const mark = estimateMark(inputFactorOf(w.settings.memory.extraction.runner));
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe(JSON.stringify({ state: "failed", error: `${TOKEN_ESTIMATE_EXHAUSTED}:${String(mark)}` }));
   });
 });

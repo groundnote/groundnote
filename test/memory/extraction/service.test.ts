@@ -341,7 +341,7 @@ describe("acceptance §2", () => {
       expect(await deliver(w, chat, result(), { input_tokens: 100_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "failed", error: "token-limit:100000" } } });
       expect(await deliver(w, meeting, result(), { input_tokens: 100_000, output_tokens: 200, cost_usd: null })).toMatchObject({ ok: true, response: { outcome: { state: "done" } } });
       const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
-      expect(status.source_kinds.chat).toEqual({ max_tokens_per_job: 100_000, reserve_usd_job: 1, open: 0, token_limit: { "100000": 1 }, job_limit: {} });
+      expect(status.source_kinds.chat).toEqual({ max_tokens_per_job: 100_000, reserve_usd_job: 1, open: 0, token_limit: { "100000": 1 }, estimate_exhausted: {}, job_limit: {} });
       expect(status.source_kinds.jamie.token_limit).toEqual({});
     });
 
@@ -369,14 +369,14 @@ describe("acceptance §2", () => {
       const w = withChat({ chat: 50_000 });
       const status = extractionStatus(w.db, "acme", w.settings, w.now.at);
       expect(Object.keys(status).sort()).toEqual([
-        "batches", "cap_usd_month", "enabled", "failed", "max_tokens_per_job", "over_volume", "overdue", "profile_hash", "reextraction", "reserve_usd_job", "scope", "source_kinds", "spent_usd_month", "states",
+        "batches", "cap_usd_month", "enabled", "estimate_mark", "failed", "max_tokens_per_job", "over_volume", "overdue", "profile_hash", "reextraction", "reserve_usd_job", "scope", "source_kinds", "spent_usd_month", "states",
       ]);
       expect(status).toMatchObject({ scope: "acme", enabled: true, states: { queued: 2 }, overdue: 0, over_volume: 0, failed: {}, spent_usd_month: 0, cap_usd_month: 10, max_tokens_per_job: 1_000_000, reserve_usd_job: 10 });
       expect(status.source_kinds).toEqual({
-        jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 1, token_limit: {}, job_limit: {} },
-        mail: { max_tokens_per_job: 1_000_000, reserve_usd_job: 10, open: 0, token_limit: {}, job_limit: {} },
-        chat: { max_tokens_per_job: 50_000, reserve_usd_job: 0.5, open: 1, token_limit: {}, job_limit: {} },
-        notion: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 0, token_limit: {}, job_limit: {} },
+        jamie: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 1, token_limit: {}, estimate_exhausted: {}, job_limit: {} },
+        mail: { max_tokens_per_job: 1_000_000, reserve_usd_job: 10, open: 0, token_limit: {}, estimate_exhausted: {}, job_limit: {} },
+        chat: { max_tokens_per_job: 50_000, reserve_usd_job: 0.5, open: 1, token_limit: {}, estimate_exhausted: {}, job_limit: {} },
+        notion: { max_tokens_per_job: 400_000, reserve_usd_job: 4, open: 0, token_limit: {}, estimate_exhausted: {}, job_limit: {} },
       });
     });
   });

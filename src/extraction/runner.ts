@@ -73,7 +73,8 @@ async function runWindows(
   const outputs: (string | null)[] = [];
   // The job's limit holds over every window and attempt, also when the estimate of the claim fell short (D436): a call
   // gets at most what is left after its estimated input, and a window whose input no longer fits is not called (null),
-  // delivered as `not_called`, so the server ends the job as failed(token-limit:<limit>). What was spent counts as the
+  // delivered as `not_called`, so the server ends the job as failed(token-estimate-exhausted:<mark>), or token-limit once
+  // the limit is reached (D451). What was spent counts as the
   // server charges it (D449), cache reads and writes at their price over the input price.
   for (const prompt of prompts) {
     const input = inputTokens(prompt, schema, charge.input_factor);
