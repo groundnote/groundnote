@@ -1,6 +1,7 @@
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
+import { followable } from "../decision/policy/trust-refresh.js";
 import { latestSourceVersion } from "../domain/source-read.js";
 import { dismissedByPerson, operatorSelf, type TrustSettings } from "../trust/grounds.js";
 import { supportedAt } from "../trust/supported.js";
@@ -119,12 +120,14 @@ function isMandatory(exception: string): exception is MandatoryException {
  * dismissal after intake shows at once. Nothing for a scope without a ground, a statement no longer proposed, or one
  * nobody can decide; `holds` when the ground carries it and the follow-up adopts it on its next pass.
  */
-function groundsNow(db: Db, scope: string, ruleId: string, head: CurrentRow, exceptions: readonly string[], trust: TrustSettings): { bases: string[]; holds: boolean } {
-  if (!trustGroundsOf(trust.approval, scope).includes("operator-self") || head.status !== "proposed") return { bases: [], holds: false };
+function groundsNow(db: Db, scope: string, ruleId: string, head: CurrentRow, exceptions: readonly string[], context: { trust: TrustSettings; keyed: KeyedReader }): { bases: string[]; holds: boolean } {
+  const { trust, keyed } = context;
+  // Only what the follow-up would read: an expired, waiting, replacing or decided proposal is never adopted by it.
+  if (!trustGroundsOf(trust.approval, scope).includes("operator-self") || !followable(db, ruleId)) return { bases: [], holds: false };
   if (dismissedByPerson(db, ruleId)) return { bases: ["ask-dismissed"], holds: false };
   const sourceVersion = latestSourceVersion(db, head.source_id);
   const supported = sourceVersion !== undefined && supportedAt(db, ruleId, head.version, sourceVersion);
-  const verdict = operatorSelf(db, { scope, ruleId, source: { id: head.source_id, quote: head.quote }, exceptions: exceptions.filter(isMandatory), supported }, trust);
+  const verdict = operatorSelf(db, { scope, ruleId, source: { id: head.source_id, quote: head.quote }, exceptions: exceptions.filter(isMandatory), supported }, trust, keyed);
   return verdict.holds ? { bases: [], holds: true } : { bases: [verdict.basis], holds: false };
 }
 
@@ -170,7 +173,7 @@ export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: 
       },
       trust: trustOfHead(db, row.rule_id, head, undecidable, keyed),
       exceptions,
-      ...(undecidable === null ? groundsNow(db, scope, row.rule_id, head, exceptions, trust) : { bases: [], holds: false }),
+      ...(undecidable === null ? groundsNow(db, scope, row.rule_id, head, exceptions, { trust, keyed }) : { bases: [], holds: false }),
       uses7d: uses.get(row.rule_id) ?? 0,
       undecidable,
     };

@@ -109,7 +109,7 @@ function whyUnconfirmed(ask: OpenAskView): Html {
   const held = ask.exceptions.length === 0 ? html`` : html` Held for a person: ${ask.exceptions.join(", ")}.`;
   const failed = ask.bases.map(groundFailed).filter((text): text is string => text !== null);
   const grounds = ask.holds
-    ? html` A trust ground carries it now: the next pass adopts it unless a person decides first.`
+    ? html` A trust ground carries it now: the trust follow-up adopts it after the next sighting in the Sent folder or <code>groundnote trust rerun</code>, within the daily limit, unless a person decides first.`
     : failed.length === 0
       ? html``
       : html` No trust ground carries it: ${failed.join("; ")}.`;
