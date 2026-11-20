@@ -101,6 +101,15 @@ export function dismissedByPerson(db: Db, ruleId: string): boolean {
 }
 
 /**
+ * A person dismissed an ask of any version of the rule, whenever: what holds an adoption by mode in the approval rerun
+ * (D455). Unlike `dismissedByPerson` a newer source version does not lift it, since whoever can edit a chat or a page
+ * could otherwise undo the person's no (security review of #404 PR 2).
+ */
+export function everDismissedByPerson(db: Db, ruleId: string): boolean {
+  return db.prepare("SELECT 1 FROM trust_ask WHERE rule_id = ? AND outcome = 'dismissed'").get(ruleId) !== undefined;
+}
+
+/**
  * Whether a head has an open conflict (§17.2 c1–c3) in view `all`, `more` included (fail closed): what stops the ground
  * `operator-self` (§17.3) and holds an adoption by mode or class (row 2b of `resolve()`, #404).
  */

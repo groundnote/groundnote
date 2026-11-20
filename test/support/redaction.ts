@@ -199,7 +199,31 @@ export function redactionScope(): Db {
   insert(db, "quote_supported", { rule_id: "acme-0001", rule_version: 1, source_version: 1, judged_at: AT });
   // The independence verdict of scope 0065 (architecture.md §17.4) that carried the confirmed rule, from the mail.
   insert(db, "corroboration_check", { rule_id: "acme-0001", version: 1, source_id: MAIL, verdict: "independent", basis: "indep-ok", checked_at: AT });
+  seedApprovalRerun(db);
   return db;
+}
+
+/**
+ * An approval rerun of scope 0066 (D455) that adopted `acme-0005` of the mail by mode: the proposed copy
+ * `policy-rerun:reclassify`, its `auto` classification, the confirmed version and decision `adopt()` writes, the run and
+ * its adoption row.
+ */
+function seedApprovalRerun(db: Db): void {
+  insert(db, "rule", ruleRow(5));
+  const mail = { rule_id: "acme-0005", source_id: MAIL, timestamp_s: null, source_link: "https://mail.example.org/1" };
+  insert(db, "rule_version", version(mail));
+  insert(db, "rule_version", version({ ...mail, version: 2, reason: "policy-rerun:reclassify", changed_by: "policy@r15" }));
+  const classification = insert(db, "classification", {
+    rule_id: "acme-0005", version: 2, ruleset: "r15", mode: "autonomous", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "internal",
+    sender_basis: "domain", model: null, outcome: "auto", reasons: "[]", basis: "mode-autonomous", classified_at: AT, trust: null, trust_bases: "[]",
+  });
+  insert(db, "rule_version", version({ ...mail, version: 3, status: "confirmed", reason: "auto-adopted by policy@r15 (autonomous)", changed_by: "policy@r15" }));
+  const decision = insert(db, "decision", {
+    rule_id: "acme-0005", version: 2, kind: "confirm", origin: "auto", decided_by: "policy@r15", decided_by_identity: null, decided_at: AT, reason: null, new_version: 3,
+    mode: "autonomous", classification_id: Number(classification.lastInsertRowid),
+  });
+  const run = insert(db, "approval_rerun", { started_at: AT, started_by: "ops", after_seq: 0, mode: "autonomous", ruleset: "r15" });
+  insert(db, "approval_rerun_adoption", { run_id: Number(run.lastInsertRowid), rule_id: "acme-0005", version: 3, decision_id: Number(decision.lastInsertRowid) });
 }
 
 export function tombstone(db: Db, target: string, category = "erasure-request"): void {

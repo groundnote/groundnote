@@ -771,6 +771,26 @@ export function classify(db: Db, request: ProposalRequest, context: ClassifyCont
 }
 
 /**
+ * Mandatory exceptions a later classification cannot compute again (approval-modes.md §5.4): the quote judge's verdict,
+ * raised once when the proposal was settled (`quote-support`), and a red quality gate at that time (`quality-gate`).
+ * A proposal held for either stays with a person (#404 part a), whatever a re-classification finds.
+ */
+const KEPT_EXCEPTIONS: readonly MandatoryException[] = ["quality-gate", "quote-support"];
+
+/**
+ * `classification` with the kept exceptions of every earlier classification of the rule added, in the order of
+ * `MANDATORY_EXCEPTIONS`. Every re-classification of an open proposal reads through it: the trust follow-up, the approval
+ * rerun (D455) and step 3b of the source refresh.
+ */
+export function withKeptExceptions(db: Db, ruleId: string, classification: Classification): Classification {
+  const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ?").pluck().all(ruleId) as string[];
+  const kept = new Set(stored.flatMap((row) => (JSON.parse(row) as string[]).filter((e): e is MandatoryException => (KEPT_EXCEPTIONS as readonly string[]).includes(e))));
+  if (kept.size === 0) return classification;
+  const raised = new Set<MandatoryException>([...classification.exceptions, ...kept]);
+  return { ...classification, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)) };
+}
+
+/**
  * §5 for a rule the policy adopted, after its source changed (docs/feeders.md §13.1 step 3a): no
  * contradiction reads, since the source changed and not the scope.
  */

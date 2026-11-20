@@ -131,7 +131,7 @@ function whyUnconfirmed(ask: OpenAskView): Html {
   const level =
     trust === null
       ? html``
-      : html`Trust: <strong>${LEVEL[trust.level]}</strong>${trust.basis === null ? html`, no ground holds` : html`, ${BASIS[trust.basis]}`}${
+      : html`Trust: <strong>${LEVEL[trust.level]}</strong>${trust.basis === null ? (trust.level === "confirmed" ? html`, no decision recorded` : html`, no ground holds`) : html`, ${BASIS[trust.basis]}`}${
           trust.conflicts.length > 0 || trust.held_conflicts !== undefined || trust.more_conflicts === true ? html`; other statements oppose it` : html``
         }.`;
   const held = ask.exceptions.length === 0 ? html`` : html` Held for a person: ${ask.exceptions.join(", ")}.`;

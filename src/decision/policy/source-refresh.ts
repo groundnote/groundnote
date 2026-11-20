@@ -16,7 +16,7 @@ import { relinkSpeaker, type RelinkedLink } from "../../graph/links.js";
 import type { Logger } from "../../log.js";
 import { detectInjectionSignals } from "../../security/injection-signals.js";
 import { adopt } from "./adopt.js";
-import { classify, classifyAfterSourceChange, SourceReads, storedSender, type Classification } from "./classify.js";
+import { classify, classifyAfterSourceChange, SourceReads, storedSender, withKeptExceptions, type Classification } from "./classify.js";
 import { insertClassification, resolveWithLimit } from "./intake.js";
 import { NO_CONFLICT_READ, resolve, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
@@ -224,11 +224,11 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     const policy = effectivePolicy({ approval }, run.scope);
     if (policy.mode === "manual") return row;
     // Reads of the scope only add reasons: what stays in review without them is kept without searching the scope for each rule.
-    const cheap = classifyAfterSourceChange(run.db, request, approval, run.reads);
+    const cheap = withKeptExceptions(run.db, row.rule_id, classifyAfterSourceChange(run.db, request, approval, run.reads));
     logClassifierError(run, cheap);
     if (resolve(cheap, policy, false, null, NO_CONFLICT_READ).outcome !== "auto") return row;
   }
-  const classification = classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads });
+  const classification = withKeptExceptions(run.db, row.rule_id, classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads }));
   logClassifierError(run, classification);
   const resolution = resolveWithLimit(run.db, classification, run.scope, row.rule_id, {
     approval,
