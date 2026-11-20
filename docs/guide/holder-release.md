@@ -64,7 +64,8 @@ as before, whatever `integrity_gate` says.
 ## Expected output
 
 - On the host, `groundnote keyholder list` shows `release on` in the holder's channel line, and `groundnote doctor`
-  warns `sealed-holder-release` while it lasts.
+  warns `sealed-holder-release` while it lasts. `sealed-holder-release-unreported` stays `ok`: every release into an
+  endpoint has its delivery report within the hour.
 - The holder's log has no line with the value; its notifier gets `sealed-release` once per entry and requester, and
   `sealed-release-denied` with the denial's code as `reason` for each refusal.
 - The release audit (`GET /v1/sealed/releases?scope=<scope>&from=<instant>&to=<instant>`, both ends required, in UTC
@@ -144,7 +145,11 @@ After the proof, and whenever release is not meant to run:
    `ok` after its next hello.
 
 Outcomes the host has not taken yet stay in the holder's `spool/outcomes.jsonl` and go out with the next run that has
-the block; without it they wait there. A `caller` value is never kept on disk: one that was not handed over before the
+the block; without it they wait there. The same holds for delivery reports in `spool/reports.jsonl`: without the block
+nothing sends them, and on the host doctor's `sealed-holder-release-unreported` warns for each such release an hour after
+it, for 30 days. To bring them in, start the holder once more with the block until that warning is gone, then remove
+the block again. A report older than 7 days is dropped at the next run with the block, with the event
+`sealed-release-unreported`. A `caller` value is never kept on disk: one that was not handed over before the
 run ended lets its request expire. Without the block the holder re-seals nothing more; what it re-sealed stays on the
 host with its maps, and its hash pins stay moved.
 

@@ -841,9 +841,15 @@ The first release. Groundnote is early: the API may still change.
 - The always-on holder no longer loses the delivery report of an `endpoint` release when the host answers
   `503 keyholder-busy` because another request of the same holder (relay, verify, integrity) holds its one channel
   place (issue #411). The signed report goes into `state_dir/spool/reports.jsonl` and is sent again with the same bytes
-  after the outcome spool until the host stores it; a final refusal, a report older than 7 days and the oldest beyond
-  256 spooled reports are dropped and sent as `sealed-release-unreported` with the reason (architecture.md §16.18
-  "Report spool", D458).
+  after the outcome spool until the host stores it. A final refusal is dropped and sent as
+  `sealed-release-report-refused` with the host's reason; a report older than 7 days, the oldest beyond 256 spooled
+  reports and a broken line are dropped and sent as `sealed-release-unreported` with the holder's own code, one event
+  per code and pass with a count. The new doctor check `sealed-holder-release-unreported` warns on the host for every
+  release into an endpoint without a delivery report after an hour, for 30 days; `GET /ops/keyholders` and
+  `keyholder list --json` carry `unreported` per holder for it, so CLI and service must run the same release
+  (architecture.md §16.18 "Report spool", D458).
+- A spool line of the always-on holder cut by a crash before its newline no longer merges with the next line appended
+  to that spool (events, outcomes, reports), which lost both.
 - `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
   where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
   a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was

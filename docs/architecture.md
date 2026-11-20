@@ -9244,7 +9244,7 @@ Three parts, in this order, each needing the one before it:
   the grace an outcome without its part stays 400. Every other 400 still holds the spool (the contract keeps an outcome
   until 201, 200 or 409); 4i-6b makes it visible.
 - w16: `releaseToEndpoint` catches a `HolderError` of `report` (`sealed-holder-delivery-unsigned`) and
-  answers `reported: false` beside `delivered`.
+  answers `reported: false` beside `delivered` (since #411: `report: "lost"`).
 - w20 (k2, option A): `CallerSink` ends its resends at the earlier of `expires_at` and the hand-over plus
   `REQUEST_TTL_MS` and `FUTURE_SKEW_MS`, plus the grace. b3 of 4g bounds an honest `expires_at` by the request plus
   `REQUEST_TTL_MS`, so no honest request is cut; releases are then awaited one after another.
@@ -9254,7 +9254,7 @@ Three parts, in this order, each needing the one before it:
   date step and the line's turn (red without the comparison); a broken last spool line gives the code (red with the raw
   parse); a dropped `released` outcome reaches the port with 409 and its code; a2 of 4i-5 again: 400 before the grace,
   409 at it, the spool empty, the request `expired` (red with the old order); a report whose signature fails answers
-  `reported: false`, nothing posted; an `expires_at` a day ahead ends the resends at the bound with fake timers (red
+  `reported: false`, nothing posted (since #411: `report: "lost"`); an `expires_at` a day ahead ends the resends at the bound with fake timers (red
   without it); an aborted signal sends no second frame. About 200 lines of code and 450 of tests.
 
 **As built, 4i-6a** (2026-11-18). `src/holder/release.ts`, `src/holder/outcomes.ts`, `src/holder/sinks.ts`,
@@ -9281,7 +9281,8 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   `expired`) come before the part; every check before them (instance, scope, holder, known request, hand-over,
   operation, version, blob and sink) stays where it was. A frame with a part whose bytes were stored before is 200, its
   part dropped by the channel as before.
-- w16: `releaseToEndpoint` turns a `HolderError` thrown by `report` into `reported: false`; any other throw goes on.
+- w16: `releaseToEndpoint` turns a `HolderError` thrown by `report` into `reported: false`; any other throw goes on
+  (since #411: `signReport`, and `report: "lost"`).
 - w20: the bound is computed when `handOver(task)` is called, at the start of `releaseToCaller`, with the sink's own
   clock.
 - w25: `CallerSinkDeps.signal` is required; with it aborted no pass starts, a frame not yet built is not sent
@@ -9603,21 +9604,47 @@ every second release, and the release kept `report: null`.
   host answers it `sealed-report-not-released`; it holds the pass. `201` and `200` settle a report (the same bytes
   again answer `200 stored:false`, `src/sealed/releases.ts`); `503` (`keyholder-busy`, `scope-locked`), any other 5xx,
   `401` and a failed request hold it with every report after it, sent again with the same signed bytes next pass. Every
-  other 4xx is final: the report leaves the spool and the port `unreported` hears it.
+  other 4xx is final: the report leaves the spool. The port `unreported` hears every report a pass dropped once, at the
+  pass's end, before the lines go.
 - Bounds: at most `REPORT_SPOOL_LINES` (256) reports, the oldest beyond it dropped unsent with the reason
   `sealed-holder-report-spool-full`; a report whose `delivered_at` lies more than `REPORT_MAX_AGE_MS` (7 days) before the
   holder's clock is dropped unsent with `sealed-holder-report-expired`; a line that is no signed report (cut by a crash)
   is dropped with `sealed-holder-report-spool-broken`, unlike the outcome spool (w12), since a report holds up no journal
-  order.
-- Events: a report dropped for good is `sealed-release-unreported` with its scope and op and the reason (the host's
-  `reason` or `error`, or the codes above), in the form of an event code, else `other`. A report in the spool raises no
-  event. `EndpointRelease` answers `report`: `stored`, `spooled`, `dropped`, `lost` (signature failed or not spooled, the
-  event of w16 as before) or `none` (nothing delivered).
+  order. Bounds, broken line and refusal each have their event and the doctor check below (decided by the coordinator,
+  2026-11-20: nothing drops out silently).
+- A cut last line (R1/S2 of the #411 review): `appendSpool` first ends a last line that a crash cut before its newline,
+  in the same turn of the writer, so the next line never merges with it. This holds for every spool of the holder
+  (`events.jsonl`, `outcomes.jsonl`, `reports.jsonl`): in the report spool the cut line is dropped as broken and the new
+  report is kept; in the outcome spool the cut line still stops every pass with `sealed-holder-outcome-spool-broken`
+  (w12, unchanged), but the outcome appended after it stays whole for the repair.
+- Events, at most one per code and reason and pass (V2 of the #411 review: an expiry drops up to 256 reports at once,
+  and the notifier's spool has no bound of its own): a final refusal of the host is `sealed-release-report-refused` with
+  the host's `reason` or `error` as `reason`; a drop of the holder's own (bound, age, broken line) is
+  `sealed-release-unreported` with its code, so a host cannot name a reason that reads as the holder's own (S1 of the
+  #411 security review). A reason outside the form of an event code is `other`. One report gives its scope and op, more
+  give `count` instead. A report in the spool raises no event. `EndpointRelease` answers `report`: `stored`, `spooled`,
+  `dropped`, `lost` (signature failed or not spooled, `sealed-release-unreported` without a reason, w16 as before) or
+  `none` (nothing delivered).
+- Doctor `sealed-holder-release-unreported` (decided by the coordinator, 2026-11-20; S3 of the #411 security review):
+  `GET /ops/keyholders` carries per holder `unreported` (`count` and the oldest ten as `<scope>/<release id>`): its
+  releases into an `endpoint` sink, `released` between 30 days (`UNREPORTED_WINDOW_MS`) and an hour
+  (`UNREPORTED_AFTER_MS`) ago by the outcome's `decided_at`, without a report on the host. Any count above 0 warns,
+  naming the events that tell why. The host's own view, read from its database, so it sees what no holder event can
+  say: a report still in a spool after an hour (a host that answers 5xx or 401 for good, a holder that does not run),
+  besides every report dropped and every endpoint that failed (c1 sends none). An hour is some 40 passes of the request
+  loop (`POLL_MS` plus the long poll); a collision with the holder's own requests met about every second pass in the
+  proof, so 40 in a row is a lasting cause. 30 days lies past the spool's 7, after which no report can come any more,
+  so a lost report stays in sight for weeks without warning for ever. There is no doctor on the holder's machine;
+  `keyholder run` reports through its events only.
 - Tests: `test/holder/report-spool.test.ts`. Against the fake host over the real channel listener: the holder's own
   place taken while its report goes gives `503 keyholder-busy`, and the next `flush` stores the report (red on
   `51e3d264`, without the spool); the spool survives a restart; no report goes while its outcome is spooled; a final
-  refusal drops it with its event; an expired report is dropped unsent. With a stubbed channel: the answers that settle,
-  hold and drop, the bound of lines and a broken line.
+  refusal drops it with its event; an expired report is dropped unsent; the host's view of an unreported release after
+  an hour, and none once the report landed. With a stubbed channel: the answers that settle, hold and drop (once per
+  pass), the bound of lines and a broken line; a cut last line kept apart from the next report and outcome; `report()`
+  answers `lost` when the writer refuses and `spooled` when the pass fails. `test/holder/release-events.test.ts`: the
+  host's refusal under its own code, grouped per code and reason with a count. `test/ops/doctor-channel.test.ts`: the
+  doctor check.
 
 **Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
 them touch `src/holder/release.ts`.
