@@ -96,6 +96,11 @@ production use**; terms change.
   on the Enterprise plan.**
 - **Proposals never go to stage c.** Unconfirmed rule text stays on your server; proposals are
   appended after the reranked heads in the a+b order, with `rank.reranker: null`.
+- **Beyond stage c**, `memory.scopes.<s>.jev_uses` lets more go to the same service, per scope and off by
+  default, and only where the scope's reranker is on: `support` sends a quote window of each proposal
+  (a header with sender, title and date, the quote and up to two segments or paragraphs on each side, at
+  most 4000 characters) so JEV can judge whether the quote carries the statement; `relation` sends
+  unconfirmed proposals. Attachments never go ([docs/memory.md](memory.md), "Quote support").
 - Whether the DPA applies automatically to self-service accounts, and the list of
   sub-processors, were **not verified**.
 - The service is proprietary and in early access; there is no price guarantee.

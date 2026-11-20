@@ -653,6 +653,8 @@ The first release. Groundnote is early: the API may still change.
 
 ### Changed
 
+- The README recommends switching stage c (the JEV reranker) on, with the measured gains and costs, and the quickstart points
+  to it. It stays optional and off by default; the privacy section also names what `jev_uses` sends and how to stop it.
 - Every mail is extracted whole (D436, lifts the attachment cut of D414): attachments are never cut, windows are cut
   per part (mail text, each attachment) with an overlap of at most 2 000 characters, and an attachment window carries
   `mail_context` (sender and the start of the mail text, not to be cited). The server measures a job before its first
