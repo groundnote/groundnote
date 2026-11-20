@@ -7350,9 +7350,13 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   lower bound and raises no `after-fresh`.
 - **What fails and what is unclear** (S4, security review condition, decided by the orchestrator, 2026-11-15): only a
   transport error (no connection, no TLS, the deadline of 4d-2) counts as failed; it sets no stop, the check is
-  repeated at the next poll, and the gate refuses meanwhile. Every answer other than a valid `200` and `503
-  sealed-manifest-report-missing` is unclear (`sealed-manifest-mismatch`, `reason` `answer`): another status, another
-  form, another instance. A deviation, an unclear answer, a report the host answers as missing or a stale `at`, and no
+  repeated at the next poll, and the gate refuses meanwhile. A `503` whose body is exactly `{error: "keyholder-busy"}`
+  counts as failed the same way, logged `holder-integrity-failed` with `cause: busy` (D460, #414): the check runs over
+  the parallel client, so another request of the same holder may hold its place of the channel's spawn budget (4g-3),
+  and that says nothing about the manifest. Every answer other than a valid `200`, `503
+  sealed-manifest-report-missing` and that `503 keyholder-busy` is unclear (`sealed-manifest-mismatch`, `reason`
+  `answer`): another status, another form, another instance, `keyholder-busy` under another status or with a further
+  field. A deviation, an unclear answer, a report the host answers as missing or a stale `at`, and no
   manifest at all, each add a stop with `addStop` (`by: "holder"`, `reason` `integrity <code> <reason>`) and raise the
   alarm with code, `reason` and `fields` (never a value), once per process for each code and reason. After 2 hours
   without a successful check, which is one that ended in `ok` (b8, decided by the coordinator, 2026-11-15), transport
@@ -7407,7 +7411,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `manifest.json`, the lower bound and the events unchanged (no `after-fresh`), and a correct manifest after it is
   accepted; a `500`, a `404`, a `200` of another form and a report `at` older than 45 minutes each add a stop, a
   transport error adds none and the gate refuses, and 2 hours of transport errors add the stop with `overdue` (S4,
-  S10); after a fresh state the newest stored manifest is accepted at `ok` with the event `after-fresh` and its `seq` and
+  S10); a `503 keyholder-busy` while an outcome of the same holder keeps its place, over the real channel app, refuses
+  the release without a stop or an event, while a `503` of another code or with a further field stays unclear (D460,
+  #414); after a fresh state the newest stored manifest is accepted at `ok` with the event `after-fresh` and its `seq` and
   `at`, and a lower one refused, `resume` showing its `seq` and `at` (b2, S8, S15); the stop stays after the deviation
   is gone until `keyholder resume`;
   `manifest.json` written before the accept counts, kept over a restart; the layout raised; no value in an event;
