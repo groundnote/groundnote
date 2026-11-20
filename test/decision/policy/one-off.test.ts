@@ -3,7 +3,7 @@ import { ApprovalConfig, effectivePolicy } from "../../../src/config/approval.js
 import { parseConfig } from "../../../src/config/file.js";
 import { classifyFacts, type SourceFacts } from "../../../src/decision/policy/classify.js";
 import { oneOffAnchor } from "../../../src/decision/policy/one-off.js";
-import { resolve } from "../../../src/decision/policy/resolve.js";
+import { NO_CONFLICT_READ, resolve } from "../../../src/decision/policy/resolve.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
 import { validConfig } from "../../support/config.js";
 
@@ -98,7 +98,7 @@ describe("one-off in classification and resolution", () => {
     }) as ProposalRequest;
   const outcome = (statement: string) => {
     const classification = classifyFacts(request(statement), internal, [], approval);
-    return { classification, resolution: resolve(classification, effectivePolicy(config, "acme"), false, null) };
+    return { classification, resolution: resolve(classification, effectivePolicy(config, "acme"), false, null, NO_CONFLICT_READ) };
   };
 
   it("holds a one-off for a person in mode autonomous, with the reason one-off and the anchor among the patterns", () => {

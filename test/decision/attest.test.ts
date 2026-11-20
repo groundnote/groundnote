@@ -97,6 +97,20 @@ describe("POST /ops/rules/:scope/:id/attest (§17.6)", () => {
     expect(await json(again)).toMatchObject({ error: "already-confirmed", current: "rule/acme-0002@2" });
   });
 
+  it("gives a confirmed version no decision led to (basis null) a person's review, like an adoption without a person (#404)", async () => {
+    const { f, db } = setup();
+    insert(db, "source", jamieSource());
+    insert(db, "source_segment", { source_id: "jamie:m1", n: 1, start_s: 0, speaker: "Anna", text: QUOTE });
+    insert(db, "rule", ruleRow(2));
+    insert(db, "rule_version", version({ rule_id: idOf(2) }));
+    classify(db, idOf(2));
+    insert(db, "rule_version", version({ rule_id: idOf(2), version: 2, status: "confirmed", reason: "confirmed", changed_at: "2026-10-01T08:00:00Z" }));
+    expect(basisOf(db, { rule_id: idOf(2), version: 2, status: "confirmed" })).toBeNull();
+    const response = await attestOf(f, 2, { version: 2 });
+    expect(await json(response)).toMatchObject({ ref: "rule/acme-0002@2", trust: { level: "confirmed", basis: "operator_on_use" } });
+    expect(db.prepare("SELECT kind, decided_by, reason, new_version FROM decision WHERE rule_id = ?").all(idOf(2))).toEqual([{ kind: "review", decided_by: "person:1", reason: "attest:cli", new_version: null }]);
+  });
+
   it("check 1: --as of an agent, a service, a disabled grant, one without decide or without the scope, or nobody is refused, nothing written", async () => {
     const { f, db } = setup();
     const ops = f.stores.ops;

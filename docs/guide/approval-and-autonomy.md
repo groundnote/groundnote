@@ -21,11 +21,21 @@ itself. The mode can be set globally (`approval.mode`) and per scope (`approval.
 Classification runs in every mode, so the logs and the exceptions page are complete. The first matching rule wins:
 
 1. A secret in the proposal (API key, password and similar): refused with `422 secret-detected`. Nothing is stored.
-2. A **mandatory exception**: held for a person, in every mode.
-3. Mode `manual`: held.
-4. A touched sensitive class set to `review`: held.
-5. The scope reached `max_auto_per_day` today: held, reason `daily-limit`.
-6. Otherwise: adopted automatically and marked as auto-adopted in every answer.
+2. A **mandatory exception**: held for a person, in every mode. A trust ground you switched on for the scope comes
+   next and may adopt.
+3. An **open conflict**: another statement of the scope disagrees (a `contradicts` link, another value for the same
+   key). Held, reason `contradiction`, basis `open-conflict`.
+4. Mode `manual`: held.
+5. A touched sensitive class set to `review`: held.
+6. A **commitment with a due date**: held, reason `mode`, basis `mode-hold:due`. A deadline needs a person; this is
+   fixed and cannot be configured.
+7. The scope reached `max_auto_per_day` today: held, reason `daily-limit`.
+8. Otherwise: adopted automatically and marked as auto-adopted in every answer.
+
+An agent reads every statement adopted without a person (by the mode or a trust ground) as `confirmed` with the basis
+`policy`, `operator_self` or `two_sources`, after the ones a person confirmed, with the line `trust: confirmed without a
+person (<basis>)` before it. Only a statement a person confirmed is the basis for money, a deadline or an action with
+effect outside.
 
 **Sensitive classes** you can set per scope: `personal-data`, `legal`, `pricing`.
 In `classified` and `manual` they default to `review`. In `autonomous` they default to `auto`.

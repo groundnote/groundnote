@@ -82,7 +82,8 @@ function askable(db: Db, input: OpenAskInput): AskRefusal | undefined {
   if (input.version !== row.version) return { code: "version-outdated", current };
   if (row.status === "proposed") return undefined;
   const basis = basisOf(db, { rule_id: input.ruleId, version: row.version, status: row.status });
-  if (basis === null || basis === "person" || basis === "operator_on_use") return { code: "already-confirmed", current };
+  // Only a person's confirmation is final; one no decision led to (`basis` null) is asked like an adoption (#404).
+  if (basis === "person" || basis === "operator_on_use") return { code: "already-confirmed", current };
   return undefined;
 }
 

@@ -12,7 +12,8 @@ import { runToolAsync, tooLarge, ToolError, toolResult } from "../result.js";
  * source kind but no quote, so the quote and the source are one `provenance` call away.
  */
 export const TRUST_LINE_HINT =
-  "A line whose trust.level is not confirmed is marked; before you cite it, read its quote and source with `provenance` and say it is unconfirmed.";
+  "A line whose trust.level is not confirmed is marked; before you cite it, read its quote and source with `provenance` and say it is unconfirmed. " +
+  "A confirmed line no person confirmed is marked as confirmed without a person; say auto-adopted.";
 
 export const ENTITY_KNOWLEDGE_DESCRIPTION =
   "Everything on record about one entity: path, identifiers, and per section its facts, resolutions, open commitments by and to it, open questions, traits, rules, notes and events, newest first, entries of its descendants included. " +
