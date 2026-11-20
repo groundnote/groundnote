@@ -339,8 +339,8 @@ function lineUnits(path: string, line: string, head: Json, origin: string, out: 
 /**
  * The server line before a bundle whose head is not confirmed by a person, or before such a statement outside a bundle
  * (§17.2 "Marking"); null for one a person confirmed and for a record without `trust` (a passage carries its own
- * `freshness`). Any level other than `confirmed` fails closed to a hint; a confirmed basis other than a person's is
- * named as adopted without one (#404).
+ * `freshness`). Any level other than `confirmed` fails closed to a hint, and so does a confirmed basis other than a
+ * person's, `null` included (#404).
  */
 function trustLine(head: Json): string | null {
   const trust = head.trust;
@@ -356,18 +356,21 @@ function trustLine(head: Json): string | null {
   return `trust: conflict with ${named.length === 0 ? "(none named)" : named.join(", ")}, hint only${warning}`;
 }
 
-/** The bases of a confirmation without a person (architecture.md §17.2 invariant 11). */
-const ADOPTED_WITHOUT_PERSON: readonly string[] = ["policy", "operator_self", "two_sources"] satisfies readonly TrustBasis[];
+/** The bases of a person's confirmation; every other confirmed head, `basis: null` included, was confirmed without one (#404). */
+const BY_PERSON: readonly string[] = ["person", "operator_on_use"] satisfies readonly TrustBasis[];
+/** What the line names: a known basis without a person, else `none` (no decision led to the version, or a value of no known form). */
+const WITHOUT_PERSON: readonly string[] = [...TRUST_BASES.filter((b) => !BY_PERSON.includes(b)), "none"];
 
 function confirmedLine(basis: unknown): string | null {
-  if (typeof basis !== "string" || !ADOPTED_WITHOUT_PERSON.includes(basis)) return null;
-  return `trust: confirmed without a person (${basis}) — ${EXCEPTION_WARNING}`;
+  if (typeof basis === "string" && BY_PERSON.includes(basis)) return null;
+  const named = typeof basis === "string" && WITHOUT_PERSON.includes(basis) ? basis : "none";
+  return `trust: confirmed without a person (${named}) — ${EXCEPTION_WARNING}`;
 }
 
 const EXCEPTION_NAMES: ReadonlySet<string> = new Set(MANDATORY_EXCEPTIONS);
 const TRUST_MARKER = new RegExp(
   `^trust: (?:(?:unconfirmed|conflict with .+), hint only(?:; exceptions: [a-z-]+(?:, [a-z-]+)* — ${literal(EXCEPTION_WARNING)})?` +
-    `|confirmed without a person \\((?:${ADOPTED_WITHOUT_PERSON.join("|")})\\) — ${literal(EXCEPTION_WARNING)})$`,
+    `|confirmed without a person \\((?:${WITHOUT_PERSON.join("|")})\\) — ${literal(EXCEPTION_WARNING)})$`,
 );
 
 function isSignalList(value: readonly unknown[]): boolean {

@@ -117,7 +117,7 @@ say that a proposal waiting for a person disagrees, and do not look it up. `trus
 confirmed the statement: say the record is disputed. Cite such a statement with its
 quote, source and date, say it is unconfirmed, and never base money, a deadline or an action with effect outside on it
 alone. A confirmed statement that no person confirmed (`trust.basis` `policy`, `operator_self` or `two_sources`: adopted
-by the scope's mode or a trust ground) comes after those a person confirmed, and the text puts `trust: confirmed without a
+by the scope's mode or a trust ground; or `null`, named `none`: no decision led to it) comes after those a person confirmed, and the text puts `trust: confirmed without a
 person (<basis>) — never on its own the basis for money, a deadline or an action with effect outside` before it: say
 "auto-adopted". Only a statement whose `trust.basis` is `person` or `operator_on_use` carries money, a deadline or an
 action with effect outside; for the rest ask with `rule_ask_operator` (#404). The same holds for the lines of
@@ -303,7 +303,7 @@ confirms, and you cannot change the mode. Check `possible_duplicates` before pro
 | `quote-not-found` | the quote is not word for word in the source | follow `remedy`; `diagnosis.cause` says why and, with `read`, `closest` says where to look |
 | `redacted` | a write to a rule, source, entity or link whose content was erased (409) | do not retry and do not ask for the content; read answers show `{ref, redacted: {at, category}}` instead of text |
 | `not-auto-adopted` | `rule_retract` on a rule a person confirmed or reviewed, or one still proposed (409) | do not retry; only a person can revoke it on the approval page |
-| `already-confirmed` | `rule_ask_operator` on a statement a person already confirmed (409) | nothing to ask; cite it as confirmed |
+| `already-confirmed` | `rule_ask_operator` on a statement a person already confirmed (`trust.basis` `person` or `operator_on_use`, 409) | nothing to ask; cite it as confirmed |
 | `superseded` | `rule_ask_operator` on a statement that was replaced, retracted or revoked (409), with `current` | read it with `read_rule` (`superseded_by`, `valid_until`) and ask about its successor if you still need it |
 | `ask-cooling` | the operator dismissed an ask of this rule less than 7 days ago (409), `retry_after_days` | do not ask again before then; tell the person |
 | `ask-limit` | too many asks (429): `limit` `open` (an agent 10, a person 20 open asks in the scope), `day` (10 or 50 a day, `retry_after_s` to midnight in the instance zone) or `scope` (200 open asks) | do not retry in a loop; tell the person that requests wait on the approval page |

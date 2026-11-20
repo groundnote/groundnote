@@ -738,3 +738,23 @@ describe("confirmed → proposed only through the follow-up, over the real write
     expect(auto).toContain('data-state="moved-to-review"');
   });
 });
+
+describe("§13.1 step 3b: a commitment with a due date stays with a person (#404, row 4a)", () => {
+  it.each(["autonomous", "classified"])("holds it in mode %s when its source changes, reading the stored details", (mode) => {
+    const r = refresher(approval(mode));
+    const debtor = `entity/${seedEntity(r.db, { name: "Einkauf", type: "department" })}`;
+    const id = r.propose({
+      kind: "commitment",
+      statement: "Der Einkauf schickt die Lieferzeiten für schwarze Haken.",
+      details: { debtor, creditor: null, due: "2026-12-01", due_basis: "stated" },
+    });
+    expect(r.status(id)).toBe("proposed");
+    expect(r.classifications(id)[0]).toMatchObject({ outcome: "review", basis: "mode-hold:due" });
+    // An unrelated change of the source: only the title.
+    const result = r.store(jamieSource(meeting("Bob Gast"), [ANNA, BOB], "Weekly 2"));
+    if (!result.ok) throw new Error("store failed");
+    expect(r.status(id)).toBe("proposed");
+    expect(r.db.prepare("SELECT count(*) FROM decision WHERE rule_id = ?").pluck().get(id)).toBe(0);
+    expect(r.classifications(id).every((c) => c.basis === "mode-hold:due")).toBe(true);
+  });
+});

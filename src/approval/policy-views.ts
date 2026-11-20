@@ -169,10 +169,19 @@ function moveRequestItem(scope: string, r: OpenMoveRequest, viewer: Viewer): Htm
 <p class="meta">Requested ${when(r.requestedAt, viewer.zone)}, not moved yet: ${pathText(r.pathBefore)} → ${pathText(r.pathAfter)}</p></li>`;
 }
 
+/** What a proposal held by `open-conflict` disagrees with, side by side (#404, row 2b). */
+function opposition(p: ExceptionProposal): Html {
+  const o = p.opposed;
+  if (o === null) return html``;
+  const more = o.more ? html`<p class="meta">More statements disagree than were read.</p>` : html``;
+  if (o.rules.length === 0 && !o.more) return html`<p class="meta">The statements it disagreed with no longer do.</p>`;
+  return html`${o.rules.map((rule) => html`<div class="compare">${side("Proposal", p)}${side("Disagrees", rule)}</div>`)}${more}`;
+}
+
 function otherItem(p: ExceptionProposal): Html {
   const why = p.classification === null ? "unclassified" : listed(p.classification.reasons);
   const basis = p.classification === null || p.classification.reasons.includes(p.classification.basis) ? "" : html` (<code>${p.classification.basis}</code>)`;
-  return html`<li><a href="${ruleHref(p.id)}">${p.statement}</a><p class="meta">Waits because: ${why}${basis}</p></li>`;
+  return html`<li><a href="${ruleHref(p.id)}">${p.statement}</a><p class="meta">Waits because: ${why}${basis}</p>${opposition(p)}</li>`;
 }
 
 function limitBanner(data: ExceptionsData, viewer: Viewer): Html {

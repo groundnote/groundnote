@@ -10288,7 +10288,7 @@ decided rules only, whatever `include_proposals` says.
 
 **Order.** The stages, `limit`, `min_coverage`, the reranker threshold and `weak` stay as they are; the bundles the
 limit kept are then partitioned stably: `confirmed` by a person (`person`, `operator_on_use`), `confirmed` without one
-(`policy`, `operator_self`, `two_sources`; #404), `unconfirmed`, `conflict`, inside each in the order of the stages;
+(`policy`, `operator_self`, `two_sources`, null; #404), `unconfirmed`, `conflict`, inside each in the order of the stages;
 a passage head (D404, page text, no `trust`) keeps the place its score gave it (D405), the statement heads are ordered
 among the other places.
 The limit chooses by relevance and trust orders, so a weak confirmed hit never pushes a relevant unconfirmed one out.
@@ -10298,8 +10298,9 @@ The limit chooses by relevance and trust orders, so a weak confirmed hit never p
 `src/security/model-output.ts:105`). The model text puts the server line `trust: unconfirmed, hint only` or
 `trust: conflict with <refs>, hint only` before every such bundle, the line `trust: confirmed without a person
 (<basis>) — never on its own the basis for money, a deadline or an action with effect outside` before every bundle
-whose level is `confirmed` and whose basis is `policy`, `operator_self` or `two_sources` (#404, D456), and `TRUST_LIMIT`
-once at the top of an answer that has one of these lines. With `trust.exceptions` (a server field too, only `MANDATORY_EXCEPTIONS` names) the line goes on
+whose level is `confirmed` and whose basis is not `person` or `operator_on_use` (`policy`, `operator_self`,
+`two_sources`, or null, named `none`: no decision led to the version, which fails closed like a level other than
+`confirmed`; #404, D456), and `TRUST_LIMIT` once at the top of an answer that has one of these lines. With `trust.exceptions` (a server field too, only `MANDATORY_EXCEPTIONS` names) the line goes on
 `; exceptions: <names> — never on its own the basis for money, a deadline or an action with effect outside`
 (`EXCEPTION_WARNING`, `src/trust/schemas.ts`); a contradiction stays visible as `conflict with <refs>` before it. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation and renders `human-confirmed`;
 `operator_self` and `two_sources` render like an auto-adopted statement (framed, marked `auto-adopted`). `Head.status`
@@ -10662,7 +10663,7 @@ after the MCP rate limiter (6.6, `rate-limited`):
 | 1 | MCP: a person grant with `decide` and the scope (steps 1–4); CLI: `--as <email>` names an active person grant with `decide` and the scope | `channel-not-allowed`, `scope-not-allowed` |
 | 2 | the person's own answer: MCP elicitation (below) answered `accept` with `attest: true`; CLI: a terminal on stdin and stdout and the rule id typed back | `human-confirmation-unavailable` (409), `not-attested` (409) · CLI exit 64 `attest-needs-terminal` |
 | 3 | `@n` is the current version | `version-outdated` (409) |
-| 4 | status `proposed`, or confirmed by `policy`, `operator_self`, `two_sources` (then a person's `review` without change, as the page writes it); not rejected | `already-confirmed` (409), `not-found` (404) |
+| 4 | status `proposed`, or confirmed by `policy`, `operator_self`, `two_sources` or with `basis` null, no decision led to the version (#404, D456) (then a person's `review` without change, as the page writes it); not rejected | `already-confirmed` (409), `not-found` (404) |
 | 5 | `quote` equals the stored quote of `@n` (normalised), and `checkQuote` still finds it in the current source version | `quote-mismatch` (409), `quote-not-found` (422) |
 | 6 | no mandatory exception in the newest classification up to `@n` (`needsApprovalPage`: what `heldFromDefaultView` holds and every other mandatory exception) and no open conflict: those need the page with its full context, as bulk confirm refuses them | `mandatory-exception` (409), `conflict` (409), each with the `approval_url` |
 | 7 | neither rule nor source redacted | `redacted` (409) |
@@ -10715,7 +10716,7 @@ the scope file (17.9 S5); no form, API, bulk or retract reason may start `attest
 |---|---|---|
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
-| `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
+| `already-confirmed` | 409 | a person confirmed the current version (`basis` `person` or `operator_on_use`); nothing to ask. A confirmed version with `basis` null is asked like an adoption without a person (#404, D456) |
 | `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1); likewise a proposal its successor replaced (`proposal_replaced`, D393, D410), `current` the successor's current ref, or its own without one (V3a-2) |
 | `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |

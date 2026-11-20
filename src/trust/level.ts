@@ -247,7 +247,7 @@ export function trustOf(status: HeadStatus, decided: TrustBasis | null, conflict
   };
 }
 
-/** Confirmed by a person first, then confirmed without one (`policy`, `operator_self`, `two_sources`, #404). */
+/** Confirmed by a person first, then confirmed without one (`policy`, `operator_self`, `two_sources`, `null`; #404). */
 const ORDER: Readonly<Record<TrustLevel, number>> = { confirmed: 1, unconfirmed: 2, conflict: 3 };
 
 function rankOf(trust: Pick<Trust, "level" | "basis">): number {
@@ -259,14 +259,14 @@ function rankOf(trust: Pick<Trust, "level" | "basis">): number {
  * unconfirmed, conflict, inside each in the order the stages gave. A bundle without trust (`null`: a Notion passage,
  * D404/D405) keeps its place; the statements are ordered among the other places.
  */
-export function orderByTrust<T>(bundles: readonly T[], trustOf: (bundle: T) => Pick<Trust, "level" | "basis"> | null): T[] {
+export function orderByTrust<T>(bundles: readonly T[], trustOfBundle: (bundle: T) => Pick<Trust, "level" | "basis"> | null): T[] {
   const ordered = bundles
     .flatMap((bundle, i) => {
-      const trust = trustOf(bundle);
+      const trust = trustOfBundle(bundle);
       return trust === null ? [] : [{ bundle, i, rank: rankOf(trust) }];
     })
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .map(({ bundle }) => bundle)
     .values();
-  return bundles.map((bundle) => (trustOf(bundle) === null ? bundle : (ordered.next().value ?? bundle)));
+  return bundles.map((bundle) => (trustOfBundle(bundle) === null ? bundle : (ordered.next().value ?? bundle)));
 }

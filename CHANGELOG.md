@@ -659,7 +659,10 @@ The first release. Groundnote is early: the API may still change.
   text with `trust: confirmed without a person (<basis>) — …`, gets `TRUST_LIMIT` on top of the answer and comes after
   the statements a person confirmed. Adoption by mode or class holds a proposal with an open conflict (basis
   `open-conflict`, reason `contradiction`) and a commitment with a due date (basis `mode-hold:due`, reason `mode`,
-  pattern `due@P`); a trust ground still adopts the operator's own deadline. No migration.
+  pattern `due@P`); a trust ground still adopts the operator's own deadline. A confirmed version no decision led to
+  (`trust.basis` null) counts as confirmed without a person: it is marked, and `rule_ask_operator` and `rule attest`
+  accept it. The source refresh classifies with the stored `details`, so the deadline hold holds there too, and the
+  exceptions page shows a proposal held by `open-conflict` beside what it disagrees with. No migration.
 - Every mail is extracted whole (D436, lifts the attachment cut of D414): attachments are never cut, windows are cut
   per part (mail text, each attachment) with an overlap of at most 2 000 characters, and an attachment window carries
   `mail_context` (sender and the start of the mail text, not to be cited). The server measures a job before its first

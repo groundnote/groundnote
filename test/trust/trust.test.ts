@@ -85,10 +85,16 @@ describe("a confirmed head without a person is marked (#404)", () => {
     expect(lines.filter((l) => l === TRUST_LIMIT)).toHaveLength(1);
   });
 
-  it.each(["person", "operator_on_use", null, "auto-adopted"])("writes no line and no TRUST_LIMIT for a confirmed head with basis %s", (basis) => {
+  it.each(["person", "operator_on_use"])("writes no line and no TRUST_LIMIT for a confirmed head with basis %s", (basis) => {
     const lines = rendered(basis);
     expect(lines.filter((l) => l.startsWith("trust: "))).toEqual([]);
     expect(lines).not.toContain(TRUST_LIMIT);
+  });
+
+  it.each([null, "auto-adopted"])("fails closed for a confirmed head with basis %s: marked without a person, named none", (basis) => {
+    const lines = rendered(basis);
+    expect(lines.filter((l) => l.startsWith("trust: "))).toEqual([`trust: confirmed without a person (none) — ${EXCEPTION_WARNING}`]);
+    expect(lines[1]).toBe(TRUST_LIMIT);
   });
 
   it("keys the hint limit on the basis: only a person's confirmation carries money, a deadline or an effect outside", () => {

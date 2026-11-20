@@ -1,5 +1,4 @@
 import type { ReleaseLinks } from "../../domain/release-links.js";
-import { z } from "zod";
 import { effectivePolicy, type ApprovalConfig, type MandatoryException } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
 import { reindexRule } from "../../db/fts.js";
@@ -7,9 +6,9 @@ import { reindexPassages } from "../../db/passages.js";
 import { adoptionOf } from "../../domain/adoption.js";
 import { ruleRef } from "../../domain/ids.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
+import { requestOf as storedRequestOf, type StoredRow } from "../../domain/kinds/stored-request.js";
 import type { ProposeContext } from "../../domain/proposals.js";
 import { jamieWindows, quoteInWindow, quoteSpan, sourceQuoteSearch, type JamieWindow } from "../../domain/quote-check.js";
-import { Relation } from "../../domain/schemas.js";
 import { hasTombstone, readSourceVersion, type VersionSegment } from "../../domain/source-read.js";
 import type { SourceChange, SourceRequest } from "../../domain/source-schemas.js";
 import { recordSourceEvent, storeSource, type StoreSourceResult } from "../../domain/sources.js";
@@ -72,21 +71,8 @@ export type StoreAndRefreshResult =
 
 type CheckOutcome = "quote-found" | "quote-lost" | "speaker-updated" | "speaker-suspect";
 
-interface RuleRow {
-  rule_id: string;
-  version: number;
-  kind: "rule" | "note";
-  statement: string;
-  source_id: string;
-  quote: string;
-  timestamp_s: number | null;
-  source_link: string | null;
-  said_at: string;
-  speaker: string | null;
-  relations: string;
-  keywords: string;
-  valid_from: string;
-  supersedes: string | null;
+/** A current version of any kind on the source; `details` and `reading` reach the classification (#404, row 4a). */
+interface RuleRow extends StoredRow {
   status: "proposed" | "confirmed" | "superseded" | "rejected";
 }
 
@@ -138,19 +124,9 @@ function recordCheck(run: Refresh, row: RuleRow, outcome: CheckOutcome): void {
     .run(row.rule_id, row.version, row.source_id, run.version, outcome, run.context.now.toISOString());
 }
 
+/** The stored request with its details and reading, its source as this refresh reads it. */
 function requestOf(run: Refresh, row: RuleRow): ProposalRequest {
-  return {
-    scope: run.scope,
-    kind: row.kind,
-    statement: row.statement,
-    source: proposalSource(run.kind, row),
-    said_at: row.said_at,
-    speaker: row.speaker,
-    relations: z.array(Relation).parse(JSON.parse(row.relations)),
-    keywords: z.array(z.string()).parse(JSON.parse(row.keywords)),
-    valid_from: row.valid_from,
-    supersedes: row.supersedes,
-  };
+  return { ...storedRequestOf(run.scope, row), source: proposalSource(run.kind, row) };
 }
 
 function timestampOf(row: RuleRow): number {

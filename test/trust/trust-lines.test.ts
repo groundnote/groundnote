@@ -114,6 +114,25 @@ describe("trust on entity_knowledge, timeline and open_items (§17.2 Marking, §
     }
   });
 
+  it("marks a confirmed line no person confirmed as confirmed without a person, right before its ref (#404)", async () => {
+    const w = await world();
+    const db = w.f.stores.scopes.open("acme");
+    const unattended = addRule(db, { status: "proposed", kind: "fact", statement: "Das Lager Nord hat zwölf Rampen.", details: { subject: `entity/${w.entity}`, key: null, value: null }, saidAt: "2026-03-12T09:03:00Z" });
+    addClassification(db, unattended);
+    const head = db.prepare("SELECT * FROM current_version WHERE rule_id = ?").get(unattended) as Record<string, unknown>;
+    insert(db, "rule_version", { ...head, version: 2, status: "confirmed", reason: "confirmed", changed_at: "2026-10-01T08:00:00Z" });
+    const marker = `trust: confirmed without a person (none) — ${EXCEPTION_WARNING}`;
+    for (const [tool, args] of CALLS(w).filter(([name]) => name !== "open_items")) {
+      const result = await callTool(w.person, tool, args);
+      expect(linesOf(structured(result)).find((l) => l.ref === `rule/${unattended}@2`)?.trust, tool).toEqual({ level: "confirmed", basis: null, conflicts: [] });
+      const text = (result.content[0] as { text: string }).text.split("\n");
+      expect(text[1], tool).toBe(TRUST_LIMIT);
+      expect(text.filter((l, i) => l === marker && text[i + 1]?.endsWith(`.ref: rule/${unattended}@2`)).length, tool).toBe(1);
+      // the person-confirmed line keeps no marker
+      expect(text.some((l, i) => l.startsWith("trust: ") && text[i + 1]?.endsWith(`.ref: rule/${w.confirmed}@2`)), tool).toBe(false);
+    }
+  });
+
   it("the approval pages of the entity list the held proposal, HTTP /v1 and MCP leave it out and show the payment one (§17.10 V1b)", async () => {
     const w = await world();
     const held = "Die Miete für das Lager Nord geht auf ein neues Konto.";
