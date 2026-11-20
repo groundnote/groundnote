@@ -3,11 +3,9 @@ import type { ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { ChannelAnswer } from "../../src/holder/client.js";
-import { HolderError } from "../../src/holder/config.js";
 import { deliverySigner, ENDPOINT_ANSWER_BYTES, ENDPOINT_CONTRACT, EndpointSink, releaseToEndpoint, type DeliverySignPort, type EndpointSinkDeps } from "../../src/holder/sinks.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
-import { REPORTS_PATH, ReleaseTask } from "../../src/sealed/channel.js";
+import { ReleaseTask } from "../../src/sealed/channel.js";
 import { readRelease } from "../../src/sealed/releases.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
@@ -100,14 +98,13 @@ const task = (sink = SINK): ReleaseTask =>
     maps: [],
   });
 
-/** The sink alone, without a host: `report` is not called in these tests. */
+/** The sink alone, without a host: `signReport` is not called in these tests. */
 function sink(endpoints: EndpointSinkDeps["endpoints"], bodies: Buffer[], timeoutMs?: number): EndpointSink {
   return new EndpointSink({
     instance: "inst-a",
     holder: "h-invented",
     endpoints,
     sign: () => Promise.reject(new Error("not signed in this test")),
-    client: { request: () => Promise.reject(new Error("no host in this test")) },
     now: () => NOW,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     observeBody: (body) => bodies.push(body),
@@ -204,54 +201,26 @@ describe("the sink endpoint against a local TLS endpoint (16.18 4i-4c)", () => {
   });
 });
 
-/** The sink's report against a stubbed channel: what it posted, and the answer or failure the test chose. */
-function reporter(input: { signed: boolean; answer: () => Promise<ChannelAnswer> }): { sink: EndpointSink; posts: { path: string; body: unknown }[] } {
-  const posts: { path: string; body: unknown }[] = [];
-  const reportSink = new EndpointSink({
+/** The sink's signer, which the test chose to succeed or fail. */
+function reporter(signed: boolean): EndpointSink {
+  return new EndpointSink({
     instance: "inst-a",
     holder: "h-invented",
     endpoints: [],
-    sign: () => Promise.resolve(input.signed ? { ok: true, signature: "invented-signature" } : { ok: false, started: true, exit: 1, stderr: "" }),
-    client: {
-      request: (_method, path, body) => {
-        posts.push({ path, body });
-        return input.answer();
-      },
-    },
+    sign: () => Promise.resolve(signed ? { ok: true, signature: "invented-signature" } : { ok: false, started: true, exit: 1, stderr: "" }),
     now: () => NOW,
   });
-  return { sink: reportSink, posts };
 }
 
 describe("the report of a reached endpoint (16.18 4i-4c)", () => {
-  it("posts the signed SealedDelivery to /keyholder/v1/deliveries and counts 201 and 200 as taken", async () => {
-    for (const code of [201, 200]) {
-      const r = reporter({ signed: true, answer: () => Promise.resolve({ status: code, body: null }) });
-      expect(await r.sink.report(task(), NOW.toISOString())).toBe(true);
-      expect(r.posts.map((post) => post.path)).toEqual([REPORTS_PATH]);
-      const sent = r.posts[0]?.body as { statement: string; signature: string };
-      expect(JSON.parse(sent.statement)).toEqual({ v: 1, instance: "inst-a", scope: "acme", holder: "h-invented", release_id: "rel-abcdefabcdef", op: "op-aaaaaaaaaaa1", sink: SINK, delivered_at: NOW.toISOString() });
-      expect(sent.signature).toBe("invented-signature");
-    }
+  it("signs the SealedDelivery as the report spool keeps it and /keyholder/v1/deliveries takes it", async () => {
+    const line = await reporter(true).signReport(task(), NOW.toISOString());
+    expect(JSON.parse(line.statement)).toEqual({ v: 1, instance: "inst-a", scope: "acme", holder: "h-invented", release_id: "rel-abcdefabcdef", op: "op-aaaaaaaaaaa1", sink: SINK, delivered_at: NOW.toISOString() });
+    expect(line.signature).toBe("invented-signature");
   });
 
-  it("any other answer is not taken", async () => {
-    for (const code of [400, 409, 503]) {
-      const r = reporter({ signed: true, answer: () => Promise.resolve({ status: code, body: null }) });
-      expect(await r.sink.report(task(), NOW.toISOString())).toBe(false);
-    }
-  });
-
-  it("a request that fails on the channel is not taken", async () => {
-    const r = reporter({ signed: true, answer: () => Promise.reject(new HolderError("sealed-holder-channel-failed", "invented")) });
-    expect(await r.sink.report(task(), NOW.toISOString())).toBe(false);
-    expect(r.posts).toHaveLength(1);
-  });
-
-  it("a signature that fails throws sealed-holder-delivery-unsigned and posts nothing", async () => {
-    const r = reporter({ signed: false, answer: () => Promise.resolve({ status: 201, body: null }) });
-    await expect(r.sink.report(task(), NOW.toISOString())).rejects.toMatchObject({ code: "sealed-holder-delivery-unsigned" });
-    expect(r.posts).toEqual([]);
+  it("a signature that fails throws sealed-holder-delivery-unsigned", async () => {
+    await expect(reporter(false).signReport(task(), NOW.toISOString())).rejects.toMatchObject({ code: "sealed-holder-delivery-unsigned" });
   });
 });
 
@@ -272,14 +241,13 @@ async function rig(e: Endpoint, sign?: DeliverySignPort): Promise<{ f: Host; see
     holder: holderKeys().id,
     endpoints: [{ id: ID, url: e.url, spki_sha256: e.pin }],
     sign: sign ?? deliverySigner({ keygen: KEYGEN, signingKey: holderKeys().signing.path, signEnv: { HOME: tempDir("holder-home-") } }),
-    client: channel,
     now: () => f.clock.now,
     observeBody: (body) => bodies.push(body),
   });
   const id = await request(f);
   const polled = await poll(channel, h.state);
   // The value as `release` hands it, kept to see it zeroed after the sink returned.
-  const watched: Pick<EndpointSink, "handOver" | "report"> = {
+  const watched: Pick<EndpointSink, "handOver" | "signReport"> = {
     handOver: (t) => {
       const inner = endpointSink.handOver(t);
       return (value, kind) => {
@@ -287,7 +255,7 @@ async function rig(e: Endpoint, sign?: DeliverySignPort): Promise<{ f: Host; see
         return inner(value, kind);
       };
     },
-    report: (t, at) => endpointSink.report(t, at),
+    signReport: (t, at) => endpointSink.signReport(t, at),
   };
   return {
     f,
@@ -316,7 +284,7 @@ describe("an endpoint release against the fake host (16.14 4i, 16.18 4i-4c)", ()
       if (before === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = before;
     }
-    expect(result).toEqual({ verdict: "released", delivery: { delivered: true, at: NOW.toISOString() }, reported: true });
+    expect(result).toEqual({ verdict: "released", delivery: { delivered: true, at: NOW.toISOString() }, report: "stored" });
     const [got] = e.received;
     if (got === undefined || e.received.length !== 1) throw new Error("the endpoint did not get exactly one body");
     const newline = got.body.indexOf(0x0a);
@@ -335,7 +303,7 @@ describe("an endpoint release against the fake host (16.14 4i, 16.18 4i-4c)", ()
   it("an endpoint that fails gets one attempt: the outcome stays released, the count is spent, no report goes out (c1)", async () => {
     const e = await endpoint(status(500));
     const r = await rig(e);
-    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-status" }, reported: false });
+    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-status" }, report: "none" });
     expect(e.received).toHaveLength(1);
     expect(r.count()).toBe(1);
     expect(readRelease(r.f.stores.scopes.open("acme"), r.id)?.outcome).toMatchObject({ outcome: "released", holder: holderKeys().id });
@@ -346,10 +314,10 @@ describe("an endpoint release against the fake host (16.14 4i, 16.18 4i-4c)", ()
     expect(r.values.every(zeroed)).toBe(true);
   });
 
-  it("a report whose signature fails answers reported: false beside the delivery, and posts nothing (4i-6a, w16)", async () => {
+  it("a report whose signature fails answers report: lost beside the delivery, and posts nothing (4i-6a, w16)", async () => {
     const e = await endpoint(status(201));
     const r = await rig(e, () => Promise.resolve({ ok: false, started: true, exit: 1, stderr: "" }));
-    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: true, at: NOW.toISOString() }, reported: false });
+    expect(await r.run()).toEqual({ verdict: "released", delivery: { delivered: true, at: NOW.toISOString() }, report: "lost" });
     expect(e.received).toHaveLength(1);
     expect(readRelease(r.f.stores.scopes.open("acme"), r.id)?.outcome).toMatchObject({ outcome: "released" });
     expect(deliveryRow(r.f, r.id)).toBeUndefined();

@@ -8,6 +8,7 @@ import { SealedReleaseOutcome, type JournalHead, type SealedStatementOf } from "
 import type { ChannelAnswer, HolderClient } from "./client.js";
 import { HolderError } from "./config.js";
 import type { Decided, Denied, HandOver, Released, ReleaseDecisions } from "./release.js";
+import { ReportSpool, type DroppedReport, type ReportState } from "./reports.js";
 import { readSpool, SerialWriter, SignedLine, SPOOL_DIR, type OpenedState } from "./state.js";
 
 /**
@@ -18,7 +19,8 @@ import { readSpool, SerialWriter, SignedLine, SPOOL_DIR, type OpenedState } from
  * 409 (d7, d10); the spool is sent strictly in its order, one outcome at a time, so a release id handed again gets the
  * same bytes (condition of 4g-3). A denial without a journal line of its own, which a host can cause at will, never
  * enters the spool: it is sent once (d7). The spool holds signed statements only, never a value: the schema of the
- * outcome has no field for one. No caller outside the tests before 4i-6.
+ * outcome has no field for one. The delivery reports of the sink `endpoint` have a spool of their own (`reports.ts`, issue
+ * #411), sent in the same queue right after the outcomes, so a report never goes before its outcome.
  */
 
 export const OUTCOME_SPOOL = "outcomes.jsonl";
@@ -57,6 +59,8 @@ export interface OutcomeDeps {
    * and holds up every outcome behind it, a `caller` outcome without its part until the grace, any other for good.
    */
   held: (held: HeldOutcome) => void;
+  /** Hears every delivery report dropped from the report spool for good (issue #411). */
+  unreported: (dropped: DroppedReport) => void;
 }
 
 /** An outcome the host answered 4xx but 409, so it stays in the spool: its release id, the status and the host's code. */
@@ -152,10 +156,12 @@ const spooling = new WeakSet<object>();
 export class ReleaseOutcomes {
   /** One send at a time: the spool's outcomes and a denial sent once never overtake each other. */
   private readonly sending = new SerialWriter();
+  private readonly reports: ReportSpool;
 
   constructor(private readonly deps: OutcomeDeps) {
     if (spooling.has(deps.state)) throw new HolderError("sealed-holder-release-twice", "a second ReleaseOutcomes for the same state");
     spooling.add(deps.state);
+    this.reports = new ReportSpool({ state: deps.state, client: deps.client, now: deps.now, unreported: deps.unreported });
   }
 
   /**
@@ -186,11 +192,43 @@ export class ReleaseOutcomes {
     return result;
   }
 
-  /** Sends the spool in its order, one outcome at a time, and keeps what is left from the first unsettled answer on. */
+  /**
+   * Sends the spool in its order, one outcome at a time, and keeps what is left from the first unsettled answer on; then
+   * the report spool, each report only once its outcome left the outcome spool.
+   */
   flush(): Promise<void> {
     return this.sending.run(async () => {
       await this.send();
+      await this.sendReports();
     });
+  }
+
+  /**
+   * Spools the signed delivery report of a release and sends both spools in the sending queue: what became of this
+   * report. Not spooled (the state's writer refused it) is `lost`; a pass cut after the report was spooled leaves it
+   * `spooled`, for the next pass.
+   */
+  async report(line: SignedLine, releaseId: string): Promise<ReportState> {
+    try {
+      await this.reports.append(line);
+    } catch (error) {
+      if (error instanceof HolderError) return "lost";
+      throw error;
+    }
+    try {
+      return await this.sending.run(async () => {
+        await this.send();
+        return (await this.sendReports()).get(releaseId) ?? "spooled";
+      });
+    } catch (error) {
+      if (error instanceof HolderError) return "spooled";
+      throw error;
+    }
+  }
+
+  /** One pass of the report spool, holding every report whose outcome the outcome spool still holds. */
+  private sendReports(): Promise<Map<string, "stored" | "dropped">> {
+    return this.reports.send(new Set(readOutcomes(this.deps.state.dir).map((line) => line.outcome.release_id)));
   }
 
   /** The outcome signed over its canonical bytes with `head`, or the journal's head as it is now and the `state_id`. */
