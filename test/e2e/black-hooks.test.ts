@@ -273,7 +273,9 @@ describe("E2E black hooks (cloudflare-access)", () => {
     expect(attest.structuredContent).toEqual({ error: "human-confirmation-unavailable", approval_url: `${PUBLIC_URL}/approval/rules/acme-0001` });
 
     // With a mandatory exception the approval page is refused first, as check 6 of attest() does (S9), and nothing is written.
-    expect((await callTool(w.mcp, "propose_rule", proposal({ statement: "Black hooks always need the supplier's delivery time first." }))).isError).not.toBe(true);
+    // The digit run stands in the statement: the meeting link's digits raise no doubt since r16 (D459).
+    const statement = "Black hooks always need the supplier's delivery time first, reference 1234 5678 9012 3456.";
+    expect((await callTool(w.mcp, "propose_rule", proposal({ statement }))).isError).not.toBe(true);
     expect(structured(await callTool(w.mcp, "read_rule", { ref: "rule/acme-0002" }))).toMatchObject({ classification: { reasons: ["uncertain", "mode"] } });
     const held = await callTool(w.mcp, "rule_attest", { ref: "rule/acme-0002@1", quote: QUOTE });
     expect(held.isError).toBe(true);

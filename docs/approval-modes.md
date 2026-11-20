@@ -226,11 +226,11 @@ quote touches has an internal speaker, read from the stored source and never fro
 For a Graph mail, a missing `Authentication-Results` header leaves `auth` absent (`sender-no-auth`), with no fallback; Microsoft's
 documented header shows no authserv-id, so condition 5 may never hold there (feeders.md §2.2, Q3).
 
-## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, `one-off.ts`, ruleset `r15`)
+## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, `one-off.ts`, ruleset `r16`)
 
 ### 5.1 Ruleset and scan targets
 
-`RULESET = "r15"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
+`RULESET = "r16"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
 keyword list, in code). A test recomputes the hash and fails when it differs, so any change to a
 pattern or list must bump the version (`r2` closed the separator, look-alike and compound bypasses
 found in review of `r1`; `r3` replaced single patterns by structural rules after bypasses of `r2`:
@@ -247,7 +247,7 @@ test 2, Q1 and Q2, [memory/kinds.md](memory/kinds.md); `r11` adds the mandatory 
 practice test 2, Q6, [memory/integration.md](memory/integration.md); `r12` judges `external-sensitive` on the
 window N around every place of the quote, a meeting too, and reads title and sender into it only for a mail,
 practice test 3, Q1, D391; `r13` reads `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) as a weak
-keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433; `r15` reads no address (`pd-email`) as sensitive for `external-sensitive`, neither in P nor in N, D448).
+keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433; `r15` reads no address (`pd-email`) as sensitive for `external-sensitive`, neither in P nor in N, D448; `r16` reads no doubt in the source `link`, the doubts of S only in the window N, and masks the words in which a keyword's letters form another word, D459).
 Every pattern the scans use is a table entry in the hash, including the helper patterns (marks,
 letter and space runs, token, word, digit and letter classes); only control flow is code. `classify()` is a pure function of the request, the stored
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:
@@ -257,14 +257,16 @@ in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
 
 - **P** (proposal text): `statement`, `quote`, the source `link` when given, every keyword, every relation
   `name` and `ref`, `speaker`. The link is served with the rule, so credentials in it are a secret like in
-  the statement.
+  the statement; the patterns and the injection detector read it, the doubts do not (`DOUBT_SKIPPED_FIELDS`, r16,
+  D459): it comes from the source, not the model, and a Notion page id or a meeting UUID holds about 20 digits.
 - **S** (source text): mail subject (`title`) and display sender (`sender`; its address is not read as
   `pd-email`, since it is the sender §4 judges, not content); mail `excerpt`; jamie window (segments with `start_s` in `timestamp_s ± 120`, as
   the quote check, plus the labels of the segments the quote touches as `speaker-label`, for the detector only);
   chat: all segments as `window` (feeders.md §7); always of the current source version; the `text` of every readable attachment of the source; none for `manual`.
   Every text is scanned up to `SCAN_MAX_CHARS = 200_000`; a longer text adds the doubt
   `scan-truncated`.
-- **N** (window around the quote, r12, D391), which alone decides the S half of `external-sensitive`: the
+- **N** (window around the quote, r12, D391), which alone decides the S half of `external-sensitive` and, since r16
+  (D459), which text doubts S adds: the
   segments every place of the quote touches plus `EXTERNAL_NEAR_SEGMENTS = 1` on each side (chat, Notion, and
   jamie over the window with its two neighbours, so a quote that runs out of the core keeps its place), for a
   mail the lines plus `EXTERNAL_NEAR_MAIL_LINES = 2` on each side, in the mail text and in every readable
@@ -291,7 +293,8 @@ folded (the letter part of the UTS #39 skeleton for Cyrillic and Greek: `а е �
 and `Α Β Ε Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ ο ι …` → their Latin look-alike; digits are not folded); composed again (NFC); `ä ö ü Ä Ö
 Ü ß ẞ` → `ae oe ue Ae Oe Ue ss SS`; then NFD with every mark removed, so `É`, `Í`, `ñ` read as `E`,
 `I`, `n`. So fullwidth `ＤＥ８９ …`, `ＡＫＩＡ…`, a Cyrillic `ІBAN`, `Bаnkverbindung`, `ÍBAN` or an
-IBAN head `DÉ89` read as ASCII. A text that is pattern-scanned (P, and S of an external sender)
+IBAN head `DÉ89` read as ASCII. A text that is pattern-scanned (P without the `link`, and of an external sender
+the window N, all of S where there is none; `scan-truncated` always on all of S, r16, D459)
 adds a doubt for what the skeleton cannot settle: `non-ascii-digits` (on NFKC: a decimal digit
 NFKC leaves non-ASCII, Arabic-Indic, Devanagari …, pattern `(?![0-9])\p{Nd}`: the shapes only read
 ASCII digits); `mixed-script` (on NFKC: a word, a run of `[\p{L}\p{M}\p{N}]`, with letters of two of
@@ -315,7 +318,12 @@ in under 200 ms.
 **Keyword match:** normalize both sides (skeleton, which already holds `ä→ae ö→oe ü→ue ß→ss`,
 lowercase, every character that is not a letter or digit → space, collapse spaces). A keyword of at most 4 normalized
 characters matches only as a whole token; a longer one, and every multi-word keyword, matches as a
-substring of the normalized text (German compounds: `bankverbindungsaenderung`).
+substring of the normalized text (German compounds: `bankverbindungsaenderung`, `mietkuendigung`, `anzahlung`,
+`pauschalpreis`). Before the match, every occurrence of a word in `KEYWORD_OTHER_WORDS` (`gerichtet`, `ankuendigung`,
+`nutzerkonto`, `arbeitszeitkonto`, `gehalten`) is masked, since the keyword's letters stand there in another word:
+`eingerichtet` is no `gericht`, `Ankündigung` no `kuendigung`, `Benutzerkonto` no `konto`, `festgehalten` no `gehalt`
+(r16, D459). A rule of form alone, word start or a compound joint, cannot tell `Anzahlung` from `Ankündigung` or
+`Bankkonto` from `Benutzerkonto`, and word start alone loses the compounds that carry the keyword in their head.
 
 ### 5.2 Secret (reject) — P only
 
@@ -387,7 +395,7 @@ first). r5: inside a run of letters and digits that holds a digit, `O`/`o` reads
 country code and a digit keeps those two letters (`NL91…` stays `nl91`, not `n191`); any other
 prefix is read as look-alikes (`lO56` → `1056`), and a registry country code
 there opens the same 120-character window as a country code written alone (`NL91 und ABNA und 0417 …`). The doubt `digit-run`
-(`uncertain`, in P and in S of an external sender) is raised for 6 digit words in a row, a run of
+(`uncertain`, in P without the link and in the window N of an external sender, §5.1) is raised for 6 digit words in a row, a run of
 10 digits in the stream, a country code of the IBAN registry with two digits right after it and
 12 digits within the next 120 stream characters, or 16 digits within any 120 stream characters
 (r4: letters and whole words between the groups only fill the window, `DE89 und 3704 und 0044 …`;
