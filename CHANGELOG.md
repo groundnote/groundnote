@@ -838,6 +838,10 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
+- The always-on holder no longer stops itself with a false `sealed-manifest-mismatch` alarm when its integrity check
+  meets `503 keyholder-busy` because another request of the same holder holds its channel place: that answer, with
+  exactly that body, counts as a failed check like a transport error, the release of that moment is refused and the
+  next poll checks again; every other `503` stays a mismatch (#414, D460).
 - `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
   where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
   a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was
