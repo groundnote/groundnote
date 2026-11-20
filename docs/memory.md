@@ -352,7 +352,7 @@ matching, not the kind `resolution`. The operator confirmed the targets on 2026-
 
 Below a target, in code and with no switch to turn it off:
 1. `/v1/status` and `doctor` report the metric red, and the daily overview names it.
-2. The mandatory exception `quality-gate` stops auto-adoption of that kind in that scope until a run is green again.
+2. The mandatory exception `quality-gate` stops auto-adoption of that kind in that scope until a run is green again. A green run lifts it only for proposals classified after it: a proposal that once carried `quality-gate` keeps it on every re-classification (D455) and goes to a person.
 3. If it concerns hit rate or false alarms, the scope's proactive hints pause.
 4. A change to extractor, prompt, model, ruleset or search goes live only with a green run.
 5. If it is a hard limit (`HARD_QUALITY_METRICS`), `QualityGatePort.adoptionPaused` is true: the scope falls back to approval by a
