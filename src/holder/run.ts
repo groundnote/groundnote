@@ -12,7 +12,7 @@ import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
 import { signingKeyPort, startDirect, type DirectListener } from "./direct.js";
 import { ageEncrypter, type EncryptPort } from "./encrypt.js";
 import type { EventInput } from "./event-schema.js";
-import { alarmEvents, BoundedOnce, heldEvents, Notifier, OTHER_CODE, refusedEvents, releaseEvents, resealEvents, resealFailedEvents, spoolBrokenEvents, type ReleaseAnswer } from "./events.js";
+import { alarmEvents, BoundedOnce, heldEvents, Notifier, OTHER_CODE, refusedEvents, releaseEvents, resealEvents, resealFailedEvents, spoolBrokenEvents, unreportedEvents, type ReleaseAnswer } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
 import { IntegrityGate, integrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
 import { holderHost, readMachineId } from "./lock.js";
@@ -191,11 +191,11 @@ export interface ReleaseWiringInput {
 }
 
 /**
- * The ports `refused` and `held` of `ReleaseOutcomes`: each maps what it hears to events and sends them without waiting.
- * Neither throws, whatever the mapping or the send does (S2 of the 4i-6a security review): `refused` runs before the
- * outcome is dropped, and a throw there would keep it in the spool.
+ * The ports `refused`, `held` and `unreported` of `ReleaseOutcomes`: each maps what it hears to events and sends them
+ * without waiting. None throws, whatever the mapping or the send does (S2 of the 4i-6a security review): `refused` and
+ * `unreported` run before their line is dropped, and a throw there would keep it in the spool.
  */
-export function outcomePorts(input: Pick<ReleaseWiringInput, "send" | "once" | "log">): Pick<OutcomeDeps, "refused" | "held"> {
+export function outcomePorts(input: Pick<ReleaseWiringInput, "send" | "once" | "log">): Pick<OutcomeDeps, "refused" | "held" | "unreported"> {
   const emit = (events: () => EventInput[]): void => {
     try {
       void input.send(events());
@@ -209,6 +209,9 @@ export function outcomePorts(input: Pick<ReleaseWiringInput, "send" | "once" | "
     },
     held: (held) => {
       emit(() => heldEvents(held, input.once));
+    },
+    unreported: (dropped) => {
+      emit(() => unreportedEvents(dropped));
     },
   };
 }
@@ -256,7 +259,7 @@ export function releaseWiring(input: ReleaseWiringInput): ReleaseWiring | null {
   });
   const signing = { keygen, signingKey: config.signing_key, signEnv: input.signEnv };
   const outcomes = new ReleaseOutcomes({ instance: config.instance, holder: config.holder, state, sign: outcomeSigner(signing), client: channel, now, ...outcomePorts(input) });
-  const endpoint = new EndpointSink({ instance: config.instance, holder: config.holder, endpoints: release.endpoints, sign: deliverySigner(signing), client: channel, now });
+  const endpoint = new EndpointSink({ instance: config.instance, holder: config.holder, endpoints: release.endpoints, sign: deliverySigner(signing), now });
   const caller = new CallerSink({ client: channel, outcomes, now, signal: input.signal });
   return {
     decisions,

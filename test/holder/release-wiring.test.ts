@@ -172,7 +172,7 @@ describe("the wiring of release under run (w5, w7, w18, w19, S4)", () => {
     const made = releaseWiring({ config, keygen: KEYGEN, signEnv: { HOME: tempDir("holder-home-") }, state, held: new HeldRevocations(state), channel: queue, decrypt: ownDecrypt(), gate: () => Promise.resolve("ok"), now: () => f.clock.now, signal: new AbortController().signal, send: () => Promise.resolve(), once: new BoundedOnce(), log: jsonLogger(() => undefined) });
     expect(made).toBeNull();
     expect(() => new ReleaseDecisions({ instance: "inst-a", keygen: KEYGEN, state, held: new HeldRevocations(state), caps: { entry: 3, scope: 20 }, endpoints: [], verifyRevocation: verifyBySshKeygen, listed: () => Promise.resolve(true), gate: () => Promise.resolve("ok"), now: () => f.clock.now, decrypt: ownDecrypt() })).not.toThrow();
-    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state, sign: () => Promise.reject(new Error("not signed in this test")), client: queue, now: () => f.clock.now, refused: () => undefined, held: () => undefined })).not.toThrow();
+    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state, sign: () => Promise.reject(new Error("not signed in this test")), client: queue, now: () => f.clock.now, refused: () => undefined, held: () => undefined, unreported: () => undefined })).not.toThrow();
   });
 
   it("with the block but without the own unwrap nothing of release is made, and the run logs the code (holder-release-off)", async () => {
@@ -191,12 +191,12 @@ describe("the wiring of release under run (w5, w7, w18, w19, S4)", () => {
   it("hands the opened state itself to both instances: a second of either for that state throws (S4)", async () => {
     const r = await rig();
     expect(() => new ReleaseDecisions({ instance: "inst-a", keygen: KEYGEN, state: r.state, held: r.held, caps: { entry: 3, scope: 20 }, endpoints: [], verifyRevocation: verifyBySshKeygen, listed: () => Promise.resolve(true), gate: () => Promise.resolve("ok"), now: () => r.f.clock.now, decrypt: ownDecrypt() })).toThrow(expect.objectContaining({ code: "sealed-holder-release-twice" }));
-    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: r.state, sign: () => Promise.reject(new Error("not signed in this test")), client: r.queue, now: () => r.f.clock.now, refused: () => undefined, held: () => undefined })).toThrow(expect.objectContaining({ code: "sealed-holder-release-twice" }));
+    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: r.state, sign: () => Promise.reject(new Error("not signed in this test")), client: r.queue, now: () => r.f.clock.now, refused: () => undefined, held: () => undefined, unreported: () => undefined })).toThrow(expect.objectContaining({ code: "sealed-holder-release-twice" }));
   });
 
   it("the decision and the sink read the one release.endpoints: the listed endpoint is tried and fails as unreachable, with its events (w18, w15)", async () => {
     const r = await rig();
-    expect(await r.wiring.toEndpoint(r.task)).toEqual({ verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-unreachable" }, reported: false });
+    expect(await r.wiring.toEndpoint(r.task)).toEqual({ verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-unreachable" }, report: "none" });
     const place = { scope: "acme", op: r.f.op, ref: r.task.ref };
     expect(r.events).toEqual([{ code: "sealed-release", ...place }, { code: "sealed-endpoint-failed", ...place, reason: "sealed-endpoint-unreachable" }]);
     const unlisted = await rig({ endpoints: [{ id: "other-office", url: "https://127.0.0.1:9/inbox", spki_sha256: "a".repeat(64) }] });

@@ -7,7 +7,7 @@ import { ScopeName } from "../config/scope-name.js";
 import { Instant } from "../domain/schemas.js";
 import { canonicalJson, recipientFingerprint } from "../sealed/chain.js";
 import { sshFingerprint } from "../sealed/ssh-signature.js";
-import { AgeRecipient, HolderId, SshPublicKey } from "../sealed/statements.js";
+import { AgeRecipient, HolderId, ReleaseId, SshPublicKey } from "../sealed/statements.js";
 import { ChannelTlsBusy, ChannelTlsExists, generateChannelTls, writeChannelTls } from "../keys/channel-tls.js";
 import { KeyDirectory } from "../keys/directory.js";
 import { JSON_FLAG } from "./cli-args.js";
@@ -53,7 +53,20 @@ const ChannelStatus = z.discriminatedUnion("state", [
   z.object({ state: z.literal("open"), listen: z.string(), spki_sha256: z.string().regex(/^[0-9a-f]{64}$/), not_after: Instant }).strict(),
 ]);
 /** The answer of `GET /ops/keyholders` with what the key-holder channel saw (16.14 4d-1); doctor reads it as well. */
-export const KeyholderList = z.object({ holders: z.array(Holder.extend({ channel: HolderChannel.nullable() })), channel: ChannelStatus }).strict();
+/** `<scope>/<release id>` as `keyholder-app.ts` names a release without its report. */
+function scopedRelease(text: string): boolean {
+  const [scope, id, ...rest] = text.split("/");
+  return rest.length === 0 && ScopeName.safeParse(scope).success && ReleaseId.safeParse(id).success;
+}
+
+const Unreported = z
+  .object({
+    count: z.number().int().min(0),
+    releases: z.array(z.string().refine(scopedRelease, { message: "must be <scope>/<release id>" })).max(10),
+    unreadable: z.array(z.object({ scope: ScopeName, reason: z.string() }).strict()),
+  })
+  .strict();
+export const KeyholderList = z.object({ holders: z.array(Holder.extend({ channel: HolderChannel.nullable(), unreported: Unreported })), channel: ChannelStatus }).strict();
 export type KeyholderList = z.infer<typeof KeyholderList>;
 /** Exactly what `keyholder-app.ts` signs as the challenge (D425); a key it does not name makes the file no challenge. */
 const ChallengeFile = z

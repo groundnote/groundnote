@@ -305,6 +305,7 @@ export function holder(f: Host, state: OpenedState, channel: Pick<HolderClient, 
       refused.push(heard);
     },
     held: () => undefined,
+    unreported: () => undefined,
   });
   const fresh: Holder = { state, decisions, outcomes, decrypt: port, refused };
   made.set(state, { holder: fresh, route });

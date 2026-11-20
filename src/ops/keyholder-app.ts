@@ -3,13 +3,14 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import type { OpsStore } from "../db/ops-store.js";
-import type { ScopeStore } from "../db/scope-store.js";
+import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
 import { chainKeys, listEpochs } from "../sealed/chain-store.js";
 import { capIssues } from "../domain/schemas.js";
 import { encryptToRecipients } from "../keys/age.js";
 import type { Logger } from "../log.js";
 import { canonicalJson, recipientFingerprint } from "../sealed/chain.js";
 import { sameMachineSignal, type KeyholderChannelView, type SameMachineSignal } from "../sealed/channel.js";
+import { unreportedReleases } from "../sealed/releases.js";
 import { SEALED_ENROLL_NAMESPACE, sshFingerprint, verifySshSignature } from "../sealed/ssh-signature.js";
 import { AgeRecipient, HolderId, SshPublicKey, sshKeyBlob } from "../sealed/statements.js";
 import type { SealedOps } from "./sealed-app.js";
@@ -106,6 +107,55 @@ function holderConflict(db: Db, id: string, recipient: string, authKey: string):
   if (db.prepare("SELECT 1 FROM key_holder WHERE recipient = ?").get(recipient) !== undefined) return "sealed-holder-recipient-taken";
   if (db.prepare("SELECT 1 FROM key_holder WHERE auth_key = ?").get(authKey) !== undefined) return "sealed-holder-auth-key-taken";
   return null;
+}
+
+/**
+ * A report the host should hold after this long, if it is coming at all (issue #411, S3 of its security review): the
+ * request loop sends the report spool before each ask, at most `POLL_MS` (60 s) plus the long poll (30 s) apart, so an
+ * hour is some 40 passes. A `503 keyholder-busy` beside the holder's own requests met about every second pass in the
+ * proof, so 40 in a row is no collision but a lasting cause: a host that answers 5xx or 401, a holder that does not run.
+ */
+export const UNREPORTED_AFTER_MS = 60 * 60_000;
+/**
+ * How far back doctor looks for releases without a report: past the spool's `REPORT_MAX_AGE_MS` (7 days), after which no
+ * report can come any more, so a report lost for good stays in sight for weeks, and not for ever.
+ */
+export const UNREPORTED_WINDOW_MS = 30 * 24 * 60 * 60_000;
+/** The release ids `GET /ops/keyholders` names per holder; the count names them all. */
+const UNREPORTED_NAMED = 10;
+
+/** Releases of an `endpoint` sink by the holder, older than `UNREPORTED_AFTER_MS`, whose report the host does not hold. */
+export interface UnreportedOut {
+  count: number;
+  /** The oldest of them, at most `UNREPORTED_NAMED`, as `<scope>/<release id>`. */
+  releases: string[];
+  /**
+   * Scopes of `sealed.scopes` that could not be read, with the lock reason or `not-created` (R6 of the #413 review): their
+   * reports are unknown, so they are named instead of passed over.
+   */
+  unreadable: { scope: string; reason: string }[];
+}
+
+export type ScopeRead = { scope: string; db: Db } | { scope: string; reason: string };
+
+function readScope(deps: KeyholderRouteDeps, scope: string): ScopeRead {
+  try {
+    return { scope, db: deps.scopes.open(scope) };
+  } catch (error) {
+    if (error instanceof ScopeLockedError) return { scope, reason: error.reason };
+    if (error instanceof ScopeNotCreatedError) return { scope, reason: "not-created" };
+    throw error;
+  }
+}
+
+export function unreportedOf(scopes: readonly ScopeRead[], id: string, now: Date): UnreportedOut {
+  const from = new Date(now.getTime() - UNREPORTED_WINDOW_MS);
+  const until = new Date(now.getTime() - UNREPORTED_AFTER_MS);
+  const found = scopes
+    .flatMap((read) => ("db" in read ? unreportedReleases(read.db, id, from, until).map((release) => ({ ...release, scope: read.scope })) : []))
+    .sort((a, b) => (a.requestedAt === b.requestedAt ? 0 : a.requestedAt < b.requestedAt ? -1 : 1));
+  const unreadable = scopes.flatMap((read) => ("reason" in read ? [{ scope: read.scope, reason: read.reason }] : []));
+  return { count: found.length, releases: found.slice(0, UNREPORTED_NAMED).map((release) => `${release.scope}/${release.id}`), unreadable };
 }
 
 /** What the channel saw of a holder since the service started, in memory only (16.14 4d-1); null before its first contact. */
@@ -253,10 +303,12 @@ function revoke(deps: KeyholderRouteDeps, id: string): Response {
 
 export function registerKeyholders(app: Hono, deps: KeyholderRouteDeps): void {
   app.get("/ops/keyholders", (c) => {
-    if (deps.sealed === null) return fail(409, "sealed-off");
+    const sealed = deps.sealed;
+    if (sealed === null) return fail(409, "sealed-off");
     const rows = deps.ops.db.prepare("SELECT * FROM key_holder ORDER BY enrolled_at, id").all() as HolderRow[];
     const now = deps.now();
-    return c.json({ holders: rows.map((row) => ({ ...holderOut(row), channel: channelOf(deps.channel, row.id, now) })), channel: deps.channel?.status ?? { state: "off" } }, 200);
+    const scopes = Object.keys(sealed.config.scopes).map((scope) => readScope(deps, scope));
+    return c.json({ holders: rows.map((row) => ({ ...holderOut(row), channel: channelOf(deps.channel, row.id, now), unreported: unreportedOf(scopes, row.id, now) })), channel: deps.channel?.status ?? { state: "off" } }, 200);
   });
 
   app.post("/ops/keyholders/enroll", async (c) => {

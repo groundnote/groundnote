@@ -230,6 +230,7 @@ describe("groundnote doctor", () => {
       "sealed-holder-verify-off": "skip",
       "sealed-holder-integrity": "skip",
       "sealed-holder-release": "skip",
+      "sealed-holder-release-unreported": "skip",
       "sealed-unverified": "skip",
       "sealed-verify-failed": "skip",
       "sealed-blob-partly-readable": "skip",
