@@ -119,6 +119,14 @@ describe("migration 0066: approval rerun version and journal", () => {
     expect(db.pragma("foreign_key_check")).toEqual([]);
   });
 
+  it("refuses an adoption row for an auto confirm of another copy than the rerun's", () => {
+    const { db, ruleId } = withProposal();
+    const id = run(db);
+    copy(db, ruleId, 1, { reason: "trust-refresh:reclassify" });
+    const decision = adopted(db, ruleId);
+    expect(() => db.prepare("INSERT INTO approval_rerun_adoption (run_id, rule_id, version, decision_id) VALUES (?, ?, 3, ?)").run(id, ruleId, decision)).toThrow("not-an-auto-adoption");
+  });
+
   it("refuses an adoption row for a person's confirm", () => {
     const { db, ruleId } = withProposal();
     const id = run(db);

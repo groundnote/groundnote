@@ -81,19 +81,25 @@ of an ask of that version stops it (architecture.md §17.3 condition 1a).
 `POST /ops/approval/:scope/rerun`, `groundnote approval rerun`) classifies an open proposal that was never decided again
 at its current version under the scope's current settings, and adopts it when the outcome is `auto` under any row of this
 table. It runs only on the operator's call (the automatic rerun `rerun: "auto"` per scope is a later step of #404). A
-person's dismissal of an ask of that version stops it, as for the trust grounds (architecture.md §17.3 condition 1a).
+person's dismissal of an ask of any version of the rule stops an adoption by mode for good (`everDismissedByPerson`),
+also after a newer source version, which lifts the dismissal for the trust grounds only (architecture.md §17.3
+condition 1a): whoever can edit a chat or a page must not undo the person's no (security review of PR 2).
 The selection is the trust follow-up's (`openProposals`): open in the sense of every queue (not expired, not replaced),
 never anything but `proposed`, no `decision` row of any kind, not waiting for the judge, no `supersedes`, not redacted;
 at most 200 in `rule.seq` after `after`, with `next_after`. Per proposal, in one transaction, it asks the grounds first,
 exactly as `rerunTrust` (`rerunOne`); where none holds, rows 2b to 6 decide. Only an outcome `auto` writes: a `proposed`
 copy with reason `policy-rerun:reclassify` by `policy@<ruleset>` (one classification per version, scope 0066), its
 `classification` row, `adopt()` and an `approval_rerun_adoption` row; a `review` outcome writes nothing, the proposal
-keeps its classification and stays in its queue. Every row of the table holds: mandatory exceptions, an open conflict,
+keeps its classification and stays in its queue. Mandatory exceptions that no later classification can compute again
+are kept from every earlier classification of the rule (`withKeptExceptions`, `src/decision/policy/classify.ts`):
+`quote-support`, raised once when the quote judge's verdict was settled, and `quality-gate`, raised while the gate held
+adoptions. The trust follow-up and step 3b of the source refresh read through the same function. Every row of the table holds: mandatory exceptions, an open conflict,
 a held class, a commitment with a due date and the daily limit, which the rerun shares with intake and the trust
 follow-up (§12). `dry_run: true` reads the same page in one transaction and rolls it back, the process log silent; the
 answer has the same shape (`run: null`), so it names what the real run of the page adopts, including a proposal that an
 adoption earlier in the page turns into `contradiction` (`contra-overlap`). In mode `manual` only a ground adopts; the
-answer names the mode.
+answer names the mode. A run that held proposals for the daily limit is run again from `after` 0 the next day: they
+lie before `next_after`.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next

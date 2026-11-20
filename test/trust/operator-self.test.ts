@@ -410,6 +410,18 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     expect(db.prepare("SELECT run_id, version FROM approval_rerun_adoption").all()).toEqual([{ run_id: 2, version: 3 }]);
   });
 
+  it("D455 review R2: in an autonomous scope the ground comes before the mode and names the adoption", async () => {
+    const db = scope({ folder: "received" });
+    // Settled while the scope was manual, rerun after the switch to autonomous.
+    await settled(db, config(), SUPPORTED);
+    const c = config({ mode: "autonomous", scopes: { acme: { mode: "autonomous", trust: ["operator-self"] } } });
+    sentLater(db);
+    const context = { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating };
+    const answer = rerunApproval(db, "acme", context, { after: 0, dryRun: false, startedBy: "ops" });
+    expect(answer).toMatchObject({ mode: "autonomous", examined: 1, adopted_by: { "trust-operator-self": 1 }, held: {} });
+    expect(classificationOf(db)).toMatchObject({ mode: "autonomous", outcome: "auto", basis: "trust-operator-self", trust: "operator-self" });
+  });
+
   it("without the judge's supported nothing is adopted and nothing is written", async () => {
     const db = scope({ folder: "received" });
     const c = config();

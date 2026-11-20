@@ -14,6 +14,10 @@ import { jsonLogger } from "../../../src/log.js";
 import { dismissAsk, openAsk } from "../../../src/trust/asks.js";
 import { basisOf } from "../../../src/trust/level.js";
 import { ApprovalRerunAnswer } from "../../../src/trust/rerun-schemas.js";
+import type { QualityGatePort } from "../../../src/contracts/ports.js";
+import type { ReleaseLinks } from "../../../src/domain/release-links.js";
+import { releaseLinksAt } from "../../../src/structure/policy/adopt.js";
+import { dismissedByPerson } from "../../../src/trust/grounds.js";
 import { mailRequest } from "../../domain/sources-fixtures.js";
 import { seedEntity } from "../../graph/support.js";
 import { addRule } from "../../search/support.js";
@@ -77,7 +81,7 @@ function proposal(statement: string, quote: string, overrides: Record<string, un
 }
 
 /** Filed while the scope was manual: every proposal goes to review. */
-function filed(s: Scope, request: ProposalRequest): string {
+function filed(s: Scope, request: ProposalRequest, gate?: QualityGatePort): string {
   const result: IntakeResult = intake(s.db, request, {
     channel: "mcp",
     grantId: "service:1",
@@ -89,6 +93,7 @@ function filed(s: Scope, request: ProposalRequest): string {
     feeders: [],
     release: undefined,
     log: jsonLogger(() => undefined, () => NOW),
+    ...(gate === undefined ? {} : { gate }),
   });
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
   expect(result.created.adoption).toBe("review");
@@ -97,11 +102,11 @@ function filed(s: Scope, request: ProposalRequest): string {
   return ref;
 }
 
-function rerun(s: Scope, config: ApprovalConfig, options: { after?: number; dryRun?: boolean } = {}): ApprovalRerunAnswer {
+function rerun(s: Scope, config: ApprovalConfig, options: { after?: number; dryRun?: boolean; release?: ReleaseLinks } = {}): ApprovalRerunAnswer {
   const answer = rerunApproval(
     s.db,
     "acme",
-    { now: NOW, search: SETTINGS, approval: config, feeders: [], release: undefined, log: jsonLogger((line) => s.logs.push(line), () => NOW), absorb: absorbCorroborating },
+    { now: NOW, search: SETTINGS, approval: config, feeders: [], release: options.release, log: jsonLogger((line) => s.logs.push(line), () => NOW), absorb: absorbCorroborating },
     { after: options.after ?? 0, dryRun: options.dryRun ?? false, startedBy: "ops" },
   );
   return ApprovalRerunAnswer.parse(answer);
@@ -240,5 +245,62 @@ describe("approval rerun (approval-modes.md §2, third exception, D455)", () => 
     expect(first.next_after).not.toBeNull();
     const second = rerun(s, approval("autonomous", { max_auto_per_day: 0 }), { after: first.next_after ?? 0 });
     expect(second).toMatchObject({ examined: 1, next_after: null });
+  });
+});
+
+describe("approval rerun: review and security of #404 PR 2", () => {
+  const RELATED = { relations: [{ kind: "customer", name: "Muster GmbH", ref: null }], keywords: ["haken"] };
+
+  it("R2: an adoption earlier in the page turns a later proposal into contra-overlap; the dry run says so too", () => {
+    const s = scope();
+    const first = filed(s, proposal("Für die Muster GmbH Haken immer einzeln verpacken.", LEAD_TIME, RELATED));
+    filed(s, proposal("Für die Muster GmbH Haken nur im Sammelkarton liefern.", BOXES, RELATED));
+    const dry = rerun(s, approval("autonomous"), { dryRun: true });
+    expect(dry).toMatchObject({ adopted: [`rule/${first}@3`], held: { "exception:contradiction": 1 } });
+    const real = rerun(s, approval("autonomous"));
+    expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
+  });
+
+  it("S1: a proposal filed while the quality gate held adoptions stays with a person after the gate turned green", () => {
+    const s = scope();
+    const red: QualityGatePort = { isBlocked: () => false, adoptionPaused: () => true, proactivePaused: () => false, red: () => [] };
+    filed(s, proposal("Vor Bestellungen schwarzer Haken die Lieferzeit abfragen.", LEAD_TIME), red);
+    expect(s.db.prepare("SELECT exceptions FROM classification").pluck().get()).toBe('["quality-gate"]');
+    expect(rerun(s, approval("autonomous"))).toMatchObject({ adopted: [], held: { "exception:quality-gate": 1 } });
+    expect(count(s.db, "decision")).toBe(0);
+  });
+
+  it("security review: a person's dismissal holds the adoption by mode also after a newer source version", () => {
+    const s = scope();
+    const id = filed(s, proposal("Vor Bestellungen schwarzer Haken die Lieferzeit abfragen.", LEAD_TIME));
+    const asked = openAsk(s.db, { ruleId: id, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Regel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    expect(dismissAsk(s.db, asked.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    const later = new Date(NOW.getTime() + 60_000);
+    const raw = mailRequest({ text: `${TEXT}\nNachtrag: gilt ab sofort.`, attachments: [] });
+    const stored = storeSource(s.db, SourceRequest.parse({ ...raw, source: { ...(raw.source as object), auth: { from: "einkauf@example.org", authentication_results: [TRUSTED] } } }), { feeder: "service:1", now: later });
+    if (!stored.ok) throw new Error(stored.conflict);
+    // The grounds see the dismissal lifted by the newer version (§17.3 1a); the mode does not.
+    expect(dismissedByPerson(s.db, id)).toBe(false);
+    expect(rerun(s, approval("autonomous"))).toMatchObject({ adopted: [], held: { "ask-dismissed": 1 } });
+  });
+
+  it("R4, security review S2: the dry run hands a silent log to the release of waiting links; the real run the runtime's", () => {
+    const s = scope();
+    backlog(s);
+    const given: (string | undefined)[] = [];
+    const runtimeLog = jsonLogger((line) => s.logs.push(line), () => NOW);
+    const release: ReleaseLinks = (db, ref, at, quiet) => {
+      const log = quiet ?? runtimeLog;
+      given.push(quiet === undefined ? "runtime" : "quiet");
+      log.info("release-probe", { ref });
+      releaseLinksAt(db, { approval: approval("autonomous"), scope: "acme", now: at, zone: "Europe/Berlin", log }, ref);
+    };
+    rerun(s, approval("autonomous"), { dryRun: true, release });
+    expect(given).toEqual(["quiet", "quiet"]);
+    expect(s.logs).toEqual([]);
+    rerun(s, approval("autonomous"), { release });
+    expect(given.slice(2)).toEqual(["runtime", "runtime"]);
+    expect(s.logs.filter((line) => line.includes("release-probe"))).toHaveLength(2);
   });
 });

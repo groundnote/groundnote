@@ -22,7 +22,8 @@ function ruleTransition(db: Db): string {
  *
  * `approval_rerun` keeps one row per run that stored something (a dry run stores nothing), `approval_rerun_adoption`
  * the adoptions of a run: the confirmed version `adopt()` wrote and its decision. Ids, an enum, a seq and a time, no
- * text; append-only; single writer `src/decision/policy/approval-rerun.ts`.
+ * text; append-only; single writer `src/decision/policy/approval-rerun.ts`. An adoption row names an `auto` `confirm`
+ * of the rerun's own copy (`policy-rerun:reclassify`), never another adoption.
  */
 export const migration: Migration = {
   version: 66,
@@ -59,7 +60,9 @@ CREATE TABLE approval_rerun_adoption (
 CREATE INDEX approval_rerun_adoption_run ON approval_rerun_adoption (run_id);
 CREATE TRIGGER approval_rerun_adoption_auto BEFORE INSERT ON approval_rerun_adoption BEGIN
   SELECT RAISE(ABORT, 'not-an-auto-adoption') WHERE NOT EXISTS (SELECT 1 FROM decision d
-    WHERE d.id = NEW.decision_id AND d.rule_id = NEW.rule_id AND d.new_version = NEW.version AND d.origin = 'auto' AND d.kind = 'confirm');
+    JOIN rule_version c ON c.rule_id = d.rule_id AND c.version = d.version
+    WHERE d.id = NEW.decision_id AND d.rule_id = NEW.rule_id AND d.new_version = NEW.version AND d.origin = 'auto' AND d.kind = 'confirm'
+      AND c.reason = 'policy-rerun:reclassify');
 END;
 CREATE TRIGGER approval_rerun_adoption_no_update BEFORE UPDATE ON approval_rerun_adoption BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TRIGGER approval_rerun_adoption_no_delete BEFORE DELETE ON approval_rerun_adoption BEGIN SELECT RAISE(ABORT, 'append-only'); END;

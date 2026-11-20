@@ -2,7 +2,7 @@ import type { Db } from "../../db/connection.js";
 import { effectivePolicy } from "../../config/approval.js";
 import type { Logger } from "../../log.js";
 import { sourceKindOf } from "../../domain/kinds/stored-request.js";
-import { dismissedByPerson } from "../../trust/grounds.js";
+import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
 import { resolveWithLimit } from "./intake.js";
 import { RULESET } from "./ruleset.js";
@@ -38,7 +38,12 @@ export function rerunApproval(db: Db, scope: string, context: TrustRerunContext,
   if (!request.dryRun) return page(db, scope, context, request);
   try {
     db.transaction(() => {
-      throw new DryRunDone(page(db, scope, { ...context, log: SILENT }, request));
+      // Silent: the process log, and the log the release of waiting links writes to (security review S2).
+      const release = context.release;
+      const silentRelease = release === undefined ? undefined : (on: Db, ref: string, at: Date): void => {
+              release(on, ref, at, SILENT);
+            };
+      throw new DryRunDone(page(db, scope, { ...context, log: SILENT, release: silentRelease }, request));
     })();
   } catch (error) {
     if (error instanceof DryRunDone) return error.answer;
@@ -69,7 +74,8 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     })();
     if (outcome.ref === null) {
       // One id each: the resolution's basis, a person's dismissal, or `not-open` for a proposal adopted earlier in the page.
-      const reason = outcome.reasons[0] ?? "not-open";
+      const [reason] = outcome.reasons;
+      if (reason === undefined) throw new Error(`${row.rule_id} held without a reason`);
       answer.held[reason] = (answer.held[reason] ?? 0) + 1;
       continue;
     }
@@ -82,13 +88,14 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
 
 /**
  * The rows of `resolve()` after the grounds (2b to 6): an open conflict, mode `manual`, a held class, a deadline and the
- * daily limit hold the proposal; a person's dismissed ask of the version stops it as it stops every ground (§17.3 1a).
+ * daily limit hold the proposal; a person's dismissed ask of any version stops it for good, also after a newer source
+ * version, which lifts it for the grounds only (§17.3 1a).
  */
 function byMode(db: Db, scope: string, context: TrustRerunContext, onLimit: (count: number) => void): FollowStep {
   return {
     reason: RERUN_REASON,
     otherwise: (row, classification, ground): RerunOutcome => {
-      if (dismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
+      if (everDismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
       const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit, ground });
       if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis] };
       // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.

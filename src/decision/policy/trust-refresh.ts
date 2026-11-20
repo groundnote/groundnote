@@ -9,7 +9,7 @@ import { dismissedByPerson } from "../../trust/grounds.js";
 import type { TrustRerunAnswer } from "../../trust/rerun-schemas.js";
 import { supportedAt } from "../../trust/supported.js";
 import { adopt } from "./adopt.js";
-import { classify, type Classification } from "./classify.js";
+import { classify, withKeptExceptions, type Classification } from "./classify.js";
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
 import { groundOf, insertClassification, resolveWithLimit, type IntakeContext } from "./intake.js";
 import type { GroundAnswer, Resolution } from "./resolve.js";
@@ -178,7 +178,7 @@ function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading
     ...(context.gate === undefined ? {} : { gate: context.gate }),
   });
   if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
-  return classification;
+  return withKeptExceptions(db, row.rule_id, classification);
 }
 
 /** Condition 7 of §17.3 and the pair rule of §17.4: the judge's `supported` for the source's current version. */

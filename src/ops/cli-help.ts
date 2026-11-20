@@ -63,7 +63,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "approval rerun": {
     usage: ["groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]"],
     about:
-      "Classifies the open, never-decided proposals of the scope again under its current approval settings and adopts those whose outcome is now auto: a trust ground first, then the mode. Mandatory exceptions, open conflicts, commitments with a due date, classes set to review, a person's dismissed ask and the daily limit hold a proposal; the counts per basis say why. --dry-run stores nothing and names what the run would adopt. At most 200 a run; when more remain, run it again with the --after it names.",
+      "Classifies the open, never-decided proposals of the scope again under its current approval settings and adopts those whose outcome is now auto: a trust ground first, then the mode. Mandatory exceptions (also quote-support and quality-gate as raised at filing), open conflicts, commitments with a due date, classes set to review, a person's dismissed ask (for good) and the daily limit hold a proposal; the counts per basis say why. --dry-run stores nothing and names what the run would adopt. At most 200 a run; when more remain, run it again with the --after it names. After held daily-limit, run it again the next day from the start, without --after.",
     examples: ["groundnote approval rerun acme --dry-run", "groundnote approval rerun acme --after 812 --json"],
   },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
