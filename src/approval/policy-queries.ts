@@ -3,6 +3,7 @@ import type { EntryKind } from "../contracts/kinds.js";
 import { ApprovalConfig, effectivePolicy, MANDATORY_EXCEPTIONS, type MandatoryException, type Mode } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { contradictingRules } from "../decision/policy/classify.js";
+import { parseRuleRef } from "../domain/ids.js";
 import { RULE_NOT_REDACTED } from "../domain/redacted.js";
 import { VALUE_ORDER } from "../domain/value-order.js";
 import { dayBoundsInZone, startOfDayInZone, todayIn } from "../domain/time.js";
@@ -12,6 +13,7 @@ import type { SearchSettings } from "../search/search.js";
 import { entityRef, parseEntityRef } from "../graph/ids.js";
 import { adoptedVersions, loadEntity, pathOf, pendingVersions } from "../graph/read.js";
 import { openMoveRequests, pendingStructure, type OpenMoveRequest } from "../structure/pending.js";
+import { conflictsOf } from "../trust/level.js";
 
 /*
  * Reads of the approval-mode pages (docs/approval-modes.md §10): the exceptions page, the list of
@@ -145,6 +147,8 @@ export interface ExceptionProposal {
   classification: ClassificationView | null;
   /** Only for `contradiction`: the rules it meets, read now (the classification stores ids of patterns, not of rules). */
   contradicts: { supersedes: RuleBrief | null; overlap: RuleBrief[]; duplicate: RuleBrief[] } | null;
+  /** Only for the hold `open-conflict` (#404, row 2b): the statements that disagree now, read like the hold reads them. */
+  opposed: { rules: RuleBrief[]; more: boolean } | null;
   /** A commitment's `details.due` (a Day or `none`); `null` for every other kind. */
   due: string | null;
 }
@@ -228,6 +232,16 @@ function contradicts(db: Db, row: VersionRow, settings: SearchSettings, now: Dat
     overlap: briefs(matches.overlap),
     duplicate: briefs(matches.duplicate),
   };
+}
+
+/** The open conflicts of a proposal held by row 2b, in view `all`: the person deciding may see held proposals too. */
+function opposed(db: Db, ruleId: string): NonNullable<ExceptionProposal["opposed"]> {
+  const conflicts = conflictsOf(db, ruleId, "all");
+  const rules = conflicts.refs.flatMap((ref) => {
+    const parsed = parseRuleRef(ref);
+    return parsed === null ? [] : (briefOf(db, parsed.id) ?? []);
+  });
+  return { rules, more: conflicts.more };
 }
 
 const DueDetails = z.object({ due: z.string() });
@@ -396,6 +410,7 @@ export function exceptionsData(db: Db, scope: string, config: PolicyConfig, sett
     createdAt: row.created_at,
     classification,
     contradicts: classification?.exceptions.includes("contradiction") === true ? contradicts(db, row, settings, now) : null,
+    opposed: classification?.basis === "open-conflict" ? opposed(db, row.rule_id) : null,
     due: dueOf(row),
   }));
   const mandatory = groupMandatory(proposals.filter((p) => (p.classification?.exceptions.length ?? 0) > 0));

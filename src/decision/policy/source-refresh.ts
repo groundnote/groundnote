@@ -1,5 +1,4 @@
 import type { ReleaseLinks } from "../../domain/release-links.js";
-import { z } from "zod";
 import { effectivePolicy, type ApprovalConfig, type MandatoryException } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
 import { reindexRule } from "../../db/fts.js";
@@ -7,9 +6,9 @@ import { reindexPassages } from "../../db/passages.js";
 import { adoptionOf } from "../../domain/adoption.js";
 import { ruleRef } from "../../domain/ids.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
+import { requestOf as storedRequestOf, type StoredRow } from "../../domain/kinds/stored-request.js";
 import type { ProposeContext } from "../../domain/proposals.js";
 import { jamieWindows, quoteInWindow, quoteSpan, sourceQuoteSearch, type JamieWindow } from "../../domain/quote-check.js";
-import { Relation } from "../../domain/schemas.js";
 import { hasTombstone, readSourceVersion, type VersionSegment } from "../../domain/source-read.js";
 import type { SourceChange, SourceRequest } from "../../domain/source-schemas.js";
 import { recordSourceEvent, storeSource, type StoreSourceResult } from "../../domain/sources.js";
@@ -19,7 +18,7 @@ import { detectInjectionSignals } from "../../security/injection-signals.js";
 import { adopt } from "./adopt.js";
 import { classify, classifyAfterSourceChange, SourceReads, storedSender, type Classification } from "./classify.js";
 import { insertClassification, resolveWithLimit } from "./intake.js";
-import { resolve, type Resolution } from "./resolve.js";
+import { NO_CONFLICT_READ, resolve, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 
@@ -72,21 +71,8 @@ export type StoreAndRefreshResult =
 
 type CheckOutcome = "quote-found" | "quote-lost" | "speaker-updated" | "speaker-suspect";
 
-interface RuleRow {
-  rule_id: string;
-  version: number;
-  kind: "rule" | "note";
-  statement: string;
-  source_id: string;
-  quote: string;
-  timestamp_s: number | null;
-  source_link: string | null;
-  said_at: string;
-  speaker: string | null;
-  relations: string;
-  keywords: string;
-  valid_from: string;
-  supersedes: string | null;
+/** A current version of any kind on the source; `details` and `reading` reach the classification (#404, row 4a). */
+interface RuleRow extends StoredRow {
   status: "proposed" | "confirmed" | "superseded" | "rejected";
 }
 
@@ -138,19 +124,9 @@ function recordCheck(run: Refresh, row: RuleRow, outcome: CheckOutcome): void {
     .run(row.rule_id, row.version, row.source_id, run.version, outcome, run.context.now.toISOString());
 }
 
+/** The stored request with its details and reading, its source as this refresh reads it. */
 function requestOf(run: Refresh, row: RuleRow): ProposalRequest {
-  return {
-    scope: run.scope,
-    kind: row.kind,
-    statement: row.statement,
-    source: proposalSource(run.kind, row),
-    said_at: row.said_at,
-    speaker: row.speaker,
-    relations: z.array(Relation).parse(JSON.parse(row.relations)),
-    keywords: z.array(z.string()).parse(JSON.parse(row.keywords)),
-    valid_from: row.valid_from,
-    supersedes: row.supersedes,
-  };
+  return { ...storedRequestOf(run.scope, row), source: proposalSource(run.kind, row) };
 }
 
 function timestampOf(row: RuleRow): number {
@@ -183,7 +159,7 @@ function fixedClassification(
     ...storedSender(run.db, requestOf(run, row), approval, run.reads),
     error: null,
   };
-  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false, null) };
+  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ) };
 }
 
 function demote(run: Refresh, row: RuleRow, reason: string, classification: Classification, resolution: Resolution): RuleRow {
@@ -232,7 +208,7 @@ function evaluateAdopted(run: Refresh, row: RuleRow, entries: RefreshedRule[]): 
   logClassifierError(run, classification);
   // No trust ground here: a refresh asks none, so a rule a ground adopted goes back to review unless mode or class
   // adopt it anyway, and then needs a person; the trust follow-up reads only proposals never confirmed (§17.5).
-  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null);
+  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ);
   if (resolution.outcome === "auto") return row;
   const next = demote(run, row, "source-refresh:review", classification, resolution);
   entries.push({ ref: ruleRef(row.rule_id, next.version), action: "moved-to-review" });
@@ -250,11 +226,11 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     // Reads of the scope only add reasons: what stays in review without them is kept without searching the scope for each rule.
     const cheap = classifyAfterSourceChange(run.db, request, approval, run.reads);
     logClassifierError(run, cheap);
-    if (resolve(cheap, policy, false, null).outcome !== "auto") return row;
+    if (resolve(cheap, policy, false, null, NO_CONFLICT_READ).outcome !== "auto") return row;
   }
   const classification = classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads });
   logClassifierError(run, classification);
-  const resolution = resolveWithLimit(run.db, classification, run.scope, {
+  const resolution = resolveWithLimit(run.db, classification, run.scope, row.rule_id, {
     approval,
     zone: search.zone,
     now,

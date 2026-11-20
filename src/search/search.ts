@@ -774,7 +774,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     ];
   });
   // A Notion passage has no trust (D404) and keeps the place its score gave it (D405).
-  const bundles = orderByTrust(built, (b) => (isPassageHead(b.head) ? null : b.head.trust.level));
+  const bundles = orderByTrust(built, (b) => (isPassageHead(b.head) ? null : b.head.trust));
   const stageA: StageState = {
     state: "ran",
     duration_ms: Math.round(aDuration + resolving + performance.now() - finishing - waiting),

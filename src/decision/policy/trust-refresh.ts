@@ -269,13 +269,13 @@ function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunCont
   const self = groundOf(db, request, row.rule_id, plain, { approval: context.approval, feeders: context.feeders, supported });
   const limits = { approval: context.approval, zone: context.search.zone, now: context.now, onLimit };
   if (self?.holds === true) {
-    const resolution = resolveWithLimit(db, plain, scope, { ...limits, ground: self });
+    const resolution = resolveWithLimit(db, plain, scope, row.rule_id, { ...limits, ground: self });
     if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
     return { ref: adoptOn(db, row, plain, resolution, context).ref };
   }
   const pair = twoSources(db, scope, row, supported, context);
   if (!pair.holds) return { ref: null, reasons: self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis] };
-  const resolution = resolveWithLimit(db, pair.classification, scope, { ...limits, ground: { holds: true, ground: "two-sources" } });
+  const resolution = resolveWithLimit(db, pair.classification, scope, pair.confirm.rule_id, { ...limits, ground: { holds: true, ground: "two-sources" } });
   if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
   const { ref, decided } = adoptOn(db, pair.confirm, pair.classification, resolution, context);
   recordIndependence(db, pair.confirm.rule_id, decided, pair.absorb.source_id, context.now);

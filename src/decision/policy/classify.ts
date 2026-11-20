@@ -91,6 +91,18 @@ import { oneOffAnchor } from "./one-off.js";
  * `source_auth`, the scope reads of §5.4 and the config. Returns ids only, never matched text.
  */
 
+/**
+ * The pattern id of a `commitment` whose `details.due` is a date, not `"none"` (#404): `resolve()` holds it for a person
+ * (row 4a), the exceptions page shows it. No mandatory exception, so a trust ground may still adopt it.
+ */
+export const DUE_PATTERN = "due@P";
+
+function hasDueDate(request: ProposalRequest): boolean {
+  if (request.kind !== "commitment") return false;
+  const due = (request.details as { due?: unknown } | null | undefined)?.due;
+  return typeof due === "string" && due !== "none";
+}
+
 /** Classes stored in `classification.classes`: the mandatory `payment` and the sensitive classes. */
 export type TouchedClass = "payment" | SensitiveClass;
 
@@ -115,7 +127,8 @@ export interface Classification {
   exceptions: MandatoryException[];
   /**
    * Text pattern ids as `<id>@P` / `<id>@S`, then as `<id>@N` those of the window around the quote that decide
-   * `external-sensitive` (r12; none where the source counted whole), then the bare contradiction and doubt ids.
+   * `external-sensitive` (r12; none where the source counted whole), then the bare contradiction and doubt ids, then
+   * `one-off:<anchor>@P` and `DUE_PATTERN`.
    */
   patterns: string[];
   /** `<signal-id>@<field>` of the injection detector. */
@@ -423,6 +436,7 @@ export function classifyFacts(
       ...contra,
       ...doubts,
       ...(oneOff === null ? [] : [`one-off:${oneOff}@P`]),
+      ...(hasDueDate(request) ? [DUE_PATTERN] : []),
     ],
     detector,
     sender: sender.sender,

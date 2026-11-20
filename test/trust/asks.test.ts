@@ -113,6 +113,17 @@ describe("rule_ask_operator: asking files a request and nothing else (§17.6)", 
   });
 });
 
+describe("rule_ask_operator: a confirmed version no decision led to (#404)", () => {
+  it("is asked like an adoption without a person, not refused as already-confirmed", async () => {
+    const { s, db } = scope();
+    insert(db, "rule_version", version({ rule_id: "acme-0001", version: 2, status: "confirmed", reason: "confirmed", changed_at: "2026-10-01T08:00:00Z" }));
+    expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
+    const answer = await (await mcpFor(s, grantOf("agent"))).call("rule_ask_operator", { ref: ref(1, 2), reason: REASON });
+    expect(out(answer)).toMatchObject({ ref: ref(1, 2), state: "open", existing: false });
+    expect(asks(db)).toMatchObject([{ rule_id: "acme-0001", version: 2, outcome: null }]);
+  });
+});
+
 describe("rule_ask_operator: errors (§17.6)", () => {
   it("not-found for an unknown and a rejected rule, version-outdated, already-confirmed, redacted", async () => {
     const { s, db } = scope(4);

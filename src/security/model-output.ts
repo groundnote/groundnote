@@ -3,7 +3,7 @@ import { MANDATORY_EXCEPTIONS, STRUCTURE_EXCEPTIONS } from "../config/approval.j
 import { CHANNELS, Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
 import { REMEDY } from "../graph/errors.js";
 import { SEALED_REF } from "../sealed/ref.js";
-import { EXCEPTION_WARNING, TRUST_BASES, TRUST_LEVELS, TRUST_LIMIT } from "../trust/schemas.js";
+import { EXCEPTION_WARNING, TRUST_BASES, TRUST_LEVELS, TRUST_LIMIT, type TrustBasis } from "../trust/schemas.js";
 import { ENTITY_ID, ENTITY_REF, LINK_ID, LINK_REF, REVIEW_ID } from "../graph/ids.js";
 import { detectInjectionSignals, type Signal } from "./injection-signals.js";
 import { newBoundary, renderForModel, splitSentences, UNTRUSTED_PREAMBLE, untrustedUnits, type TextUnit } from "./untrusted.js";
@@ -337,12 +337,15 @@ function lineUnits(path: string, line: string, head: Json, origin: string, out: 
 }
 
 /**
- * The server line before a bundle whose head is not confirmed, or before such a statement outside a bundle (§17.2
- * "Marking"); null for a confirmed one and for a record without `trust` (a passage carries its own `freshness`). Any level other than `confirmed` fails closed to a hint.
+ * The server line before a bundle whose head is not confirmed by a person, or before such a statement outside a bundle
+ * (§17.2 "Marking"); null for one a person confirmed and for a record without `trust` (a passage carries its own
+ * `freshness`). Any level other than `confirmed` fails closed to a hint, and so does a confirmed basis other than a
+ * person's, `null` included (#404).
  */
 function trustLine(head: Json): string | null {
   const trust = head.trust;
-  if (!isRecord(trust) || trust.level === "confirmed") return null;
+  if (!isRecord(trust)) return null;
+  if (trust.level === "confirmed") return confirmedLine(trust.basis);
   // Only server codes are named; a value of any other shape is left out, never echoed.
   const exceptions = Array.isArray(trust.exceptions) ? trust.exceptions.filter((e): e is string => typeof e === "string" && EXCEPTION_NAMES.has(e)) : [];
   const warning = exceptions.length === 0 ? "" : `; exceptions: ${exceptions.join(", ")} — ${EXCEPTION_WARNING}`;
@@ -353,8 +356,22 @@ function trustLine(head: Json): string | null {
   return `trust: conflict with ${named.length === 0 ? "(none named)" : named.join(", ")}, hint only${warning}`;
 }
 
+/** The bases of a person's confirmation; every other confirmed head, `basis: null` included, was confirmed without one (#404). */
+const BY_PERSON: readonly string[] = ["person", "operator_on_use"] satisfies readonly TrustBasis[];
+/** What the line names: a known basis without a person, else `none` (no decision led to the version, or a value of no known form). */
+const WITHOUT_PERSON: readonly string[] = [...TRUST_BASES.filter((b) => !BY_PERSON.includes(b)), "none"];
+
+function confirmedLine(basis: unknown): string | null {
+  if (typeof basis === "string" && BY_PERSON.includes(basis)) return null;
+  const named = typeof basis === "string" && WITHOUT_PERSON.includes(basis) ? basis : "none";
+  return `trust: confirmed without a person (${named}) — ${EXCEPTION_WARNING}`;
+}
+
 const EXCEPTION_NAMES: ReadonlySet<string> = new Set(MANDATORY_EXCEPTIONS);
-const TRUST_MARKER = new RegExp(`^trust: (?:unconfirmed|conflict with .+), hint only(?:; exceptions: [a-z-]+(?:, [a-z-]+)* — ${literal(EXCEPTION_WARNING)})?$`);
+const TRUST_MARKER = new RegExp(
+  `^trust: (?:(?:unconfirmed|conflict with .+), hint only(?:; exceptions: [a-z-]+(?:, [a-z-]+)* — ${literal(EXCEPTION_WARNING)})?` +
+    `|confirmed without a person \\((?:${WITHOUT_PERSON.join("|")})\\) — ${literal(EXCEPTION_WARNING)})$`,
+);
 
 function isSignalList(value: readonly unknown[]): boolean {
   return value.every((s) => isRecord(s) && typeof s.id === "string" && ENUM.test(s.id));
