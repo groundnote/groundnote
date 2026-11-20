@@ -212,6 +212,7 @@ export const CHECK_IDS = [
   "sealed-holder-verify-off",
   "sealed-holder-integrity",
   "sealed-holder-release",
+  "sealed-holder-release-unreported",
   "sealed-unverified",
   "sealed-verify-failed",
   "sealed-blob-partly-readable",

@@ -1,7 +1,7 @@
 import { request } from "node:http";
 import type { TLSSocket } from "node:tls";
 import { canonicalJson, FUTURE_SKEW_MS } from "../sealed/chain.js";
-import { EXPIRY_GRACE_MS, REPORTS_PATH, REQUEST_TTL_MS, type ReleaseTask } from "../sealed/channel.js";
+import { EXPIRY_GRACE_MS, REQUEST_TTL_MS, type ReleaseTask } from "../sealed/channel.js";
 import { sshSign, type SshSignResult } from "../sealed/ssh-signature.js";
 import { SealedDelivery } from "../sealed/statements.js";
 import { pinnedConnect, type ChannelAnswer, type HolderClient } from "./client.js";
@@ -9,6 +9,7 @@ import { HolderError, type ReleaseBlock } from "./config.js";
 import { HTTPS_TIMEOUT_MS } from "./https.js";
 import { OUTCOMES_PATH, type ReleaseOutcomes } from "./outcomes.js";
 import type { Denied, ReleasedKind, ReleaseDecisions } from "./release.js";
+import type { ReportState } from "./reports.js";
 import type { SignedLine } from "./state.js";
 
 /**
@@ -18,8 +19,8 @@ import type { SignedLine } from "./state.js";
  * bytes, built in a buffer of its own and zeroed once the attempt ended (a5). It counts as reached only with a 2xx, no
  * redirect, within the time limit of `https.ts` and with an answer within its bound (d9). One attempt only (c1): a
  * failure leaves the outcome `released` and its count spent; the alarm comes with 4i-6. Once reached, the holder's signed
- * `SealedDelivery` goes to `/keyholder/v1/deliveries`, after the outcome, since the host takes it only after `released`.
- * The plaintext never travels to the host. No caller outside the tests before 4i-6.
+ * `SealedDelivery` goes into the report spool of `ReleaseOutcomes` and from there to `/keyholder/v1/deliveries`, after
+ * the outcome, since the host takes it only after `released` (issue #411). The plaintext never travels to the host.
  */
 
 export const ENDPOINT_CONTRACT = "groundnote-sealed-endpoint/1";
@@ -53,7 +54,6 @@ export interface EndpointSinkDeps {
   /** `release.endpoints` of the holder file: the only endpoints a value may go to. */
   endpoints: ReleaseBlock["endpoints"];
   sign: DeliverySignPort;
-  client: Pick<HolderClient, "request">;
   now: () => Date;
   /** `HTTPS_TIMEOUT_MS`; a test shortens it. */
   timeoutMs?: number;
@@ -164,48 +164,41 @@ export class EndpointSink {
     };
   }
 
-  /**
-   * The signed report of a reached endpoint to `/keyholder/v1/deliveries`, once; whether the host stored it (201) or
-   * held the same bytes (200). A request that failed on the channel is `false`, as any other answer is.
-   */
-  async report(task: ReleaseTask, at: string): Promise<boolean> {
+  /** The signed report of a reached endpoint, as the report spool keeps it and `/keyholder/v1/deliveries` takes it. */
+  async signReport(task: ReleaseTask, at: string): Promise<SignedLine> {
     const statement = canonicalJson(SealedDelivery.parse({ v: 1, instance: this.deps.instance, scope: task.scope, holder: this.deps.holder, release_id: task.release_id, op: task.op, sink: task.sink, delivered_at: at }));
     const signed = await this.deps.sign(Buffer.from(statement, "utf8"));
     if (!signed.ok) throw new HolderError("sealed-holder-delivery-unsigned", signed.started ? `ssh-keygen -Y sign exited with ${String(signed.exit)}` : "ssh-keygen could not be started");
-    let answer: ChannelAnswer;
-    try {
-      answer = await this.deps.client.request("POST", REPORTS_PATH, { statement, signature: signed.signature });
-    } catch (error) {
-      if (error instanceof HolderError) return false;
-      throw error;
-    }
-    return answer.status === 200 || answer.status === 201;
+    return { statement, signature: signed.signature };
   }
 }
 
-/** What an `endpoint` release came to: the denial, or the delivery and whether the host took its report. */
-export type EndpointRelease = Denied | { verdict: "released"; delivery: Delivery; reported: boolean };
+/** What an `endpoint` release came to: the denial, or the delivery and what became of its report (`none` without one). */
+export type EndpointRelease = Denied | { verdict: "released"; delivery: Delivery; report: ReportState };
 
 /**
  * One release into an `endpoint`: the decision, its outcome recorded and the value handed to the endpoint once, then the
- * spool sent (`ReleaseOutcomes.release`), and only then the report of a reached endpoint, so the host holds `released`
- * before it. A report that throws a `HolderError` (its signature failed) is `reported: false` beside the delivery, so a
- * value delivered and not reported is never lost from the answer (16.18 4i-6a, w16); its event is 4i-6b's.
+ * spool sent (`ReleaseOutcomes.release`), and only then the report of a reached endpoint, spooled and sent after the
+ * outcomes (`ReleaseOutcomes.report`, issue #411), so the host holds `released` before it. A report whose signature
+ * fails throws a `HolderError` and is `lost` beside the delivery, so a value delivered and not reported is never lost
+ * from the answer (16.18 4i-6a, w16).
  */
-export async function releaseToEndpoint(input: { decisions: Pick<ReleaseDecisions, "release">; outcomes: Pick<ReleaseOutcomes, "release">; sink: Pick<EndpointSink, "handOver" | "report">; task: ReleaseTask }): Promise<EndpointRelease> {
+export async function releaseToEndpoint(input: { decisions: Pick<ReleaseDecisions, "release">; outcomes: Pick<ReleaseOutcomes, "release" | "report">; sink: Pick<EndpointSink, "handOver" | "signReport">; task: ReleaseTask }): Promise<EndpointRelease> {
   const result = await input.outcomes.release(input.decisions, input.task, input.sink.handOver(input.task));
   if (result.verdict === "denied") return result;
   const delivery = result.handed;
-  return { verdict: "released", delivery, reported: delivery.delivered ? await reportOf(input.sink, input.task, delivery.at) : false };
+  return { verdict: "released", delivery, report: delivery.delivered ? await reportOf(input, delivery.at) : "none" };
 }
 
-async function reportOf(sink: Pick<EndpointSink, "report">, task: ReleaseTask, at: string): Promise<boolean> {
+async function reportOf(input: { outcomes: Pick<ReleaseOutcomes, "report">; sink: Pick<EndpointSink, "signReport">; task: ReleaseTask }, at: string): Promise<ReportState> {
+  let line: SignedLine;
   try {
-    return await sink.report(task, at);
+    line = await input.sink.signReport(input.task, at);
   } catch (error) {
-    if (error instanceof HolderError) return false;
+    if (error instanceof HolderError) return "lost";
     throw error;
   }
+  return input.outcomes.report(line, input.task.release_id);
 }
 
 /*

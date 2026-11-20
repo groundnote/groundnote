@@ -8,6 +8,7 @@ import type { HttpsTransport } from "./https.js";
 import type { HeldOutcome, RefusedOutcome } from "./outcomes.js";
 import type { PinAlarm } from "./pins.js";
 import type { Denied } from "./release.js";
+import type { DroppedReport } from "./reports.js";
 import type { ResealReport } from "./reseal.js";
 import type { CallerRelease, EndpointRelease } from "./sinks.js";
 import { readSpool, SerialWriter, type OpenedState } from "./state.js";
@@ -111,7 +112,10 @@ function deniedEvents(asked: Place, denied: Denied, once: Pick<BoundedOnce, "fir
   return events;
 }
 
-/** What a sink came to after the release: an endpoint that failed (c1 of 4i-4), a delivery not reported (w16), a `caller` value the host did not take. */
+/**
+ * What a sink came to after the release: an endpoint that failed (c1 of 4i-4), a delivery whose report was lost before
+ * the report spool (w16), a `caller` value the host did not take. A report the spool drops later is `unreportedEvents`'.
+ */
 function sinkEvents(place: Place, answer: ReleaseAnswer): EventInput[] {
   if (answer.sink === "caller") {
     const { result } = answer;
@@ -121,7 +125,7 @@ function sinkEvents(place: Place, answer: ReleaseAnswer): EventInput[] {
   const { result } = answer;
   if (result.verdict === "denied") return [];
   if (!result.delivery.delivered) return [{ code: "sealed-endpoint-failed", ...place, reason: result.delivery.code }];
-  return result.reported ? [] : [{ code: "sealed-release-unreported", ...place }];
+  return result.report === "lost" ? [{ code: "sealed-release-unreported", ...place }] : [];
 }
 
 /**
@@ -174,6 +178,31 @@ export function resealEvents(scope: string, report: ResealReport, once: Pick<Bou
 /** A run that ended by an error `resealScope` threw (a write of the state, `sealed-hash-pin-conflict`): halted with its code. */
 export function resealFailedEvents(scope: string, code: string): EventInput[] {
   return [{ code: "sealed-reseal-halted", scope, reason: EventCode.safeParse(code).success ? code : OTHER_CODE }];
+}
+
+/**
+ * The delivery reports one pass of the report spool dropped for good (issue #411): `sealed-release-report-refused` for
+ * a final refusal of the host, with the host's code as `reason` in the form of an event code, else `other`, and
+ * `sealed-release-unreported` for a drop of the holder's own (bound, age, broken line), so a host cannot pass off its
+ * refusal as the holder's (S1 of the #411 security review). One event per code and reason: with its scope and op for a
+ * single report, else with the number of reports as `count` (V2 of the #411 review: an expiry drops up to
+ * `REPORT_SPOOL_LINES` at once, and the event spool has no bound of its own).
+ */
+export function unreportedEvents(dropped: readonly DroppedReport[]): EventInput[] {
+  const groups = new Map<string, { code: string; reason: string; items: DroppedReport[] }>();
+  for (const item of dropped) {
+    const code = item.by === "host" ? "sealed-release-report-refused" : "sealed-release-unreported";
+    const reason = EventCode.safeParse(item.reason).success ? item.reason : OTHER_CODE;
+    const key = `${code} ${reason}`;
+    const group = groups.get(key) ?? { code, reason, items: [] };
+    group.items.push(item);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ code, reason, items }): EventInput => {
+    const [only] = items;
+    if (items.length > 1 || only === undefined) return { code, reason, count: items.length };
+    return { code, ...(only.scope === null ? {} : { scope: only.scope }), ...(only.op === null ? {} : { op: only.op }), reason };
+  });
 }
 
 /** An outcome answered 4xx but 409 that holds up the spool (w14): once per release id, the host's code bounded to the form of a code. */

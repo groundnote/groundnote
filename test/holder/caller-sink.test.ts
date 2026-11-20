@@ -552,6 +552,7 @@ async function spooled(ids: string[], answers: number[], onPost: () => void = ()
       },
     },
     now: () => NOW,
+    unreported: () => undefined,
     refused: (heard) => {
       refused.push(heard);
     },
@@ -681,10 +682,10 @@ describe("passWith on the real outcomes' spool (16.18 4i-5)", () => {
   it("a second ReleaseOutcomes for the same state throws sealed-holder-release-twice (w4)", async () => {
     const s = await spooled([], []);
     const again = (): ReleaseOutcomes =>
-      new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: s.state, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined, held: () => undefined });
+      new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: s.state, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined, held: () => undefined, unreported: () => undefined });
     expect(thrownBy(again)).toMatchObject({ code: "sealed-holder-release-twice" });
     const other = await holderState();
-    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: other, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined, held: () => undefined })).not.toThrow();
+    expect(() => new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state: other, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.reject(new Error("not sent in this test")) }, now: () => NOW, refused: () => undefined, held: () => undefined, unreported: () => undefined })).not.toThrow();
   });
 });
 

@@ -473,6 +473,25 @@ export function takeCallerValue(
   return { ok: true, value };
 }
 
+/**
+ * Releases `holder` released into an `endpoint` sink, requested between `from` and `until`, for which the host holds no
+ * report (issue #411, doctor `sealed-holder-release-unreported`): a report still in the holder's spool, one it dropped,
+ * or an endpoint that failed, which sends none (c1). Oldest first. By `requested_at`, the host's own time, not the
+ * outcome's `decided_at` from the holder's clock (a holder whose clock runs far behind would never be seen); the host
+ * writes it as `toISOString()` only, so a text comparison with bounds of the same form is exact and takes the index
+ * `sealed_release_requested`.
+ */
+export function unreportedReleases(db: Db, holder: string, from: Date, until: Date): { id: string; requestedAt: string }[] {
+  const rows = db
+    .prepare(
+      `SELECT r.id, r.requested_at FROM sealed_release r JOIN sealed_release_outcome o ON o.release_id = r.id LEFT JOIN sealed_release_delivery d ON d.release_id = r.id
+        WHERE r.requested_at >= ? AND r.requested_at <= ? AND o.outcome = 'released' AND o.holder_id = ? AND r.sink LIKE 'endpoint:%' AND d.release_id IS NULL
+        ORDER BY r.requested_at, r.id`,
+    )
+    .all(from.toISOString(), until.toISOString(), holder) as { id: string; requested_at: string }[];
+  return rows.map((row) => ({ id: row.id, requestedAt: row.requested_at }));
+}
+
 const storedReport = (db: Db, id: string): Stored | undefined =>
   db.prepare("SELECT statement, signature FROM sealed_release_delivery WHERE release_id = ?").get(id) as Stored | undefined;
 

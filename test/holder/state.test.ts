@@ -60,6 +60,18 @@ describe("the lock names its process and boot (coordinator 2026-11-12, variant B
     expect(readdirSync(dir).filter((name) => name.startsWith("lock") || name.startsWith(".lock"))).toEqual([]);
   });
 
+  it("after a crash that cut the event spool's last line, sealed-holder-lock-cleared is a line of its own (R7 of the #413 review)", () => {
+    const dir = stateDir();
+    lockOf(dir, stale);
+    const cut = '{"v":1,"code":"sealed-holder-alarms","cut by an invented cra';
+    writeFileSync(join(dir, "spool", SPOOL_FILE), `${readFileSync(join(dir, "spool", SPOOL_FILE), "utf8")}${cut}`, { mode: 0o600 });
+    openState(input(dir, { host: now() })).release();
+    const lines = readSpool(dir, SPOOL_FILE);
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toBe(cut);
+    expect((JSON.parse(lines[2] ?? "{}") as { code: string }).code).toBe("sealed-holder-lock-cleared");
+  });
+
   it("a lock of the same boot stays busy (a crash in this boot needs a person)", () => {
     const dir = stateDir();
     lockOf(dir, lockText("machine-a", "boot-now"));
