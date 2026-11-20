@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { ScopeName } from "../domain/schemas.js";
-import { ApprovalRerunAnswer } from "../trust/rerun-schemas.js";
+import { ApprovalRerunAnswer, BrakeReleaseAnswer } from "../trust/rerun-schemas.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandUsageError, emit, EXIT, visible } from "./cli-io.js";
@@ -31,6 +31,27 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
+/**
+ * `groundnote approval brake release <scope> --as <email> --reason <text> [--json]` (D458): a person lifts the engaged
+ * sample brake until the next wrong verdict, through the ops route. `--as` names their own person grant with `decide`.
+ */
+const brakeRelease: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, as: { type: "string" }, reason: { type: "string" } } });
+  // The CLI reads two words as a command, so `release` is the first argument of `approval brake`.
+  const [action, ...rest] = positionals;
+  if (action !== "release") throw new CommandUsageError("groundnote approval brake needs: release <scope>");
+  const scope = ScopeName.safeParse(one(rest, "<scope>"));
+  if (!scope.success) throw new CommandUsageError("a valid scope name is required");
+  if (values.as === undefined) throw new CommandUsageError("--as <email> names your own person grant with decide");
+  if (values.reason === undefined || values.reason.trim() === "") throw new CommandUsageError("--reason <text> says why the brake may be released");
+  const answer = BrakeReleaseAnswer.parse(await callOps(ops, "approvalBrakeRelease", { params: { scope: scope.data }, body: { as: values.as, reason: values.reason } }));
+  emit(io, values.json, answer, () => {
+    io.stderr(`brake of ${answer.scope} released at ${answer.released_at} (${String(answer.wrong)} of ${String(answer.judged)} judged were wrong); the next wrong verdict engages it again\n`);
+  });
+  return EXIT.ok;
+};
+
 export const APPROVAL_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "approval rerun": approvalRerun,
+  "approval brake": brakeRelease,
 };

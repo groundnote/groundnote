@@ -49,7 +49,15 @@ describe("approval config", () => {
       model_classifier: false,
       digest: null,
       proposal_ttl_days: 14,
+      auto_sample: { size: 10 },
     });
+  });
+
+  it("D458: auto_sample.size is 1 to 50, strict; the brake has no key in the config", () => {
+    expect(parseConfig(withApproval({ mode: "autonomous", auto_sample: { size: 50 } })).approval?.auto_sample).toEqual({ size: 50 });
+    for (const auto_sample of [{ size: 0 }, { size: 51 }, { size: 10, wrong_share: 0.5 }]) {
+      expect(() => parseConfig(withApproval({ mode: "autonomous", auto_sample })), JSON.stringify(auto_sample)).toThrow();
+    }
   });
 
   it("takes proposal_ttl_days from 1 to 365 or null for never, and refuses the rest (D393)", () => {

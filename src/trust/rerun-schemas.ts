@@ -45,3 +45,12 @@ export const ApprovalRerunAnswer = z
   })
   .strict();
 export type ApprovalRerunAnswer = z.infer<typeof ApprovalRerunAnswer>;
+
+/** The body of `POST /ops/approval/:scope/brake/release` (D458): an active person grant with `decide` and the reason. */
+export const BrakeReleaseRequest = z.object({ as: z.email(), reason: z.string().trim().min(1).max(1000) }).strict();
+
+/** The answer of a release of the sample brake (`groundnote approval brake release`). */
+export const BrakeReleaseAnswer = z
+  .object({ scope: ScopeName, released_at: z.iso.datetime(), judged: z.number().int().nonnegative(), wrong: z.number().int().nonnegative() })
+  .strict();
+export type BrakeReleaseAnswer = z.infer<typeof BrakeReleaseAnswer>;

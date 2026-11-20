@@ -500,7 +500,7 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     if (!first.ok) throw new Error(JSON.stringify(first.refusal));
     const trust = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
     const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", trust).map((ask) => ({ bases: ask.bases, holds: ask.holds }));
-    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     expect(shown()).toEqual([{ bases: ["self-no-sighting"], holds: false }]);
     expect(await page()).toContain("No trust ground carries it: the mail was not seen in the operator&#39;s Sent folder.");
     sentLater(db);

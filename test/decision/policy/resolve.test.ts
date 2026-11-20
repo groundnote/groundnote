@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApprovalConfig, effectivePolicy } from "../../../src/config/approval.js";
 import { classifyFacts, DUE_PATTERN, type Classification, type SourceFacts } from "../../../src/decision/policy/classify.js";
 import { resolveWithLimit } from "../../../src/decision/policy/intake.js";
-import { NO_CONFLICT_READ, resolve, type GroundAnswer } from "../../../src/decision/policy/resolve.js";
+import { NO_BRAKE_READ, NO_CONFLICT_READ, resolve, type GroundAnswer } from "../../../src/decision/policy/resolve.js";
 import { RULESET } from "../../../src/decision/policy/ruleset.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
 import { hasOpenConflict } from "../../../src/trust/grounds.js";
@@ -30,13 +30,13 @@ const policy = (mode: string, extra: Record<string, unknown> = {}) => effectiveP
 
 describe("row 2b: an open conflict holds an adoption by mode or class", () => {
   it.each(["autonomous", "classified"])("holds in mode %s with reason contradiction and basis open-conflict", (mode) => {
-    expect(resolve(NEUTRAL, policy(mode), false, null, CONFLICTED)).toEqual({ outcome: "review", reasons: ["contradiction"], basis: "open-conflict", mode });
+    expect(resolve(NEUTRAL, policy(mode), false, null, CONFLICTED, NO_BRAKE_READ)).toEqual({ outcome: "review", reasons: ["contradiction"], basis: "open-conflict", mode });
   });
 
   it("comes before mode manual, a class set to review and the daily limit", () => {
-    expect(resolve(NEUTRAL, policy("manual"), true, null, CONFLICTED)).toMatchObject({ basis: "open-conflict", reasons: ["contradiction"] });
+    expect(resolve(NEUTRAL, policy("manual"), true, null, CONFLICTED, NO_BRAKE_READ)).toMatchObject({ basis: "open-conflict", reasons: ["contradiction"] });
     const pricing: Classification = { ...NEUTRAL, classes: ["pricing"] };
-    expect(resolve(pricing, policy("autonomous", { scopes: { acme: { mode: "autonomous", classes: { pricing: "review" } } } }), false, null, CONFLICTED)).toMatchObject({ basis: "open-conflict" });
+    expect(resolve(pricing, policy("autonomous", { scopes: { acme: { mode: "autonomous", classes: { pricing: "review" } } } }), false, null, CONFLICTED, NO_BRAKE_READ)).toMatchObject({ basis: "open-conflict" });
   });
 
   it("leaves a mandatory exception (row 2) and a trust ground (row 2a) as they are, and never asks there", () => {
@@ -46,14 +46,14 @@ describe("row 2b: an open conflict holds an adoption by mode or class", () => {
       return true;
     };
     const excepted: Classification = { ...NEUTRAL, exceptions: ["payment"] };
-    expect(resolve(excepted, policy("autonomous"), false, null, question)).toMatchObject({ basis: "exception:payment", reasons: ["payment"] });
-    expect(resolve(NEUTRAL, policy("autonomous"), false, SELF, question)).toMatchObject({ outcome: "auto", basis: "trust-operator-self" });
+    expect(resolve(excepted, policy("autonomous"), false, null, question, NO_BRAKE_READ)).toMatchObject({ basis: "exception:payment", reasons: ["payment"] });
+    expect(resolve(NEUTRAL, policy("autonomous"), false, SELF, question, NO_BRAKE_READ)).toMatchObject({ outcome: "auto", basis: "trust-operator-self" });
     expect(asked).toEqual([]);
   });
 
   it("adopts as before without a conflict, and reports the failing ground beside the hold", () => {
-    expect(resolve(NEUTRAL, policy("autonomous"), false, null, NO_CONFLICT_READ)).toMatchObject({ outcome: "auto", basis: "mode-autonomous" });
-    expect(resolve(NEUTRAL, policy("autonomous"), false, { holds: false, basis: "self-conflict" }, CONFLICTED)).toEqual({
+    expect(resolve(NEUTRAL, policy("autonomous"), false, null, NO_CONFLICT_READ, NO_BRAKE_READ)).toMatchObject({ outcome: "auto", basis: "mode-autonomous" });
+    expect(resolve(NEUTRAL, policy("autonomous"), false, { holds: false, basis: "self-conflict" }, CONFLICTED, NO_BRAKE_READ)).toEqual({
       outcome: "review",
       reasons: ["contradiction"],
       basis: "open-conflict",
@@ -66,7 +66,7 @@ describe("row 2b: an open conflict holds an adoption by mode or class", () => {
     const db = oneKeyScope(1);
     const proposed = "acme-0002";
     expect(hasOpenConflict(db, proposed)).toBe(true);
-    const context = { approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_per_day: 20 }), zone: "Europe/Berlin", now: NOW, onLimit: () => undefined, ground: null };
+    const context = { approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_per_day: 20 }), zone: "Europe/Berlin", now: NOW, onLimit: () => undefined, onBrake: () => undefined, ground: null };
     expect(resolveWithLimit(db, NEUTRAL, "acme", proposed, context)).toMatchObject({ outcome: "review", reasons: ["contradiction"], basis: "open-conflict" });
 
     const { acme } = searchScopes();
@@ -78,18 +78,18 @@ describe("row 2b: an open conflict holds an adoption by mode or class", () => {
 
 describe("row 4a: a commitment with a due date holds an adoption by mode or class", () => {
   it.each(["autonomous", "classified"])("holds in mode %s with reason mode and basis mode-hold:due", (mode) => {
-    expect(resolve(DUE, policy(mode), false, null, NO_CONFLICT_READ)).toEqual({ outcome: "review", reasons: ["mode"], basis: "mode-hold:due", mode });
+    expect(resolve(DUE, policy(mode), false, null, NO_CONFLICT_READ, NO_BRAKE_READ)).toEqual({ outcome: "review", reasons: ["mode"], basis: "mode-hold:due", mode });
   });
 
   it("comes after mode manual and a class set to review, and before the daily limit", () => {
-    expect(resolve(DUE, policy("manual"), false, null, NO_CONFLICT_READ)).toMatchObject({ basis: "mode-manual" });
+    expect(resolve(DUE, policy("manual"), false, null, NO_CONFLICT_READ, NO_BRAKE_READ)).toMatchObject({ basis: "mode-manual" });
     const pricing: Classification = { ...DUE, classes: ["pricing"] };
-    expect(resolve(pricing, policy("autonomous", { scopes: { acme: { mode: "autonomous", classes: { pricing: "review" } } } }), false, null, NO_CONFLICT_READ)).toMatchObject({ basis: "class-review:pricing" });
-    expect(resolve(DUE, policy("autonomous"), true, null, NO_CONFLICT_READ)).toMatchObject({ basis: "mode-hold:due" });
+    expect(resolve(pricing, policy("autonomous", { scopes: { acme: { mode: "autonomous", classes: { pricing: "review" } } } }), false, null, NO_CONFLICT_READ, NO_BRAKE_READ)).toMatchObject({ basis: "class-review:pricing" });
+    expect(resolve(DUE, policy("autonomous"), true, null, NO_CONFLICT_READ, NO_BRAKE_READ)).toMatchObject({ basis: "mode-hold:due" });
   });
 
   it("is no mandatory exception: a trust ground still adopts the operator's own deadline", () => {
-    expect(resolve(DUE, policy("manual"), false, SELF, NO_CONFLICT_READ)).toMatchObject({ outcome: "auto", basis: "trust-operator-self", trust: "operator-self" });
+    expect(resolve(DUE, policy("manual"), false, SELF, NO_CONFLICT_READ, NO_BRAKE_READ)).toMatchObject({ outcome: "auto", basis: "trust-operator-self", trust: "operator-self" });
   });
 });
 
@@ -125,5 +125,35 @@ describe("classify() names a commitment with a due date (due@P)", () => {
   it("stores none for a commitment without a due date and for a rule", () => {
     expect(classifyFacts(request("commitment", commitment("none")), source, [], approval).patterns).not.toContain(DUE_PATTERN);
     expect(classifyFacts(request("rule", undefined), source, [], approval).patterns).not.toContain(DUE_PATTERN);
+  });
+});
+
+describe("row 4b: the engaged sample brake holds an adoption by mode or class (D458)", () => {
+  const BRAKED = (): boolean => true;
+
+  it.each(["autonomous", "classified"])("holds in mode %s with reason mode and basis sample-brake", (mode) => {
+    expect(resolve(NEUTRAL, policy(mode), false, null, NO_CONFLICT_READ, BRAKED)).toEqual({ outcome: "review", reasons: ["mode"], basis: "sample-brake", mode });
+  });
+
+  it("comes after rows 2b, 3, 4 and 4a and before the daily limit", () => {
+    expect(resolve(NEUTRAL, policy("autonomous"), false, null, CONFLICTED, BRAKED)).toMatchObject({ basis: "open-conflict" });
+    expect(resolve(NEUTRAL, policy("manual"), false, null, NO_CONFLICT_READ, BRAKED)).toMatchObject({ basis: "mode-manual" });
+    const pricing: Classification = { ...NEUTRAL, classes: ["pricing"] };
+    expect(resolve(pricing, policy("autonomous", { scopes: { acme: { mode: "autonomous", classes: { pricing: "review" } } } }), false, null, NO_CONFLICT_READ, BRAKED)).toMatchObject({
+      basis: "class-review:pricing",
+    });
+    expect(resolve(DUE, policy("autonomous"), false, null, NO_CONFLICT_READ, BRAKED)).toMatchObject({ basis: "mode-hold:due" });
+    expect(resolve(NEUTRAL, policy("autonomous"), true, null, NO_CONFLICT_READ, BRAKED)).toMatchObject({ basis: "sample-brake" });
+  });
+
+  it("never touches a mandatory exception or a trust ground (row 2a), and is not asked there", () => {
+    const asked: string[] = [];
+    const question = (): boolean => {
+      asked.push("asked");
+      return true;
+    };
+    expect(resolve({ ...NEUTRAL, exceptions: ["quality-gate"] }, policy("autonomous"), false, null, NO_CONFLICT_READ, question)).toMatchObject({ basis: "exception:quality-gate" });
+    expect(resolve(NEUTRAL, policy("autonomous"), false, SELF, NO_CONFLICT_READ, question)).toMatchObject({ outcome: "auto", basis: "trust-operator-self" });
+    expect(asked).toEqual([]);
   });
 });

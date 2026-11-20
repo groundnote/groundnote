@@ -6,7 +6,8 @@ import { approvalUrl } from "../domain/proposals.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { basisOf, conflictsOf, exceptionsOf, heldFromDefaultView, trustOf, type HeadStatus } from "./level.js";
 import { usesInScope, useWindowStart, type RuleUses } from "./uses.js";
-import { WEEKLY_MAX, WeeklyList, type WeeklyItem } from "./weekly-schemas.js";
+import { brakeOf, sampledSince, SAMPLE_BRAKE, MS_PER_DAY, type SampledRow } from "./sample.js";
+import { WEEKLY_MAX, WeeklyList, type BrakeState, type SampleItem, type WeeklyItem } from "./weekly-schemas.js";
 
 interface CurrentRow {
   rule_id: string;
@@ -88,6 +89,58 @@ function itemOf(candidate: Candidate, keyed: KeyedReader, publicUrl: string): We
   };
 }
 
+/** The sampled version as the person judges it: statement, quote and source of the version the policy confirmed. */
+function sampleItemOf(scope: string, db: Db, sampled: SampledRow, keyed: KeyedReader, publicUrl: string): SampleItem | null {
+  const row = db
+    .prepare(
+      `SELECT v.rule_id, v.version, c.status, v.kind, v.statement, v.quote, v.source_id, s.link AS source_link
+         FROM rule_version v JOIN current_version c ON c.rule_id = v.rule_id LEFT JOIN current_source s ON s.id = v.source_id
+        WHERE v.rule_id = ? AND v.version = ?`,
+    )
+    .get(sampled.rule_id, sampled.version) as (Omit<CurrentRow, "said_at"> & { status: string }) | undefined;
+  if (row === undefined || tombstoneOf(db, ruleRef(row.rule_id)) !== undefined || tombstoneOf(db, sourceRef(row.source_id)) !== undefined) return null;
+  const current = { ...row, version: sampled.version, status: row.status };
+  const trust = trustOf(row.status as HeadStatus, basisOf(db, current), conflictsOf(db, row.rule_id, "default", keyed), exceptionsOf(db, current));
+  return {
+    ref: ruleRef(row.rule_id, sampled.version),
+    scope,
+    kind: row.kind,
+    trust,
+    statement: row.statement,
+    quote: row.quote,
+    source: { kind: sourceKindOf(row.source_id) ?? "manual", id: row.source_id, link: row.source_link },
+    adopted_at: sampled.adopted_at,
+    week: sampled.week,
+    verdict: sampled.verdict,
+    approval_url: approvalUrl(publicUrl, row.rule_id),
+  };
+}
+
+/**
+ * The items of the newest sample of each scope file drawn in the brake window, and the brake of each (D458). Older items
+ * still count for the brake; `doctor` names those left open (`approval-sample`).
+ */
+function samplesOf(files: readonly { scope: string; db: Db }[], now: Date, publicUrl: string): { sample: SampleItem[]; brakes: BrakeState[] } {
+  const since = new Date(now.getTime() - SAMPLE_BRAKE.window_days * MS_PER_DAY);
+  const sample: SampleItem[] = [];
+  const brakes: BrakeState[] = [];
+  for (const { scope, db } of files) {
+    const all = sampledSince(db, since);
+    const newest = all[0]?.week;
+    const rows = all.filter((row) => row.week === newest);
+    if (rows.length > 0) {
+      const keyed = scopeKeyedReader(db);
+      for (const sampled of rows) {
+        const item = sampleItemOf(scope, db, sampled, keyed, publicUrl);
+        if (item !== null) sample.push(item);
+      }
+    }
+    const { engaged, judged, wrong, wrong_by_ground } = brakeOf(db, now);
+    brakes.push({ scope, engaged, judged, wrong, wrong_by_ground });
+  }
+  return { sample, brakes };
+}
+
 /**
  * The weekly list of §17.7 over the scope files given (one for the ops route, those of the grant's scope check for
  * `trust_weekly`): at most {@link WEEKLY_MAX} statements of level `unconfirmed` or `conflict` that were used in the
@@ -114,5 +167,6 @@ export function weeklyList(files: readonly { scope: string; db: Db }[], now: Dat
     until: now.toISOString(),
     scopes: files.map(({ scope }) => scope),
     items,
+    ...samplesOf(files, now, publicUrl),
   });
 }

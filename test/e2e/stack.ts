@@ -40,6 +40,7 @@ import { randomSecret } from "../support/secrets.js";
 import { NO_STAGES } from "../../src/search/search.js";
 import { memoryOps } from "../../src/memory/ops.js";
 import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
+import { releaseBrake } from "../../src/decision/policy/sample.js";
 import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -178,6 +179,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
             { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating },
             { ...request, startedBy: "ops" },
           ),
+        releaseBrake,
       },
     keyDir,
       feeders,

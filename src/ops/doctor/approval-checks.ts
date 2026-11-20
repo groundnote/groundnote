@@ -1,6 +1,6 @@
 import { effectivePolicy, internalParticipantsOf, type ApprovalConfig } from "../../config/approval.js";
 import type { Finding, OpsStatus } from "../schemas.js";
-import { ok, skip, warn } from "./checks.js";
+import { fail, ok, skip, warn } from "./checks.js";
 
 /**
  * `operator-mailboxes` (architecture.md §17.9 S2, option B of 2026-11-19): the operator's declaration that only a person
@@ -57,4 +57,30 @@ export function checkProposalExpiry(status: OpsStatus | undefined): Finding {
   const parts = counted.map((s) => `${s.scope} ${String(s.proposals_expiring)}`).join(", ");
   const message = `${String(total)} proposals expire at the next tick (${parts}); /approval/expired brings one back`;
   return total === 0 ? ok("approval-expiry", message) : warn("approval-expiry", message, "set approval.proposal_ttl_days: null to keep them in the queues, or decide them first");
+}
+
+/** `approval-sample` (D458): drawn items a person has left open longer than 14 days; silence never brakes. */
+export function checkAutoSample(status: OpsStatus | undefined): Finding {
+  if (status === undefined) return skip("approval-sample", "the service did not answer (see ops-listener)");
+  const read = status.scopes.filter((s) => s.auto_sample !== undefined);
+  if (read.length === 0) return skip("approval-sample", "no open scope reports a sample");
+  const overdue = read.filter((s) => (s.auto_sample?.open_overdue ?? 0) > 0);
+  if (overdue.length === 0) return ok("approval-sample", "no sample item open longer than 14 days");
+  const parts = overdue.map((s) => `${s.scope} ${String(s.auto_sample?.open_overdue ?? 0)}`).join(", ");
+  return warn("approval-sample", `sample items open longer than 14 days: ${parts}`, "judge them on /approval/asks?scope=<scope>: Right or Wrong");
+}
+
+/** `approval-brake` (D458): red while a scope's sample brake holds every adoption by mode or class. */
+export function checkSampleBrake(status: OpsStatus | undefined): Finding {
+  if (status === undefined) return skip("approval-brake", "the service did not answer (see ops-listener)");
+  const read = status.scopes.filter((s) => s.auto_sample !== undefined);
+  if (read.length === 0) return skip("approval-brake", "no open scope reports a sample");
+  const engaged = read.filter((s) => s.auto_sample?.brake.engaged === true);
+  if (engaged.length === 0) return ok("approval-brake", "no sample brake engaged");
+  const parts = engaged.map((s) => `${s.scope} (${String(s.auto_sample?.brake.wrong ?? 0)} of ${String(s.auto_sample?.brake.judged ?? 0)} wrong)`).join(", ");
+  return fail(
+    "approval-brake",
+    `the sample brake holds every adoption by mode or class in ${parts}`,
+    "look at the wrong items on /approval/asks, fix the approval settings, then groundnote approval brake release <scope> --as <your email> --reason <text>",
+  );
 }

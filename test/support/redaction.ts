@@ -206,7 +206,7 @@ export function redactionScope(): Db {
 /**
  * An approval rerun of scope 0066 (D455) that adopted `acme-0005` of the mail by mode: the proposed copy
  * `policy-rerun:reclassify`, its `auto` classification, the confirmed version and decision `adopt()` writes, the run and
- * its adoption row.
+ * its adoption row; the weekly sample that drew it and a release of the brake.
  */
 function seedApprovalRerun(db: Db): void {
   insert(db, "rule", ruleRow(5));
@@ -224,6 +224,10 @@ function seedApprovalRerun(db: Db): void {
   });
   const run = insert(db, "approval_rerun", { started_at: AT, started_by: "ops", after_seq: 0, mode: "autonomous", ruleset: "r15" });
   insert(db, "approval_rerun_adoption", { run_id: Number(run.lastInsertRowid), rule_id: "acme-0005", version: 3, decision_id: Number(decision.lastInsertRowid) });
+  // The weekly sample of scope 0067 (D458) drew that adoption; a person released a brake.
+  const sample = insert(db, "auto_sample", { week: "2026-W45", drawn_at: AT, population: 1, size: 10 });
+  insert(db, "auto_sample_item", { sample_id: Number(sample.lastInsertRowid), rule_id: "acme-0005", version: 3, decision_id: Number(decision.lastInsertRowid) });
+  insert(db, "sample_brake_release", { released_at: AT, released_by: "person:1", released_by_identity: "anna@example.org", reason: "settings checked" });
 }
 
 export function tombstone(db: Db, target: string, category = "erasure-request"): void {

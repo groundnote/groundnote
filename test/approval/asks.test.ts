@@ -6,6 +6,8 @@ import type { Db } from "../../src/db/connection.js";
 import type { Grant, Right } from "../../src/db/ops-store.js";
 import { adopt } from "../../src/decision/policy/adopt.js";
 import { retract } from "../../src/decision/policy/retract.js";
+import { drawSample } from "../../src/decision/policy/sample.js";
+import { sampledSince } from "../../src/trust/sample.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import { openAsk } from "../../src/trust/asks.js";
 import { usesOf, usesOfRules } from "../../src/trust/uses.js";
@@ -351,5 +353,50 @@ describe("usesOfRules counts like usesOf (§17.7)", () => {
     const many = usesOfRules(s.acme, ids, NOW, ZONE);
     expect(ids.map((id) => many.get(id))).toEqual(ids.map((id) => usesOf(s.acme, id, NOW, ZONE)));
     expect(ids.map((id) => many.get(id))).toEqual([2, 1, 0, 0, 1, 0]);
+  });
+});
+
+describe("the weekly sample on the asks page (D458)", () => {
+  /** acme-0004 adopted by mode a week before NOW and drawn by the tick of NOW's week. */
+  async function sampled(): Promise<Setup> {
+    const s = await setup();
+    const before = new Date(NOW.getTime() - 7 * 24 * HOUR);
+    const classified = insert(s.acme, "classification", { rule_id: "acme-0004", version: 1, ruleset: "r1", mode: "autonomous", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "internal", sender_basis: "domain", model: null, outcome: "auto", reasons: "[]", basis: "mode-autonomous", classified_at: before.toISOString() });
+    s.acme.transaction(() => adopt(s.acme, "acme-0004", { id: Number(classified.lastInsertRowid), ruleset: "r1", mode: "autonomous" }, { now: before, lexical: DEFAULT_OPTIONS, release: undefined }))();
+    expect(drawSample(s.acme, { size: 10, zone: ZONE, now: NOW })).toMatchObject({ population: 1, drawn: 1 });
+    return s;
+  }
+
+  const decision = async (s: Setup, fields: Record<string, string>, options: { email?: string; origin?: string } = {}): Promise<Response> =>
+    s.f.app.request("/v1/rules/acme-0004/decision", {
+      method: "POST",
+      headers: { "cf-access-jwt-assertion": await s.f.sign({ email: options.email ?? ANNA }, { aud: AUD.approval }), "content-type": "application/x-www-form-urlencoded", origin: options.origin ?? PUBLIC_URL },
+      body: new URLSearchParams(fields).toString(),
+    });
+
+  it("shows the drawn adoption with Right and Wrong forms; a person's Right through the form makes the verdict right", async () => {
+    const s = await sampled();
+    const page = await (await s.get("/approval/asks?scope=acme")).text();
+    const block = page.slice(page.indexOf('id="sample"'), page.indexOf('id="weekly"'));
+    expect(block).toContain('<li data-rule="acme-0004" data-verdict="open">');
+    expect(block).toContain(`<input type="hidden" name="decision" value="review"><input type="hidden" name="version" value="2"><input type="hidden" name="csrf" value="${csrfOf(s)}">`);
+    expect(block).toContain('<input type="hidden" name="decision" value="revoke">');
+    expect(block).toContain("basis <code>policy</code>");
+    // Without the same origin, or as a person without decide, nothing is decided.
+    expect((await decision(s, { decision: "review", version: "2", csrf: csrfOf(s) }, { origin: "https://evil.example.org" })).status).toBe(403);
+    s.f.person(BEN, ["acme"], ["read"]);
+    expect((await decision(s, { decision: "review", version: "2", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
+    expect(sampledSince(s.acme, new Date(0)).map((item) => item.verdict)).toEqual(["open"]);
+    expect((await decision(s, { decision: "review", version: "2", reason: "weekly sample: right", csrf: csrfOf(s) })).status).toBe(303);
+    expect(sampledSince(s.acme, new Date(0)).map((item) => item.verdict)).toEqual(["right"]);
+    const after = await (await s.get("/approval/asks?scope=acme")).text();
+    expect(after).toContain('<li data-rule="acme-0004" data-verdict="right">');
+    expect(after.slice(after.indexOf('id="sample"'), after.indexOf('id="weekly"'))).not.toContain('value="review"');
+  });
+
+  it("marks the sampled rule on /approval/auto", async () => {
+    const s = await sampled();
+    const page = await (await s.get("/approval/auto?scope=acme&since=2026-10-01")).text();
+    expect(page).toContain("Drawn for the weekly sample");
   });
 });

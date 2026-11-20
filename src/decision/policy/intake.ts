@@ -20,6 +20,7 @@ import { adopt } from "./adopt.js";
 import { classify, type Classification } from "./classify.js";
 import { proposalTexts } from "../../domain/kinds/proposal-texts.js";
 import { resolve, type GroundAnswer, type Resolution } from "./resolve.js";
+import { brakeOf, type BrakeReading } from "../../trust/sample.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
@@ -101,24 +102,43 @@ function limitLoggedToday(db: Db, start: Date, end: Date): boolean {
   );
 }
 
+/** Whether a proposal was held by the brake since the wrong verdict that engaged it, so `approval-brake` is logged once. */
+function brakeLoggedSince(db: Db, since: string | null): boolean {
+  return since !== null && db.prepare("SELECT 1 FROM classification WHERE basis = 'sample-brake' AND classified_at >= ? LIMIT 1").get(since) !== undefined;
+}
+
+/** What `resolveWithLimit` tells its caller of; codes and counts only (§13). */
+export interface ResolveNotes {
+  onLimit: (count: number) => void;
+  /** The brake held a proposal; called once per engagement where the caller stores the classification (D458). */
+  onBrake: (brake: Pick<BrakeReading, "judged" | "wrong">) => void;
+}
+
 /**
- * `resolve()` with the scope's daily limit (§12), counted in the instance zone; the first time the
- * limit stops a rule on a day goes to the process log.
+ * `resolve()` with the scope's daily limit (§12), counted in the instance zone, and its sample brake (row 4b, D458),
+ * both read only where their row is reached; the first time the limit stops a rule on a day, and the first proposal an
+ * engaged brake holds, go to the process log. Every path that classifies for an adoption by mode comes here: intake,
+ * the trust follow-up, the approval rerun and the source refresh (step 3b).
  */
 export function resolveWithLimit(
   db: Db,
   classification: Classification,
   scope: string,
   ruleId: string,
-  context: { approval: ApprovalConfig | undefined; zone: string; now: Date; onLimit: (count: number) => void; ground: GroundAnswer | null },
+  context: ResolveNotes & { approval: ApprovalConfig | undefined; zone: string; now: Date; ground: GroundAnswer | null },
 ): Resolution {
   const { start, end } = dayBoundsInZone(todayIn(context.zone, context.now), context.zone);
   const adopted = countAuto(db, start, end);
   const limitReached = adopted >= (context.approval?.max_auto_per_day ?? 0);
   const openConflict = () => hasOpenConflict(db, ruleId);
-  const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached, context.ground, openConflict);
+  let brake: BrakeReading | undefined;
+  const brakeEngaged = (): boolean => (brake ??= brakeOf(db, context.now)).engaged;
+  const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached, context.ground, openConflict, brakeEngaged);
   if (resolution.basis === "daily-limit" && !limitLoggedToday(db, start, end)) {
     context.onLimit(adopted);
+  }
+  if (resolution.basis === "sample-brake" && brake !== undefined && !brakeLoggedSince(db, brake.newest_wrong_at)) {
+    context.onBrake({ judged: brake.judged, wrong: brake.wrong });
   }
   return resolution;
 }
@@ -252,6 +272,11 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
     onLimit: (count) => {
       afterCheck.push(() => {
         context.log.info("approval-daily-limit", { scope: request.scope, count });
+      });
+    },
+    onBrake: (brake) => {
+      afterCheck.push(() => {
+        context.log.info("approval-brake", { scope: request.scope, ...brake });
       });
     },
   });

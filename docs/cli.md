@@ -87,6 +87,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `trust weekly` | `GET /ops/trust/weekly?scope=` | ops token | ops |
 | `trust rerun` | `POST /ops/trust/:scope/rerun` | ops token | ops |
 | `approval rerun` | `POST /ops/approval/:scope/rerun` | ops token | ops |
+| `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -335,6 +336,21 @@ when more remain, `next_after` is the `--after` of the next run. A run that held
 logs nothing, and names what the real run would adopt: run it first. In mode `manual` only a trust ground adopts, and
 the answer says so. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
 expire before the rerun reads it.
+
+### `approval brake release`
+
+```
+groundnote approval brake release <scope> --as <email> --reason <text> [--json]
+```
+
+Releases the sample brake of one scope (approval-modes.md §2 row 4b, D458) through
+`POST /ops/approval/:scope/brake/release`. The brake engages when more than 20 % of at least 5 judged items of the
+weekly samples of the last 28 days were wrong, and then holds every adoption by mode or class (`sample-brake`); trust
+grounds and every other hold stay as they are. `--as` names your own person grant with `decide` on the scope; an agent
+application's e-mail is refused. The reason is secret-scanned and stored with the release, never logged. A release
+lifts the brake until the next wrong verdict; while no brake is engaged it is refused with `brake-not-engaged`. Judge the
+sample on `/approval/asks?scope=<scope>` ("Right" or "Wrong"); `doctor` warns on `approval-sample` while an item is open
+longer than 14 days and fails on `approval-brake` while a brake is engaged.
 
 ### `entity …`
 

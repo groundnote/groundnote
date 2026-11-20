@@ -11,7 +11,8 @@ import { z } from "zod";
 import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
 import { weeklyList } from "../trust/weekly.js";
-import { ApprovalRerunRequest, TrustRerunRequest, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
+import { ApprovalRerunRequest, BrakeReleaseRequest, TrustRerunRequest, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
+import { sampleFacts, type ReleaseOutcome } from "../trust/sample.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -127,6 +128,8 @@ export interface OpsDeps {
     rerun: (db: Db, scope: string, after: number) => TrustRerunAnswer;
     /** The approval rerun of one open scope (approval-modes.md §2, third exception, `POST /ops/approval/:scope/rerun`). */
     approvalRerun: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => ApprovalRerunAnswer;
+    /** A person's release of the sample brake of one open scope (D458, `POST /ops/approval/:scope/brake/release`). */
+    releaseBrake: (db: Db, request: { grantId: string; identity: string; reason: string; now: Date }) => ReleaseOutcome;
   };
 }
 
@@ -309,6 +312,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         proven_key_id: deps.ops.provenKey(scope)?.keyId ?? null,
         redaction: redactionOf(scope, created, reason),
         ...(deps.expiring === undefined || !created || reason !== null ? {} : { proposals_expiring: deps.expiring(deps.scopes.open(scope)) }),
+        ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now()) }),
       };
     });
     return {
@@ -821,6 +825,38 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
     deps.scopes.recordWrite(scope.data);
     deps.log.info("approval-rerun", { scope: scope.data, run: answer.run, after: request.data.after, examined: answer.examined, adopted: answer.adopted.length, next_after: answer.next_after });
     return c.json(answer, 200);
+  });
+
+  // A person's release of the engaged sample brake (D458): `as` names an active person grant with `decide` and the scope,
+  // never an agent application's e-mail, as for an attest; it lifts the brake until the next wrong verdict.
+  app.post("/ops/approval/:scope/brake/release", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const body = await readJson(c);
+    const parsed = body.ok ? BrakeReleaseRequest.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const named = attestingGrant(deps, parsed.data.as, scope.data);
+    if (!named.ok) {
+      deps.log.warn("approval-brake-release-refused", { scope: scope.data, code: named.code });
+      return fail(named.status, named.code);
+    }
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    const now = deps.now();
+    const before = sampleFacts(db, now).brake;
+    const outcome = deps.trust.releaseBrake(db, { grantId: named.grant.id, identity: named.grant.identity, reason: parsed.data.reason, now });
+    if (!outcome.ok) {
+      deps.log.info("approval-brake-release-refused", { scope: scope.data, code: outcome.code });
+      return fail(outcome.status, outcome.code);
+    }
+    deps.scopes.recordWrite(scope.data);
+    deps.log.info("approval-brake-release", { scope: scope.data, grant: named.grant.id, judged: before.judged, wrong: before.wrong });
+    return c.json({ scope: scope.data, released_at: outcome.released_at, judged: before.judged, wrong: before.wrong }, 200);
   });
 }
 
