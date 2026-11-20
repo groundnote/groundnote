@@ -62,7 +62,8 @@ import {
   PD_PHONE_MIN_DIGITS,
   PD_PHONE_WORD,
   PD_PHONE_WORD_WINDOW,
-  DOUBT_SKIPPED_FIELDS,
+  NEAR_DOUBTS,
+  SOURCE_LINK_SKIPPED_DOUBTS,
   EXTERNAL_NEAR_HEAD_KINDS,
   EXTERNAL_NEAR_MAIL_LINES,
   EXTERNAL_NEAR_SEGMENTS,
@@ -149,10 +150,12 @@ export interface SourceFacts {
   hasUnreadableAttachment: boolean;
   /**
    * The source around every place of the quote (r12, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`
-   * and, since r16, the text doubts of S; the injection scan and `scan-truncated` still read `texts`. Absent where the
-   * quote was located nowhere, or the search did not complete: then all of `texts` counts.
+   * and, since r16, the `NEAR_DOUBTS` of S; the injection scan and the other doubts still read `texts`. Absent where
+   * the quote was located nowhere, or the search did not complete: then all of `texts` counts.
    */
   near?: ScanText[];
+  /** The stored link of the source (r16): a P `link` equal to it raises no `SOURCE_LINK_SKIPPED_DOUBTS`. */
+  link?: string | null;
 }
 
 export interface ClassifyContext {
@@ -351,7 +354,7 @@ function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolea
   return found;
 }
 
-function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean): Scan {
+function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean, skippedDoubts?: (field: string) => readonly string[]): Scan {
   const result: Scan = { patterns: new Set(), detector: new Set(), doubts: new Set() };
   for (const entry of texts) {
     const { field, text } = entry;
@@ -360,19 +363,16 @@ function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: bo
     for (const id of found.detector) result.detector.add(`${id}@${field}`);
     const ignored: readonly ClassPatternId[] = field === "sender" ? SENDER_IGNORED_PATTERNS : [];
     for (const id of found.patterns) if (!ignored.includes(id)) result.patterns.add(id);
-    if (!DOUBT_SKIPPED_FIELDS.includes(field)) for (const doubt of found.doubts) result.doubts.add(doubt);
+    const skipped = skippedDoubts?.(field) ?? [];
+    for (const doubt of found.doubts) if (!skipped.includes(doubt)) result.doubts.add(doubt);
   }
   return result;
 }
 
-/**
- * The doubts of S (r16, issue #410): those of the window N around the quote, as for `external-sensitive`, since a
- * signature, a reply header or an invoice elsewhere in the mail says nothing about the quote; all of S where there is
- * no window. `scan-truncated` stays on all of S: it says the injection scan, which reads all of S, was cut.
- */
+/** The doubts of S (r16, issue #410): `NEAR_DOUBTS` from the window N where there is one, every other doubt from all of S. */
 function sourceDoubts(whole: Scan, window: Scan | null): ReadonlySet<DoubtId> {
   if (window === null) return whole.doubts;
-  return whole.doubts.has("scan-truncated") ? new Set([...window.doubts, "scan-truncated"]) : window.doubts;
+  return new Set([...[...whole.doubts].filter((d) => !NEAR_DOUBTS.includes(d)), ...[...window.doubts].filter((d) => NEAR_DOUBTS.includes(d))]);
 }
 
 /** Text doubts in a fixed order: a scan's doubts carry no order of their own. */
@@ -405,7 +405,8 @@ export function classifyFacts(
   const config = approval ?? DEFAULTS;
   const sender = classifySender(source.sender, senderConfig(config, request.scope));
   const external = sender.sender === "external";
-  const p = scan(proposalTexts(request), config.amount_threshold_eur, true);
+  const storedLink = request.source.link !== null && request.source.link === source.link;
+  const p = scan(proposalTexts(request), config.amount_threshold_eur, true, (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []));
   const s = scan(source.texts, config.amount_threshold_eur, external);
 
   const pPatterns = ordered(p.patterns);
@@ -467,6 +468,7 @@ interface SourceRow {
   title: string | null;
   sender: string | null;
   excerpt: string | null;
+  link: string | null;
 }
 
 type LabelledSegment = WindowSegment & { speaker: string | null };
@@ -519,7 +521,7 @@ export class SourceReads {
 
   stored(): NonNullable<SourceReads["held"]> {
     if (this.held !== undefined) return this.held;
-    const row = this.db.prepare("SELECT kind, feeder, version, title, sender, excerpt FROM current_source WHERE id = ?").get(this.id) as SourceRow | undefined;
+    const row = this.db.prepare("SELECT kind, feeder, version, title, sender, excerpt, link FROM current_source WHERE id = ?").get(this.id) as SourceRow | undefined;
     if (row === undefined) throw new Error("source-missing");
     const texts: ScanText[] = [];
     if (row.title !== null) texts.push({ field: "title", text: row.title });
@@ -606,6 +608,7 @@ export function readSourceFacts(db: Db, request: ProposalRequest, given?: Source
     sender: senderFactsOf(db, row, source.id, speakers),
     texts: [...texts, ...spoken, ...attachments],
     hasUnreadableAttachment: unreadable,
+    link: row.link,
     ...(near === undefined ? {} : { near: [...nearHead(row.kind, texts), ...near] }),
   };
 }

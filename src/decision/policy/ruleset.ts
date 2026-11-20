@@ -16,7 +16,7 @@ export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 export const RULESET = "r16";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "6824908470f12a278239c4a633e4ac1f631a1f6140aaa71a2d99c24f83c083ee";
+export const RULESET_SHA256 = "961f5b70e51d46d38fbf534650211962ad294162c89a4761bad2691b9b5817ca";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -24,8 +24,19 @@ export const SCAN_MAX_CHARS = 200_000;
 /** A possible-duplicate head with at least this coverage is `contra-duplicate` (§5.4, D77). */
 export const DUPLICATE_COVERAGE = 0.8;
 
-/** P fields whose text raises no doubt (r16, issue #410): a source link comes from the source, not the model, and carries ids. */
-export const DOUBT_SKIPPED_FIELDS: readonly string[] = ["link"];
+/**
+ * The doubts a P `link` does not raise when it is the stored link of its source (r16, issue #410): a Notion page id or
+ * a meeting UUID holds about 20 digits. Any other link is set by the caller of `propose()` and raises every doubt, and
+ * the stored one still raises the doubts of script, marks, digit forms and amounts in words.
+ */
+export const SOURCE_LINK_SKIPPED_DOUBTS: readonly string[] = ["digit-run"];
+
+/**
+ * The doubts S raises only in the window N around the quote, where there is one (r16, issue #410): numbers and amounts
+ * elsewhere in a mail (a signature, a reply header, an invoice) say nothing about the quote. The doubts of script, marks,
+ * digit forms and `scan-truncated` cover what the injection detector cannot see through and still read all of S.
+ */
+export const NEAR_DOUBTS: readonly string[] = ["digit-run", "amount-words"];
 
 /** A word for the script doubts: a run of letters, marks and digits (§5.1). */
 export const SCRIPT_WORD = /[\p{L}\p{M}\p{N}]+/gu;
@@ -54,12 +65,12 @@ export const WHOLE_TOKEN_MAX = 4;
 /**
  * r16 (issue #410): words in which the letters of a keyword stand without a compound joint or in another sense, masked
  * before the keyword match: `eingerichtet`, `ausgerichtet` are no `gericht`, `Ankündigung` no `kuendigung`,
- * `Benutzerkonto` and `Arbeitszeitkonto` no `konto`, `festgehalten` no `gehalt`. A keyword still matches inside a word
- * otherwise, since a German compound carries its sense in its head (`Mietkündigung`, `Anzahlung`, `Pauschalpreis`,
+ * `Benutzerkonto`, `Kundenkonto`, `Mailkonto` and `Arbeitszeitkonto` or `Gleitzeitkonto` no `konto`, `festgehalten` no
+ * `gehalt`. A keyword still matches inside a word otherwise, since a German compound carries its sense in its head (`Mietkündigung`, `Anzahlung`, `Pauschalpreis`,
  * `Wartungsvertrag`): which of two same-shaped compounds holds the keyword (`Anzahlung` and `Ankündigung`, `Bankkonto`
  * and `Benutzerkonto`) is a matter of the word, not of its form, so the exceptions are words.
  */
-export const KEYWORD_OTHER_WORDS = ["gerichtet", "ankuendigung", "nutzerkonto", "arbeitszeitkonto", "gehalten"] as const;
+export const KEYWORD_OTHER_WORDS = ["gerichtet", "ankuendigung", "nutzerkonto", "kundenkonto", "mailkonto", "zeitkonto", "gehalten"] as const;
 
 /** The normalized text the keyword lists read: every `KEYWORD_OTHER_WORDS` occurrence becomes `#`, which no keyword holds. */
 export function keywordText(normalizedText: string): string {
@@ -645,7 +656,8 @@ export function rulesetCanonicalJson(): string {
     amount_words: { stems: NUMBER_WORD_STEMS, words: NUMBER_WORDS, currencies: CURRENCY_WORDS, signs: CURRENCY_SIGNS, gap: AMOUNT_WORDS_GAP },
     whole_token_max: WHOLE_TOKEN_MAX,
     keyword_other_words: KEYWORD_OTHER_WORDS,
-    doubt_skipped_fields: DOUBT_SKIPPED_FIELDS,
+    source_link_skipped_doubts: SOURCE_LINK_SKIPPED_DOUBTS,
+    near_doubts: NEAR_DOUBTS,
     scan_max_chars: SCAN_MAX_CHARS,
     duplicate_coverage: DUPLICATE_COVERAGE,
     one_off: {
