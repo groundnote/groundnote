@@ -50,6 +50,10 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   // approval-modes.md §2, D455: the approval reruns and their adoptions; ids, enums, a ruleset id and a time, no text.
   approval_rerun: ["started_at", "started_by", "mode", "ruleset"],
   approval_rerun_adoption: ["rule_id"],
+  // D458: the weekly samples, their items and the releases of the brake; ids, counts, times and the operator's own reason.
+  auto_sample: ["week", "drawn_at"],
+  auto_sample_item: ["rule_id"],
+  sample_brake_release: ["released_at", "released_by", "released_by_identity", "reason"],
   secret_finding: ["source_id", "ruleset", "patterns", "grant_id", "channel", "found_at"],
   redaction: ["id", "target", "category", "decided_by", "decided_by_identity", "redacted_at"],
   redaction_seal: [],

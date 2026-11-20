@@ -87,7 +87,7 @@ function run(s: Scope, request: ProposalRequest, config: ApprovalConfig | undefi
     search: SETTINGS,
     approval: config,
     feeders: [],
-    release: undefined, log: jsonLogger((line) => s.logs.push(line), () => now),
+    release: undefined, agentEmails: new Set<string>(), log: jsonLogger((line) => s.logs.push(line), () => now),
   });
 }
 
@@ -316,7 +316,7 @@ describe("the readings of a file from before migration 0010", () => {
       search: SETTINGS,
       approval: undefined,
       feeders: [],
-      release: undefined, log: jsonLogger((line) => s.logs.push(line), () => NOW),
+      release: undefined, agentEmails: new Set<string>(), log: jsonLogger((line) => s.logs.push(line), () => NOW),
     });
   }
 

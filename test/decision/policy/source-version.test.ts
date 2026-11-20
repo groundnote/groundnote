@@ -56,7 +56,7 @@ function scope(opened: Stores[], supportOn = false, trusted = false) {
   };
   const byAgent = async (quote: string) => port.propose({ ...base(quote, "2026-01-05T09:00:00Z"), origin: { by: "agent", grant: "grant-1", can_read: true } });
   const refresh = (text: string): void => {
-    const result = storeAndRefresh(db, (trusted ? trustedMail : mail)(text), { feeder: FEEDER, now: NOW, search: SETTINGS, approval: trusted ? AUTONOMOUS : undefined, release: undefined, log: silentLog });
+    const result = storeAndRefresh(db, (trusted ? trustedMail : mail)(text), { feeder: FEEDER, now: NOW, search: SETTINGS, approval: trusted ? AUTONOMOUS : undefined, release: undefined, agentEmails: new Set<string>(), log: silentLog });
     if (!result.ok) throw new Error("expected a new version");
   };
   const job = (version: number, profile = "a".repeat(64)): string => {

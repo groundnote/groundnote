@@ -30,7 +30,48 @@ export const WeeklyItem = z
   .strict();
 export type WeeklyItem = z.infer<typeof WeeklyItem>;
 
+/**
+ * One adoption without a person drawn for the weekly sample (D458, architecture.md §17.7): what a person reads before
+ * judging it. `verdict` is read from the decisions after the draw, never stored.
+ */
+export const SampleItem = z
+  .object({
+    ref: RuleRef,
+    scope: ScopeName,
+    kind: Head.shape.kind,
+    trust: Trust,
+    statement: z.string(),
+    quote: z.string(),
+    source: z.object({ kind: Head.shape.source.shape.kind, id: z.string(), link: z.string().nullable() }).strict(),
+    adopted_at: Instant,
+    week: z.string().regex(/^\d{4}-W\d{2}$/),
+    verdict: z.enum(["open", "right", "wrong", "withdrawn"]),
+    approval_url: z.string(),
+  })
+  .strict();
+export type SampleItem = z.infer<typeof SampleItem>;
+
+/** The sample brake of one scope (row 4b): judged and wrong count the adoptions by `policy`, the grounds' wrong apart. */
+export const BrakeState = z
+  .object({
+    scope: ScopeName,
+    engaged: z.boolean(),
+    judged: z.number().int().nonnegative(),
+    wrong: z.number().int().nonnegative(),
+    wrong_by_ground: z.number().int().nonnegative(),
+  })
+  .strict();
+export type BrakeState = z.infer<typeof BrakeState>;
+
 export const WeeklyList = z
-  .object({ since: Instant, until: Instant, scopes: z.array(ScopeName), items: z.array(WeeklyItem).max(WEEKLY_MAX) })
+  .object({
+    since: Instant,
+    until: Instant,
+    scopes: z.array(ScopeName),
+    items: z.array(WeeklyItem).max(WEEKLY_MAX),
+    // The newest sample of each scope file: at most 50 a scope, 20 scope files a call (D458).
+    sample: z.array(SampleItem).max(1000),
+    brakes: z.array(BrakeState),
+  })
   .strict();
 export type WeeklyList = z.infer<typeof WeeklyList>;

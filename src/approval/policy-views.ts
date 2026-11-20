@@ -332,7 +332,9 @@ function revokeForm(a: AutoAdoption, viewer: Viewer): Html {
 function adoptionItem(a: AutoAdoption, viewer: Viewer): Html {
   return html`<li data-state="${a.state}"><a href="${ruleHref(a.id)}">${a.statement}</a>
 <p class="said" lang="">“${a.quote}”</p>
-<p class="meta"><span class="status">${STATE_LABEL[a.state]}</span>. Adopted as version ${a.version} on ${when(a.decidedAt, viewer.zone)}, source ${a.sourceId}, mode ${MODE_LABEL[a.mode]}, basis <code>${a.basis}</code>, ruleset <code>${a.ruleset}</code>.</p>
+<p class="meta"><span class="status">${STATE_LABEL[a.state]}</span>. Adopted as version ${a.version} on ${when(a.decidedAt, viewer.zone)}, source ${a.sourceId}, mode ${MODE_LABEL[a.mode]}, basis <code>${a.basis}</code>, ruleset <code>${a.ruleset}</code>.${
+    a.sampled ? html` <strong class="sampled">Drawn for the weekly sample</strong>, judge it on the requests page.` : html``
+  }</p>
 ${revokeForm(a, viewer)}</li>`;
 }
 

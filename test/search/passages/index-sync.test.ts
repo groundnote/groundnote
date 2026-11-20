@@ -40,7 +40,7 @@ function page(texts: { text: string; path?: string[] }[], edited = "2026-11-02T0
 }
 
 function store(request: SourceRequest) {
-  const result = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SEARCH, approval: undefined, release: undefined, log });
+  const result = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SEARCH, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
   if (!result.ok) throw new Error(result.conflict);
   return result;
 }
@@ -73,7 +73,7 @@ describe("the passage index in the store path (D403)", () => {
   it("an unchanged repeat writes nothing; a source of another kind gets no passages", () => {
     store(page([{ text: "Text." }]));
     expect(store(page([{ text: "Text." }])).passages).toBe(false);
-    const jamie = storeAndRefresh(db, SourceRequest.parse(jamieRequest()), { feeder: "service:1", now: NOW, search: SEARCH, approval: undefined, release: undefined, log });
+    const jamie = storeAndRefresh(db, SourceRequest.parse(jamieRequest()), { feeder: "service:1", now: NOW, search: SEARCH, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
     expect(jamie.ok && jamie.passages).toBe(false);
     expect(db.prepare("SELECT DISTINCT source_id FROM passage").pluck().all()).toEqual([PAGE]);
   });
@@ -97,7 +97,7 @@ describe("the passage index in the store path (D403)", () => {
   });
 
   it("a Notion page stored by another feeder gets no passages, also not on a rebuild", () => {
-    const copied = storeAndRefresh(db, page([{ text: "Kopie aus fremder Datei." }]), { feeder: "service:1", now: NOW, search: SEARCH, approval: undefined, release: undefined, log });
+    const copied = storeAndRefresh(db, page([{ text: "Kopie aus fremder Datei." }]), { feeder: "service:1", now: NOW, search: SEARCH, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
     expect(copied.ok && copied.passages).toBe(false);
     db.exec("DELETE FROM lex_passage_meta;");
     passageIndex(db, SEARCH.lexical);

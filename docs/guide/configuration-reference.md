@@ -241,6 +241,8 @@ keys you choose (a scope name, a status name).
 | `approval.model_classifier` | boolean | no | `false` | `false` | Reserved; only `false`: no model decides on adoption (D81). |
 | `approval.digest` | null | no | `null` |  | Reserved; only `null`: there is no daily digest (D82). |
 | `approval.proposal_ttl_days` | integer or null | no | `14` | 1 to 365 | Days an untouched proposal stays in the queues before it expires (D393); `null`: never. |
+| `approval.auto_sample` | object | no | `{"size":10}` |  | The weekly sample of adoptions without a person (docs/approval-modes.md §2 row 4b, D458). |
+| `approval.auto_sample.size` | integer | no | `10` | 1 to 50 | Adoptions without a person drawn per scope and zone week for a person to judge (D458); the brake thresholds are fixed in code. |
 
 ## feeders
 

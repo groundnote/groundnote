@@ -490,7 +490,8 @@ transaction, `DELETE FROM rule_fts WHERE rowid = seq`, then — unless the curre
 **Approval tables** (`migrations/scope/0004-approval.ts`, approval-modes.md §7): `classification`,
 `source_auth`, `secret_finding`; `decision` is rebuilt with `origin` (`grant`·`auto`), `mode`,
 `classification_id` and kind `retract`; `search_log`/`feedback` are rebuilt for the operations
-`retract`, `list_exceptions`, `list_auto`.
+`retract`, `list_exceptions`, `list_auto`. Scope 0067 (D458) adds the weekly sample of adoptions without a person
+(`auto_sample`, `auto_sample_item`) and a person's release of its brake (`sample_brake_release`), approval-modes.md §7.
 
 **Source versions** (`migrations/scope/0008-feeders.ts`, feeders.md §5; 0006 redaction and 0007 structure adoption
 run before it, 0009 agent UX after it): `source` is rebuilt for kind `chat` from its stored DDL, keeping every trigger
@@ -650,7 +651,7 @@ is **never read back** by the service.
 |---|---|
 | `INDEX.md` | Section "Rules" (id, kind, status, statement cut at 80 characters, last change) and its own section "Rejected" |
 | `<id>.md` | Frontmatter of the current version as JSON-valued YAML (UTC instants): `id, version, kind, status, valid_from, valid_until, supersedes, superseded_by, said_at, speaker, relations, keywords, source {kind, id, timestamp, link}, confirmed_by, confirmed_at, last_reviewed, changed_by, changed_at`; body `## Statement`, `## Quote` (foreign text as block quotes, so it cannot open a heading), `## History` (every version with status, reason and grant; every decision with grant and email), times in `config.zone` with zone abbreviation (`2026-03-14 17:02 CET`) |
-| `history.jsonl` | Every row of every **allowlisted** table (`EXPORTED_TABLES`: `meta`, `rule`, `source`, `source_segment`, `source_attachment`, `rule_version`, `decision`, `entity`, `entity_version`, `link`, `review`, and the tombstones `redaction`, `redaction_seal`; later migrations add their append-only tables, the approval reruns `approval_rerun` and `approval_rerun_adoption` of scope 0066 among them (D455); redacted values appear as stored), one `{"table", "row"}` per line, tables in creation order, rows by rowid (`WITHOUT ROWID`: by primary key). Deliberately left out (`NOT_EXPORTED_TABLES`): `search_log`, `feedback`, and the derived `entity_closure`, `lex_meta`, `lex_doc`; FTS tables are never listed. A test fails when a migration adds a table that is in neither list |
+| `history.jsonl` | Every row of every **allowlisted** table (`EXPORTED_TABLES`: `meta`, `rule`, `source`, `source_segment`, `source_attachment`, `rule_version`, `decision`, `entity`, `entity_version`, `link`, `review`, and the tombstones `redaction`, `redaction_seal`; later migrations add their append-only tables, the approval reruns `approval_rerun` and `approval_rerun_adoption` of scope 0066 (D455) and the weekly samples `auto_sample`, `auto_sample_item` and the brake releases `sample_brake_release` of scope 0067 (D458) among them; redacted values appear as stored), one `{"table", "row"}` per line, tables in creation order, rows by rowid (`WITHOUT ROWID`: by primary key). Deliberately left out (`NOT_EXPORTED_TABLES`): `search_log`, `feedback`, and the derived `entity_closure`, `lex_meta`, `lex_doc`; FTS tables are never listed. A test fails when a migration adds a table that is in neither list |
 | `manifest.json` | `format: "groundnote-export/4"` (`/2` since segments carry `heading_path`, D402; `/3` since `proposal_replaced` carries `cause` and `source_version` and its `by_rule_id` may be NULL, D410; `/4` since `history.jsonl` carries the sealed tables, `sealed_blob` without `blob`, D419), scope, `exported_at`, zone, `schema_version`, row count per exported table, `{name, bytes, sha256}` per file |
 
 The export contains rejected rules and the e-mail of every deciding person: it is the complete
@@ -1625,6 +1626,7 @@ owns the data directory can connect, and the public listener has no ops routes.
 | `POST /ops/grants/:id/disable` | → 200; unknown → 404. Grants are never re-enabled |
 | `POST /ops/rules/:scope/:id/attest` | `{version, quote, as}` → 200 `{ref, trust, decided_at, ask_id}` (17.6, V3b): `as` names no active person grant with `decide` → 403 `channel-not-allowed`, one without the scope → 403 `scope-not-allowed`; then checks 3–8 of 17.6 with their codes (`approval_url` for `mandatory-exception` and `conflict`, `retry_after_s` for 429 `attest-limit`); a scope without file → 400 `scope-unknown`, a locked one → 503 `scope-locked`. One `search_log` row (operation `attest`, channel `approval`, the named grant) and the process-log line `attest` (or `attest-refused`) with grant id and ref, never the e-mail |
 | `POST /ops/approval/:scope/rerun` | `{after?, dry_run?}` → 200 `ApprovalRerunAnswer` `{scope, mode, run, dry_run, examined, adopted, adopted_by, held, next_after}` (approval-modes.md §2, third exception, D455): the open, never-decided proposals of the scope are classified again under its current settings and adopted where the outcome is `auto`, a trust ground first; at most 200 a run; `dry_run` rolls the page back, `run` null; unknown scope → 400 `scope-unknown`, a loose body → 400 `validation-failed`, a locked scope → 503 `scope-locked`. CLI `groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]` |
+| `POST /ops/approval/:scope/brake/release` | `{as, reason}` strict → 200 `BrakeReleaseAnswer` `{scope, released_at, judged, wrong}` (approval-modes.md §2 row 4b, D458): `as` names an active person grant with `decide` and the scope, never an agent application's e-mail (as for an attest; else 403 `channel-not-allowed` or `scope-not-allowed`); a secret in `reason` → 422 `secret-detected`; no brake engaged → 409 `brake-not-engaged`; one `sample_brake_release` row through `releaseBrake` (`src/decision/policy/sample.ts`), the one function every person channel calls (a grant that is no person's, or an e-mail of `access.agent_emails` → 403 `not-a-person`; a spoken yes of the voice path, E-029, shall call it too, built with gn-sprache); the process-log line `approval-brake-release` without the reason. The brake holds until such a release, also after the wrong items left the 28 days (#409 R2). The ops status names per open scope `auto_sample` (`open_overdue`, `brake`) for the `doctor` lines `approval-sample` (warn) and `approval-brake` (fail). CLI `groundnote approval brake release <scope> --as <email> --reason <text> [--json]`, run by the operator in person at their own terminal: stdin, stdout and stderr a terminal and the scope typed, also with `--json` (exit 64 `release-needs-terminal`); a hurdle like `rule attest`, no boundary, and AGENTS.md forbids it to agents |
 | `POST /ops/vector-index/:scope/rebuild` | → 202 `{scope, model, queued}`; scope without file → 400 `scope-unknown`; stage b unavailable → 409 `semantic-unavailable`. Re-embeds every current version in place |
 | `GET /ops/vector-index` | → 200 `[{scope, model, total, embedded, other_model, running, last_error}]` |
 | `POST /ops/backup/verify` | `{scope?}` → 200 `{ok, scopes: [{scope, ok, checked_at, sources: [{source, ok, checks: [{check, ok, detail?}], counts}], exceptions}]}`; a named scope without file → 400 `scope-unknown`; no scope → every created scope |
@@ -10807,8 +10809,20 @@ const WeeklyItem = z.object({ ref: RuleRef, scope: ScopeName, kind: Head.shape.k
   statement: z.string(), quote: z.string(), source: z.object({ kind: Head.shape.source.shape.kind, id: z.string(),
   link: z.string().nullable() }), date: Instant, uses: z.object({ days: z.number().int(), grants: z.number().int() }),
   ask: z.object({ open: z.boolean(), asked_at: Instant.nullable() }), approval_url: z.string() });
-const WeeklyList = z.object({ since: Instant, until: Instant, scopes: z.array(ScopeName), items: z.array(WeeklyItem).max(10) });
+const SampleItem = z.object({ ref: RuleRef, scope: ScopeName, kind: Head.shape.kind, trust: Trust, statement: z.string(),
+  quote: z.string(), source: WeeklyItem.shape.source, adopted_at: Instant, week: z.string().regex(/^\d{4}-W\d{2}$/),
+  verdict: z.enum(["open", "right", "wrong", "withdrawn"]), approval_url: z.string() });
+const BrakeState = z.object({ scope: ScopeName, engaged: z.boolean(), judged: z.number().int(), wrong: z.number().int(),
+  wrong_by_ground: z.number().int() });
+const WeeklyList = z.object({ since: Instant, until: Instant, scopes: z.array(ScopeName), items: z.array(WeeklyItem).max(10),
+  sample: z.array(SampleItem).max(1000), brakes: z.array(BrakeState) });   // D458
 ```
+
+`sample` names the items of the newest weekly sample of each scope file drawn in the last 28 days and every item still
+open, with their verdict read from the decisions after the draw on the adopted statement (approval-modes.md §2 row 4b); `brakes` the brake of each scope file. Only a
+person's decision gives a verdict (`decided_by person:*`): a review or confirm (an attest included) is right, a revoke
+or retract wrong; an e-mail of `access.agent_emails` is no person (D431), and an agent grant never decides. `WeeklyList` stays strict, so a CLI before D458 refuses the answer of a
+newer server; CLI and server ship together.
 
 | Surface | Contract |
 |---|---|

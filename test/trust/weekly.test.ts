@@ -110,7 +110,7 @@ describe("use count (§17.7)", () => {
     used(db, [refOf(2)], "2026-11-04T09:00:00.000Z", "agent:1");
     used(db, [refOf(2)], "2026-11-05T09:00:00.000Z", "agent:1");
     used(db, [refOf(2)], "2026-11-05T10:00:00.000Z", "person:2", { channel: "api", operation: "read_rule" });
-    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL))).toEqual([
+    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set()))).toEqual([
       [refOf(2), 3, 2],
       [refOf(1), 1, 1],
     ]);
@@ -127,9 +127,9 @@ describe("use count (§17.7)", () => {
     used(db, [refOf(1)], "2026-11-05T09:00:00.000Z", "agent:7", { operation: "ask_operator" });
     // 2026-10-29T22:59Z is 23:59 CET on 29 October, the day before the window.
     used(db, [refOf(1)], "2026-10-29T22:59:00.000Z", "agent:8");
-    expect(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL).items).toEqual([]);
+    expect(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set()).items).toEqual([]);
     used(db, [refOf(1)], "2026-10-29T23:00:00.000Z", "agent:8", { operation: "provenance" });
-    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL))).toEqual([[refOf(1), 1, 1]]);
+    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set()))).toEqual([[refOf(1), 1, 1]]);
   });
 
   it("a cross-scope search counts only in its own scope file", () => {
@@ -140,7 +140,7 @@ describe("use count (§17.7)", () => {
     used(acme, [refOf(1)], "2026-11-05T09:00:00.000Z", "person:2");
     used(beta, [refOf(1, "beta"), refOf(1)], "2026-11-05T09:00:00.000Z", "person:2");
     used(beta, [refOf(1, "beta")], "2026-11-04T09:00:00.000Z", "person:2");
-    const list = weeklyList([{ scope: "acme", db: acme }, { scope: "beta", db: beta }], NOW, ZONE, URL);
+    const list = weeklyList([{ scope: "acme", db: acme }, { scope: "beta", db: beta }], NOW, ZONE, URL, new Set());
     expect(listed(list)).toEqual([
       [refOf(1, "beta"), 2, 1],
       [refOf(1), 1, 1],
@@ -157,7 +157,7 @@ describe("weekly list (§17.7)", () => {
     for (let seq = 1; seq <= 12; seq++) used(db, [refOf(seq)], "2026-11-05T09:00:00.000Z", "agent:1");
     used(db, [refOf(5), refOf(9)], "2026-11-05T09:00:00.000Z", "person:2");
     for (const day of ["03", "04", "05"]) used(db, [refOf(13)], `2026-11-${day}T09:00:00.000Z`, "agent:1");
-    const list = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL);
+    const list = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set());
     expect(list.items).toHaveLength(WEEKLY_MAX);
     expect(list.items.map((item) => item.ref)).toEqual([13, 5, 9, 1, 2, 3, 4, 6, 7, 8].map((seq) => refOf(seq)));
     expect(listed(list)[0]).toEqual([refOf(13), 3, 1]);
@@ -171,7 +171,7 @@ describe("weekly list (§17.7)", () => {
     used(db, [refOf(1)], "2026-11-05T09:00:00.000Z", "agent:1");
     const opened = openAsk(db, { ruleId: idOf(1), version: 1, askedBy: "agent:1", kind: "agent", reason: "Ich brauche das für das Angebot an Kunde Nord", now: NOW, zone: ZONE });
     expect(opened.ok).toBe(true);
-    const [item] = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL).items;
+    const [item] = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set()).items;
     expect(item).toEqual({
       ref: refOf(1),
       scope: "acme",
@@ -196,7 +196,7 @@ describe("weekly list (§17.7)", () => {
     expect(decide(db, idOf(3), { decision: "reject", version: 1, reason: "falsch" }, person).ok).toBe(true);
     tombstone(db, `rule/${idOf(4)}`);
     for (const seq of [1, 2, 3, 4, 5, 6, 7]) used(db, [refOf(seq), refOf(seq, "acme", 2)], "2026-11-05T09:00:00.000Z", "agent:1");
-    const list = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL);
+    const list = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set());
     // 5 is a plain proposal; 6 is shown in the default view, marked with its exception (E-008 item 1).
     expect(list.items.map((item) => [item.ref, item.trust.exceptions ?? []])).toEqual([
       [refOf(5), []],
@@ -243,7 +243,7 @@ describe("weekly list: conflicts and confirmed heads (§17.2, §17.7, R1 of the 
     contradicts(db, 4, 1);
     contradicts(db, 5, 3);
     for (const seq of [1, 2, 3, 4, 5]) used(db, [refOf(seq)], "2026-11-05T09:00:00.000Z", "agent:1");
-    const list = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL);
+    const list = weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set());
     expect(list.items.map((item) => [item.ref, item.trust])).toEqual([
       [refOf(1, "acme", 2), { level: "conflict", basis: "policy", conflicts: [refOf(4)] }],
       [refOf(4), { level: "conflict", basis: null, conflicts: [refOf(1, "acme", 2)] }],
@@ -259,7 +259,7 @@ describe("use count: day bounds (§17.7, R2 of the V4 review)", () => {
     // 2026-11-02T22:59Z is 23:59 CET on 2 November, 23:00Z is 00:00 CET on 3 November.
     used(db, [refOf(1)], "2026-11-02T22:59:00.000Z", "agent:1");
     used(db, [refOf(1)], "2026-11-02T23:00:00.000Z", "agent:1");
-    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL))).toEqual([[refOf(1), 2, 1]]);
+    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set()))).toEqual([[refOf(1), 2, 1]]);
     expect(usesOfRules(db, [idOf(1)], NOW, ZONE).get(idOf(1))).toBe(2);
   });
 
@@ -273,7 +273,7 @@ describe("use count: day bounds (§17.7, R2 of the V4 review)", () => {
     used(db, [refOf(1)], "2026-10-24T22:00:00.000Z", "agent:1");
     used(db, [refOf(1)], "2026-10-25T22:59:00.000Z", "agent:1");
     used(db, [refOf(1)], "2026-10-25T23:00:00.000Z", "agent:1");
-    const list = weeklyList([{ scope: "acme", db }], at, ZONE, URL);
+    const list = weeklyList([{ scope: "acme", db }], at, ZONE, URL, new Set());
     expect(list.since).toBe("2026-10-22T22:00:00.000Z");
     // 23 October, 25 October (00:00 CEST to 23:59 CET) and 26 October: three pairs.
     expect(listed(list)).toEqual([[refOf(1), 3, 1]]);
@@ -316,7 +316,7 @@ describe("trust_weekly on MCP (§17.7, §17.9 S5)", () => {
       { grant_id: "person:1", operation: "trust_weekly", outcome: 200, refs: JSON.stringify([refOf(1)]) },
     ]);
     // Listing is no use: the count stays one pair.
-    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL))).toEqual([[refOf(1), 1, 1]]);
+    expect(listed(weeklyList([{ scope: "acme", db }], NOW, ZONE, URL, new Set()))).toEqual([[refOf(1), 1, 1]]);
   });
 
   it("a scope outside the grant is refused; two scopes need cross_scope", async () => {
@@ -405,5 +405,17 @@ describe("GET /ops/trust/weekly and groundnote trust weekly (§17.7)", () => {
     expect(await runCommand(["trust", "weekly", "acme"], human.io, () => human.ops)).toBe(EXIT.ok);
     expect(human.err()).toContain("untrusted");
     expect(human.err()).toContain("Ask for the delivery time before ordering black hooks.");
+  });
+
+  it("#409 R6: without --json an engaged brake is shown although no statement was used", async () => {
+    const { f } = setup();
+    const human = cli(f);
+    const list: WeeklyList = { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [{ scope: "acme", engaged: true, judged: 5, wrong: 2, wrong_by_ground: 0 }] };
+    expect(await runCommand(["trust", "weekly", "acme"], human.io, () => () => Promise.resolve({ status: 200, body: list }))).toBe(EXIT.ok);
+    expect(human.err()).not.toContain("was used since");
+    expect(human.err()).toMatch(/engaged/);
+    const quiet = cli(f);
+    expect(await runCommand(["trust", "weekly", "acme"], quiet.io, () => () => Promise.resolve({ status: 200, body: { ...list, brakes: [{ ...list.brakes[0], engaged: false }] } }))).toBe(EXIT.ok);
+    expect(quiet.err()).toContain("was used since");
   });
 });

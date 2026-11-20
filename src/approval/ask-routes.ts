@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentEmailsOf } from "../config/file.js";
 import { checkAccess, logAccess } from "../auth/scope-check.js";
 import type { QualityGatePort } from "../contracts/ports.js";
 import { ruleRef } from "../domain/ids.js";
@@ -47,7 +48,7 @@ export function registerAskPages(app: App, deps: RouteDeps, quality?: QualityGat
     if (db === undefined) throw new Error("checked scope has no handle");
     const at = deps.now();
     const asks = openAsks(db, scope, at, deps.config.zone, { approval: deps.config.approval, feeders: deps.config.feeders, search: searchSettings(deps.config), log: deps.log, ...(quality === undefined ? {} : { gate: quality }) });
-    const weekly = weeklyList([{ scope, db }], at, deps.config.zone, deps.config.public_url);
+    const weekly = weeklyList([{ scope, db }], at, deps.config.zone, deps.config.public_url, agentEmailsOf(deps.config));
     logAccess([db], { caller, operation: "list_proposals", outcome: 200, crossScope: false, refs: [], at });
     return send(c, asksPage(viewer(caller, deps), scope, asks, weekly));
   });

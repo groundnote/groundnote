@@ -1,6 +1,6 @@
 import type { ReleaseLinks } from "../domain/release-links.js";
 import { createHash } from "node:crypto";
-import type { Config } from "../config/file.js";
+import { agentEmailsOf, type Config } from "../config/file.js";
 import type { Db } from "../db/connection.js";
 import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
 import { storeAndRefresh, type RefreshContext, type SourceRefresh, type StoreAndRefreshResult } from "../decision/policy/source-refresh.js";
@@ -105,7 +105,7 @@ export function storeNotified(db: Db, request: SourceRequest, context: RefreshCo
  */
 export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: SourceRequest, options: { extract?: boolean; sighting?: Sighting } = {}): StoreOutcome {
   const now = deps.now();
-  const context: RefreshContext = { feeder: feederName(feeder), now, search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release };
+  const context: RefreshContext = { feeder: feederName(feeder), now, search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release, agentEmails: agentEmailsOf(deps.config) };
   const result = db.transaction(() => {
     const stored = storeNotified(db, request, context, { listener: deps.listener, extract: options.extract ?? true });
     if (stored.ok && !stored.foreignCopy && options.sighting !== undefined) recordSighting(db, { request, feeder: context.feeder, sighting: options.sighting, at: now });

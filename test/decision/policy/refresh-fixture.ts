@@ -100,7 +100,7 @@ export function refresher(config: ApprovalConfig | undefined, first: SourceReque
   const holder = { current: config };
   const log = jsonLogger((line) => logs.push(line), () => NOW);
   const store = (request: SourceRequest, feeder = FEEDER, now = NOW): StoreAndRefreshResult =>
-    storeAndRefresh(db, request, { feeder, now, search: SETTINGS, approval: holder.current, release: undefined, log });
+    storeAndRefresh(db, request, { feeder, now, search: SETTINGS, approval: holder.current, release: undefined, agentEmails: new Set<string>(), log });
   if (first !== null) {
     const stored = store(first);
     if (!stored.ok) throw new Error(stored.conflict);
@@ -121,7 +121,7 @@ export function refresher(config: ApprovalConfig | undefined, first: SourceReque
         search: SETTINGS,
         approval: holder.current,
         feeders: [],
-        release: undefined, log,
+        release: undefined, agentEmails: new Set<string>(), log,
       });
       if (!result.ok) throw new Error(result.refusal);
       return result.created.ref.replace(/^rule\/(.+)@\d+$/, "$1");

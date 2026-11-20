@@ -1,9 +1,10 @@
 import { parseArgs } from "node:util";
 import { ScopeName } from "../domain/schemas.js";
-import { ApprovalRerunAnswer } from "../trust/rerun-schemas.js";
+import { ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest } from "../trust/rerun-schemas.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
-import { CommandUsageError, emit, EXIT, visible } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, visible } from "./cli-io.js";
+import { EXIT_NEEDS_TERMINAL } from "./cli-trust.js";
 
 /**
  * `groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]` (approval-modes.md §2, third exception, D455):
@@ -31,6 +32,35 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
+/**
+ * `groundnote approval brake release <scope> --as <email> --reason <text> [--json]` (D458): the operator, in person at
+ * their own terminal, lifts the engaged sample brake through the ops route. `--as` names their own person grant with
+ * `decide`. As for `rule attest`, a terminal on stdin, stdout and stderr and the typed scope are a hurdle against an
+ * agent in the operator's shell, also with `--json`; no boundary, since whoever holds the ops token is the operator.
+ */
+const brakeRelease: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, as: { type: "string" }, reason: { type: "string" } } });
+  // The CLI reads two words as a command, so `release` is the first argument of `approval brake`.
+  const [action, ...rest] = positionals;
+  if (action !== "release") throw new CommandUsageError("groundnote approval brake needs: release <scope>");
+  const scope = ScopeName.safeParse(one(rest, "<scope>"));
+  if (!scope.success) throw new CommandUsageError("a valid scope name is required");
+  if (values.as === undefined || !BrakeReleaseRequest.shape.as.safeParse(values.as).success) throw new CommandUsageError("--as <email> names your own person grant with decide");
+  if (values.reason === undefined || values.reason.trim() === "") throw new CommandUsageError("--reason <text> says why the brake may be released");
+  if (!io.stdin.isTTY || io.stdoutIsTTY !== true || io.stderrIsTTY !== true) {
+    io.stderr("release-needs-terminal: approval brake release needs a person at a terminal on stdin, stdout and stderr; nothing was written\n");
+    return EXIT_NEEDS_TERMINAL;
+  }
+  const typed = await io.stdin.readLine(`type the scope ${scope.data} to release its sample brake as ${values.as}: `);
+  if (typed.trim() !== scope.data) throw new CommandError("not-released", "the typed scope does not match; nothing was written");
+  const answer = BrakeReleaseAnswer.parse(await callOps(ops, "approvalBrakeRelease", { params: { scope: scope.data }, body: { as: values.as, reason: values.reason } }));
+  emit(io, values.json, answer, () => {
+    io.stderr(`brake of ${answer.scope} released at ${answer.released_at} (${String(answer.wrong)} of ${String(answer.judged)} judged were wrong); it engages again at the next verdict that trips it\n`);
+  });
+  return EXIT.ok;
+};
+
 export const APPROVAL_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "approval rerun": approvalRerun,
+  "approval brake": brakeRelease,
 };

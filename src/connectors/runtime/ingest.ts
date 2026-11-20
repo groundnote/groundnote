@@ -1,4 +1,5 @@
 import type { IngestConnectorConfig } from "../../config/memory/connectors.js";
+import { agentEmailsOf } from "../../config/file.js";
 import type { ForeignDocument, IngestConnector } from "../../contracts/connector.js";
 import type { Db } from "../../db/connection.js";
 import { searchSettings } from "../../domain/rules.js";
@@ -154,7 +155,7 @@ export function ingestRuntime(config: IngestConnectorConfig, connector: IngestCo
       counters.count(`refused:${built.code}`);
       return null;
     }
-    const result = storeNotified(db, built.request, { feeder: owner, now: deps.now(), search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release }, { listener: deps.listener, extract: config.extract === "all" });
+    const result = storeNotified(db, built.request, { feeder: owner, now: deps.now(), search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release, agentEmails: agentEmailsOf(deps.config) }, { listener: deps.listener, extract: config.extract === "all" });
     if (!result.ok) {
       counters.count(`conflict:${result.conflict}`);
       deps.log.warn("connector-conflict", { connector: config.id, scope: config.scope, reason: result.conflict });

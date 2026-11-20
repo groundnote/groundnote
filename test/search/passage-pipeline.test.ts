@@ -32,7 +32,7 @@ function storePage(db: Db, id: string, title: string, segments: Segment[], edite
     segments: segments.map((s) => ({ start_s: 0, speaker: null, text: s.text, heading_path: [s.heading] })),
     attachments: [],
   });
-  const stored = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+  const stored = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
   if (!stored.ok) throw new Error(stored.conflict);
 }
 

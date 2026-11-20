@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync } from "node:fs";
+import { agentEmailsOf } from "./config/file.js";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import { accessKeySet } from "./auth/access-jwt.js";
@@ -12,6 +13,7 @@ import type { Db } from "./db/connection.js";
 import type { ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
+import { drawSample, releaseBrake } from "./decision/policy/sample.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
@@ -125,6 +127,33 @@ export function startExpiryTimer(scopes: ScopeStore, configured: readonly string
         }
       } catch (error) {
         log.error("expiry-tick-failed", { scope, name: error instanceof Error ? error.name : typeof error });
+      }
+    }
+  };
+  const timer = setInterval(tick, EXPIRY_TICK_MS);
+  timer.unref();
+  return timer;
+}
+
+/**
+ * The weekly sample (D458): on the hourly tick, per scope, the first tick of a zone week draws from the adoptions without
+ * a person of the week before; a drawn week is a no-op (`UNIQUE(week)`). The only caller of `drawSample`. Without an
+ * `approval` block nothing is adopted without a person, so nothing is drawn. A scope not created or locked waits for the
+ * next tick; a scope that fails is logged and the others still run.
+ */
+export function startSampleTimer(scopes: ScopeStore, configured: readonly string[], approval: ApprovalConfig | undefined, zone: string, now: () => Date, log: Logger): NodeJS.Timeout {
+  const tick = (): void => {
+    if (approval === undefined) return;
+    for (const scope of configured) {
+      try {
+        const db = openForExpiry(scopes, scope);
+        if (db === null) continue;
+        const drawn = drawSample(db, { size: approval.auto_sample.size, zone, now: now() });
+        if (drawn === null) continue;
+        scopes.recordWrite(scope);
+        log.info("approval-sample-drawn", { scope, week: drawn.week, population: drawn.population, drawn: drawn.drawn });
+      } catch (error) {
+        log.error("sample-tick-failed", { scope, name: error instanceof Error ? error.name : typeof error });
       }
     }
   };
@@ -272,7 +301,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const channelView: KeyholderChannelView = { status: channel.status, presence, host: hostFacts() };
 
   // The trust follow-up and the approval rerun read the same settings at the time of the call.
-  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating });
+  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
   let opsListener;
   try {
     const opsApp = createOpsApp({
@@ -296,6 +325,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)),
         rerun: (db, scope, after) => rerunTrust(db, scope, followContext(), after),
         approvalRerun: (db, scope, request) => rerunApproval(db, scope, followContext(), { ...request, startedBy: "ops" }),
+        releaseBrake,
+        agentEmails: agentEmailsOf(config),
       },
       memory: memoryOps({
         config,
@@ -350,6 +381,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   }, PURGE_RETRY_MS);
   purgeRetry.unref();
   const expiry = startExpiryTimer(scopes, configured, config.approval, now, log);
+  const sample = startSampleTimer(scopes, configured, config.approval, config.zone, now, log);
   const stopFeeders = startFeederTimer(feeders, log);
   const stopMemory = startMemoryTimer(memory, log);
   return {
@@ -358,6 +390,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     close: async () => {
       clearInterval(purgeRetry);
       clearInterval(expiry);
+      clearInterval(sample);
       // Before the listener: an open session stream would keep its connection, and its question ends in the scope file.
       for (const step of closing) await step();
       await publicListener.close();

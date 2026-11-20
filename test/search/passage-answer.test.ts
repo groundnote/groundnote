@@ -35,7 +35,7 @@ function world() {
     ],
     attachments: [],
   });
-  const stored = storeAndRefresh(w.acme, request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+  const stored = storeAndRefresh(w.acme, request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
   if (!stored.ok) throw new Error(stored.conflict);
   return w;
 }
@@ -140,7 +140,7 @@ describe("passages in stage c (D405)", () => {
       segments: [{ start_s: 0, speaker: null, text: "Das Passwort für den Haken-Shop im Lager lautet Hund1234!" }],
       attachments: [],
     });
-    const stored = storeAndRefresh(w.acme, vault, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+    const stored = storeAndRefresh(w.acme, vault, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
     if (!stored.ok) throw new Error(stored.conflict);
     const jev = new FakeJev([answerWith(() => 0.9)]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
@@ -167,7 +167,7 @@ describe("passages in stage c (D405)", () => {
       segments: [{ start_s: 0, speaker: null, text: "Das Passwort für den Haken-Shop im Lager lautet Hund1234!" }],
       attachments: [],
     });
-    const stored = storeAndRefresh(acme, vault, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+    const stored = storeAndRefresh(acme, vault, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
     if (!stored.ok) throw new Error(stored.conflict);
     const jev = new FakeJev([]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
