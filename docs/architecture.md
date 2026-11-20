@@ -9055,7 +9055,8 @@ for the review:
   `ReleaseOutcomes.release` returned, so its spool, which holds the `released` outcome, was sent first; `reported` is
   true at 201 or 200. A signature that fails throws `sealed-holder-delivery-unsigned` (proposed). Residual and
   condition for 4i-6 (decided by the orchestrator, 2026-11-18): the report has no spool, so when the host did not take the outcome first (away, or the outcome still in the spool)
-  the host refuses the report (`sealed-report-not-released`) and it is not sent again.
+  the host refuses the report (`sealed-report-not-released`) and it is not sent again. Lifted by the report spool
+  (issue #411, below "Report spool").
 - Residual (spike S6): the socket's and TLS buffers hold copies of the body until they are collected or overwritten.
 - Conditions for 4i-6 from the review and the security review of 4i-4c (decided by the orchestrator, 2026-11-18; the
   code of 4i-4c stays as it is): a value delivered but not reported (`delivery.delivered` with `reported` false) is
@@ -9205,7 +9206,7 @@ deploy file, service definition or example holder file sets the block (lock (4) 
 | w14 | an outcome answered 400 holds up the spool; for every lost `caller` value for good | residual of 4i-4b (coordinator); residual of 4i-5 | `SETTLED` is 200, 201 and 409; `submitOutcome` checks the part before the stored outcome and the grace |
 | w15 | the alarm of an endpoint that failed (c1 of 4i-4) and the events of the codes `sealed-endpoint-*` and `sealed-caller-*` | c1 of 4i-4; 4i-4c, 4i-5 as built | – |
 | w16 | a value delivered and not reported made visible, as a holder event at least, also when the report throws | reviews of 4i-4c | `releaseToEndpoint` passes a throw of `report` on and loses `delivered` |
-| w17 | the report has no spool; one the host refused is not sent again | residual of 4i-4c | covered by the event of w16 only |
+| w17 | the report has no spool; one the host refused is not sent again | residual of 4i-4c | covered by the event of w16 only; lifted by the report spool (issue #411, 2026-11-20) |
 | w18 | `DecisionDeps.endpoints` and `EndpointSinkDeps.endpoints` from the one `config.release.endpoints` | reviews of 4i-4c | no wiring |
 | w19 | `observeBody` never set outside the tests | reviews of 4i-4c | an optional field of both sinks' deps |
 | w20 | a bound for the `expires_at` the host names, or releases not awaited one after another | security review of 4i-5 | the resends of `CallerSink` end only at `expires_at` plus the grace |
@@ -9356,7 +9357,8 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   `sealed-dates-mismatch` once per operation and code (`UNSIGNED_ALARMS`, the run's `BoundedOnce`, at most
   `MAX_ALARM_KEYS` keys); `sealed-endpoint-failed` and
   `sealed-caller-undelivered` with the sink's code as `reason`; `sealed-release-unreported` for a delivery whose report
-  the host did not take or whose signature failed. `toEndpoint` and `toCaller` send the events after the release.
+  the host did not take or whose signature failed (since the report spool of issue #411: whose signature failed or
+  which could not be spooled; a report the spool drops later is the port `unreported`'s). `toEndpoint` and `toCaller` send the events after the release.
 - w13, S1, S2: `refusedEvents` gives `sealed-holder-journal-behind` for `sealed-outcome-journal-behind`, and
   `sealed-release-outcome-refused` for a dropped `released` outcome with the host's code only from `REFUSED_CODES`
   (`sealed-outcome-exists`), else `other`. `outcomePorts` sends without waiting and
@@ -9462,7 +9464,7 @@ unwrap. Choices beyond the cut, proposed for the review:
   `SealedDates`, each with its code and its `ssh-keygen` starts (1, 3 and 3); `POLL_MS` after `409`, `503`, a channel
   failure and a `200` without a request; an early `204` and one after the wait; a throw that is no `HolderError`
   ending the loop; the reason of the run's end; a report cut by the run's end gives `reported: false` and
-  `sealed-release-unreported`; the run's end while a frame is sent ends the loop before the lock goes and keeps the
+  `sealed-release-unreported` (since issue #411: `report: "spooled"`, no event, the report kept for the next run); the run's end while a frame is sent ends the loop before the lock goes and keeps the
   outcome), `test/holder/client.test.ts` (`runHolder` against a counting host: no request poll and `release: off`
   without the block and with the block but without the own unwrap, a poll and `release: on` with both; a throw of the
   loop that is no `HolderError` rejects `runHolder` with it and frees the lock), `test/sealed/channel.test.ts` (a hello
@@ -9503,7 +9505,8 @@ Decided by the coordinator, 2026-11-18:
   beside each other (C).
 - k3 (w21): the hello's field `release` is required, as `integrity` is; host and holder change in the same PR (4i-6b or
   4i-6c), and the change is named as breaking in the CHANGELOG.
-- k4 (w17): no spool for reports, the event of w16 only.
+- k4 (w17): no spool for reports, the event of w16 only. Lifted by the report spool (decided by the coordinator,
+  2026-11-20, issue #411, option A′; below "Report spool").
 - The guide `docs/guide/holder-release.md` of w22 stays in the repository for now and does not go to the website.
 - The residuals of k1 and k2 are written into the contract (below) instead of hardening further; no hardening beyond
   the contract.
@@ -9585,6 +9588,36 @@ log (step 3). In this order, each step ending the run with the step's name when 
    line `holder-reseal`.
 4. The operation of the proof allows two releases: with one, the reason `stopped` in step 4 would not be unambiguous,
    and 4j-5 needs the second release for generation 2 (16.19, 4j-5).
+
+**Report spool** (issue #411, decided by the coordinator, 2026-11-20, option A′; lifts w17 and k4). The host gives one
+spawn place per holder (`SpawnBudget`), and the chains, the relay, `verify` and `integrity` run on the plain client
+beside the channel's queue, so in the operator proof 4i-7 the report sent once was answered `503 keyholder-busy` about
+every second release, and the release kept `report: null`.
+- The signed `SealedDelivery` of a reached endpoint goes into `state_dir/spool/reports.jsonl` (`src/holder/reports.ts`)
+  through the state's writer. It holds the signed statement only (holder, release id, op, sink, `delivered_at`), never a
+  value: the strict schema has no field for one.
+- The one `ReleaseOutcomes` sends it in its sending queue right after the outcome spool: in the pass after the release
+  (`ReleaseOutcomes.report`) and at every `flush`, which the request loop runs before each ask. No wait or retry loop of
+  its own: the pace is the request loop's.
+- One pass goes in the spool's order. A report whose release id the outcome spool still holds is not sent, since the
+  host answers it `sealed-report-not-released`; it holds the pass. `201` and `200` settle a report (the same bytes
+  again answer `200 stored:false`, `src/sealed/releases.ts`); `503` (`keyholder-busy`, `scope-locked`), any other 5xx,
+  `401` and a failed request hold it with every report after it, sent again with the same signed bytes next pass. Every
+  other 4xx is final: the report leaves the spool and the port `unreported` hears it.
+- Bounds: at most `REPORT_SPOOL_LINES` (256) reports, the oldest beyond it dropped unsent with the reason
+  `sealed-holder-report-spool-full`; a report whose `delivered_at` lies more than `REPORT_MAX_AGE_MS` (7 days) before the
+  holder's clock is dropped unsent with `sealed-holder-report-expired`; a line that is no signed report (cut by a crash)
+  is dropped with `sealed-holder-report-spool-broken`, unlike the outcome spool (w12), since a report holds up no journal
+  order.
+- Events: a report dropped for good is `sealed-release-unreported` with its scope and op and the reason (the host's
+  `reason` or `error`, or the codes above), in the form of an event code, else `other`. A report in the spool raises no
+  event. `EndpointRelease` answers `report`: `stored`, `spooled`, `dropped`, `lost` (signature failed or not spooled, the
+  event of w16 as before) or `none` (nothing delivered).
+- Tests: `test/holder/report-spool.test.ts`. Against the fake host over the real channel listener: the holder's own
+  place taken while its report goes gives `503 keyholder-busy`, and the next `flush` stores the report (red on
+  `51e3d264`, without the spool); the spool survives a restart; no report goes while its outcome is spooled; a final
+  refusal drops it with its event; an expired report is dropped unsent. With a stubbed channel: the answers that settle,
+  hold and drop, the bound of lines and a broken line.
 
 **Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
 them touch `src/holder/release.ts`.
