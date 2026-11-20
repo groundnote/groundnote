@@ -38,6 +38,9 @@ END;
 CREATE TRIGGER auto_sample_item_no_update BEFORE UPDATE ON auto_sample_item BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TRIGGER auto_sample_item_no_delete BEFORE DELETE ON auto_sample_item BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 
+-- Every verdict and the brake read the first decision on a rule after an id (#409 R8).
+CREATE INDEX decision_rule_id ON decision (rule_id, id);
+
 CREATE TABLE sample_brake_release (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   released_at TEXT NOT NULL CHECK (released_at GLOB '????-??-??T??:??:??*Z'),

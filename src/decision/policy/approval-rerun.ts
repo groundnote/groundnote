@@ -6,6 +6,7 @@ import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
+import { brakeOf, type BrakeReading } from "../../trust/sample.js";
 import { adoptOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
 
 /** The reason of the rerun's proposed copies (scope 0066); only this file names it outside the migrations. */
@@ -63,13 +64,19 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
   // A held proposal writes no classification here, so the limit and the brake are logged once per run.
   const limit: { count: number | null } = { count: null };
   const braked: { brake: { judged: number; wrong: number } | null } = { brake: null };
+  // The brake is read once a page (#409 R8): it depends only on the sample items, the decisions on them and the
+  // releases. A page adopts open proposals that were never decided, which no sample holds, and writes no person's
+  // decision and no release, so nothing it writes can change the brake. A person's verdict or release given while the
+  // page runs takes effect from the next page.
+  let brake: BrakeReading | undefined;
   const notes: ResolveNotes = {
     onLimit: (count) => {
       limit.count = count;
     },
-    onBrake: (brake) => {
-      braked.brake = brake;
+    onBrake: (held) => {
+      braked.brake = held;
     },
+    readBrake: () => (brake ??= brakeOf(db, context.now, context.agentEmails)),
   };
   const step = byMode(db, scope, context, notes);
   for (const row of read) {

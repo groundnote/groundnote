@@ -325,6 +325,25 @@ describe("the verdict is bound to the rule and the adopted statement (#409 S2, R
     expect(sampledSince(db, new Date(0), NO_AGENTS).map((item) => [item.rule_id, item.verdict])).toEqual([[after, "withdrawn"]]);
   });
 
+  it("a person's wrong verdict stays after a redaction or a later demotion: the engaged brake holds without a release (#409 R9)", () => {
+    const db = scopeDb();
+    const ids = adopted(db, 5);
+    draw(db);
+    ids.forEach((id, i) => {
+      judge(db, id, i < 2 ? "wrong" : "right");
+    });
+    const [redacted, , demoted] = ids;
+    if (redacted === undefined || demoted === undefined) throw new Error("five adopted");
+    expect(brakeOf(db, LATER, NO_AGENTS)).toMatchObject({ engaged: true, judged: 5, wrong: 2 });
+    tombstone(db, `rule/${redacted}`);
+    refreshCopy(db, demoted, { status: "proposed", speaker: null, reason: "source-refresh:review" }, new Date(LATER.getTime() + 60_000));
+    expect(brakeOf(db, new Date(LATER.getTime() + 120_000), NO_AGENTS)).toMatchObject({ engaged: true, judged: 5, wrong: 2 });
+    // The display hides the redacted statement; its verdict still counts.
+    const list = weeklyList([{ scope: "acme", db }], LATER, ZONE, "https://groundnote.example.org", NO_AGENTS);
+    expect(list.sample.map((item) => item.ref)).not.toContainEqual(expect.stringContaining(redacted));
+    expect(list.brakes[0]).toMatchObject({ engaged: true });
+  });
+
   it("a retract by a person grant of an agent application (access.agent_emails, D431) is no verdict", () => {
     const db = scopeDb();
     const [id] = adopted(db, 1);

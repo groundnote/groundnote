@@ -1,6 +1,6 @@
+import type Database from "better-sqlite3";
 import type { Db } from "../db/connection.js";
 import { ruleRef } from "../domain/ids.js";
-import { tombstoneOf } from "../domain/redacted.js";
 
 /*
  * The read side of the weekly sample (D458): verdicts and the brake, read by every resolution that reaches row 4b and by
@@ -50,27 +50,50 @@ export function adoptedStatementChanged(db: Db, ruleId: string, adopted: number,
   return db.prepare(CHANGED_AFTER).get({ rule: ruleId, adopted, upTo }) !== undefined;
 }
 
+type Statement = Database.Statement;
+
+/** The first decision on a rule after the adoption drawn and after the draw; `decision_rule_id` (scope 0067) serves it. */
+export const FIRST_DECISION_AFTER = `SELECT kind, version, decided_by GLOB 'person:*' AS person, decided_by_identity AS identity, decided_at FROM decision
+  WHERE rule_id = ? AND id > ? AND decided_at >= ? ORDER BY id LIMIT 1`;
+
+/** The statements a verdict reads, prepared once per call over many items (#409 R8). */
+interface VerdictReads {
+  first: Statement;
+  changed: Statement;
+  redacted: Statement;
+  agentEmails: ReadonlySet<string>;
+}
+
+function verdictReads(db: Db, agentEmails: ReadonlySet<string>): VerdictReads {
+  return {
+    first: db.prepare(FIRST_DECISION_AFTER),
+    changed: db.prepare(CHANGED_AFTER),
+    redacted: db.prepare("SELECT 1 FROM redaction WHERE target = ?"),
+    agentEmails,
+  };
+}
+
 /**
  * The first decision on the rule after the draw. A person's (`decided_by person:*`, not an e-mail of `access.agent_emails`,
  * D431; E-029: a spoken yes counts when it decides through `attest()`/`retract()` with a person grant) on the adopted
- * statement: `review`/`confirm` is right, `revoke`/`retract` wrong. A decision on a changed or demoted version, any
- * other decision, a service grant's retract, a changed statement without a decision or a redaction withdraws the item;
- * nothing is open.
+ * statement: `review`/`confirm` is right, `revoke`/`retract` wrong. A verdict once given stays, also after a later
+ * redaction or demotion of the rule (#409 R9): the brake it engaged holds until a person releases it. Without a verdict, a
+ * decision on a changed or demoted version, any other decision, a service grant's retract, a changed statement or a
+ * redaction withdraws the item; nothing is open.
  */
-function verdictOf(db: Db, row: { rule_id: string; version: number; decision_id: number; drawn_at: string }, agentEmails: ReadonlySet<string>): { verdict: SampleVerdict; at: string | null } {
-  const first = db
-    .prepare(
-      `SELECT kind, version, decided_by GLOB 'person:*' AS person, decided_by_identity AS identity, decided_at FROM decision
-        WHERE rule_id = ? AND id > ? AND decided_at >= ? ORDER BY id LIMIT 1`,
-    )
-    .get(row.rule_id, row.decision_id, row.drawn_at) as { kind: string; version: number; person: number; identity: string | null; decided_at: string } | undefined;
-  if (tombstoneOf(db, ruleRef(row.rule_id)) !== undefined) return { verdict: "withdrawn", at: first?.decided_at ?? null };
-  if (first === undefined) return adoptedStatementChanged(db, row.rule_id, row.version, null) ? { verdict: "withdrawn", at: null } : { verdict: "open", at: null };
-  const person = first.person === 1 && (first.identity === null || !agentEmails.has(first.identity.toLowerCase()));
-  if (!person || adoptedStatementChanged(db, row.rule_id, row.version, first.version)) return { verdict: "withdrawn", at: first.decided_at };
-  if (first.kind === "review" || first.kind === "confirm") return { verdict: "right", at: first.decided_at };
-  if (first.kind === "revoke" || first.kind === "retract") return { verdict: "wrong", at: first.decided_at };
-  return { verdict: "withdrawn", at: first.decided_at };
+function verdictOf(reads: VerdictReads, row: { rule_id: string; version: number; decision_id: number; drawn_at: string }): { verdict: SampleVerdict; at: string | null } {
+  const first = reads.first.get(row.rule_id, row.decision_id, row.drawn_at) as { kind: string; version: number; person: number; identity: string | null; decided_at: string } | undefined;
+  if (first !== undefined) {
+    const person = first.person === 1 && (first.identity === null || !reads.agentEmails.has(first.identity.toLowerCase()));
+    const changedBefore = reads.changed.get({ rule: row.rule_id, adopted: row.version, upTo: first.version }) !== undefined;
+    if (!person || changedBefore) return { verdict: "withdrawn", at: first.decided_at };
+    if (first.kind === "review" || first.kind === "confirm") return { verdict: "right", at: first.decided_at };
+    if (first.kind === "revoke" || first.kind === "retract") return { verdict: "wrong", at: first.decided_at };
+    return { verdict: "withdrawn", at: first.decided_at };
+  }
+  if (reads.redacted.get(ruleRef(row.rule_id)) !== undefined) return { verdict: "withdrawn", at: null };
+  const changed = reads.changed.get({ rule: row.rule_id, adopted: row.version, upTo: null }) !== undefined;
+  return changed ? { verdict: "withdrawn", at: null } : { verdict: "open", at: null };
 }
 
 const SAMPLED = `SELECT i.rule_id, i.version, i.decision_id, s.week, s.drawn_at, d.decided_at AS adopted_at, c.trust AS ground
@@ -78,8 +101,9 @@ const SAMPLED = `SELECT i.rule_id, i.version, i.decision_id, s.week, s.drawn_at,
   LEFT JOIN classification c ON c.id = d.classification_id`;
 
 function withVerdicts(db: Db, rows: Omit<SampledRow, "verdict" | "judged_at">[], agentEmails: ReadonlySet<string>): SampledRow[] {
+  const reads = verdictReads(db, agentEmails);
   return rows.map((row) => {
-    const { verdict, at } = verdictOf(db, row, agentEmails);
+    const { verdict, at } = verdictOf(reads, row);
     return { ...row, verdict, judged_at: at };
   });
 }
@@ -114,13 +138,49 @@ interface Judged {
   wrong: boolean;
 }
 
-/** The window condition at `at`: the judged items by `policy` drawn in the 28 days before, verdicts given by then. */
-function countAt(items: readonly Judged[], at: string, strict: boolean): { judged: number; wrong: number; tripped: boolean } {
-  const from = new Date(Date.parse(at) - SAMPLE_BRAKE.window_days * MS_PER_DAY).toISOString();
-  const seen = items.filter((item) => item.drawn_at >= from && (strict ? item.judged_at < at : item.judged_at <= at));
-  const judged = seen.length;
-  const wrong = seen.filter((item) => item.wrong).length;
-  return { judged, wrong, tripped: judged >= SAMPLE_BRAKE.min_judged && wrong > judged * SAMPLE_BRAKE.wrong_share };
+const tripped = (judged: number, wrong: number): boolean => judged >= SAMPLE_BRAKE.min_judged && wrong > judged * SAMPLE_BRAKE.wrong_share;
+const windowStart = (at: string): string => new Date(Date.parse(at) - SAMPLE_BRAKE.window_days * MS_PER_DAY).toISOString();
+
+/**
+ * The first verdict after `released` at which the brake engages, in one pass over the verdicts in time order (#409 R8):
+ * an item enters the window with its verdict and leaves it once it was drawn more than 28 days before, each once, so
+ * the pass is linear after the two sorts. At each verdict time the condition is read before and after the verdicts of
+ * that instant; it engages where it holds after them and a verdict was wrong or it did not hold before.
+ */
+function firstTrip(items: readonly Judged[], released: string | null): { at: string; judged: number; wrong: number } | null {
+  const byJudged = [...items].sort((a, b) => a.judged_at.localeCompare(b.judged_at));
+  const byDrawn = [...items].sort((a, b) => a.drawn_at.localeCompare(b.drawn_at));
+  const state = new Map<Judged, "in" | "out">();
+  let judged = 0;
+  let wrong = 0;
+  let leave = 0;
+  for (let i = 0; i < byJudged.length; ) {
+    const at = byJudged[i]?.judged_at ?? "";
+    const from = windowStart(at);
+    for (; leave < byDrawn.length && (byDrawn[leave]?.drawn_at ?? "") < from; leave++) {
+      const old = byDrawn[leave];
+      if (old === undefined) break;
+      if (state.get(old) === "in") {
+        judged -= 1;
+        if (old.wrong) wrong -= 1;
+      }
+      state.set(old, "out");
+    }
+    const before = tripped(judged, wrong);
+    let anyWrong = false;
+    for (; i < byJudged.length && byJudged[i]?.judged_at === at; i++) {
+      const item = byJudged[i];
+      if (item === undefined || state.get(item) === "out") continue;
+      state.set(item, "in");
+      judged += 1;
+      if (item.wrong) {
+        wrong += 1;
+        anyWrong = true;
+      }
+    }
+    if ((released === null || at > released) && tripped(judged, wrong) && (anyWrong || !before)) return { at, judged, wrong };
+  }
+  return null;
 }
 
 /**
@@ -132,24 +192,17 @@ function countAt(items: readonly Judged[], at: string, strict: boolean): { judge
  */
 export function brakeOf(db: Db, now: Date, agentEmails: ReadonlySet<string>): BrakeReading {
   const released = db.prepare("SELECT max(released_at) FROM sample_brake_release").pluck().get() as string | null;
-  const since = released === null ? new Date(0) : new Date(Date.parse(released) - SAMPLE_BRAKE.window_days * MS_PER_DAY);
+  const since = released === null ? new Date(0) : new Date(Date.parse(windowStart(released)));
   const items = sampledSince(db, since, agentEmails);
   const judgedItems: Judged[] = items
     .filter((item) => item.ground === null && (item.verdict === "right" || item.verdict === "wrong") && item.judged_at !== null)
-    .map((item) => ({ drawn_at: item.drawn_at, judged_at: item.judged_at ?? "", wrong: item.verdict === "wrong" }))
-    .sort((a, b) => a.judged_at.localeCompare(b.judged_at));
-  const windowFrom = new Date(now.getTime() - SAMPLE_BRAKE.window_days * MS_PER_DAY).toISOString();
-  const wrong_by_ground = items.filter((item) => item.ground !== null && item.verdict === "wrong" && item.drawn_at >= windowFrom).length;
-  for (const item of judgedItems) {
-    if (released !== null && item.judged_at <= released) continue;
-    const at = countAt(judgedItems, item.judged_at, false);
-    if (!at.tripped) continue;
-    if (item.wrong || !countAt(judgedItems, item.judged_at, true).tripped) {
-      return { engaged: true, judged: at.judged, wrong: at.wrong, wrong_by_ground, engaged_at: item.judged_at };
-    }
-  }
-  const current = countAt(judgedItems, now.toISOString(), false);
-  return { engaged: false, judged: current.judged, wrong: current.wrong, wrong_by_ground, engaged_at: null };
+    .map((item) => ({ drawn_at: item.drawn_at, judged_at: item.judged_at ?? "", wrong: item.verdict === "wrong" }));
+  const from = windowStart(now.toISOString());
+  const wrong_by_ground = items.filter((item) => item.ground !== null && item.verdict === "wrong" && item.drawn_at >= from).length;
+  const trip = firstTrip(judgedItems, released);
+  if (trip !== null) return { engaged: true, judged: trip.judged, wrong: trip.wrong, wrong_by_ground, engaged_at: trip.at };
+  const current = judgedItems.filter((item) => item.drawn_at >= from && item.judged_at <= now.toISOString());
+  return { engaged: false, judged: current.length, wrong: current.filter((item) => item.wrong).length, wrong_by_ground, engaged_at: null };
 }
 
 /** Days a drawn item may stay open before `doctor` warns (`approval-sample`); silence never brakes (#404 question 5). */

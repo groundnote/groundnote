@@ -114,6 +114,11 @@ export interface ResolveNotes {
   onLimit: (count: number) => void;
   /** The brake held a proposal; called once per engagement where the caller stores the classification (D458). */
   onBrake: (brake: Pick<BrakeReading, "judged" | "wrong">) => void;
+  /**
+   * The brake as the caller already read it for many resolutions in a row (the approval rerun: once a page, #409 R8);
+   * absent, it is read here, once a resolution and only where row 4b is reached.
+   */
+  readBrake?: () => BrakeReading;
 }
 
 /**
@@ -134,7 +139,8 @@ export function resolveWithLimit(
   const limitReached = adopted >= (context.approval?.max_auto_per_day ?? 0);
   const openConflict = () => hasOpenConflict(db, ruleId);
   let brake: BrakeReading | undefined;
-  const brakeEngaged = (): boolean => (brake ??= brakeOf(db, context.now, context.agentEmails)).engaged;
+  const read = context.readBrake ?? ((): BrakeReading => brakeOf(db, context.now, context.agentEmails));
+  const brakeEngaged = (): boolean => (brake ??= read()).engaged;
   const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached, context.ground, openConflict, brakeEngaged);
   if (resolution.basis === "daily-limit" && !limitLoggedToday(db, start, end)) {
     context.onLimit(adopted);
