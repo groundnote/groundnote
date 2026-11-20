@@ -9612,9 +9612,10 @@ every second release, and the release kept `report: null`.
   is dropped with `sealed-holder-report-spool-broken`, unlike the outcome spool (w12), since a report holds up no journal
   order. Bounds, broken line and refusal each have their event and the doctor check below (decided by the coordinator,
   2026-11-20: nothing drops out silently).
-- A cut last line (R1/S2 of the #411 review): `appendSpool` first ends a last line that a crash cut before its newline,
-  in the same turn of the writer, so the next line never merges with it. This holds for every spool of the holder
-  (`events.jsonl`, `outcomes.jsonl`, `reports.jsonl`): in the report spool the cut line is dropped as broken and the new
+- A cut last line (R1/S2 of the #411 review, R7 of the #413 review): every append to a spool of the holder
+  (`appendSpool` in the writer's turn, and the events a fresh state and a cleared lock spool while the state is opened)
+  first ends a last line that a crash cut before its newline, so the next line never merges with it. This holds for
+  every spool of the holder (`events.jsonl`, `outcomes.jsonl`, `reports.jsonl`): in the report spool the cut line is dropped as broken and the new
   report is kept; in the outcome spool the cut line still stops every pass with `sealed-holder-outcome-spool-broken`
   (w12, unchanged), but the outcome appended after it stays whole for the repair.
 - Events, at most one per code and reason and pass (V2 of the #411 review: an expiry drops up to 256 reports at once,
@@ -9627,9 +9628,14 @@ every second release, and the release kept `report: null`.
   `none` (nothing delivered).
 - Doctor `sealed-holder-release-unreported` (decided by the coordinator, 2026-11-20; S3 of the #411 security review):
   `GET /ops/keyholders` carries per holder `unreported` (`count` and the oldest ten as `<scope>/<release id>`): its
-  releases into an `endpoint` sink, `released` between 30 days (`UNREPORTED_WINDOW_MS`) and an hour
-  (`UNREPORTED_AFTER_MS`) ago by the outcome's `decided_at`, without a report on the host. Any count above 0 warns,
-  naming the events that tell why. The host's own view, read from its database, so it sees what no holder event can
+  releases into an `endpoint` sink, `released`, requested between 30 days (`UNREPORTED_WINDOW_MS`) and an hour
+  (`UNREPORTED_AFTER_MS`) ago, without a report on the host. Any count above 0 warns, naming the events that tell why.
+  The window reads `requested_at`, the host's own time, not the outcome's `decided_at` from the holder's signature, so
+  a holder whose clock runs far behind is seen too; the host writes it as `toISOString()` only, so the text comparison
+  is exact and takes the index `sealed_release_requested` (no migration). A scope of `sealed.scopes` the host cannot
+  open (locked: `file-missing`, `quick-check-failed`, `not-configured`; or `not-created`) is named in `unreported.
+  unreadable` with its reason, and the check warns that its reports are unknown, instead of the list failing with
+  `500 internal` (R6 of the #413 review). The host's own view, read from its database, so it sees what no holder event can
   say: a report still in a spool after an hour (a host that answers 5xx or 401 for good, a holder that does not run),
   besides every report dropped and every endpoint that failed (c1 sends none). An hour is some 40 passes of the request
   loop (`POLL_MS` plus the long poll); a collision with the holder's own requests met about every second pass in the

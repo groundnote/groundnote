@@ -845,9 +845,10 @@ The first release. Groundnote is early: the API may still change.
   `sealed-release-report-refused` with the host's reason; a report older than 7 days, the oldest beyond 256 spooled
   reports and a broken line are dropped and sent as `sealed-release-unreported` with the holder's own code, one event
   per code and pass with a count. The new doctor check `sealed-holder-release-unreported` warns on the host for every
-  release into an endpoint without a delivery report after an hour, for 30 days; `GET /ops/keyholders` and
-  `keyholder list --json` carry `unreported` per holder for it, so CLI and service must run the same release
-  (architecture.md §16.18 "Report spool", D458).
+  release into an endpoint without a delivery report after an hour, for 30 days, and for every sealed scope it cannot
+  read. **Deploy:** the CLI and the service must run the same version: `GET /ops/keyholders` and
+  `keyholder list --json` carry the required field `unreported` per holder, which an older CLI refuses and a newer CLI
+  misses from an older service (architecture.md §16.18 "Report spool", D461).
 - A spool line of the always-on holder cut by a crash before its newline no longer merges with the next line appended
   to that spool (events, outcomes, reports), which lost both.
 - `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
