@@ -12,7 +12,7 @@ import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
 import { weeklyList } from "../trust/weekly.js";
 import { ApprovalRerunRequest, BrakeReleaseRequest, TrustRerunRequest, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
-import { sampleFacts, type ReleaseOutcome } from "../trust/sample.js";
+import { sampleFacts, type BrakeReleaser, type ReleaseOutcome } from "../trust/sample.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -129,7 +129,9 @@ export interface OpsDeps {
     /** The approval rerun of one open scope (approval-modes.md §2, third exception, `POST /ops/approval/:scope/rerun`). */
     approvalRerun: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => ApprovalRerunAnswer;
     /** A person's release of the sample brake of one open scope (D458, `POST /ops/approval/:scope/brake/release`). */
-    releaseBrake: (db: Db, request: { grantId: string; identity: string; reason: string; now: Date }) => ReleaseOutcome;
+    releaseBrake: (db: Db, releaser: BrakeReleaser, request: { reason: string; now: Date }) => ReleaseOutcome;
+    /** `access.agent_emails` of the file (`agentEmailsOf`): their decisions are no verdict on the weekly sample (D458). */
+    agentEmails: ReadonlySet<string>;
   };
 }
 
@@ -312,7 +314,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         proven_key_id: deps.ops.provenKey(scope)?.keyId ?? null,
         redaction: redactionOf(scope, created, reason),
         ...(deps.expiring === undefined || !created || reason !== null ? {} : { proposals_expiring: deps.expiring(deps.scopes.open(scope)) }),
-        ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now()) }),
+        ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now(), deps.trust.agentEmails) }),
       };
     });
     return {
@@ -782,7 +784,7 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
       if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
       throw error;
     }
-    return c.json(weeklyList([{ scope: scope.data, db }], deps.now(), deps.facts.zone, deps.trust.publicUrl), 200);
+    return c.json(weeklyList([{ scope: scope.data, db }], deps.now(), deps.facts.zone, deps.trust.publicUrl, deps.trust.agentEmails), 200);
   });
 
   // The trust follow-up of one scope (§17.5, V7c): open proposals a ground now carries are adopted, nothing else changes.
@@ -828,7 +830,8 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
   });
 
   // A person's release of the engaged sample brake (D458): `as` names an active person grant with `decide` and the scope,
-  // never an agent application's e-mail, as for an attest; it lifts the brake until the next wrong verdict.
+  // never an agent application's e-mail, as for an attest; the brake holds until such a release and engages again at the
+  // next tripping verdict. `releaseBrake` is the one entry every person channel calls (E-029: the voice path later).
   app.post("/ops/approval/:scope/brake/release", async (c) => {
     const scope = ScopeName.safeParse(c.req.param("scope"));
     if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
@@ -848,15 +851,15 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
       throw error;
     }
     const now = deps.now();
-    const before = sampleFacts(db, now).brake;
-    const outcome = deps.trust.releaseBrake(db, { grantId: named.grant.id, identity: named.grant.identity, reason: parsed.data.reason, now });
+    const releaser = { grantId: named.grant.id, identity: named.grant.identity, agentEmails: new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]) };
+    const outcome = deps.trust.releaseBrake(db, releaser, { reason: parsed.data.reason, now });
     if (!outcome.ok) {
       deps.log.info("approval-brake-release-refused", { scope: scope.data, code: outcome.code });
       return fail(outcome.status, outcome.code);
     }
     deps.scopes.recordWrite(scope.data);
-    deps.log.info("approval-brake-release", { scope: scope.data, grant: named.grant.id, judged: before.judged, wrong: before.wrong });
-    return c.json({ scope: scope.data, released_at: outcome.released_at, judged: before.judged, wrong: before.wrong }, 200);
+    deps.log.info("approval-brake-release", { scope: scope.data, grant: named.grant.id, judged: outcome.judged, wrong: outcome.wrong });
+    return c.json({ scope: scope.data, released_at: outcome.released_at, judged: outcome.judged, wrong: outcome.wrong }, 200);
   });
 }
 

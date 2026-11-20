@@ -3,6 +3,7 @@ import { spawnRunner } from "../../src/backup/runner.js";
 import { releaseBrake } from "../../src/decision/policy/sample.js";
 import { EXIT, type CommandIo, type OpsCall, type Stdin } from "../../src/ops/cli-io.js";
 import { runCommand } from "../../src/ops/cli-run.js";
+import { EXIT_NEEDS_TERMINAL } from "../../src/ops/cli-trust.js";
 import type { OpsDeps } from "../../src/ops/app.js";
 import { closeStores } from "../support/db.js";
 import { opsFixture, type OpsFixture } from "../support/ops.js";
@@ -22,9 +23,9 @@ async function setup(release?: OpsDeps["trust"]["releaseBrake"]): Promise<{ f: O
   const calls: string[] = [];
   const f = opsFixture({
     agentApplicationEmails: new Set([AGENT]),
-    releaseBrake: (db, request) => {
-      calls.push(`${request.grantId} ${request.identity}`);
-      return (release ?? releaseBrake)(db, request);
+    releaseBrake: (db, releaser, request) => {
+      calls.push(`${releaser.grantId} ${releaser.identity}`);
+      return (release ?? releaseBrake)(db, releaser, request);
     },
   });
   fixtures.push(f);
@@ -35,14 +36,14 @@ async function setup(release?: OpsDeps["trust"]["releaseBrake"]): Promise<{ f: O
   return { f, calls };
 }
 
-function cli(f: OpsFixture): { io: CommandIo; out: () => string; err: () => string; ops: OpsCall } {
+function cli(f: OpsFixture, terminal: { typed: string } | null = null): { io: CommandIo; out: () => string; err: () => string; ops: OpsCall } {
   let out = "";
   let err = "";
   const stdin: Stdin = {
-    isTTY: false,
+    isTTY: terminal !== null,
     readAll: () => Promise.reject(new Error("no stdin")),
     readSecret: () => Promise.reject(new Error("no secret")),
-    readLine: () => Promise.reject(new Error("no prompt")),
+    readLine: () => (terminal === null ? Promise.reject(new Error("no prompt")) : Promise.resolve(terminal.typed)),
   };
   const io: CommandIo = {
     env: {},
@@ -57,6 +58,8 @@ function cli(f: OpsFixture): { io: CommandIo; out: () => string; err: () => stri
     cwd: "/nonexistent",
     home: "/nonexistent",
     stdin,
+    stdoutIsTTY: terminal !== null,
+    stderrIsTTY: terminal !== null,
   };
   const ops: OpsCall = async (method, path, body) => {
     expect(method).toBe("POST");
@@ -92,18 +95,31 @@ describe("POST /ops/approval/:scope/brake/release and groundnote approval brake 
   });
 
   it("releases as the named person grant, logs it without the reason, and the CLI prints the answer", async () => {
-    const { f, calls } = await setup(() => ({ ok: true, released_at: "2026-11-11T09:00:00.000Z" }));
-    const human = cli(f);
+    const { f, calls } = await setup(() => ({ ok: true, released_at: "2026-11-11T09:00:00.000Z", judged: 5, wrong: 2 }));
+    const human = cli(f, { typed: "acme" });
     expect(await runCommand(["approval", "brake", "release", "acme", "--as", "anna@example.org", "--reason", "Einstellungen geprüft."], human.io, () => human.ops)).toBe(EXIT.ok);
-    expect(human.err()).toBe("brake of acme released at 2026-11-11T09:00:00.000Z (0 of 0 judged were wrong); the next wrong verdict engages it again\n");
-    const json = cli(f);
+    expect(human.err()).toBe("brake of acme released at 2026-11-11T09:00:00.000Z (2 of 5 judged were wrong); it engages again at the next verdict that trips it\n");
+    const json = cli(f, { typed: "acme" });
     expect(await runCommand(["approval", "brake", "release", "acme", "--as", "anna@example.org", "--reason", "x", "--json"], json.io, () => json.ops)).toBe(EXIT.ok);
-    expect(JSON.parse(json.out())).toEqual({ scope: "acme", released_at: "2026-11-11T09:00:00.000Z", judged: 0, wrong: 0 });
+    expect(JSON.parse(json.out())).toEqual({ scope: "acme", released_at: "2026-11-11T09:00:00.000Z", judged: 5, wrong: 2 });
     expect(calls.every((call) => call.startsWith("person:") && call.endsWith(" anna@example.org"))).toBe(true);
     const logged = f.logs.filter((line) => line.includes('"approval-brake-release"'));
     expect(logged).toHaveLength(2);
     expect(logged.join("")).not.toContain("geprüft");
-    const missing = cli(f);
+    const missing = cli(f, { typed: "acme" });
     expect(await runCommand(["approval", "brake", "release", "acme", "--as", "anna@example.org"], missing.io, () => missing.ops)).not.toBe(EXIT.ok);
+  });
+
+  it("the CLI is a hurdle for an agent in the operator's shell: no terminal or a wrong typed scope, also with --json, writes nothing", async () => {
+    const { f, calls } = await setup(() => ({ ok: true, released_at: "2026-11-11T09:00:00.000Z", judged: 5, wrong: 2 }));
+    const args = ["approval", "brake", "release", "acme", "--as", "anna@example.org", "--reason", "geprüft"];
+    for (const extra of [[], ["--json"]]) {
+      const piped = cli(f);
+      expect(await runCommand([...args, ...extra], piped.io, () => piped.ops)).toBe(EXIT_NEEDS_TERMINAL);
+      expect(piped.err()).toContain("release-needs-terminal");
+      const mistyped = cli(f, { typed: "beta" });
+      expect(await runCommand([...args, ...extra], mistyped.io, () => mistyped.ops)).not.toBe(EXIT.ok);
+    }
+    expect(calls).toEqual([]);
   });
 });

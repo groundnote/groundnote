@@ -377,7 +377,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
     source:
       "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal; trust weekly: the empty list with the scope and `since` checked by WeeklyList (the list itself through renderHuman); trust rerun: the scope checked by ScopeName and the counts checked by TrustRerunAnswer",
   },
-  "cli-approval.ts": { count: 2, source: "approval rerun: run id, counts and mode checked by ApprovalRerunAnswer, next_after an integer; approval brake release: scope, time and counts checked by BrakeReleaseAnswer" },
+  "cli-approval.ts": { count: 3, source: "approval rerun: run id, counts and mode checked by ApprovalRerunAnswer, next_after an integer; approval brake release: scope, time and counts checked by BrakeReleaseAnswer, and the CLI's own refusal without a terminal" },
   "cli-backup-run.ts": { count: 14, source: "run, probe and verify texts of the host after visible(); the CLI's own dead-man lines from groundnote.json" },
   "cli-commands.ts": { count: 11, source: "backup verify after visible(); export and restore lines from the local machine" },
   "cli-config.ts": { count: 3, source: "the CLI's own config file and path" },
@@ -413,6 +413,7 @@ const PROMPT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-config.ts": { count: 1, source: "the CLI's own key name of cli.json" },
   "cli-io.ts": { count: 2, source: "the Stdin interface" },
   "cli-trust.ts": { count: 1, source: "rule attest: a fixed prompt with the rule id and the e-mail checked by their schemas" },
+  "cli-approval.ts": { count: 1, source: "approval brake release: a fixed prompt with the scope and the e-mail of --as checked by their schemas" },
   "cli-sealed-manifest.ts": { count: 1, source: "a fixed prompt with the draft's seq and the CLI's own group names" },
   "cli-sealed-create.ts": { count: 1, source: "a fixed prompt" },
   "cli-sealed-op.ts": { count: 1, source: "a fixed prompt" },

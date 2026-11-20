@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync } from "node:fs";
+import { agentEmailsOf } from "./config/file.js";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import { accessKeySet } from "./auth/access-jwt.js";
@@ -300,7 +301,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const channelView: KeyholderChannelView = { status: channel.status, presence, host: hostFacts() };
 
   // The trust follow-up and the approval rerun read the same settings at the time of the call.
-  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating });
+  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
   let opsListener;
   try {
     const opsApp = createOpsApp({
@@ -325,6 +326,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         rerun: (db, scope, after) => rerunTrust(db, scope, followContext(), after),
         approvalRerun: (db, scope, request) => rerunApproval(db, scope, followContext(), { ...request, startedBy: "ops" }),
         releaseBrake,
+        agentEmails: agentEmailsOf(config),
       },
       memory: memoryOps({
         config,

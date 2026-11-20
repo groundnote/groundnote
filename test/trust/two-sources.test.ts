@@ -135,7 +135,7 @@ function file(db: Db, c: Config, mail: MailSpec, quote: string, supported = true
     search: searchSettings(c),
     approval: c.approval,
     feeders: c.feeders,
-    release: undefined,
+    release: undefined, agentEmails: new Set<string>(),
     log: jsonLogger(() => undefined, () => NOW),
   });
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
@@ -158,7 +158,7 @@ const context = (c: Config): TrustRerunContext => ({
   search: searchSettings(c),
   approval: c.approval,
   feeders: c.feeders,
-  release: undefined,
+  release: undefined, agentEmails: new Set<string>(),
   log: jsonLogger(() => undefined, () => NOW),
   absorb: absorbCorroborating,
 });

@@ -324,7 +324,7 @@ both readable by the service.
 | Wochenliste | weekly list (`WeeklyList`; MCP `trust_weekly`, `GET /ops/trust/weekly`, `groundnote trust weekly`) | at most ten most used unconfirmed statements |
 | Vertrauens-Nachlauf | trust follow-up (`rerunTrust`, `POST /ops/trust/:scope/rerun`, `groundnote trust rerun`) | adopts open proposals a trust ground carries now (architecture.md §17.5) |
 | Stichprobe | weekly sample (`auto_sample`, `drawSample`, `trust_weekly.sample`) | up to `auto_sample.size` adoptions without a person, drawn by code each zone week for a person to judge (approval-modes.md §2 row 4b, D458) |
-| Bremse | sample brake (`brakeOf`, `SAMPLE_BRAKE`, `groundnote approval brake release`) | holds every adoption by mode or class while more than 20 % of at least 5 judged sample items of 28 days are wrong, until a person releases it (D458) |
+| Bremse | sample brake (`brakeOf`, `SAMPLE_BRAKE`, `groundnote approval brake release`) | engages when more than 20 % of at least 5 judged sample items of 28 days are wrong and then holds every adoption by mode or class until a person releases it (D458) |
 | Neueinstufung | approval rerun (`rerunApproval`, `POST /ops/approval/:scope/rerun`, `groundnote approval rerun`) | classifies open, never-decided proposals again under the scope's current settings and adopts them where the outcome is `auto` (approval-modes.md §2, D455) |
 | Hinweis-Grenze: „Eine Aussage ist Hinweis, nie allein Grundlage für Geld, Frist oder Außenwirkung, außer eine Person hat sie bestätigt.“ | `TRUST_LIMIT` | English text verbatim in §17.6; keyed on `trust.basis` `person` or `operator_on_use` (#404) |
 | Anteil falscher unbestätigter Treffer | `unconfirmed_wrong` | wrong = a person's later reject or revoke (§17.8) |

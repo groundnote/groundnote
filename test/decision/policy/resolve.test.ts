@@ -66,7 +66,7 @@ describe("row 2b: an open conflict holds an adoption by mode or class", () => {
     const db = oneKeyScope(1);
     const proposed = "acme-0002";
     expect(hasOpenConflict(db, proposed)).toBe(true);
-    const context = { approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_per_day: 20 }), zone: "Europe/Berlin", now: NOW, onLimit: () => undefined, onBrake: () => undefined, ground: null };
+    const context = { approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_per_day: 20 }), zone: "Europe/Berlin", now: NOW, onLimit: () => undefined, onBrake: () => undefined, ground: null, agentEmails: new Set<string>() };
     expect(resolveWithLimit(db, NEUTRAL, "acme", proposed, context)).toMatchObject({ outcome: "review", reasons: ["contradiction"], basis: "open-conflict" });
 
     const { acme } = searchScopes();

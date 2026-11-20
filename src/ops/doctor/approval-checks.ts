@@ -81,6 +81,6 @@ export function checkSampleBrake(status: OpsStatus | undefined): Finding {
   return fail(
     "approval-brake",
     `the sample brake holds every adoption by mode or class in ${parts}`,
-    "look at the wrong items on /approval/asks, fix the approval settings, then groundnote approval brake release <scope> --as <your email> --reason <text>",
+    "look at the wrong items on /approval/asks and fix the approval settings; only the operator, in person at their own terminal, releases it (groundnote approval brake release <scope> --as <email> --reason <text>)",
   );
 }

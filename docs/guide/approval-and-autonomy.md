@@ -65,8 +65,9 @@ without you in the week before ([D458](../abweichungen.md)). They appear under "
 page (`/approval/asks?scope=<scope>`): "Right" keeps a statement, "Wrong" revokes it with a reason. Only your own
 decision counts as a verdict, also a spoken yes that ends in a confirmation by your person grant; an agent cannot judge.
 When more than 20 % of at least 5 judged statements of the last 28 days were wrong, the brake engages: nothing is
-adopted by mode or class until you release it with `groundnote approval brake release <scope> --as <your email>
---reason <text>`. Your own mails and two independent sources still adopt. `groundnote doctor` shows `approval-brake` in
+adopted by mode or class until you, the operator, in person at your own terminal, release it with
+`groundnote approval brake release <scope> --as <your email> --reason <text>`; it asks you to type the scope. The brake
+does not run out when the wrong statements are older than 28 days; it holds until you release it. Your own mails and two independent sources still adopt. `groundnote doctor` shows `approval-brake` in
 red while the brake holds and `approval-sample` in yellow while a statement waits longer than 14 days for your verdict.
 
 ## Settings

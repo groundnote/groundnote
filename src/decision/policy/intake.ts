@@ -45,6 +45,8 @@ export interface IntakeContext extends ProposeContext {
   hold?: boolean;
   /** What an adoption releases (`ReleaseLinks`); the memory runtime brings it to every surface. */
   release: ReleaseLinks | undefined;
+  /** `access.agent_emails` (D431): a decision by such an e-mail is no person's verdict on the sample brake (D458). */
+  agentEmails: ReadonlySet<string>;
 }
 
 export type IntakeRefusal = ProposalRefusal | "secret-detected";
@@ -102,7 +104,7 @@ function limitLoggedToday(db: Db, start: Date, end: Date): boolean {
   );
 }
 
-/** Whether a proposal was held by the brake since the wrong verdict that engaged it, so `approval-brake` is logged once. */
+/** Whether a proposal was held by the brake since the verdict that engaged it, so `approval-brake` is logged once. */
 function brakeLoggedSince(db: Db, since: string | null): boolean {
   return since !== null && db.prepare("SELECT 1 FROM classification WHERE basis = 'sample-brake' AND classified_at >= ? LIMIT 1").get(since) !== undefined;
 }
@@ -125,19 +127,19 @@ export function resolveWithLimit(
   classification: Classification,
   scope: string,
   ruleId: string,
-  context: ResolveNotes & { approval: ApprovalConfig | undefined; zone: string; now: Date; ground: GroundAnswer | null },
+  context: ResolveNotes & { approval: ApprovalConfig | undefined; zone: string; now: Date; ground: GroundAnswer | null; agentEmails: ReadonlySet<string> },
 ): Resolution {
   const { start, end } = dayBoundsInZone(todayIn(context.zone, context.now), context.zone);
   const adopted = countAuto(db, start, end);
   const limitReached = adopted >= (context.approval?.max_auto_per_day ?? 0);
   const openConflict = () => hasOpenConflict(db, ruleId);
   let brake: BrakeReading | undefined;
-  const brakeEngaged = (): boolean => (brake ??= brakeOf(db, context.now)).engaged;
+  const brakeEngaged = (): boolean => (brake ??= brakeOf(db, context.now, context.agentEmails)).engaged;
   const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached, context.ground, openConflict, brakeEngaged);
   if (resolution.basis === "daily-limit" && !limitLoggedToday(db, start, end)) {
     context.onLimit(adopted);
   }
-  if (resolution.basis === "sample-brake" && brake !== undefined && !brakeLoggedSince(db, brake.newest_wrong_at)) {
+  if (resolution.basis === "sample-brake" && brake !== undefined && !brakeLoggedSince(db, brake.engaged_at)) {
     context.onBrake({ judged: brake.judged, wrong: brake.wrong });
   }
   return resolution;
@@ -269,6 +271,7 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
     now,
     // No judge ran on this path: a scope with the ground holds its proposals for the judge (`checkTrust`), so here it fails.
     ground: groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders, supported: false }),
+    agentEmails: context.agentEmails,
     onLimit: (count) => {
       afterCheck.push(() => {
         context.log.info("approval-daily-limit", { scope: request.scope, count });

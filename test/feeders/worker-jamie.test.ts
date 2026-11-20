@@ -259,7 +259,7 @@ describe("jamie job: the store's refusals", () => {
     const built = buildJamieRequest(JamieMeeting.parse((JSON.parse(meetingAnswer()) as { result: { data: { json: unknown } } }).result.data.json), { scope: "acme", linkTemplate: undefined, limits: NO_SOURCE_LIMITS });
     if (!built.ok) throw new Error(built.code);
     const silent = jsonLogger(() => undefined);
-    const stored1 = storeAndRefresh(h.stores.scopes.open("acme"), built.request, { feeder: "service:1", now: START, search: searchSettings(parseConfig(validConfig())), approval: undefined, release: undefined, log: silent });
+    const stored1 = storeAndRefresh(h.stores.scopes.open("acme"), built.request, { feeder: "service:1", now: START, search: searchSettings(parseConfig(validConfig())), approval: undefined, release: undefined, agentEmails: new Set<string>(), log: silent });
     expect(stored1.ok).toBe(true);
     await h.worker.tick();
     expect(h.job()).toMatchObject({ state: "foreign-copy", code: "duplicate-copy", source_id: SOURCE });

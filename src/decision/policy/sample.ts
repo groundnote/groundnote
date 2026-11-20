@@ -3,7 +3,7 @@ import type { Db } from "../../db/connection.js";
 import { ruleRef } from "../../domain/ids.js";
 import { tombstoneOf } from "../../domain/redacted.js";
 import { dayBoundsInZone, todayIn } from "../../domain/time.js";
-import { brakeOf, MS_PER_DAY, type ReleaseOutcome } from "../../trust/sample.js";
+import { adoptedStatementChanged, brakeOf, MS_PER_DAY, type BrakeReleaser, type ReleaseOutcome } from "../../trust/sample.js";
 import { findSecrets } from "./secrets.js";
 
 /*
@@ -40,19 +40,19 @@ export interface DrawContext {
 
 /**
  * The adoptions with `origin = 'auto'` decided in `[start, end)` that still stand as adopted: the rule's newest
- * `confirm`/`review` decision is this one, its current version the confirmed one, not redacted.
+ * `confirm`/`review` decision is this one, its statement unchanged and confirmed since (a copy that changes only the
+ * speaker keeps it, #409 S2), not redacted.
  */
 function population(db: Db, start: Date, end: Date): { rule_id: string; version: number; decision_id: number }[] {
   const rows = db
     .prepare(
       `SELECT d.rule_id, d.new_version AS version, d.id AS decision_id FROM decision d
-         JOIN current_version c ON c.rule_id = d.rule_id AND c.version = d.new_version AND c.status = 'confirmed'
         WHERE d.origin = 'auto' AND d.kind = 'confirm' AND d.decided_at >= ? AND d.decided_at < ?
           AND d.id = (SELECT max(n.id) FROM decision n WHERE n.rule_id = d.rule_id AND n.kind IN ('confirm', 'review'))
         ORDER BY d.id`,
     )
     .all(start.toISOString(), end.toISOString()) as { rule_id: string; version: number; decision_id: number }[];
-  return rows.filter((row) => tombstoneOf(db, ruleRef(row.rule_id)) === undefined);
+  return rows.filter((row) => tombstoneOf(db, ruleRef(row.rule_id)) === undefined && !adoptedStatementChanged(db, row.rule_id, row.version, null));
 }
 
 /**
@@ -86,21 +86,24 @@ export function drawSample(db: Db, context: DrawContext): { week: string; popula
 }
 
 /**
- * A person's release of an engaged brake (ops `POST /ops/approval/:scope/brake/release`): one append-only row. Refused
- * while the brake is not engaged, so no release is stored ahead of the verdicts it would lift. `grantId` is a person
- * grant with `decide`, checked by the caller; the reason passes the secret scan.
+ * A person's release of an engaged brake: one append-only row. The one entry for every person channel: the ops route
+ * behind `groundnote approval brake release` today, a spoken yes of the voice path later (E-029), each checking its own
+ * channel and the right `decide` before. Refused for a grant that is no person's, while the brake is not engaged (so no
+ * release is stored ahead of the verdicts it would lift) and for a secret in the reason.
  */
-export function releaseBrake(db: Db, request: { grantId: string; identity: string; reason: string; now: Date }): ReleaseOutcome {
+export function releaseBrake(db: Db, releaser: BrakeReleaser, request: { reason: string; now: Date }): ReleaseOutcome {
+  if (!releaser.grantId.startsWith("person:") || releaser.agentEmails.has(releaser.identity.toLowerCase())) return { ok: false, status: 403, code: "not-a-person" };
   if (findSecrets([request.reason]).length > 0) return { ok: false, status: 422, code: "secret-detected" };
   return db.transaction((): ReleaseOutcome => {
-    if (!brakeOf(db, request.now).engaged) return { ok: false, status: 409, code: "brake-not-engaged" };
+    const brake = brakeOf(db, request.now, releaser.agentEmails);
+    if (!brake.engaged) return { ok: false, status: 409, code: "brake-not-engaged" };
     const at = request.now.toISOString();
     db.prepare("INSERT INTO sample_brake_release (released_at, released_by, released_by_identity, reason) VALUES (?, ?, ?, ?)").run(
       at,
-      request.grantId,
-      request.identity,
+      releaser.grantId,
+      releaser.identity,
       request.reason.trim(),
     );
-    return { ok: true, released_at: at };
+    return { ok: true, released_at: at, judged: brake.judged, wrong: brake.wrong };
   })();
 }

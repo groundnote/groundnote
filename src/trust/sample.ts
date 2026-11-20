@@ -4,7 +4,8 @@ import { tombstoneOf } from "../domain/redacted.js";
 
 /*
  * The read side of the weekly sample (D458): verdicts and the brake, read by every resolution that reaches row 4b and by
- * the weekly list. Writes nothing; the draw and the release live in `src/decision/policy/sample.ts`, which only the ops wiring reaches.
+ * the weekly list. Writes nothing; the draw and the release live in `src/decision/policy/sample.ts`, which only the ops
+ * wiring reaches.
  */
 
 /**
@@ -29,83 +30,153 @@ export interface SampledRow {
   /** The ground of the adoption (`classification.trust`), null for an adoption by mode or class (basis `policy`). */
   ground: string | null;
   verdict: SampleVerdict;
-  /** When the verdict was given; null while open. */
+  /** When the verdict was given; null while open or withdrawn without a decision. */
   judged_at: string | null;
 }
 
 /**
- * The first decision on the rule after the draw. A person's (`decided_by person:*`, E-029: a spoken yes counts when it
- * decides through `attest()`/`retract()` with a person grant): `review`/`confirm` is right, `revoke`/`retract` wrong. Any
- * other decision, a service grant's retract, a newer version or a redaction withdraws the item; nothing is open.
+ * Whether a version after the adopted one, up to `upTo` (null: every one), is no longer the adopted statement: not
+ * `confirmed`, or another kind, statement, quote, source, details or validity. A copy that changes only the speaker (a
+ * source refresh, feeders.md §13.2) keeps the statement, so the sample does not lose it (#409 S2).
  */
-function verdictOf(db: Db, row: { rule_id: string; version: number; decision_id: number; drawn_at: string }): { verdict: SampleVerdict; at: string | null } {
-  const first = db
-    .prepare("SELECT kind, decided_by GLOB 'person:*' AS person, decided_at FROM decision WHERE rule_id = ? AND id > ? AND decided_at >= ? ORDER BY id LIMIT 1")
-    .get(row.rule_id, row.decision_id, row.drawn_at) as { kind: string; person: number; decided_at: string } | undefined;
-  if (first !== undefined) {
-    if (first.person === 1 && (first.kind === "review" || first.kind === "confirm")) return { verdict: "right", at: first.decided_at };
-    if (first.person === 1 && (first.kind === "revoke" || first.kind === "retract")) return { verdict: "wrong", at: first.decided_at };
-    return { verdict: "withdrawn", at: first.decided_at };
-  }
-  if (tombstoneOf(db, ruleRef(row.rule_id)) !== undefined) return { verdict: "withdrawn", at: null };
-  const current = db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(row.rule_id) as number | undefined;
-  return current === row.version ? { verdict: "open", at: null } : { verdict: "withdrawn", at: null };
+const CHANGED_AFTER = `SELECT 1 FROM rule_version v JOIN rule_version a ON a.rule_id = v.rule_id AND a.version = @adopted
+  WHERE v.rule_id = @rule AND v.version > a.version AND (@upTo IS NULL OR v.version <= @upTo)
+    AND NOT (v.status = 'confirmed' AND v.kind IS a.kind AND v.statement IS a.statement AND v.quote IS a.quote
+      AND v.source_id IS a.source_id AND v.details IS a.details AND v.valid_from IS a.valid_from AND v.valid_until IS a.valid_until)
+  LIMIT 1`;
+
+/** Whether the adopted statement of `ruleId` at `adopted` changed or left `confirmed` after it, up to `upTo`. */
+export function adoptedStatementChanged(db: Db, ruleId: string, adopted: number, upTo: number | null): boolean {
+  return db.prepare(CHANGED_AFTER).get({ rule: ruleId, adopted, upTo }) !== undefined;
 }
 
-/** The items of the samples drawn since `since`, newest sample first, with their verdicts. */
-export function sampledSince(db: Db, since: Date): SampledRow[] {
-  const rows = db
+/**
+ * The first decision on the rule after the draw. A person's (`decided_by person:*`, not an e-mail of `access.agent_emails`,
+ * D431; E-029: a spoken yes counts when it decides through `attest()`/`retract()` with a person grant) on the adopted
+ * statement: `review`/`confirm` is right, `revoke`/`retract` wrong. A decision on a changed or demoted version, any
+ * other decision, a service grant's retract, a changed statement without a decision or a redaction withdraws the item;
+ * nothing is open.
+ */
+function verdictOf(db: Db, row: { rule_id: string; version: number; decision_id: number; drawn_at: string }, agentEmails: ReadonlySet<string>): { verdict: SampleVerdict; at: string | null } {
+  const first = db
     .prepare(
-      `SELECT i.rule_id, i.version, i.decision_id, s.week, s.drawn_at, d.decided_at AS adopted_at, c.trust AS ground
-         FROM auto_sample_item i JOIN auto_sample s ON s.id = i.sample_id JOIN decision d ON d.id = i.decision_id
-         LEFT JOIN classification c ON c.id = d.classification_id
-        WHERE s.drawn_at >= ? ORDER BY s.id DESC, i.rule_id`,
+      `SELECT kind, version, decided_by GLOB 'person:*' AS person, decided_by_identity AS identity, decided_at FROM decision
+        WHERE rule_id = ? AND id > ? AND decided_at >= ? ORDER BY id LIMIT 1`,
     )
-    .all(since.toISOString()) as Omit<SampledRow, "verdict" | "judged_at">[];
+    .get(row.rule_id, row.decision_id, row.drawn_at) as { kind: string; version: number; person: number; identity: string | null; decided_at: string } | undefined;
+  if (tombstoneOf(db, ruleRef(row.rule_id)) !== undefined) return { verdict: "withdrawn", at: first?.decided_at ?? null };
+  if (first === undefined) return adoptedStatementChanged(db, row.rule_id, row.version, null) ? { verdict: "withdrawn", at: null } : { verdict: "open", at: null };
+  const person = first.person === 1 && (first.identity === null || !agentEmails.has(first.identity.toLowerCase()));
+  if (!person || adoptedStatementChanged(db, row.rule_id, row.version, first.version)) return { verdict: "withdrawn", at: first.decided_at };
+  if (first.kind === "review" || first.kind === "confirm") return { verdict: "right", at: first.decided_at };
+  if (first.kind === "revoke" || first.kind === "retract") return { verdict: "wrong", at: first.decided_at };
+  return { verdict: "withdrawn", at: first.decided_at };
+}
+
+const SAMPLED = `SELECT i.rule_id, i.version, i.decision_id, s.week, s.drawn_at, d.decided_at AS adopted_at, c.trust AS ground
+  FROM auto_sample_item i JOIN auto_sample s ON s.id = i.sample_id JOIN decision d ON d.id = i.decision_id
+  LEFT JOIN classification c ON c.id = d.classification_id`;
+
+function withVerdicts(db: Db, rows: Omit<SampledRow, "verdict" | "judged_at">[], agentEmails: ReadonlySet<string>): SampledRow[] {
   return rows.map((row) => {
-    const { verdict, at } = verdictOf(db, row);
+    const { verdict, at } = verdictOf(db, row, agentEmails);
     return { ...row, verdict, judged_at: at };
   });
 }
 
+/** The items of the samples drawn since `since`, newest sample first, with their verdicts. */
+export function sampledSince(db: Db, since: Date, agentEmails: ReadonlySet<string>): SampledRow[] {
+  const rows = db.prepare(`${SAMPLED} WHERE s.drawn_at >= ? ORDER BY s.id DESC, i.rule_id`).all(since.toISOString()) as Omit<SampledRow, "verdict" | "judged_at">[];
+  return withVerdicts(db, rows, agentEmails);
+}
+
+/** The items of every sample still open, however old, newest sample first: no decision on the rule since the draw. */
+export function openSampled(db: Db, agentEmails: ReadonlySet<string>): SampledRow[] {
+  const rows = db
+    .prepare(`${SAMPLED} WHERE NOT EXISTS (SELECT 1 FROM decision n WHERE n.rule_id = i.rule_id AND n.id > i.decision_id AND n.decided_at >= s.drawn_at) ORDER BY s.id DESC, i.rule_id`)
+    .all() as Omit<SampledRow, "verdict" | "judged_at">[];
+  return withVerdicts(db, rows, agentEmails).filter((row) => row.verdict === "open");
+}
+
 export interface BrakeReading {
   engaged: boolean;
+  /** Judged and wrong items by `policy`: when engaged as at the moment it engaged, else in the window ending now. */
   judged: number;
   wrong: number;
   wrong_by_ground: number;
-  /** The newest `wrong` verdict of an adoption by `policy`, which a release must be newer than. */
-  newest_wrong_at: string | null;
+  /** The verdict that engaged the brake, which a release must be newer than; null while not engaged. */
+  engaged_at: string | null;
+}
+
+interface Judged {
+  drawn_at: string;
+  judged_at: string;
+  wrong: boolean;
+}
+
+/** The window condition at `at`: the judged items by `policy` drawn in the 28 days before, verdicts given by then. */
+function countAt(items: readonly Judged[], at: string, strict: boolean): { judged: number; wrong: number; tripped: boolean } {
+  const from = new Date(Date.parse(at) - SAMPLE_BRAKE.window_days * MS_PER_DAY).toISOString();
+  const seen = items.filter((item) => item.drawn_at >= from && (strict ? item.judged_at < at : item.judged_at <= at));
+  const judged = seen.length;
+  const wrong = seen.filter((item) => item.wrong).length;
+  return { judged, wrong, tripped: judged >= SAMPLE_BRAKE.min_judged && wrong > judged * SAMPLE_BRAKE.wrong_share };
 }
 
 /**
- * The brake of a scope file now (row 4b): read on every resolution that would adopt by mode or class. Trust grounds are
- * not braked; their wrong items are counted apart. A release lifts it until the next wrong verdict.
+ * The brake of a scope file now (row 4b): read on every resolution that would adopt by mode or class. It engages at a
+ * verdict after which, over the items drawn in the 28 days before, at least 5 are judged and more than 20 % wrong: a
+ * wrong verdict, or the verdict that first meets the condition. Once engaged it holds until a person releases it, also
+ * when the wrong items leave the window (#409 R2); a release lifts it until it engages again. Trust grounds are not
+ * braked; their wrong items are counted apart.
  */
-export function brakeOf(db: Db, now: Date): BrakeReading {
-  const items = sampledSince(db, new Date(now.getTime() - SAMPLE_BRAKE.window_days * MS_PER_DAY));
-  const policy = items.filter((item) => item.ground === null);
-  const judged = policy.filter((item) => item.verdict === "right" || item.verdict === "wrong").length;
-  const wrongs = policy.filter((item) => item.verdict === "wrong");
-  const wrong = wrongs.length;
-  const wrong_by_ground = items.filter((item) => item.ground !== null && item.verdict === "wrong").length;
-  const newest_wrong_at = wrongs.map((item) => item.judged_at ?? "").sort().at(-1) ?? null;
-  const tripped = judged >= SAMPLE_BRAKE.min_judged && wrong > judged * SAMPLE_BRAKE.wrong_share;
-  if (!tripped || newest_wrong_at === null) return { engaged: false, judged, wrong, wrong_by_ground, newest_wrong_at };
-  const released = db.prepare("SELECT 1 FROM sample_brake_release WHERE released_at > ? LIMIT 1").get(newest_wrong_at) !== undefined;
-  return { engaged: !released, judged, wrong, wrong_by_ground, newest_wrong_at };
+export function brakeOf(db: Db, now: Date, agentEmails: ReadonlySet<string>): BrakeReading {
+  const released = db.prepare("SELECT max(released_at) FROM sample_brake_release").pluck().get() as string | null;
+  const since = released === null ? new Date(0) : new Date(Date.parse(released) - SAMPLE_BRAKE.window_days * MS_PER_DAY);
+  const items = sampledSince(db, since, agentEmails);
+  const judgedItems: Judged[] = items
+    .filter((item) => item.ground === null && (item.verdict === "right" || item.verdict === "wrong") && item.judged_at !== null)
+    .map((item) => ({ drawn_at: item.drawn_at, judged_at: item.judged_at ?? "", wrong: item.verdict === "wrong" }))
+    .sort((a, b) => a.judged_at.localeCompare(b.judged_at));
+  const windowFrom = new Date(now.getTime() - SAMPLE_BRAKE.window_days * MS_PER_DAY).toISOString();
+  const wrong_by_ground = items.filter((item) => item.ground !== null && item.verdict === "wrong" && item.drawn_at >= windowFrom).length;
+  for (const item of judgedItems) {
+    if (released !== null && item.judged_at <= released) continue;
+    const at = countAt(judgedItems, item.judged_at, false);
+    if (!at.tripped) continue;
+    if (item.wrong || !countAt(judgedItems, item.judged_at, true).tripped) {
+      return { engaged: true, judged: at.judged, wrong: at.wrong, wrong_by_ground, engaged_at: item.judged_at };
+    }
+  }
+  const current = countAt(judgedItems, now.toISOString(), false);
+  return { engaged: false, judged: current.judged, wrong: current.wrong, wrong_by_ground, engaged_at: null };
 }
-
 
 /** Days a drawn item may stay open before `doctor` warns (`approval-sample`); silence never brakes (#404 question 5). */
 export const SAMPLE_OPEN_WARN_DAYS = 14;
 
-/** What `doctor` reads of a scope file through the ops status: items open too long and the brake. */
-export function sampleFacts(db: Db, now: Date): { open_overdue: number; brake: { engaged: boolean; judged: number; wrong: number } } {
+/**
+ * What `doctor` reads of a scope file through the ops status: open items drawn longer than 14 days ago, the same items
+ * the requests page lists (#409 R1), and the brake.
+ */
+export function sampleFacts(db: Db, now: Date, agentEmails: ReadonlySet<string>): { open_overdue: number; brake: { engaged: boolean; judged: number; wrong: number } } {
   const before = new Date(now.getTime() - SAMPLE_OPEN_WARN_DAYS * MS_PER_DAY).toISOString();
-  const open_overdue = sampledSince(db, new Date(0)).filter((item) => item.verdict === "open" && item.drawn_at < before).length;
-  const { engaged, judged, wrong } = brakeOf(db, now);
+  const open_overdue = openSampled(db, agentEmails).filter((item) => item.drawn_at < before).length;
+  const { engaged, judged, wrong } = brakeOf(db, now, agentEmails);
   return { open_overdue, brake: { engaged, judged, wrong } };
 }
 
+/** Who releases the brake: a person grant, named by its id and verified e-mail, never an agent application's (D431). */
+export interface BrakeReleaser {
+  grantId: string;
+  identity: string;
+  /** `access.agent_emails`: such an e-mail never releases, whatever its grant. */
+  agentEmails: ReadonlySet<string>;
+}
+
 /** The answer of `releaseBrake` (`src/decision/policy/sample.ts`), read by the ops route. */
-export type ReleaseOutcome = { ok: true; released_at: string } | { ok: false; status: 409; code: "brake-not-engaged" } | { ok: false; status: 422; code: "secret-detected" };
+export type ReleaseOutcome =
+  | { ok: true; released_at: string; judged: number; wrong: number }
+  | { ok: false; status: 403; code: "not-a-person" }
+  | { ok: false; status: 409; code: "brake-not-engaged" }
+  | { ok: false; status: 422; code: "secret-detected" };

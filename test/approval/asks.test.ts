@@ -386,9 +386,9 @@ describe("the weekly sample on the asks page (D458)", () => {
     expect((await decision(s, { decision: "review", version: "2", csrf: csrfOf(s) }, { origin: "https://evil.example.org" })).status).toBe(403);
     s.f.person(BEN, ["acme"], ["read"]);
     expect((await decision(s, { decision: "review", version: "2", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
-    expect(sampledSince(s.acme, new Date(0)).map((item) => item.verdict)).toEqual(["open"]);
+    expect(sampledSince(s.acme, new Date(0), new Set()).map((item) => item.verdict)).toEqual(["open"]);
     expect((await decision(s, { decision: "review", version: "2", reason: "weekly sample: right", csrf: csrfOf(s) })).status).toBe(303);
-    expect(sampledSince(s.acme, new Date(0)).map((item) => item.verdict)).toEqual(["right"]);
+    expect(sampledSince(s.acme, new Date(0), new Set()).map((item) => item.verdict)).toEqual(["right"]);
     const after = await (await s.get("/approval/asks?scope=acme")).text();
     expect(after).toContain('<li data-rule="acme-0004" data-verdict="right">');
     expect(after.slice(after.indexOf('id="sample"'), after.indexOf('id="weekly"'))).not.toContain('value="review"');

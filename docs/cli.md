@@ -347,8 +347,12 @@ Releases the sample brake of one scope (approval-modes.md §2 row 4b, D458) thro
 `POST /ops/approval/:scope/brake/release`. The brake engages when more than 20 % of at least 5 judged items of the
 weekly samples of the last 28 days were wrong, and then holds every adoption by mode or class (`sample-brake`); trust
 grounds and every other hold stay as they are. `--as` names your own person grant with `decide` on the scope; an agent
-application's e-mail is refused. The reason is secret-scanned and stored with the release, never logged. A release
-lifts the brake until the next wrong verdict; while no brake is engaged it is refused with `brake-not-engaged`. Judge the
+application's e-mail is refused. The reason is secret-scanned and stored with the release, never logged. Only the
+operator runs it, in person at their own terminal: stdin, stdout and stderr must be a terminal and the scope is typed
+back, also with `--json` (exit 64 `release-needs-terminal`); like `rule attest` this is a hurdle against an agent in your
+shell, not a boundary. The brake holds until a release, also after the wrong statements are older than 28 days; after a
+release it engages again at the next verdict that trips it. While no brake is engaged the release is refused with
+`brake-not-engaged`. Judge the
 sample on `/approval/asks?scope=<scope>` ("Right" or "Wrong"); `doctor` warns on `approval-sample` while an item is open
 longer than 14 days and fails on `approval-brake` while a brake is engaged.
 

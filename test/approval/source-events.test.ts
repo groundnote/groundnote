@@ -176,7 +176,7 @@ describe("the confirm button of a rule with a predecessor (§13.4)", () => {
       now: NOW,
       search: searchSettings(s.config),
       approval: s.config.approval,
-      release: undefined, log: jsonLogger(() => undefined, () => NOW),
+      release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW),
     });
     expect(refreshed.ok).toBe(true);
     expect(s.db.prepare("SELECT status FROM rule_version WHERE rule_id = ? ORDER BY version DESC LIMIT 1").get(next)).toEqual({ status: "proposed" });

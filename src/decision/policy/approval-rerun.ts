@@ -104,7 +104,7 @@ function byMode(db: Db, scope: string, context: TrustRerunContext, notes: Resolv
     reason: RERUN_REASON,
     otherwise: (row, classification, ground): RerunOutcome => {
       if (everDismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
-      const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, ...notes, ground });
+      const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes, ground });
       if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis] };
       // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.
       if (resolution.mode === "manual" || (sourceKindOf(row.source_id) ?? "manual") === "manual") throw new Error("auto outcome without a mode or a source");

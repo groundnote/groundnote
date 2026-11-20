@@ -23,7 +23,7 @@ export const TRUST_RERUN_LIMIT = 200;
  */
 export type AbsorbCorroborating = (db: Db, scope: string, other: { ruleId: string; version: number; sourceId: string }, headId: string, at: Date) => void;
 
-export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate"> & { absorb: AbsorbCorroborating };
+export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate" | "agentEmails"> & { absorb: AbsorbCorroborating };
 
 /** What reading the ground `two-sources` needs, without the writers of an adoption: the asks page reads it too (V9b). */
 export type PairReading = Pick<TrustRerunContext, "now" | "search" | "approval" | "feeders" | "log" | "gate">;
@@ -303,7 +303,7 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
   const supported = supportedNow(db, row);
   const plain = classifyRow(db, scope, row, context, []);
   const self = groundOf(db, request, row.rule_id, plain, { approval: context.approval, feeders: context.feeders, supported });
-  const limits = { approval: context.approval, zone: context.search.zone, now: context.now, ...notes };
+  const limits = { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes };
   if (self?.holds === true) {
     const resolution = resolveWithLimit(db, plain, scope, row.rule_id, { ...limits, ground: self });
     if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };

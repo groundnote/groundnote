@@ -6,7 +6,7 @@ import { approvalUrl } from "../domain/proposals.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { basisOf, conflictsOf, exceptionsOf, heldFromDefaultView, trustOf, type HeadStatus } from "./level.js";
 import { usesInScope, useWindowStart, type RuleUses } from "./uses.js";
-import { brakeOf, sampledSince, SAMPLE_BRAKE, MS_PER_DAY, type SampledRow } from "./sample.js";
+import { brakeOf, openSampled, sampledSince, SAMPLE_BRAKE, MS_PER_DAY, type SampledRow } from "./sample.js";
 import { WEEKLY_MAX, WeeklyList, type BrakeState, type SampleItem, type WeeklyItem } from "./weekly-schemas.js";
 
 interface CurrentRow {
@@ -116,18 +116,24 @@ function sampleItemOf(scope: string, db: Db, sampled: SampledRow, keyed: KeyedRe
   };
 }
 
+/** At most this many sample items a call (`WeeklyList.sample`): 50 a sample, 20 scope files. */
+const SAMPLE_MAX = 1000;
+
 /**
- * The items of the newest sample of each scope file drawn in the brake window, and the brake of each (D458). Older items
- * still count for the brake; `doctor` names those left open (`approval-sample`).
+ * Per scope file the items of its newest sample drawn in the brake window and every item still open, however old, so the
+ * requests page lists what `doctor` counts on `approval-sample` (#409 R1); newest sample first. And the brake of each
+ * (D458). Beyond {@link SAMPLE_MAX} the oldest open items are left out.
  */
-function samplesOf(files: readonly { scope: string; db: Db }[], now: Date, publicUrl: string): { sample: SampleItem[]; brakes: BrakeState[] } {
+function samplesOf(files: readonly { scope: string; db: Db }[], now: Date, publicUrl: string, agentEmails: ReadonlySet<string>): { sample: SampleItem[]; brakes: BrakeState[] } {
   const since = new Date(now.getTime() - SAMPLE_BRAKE.window_days * MS_PER_DAY);
   const sample: SampleItem[] = [];
   const brakes: BrakeState[] = [];
   for (const { scope, db } of files) {
-    const all = sampledSince(db, since);
-    const newest = all[0]?.week;
-    const rows = all.filter((row) => row.week === newest);
+    const recent = sampledSince(db, since, agentEmails);
+    const newest = recent[0]?.week;
+    const shown = recent.filter((row) => row.week === newest);
+    const seen = new Set(shown.map((row) => `${row.week} ${row.rule_id}`));
+    const rows = [...shown, ...openSampled(db, agentEmails).filter((row) => !seen.has(`${row.week} ${row.rule_id}`))];
     if (rows.length > 0) {
       const keyed = scopeKeyedReader(db);
       for (const sampled of rows) {
@@ -135,10 +141,10 @@ function samplesOf(files: readonly { scope: string; db: Db }[], now: Date, publi
         if (item !== null) sample.push(item);
       }
     }
-    const { engaged, judged, wrong, wrong_by_ground } = brakeOf(db, now);
+    const { engaged, judged, wrong, wrong_by_ground } = brakeOf(db, now, agentEmails);
     brakes.push({ scope, engaged, judged, wrong, wrong_by_ground });
   }
-  return { sample, brakes };
+  return { sample: sample.slice(0, SAMPLE_MAX), brakes };
 }
 
 /**
@@ -147,7 +153,7 @@ function samplesOf(files: readonly { scope: string; db: Db }[], now: Date, publi
  * last seven zone days, most used first. A statement nobody used is not listed: the list orders what agents and people
  * rely on. Read only; counts never leave their scope file.
  */
-export function weeklyList(files: readonly { scope: string; db: Db }[], now: Date, zone: string, publicUrl: string): WeeklyList {
+export function weeklyList(files: readonly { scope: string; db: Db }[], now: Date, zone: string, publicUrl: string, agentEmails: ReadonlySet<string>): WeeklyList {
   // Read once per scope file, and only for a file that has a candidate (V2 S1).
   const keyed = new Map<string, KeyedReader>();
   const readerOf = ({ scope, db }: Candidate): KeyedReader => {
@@ -167,6 +173,6 @@ export function weeklyList(files: readonly { scope: string; db: Db }[], now: Dat
     until: now.toISOString(),
     scopes: files.map(({ scope }) => scope),
     items,
-    ...samplesOf(files, now, publicUrl),
+    ...samplesOf(files, now, publicUrl, agentEmails),
   });
 }

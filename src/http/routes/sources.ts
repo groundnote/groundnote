@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { agentEmailsOf } from "../../config/file.js";
 import { z } from "zod";
 import { authorizeScopes, checkAccess, logAccess } from "../../auth/scope-check.js";
 import type { SourceVersionListener } from "../../contracts/ports.js";
@@ -88,6 +89,7 @@ async function storeSource(c: Context<AppEnv>, deps: RouteDeps, memory: SourcesM
       log: deps.log,
       refuseNewVersion,
       release: deps.memory.release,
+      agentEmails: agentEmailsOf(deps.config),
     });
     notifyStored(memory.listener, db, { scope: request.scope, result: outcome, extract: true });
     logAccess([db], {

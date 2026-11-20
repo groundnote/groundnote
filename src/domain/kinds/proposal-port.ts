@@ -505,7 +505,7 @@ export class KindsProposalPort implements ProposalPort {
     const classification = { ...found, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)) };
     // `effect` none also follows a judge that is off; only `supported` binds the statement to the quote (option A).
     const ground = groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders, supported });
-    const resolution = resolveWithLimit(db, classification, scope, ruleId, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit: () => undefined, onBrake: (brake) => {
+    const resolution = resolveWithLimit(db, classification, scope, ruleId, { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, onLimit: () => undefined, onBrake: (brake) => {
       context.log.info("approval-brake", { scope, ...brake });
     }, ground });
     const classificationId = insertClassification(db, ruleId, 1, classification, resolution, context.now);

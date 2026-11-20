@@ -99,6 +99,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
         options.approvalRerun ??
         ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, next_after: null })),
       releaseBrake: options.releaseBrake ?? releaseBrake,
+      agentEmails: options.agentApplicationEmails ?? new Set(),
     },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),

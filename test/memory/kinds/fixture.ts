@@ -55,7 +55,7 @@ export function intakeContext(grant: string, canRead: boolean, approval: Approva
     search: SETTINGS,
     approval,
     feeders,
-    release: undefined, log: jsonLogger((line) => logs.push(line), () => NOW),
+    release: undefined, agentEmails: new Set<string>(), log: jsonLogger((line) => logs.push(line), () => NOW),
   };
 }
 

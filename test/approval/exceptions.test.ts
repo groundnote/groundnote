@@ -269,7 +269,7 @@ describe("GET /approval/exceptions", () => {
        VALUES (1, 'acme-l0001', ?, ?, 'contradicts', 'proposed', 0.4, 'the storage differs', '2026-03-12T10:00:00Z', '2026-03-12T10:00:00Z', 'agent:1', 0)`,
     ).run(`rule/${next}`, `rule/${adopted.id}`);
     const neutral: Classification = { ruleset: RULESET, classes: [], exceptions: [], patterns: [], detector: [], sender: "internal", senderBasis: "sender-internal", error: null };
-    const context = { approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_per_day: 20 }), zone: "Europe/Berlin", now: NOW, onLimit: () => undefined, onBrake: () => undefined, ground: null };
+    const context = { approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_per_day: 20 }), zone: "Europe/Berlin", now: NOW, onLimit: () => undefined, onBrake: () => undefined, ground: null, agentEmails: new Set<string>() };
     const resolution = resolveWithLimit(s.db, neutral, "acme", next, context);
     expect(resolution).toMatchObject({ outcome: "review", reasons: ["contradiction"], basis: "open-conflict" });
     insertClassification(s.db, next, 1, neutral, resolution, NOW);

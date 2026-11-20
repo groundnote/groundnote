@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { agentEmailsOf } from "../../config/file.js";
 import { z } from "zod";
 import { AccessError, checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ScopeName } from "../../config/scope-name.js";
@@ -44,7 +45,7 @@ export function registerTrustWeekly(server: McpServer, ctx: ToolContext): void {
           if (db === undefined) throw new Error("checked scope has no handle");
           return { scope, db };
         });
-        const list = weeklyList(files, at, searchSettings(ctx.config).zone, ctx.config.public_url);
+        const list = weeklyList(files, at, searchSettings(ctx.config).zone, ctx.config.public_url, agentEmailsOf(ctx.config));
         // `trust_weekly` is no use operation (§17.7), so listing a statement never counts it.
         for (const { scope, db } of files) {
           logAccess([db], {

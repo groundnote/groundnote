@@ -41,6 +41,8 @@ export interface RefreshContext {
   refuseNewVersion?: boolean;
   /** What an adoption of the refresh releases (`ReleaseLinks`), brought by the memory runtime. */
   release: ReleaseLinks | undefined;
+  /** `access.agent_emails`, for the verdicts the sample brake reads (D458). */
+  agentEmails: ReadonlySet<string>;
 }
 
 export type RefreshAction = "none" | "terminal" | "speaker-updated" | "moved-to-review" | "reclassified" | "adopted" | "quote-lost" | "speaker-suspect";
@@ -228,7 +230,7 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     const cheap = withKeptExceptions(run.db, row.rule_id, classifyAfterSourceChange(run.db, request, approval, run.reads));
     logClassifierError(run, cheap);
     // The brake holds a proposal whatever the scope reads would add (row 4b), so it is asked here too.
-    if (resolve(cheap, policy, false, null, NO_CONFLICT_READ, () => brakeOf(run.db, now).engaged).outcome !== "auto") return row;
+    if (resolve(cheap, policy, false, null, NO_CONFLICT_READ, () => brakeOf(run.db, now, run.context.agentEmails).engaged).outcome !== "auto") return row;
   }
   const classification = withKeptExceptions(run.db, row.rule_id, classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads }));
   logClassifierError(run, classification);
@@ -243,6 +245,7 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
       log.info("approval-brake", { scope: run.scope, ...brake });
     },
     ground: null,
+    agentEmails: run.context.agentEmails,
   });
   if (resolution.outcome === "review") {
     if (speakerWritten) insertClassification(run.db, row.rule_id, row.version, classification, resolution, now);

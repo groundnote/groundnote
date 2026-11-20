@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentEmailsOf } from "../../config/file.js";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { scopeOfRuleId } from "../../domain/ids.js";
 import { SECRET_DETECTED_MESSAGE, type IntakeResult } from "../../decision/policy/intake.js";
@@ -57,6 +58,7 @@ export function registerProposals(app: App, deps: RouteDeps): void {
           search: searchSettings(deps.config),
           approval: deps.config.approval,
           feeders: deps.config.feeders,
+          agentEmails: agentEmailsOf(deps.config),
           log: deps.log,
           onQuoteNotFound: () => deps.quoteRefusals.take(caller.grant.id),
           hold: deps.memory.supportOn(request.scope),
