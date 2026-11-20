@@ -663,6 +663,13 @@ The first release. Groundnote is early: the API may still change.
 
 ### Changed
 
+- Ruleset `r16` (D459, issue #410): the doubts behind `uncertain` read neither the source link of a proposal nor an
+  external source outside the window around the quote, so a Notion page id, a meeting UUID, a mail signature, a reply
+  header or an invoice elsewhere in the mail no longer hold almost every proposal. Where the quote stands nowhere, the
+  whole source still counts, and a digit run or IBAN in the quote or beside it still holds. The keyword lists no longer
+  hit `eingerichtet`, `ausgerichtet`, `Ankündigung`, `Benutzerkonto`, `Arbeitszeitkonto` or `festgehalten`; compounds such as
+  `Mietkündigung`, `Anzahlung` or `Bankkonto` still match. Run `groundnote approval rerun <scope>` to re-classify an open
+  backlog under `r16`.
 - Autonomous approval, stage 3, part 1 (#404): the hint limit `TRUST_LIMIT` is keyed on `trust.basis`. Only a
   statement a person confirmed (`person`, `operator_on_use`) carries money, a deadline or an action with effect
   outside; one adopted by the mode or a trust ground (`policy`, `operator_self`, `two_sources`) is marked in the model

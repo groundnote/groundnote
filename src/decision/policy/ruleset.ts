@@ -1,5 +1,5 @@
 /**
- * Ruleset `r15` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
+ * Ruleset `r16` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
  * the classification uses, the keyword normalizer and the version hash. A change to any table
  * changes `rulesetCanonicalJson()`; the hash test then fails until `RULESET` is bumped and
  * `RULESET_SHA256` updated. Imports only the folding tables of src/text/skeleton.ts, which it
@@ -13,16 +13,19 @@ export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LE
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
-export const RULESET = "r15";
+export const RULESET = "r16";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "fee38c4d9166c5ee67a5018cc24e58b108a4d7e200a44cb6de1b37eb68409bd0";
+export const RULESET_SHA256 = "6824908470f12a278239c4a633e4ac1f631a1f6140aaa71a2d99c24f83c083ee";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
 
 /** A possible-duplicate head with at least this coverage is `contra-duplicate` (§5.4, D77). */
 export const DUPLICATE_COVERAGE = 0.8;
+
+/** P fields whose text raises no doubt (r16, issue #410): a source link comes from the source, not the model, and carries ids. */
+export const DOUBT_SKIPPED_FIELDS: readonly string[] = ["link"];
 
 /** A word for the script doubts: a run of letters, marks and digits (§5.1). */
 export const SCRIPT_WORD = /[\p{L}\p{M}\p{N}]+/gu;
@@ -47,6 +50,21 @@ export function normalizeSkeleton(shaped: string): string {
 
 /** Keywords of at most this many normalized characters match only as a whole token (§5.1). */
 export const WHOLE_TOKEN_MAX = 4;
+
+/**
+ * r16 (issue #410): words in which the letters of a keyword stand without a compound joint or in another sense, masked
+ * before the keyword match: `eingerichtet`, `ausgerichtet` are no `gericht`, `Ankündigung` no `kuendigung`,
+ * `Benutzerkonto` and `Arbeitszeitkonto` no `konto`, `festgehalten` no `gehalt`. A keyword still matches inside a word
+ * otherwise, since a German compound carries its sense in its head (`Mietkündigung`, `Anzahlung`, `Pauschalpreis`,
+ * `Wartungsvertrag`): which of two same-shaped compounds holds the keyword (`Anzahlung` and `Ankündigung`, `Bankkonto`
+ * and `Benutzerkonto`) is a matter of the word, not of its form, so the exceptions are words.
+ */
+export const KEYWORD_OTHER_WORDS = ["gerichtet", "ankuendigung", "nutzerkonto", "arbeitszeitkonto", "gehalten"] as const;
+
+/** The normalized text the keyword lists read: every `KEYWORD_OTHER_WORDS` occurrence becomes `#`, which no keyword holds. */
+export function keywordText(normalizedText: string): string {
+  return KEYWORD_OTHER_WORDS.reduce((text, word) => text.replaceAll(word, "#"), normalizedText);
+}
 
 /** Whether a normalized keyword occurs in a normalized text (§5.1). */
 export function keywordIn(normalizedText: string, keyword: string): boolean {
@@ -626,6 +644,8 @@ export function rulesetCanonicalJson(): string {
     },
     amount_words: { stems: NUMBER_WORD_STEMS, words: NUMBER_WORDS, currencies: CURRENCY_WORDS, signs: CURRENCY_SIGNS, gap: AMOUNT_WORDS_GAP },
     whole_token_max: WHOLE_TOKEN_MAX,
+    keyword_other_words: KEYWORD_OTHER_WORDS,
+    doubt_skipped_fields: DOUBT_SKIPPED_FIELDS,
     scan_max_chars: SCAN_MAX_CHARS,
     duplicate_coverage: DUPLICATE_COVERAGE,
     one_off: {

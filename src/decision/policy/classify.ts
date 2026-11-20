@@ -62,6 +62,7 @@ import {
   PD_PHONE_MIN_DIGITS,
   PD_PHONE_WORD,
   PD_PHONE_WORD_WINDOW,
+  DOUBT_SKIPPED_FIELDS,
   EXTERNAL_NEAR_HEAD_KINDS,
   EXTERNAL_NEAR_MAIL_LINES,
   EXTERNAL_NEAR_SEGMENTS,
@@ -72,6 +73,7 @@ import {
   SENDER_IGNORED_PATTERNS,
   SENSITIVE_IGNORED_PATTERNS,
   keywordIn,
+  keywordText,
   matchesOf,
   namesCredential,
   normalize,
@@ -146,9 +148,9 @@ export interface SourceFacts {
   texts: ScanText[];
   hasUnreadableAttachment: boolean;
   /**
-   * The source around every place of the quote (r12, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`;
-   * the injection scan and the doubts still read `texts`. Absent where the quote was located nowhere, or the search
-   * did not complete: then all of `texts` counts.
+   * The source around every place of the quote (r12, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`
+   * and, since r16, the text doubts of S; the injection scan and `scan-truncated` still read `texts`. Absent where the
+   * quote was located nowhere, or the search did not complete: then all of `texts` counts.
    */
   near?: ScanText[];
 }
@@ -248,19 +250,20 @@ const anyKeyword = (normalized: string, list: readonly string[]): boolean => lis
 export function textPatterns(text: string, thresholdEur: number): Set<ClassPatternId> {
   const shaped = skeleton(text);
   const normalized = normalizeSkeleton(shaped);
+  const keywords = keywordText(normalized);
   const found = new Set<ClassPatternId>([...ibanPatterns(shaped), ...amountPatterns(shaped, thresholdEur)]);
   if (PAY_BIC.test(shaped)) found.add("pay-bic");
   if (PAY_ACCOUNT.test(shaped)) found.add("pay-account");
   const wordStarts = ` ${normalized}`;
-  if (anyKeyword(normalized, PAY_KEYWORDS) || PAY_WORD_STARTS.some((stem) => wordStarts.includes(` ${stem}`)) || PAY_NET.test(normalized)) {
+  if (anyKeyword(keywords, PAY_KEYWORDS) || PAY_WORD_STARTS.some((stem) => wordStarts.includes(` ${stem}`)) || PAY_NET.test(normalized)) {
     found.add("pay-kw");
   }
   if (hasEmail(shaped)) found.add("pd-email");
   if (hasPhone(shaped)) found.add("pd-phone");
-  if (anyKeyword(normalized, PD_KEYWORDS)) found.add("pd-kw");
-  if (anyKeyword(normalized, LEGAL_KEYWORDS)) found.add("legal-kw");
-  if (anyKeyword(normalized, PRICE_KEYWORDS)) found.add("price-kw");
-  if (anyKeyword(normalized, ACCESS_KEYWORDS) || namesCredential(shaped)) found.add("access-kw");
+  if (anyKeyword(keywords, PD_KEYWORDS)) found.add("pd-kw");
+  if (anyKeyword(keywords, LEGAL_KEYWORDS)) found.add("legal-kw");
+  if (anyKeyword(keywords, PRICE_KEYWORDS)) found.add("price-kw");
+  if (anyKeyword(keywords, ACCESS_KEYWORDS) || namesCredential(shaped)) found.add("access-kw");
   return found;
 }
 
@@ -357,9 +360,19 @@ function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: bo
     for (const id of found.detector) result.detector.add(`${id}@${field}`);
     const ignored: readonly ClassPatternId[] = field === "sender" ? SENDER_IGNORED_PATTERNS : [];
     for (const id of found.patterns) if (!ignored.includes(id)) result.patterns.add(id);
-    for (const doubt of found.doubts) result.doubts.add(doubt);
+    if (!DOUBT_SKIPPED_FIELDS.includes(field)) for (const doubt of found.doubts) result.doubts.add(doubt);
   }
   return result;
+}
+
+/**
+ * The doubts of S (r16, issue #410): those of the window N around the quote, as for `external-sensitive`, since a
+ * signature, a reply header or an invoice elsewhere in the mail says nothing about the quote; all of S where there is
+ * no window. `scan-truncated` stays on all of S: it says the injection scan, which reads all of S, was cut.
+ */
+function sourceDoubts(whole: Scan, window: Scan | null): ReadonlySet<DoubtId> {
+  if (window === null) return whole.doubts;
+  return whole.doubts.has("scan-truncated") ? new Set([...window.doubts, "scan-truncated"]) : window.doubts;
 }
 
 /** Text doubts in a fixed order: a scan's doubts carry no order of their own. */
@@ -397,7 +410,8 @@ export function classifyFacts(
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);
-  const windowPatterns = source.near === undefined ? [] : ordered(scan(source.near, config.amount_threshold_eur, external).patterns);
+  const nearScan = source.near === undefined ? null : scan(source.near, config.amount_threshold_eur, external);
+  const windowPatterns = nearScan === null ? [] : ordered(nearScan.patterns);
   const nearPatterns = source.near === undefined ? sPatterns : windowPatterns;
   const touched = new Set(pPatterns.map(classOf));
   const classes = (["payment", ...SENSITIVE_CLASSES] as const).filter((c) => touched.has(c));
@@ -407,7 +421,8 @@ export function classifyFacts(
     ...(request.supersedes === null ? [] : (["contra-supersedes"] as const)),
     ...contradictions.filter((c) => c !== "contra-supersedes"),
   ];
-  const doubts: DoubtId[] = TEXT_DOUBTS.filter((d) => p.doubts.has(d) || s.doubts.has(d));
+  const sDoubts = sourceDoubts(s, nearScan);
+  const doubts: DoubtId[] = TEXT_DOUBTS.filter((d) => p.doubts.has(d) || sDoubts.has(d));
   if (external && source.hasUnreadableAttachment) doubts.push("attachment-unreadable");
 
   const detector = [...p.detector, ...s.detector];
