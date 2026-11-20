@@ -288,10 +288,15 @@ vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 Stage c sends the search query **and the candidate rule texts** to TypeSafe AI, which processes
 them in the **USA**. It is off by default, and a scope can only use it when it sets
 `reranker: true` and its `providers_allowed` list names `typesafe`; the API key comes from the
-environment. With `jev_uses` holding `support`, the quote windows of proposals go there as well, and
-with `relation` unconfirmed proposals; attachments never go. Each use is switched per scope and off by
-default. To stop them in a scope, empty its `jev_uses` and remove `typesafe` or its `reranker: true`; a
-configuration that keeps `jev_uses` without the scope's reranker does not load (`memory-jev-needs-reranker`).
+environment. With `jev_uses` holding `support`, a quote window of each proposal goes there as well: a
+header with sender, title and date, and the quote with up to two segments or paragraphs of context on each
+side, at most 4000 characters ([docs/memory.md](docs/memory.md), "Quote support"). With `relation`
+unconfirmed proposals go; attachments never go. Each use is switched per scope and off by default.
+Emptying a scope's `jev_uses` stops these uses; if the scope trusts `operator-self` or `two-sources`
+(`approval.scopes.<s>.trust`), remove those first, since they need `support` and the configuration does not
+load without it (`trust-operator-without-support`, `trust-two-sources-without-support`). To stop stage c
+as well, then remove `typesafe` or `reranker: true`; `jev_uses` without the scope's reranker does not load
+either (`memory-jev-needs-reranker`).
 Stages a and b never send text anywhere: b runs a local model, and API providers for
 it are not built. Read
 [docs/providers.md](docs/providers.md) for the data flow and the provider's terms before you
