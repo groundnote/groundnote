@@ -19,7 +19,7 @@ import { detectInjectionSignals } from "../../security/injection-signals.js";
 import { adopt } from "./adopt.js";
 import { classify, classifyAfterSourceChange, SourceReads, storedSender, type Classification } from "./classify.js";
 import { insertClassification, resolveWithLimit } from "./intake.js";
-import { resolve, type Resolution } from "./resolve.js";
+import { NO_CONFLICT_READ, resolve, type Resolution } from "./resolve.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 
@@ -183,7 +183,7 @@ function fixedClassification(
     ...storedSender(run.db, requestOf(run, row), approval, run.reads),
     error: null,
   };
-  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false, null) };
+  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ) };
 }
 
 function demote(run: Refresh, row: RuleRow, reason: string, classification: Classification, resolution: Resolution): RuleRow {
@@ -232,7 +232,7 @@ function evaluateAdopted(run: Refresh, row: RuleRow, entries: RefreshedRule[]): 
   logClassifierError(run, classification);
   // No trust ground here: a refresh asks none, so a rule a ground adopted goes back to review unless mode or class
   // adopt it anyway, and then needs a person; the trust follow-up reads only proposals never confirmed (§17.5).
-  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null);
+  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ);
   if (resolution.outcome === "auto") return row;
   const next = demote(run, row, "source-refresh:review", classification, resolution);
   entries.push({ ref: ruleRef(row.rule_id, next.version), action: "moved-to-review" });
@@ -250,11 +250,11 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     // Reads of the scope only add reasons: what stays in review without them is kept without searching the scope for each rule.
     const cheap = classifyAfterSourceChange(run.db, request, approval, run.reads);
     logClassifierError(run, cheap);
-    if (resolve(cheap, policy, false, null).outcome !== "auto") return row;
+    if (resolve(cheap, policy, false, null, NO_CONFLICT_READ).outcome !== "auto") return row;
   }
   const classification = classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads });
   logClassifierError(run, classification);
-  const resolution = resolveWithLimit(run.db, classification, run.scope, {
+  const resolution = resolveWithLimit(run.db, classification, run.scope, row.rule_id, {
     approval,
     zone: search.zone,
     now,

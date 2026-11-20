@@ -280,11 +280,13 @@ describe("the proposal port on a real source", () => {
     expect(db.prepare("SELECT source_id FROM proposal_key ORDER BY rule_id").pluck().all()).toEqual(["manual:service:1", "manual:service:2"]);
   });
 
-  it("adopts a supported commitment in mode autonomous, and only after the judge", async () => {
+  it("adopts a supported commitment without a due date in mode autonomous, and only after the judge", async () => {
     const db = scopeWithMail();
     const judge = new Judge({ support: "supported", confidence: 0.9 });
     const port = kindsPort({ db, judge });
-    const waiting = await port.propose(entryProposal("commitment"));
+    const fixture = entryProposal("commitment");
+    const undated = { ...fixture, body: { ...fixture.body, details: { ...(fixture.body.details as object), due: "none", due_basis: "stated" } } } as EntryProposal;
+    const waiting = await port.propose(undated);
     expect(waiting.outcome).toBe("waiting");
     expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
     if (waiting.outcome !== "waiting") return;
@@ -292,6 +294,18 @@ describe("the proposal port on a real source", () => {
     expect(settled).toMatchObject({ outcome: "created", status: "confirmed", exception: null });
     const window = `From: einkauf@example.org | Title: Lieferzeit Haken | Date: 2026-03-12T09:00:00Z\n${QUOTE_MARK}${QUOTE}`;
     expect(judge.asked).toEqual([{ from: "excerpt", window, scope: "acme", statement: body("commitment").statement }]);
+  });
+
+  it("holds a supported commitment with a due date for a person in mode autonomous (#404, row 4a)", async () => {
+    const db = scopeWithMail();
+    const port = kindsPort({ db, judge: new Judge({ support: "supported", confidence: 0.9 }) });
+    const fixture = entryProposal("commitment");
+    expect((fixture.body.details as { due?: unknown }).due).not.toBe("none");
+    const waiting = await port.propose(fixture);
+    if (waiting.outcome !== "waiting") throw new Error(waiting.outcome);
+    expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed", exception: null });
+    expect(db.prepare("SELECT basis, reasons FROM classification").all()).toEqual([{ basis: "mode-hold:due", reasons: '["mode"]' }]);
+    expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
   });
 
   it("holds a partial one for a person with quote-support", async () => {

@@ -239,6 +239,21 @@ describe("GET /approval/exceptions", () => {
     expect(page.slice(page.indexOf('id="mandatory"'), page.indexOf('id="secrets"'))).toContain("No open proposal has a mandatory exception.");
   });
 
+  it("lists a commitment with a due date held by mode-hold:due among the other proposals, without a confirm form (#404)", async () => {
+    const s = await setup();
+    const agent = s.f.person("agent@example.org", ["acme"], ["read", "propose"]);
+    const graph = GraphConfig.parse({ entity_types: [...DEFAULT_ENTITY_TYPES] });
+    const deps: GraphWriteDeps = { db: s.db, scope: "acme", allowedScopes: new Set(["acme"]), graph, zone: "Europe/Berlin", publicUrl: PUBLIC_URL, now: NOW, actor: { grantId: agent.id, channel: "mcp", canRead: true } };
+    const debtor = `entity/${createEntity(deps, { type: "department", name: "Lager", parent_id: null }).entity.id}`;
+    const held = await s.propose({ ...neutral("Das Lager räumt die Halle Nord bis Ende November.", "halle"), kind: "commitment", details: { debtor, creditor: null, due: "2026-11-30", due_basis: "stated" } });
+    expect(held.adoption).toBe("review");
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const others = page.slice(page.indexOf('id="others"'));
+    expect(others).toContain(`/approval/rules/${held.id}"`);
+    expect(others).toContain("Waits because: mode (<code>mode-hold:due</code>)</p>");
+    expect(others).not.toContain('value="mode-hold:due"');
+  });
+
   it("shows no banner below the limit and in mode manual", async () => {
     for (const approval of [{ mode: "autonomous" }, { mode: "manual", max_auto_per_day: 0 }]) {
       const s = await setup(approval);

@@ -116,7 +116,11 @@ say that a proposal waiting for a person disagrees, and do not look it up. `trus
 `more not read`) means more statements disagree than were read; it alone makes the level `conflict` unless a person
 confirmed the statement: say the record is disputed. Cite such a statement with its
 quote, source and date, say it is unconfirmed, and never base money, a deadline or an action with effect outside on it
-alone. The same holds for the lines of
+alone. A confirmed statement that no person confirmed (`trust.basis` `policy`, `operator_self` or `two_sources`: adopted
+by the scope's mode or a trust ground) comes after those a person confirmed, and the text puts `trust: confirmed without a
+person (<basis>) — never on its own the basis for money, a deadline or an action with effect outside` before it: say
+"auto-adopted". Only a statement whose `trust.basis` is `person` or `operator_on_use` carries money, a deadline or an
+action with effect outside; for the rest ask with `rule_ask_operator` (#404). The same holds for the lines of
 `entity_knowledge`, `timeline` and `open_items`: each carries `trust`, an unconfirmed one is marked the same way (read its
 quote and source with `provenance` before you cite it), and a proposal held for a person is not listed there, except
 among the waiting proposals of `open_items`, which like `open_proposals` list every waiting proposal, each with `trust`. Each bundle has a `head` (ref,

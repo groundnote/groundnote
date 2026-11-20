@@ -15,6 +15,7 @@ import { accessApp, body, type AppFixture } from "../../http/fixture.js";
 import { postProposal, proposalBody, serviceBearer, storeSources } from "../../http/proposal-fixtures.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
+import { seedEntity } from "../../graph/support.js";
 
 const SETTINGS = searchSettings(parseConfig(validConfig()));
 const INTERNAL_ID = "mail:<abc@example.org>";
@@ -155,6 +156,31 @@ describe("intake per mode (§2)", () => {
     const s = scope();
     expect(created(run(s, proposal(), undefined))).toMatchObject({ adoption: "review", reasons: ["mode"] });
     expect(s.db.prepare("SELECT mode, basis FROM classification").get()).toEqual({ mode: "manual", basis: "mode-manual" });
+  });
+});
+
+describe("a commitment with a due date waits for a person (#404, row 4a)", () => {
+  const commitment = (s: Scope, due: string): ProposalRequest =>
+    proposal({
+      kind: "commitment",
+      statement: "Der Einkauf schickt die Lieferzeiten für schwarze Haken.",
+      details: { debtor: `entity/${seedEntity(s.db, { name: "Einkauf", type: "department" })}`, creditor: null, due, due_basis: "stated" },
+    });
+
+  it.each(["autonomous", "classified"])("holds it in mode %s with reason mode, basis mode-hold:due and pattern due@P", (mode) => {
+    const s = scope();
+    const answer = created(run(s, commitment(s, "2026-12-01"), approval(mode)));
+    expect(answer).toMatchObject({ adoption: "review", reasons: ["mode"], status: "proposed", valid: false });
+    const row = s.db.prepare("SELECT outcome, basis, exceptions, patterns FROM classification").get() as Record<string, string>;
+    expect(row).toMatchObject({ outcome: "review", basis: "mode-hold:due", exceptions: "[]" });
+    expect(JSON.parse(row.patterns ?? "[]")).toContain("due@P");
+    expect(count(s.db, "decision")).toBe(0);
+  });
+
+  it("adopts a commitment without a due date as before", () => {
+    const s = scope();
+    expect(created(run(s, commitment(s, "none"), approval("autonomous")))).toMatchObject({ adoption: "auto", status: "confirmed" });
+    expect(s.db.prepare("SELECT basis FROM classification").get()).toEqual({ basis: "mode-autonomous" });
   });
 });
 

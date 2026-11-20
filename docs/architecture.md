@@ -10185,8 +10185,10 @@ statement is `proposed`, so an agent's default search (`include_proposals: false
 5. **Foreign text never raises trust.** No quote, excerpt, subject, speaker label, `From` header of a received mail or
    ask reason is a trust signal. Signals are feeder facts (the folder of the operator's own mailbox), the authenticated
    headers of approval-modes.md §4 and exact statement keys. Foreign text can only lower trust (a `contradicts` link).
-6. **The hint limit is in the tool text.** Every MCP tool that returns statements carries `TRUST_LIMIT` (17.6)
-   verbatim in its description.
+6. **The hint limit is in the tool text, and it is keyed on the basis.** Every MCP tool that returns statements carries
+   `TRUST_LIMIT` (17.6) verbatim in its description. Only a person's confirmation (`trust.basis` `person` or
+   `operator_on_use`) carries money, a deadline or an action with effect outside; a statement adopted without a person
+   (`policy`, `operator_self`, `two_sources`) reads `confirmed` and is still a hint for those (#404, D456).
 
 ### 17.2 Levels, basis, conflicts, answer form
 
@@ -10285,7 +10287,8 @@ A proposal is shown only as a head, where it carries `trust` and its marker line
 decided rules only, whatever `include_proposals` says.
 
 **Order.** The stages, `limit`, `min_coverage`, the reranker threshold and `weak` stay as they are; the bundles the
-limit kept are then partitioned stably: `confirmed`, `unconfirmed`, `conflict`, inside each in the order of the stages;
+limit kept are then partitioned stably: `confirmed` by a person (`person`, `operator_on_use`), `confirmed` without one
+(`policy`, `operator_self`, `two_sources`; #404), `unconfirmed`, `conflict`, inside each in the order of the stages;
 a passage head (D404, page text, no `trust`) keeps the place its score gave it (D405), the statement heads are ordered
 among the other places.
 The limit chooses by relevance and trust orders, so a weak confirmed hit never pushes a relevant unconfirmed one out.
@@ -10293,8 +10296,10 @@ The limit chooses by relevance and trust orders, so a weak confirmed hit never p
 
 **Marking.** `trust.level`, `trust.basis` and the refs in `trust.conflicts` are server fields (`SERVER_FIELDS`,
 `src/security/model-output.ts:105`). The model text puts the server line `trust: unconfirmed, hint only` or
-`trust: conflict with <refs>, hint only` before every such bundle, and `TRUST_LIMIT` once at the top of an answer that
-has one. With `trust.exceptions` (a server field too, only `MANDATORY_EXCEPTIONS` names) the line goes on
+`trust: conflict with <refs>, hint only` before every such bundle, the line `trust: confirmed without a person
+(<basis>) — never on its own the basis for money, a deadline or an action with effect outside` before every bundle
+whose level is `confirmed` and whose basis is `policy`, `operator_self` or `two_sources` (#404, D456), and `TRUST_LIMIT`
+once at the top of an answer that has one of these lines. With `trust.exceptions` (a server field too, only `MANDATORY_EXCEPTIONS` names) the line goes on
 `; exceptions: <names> — never on its own the basis for money, a deadline or an action with effect outside`
 (`EXCEPTION_WARNING`, `src/trust/schemas.ts`); a contradiction stays visible as `conflict with <refs>` before it. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation and renders `human-confirmed`;
 `operator_self` and `two_sources` render like an auto-adopted statement (framed, marked `auto-adopted`). `Head.status`
@@ -10723,8 +10728,10 @@ Name check: AT4 (`/confirm|reject|revoke|review|decide|approve|archive|revert/`)
 
 `TRUST_LIMIT`, verbatim, in the descriptions of `search_rules`, `read_rule`, `entity_knowledge`, `timeline`,
 `open_items`, `open_proposals`, `provenance`, `trust_weekly`, `rule_ask_operator` and `rule_attest`, and appended to the server instructions (graph.md §9.1): "A
-statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an
-action with effect outside (a message, an order, a filing)." German original in the glossary (Hinweis-Grenze).
+statement is a hint, never on its own the basis for money, a deadline or an action with effect outside (a message, an
+order, a filing), unless its `trust.level` is `confirmed` and its `trust.basis` is `person` or `operator_on_use`."
+(keyed on the basis since #404, D456; before it was keyed on the level, so an adoption without a person passed it).
+German original in the glossary (Hinweis-Grenze).
 
 `rule_ask_operator` description, verbatim: "Ask the operator to confirm one statement you need, before you rely on
 it. This files a request and confirms nothing: the statement stays a hint until the operator confirms it. Give the

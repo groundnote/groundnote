@@ -247,21 +247,26 @@ export function trustOf(status: HeadStatus, decided: TrustBasis | null, conflict
   };
 }
 
-const ORDER: Readonly<Record<TrustLevel, number>> = { confirmed: 0, unconfirmed: 1, conflict: 2 };
+/** Confirmed by a person first, then confirmed without one (`policy`, `operator_self`, `two_sources`, #404). */
+const ORDER: Readonly<Record<TrustLevel, number>> = { confirmed: 1, unconfirmed: 2, conflict: 3 };
+
+function rankOf(trust: Pick<Trust, "level" | "basis">): number {
+  return trust.level === "confirmed" && (trust.basis === "person" || trust.basis === "operator_on_use") ? 0 : ORDER[trust.level];
+}
 
 /**
- * Stable partition of the bundles the limit kept (§17.2 "Order"): confirmed, unconfirmed, conflict, inside each in the
- * order the stages gave. A bundle without a level (`null`: a Notion passage, D404/D405) keeps its place; the statements
- * are ordered among the other places.
+ * Stable partition of the bundles the limit kept (§17.2 "Order"): confirmed by a person, confirmed without one,
+ * unconfirmed, conflict, inside each in the order the stages gave. A bundle without trust (`null`: a Notion passage,
+ * D404/D405) keeps its place; the statements are ordered among the other places.
  */
-export function orderByTrust<T>(bundles: readonly T[], levelOf: (bundle: T) => TrustLevel | null): T[] {
+export function orderByTrust<T>(bundles: readonly T[], trustOf: (bundle: T) => Pick<Trust, "level" | "basis"> | null): T[] {
   const ordered = bundles
     .flatMap((bundle, i) => {
-      const level = levelOf(bundle);
-      return level === null ? [] : [{ bundle, i, rank: ORDER[level] }];
+      const trust = trustOf(bundle);
+      return trust === null ? [] : [{ bundle, i, rank: rankOf(trust) }];
     })
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .map(({ bundle }) => bundle)
     .values();
-  return bundles.map((bundle) => (levelOf(bundle) === null ? bundle : (ordered.next().value ?? bundle)));
+  return bundles.map((bundle) => (trustOf(bundle) === null ? bundle : (ordered.next().value ?? bundle)));
 }

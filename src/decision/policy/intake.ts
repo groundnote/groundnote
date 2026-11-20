@@ -24,7 +24,7 @@ import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
 import type { FeederConfig } from "../../config/feeders.js";
-import { dismissedByPerson, operatorSelf, type GroundVerdict, type TrustSettings } from "../../trust/grounds.js";
+import { dismissedByPerson, hasOpenConflict, operatorSelf, type GroundVerdict, type TrustSettings } from "../../trust/grounds.js";
 import type { ReleaseLinks } from "../../domain/release-links.js";
 
 export interface IntakeContext extends ProposeContext {
@@ -109,12 +109,14 @@ export function resolveWithLimit(
   db: Db,
   classification: Classification,
   scope: string,
+  ruleId: string,
   context: { approval: ApprovalConfig | undefined; zone: string; now: Date; onLimit: (count: number) => void; ground: GroundAnswer | null },
 ): Resolution {
   const { start, end } = dayBoundsInZone(todayIn(context.zone, context.now), context.zone);
   const adopted = countAuto(db, start, end);
   const limitReached = adopted >= (context.approval?.max_auto_per_day ?? 0);
-  const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached, context.ground);
+  const openConflict = () => hasOpenConflict(db, ruleId);
+  const resolution = resolve(classification, effectivePolicy({ approval: context.approval }, scope), limitReached, context.ground, openConflict);
   if (resolution.basis === "daily-limit" && !limitLoggedToday(db, start, end)) {
     context.onLimit(adopted);
   }
@@ -241,7 +243,7 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
   if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
 
   const today = todayIn(zone, now);
-  const resolution = resolveWithLimit(db, classification, request.scope, {
+  const resolution = resolveWithLimit(db, classification, request.scope, ruleId, {
     approval: context.approval,
     zone,
     now,
