@@ -20,13 +20,18 @@ import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { SEALED_CHANNEL_NAMESPACE, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { seedEntity } from "../graph/support.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
-import { insert, NOW } from "../support/db.js";
+import { insert, NOW, tempDir } from "../support/db.js";
 import { ageBlob, SEALED_AT, sealedInsert, seedResealed, SIGNATURE } from "../support/sealed.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
 import { CALLER_PART_MAX_BYTES, CallerStore } from "../../src/sealed/caller-store.js";
 import { buildExport } from "../../src/export/export.js";
+import type { EventInput } from "../../src/holder/event-schema.js";
+import { BoundedOnce } from "../../src/holder/events.js";
+import { INTEGRITY_PATH, IntegrityGate, integrityGate } from "../../src/holder/integrity-gate.js";
+import { openState } from "../../src/holder/state.js";
+import { readStops } from "../../src/holder/stop.js";
 
 // The release paths of the key-holder channel (architecture.md §16.14 4g, §16.17 4g-3) with a fake holder. Names, grants,
 // holders, keys and values are invented; keys are made by ssh-keygen in a tmpdir.
@@ -385,6 +390,55 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     open?.();
     expect((await pending).status).toBe(201);
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
+  });
+
+  it("an integrity check answered 503 keyholder-busy beside the holder's own outcome refuses the release without a stop or an alarm (#414)", async () => {
+    const f = await ready();
+    let open: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const verify: ChannelGate["verify"] = async (input) => {
+      if (input.namespace === OUTCOME) await held;
+      return verifySshSignature(input);
+    };
+    const channel = createKeyholderChannelApp(deps(f, gate(f, { budget: new SpawnBudget(2), verify })));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    const pending = call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const state = openState({ dir: join(tempDir("holder-busy-"), "state"), instance: "inst-a", holder: alwaysOn.id, now: f.clock.now, uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) } });
+    const events: EventInput[] = [];
+    const warnings: { event: string; fields: unknown }[] = [];
+    const once = new BoundedOnce();
+    const integrity = new IntegrityGate({
+      state,
+      instance: "inst-a",
+      keygen: KEYGEN,
+      now: () => f.clock.now,
+      log: { info: () => undefined, warn: (event, fields) => warnings.push({ event, fields }), error: () => undefined },
+      fetch: async () => {
+        const answer = await call(f, channel, alwaysOn, "GET", INTEGRITY_PATH);
+        return { status: answer.status, body: answer.json };
+      },
+      send: (sent) => {
+        events.push(...sent);
+        return Promise.resolve();
+      },
+      first: (key) => once.first(key),
+      holderKeys: [],
+    });
+    const signal = new AbortController().signal;
+    expect(await integrityGate(integrity, signal)).toBe("refused");
+    expect(await integrity.round(signal)).toEqual({ result: "failed", cause: "busy" });
+    expect([...readStops(state.dir).stops.values()]).toEqual([]);
+    expect(events).toEqual([]);
+    expect(warnings).toEqual([
+      { event: "holder-integrity-failed", fields: { cause: "busy" } },
+      { event: "holder-integrity-failed", fields: { cause: "busy" } },
+    ]);
+    open?.();
+    expect((await pending).status).toBe(201);
   });
 
   it("answers a scope that does not name the holder, or lies outside the sealed scopes, like an unknown request; a locked one 503", async () => {

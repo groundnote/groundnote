@@ -838,6 +838,10 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
+- The always-on holder no longer stops itself with a false `sealed-manifest-mismatch` alarm when its integrity check
+  meets `503 keyholder-busy` because another request of the same holder holds its channel place: that answer, with
+  exactly that body, counts as a failed check like a transport error, the release of that moment is refused and the
+  next poll checks again; every other `503` stays a mismatch (#414, D460).
 - The always-on holder no longer loses the delivery report of an `endpoint` release when the host answers
   `503 keyholder-busy` because another request of the same holder (relay, verify, integrity) holds its one channel
   place (issue #411). The signed report goes into `state_dir/spool/reports.jsonl` and is sent again with the same bytes
