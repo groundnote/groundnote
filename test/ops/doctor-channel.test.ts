@@ -10,7 +10,7 @@ function config(channel: boolean): { sealed: SealedConfig } {
   return { sealed: SealedConfig.parse({ scopes: { acme: { tier: "strict" } }, kinds: {}, ...(channel ? { channel: { listen: { host: "10.0.0.2", port: 8443 } } } : {}) }) };
 }
 
-function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-address" | "machine-id" | null; duplicate?: boolean; verify?: "on" | "off" | null; integrity?: "on" | "off" | null; release?: "on" | "off" | null } | null, unreported: KeyholderList["holders"][number]["unreported"] = { count: 0, releases: [] }): KeyholderList["holders"][number] {
+function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-address" | "machine-id" | null; duplicate?: boolean; verify?: "on" | "off" | null; integrity?: "on" | "off" | null; release?: "on" | "off" | null } | null, unreported: KeyholderList["holders"][number]["unreported"] = { count: 0, releases: [], unreadable: [] }): KeyholderList["holders"][number] {
   return {
     id,
     kind: "always-on",
@@ -150,12 +150,19 @@ describe("doctor sealed-holder-release-unreported (issue #411)", () => {
 
   it("warns per holder with the count and the oldest releases, and names the events that tell why", () => {
     const named = Array.from({ length: 10 }, (_, index) => `acme/rel-${String(index).padStart(12, "0")}`);
-    const found = finding([holder("h-00000001", { release: "on" }, { count: 1, releases: ["acme/rel-aaaaaaaaaaaa"] }), holder("h-00000002", null, { count: 12, releases: named })]);
+    const found = finding([holder("h-00000001", { release: "on" }, { count: 1, releases: ["acme/rel-aaaaaaaaaaaa"], unreadable: [] }), holder("h-00000002", null, { count: 12, releases: named, unreadable: [] })]);
     expect(found).toMatchObject({ status: "warn" });
     expect(found?.message).toContain("h-00000001: 1 (acme/rel-aaaaaaaaaaaa)");
     expect(found?.message).toContain(`h-00000002: 12 (${named.join(", ")}, …)`);
     expect(found?.remedy).toContain("sealed-release-unreported");
     expect(found?.remedy).toContain("sealed-release-report-refused");
     expect(found?.remedy).toContain("spool/reports.jsonl");
+  });
+
+  it("warns for a scope it could not read, its reports unknown, never passing it over (R6 of the #413 review)", () => {
+    const found = finding([holder("h-00000001", { release: "on" }, { count: 0, releases: [], unreadable: [{ scope: "beta", reason: "quick-check-failed" }] })]);
+    expect(found).toMatchObject({ status: "warn" });
+    expect(found?.message).toBe("scopes not readable, their delivery reports unknown: beta (quick-check-failed)");
+    expect(found?.remedy).toContain("groundnote status");
   });
 });

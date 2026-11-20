@@ -3,7 +3,7 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import type { OpsStore } from "../db/ops-store.js";
-import type { ScopeStore } from "../db/scope-store.js";
+import { ScopeLockedError, ScopeNotCreatedError, type ScopeStore } from "../db/scope-store.js";
 import { chainKeys, listEpochs } from "../sealed/chain-store.js";
 import { capIssues } from "../domain/schemas.js";
 import { encryptToRecipients } from "../keys/age.js";
@@ -129,16 +129,33 @@ export interface UnreportedOut {
   count: number;
   /** The oldest of them, at most `UNREPORTED_NAMED`, as `<scope>/<release id>`. */
   releases: string[];
+  /**
+   * Scopes of `sealed.scopes` that could not be read, with the lock reason or `not-created` (R6 of the #413 review): their
+   * reports are unknown, so they are named instead of passed over.
+   */
+  unreadable: { scope: string; reason: string }[];
 }
 
-function unreportedOf(deps: KeyholderRouteDeps, sealed: SealedOps, id: string, now: Date): UnreportedOut {
+export type ScopeRead = { scope: string; db: Db } | { scope: string; reason: string };
+
+function readScope(deps: KeyholderRouteDeps, scope: string): ScopeRead {
+  try {
+    return { scope, db: deps.scopes.open(scope) };
+  } catch (error) {
+    if (error instanceof ScopeLockedError) return { scope, reason: error.reason };
+    if (error instanceof ScopeNotCreatedError) return { scope, reason: "not-created" };
+    throw error;
+  }
+}
+
+export function unreportedOf(scopes: readonly ScopeRead[], id: string, now: Date): UnreportedOut {
   const from = new Date(now.getTime() - UNREPORTED_WINDOW_MS);
   const until = new Date(now.getTime() - UNREPORTED_AFTER_MS);
-  const found = Object.keys(sealed.config.scopes)
-    .filter((scope) => deps.scopes.exists(scope))
-    .flatMap((scope) => unreportedReleases(deps.scopes.open(scope), id, from, until).map((release) => ({ ...release, scope })))
-    .sort((a, b) => Date.parse(a.decidedAt) - Date.parse(b.decidedAt));
-  return { count: found.length, releases: found.slice(0, UNREPORTED_NAMED).map((release) => `${release.scope}/${release.id}`) };
+  const found = scopes
+    .flatMap((read) => ("db" in read ? unreportedReleases(read.db, id, from, until).map((release) => ({ ...release, scope: read.scope })) : []))
+    .sort((a, b) => (a.requestedAt === b.requestedAt ? 0 : a.requestedAt < b.requestedAt ? -1 : 1));
+  const unreadable = scopes.flatMap((read) => ("reason" in read ? [{ scope: read.scope, reason: read.reason }] : []));
+  return { count: found.length, releases: found.slice(0, UNREPORTED_NAMED).map((release) => `${release.scope}/${release.id}`), unreadable };
 }
 
 /** What the channel saw of a holder since the service started, in memory only (16.14 4d-1); null before its first contact. */
@@ -290,7 +307,8 @@ export function registerKeyholders(app: Hono, deps: KeyholderRouteDeps): void {
     if (sealed === null) return fail(409, "sealed-off");
     const rows = deps.ops.db.prepare("SELECT * FROM key_holder ORDER BY enrolled_at, id").all() as HolderRow[];
     const now = deps.now();
-    return c.json({ holders: rows.map((row) => ({ ...holderOut(row), channel: channelOf(deps.channel, row.id, now), unreported: unreportedOf(deps, sealed, row.id, now) })), channel: deps.channel?.status ?? { state: "off" } }, 200);
+    const scopes = Object.keys(sealed.config.scopes).map((scope) => readScope(deps, scope));
+    return c.json({ holders: rows.map((row) => ({ ...holderOut(row), channel: channelOf(deps.channel, row.id, now), unreported: unreportedOf(scopes, row.id, now) })), channel: deps.channel?.status ?? { state: "off" } }, 200);
   });
 
   app.post("/ops/keyholders/enroll", async (c) => {

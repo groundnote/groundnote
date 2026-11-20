@@ -98,13 +98,19 @@ function releaseFinding(list: KeyholderList): Finding {
  */
 function unreportedFinding(list: KeyholderList): Finding {
   const seen = list.holders.filter((holder) => holder.unreported.count > 0);
-  if (seen.length === 0) return ok("sealed-holder-release-unreported", "every release into an endpoint of the last 30 days has its delivery report, or is younger than an hour");
+  // The same scopes for every holder: the host reads each scope once per answer (R6 of the #413 review).
+  const unreadable = list.holders[0]?.unreported.unreadable ?? [];
+  if (seen.length === 0 && unreadable.length === 0) return ok("sealed-holder-release-unreported", "every release into an endpoint of the last 30 days has its delivery report, or is younger than an hour");
   const named = seen.map((holder) => `${holder.id}: ${String(holder.unreported.count)} (${holder.unreported.releases.join(", ")}${holder.unreported.count > holder.unreported.releases.length ? ", …" : ""})`).join("; ");
-  return warn(
-    "sealed-holder-release-unreported",
-    `releases into an endpoint without a delivery report for more than an hour, by key holder: ${named}`,
-    "read the holder's events: sealed-endpoint-failed (the value did not arrive), sealed-release-unreported or sealed-release-report-refused (the report was dropped, with its reason); none of them means the report is still in the holder's spool/reports.jsonl, so check that `keyholder run` runs and the host answers its channel (guide holder-release.md)",
-  );
+  const parts = [
+    ...(named === "" ? [] : [`releases into an endpoint without a delivery report for more than an hour, by key holder: ${named}`]),
+    ...(unreadable.length === 0 ? [] : [`scopes not readable, their delivery reports unknown: ${unreadable.map((item) => `${item.scope} (${shownCode(item.reason)})`).join(", ")}`]),
+  ];
+  const remedies = [
+    ...(named === "" ? [] : ["read the holder's events: sealed-endpoint-failed (the value did not arrive), sealed-release-unreported or sealed-release-report-refused (the report was dropped, with its reason); none of them means the report is still in the holder's spool/reports.jsonl, so check that `keyholder run` runs and the host answers its channel (guide holder-release.md)"]),
+    ...(unreadable.length === 0 ? [] : ["`groundnote status` names the lock reason; remove the cause or restore the scope (docs/backup.md); a scope not created yet has no releases"]),
+  ];
+  return warn("sealed-holder-release-unreported", parts.join("; "), remedies.join("; "));
 }
 
 export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {

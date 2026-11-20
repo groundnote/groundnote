@@ -345,7 +345,7 @@ export function spoolFresh(dir: string, from: { instance: string; holder: string
 function spoolEvent(dir: string, code: string, from: { instance: string; holder: string; now: Date }): void {
   const spool = join(dir, SPOOL_DIR);
   if (statOrNull(spool, lstatSync) === null) mkdirSync(spool, { mode: 0o700 });
-  appendSynced(spool, SPOOL_FILE, JSON.stringify(holderEvent({ code }, { instance: from.instance, holder: from.holder, at: from.now })));
+  appendSpoolLine(spool, SPOOL_FILE, JSON.stringify(holderEvent({ code }, { instance: from.instance, holder: from.holder, at: from.now })));
 }
 
 /**
@@ -640,8 +640,7 @@ export function openState(input: OpenStateInput): OpenedState {
       appendSpool: (name, line) =>
         writer.run(() => {
           ensureSpool();
-          closeOpenLine(spoolDir, name);
-          appendSynced(spoolDir, name, line);
+          appendSpoolLine(spoolDir, name, line);
         }),
       rewriteSpool: (name, lines) =>
         writer.run(() => {
@@ -676,6 +675,12 @@ function closeOpenLine(dir: string, name: string): void {
     closeSync(fd);
   }
   if (last[0] !== 0x0a) appendSynced(dir, name, "");
+}
+
+/** Every append to a spool of the holder goes through here, so none merges with a line a crash cut (R1, R7 of the #413 review). */
+function appendSpoolLine(dir: string, name: string, line: string): void {
+  closeOpenLine(dir, name);
+  appendSynced(dir, name, line);
 }
 
 /** Reads `spool/<name>` as lines; none while it does not exist. */

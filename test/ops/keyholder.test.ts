@@ -140,7 +140,7 @@ describe("keyholder enroll, revoke and list with an X25519 recipient", () => {
       holders: [{
         id: "h-mini0001", kind: "always-on", status: "active", enrolled_at: FIXTURE_NOW.toISOString(), revoked_at: null,
         recipient_fingerprint: recipientFingerprint(identity.recipient), auth_key_fingerprint: sshFingerprint(auth.publicKey),
-        channel: null, unreported: { count: 0, releases: [] },
+        channel: null, unreported: { count: 0, releases: [], unreadable: [] },
       }],
       channel: { state: "off" },
     });
