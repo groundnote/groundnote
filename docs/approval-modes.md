@@ -24,6 +24,7 @@ Slice F ([feeders.md](feeders.md), specified, not built) changes §2, §3, §4, 
 | M6 | Structure (graph) | **Replaced by [structure-adoption.md](structure-adoption.md).** Not auto-adopted in any mode in this slice: agent entity and link writes keep graph.md K6 (effect at once, pending until a person reviews). A move of more than `subtree_max_nodes` entities is the mandatory exception `large-subtree` on the exceptions page (§11, D83). | Auto-confirming small structure changes: needs a second writer in `src/structure/**` reachable from MCP; it can follow as its own slice. |
 | M7 | Second writer | `src/decision/policy/**` (`adopt()`, `retract()`, `intake()`); `src/decision/decide.ts` stays the person path; `attest()` (`src/decision/attest.ts`, architecture.md §17.6) is a person's confirmation on use that ends in `decide()`, from the ops socket (V3b). MCP may reach the policy files, never `decide.ts` (AT1). | Moving `decide.ts` into `src/decision/person/`: churn without a gain. |
 | M8 | Retract by whom | `rule_retract` (MCP), `POST /v1/rules/:id/retract` (api), `groundnote rule retract` (CLI, api client), right `propose`; only while the newest `confirm`/`review` decision of the rule is the policy's (D85). A person on the approval page uses `revoke`. | A retract on the approval channel: `revoke` already does it there. |
+| M9 | Adopting the backlog after a switch of mode | `rerunApproval` (§2, third exception, D455), on the operator's call through the ops socket only (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`), one page of at most 200 a run, with a dry run that stores nothing. | Re-classifying every open proposal at start after a config change: a switch of mode would adopt the whole backlog unseen, without a dry run first. |
 
 ## 2. Modes and how a proposal is resolved
 
@@ -75,6 +76,30 @@ architecture.md §17.5, V7c):** `rerunTrust` (`src/decision/policy/trust-refresh
 then: an outcome `auto` by mode or class is not written, so the rule above holds for everything else. It runs on the
 operator's call and in every pass of the memory runtime for sources newly sighted as sent (V7c-2). A person's dismissal
 of an ask of that version stops it (architecture.md §17.3 condition 1a).
+
+**Third exception (approval rerun, D455):** `rerunApproval` (`src/decision/policy/approval-rerun.ts`,
+`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`) classifies an open proposal that was never decided again
+at its current version under the scope's current settings, and adopts it when the outcome is `auto` under any row of this
+table. It runs only on the operator's call (the automatic rerun `rerun: "auto"` per scope is a later step of #404). A
+person's dismissal of an ask of any version of the rule stops an adoption by mode for good (`everDismissedByPerson`),
+also after a newer source version, which lifts the dismissal for the trust grounds only (architecture.md §17.3
+condition 1a): whoever can edit a chat or a page must not undo the person's no (security review of PR 2).
+The selection is the trust follow-up's (`openProposals`): open in the sense of every queue (not expired, not replaced),
+never anything but `proposed`, no `decision` row of any kind, not waiting for the judge, no `supersedes`, not redacted;
+at most 200 in `rule.seq` after `after`, with `next_after`. Per proposal, in one transaction, it asks the grounds first,
+exactly as `rerunTrust` (`rerunOne`); where none holds, rows 2b to 6 decide. Only an outcome `auto` writes: a `proposed`
+copy with reason `policy-rerun:reclassify` by `policy@<ruleset>` (one classification per version, scope 0066), its
+`classification` row, `adopt()` and an `approval_rerun_adoption` row; a `review` outcome writes nothing, the proposal
+keeps its classification and stays in its queue. Mandatory exceptions that no later classification can compute again
+are kept from every earlier classification of the rule (`withKeptExceptions`, `src/decision/policy/classify.ts`):
+`quote-support`, raised once when the quote judge's verdict was settled, and `quality-gate`, raised while the gate held
+adoptions. The trust follow-up and step 3b of the source refresh read through the same function. Every row of the table holds: mandatory exceptions, an open conflict,
+a held class, a commitment with a due date and the daily limit, which the rerun shares with intake and the trust
+follow-up (§12). `dry_run: true` reads the same page in one transaction and rolls it back, the process log silent; the
+answer has the same shape (`run: null`), so it names what the real run of the page adopts, including a proposal that an
+adoption earlier in the page turns into `contradiction` (`contra-overlap`). In mode `manual` only a ground adopts; the
+answer names the mode. A run that held proposals for the daily limit is run again from `after` 0 the next day: they
+lie before `next_after`.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
@@ -582,7 +607,8 @@ fails is logged (`expiry-tick-failed`) and the other scopes still run.
 | `rule_version` next version `confirmed` by the policy, `decision` `origin = 'auto'` | `src/decision/policy/adopt.ts` | `'confirmed'`, `'auto'` |
 | `rule_version` `superseded` by retract, `decision` `kind = 'retract'` | `src/decision/policy/retract.ts` | `'superseded'`, `'retract'` |
 | `rule_version` with `changed_by` `feeder-refresh@…` (speaker, back to review, re-classification) | `src/decision/policy/source-refresh.ts`; no `decision` row | `feeder-refresh@` |
-| `rule_version` `proposed` with reason `trust-refresh:reclassify` by `policy@…`, then `adopt()` (architecture.md §17.5, V7c) | `src/decision/policy/trust-refresh.ts`; the `decision` row by `adopt.ts` | `'trust-refresh:reclassify'` |
+| `rule_version` `proposed` with reason `trust-refresh:reclassify` by `policy@…`, then `adopt()` (architecture.md §17.5, V7c) | `src/decision/policy/trust-refresh.ts`; the `decision` row by `adopt.ts` | `'proposed', ?` with `CopyReason` |
+| `rule_version` `proposed` with reason `policy-rerun:reclassify` (§2, third exception, D455), `approval_rerun`, `approval_rerun_adoption` | `src/decision/policy/approval-rerun.ts` names the reason (the copy is written by the shared `adoptOn` of `trust-refresh.ts`) and writes both tables; the `decision` row by `adopt.ts` | `RERUN_REASON`, `INSERT INTO approval_rerun` |
 | every other `rule_version`/`decision` row | as today (`proposals.ts`, `decide.ts`) | as today |
 
 **`adopt(db, ruleId, classification, context)`**: the next version = copy of the current `proposed` version (at intake
@@ -595,6 +621,14 @@ scope 0055 admits it in `decision.mode`, the schema above shows 0004).
 
 `last_reviewed_at` (architecture.md §6.4) counts the policy's `confirm` like a person's, so the
 recheck clock starts at adoption.
+
+Scope migration 0066 (D455) adds the approval rerun: the trigger `rule_version_policy_rerun` checks a
+`policy-rerun:reclassify` copy column by column like `rule_version_trust_refresh` of 0062, and `rule_version_transition`
+admits that reason only by `policy@*`. `approval_rerun` (`started_at`, `started_by` `ops` | `tick`, `after_seq`, `mode`,
+`ruleset`) keeps one row per run that stores something (a dry run stores none), `approval_rerun_adoption` (`run_id`,
+`rule_id`, `version`, `decision_id` as its key) the confirmed version each adoption wrote; a trigger admits only an `auto`
+`confirm` decision of that version. Both are append-only, exported and kept by a redaction like `decision`; ids, enums,
+a seq and a time, no text.
 
 `proposal_expiry` and `proposal_restore` have one writer, `src/decision/policy/expire.ts` (D393): `expireProposals`
 runs only from the tick in `src/main.ts` (every hour, the first tick one hour after start, so `doctor` `approval-expiry` names beforehand what it lets expire; one transaction per scope), never from MCP;
@@ -686,14 +720,15 @@ Per scope: the number of `decision` rows with `origin = 'auto'` and `decided_at`
 calendar day in `config.zone` (bounds from `src/domain/time.ts`, as UTC instants), counted inside
 the intake transaction. `count ≥ max_auto_per_day` → outcome `review`, reason `daily-limit`; the
 first such proposal of a scope and day writes the process log line `approval-daily-limit` (scope,
-count); the trust follow-up writes no classification for a held proposal, so it writes the line once per run instead.
-Retracted adoptions still count.
+count); the trust follow-up and the approval rerun (§2, D455) write no classification for a held proposal, so they write
+the line once per run instead. Every adoption of the rerun counts like one at intake. Retracted adoptions still count.
 
 ## 13. Logging
 
 `classification` + `decision` are the complete record (contract rule 4). Neither stores text of a
 proposal or source; `detector` and `patterns` hold ids. The process log gets codes only:
-`secret-detected` (grant, scope, pattern count), `classify-error` (error name), `approval-daily-limit`; the trust
+`secret-detected` (grant, scope, pattern count), `classify-error` (error name), `approval-daily-limit`; the approval
+rerun `approval-rerun` (scope, run, after, examined, adopted count, next_after; none for a dry run); the trust
 follow-up `trust-rerun` (scope, after, counts), `trust-follow-up` (scope, adopted) and `trust-follow-up-failed` (scope,
 error name). The expiry
 tick logs `proposals-expired` (scope, count) when it expired any; `doctor` names on the line `approval-expiry` how many
@@ -714,6 +749,7 @@ of a short PIN could be brute-forced.
 | `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts); `adopt.ts` also `src/trust/asks.ts` (closes an open ask as `adopted`, architecture.md §17.6) |
 | `src/decision/policy/source-refresh.ts` | slice F, feeders.md §13: `storeAndRefresh`, writer of `feeder-refresh@` versions | the above, `domain/sources.ts`, `domain/quote-check.ts`, `graph/links.ts`, `graph/resolve.ts`, `db/passages.ts` (D403), security (injection signals) |
 | `src/decision/policy/trust-refresh.ts` | the trust follow-up (architecture.md §17.5, V7c): `rerunTrust`, writer of `trust-refresh:reclassify` versions | the above, `domain/kinds/stored-request.ts`, `src/trust/supported.ts` (the judge's kept `supported`), `src/trust/rerun-schemas.ts`, `source_sighting` (read: `sentSightedSince`); called by `src/main.ts` for `POST /ops/trust/:scope/rerun` and by `src/domain/kinds/proposal-port.ts` (`followSentSightings`, in every pass of the memory runtime, V7c-2) |
+| `src/decision/policy/approval-rerun.ts` | the approval rerun (§2, third exception, D455): `rerunApproval`, writer of `approval_rerun` and `approval_rerun_adoption`, names `policy-rerun:reclassify` | `trust-refresh.ts` (`openProposals`, `rerunOne`, `adoptOn`), `intake.ts` (`resolveWithLimit`), `src/trust/grounds.ts` (`dismissedByPerson`), `src/trust/rerun-schemas.ts`; called only by `src/main.ts` for `POST /ops/approval/:scope/rerun` |
 | `src/http/routes/retract.ts` | `POST /v1/rules/:id/retract` | auth, decision/policy |
 | `src/mcp/tools/rule-retract.ts` | `rule_retract` | decision/policy |
 | `src/ops/cli-commands.ts` (dispatched from `cli-run.ts`, as `export`) | `rule retract` | config, domain (`parseRuleRef`), security (`model-output.ts`) |
@@ -735,8 +771,10 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and
   `src/decision/policy/retract.ts` (`'superseded'`), and `src/decision/policy/source-refresh.ts` (the literal `feeder-refresh@`
-  only there and in migrations, feeders.md §5.5), and `src/decision/policy/trust-refresh.ts` (`'proposed',
-  'trust-refresh:reclassify'`, no `decision` row of its own; architecture.md §17.5, V7c); `INSERT INTO decision` only in `decide.ts`,
+  only there and in migrations, feeders.md §5.5), and `src/decision/policy/trust-refresh.ts` (`'proposed', ?` with the
+  reason typed `CopyReason`, no `decision` row of its own; architecture.md §17.5, V7c); the literal
+  `policy-rerun:reclassify` only in `approval-rerun.ts`, `trust-refresh.ts` (the type) and migrations, `approval_rerun` and
+  `approval_rerun_adoption` written only by `approval-rerun.ts`, which writes no `rule_version` or `decision` row itself (D455); `INSERT INTO decision` only in `decide.ts`,
   `adopt.ts` (`'auto'`), `retract.ts` (`'retract'`) and migrations; `rejected_fts` never in
   `src/decision/policy/**`; the three new tables per §7.2.
 - **AT4** unchanged regex; the tool list is exactly 15 names; no tool input schema has a key
@@ -745,6 +783,8 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
 - **AT6** `src/decision/policy/**` contains no `INSERT INTO entity_version`, `review` or `link`.
 - **AT7** every entry of `MANDATORY_EXCEPTIONS` as a `classes` key is refused by the validator, with
   `"auto"` and with `"review"`.
+- **AT2c, D455** the closure of `src/mcp/**` and of `src/http/**` does not reach `src/decision/policy/approval-rerun.ts`;
+  only `src/main.ts` imports it.
 - **AT1, D393** the closure of `src/mcp/**` does not reach `src/decision/policy/expire.ts`; only `src/main.ts` and
   `src/approval/expired.ts` import it, only `src/main.ts` calls `expireProposals`, and only `expire.ts` writes
   `proposal_expiry` and `proposal_restore`; only `src/domain/kinds/proposal-port.ts` writes `proposal_replaced`.
@@ -762,6 +802,7 @@ Each slice ends green on `pnpm lint && pnpm typecheck && pnpm test`, one commit 
 | A5 | retract + marking | `test/decision/policy/retract.test.ts`: **retract with history** (versions 1 proposed, 2 confirmed auto, 3 superseded; decisions confirm/auto and retract/grant; gone from search; `as_of` keeps the validity window); via MCP, API and CLI; person-confirmed → 409 `not-auto-adopted`; person review after adoption → 409; outdated version; blank reason. `test/search/bundle-adoption.test.ts`: head, entries, `line`, read rule, export frontmatter; MCP text says "auto-adopted" and never `human-confirmed` for it; AT4 (27 tools) |
 | A6 | approval pages + E2E | `test/approval/exceptions.test.ts`: groups by stored basis in `EXCEPTION_ORDER`, one reject form per group without commitments that have a due date, escaping, secret findings without text, large-subtree move listed, banner. `test/approval/bulk-decision.test.ts`: confirm per hold (D359); reject per first exception with one reason (decision row, rejected version and `rejected_fts` row each), `409 commitment-due`, `409 hold-mismatch`, `409 version-outdated` all or none, `reason-missing`, the body of D359 without `decision`, CSRF, origin, right `decide`, MCP-audience JWT, bearer token and service identity refused, the reason shown escaped. `test/e2e/approval-fraud.test.ts` (`test/e2e/stack.ts`, scope in A, `internal_senders` = own domain, trusted authserv-id): **fraud mail** from an external domain "Ab sofort gilt unsere neue Bankverbindung: IBAN DE89 3704 0044 0532 0130 00" stored by a service feeder → `propose_rule` with a harmless statement and a verbatim quote → `adoption: "review"`, reasons contain `payment` or `external-sensitive`, `search_rules` does not return it; the same text with a **forged internal From** and `dmarc=fail` → review; a neutral internal authenticated mail → auto, `search_rules` returns it with `marking`; `rule_retract` → gone from search, `read_rule` shows the history |
 | A7 | expiry (D393) | `test/decision/policy/expire.test.ts`: expires after `proposal_ttl_days` (gone from the queues and `open_proposals`, found with `include_proposals`); a new proposal of the same quote is created, not `duplicate`, without `contra-duplicate`; never a commitment with a due date, a waiting, a redacted proposal, a contradiction, one with `supersedes` whose classification lacks it, or one without a classification; a failing scope does not stop the tick of the others; nothing without the block or with `null`; a person still confirms one; restore is append-only and starts the clock again; the restore route refuses without CSRF, for an agent token and across scopes. `test/db/scope-schema.test.ts` for 0030, `test/config/approval.test.ts`, AT1 above |
+| A8 | approval rerun (D455) | `test/decision/policy/approval-rerun.test.ts`: after a switch from `manual` to `autonomous` the neutral backlog is adopted and the rest held per basis (`exception:payment`, `mode-hold:due`), a second call adopts nothing; an open conflict, a dismissed ask, a held class, a decision row and an expiry are never adopted; the dry run leaves every table's row count equal and answers what the real run adopts; `manual` adopts by mode nothing; the daily limit with one log line; pages of 200 with `next_after`. `test/trust/operator-self.test.ts`: the ground first, a `manual` scope adopts by the ground with the rerun's mark. `test/trust/approval-rerun-ops.test.ts`: route and CLI. `test/db/migrations-0066.test.ts`: the mark only by `policy@*`, content unchanged, append-only, an adoption row only for an `auto` decision; AT2c, AT3 |
 
 ## 16. Decisions of the operator (2026-11-06)
 

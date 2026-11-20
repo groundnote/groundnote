@@ -170,6 +170,16 @@ The first release. Groundnote is early: the API may still change.
 
 ### Added
 
+- Autonomous approval, stage 3, part 2 (#404, D455): `groundnote approval rerun <scope> [--dry-run] [--after <seq>]
+  [--json]` through `POST /ops/approval/:scope/rerun` classifies the open, never-decided proposals of a scope again under
+  its current approval settings and adopts those whose outcome is now `auto`, a trust ground first, then the mode. This is
+  the third exception to "a proposal that went to review is never adopted later" (approval-modes.md §2). Mandatory
+  exceptions, an open conflict, a commitment with a due date, a class set to `review`, a person's dismissed ask and the
+  daily limit hold a proposal; adoptions count against `max_auto_per_day`. `--dry-run` stores and logs nothing and names
+  what the run would adopt. At most 200 proposals a run, `next_after` names the next start. Scope migration 0066 adds the
+  journal `approval_rerun` and `approval_rerun_adoption` (append-only, exported) and admits the copy reason
+  `policy-rerun:reclassify`. Set `approval.proposal_ttl_days` to `null` before switching a scope's mode, so the backlog
+  does not expire before the rerun reads it.
 - The always-on holder's key generator (architecture.md §16.5, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift`
   makes a Secure Enclave key usable after the first unlock without Touch ID, writes it in `age-plugin-se`'s identity
   encoding to a new file of mode 0600 and prints the holder's `age1tag1…` recipient. The stock `age-plugin-se` decrypts

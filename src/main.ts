@@ -11,7 +11,8 @@ import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from ".
 import type { Db } from "./db/connection.js";
 import type { ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
-import { rerunTrust } from "./decision/policy/trust-refresh.js";
+import { rerunApproval } from "./decision/policy/approval-rerun.js";
+import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
 import { FeederCounters } from "./feeders/ops-tables.js";
@@ -270,6 +271,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   if (channel.status.state === "open") log.info("keyholder-channel-listening", { listen: channel.status.listen, spki_sha256: channel.status.spki_sha256 });
   const channelView: KeyholderChannelView = { status: channel.status, presence, host: hostFacts() };
 
+  // The trust follow-up and the approval rerun read the same settings at the time of the call.
+  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating });
   let opsListener;
   try {
     const opsApp = createOpsApp({
@@ -291,7 +294,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         approval: config.approval,
         publicUrl: config.public_url,
         agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)),
-        rerun: (db, scope, after) => rerunTrust(db, scope, { now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating }, after),
+        rerun: (db, scope, after) => rerunTrust(db, scope, followContext(), after),
+        approvalRerun: (db, scope, request) => rerunApproval(db, scope, followContext(), { ...request, startedBy: "ops" }),
       },
       memory: memoryOps({
         config,

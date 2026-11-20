@@ -360,6 +360,7 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-pin.ts": { count: 1, source: "jsonLine of the CLI's own pin report" },
   "cli-sealed-revocations.ts": { count: 2, source: "jsonLine of the CLI's own status and resend reports; holder ids from the pinned chains, state ids checked by StateId" },
   "cli-sealed.ts": { count: 1, source: "the chain export through escapeInvisibleJson" },
+  "cli-approval.ts": { count: 3, source: "approval rerun: adopted refs, bases and held bases of the host after visible(), counts checked by ApprovalRerunAnswer" },
   "cli-trust.ts": { count: 2, source: "trust rerun: adopted refs and held reasons of the host after visible(), counts checked by TrustRerunAnswer" },
   "doctor/run.ts": { count: 2, source: "jsonLine of the CLI's own doctor report" },
 };
@@ -376,6 +377,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
     source:
       "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal; trust weekly: the empty list with the scope and `since` checked by WeeklyList (the list itself through renderHuman); trust rerun: the scope checked by ScopeName and the counts checked by TrustRerunAnswer",
   },
+  "cli-approval.ts": { count: 1, source: "approval rerun: run id, counts and mode checked by ApprovalRerunAnswer, next_after an integer" },
   "cli-backup-run.ts": { count: 14, source: "run, probe and verify texts of the host after visible(); the CLI's own dead-man lines from groundnote.json" },
   "cli-commands.ts": { count: 11, source: "backup verify after visible(); export and restore lines from the local machine" },
   "cli-config.ts": { count: 3, source: "the CLI's own config file and path" },

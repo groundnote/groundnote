@@ -261,6 +261,15 @@ describe("what the asks page shows and logs (R2, R5, S2)", () => {
     expect(s.acme.prepare("SELECT outcome, refs FROM search_log WHERE operation = 'list_proposals'").all()).toEqual([{ outcome: 200, refs: "[]" }]);
   });
 
+  it("#404 review R7: a confirmed version no decision led to says no decision is recorded, not that no ground holds", async () => {
+    const s = await setup();
+    insert(s.acme, "rule_version", version({ rule_id: "acme-0001", version: 2, status: "confirmed", statement: "Statement number 1 of acme about hooks.", changed_by: s.anna.id }));
+    s.ask(s.acme, "acme-0001", NOW, undefined, 2);
+    const page = await (await s.get("/approval/asks?scope=acme")).text();
+    expect(page).toMatch(/Trust: <strong>[^<]+<\/strong>, no decision recorded\./);
+    expect(page).not.toContain("no ground holds");
+  });
+
   it("V7c-3: names why a trust ground fails in a person's words, a mandatory exception not again, another id as it is", () => {
     expect(groundFailed("self-no-sighting")).toBe("the mail was not seen in the operator's Sent folder");
     expect(groundFailed("ask-dismissed")).toBe("a person dismissed a request about this version");

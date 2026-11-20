@@ -9,6 +9,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake } from "../../src/decision/policy/intake.js";
+import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
 import { FIRST_MARK, followPair, followSentSightings, rerunTrust, twoSourcesNow, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
@@ -198,6 +199,17 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     // Review R9: a person's decision on the absorbed proposal names why, and the confirmed statement.
     const decided = decide(db, other, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: ANNA, now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });
     expect(decided).toMatchObject({ ok: false, error: { status: 409, code: "corroborated", current: `rule/${own}@3` } });
+  });
+
+  it("D455: the approval rerun confirms through the pair and counts the absorbed partner as not-open", () => {
+    const c = config();
+    const db = scope();
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    file(db, c, KUNDE_MAIL, QUOTE_B);
+    const answer = rerunApproval(db, "acme", context(c), { after: 0, dryRun: false, startedBy: "ops" });
+    expect(answer).toMatchObject({ examined: 2, adopted: [`rule/${own}@3`], adopted_by: { "trust-two-sources": 1 }, held: { "not-open": 1 } });
+    expect(db.prepare("SELECT reason FROM rule_version WHERE rule_id = ? AND version = 2").pluck().get(own)).toBe("policy-rerun:reclassify");
+    expect(db.prepare("SELECT rule_id, version FROM approval_rerun_adoption").all()).toEqual([{ rule_id: own, version: 3 }]);
   });
 
   it("indep-conflict: an open contradicts link to the operator's statement stops the pair (§17.10: a conflict wins)", () => {

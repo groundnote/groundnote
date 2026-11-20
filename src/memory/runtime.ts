@@ -381,9 +381,9 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const search = searchSettings(config);
   const supportOn = (scope: string): boolean => jevAllowed(config.memory, scope, "support");
   const judge = new QuoteSupportJudge({ memory: config.memory, ask: supportAsk(deps.rerank, log), log, now: () => performance.now() });
-  const release: ReleaseLinks = (db, ref, at) => {
+  const release: ReleaseLinks = (db, ref, at, quiet) => {
     const scope = parseRuleRef(ref)?.scope;
-    if (scope !== undefined) releaseLinksAt(db, { approval: config.approval, scope, now: at, zone: config.zone, log }, ref);
+    if (scope !== undefined) releaseLinksAt(db, { approval: config.approval, scope, now: at, zone: config.zone, log: quiet ?? log }, ref);
   };
   const context = (grantId: string, canRead: boolean): IntakeContext => ({
     channel: "mcp",

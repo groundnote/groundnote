@@ -50,8 +50,15 @@ The class `access` is a mandatory exception, so it cannot be set.
 (too many entries from one source), `quality-gate`, `quote-support` and `one-off` (a rule that names a near date).
 The full list and triggers: [Approval modes](../approval-modes.md) section 5.4.
 
-A proposal that was held is never adopted later by the program, not the next day and not after a config change.
-Only a person decides it.
+A proposal that was held is not adopted later by the program on its own, not the next day and not after a config
+change. Three things read it again: a new version of its source, the trust follow-up (`groundnote trust rerun`) and,
+after you switched a scope from `manual` to `autonomous` or `classified`, the approval rerun on your call
+(`groundnote approval rerun <scope>`, [D455](../abweichungen.md)). The rerun adopts what the scope's current settings now
+adopt, under every hold above: a mandatory exception, also one the quote judge or the quality gate raised when the
+proposal came in, an open conflict, a commitment with a due date, a class set to `review`, a request you dismissed (for
+good, also after the source changed) and the daily limit. Run it with `--dry-run` first; it stores nothing and names
+what a run would adopt. Set `proposal_ttl_days` to `null` before you switch the mode, so the backlog does not expire
+first. When a run stops at the daily limit, run it again from the start the next day, without `--after`.
 
 ## Settings
 

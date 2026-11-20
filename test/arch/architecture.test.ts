@@ -132,6 +132,13 @@ describe("architecture", () => {
     expect(reached.filter(inDir("src/keys"))).toEqual([]);
   });
 
+  it("AT2c, D455: the approval rerun is reached from the ops wiring in src/main.ts alone, never from src/mcp/** or src/http/**", () => {
+    const approvalRerun = "src/decision/policy/approval-rerun.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(approvalRerun);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(approvalRerun);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(approvalRerun))).toEqual(["src/main.ts"]);
+  });
+
   it("AT1, D393: the expiry is reached from the tick in src/main.ts, never from src/mcp/**; the approval page only restores", () => {
     const expire = "src/decision/policy/expire.ts";
     expect(closure(graph, files.filter(isMcp))).not.toContain(expire);
@@ -408,8 +415,19 @@ describe("architecture", () => {
     expect(flatText(retract)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'superseded'/);
     expect(versionWriters).toContain(refresh);
     expect(filesContaining(writerOf("decision"))).not.toContain(refresh);
-    expect(flatText(trustRefresh)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'proposed', 'trust-refresh:reclassify'/);
+    // The copy names its reason as a parameter typed to the two marks of 0062 and 0066 (`CopyReason`).
+    expect(flatText(trustRefresh)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'proposed', \?/);
+    expect(flatText(trustRefresh)).toMatch(/type CopyReason = "trust-refresh:reclassify" \| "policy-rerun:reclassify";/);
     expect(filesContaining(writerOf("decision"))).not.toContain(trustRefresh);
+    // approval-modes.md §2, third exception (D455): only the approval rerun asks for its mark and writes its journal.
+    const approvalRerun = "src/decision/policy/approval-rerun.ts";
+    expect(filesContaining(/policy-rerun:reclassify/).filter((file) => !isMigration(file))).toEqual([approvalRerun, trustRefresh]);
+    expect(flatText(approvalRerun)).toMatch(/const RERUN_REASON = "policy-rerun:reclassify";/);
+    for (const table of ["approval_rerun", "approval_rerun_adoption"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([approvalRerun]);
+    }
+    expect(filesContaining(writerOf("rule_version"))).not.toContain(approvalRerun);
+    expect(filesContaining(writerOf("decision"))).not.toContain(approvalRerun);
 
     const decisionAllowed = new Set(["src/decision/decide.ts", adopt, retract]);
     expect(filesContaining(writerOf("decision")).filter((file) => !decisionAllowed.has(file) && !isMigration(file))).toEqual([]);

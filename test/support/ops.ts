@@ -46,6 +46,8 @@ export interface OpsFixtureOptions {
   agentApplicationEmails?: ReadonlySet<string>;
   /** The trust follow-up behind `POST /ops/trust/:scope/rerun`; by default a scope without a ground. */
   rerun?: OpsDeps["trust"]["rerun"];
+  /** The approval rerun behind `POST /ops/approval/:scope/rerun`; by default a manual scope with nothing open. */
+  approvalRerun?: OpsDeps["trust"]["approvalRerun"];
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -90,6 +92,9 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
       publicUrl: "https://groundnote.example.org",
       agentApplicationEmails: options.agentApplicationEmails ?? new Set(),
       rerun: options.rerun ?? ((_, scope) => ({ scope, grounds: [], examined: 0, adopted: [], held: {}, next_after: null })),
+      approvalRerun:
+        options.approvalRerun ??
+        ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, next_after: null })),
     },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),

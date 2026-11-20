@@ -11,7 +11,7 @@ import { z } from "zod";
 import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
 import { weeklyList } from "../trust/weekly.js";
-import { TrustRerunRequest, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
+import { ApprovalRerunRequest, TrustRerunRequest, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -125,6 +125,8 @@ export interface OpsDeps {
     agentApplicationEmails: ReadonlySet<string>;
     /** The trust follow-up of one open scope (architecture.md §17.5, `POST /ops/trust/:scope/rerun`). */
     rerun: (db: Db, scope: string, after: number) => TrustRerunAnswer;
+    /** The approval rerun of one open scope (approval-modes.md §2, third exception, `POST /ops/approval/:scope/rerun`). */
+    approvalRerun: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => ApprovalRerunAnswer;
   };
 }
 
@@ -796,6 +798,28 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
     const answer = deps.trust.rerun(db, scope.data, request.data.after);
     if (answer.adopted.length > 0) deps.scopes.recordWrite(scope.data);
     deps.log.info("trust-rerun", { scope: scope.data, after: request.data.after, examined: answer.examined, adopted: answer.adopted.length, next_after: answer.next_after });
+    return c.json(answer, 200);
+  });
+
+  // The approval rerun of one scope (approval-modes.md §2, third exception, D455): open proposals that were never decided
+  // are classified again and adopted where the scope's current settings say `auto`. A dry run stores and logs nothing.
+  app.post("/ops/approval/:scope/rerun", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const body = await readJson(c);
+    const request = body.ok ? ApprovalRerunRequest.safeParse(body.value) : undefined;
+    if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    const answer = deps.trust.approvalRerun(db, scope.data, { after: request.data.after, dryRun: request.data.dry_run });
+    if (answer.dry_run) return c.json(answer, 200);
+    deps.scopes.recordWrite(scope.data);
+    deps.log.info("approval-rerun", { scope: scope.data, run: answer.run, after: request.data.after, examined: answer.examined, adopted: answer.adopted.length, next_after: answer.next_after });
     return c.json(answer, 200);
   });
 }

@@ -86,6 +86,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `rule attest` | `GET /v1/rules/:id`, then `POST /ops/rules/:scope/:id/attest` | api, then ops token | read; the named person grant needs `decide` |
 | `trust weekly` | `GET /ops/trust/weekly?scope=` | ops token | ops |
 | `trust rerun` | `POST /ops/trust/:scope/rerun` | ops token | ops |
+| `approval rerun` | `POST /ops/approval/:scope/rerun` | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -312,6 +313,28 @@ run, and when more remain `next_after` is the `--after` of the next run. A scope
 service runs the same follow-up on its own for mails newly sighted in your Sent folder (V7c-2); run it by hand after a
 restart gap, a clock change or when you want an answer now. A proposal whose ask you dismissed stays for you until its
 source changes.
+
+### `approval rerun`
+
+```
+groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]
+```
+
+The approval rerun of one scope (approval-modes.md §2, third exception, D455) through `POST /ops/approval/:scope/rerun`,
+for the backlog after you switched a scope from `manual` to `autonomous` or `classified`: every open proposal that was
+never decided (the selection of `trust rerun`) is classified again under the scope's current settings. A trust ground is
+asked first, then the mode; a proposal whose outcome is now `auto` is adopted and reads as `policy` when the mode adopted
+it, as `operator_self` or `two_sources` when a ground did, never as yours.
+Mandatory exceptions (payment data among them, and `quote-support` and `quality-gate` as raised when the proposal came
+in), an open conflict, a commitment with a due date, a class set to `review`, an ask you dismissed (for good, also after
+its source changed) and the daily limit hold a proposal; the answer counts per basis why (`held`) and per basis what was
+adopted (`adopted_by`). Adoptions count against `max_auto_per_day` like those at intake. At most 200 proposals a run;
+when more remain, `next_after` is the `--after` of the next run. A run that held proposals for the daily limit
+(`held.daily-limit`) is run again from the start the next day, without `--after`, since the held proposals lie before
+`next_after`. `--dry-run` reads the same page, stores nothing and
+logs nothing, and names what the real run would adopt: run it first. In mode `manual` only a trust ground adopts, and
+the answer says so. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
+expire before the rerun reads it.
 
 ### `entity …`
 
