@@ -855,6 +855,12 @@ The first release. Groundnote is early: the API may still change.
   misses from an older service (architecture.md §16.18 "Report spool", D461).
 - A spool line of the always-on holder cut by a crash before its newline no longer merges with the next line appended
   to that spool (events, outcomes, reports), which lost both.
+- The always-on holder no longer collides with itself on the key-holder channel (#417, D462). The host checks one
+  message of a holder at a time and answered a second one `503 keyholder-busy`; the holder sent its round's requests,
+  the re-seal's and the integrity check of a release beside the queue of hello, outcome and report, so about every
+  second release of a release proof was denied `sealed-integrity-gate`. The holder now sends its requests one at a
+  time; only the long poll for requests, which holds no place on the host while it waits, goes beside them. Update the
+  holder; the host is unchanged.
 - `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
   where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
   a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was

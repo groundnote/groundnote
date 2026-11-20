@@ -9350,7 +9350,37 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   always goes through it; `headed(head, build)` reads the head in the queue's turn and builds the request from it, for
   the hello now and the poll of 4i-6c. Each request gets the run's signal, combined with its own. `chains`, the relay,
   `verify`, `integrity` (the gate's request runs inside a decision's turn, which a queued hello waits for) and the
-  attestations stay on the plain client.
+  attestations stay on the plain client. Since #417 (D462) the plain client holds the holder's one place on the host
+  for each of its requests, so these, the re-seal's and the queue's requests never meet at the host's `SpawnBudget`
+  (see "The holder's one place" below).
+
+**The holder's one place (#417, D462).** The host gives each holder one place of its `SpawnBudget` and answers a
+second request whose check needs one at that moment `503 keyholder-busy`. It holds that place only while it checks the
+channel signature (`authenticateChannel`), and for an outcome, a report and the re-seal paths through their own
+`ssh-keygen` (`keepsPlace`); the attestation takes a second place inside the handler. The long poll of
+`GET /keyholder/v1/requests` holds it only for its check, not while it waits. The holder's own requests met there:
+the gate's request of a release, made on the plain client inside the decision's turn, beside the round's hello,
+`chains`, relay, `verify` and attestations and the re-seal's uploads (#411, #414; about every second release of a
+release proof was refused as `sealed-integrity-gate`).
+- `HolderClient` keeps one `SerialWriter` as the holder's counterpart of that place: every request and frame of the
+  client holds it from its signature to the last byte of its answer, the deadline counted from when it holds it. One
+  client per run, so the queue's requests (hello, outcome, frame, report), the round's (`chains`, relay, `verify`,
+  attestations, `integrity`), the gate's request of a release and the re-seal's go to the host one at a time.
+- The long poll alone holds no place: the host holds none while it waits, and holding it for up to 30 s would hold up
+  the round, whose heartbeat counts. It waits until the place is free and then goes. A request that starts during the
+  few milliseconds of the poll's own check can still meet it; the release's own gate never does, since the request loop
+  decides a request only after its poll answered. Such a meeting ends as before: a poll waits `POLL_MS`, the round's
+  request is asked again next round, an outcome or report stays spooled, a re-seal upload waits `BUSY_WAIT_MS`.
+- The integrity request does not go into the turn of `ChannelQueue`, against the first plan of the issue: a decision
+  holds the decisions' turn while it asks the gate, and a hello or poll in the channel's turn waits for that turn to read
+  its head (w5), so the gate's request there would wait for itself; the re-seal asks the gate inside an item's turn too.
+  `chains`, relay and `verify` stay out of that turn as well, so each does not wait behind a long poll. Nothing that
+  holds the place waits for another queue, so the place adds no cycle.
+- No request is sent again because of `keyholder-busy`: the holder no longer causes it itself.
+- Tests: `test/holder/release-wiring.test.ts`, "the holder's one place on the host (#417)": over the real channel
+  listener with one place per holder, whose check of the held paths waits, a release while the relay and the `verify`
+  of a round are in flight, and one while the outcome of the release before it is in flight, are released and none of
+  them is answered busy (red before #417: denied `sealed-integrity-gate`).
 - w5: `helloHead(state, release)` reads `ReleaseDecisions.head()` with the wiring, and the state's head without it.
 - w7, w18, w19, S4: `releaseWiring(input)` returns null without the block, before anything is made. Its input carries the
   run's `HeldRevocations`, the opened state itself, the queue, the own unwrap, the gate as a port
@@ -10101,7 +10131,8 @@ No holder code and no caller; nothing switches on.
   no `-o`, no input file, the environment exactly `PATH`; any failure is `sealed-reseal-encrypt`. The test adapter
   (typage) lies under `test/holder/`, as for the decryption (AT-S3).
 - The requests go through the plain client, never the channel's queue: a hello in that queue waits for a turn of the
-  decisions' queue, which an item holds. `HolderClient.postFrame` takes an answer bound as `request` does.
+  decisions' queue, which an item holds. Since #417 they hold the client's one place as every request does (16.18,
+  "The holder's one place"). `HolderClient.postFrame` takes an answer bound as `request` does.
 - Decided by the orchestrator, 2026-11-18, as built (proposed in 4j-3, together with the plain client above): (1) the open point of 4j-1 on the answer: `start` and `blob` read their answers
   with `RESEAL_ANSWER`, the bound of `verify` derived from the ceiling of `max_document_bytes` (an item carries a blob
   as a `verify` task, with fewer fields), as 4j-1 derived the upload's body limit; `end` keeps `CHANNEL_ANSWER`; (2)
