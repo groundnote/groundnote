@@ -1,0 +1,116 @@
+import type { Db } from "../../db/connection.js";
+import { effectivePolicy } from "../../config/approval.js";
+import type { Logger } from "../../log.js";
+import { sourceKindOf } from "../../domain/kinds/stored-request.js";
+import { dismissedByPerson } from "../../trust/grounds.js";
+import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
+import { resolveWithLimit } from "./intake.js";
+import { RULESET } from "./ruleset.js";
+import { adoptOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
+
+/** The reason of the rerun's proposed copies (scope 0066); only this file names it outside the migrations. */
+const RERUN_REASON = "policy-rerun:reclassify";
+
+export interface ApprovalRerunRequest {
+  after: number;
+  dryRun: boolean;
+  startedBy: "ops" | "tick";
+}
+
+const SILENT: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+/** Carries the answer of a dry run out of the transaction it rolls back. */
+class DryRunDone extends Error {
+  constructor(readonly answer: ApprovalRerunAnswer) {
+    super("dry run");
+  }
+}
+
+/**
+ * The approval rerun (docs/approval-modes.md §2, third exception, D455): every open proposal of the page that was never
+ * decided is classified again at its current version under the scope's current settings. The trust grounds are asked
+ * first, exactly as the trust follow-up does (`rerunOne`); where none holds, the rows of `resolve()` decide, a person's
+ * dismissed ask included. Only an outcome `auto` writes: the proposed copy `policy-rerun:reclassify`, its classification,
+ * `adopt()` and the run's `approval_rerun_adoption` row. A dry run reads the same page in one transaction and rolls it
+ * back, the process log silent, so its answer is what the real run of the page would adopt.
+ */
+export function rerunApproval(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
+  if (!request.dryRun) return page(db, scope, context, request);
+  try {
+    db.transaction(() => {
+      throw new DryRunDone(page(db, scope, { ...context, log: SILENT }, request));
+    })();
+  } catch (error) {
+    if (error instanceof DryRunDone) return error.answer;
+    throw error;
+  }
+  throw new Error("dry run ended without an answer");
+}
+
+function page(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
+  const { mode } = effectivePolicy({ approval: context.approval }, scope);
+  const run = request.dryRun ? null : startRun(db, request, mode, context.now);
+  const answer: ApprovalRerunAnswer = { scope, mode, run, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, next_after: null };
+  const rows = openProposals(db, request.after, null);
+  const read = rows.slice(0, TRUST_RERUN_LIMIT);
+  // A held proposal stays open and would come first again: the next run starts after the last one read.
+  if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
+  const limit: { count: number | null } = { count: null };
+  const onLimit = (count: number): void => {
+    limit.count = count;
+  };
+  const step = byMode(db, scope, context, onLimit);
+  for (const row of read) {
+    answer.examined += 1;
+    const outcome = db.transaction(() => {
+      const done = rerunOne(db, scope, row.rule_id, context, onLimit, step);
+      if (done.ref !== null && run !== null) recordAdoption(db, run, done.adoption);
+      return done;
+    })();
+    if (outcome.ref === null) {
+      // One id each: the resolution's basis, a person's dismissal, or `not-open` for a proposal adopted earlier in the page.
+      const reason = outcome.reasons[0] ?? "not-open";
+      answer.held[reason] = (answer.held[reason] ?? 0) + 1;
+      continue;
+    }
+    answer.adopted.push(outcome.ref);
+    answer.adopted_by[outcome.adoption.basis] = (answer.adopted_by[outcome.adoption.basis] ?? 0) + 1;
+  }
+  if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
+  return answer;
+}
+
+/**
+ * The rows of `resolve()` after the grounds (2b to 6): an open conflict, mode `manual`, a held class, a deadline and the
+ * daily limit hold the proposal; a person's dismissed ask of the version stops it as it stops every ground (§17.3 1a).
+ */
+function byMode(db: Db, scope: string, context: TrustRerunContext, onLimit: (count: number) => void): FollowStep {
+  return {
+    reason: RERUN_REASON,
+    otherwise: (row, classification, ground): RerunOutcome => {
+      if (dismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
+      const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit, ground });
+      if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis] };
+      // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.
+      if (resolution.mode === "manual" || (sourceKindOf(row.source_id) ?? "manual") === "manual") throw new Error("auto outcome without a mode or a source");
+      const adoption = adoptOn(db, row, classification, resolution, context, RERUN_REASON);
+      return { ref: adoption.ref, adoption };
+    },
+  };
+}
+
+function startRun(db: Db, request: ApprovalRerunRequest, mode: string, now: Date): number {
+  const result = db
+    .prepare("INSERT INTO approval_rerun (started_at, started_by, after_seq, mode, ruleset) VALUES (?, ?, ?, ?, ?)")
+    .run(now.toISOString(), request.startedBy, request.after, mode, RULESET);
+  return Number(result.lastInsertRowid);
+}
+
+/** The confirmed version `adopt()` wrote on the copy and its decision. */
+function recordAdoption(db: Db, run: number, adoption: StepAdoption): void {
+  const decision = db.prepare("SELECT id, new_version FROM decision WHERE rule_id = ? AND version = ? AND origin = 'auto' AND kind = 'confirm'").get(adoption.ruleId, adoption.decided) as
+    | { id: number; new_version: number }
+    | undefined;
+  if (decision === undefined) throw new Error(`adoption of ${adoption.ruleId}@${String(adoption.decided)} has no decision`);
+  db.prepare("INSERT INTO approval_rerun_adoption (run_id, rule_id, version, decision_id) VALUES (?, ?, ?, ?)").run(run, adoption.ruleId, decision.new_version, decision.id);
+}

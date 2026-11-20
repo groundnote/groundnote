@@ -39,6 +39,7 @@ const NO_SCORE: JevClient = { score: () => Promise.resolve({ ok: false, reason: 
 import { randomSecret } from "../support/secrets.js";
 import { NO_STAGES } from "../../src/search/search.js";
 import { memoryOps } from "../../src/memory/ops.js";
+import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
 import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -170,6 +171,13 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
         agentApplicationEmails: new Set(),
         rerun: (db, scope, after) =>
           rerunTrust(db, scope, { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating }, after),
+        approvalRerun: (db, scope, request) =>
+          rerunApproval(
+            db,
+            scope,
+            { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating },
+            { ...request, startedBy: "ops" },
+          ),
       },
     keyDir,
       feeders,

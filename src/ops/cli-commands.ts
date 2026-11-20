@@ -17,6 +17,7 @@ import { callApi, deadmanPing, failure, send } from "./cli-http.js";
 import { MAX_WAITS, MS_PER_S, sleepOf, waitSeconds } from "./cli-import.js";
 import { CommandError, CommandUsageError, EXIT, jsonLine, type CommandIo, type OpsCall, visible } from "./cli-io.js";
 import { TRUST_COMMANDS } from "./cli-trust.js";
+import { APPROVAL_COMMANDS } from "./cli-approval.js";
 import type { DoctorRemote } from "./doctor/gather.js";
 import { runDoctor } from "./doctor/run.js";
 
@@ -193,10 +194,11 @@ function doctorRemote(io: CommandIo, ops: () => OpsCall): DoctorRemote {
 /**
  * `export` (approval channel), `backup run|probe|nightly|verify` (ops socket, nightly also the
  * dead-man ping), `restore` (local files), `doctor` (local files and every channel it can reach), `rule attest`
- * (ops socket, at a terminal only; architecture.md §17.6).
+ * (ops socket, at a terminal only; architecture.md §17.6), `approval rerun` (ops socket; approval-modes.md §2, D455).
  */
 export const MAINTENANCE_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   ...TRUST_COMMANDS,
+  ...APPROVAL_COMMANDS,
   export: exportCommand,
   "backup run": (args, io, ops) => backupRun(args, io, backupCalls(ops)),
   "backup probe": (args, io, ops) => backupProbe(args, io, backupCalls(ops)),

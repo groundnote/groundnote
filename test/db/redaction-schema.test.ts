@@ -47,6 +47,9 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   quote_supported: ["rule_id", "judged_at"],
   // §17.4 (E-008 V9): the independence verdict that carried an adoption; ids, an enum and a time, no text.
   corroboration_check: ["rule_id", "source_id", "verdict", "basis", "checked_at"],
+  // approval-modes.md §2, D455: the approval reruns and their adoptions; ids, enums, a ruleset id and a time, no text.
+  approval_rerun: ["started_at", "started_by", "mode", "ruleset"],
+  approval_rerun_adoption: ["rule_id"],
   secret_finding: ["source_id", "ruleset", "patterns", "grant_id", "channel", "found_at"],
   redaction: ["id", "target", "category", "decided_by", "decided_by_identity", "redacted_at"],
   redaction_seal: [],

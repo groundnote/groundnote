@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ScopeName } from "../domain/schemas.js";
+import { RuleRef, ScopeName } from "../domain/schemas.js";
 
 /** The answer of the trust follow-up (architecture.md §17.5, `POST /ops/trust/:scope/rerun`, `groundnote trust rerun`). */
 export const TrustRerunAnswer = z
@@ -20,3 +20,28 @@ export type TrustRerunAnswer = z.infer<typeof TrustRerunAnswer>;
 
 /** The body of `POST /ops/trust/:scope/rerun`: where to start, in `rule.seq`; 0 or absent starts at the first proposal. */
 export const TrustRerunRequest = z.object({ after: z.number().int().nonnegative().default(0) }).strict();
+
+/** The body of `POST /ops/approval/:scope/rerun` (approval-modes.md §2, third exception, D455). */
+export const ApprovalRerunRequest = z.object({ after: z.number().int().nonnegative().default(0), dry_run: z.boolean().default(false) }).strict();
+
+/** The answer of the approval rerun (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`). */
+export const ApprovalRerunAnswer = z
+  .object({
+    scope: ScopeName,
+    /** The scope's effective mode: `manual` adopts by a trust ground only. */
+    mode: z.enum(["autonomous", "classified", "manual"]),
+    /** The `approval_rerun` row of the run; null for a dry run, which stores nothing. */
+    run: z.number().int().positive().nullable(),
+    dry_run: z.boolean(),
+    examined: z.number().int().nonnegative(),
+    /** Refs of the versions the run adopted, by a ground or by mode (a dry run: would adopt). */
+    adopted: z.array(RuleRef),
+    /** Per stored basis of the adoptions: `trust-operator-self`, `mode-autonomous` … */
+    adopted_by: z.record(z.string(), z.number().int().positive()),
+    /** Per basis of the resolution a proposal stays with (`exception:payment`, `open-conflict`, `mode-hold:due` …). */
+    held: z.record(z.string(), z.number().int().positive()),
+    /** More open proposals than one run reads: the `after` of the next run, else null. */
+    next_after: z.number().int().positive().nullable(),
+  })
+  .strict();
+export type ApprovalRerunAnswer = z.infer<typeof ApprovalRerunAnswer>;

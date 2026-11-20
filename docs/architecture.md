@@ -26,7 +26,8 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
    `POST /ops/rules/:scope/:id/attest` in `src/ops/app.ts` (a person's confirmation on use, §17.6, V3b) and from
    `rule_attest` in `src/mcp/tools/rule-attest.ts`, a person grant only, after the person's own answer in the client
    (MCP elicitation, §17.6, V3c). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
-   inside `intake()` or the source follow-up, after `classify()`, and knows only `proposed → confirmed` for a checked quote,
+   inside `intake()`, the source follow-up, the trust follow-up or the approval rerun (approval-modes.md §2, D455; ops
+   socket only), after `classify()`, and knows only `proposed → confirmed` for a checked quote,
    without `supersedes`, without a mandatory exception and under the daily limit; `retract()` only
    `confirmed → superseded` while the newest `confirm`/`review` decision is the policy's. Triggers
    enforce both (approval-modes.md §7). `src/mcp/**` reaches `src/decision/policy/**` (propose,
@@ -649,7 +650,7 @@ is **never read back** by the service.
 |---|---|
 | `INDEX.md` | Section "Rules" (id, kind, status, statement cut at 80 characters, last change) and its own section "Rejected" |
 | `<id>.md` | Frontmatter of the current version as JSON-valued YAML (UTC instants): `id, version, kind, status, valid_from, valid_until, supersedes, superseded_by, said_at, speaker, relations, keywords, source {kind, id, timestamp, link}, confirmed_by, confirmed_at, last_reviewed, changed_by, changed_at`; body `## Statement`, `## Quote` (foreign text as block quotes, so it cannot open a heading), `## History` (every version with status, reason and grant; every decision with grant and email), times in `config.zone` with zone abbreviation (`2026-03-14 17:02 CET`) |
-| `history.jsonl` | Every row of every **allowlisted** table (`EXPORTED_TABLES`: `meta`, `rule`, `source`, `source_segment`, `source_attachment`, `rule_version`, `decision`, `entity`, `entity_version`, `link`, `review`, and the tombstones `redaction`, `redaction_seal`; redacted values appear as stored), one `{"table", "row"}` per line, tables in creation order, rows by rowid (`WITHOUT ROWID`: by primary key). Deliberately left out (`NOT_EXPORTED_TABLES`): `search_log`, `feedback`, and the derived `entity_closure`, `lex_meta`, `lex_doc`; FTS tables are never listed. A test fails when a migration adds a table that is in neither list |
+| `history.jsonl` | Every row of every **allowlisted** table (`EXPORTED_TABLES`: `meta`, `rule`, `source`, `source_segment`, `source_attachment`, `rule_version`, `decision`, `entity`, `entity_version`, `link`, `review`, and the tombstones `redaction`, `redaction_seal`; later migrations add their append-only tables, the approval reruns `approval_rerun` and `approval_rerun_adoption` of scope 0066 among them (D455); redacted values appear as stored), one `{"table", "row"}` per line, tables in creation order, rows by rowid (`WITHOUT ROWID`: by primary key). Deliberately left out (`NOT_EXPORTED_TABLES`): `search_log`, `feedback`, and the derived `entity_closure`, `lex_meta`, `lex_doc`; FTS tables are never listed. A test fails when a migration adds a table that is in neither list |
 | `manifest.json` | `format: "groundnote-export/4"` (`/2` since segments carry `heading_path`, D402; `/3` since `proposal_replaced` carries `cause` and `source_version` and its `by_rule_id` may be NULL, D410; `/4` since `history.jsonl` carries the sealed tables, `sealed_blob` without `blob`, D419), scope, `exported_at`, zone, `schema_version`, row count per exported table, `{name, bytes, sha256}` per file |
 
 The export contains rejected rules and the e-mail of every deciding person: it is the complete
@@ -1623,6 +1624,7 @@ owns the data directory can connect, and the public listener has no ops routes.
 | `POST /ops/grants` | `{kind: "person", email, scopes, rights, label?}` · `{kind: "service", auth: "bearer", scopes, rights, label?}` · `{kind: "service", auth: "access-service", common_name, scopes, rights, label?}` · `{kind: "agent", auth: "agent-bearer", scopes, expires_in_days, label?}` · `{kind: "agent", auth: "access-agent", common_name, scopes, expires_in_days, label?}` (5.4) → 201 `{id, token?}`, for an agent `{id, token?, expires_at}`; bearer plaintext (`gn_`, for an agent `gna_`, + 32 random bytes base64url) is returned once, only its SHA-256 is stored; `decide` for service, `rights` for an agent, or `expires_in_days` not an integer from 1 to 90 → 400 `validation-failed`; `agent-bearer` in `cloudflare-access` mode → 400 `agent-bearer-needs-dev-token`; a scope without file → 400 `scope-unknown`; the same auth + identity with an active grant → 409 `grant-exists` |
 | `POST /ops/grants/:id/disable` | → 200; unknown → 404. Grants are never re-enabled |
 | `POST /ops/rules/:scope/:id/attest` | `{version, quote, as}` → 200 `{ref, trust, decided_at, ask_id}` (17.6, V3b): `as` names no active person grant with `decide` → 403 `channel-not-allowed`, one without the scope → 403 `scope-not-allowed`; then checks 3–8 of 17.6 with their codes (`approval_url` for `mandatory-exception` and `conflict`, `retry_after_s` for 429 `attest-limit`); a scope without file → 400 `scope-unknown`, a locked one → 503 `scope-locked`. One `search_log` row (operation `attest`, channel `approval`, the named grant) and the process-log line `attest` (or `attest-refused`) with grant id and ref, never the e-mail |
+| `POST /ops/approval/:scope/rerun` | `{after?, dry_run?}` → 200 `ApprovalRerunAnswer` `{scope, mode, run, dry_run, examined, adopted, adopted_by, held, next_after}` (approval-modes.md §2, third exception, D455): the open, never-decided proposals of the scope are classified again under its current settings and adopted where the outcome is `auto`, a trust ground first; at most 200 a run; `dry_run` rolls the page back, `run` null; unknown scope → 400 `scope-unknown`, a loose body → 400 `validation-failed`, a locked scope → 503 `scope-locked`. CLI `groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]` |
 | `POST /ops/vector-index/:scope/rebuild` | → 202 `{scope, model, queued}`; scope without file → 400 `scope-unknown`; stage b unavailable → 409 `semantic-unavailable`. Re-embeds every current version in place |
 | `GET /ops/vector-index` | → 200 `[{scope, model, total, embedded, other_model, running, last_error}]` |
 | `POST /ops/backup/verify` | `{scope?}` → 200 `{ok, scopes: [{scope, ok, checked_at, sources: [{source, ok, checks: [{check, ok, detail?}], counts}], exceptions}]}`; a named scope without file → 400 `scope-unknown`; no scope → every created scope |
@@ -10179,7 +10181,8 @@ statement is `proposed`, so an agent's default search (`include_proposals: false
    `operator-self` (17.3) or `two-sources` (17.4), each switched on per scope in `groundnote.json` (approval-modes.md
    M2, M3: an upgrade adopts nothing by itself). A mandatory exception (approval-modes.md §5.4, `contradiction`
    included), a conflict (17.2) and the daily limit always win. Adoption by mode (`autonomous`, `classified`) stays
-   as it is and reads as basis `policy`.
+   as it is and reads as basis `policy`, at intake and by the approval rerun of the backlog alike (approval-modes.md
+   §2, third exception, D455).
 4. **Doubt stays proposed.** Every condition of 17.3 and 17.4 fails closed: a missing, unparsable or ambiguous signal
    leaves the proposal as it is, and the first failing basis id is stored and shown on the approval page.
 5. **Foreign text never raises trust.** No quote, excerpt, subject, speaker label, `From` header of a received mail or
@@ -10556,6 +10559,14 @@ dismissed ask (17.6) writes no decision, but it is a person's no: condition 1a s
 until a source version is fetched after the dismissal (decided by the coordinator 2026-11-19, V7c-2). A proposal filed
 through intake alone never met the judge and is never adopted. A rule a ground adopted that a source refresh sends back
 to review was confirmed once and needs a person.
+
+**Approval rerun** (`src/decision/policy/approval-rerun.ts`, #404 PR 2, D455): beside the trust follow-up, on the
+operator's call only (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`), the same selection and the same
+step per proposal (`openProposals`, `rerunOne` of `trust-refresh.ts`): the grounds first; where none holds, rows 2b to 6
+of approval-modes.md §2 decide, so an `auto` by mode or class is written too, and a person's dismissed ask stops it as
+it stops the grounds. Its copy carries the reason `policy-rerun:reclassify` (scope 0066, `rule_version_policy_rerun`),
+each run a row in `approval_rerun` and each adoption one in `approval_rerun_adoption`; a dry run rolls the page back.
+It shares the daily limit with intake and the trust follow-up.
 
 As built (V7c-2, 2026-11-19): trigger (a) runs in every pass of the memory runtime (`kick`, after a commit and on the
 timer), after the waiting proposals are settled: `KindsProposalPort.followSentSightings` reads the sources with a proven

@@ -10,6 +10,7 @@ import type { QuoteSupportVerdict } from "../../src/contracts/extraction.js";
 import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
+import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
 import { intake, type IntakeResult } from "../../src/decision/policy/intake.js";
 import { FIRST_MARK, followSentSightings, rerunTrust, sentSightedSince, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
@@ -389,6 +390,24 @@ describe("the trust follow-up (architecture.md §17.5, E-008 V7c)", () => {
     expect(db.prepare("SELECT version, new_version, origin, mode FROM decision").all()).toEqual([{ version: 2, new_version: 3, origin: "auto", mode: "manual" }]);
     expect(basisOf(db, { rule_id: ruleId, version: 3, status: "confirmed" })).toBe("operator_self");
     expect(rerun(db, c)).toMatchObject({ examined: 0, adopted: [] });
+  });
+
+  it("D455: the approval rerun asks the ground first, so a manual scope adopts by the ground alone, with the rerun's mark", async () => {
+    const db = scope({ folder: "received" });
+    const c = config();
+    await settled(db, c, SUPPORTED);
+    const context = { now: NOW, search: searchSettings(c), approval: c.approval, feeders: c.feeders, release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating };
+    const request = { after: 0, dryRun: false, startedBy: "ops" } as const;
+    expect(rerunApproval(db, "acme", context, request)).toMatchObject({ mode: "manual", examined: 1, adopted: [], held: { "mode-manual": 1 } });
+    expect(classificationOf(db).trust_bases).toEqual(["self-no-sighting"]);
+    sentLater(db);
+    const answer = rerunApproval(db, "acme", context, request);
+    const ruleId = db.prepare("SELECT rule_id FROM rule_version").pluck().get() as string;
+    expect(answer).toMatchObject({ mode: "manual", examined: 1, adopted: [`rule/${ruleId}@3`], adopted_by: { "trust-operator-self": 1 }, held: {} });
+    expect(db.prepare("SELECT reason FROM rule_version WHERE version = 2").pluck().get()).toBe("policy-rerun:reclassify");
+    expect(classificationOf(db)).toEqual({ mode: "manual", outcome: "auto", basis: "trust-operator-self", trust: "operator-self", trust_bases: [] });
+    expect(basisOf(db, { rule_id: ruleId, version: 3, status: "confirmed" })).toBe("operator_self");
+    expect(db.prepare("SELECT run_id, version FROM approval_rerun_adoption").all()).toEqual([{ run_id: 2, version: 3 }]);
   });
 
   it("without the judge's supported nothing is adopted and nothing is written", async () => {

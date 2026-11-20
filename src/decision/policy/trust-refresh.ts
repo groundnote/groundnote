@@ -12,7 +12,7 @@ import { adopt } from "./adopt.js";
 import { classify, type Classification } from "./classify.js";
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
 import { groundOf, insertClassification, resolveWithLimit, type IntakeContext } from "./intake.js";
-import type { Resolution } from "./resolve.js";
+import type { GroundAnswer, Resolution } from "./resolve.js";
 
 /** Proposals one rerun reads at most; `next_after` names where the next run starts. */
 export const TRUST_RERUN_LIMIT = 200;
@@ -39,8 +39,11 @@ const FOLLOWED = `c.supersedes IS NULL
           AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = r.id)
           AND ${RULE_NOT_REDACTED}`;
 
-/** The proposals of `FOLLOWED` after `after` in `rule.seq`, of `sources` where given. */
-function openProposals(db: Db, after: number, sources: readonly string[] | null): (StoredRow & { seq: number })[] {
+/**
+ * The proposals of `FOLLOWED` after `after` in `rule.seq`, of `sources` where given; one more than a page, so the caller
+ * sees whether more remain. Shared with the approval rerun (`approval-rerun.ts`, D455).
+ */
+export function openProposals(db: Db, after: number, sources: readonly string[] | null): (StoredRow & { seq: number })[] {
   const only = sources === null ? null : JSON.stringify(sources);
   return db
     .prepare(
@@ -132,7 +135,31 @@ export function followSentSightings(db: Db, scope: string, context: TrustRerunCo
   return { mark: next, examined: answer.examined, adopted: answer.adopted };
 }
 
-type RerunOutcome = { ref: string; reasons?: never } | { ref: null; reasons: string[] };
+/** An adoption of a step: the ref of the confirmed version, the rule, the proposed copy the decision confirmed and its basis. */
+export interface StepAdoption {
+  ref: string;
+  ruleId: string;
+  decided: number;
+  basis: string;
+}
+
+export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never } | { ref: null; reasons: string[] };
+
+/** Reason of the proposed copy a later classification writes: the trust follow-up's (0062) or the approval rerun's (0066). */
+export type CopyReason = "trust-refresh:reclassify" | "policy-rerun:reclassify";
+
+/**
+ * What one step does beside the grounds. `reason` marks its copies; `otherwise` decides a proposal no ground carries:
+ * `ground` is the first failing answer of the grounds asked, null where none was, `held` the ids the trust follow-up
+ * reports for it.
+ */
+export interface FollowStep {
+  reason: CopyReason;
+  otherwise: (row: StoredRow & { seq: number }, classification: Classification, ground: GroundAnswer | null, held: string[]) => RerunOutcome;
+}
+
+/** The trust follow-up's step: only a ground adopts; a proposal it does not carry stays as it is. */
+const TRUST_STEP: FollowStep = { reason: "trust-refresh:reclassify", otherwise: (_row, _classification, _ground, held) => ({ ref: null, reasons: held }) };
 
 /** The current rule version as the follow-up reads it, or undefined once it is no longer followable (adopted, absorbed). */
 function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | undefined {
@@ -234,32 +261,37 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
   return { holds: false, basis: first ?? "two-no-second-source" };
 }
 
-/** One classification per version: the ground's verdict gets a version of its own, a proposed copy (scope 0062). */
-function reclassifiedCopy(db: Db, row: StoredRow, ruleset: string, now: Date): number {
+/** One classification per version: a later verdict gets a version of its own, a proposed copy (scope 0062, 0066). */
+function reclassifiedCopy(db: Db, row: StoredRow, ruleset: string, now: Date, reason: CopyReason): number {
   const version = row.version + 1;
   db.prepare(
     `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
        said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
        changed_by, changed_at, details, reading)
      SELECT rule_id, ?, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations,
-       keywords, valid_from, NULL, expires_on, supersedes, NULL, 'proposed', 'trust-refresh:reclassify', ?, ?, details, reading
+       keywords, valid_from, NULL, expires_on, supersedes, NULL, 'proposed', ?, ?, ?, details, reading
      FROM rule_version WHERE rule_id = ? AND version = ?`,
-  ).run(version, `policy@${ruleset}`, now.toISOString(), row.rule_id, row.version);
+  ).run(version, reason, `policy@${ruleset}`, now.toISOString(), row.rule_id, row.version);
   return version;
 }
 
-/** Writes the ground's copy, its classification and the adoption; the copy's version is the one the decision confirmed. */
-function adoptOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, context: TrustRerunContext): { ref: string; decided: number } {
-  const version = reclassifiedCopy(db, row, classification.ruleset, context.now);
+/**
+ * Writes the copy, its classification and the adoption; the copy's version is the one the decision confirmed. Shared with
+ * the approval rerun, whose copies carry its own reason.
+ */
+export function adoptOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, context: TrustRerunContext, reason: CopyReason): StepAdoption {
+  const version = reclassifiedCopy(db, row, classification.ruleset, context.now, reason);
   const classificationId = insertClassification(db, row.rule_id, version, classification, resolution, context.now);
-  return { ref: adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release }), decided: version };
+  const ref = adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release });
+  return { ref, ruleId: row.rule_id, decided: version, basis: resolution.basis };
 }
 
 /**
  * The follow-up of one proposal: `operator-self` on it, then `two-sources` on a pair it belongs to, which may confirm its
- * partner instead. `reasons`: the first failing id of each ground asked (review R7).
+ * partner instead; where neither holds, the step's `otherwise`. `reasons`: the first failing id of each ground asked
+ * (review R7). Shared with the approval rerun, which asks the grounds first exactly so (D455).
  */
-function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunContext, onLimit: (count: number) => void): RerunOutcome {
+export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunContext, onLimit: (count: number) => void, step: FollowStep = TRUST_STEP): RerunOutcome {
   const row = followedRow(db, ruleId);
   // Adopted or absorbed by a pair earlier in the same run.
   if (row === undefined) return { ref: null, reasons: ["not-open"] };
@@ -271,16 +303,21 @@ function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunCont
   if (self?.holds === true) {
     const resolution = resolveWithLimit(db, plain, scope, row.rule_id, { ...limits, ground: self });
     if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
-    return { ref: adoptOn(db, row, plain, resolution, context).ref };
+    const adoption = adoptOn(db, row, plain, resolution, context, step.reason);
+    return { ref: adoption.ref, adoption };
   }
   const pair = twoSources(db, scope, row, supported, context);
-  if (!pair.holds) return { ref: null, reasons: self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis] };
+  if (!pair.holds) {
+    const held = self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis];
+    const failed: GroundAnswer | null = self ?? (pair.basis === "two-off" ? null : { holds: false, basis: pair.basis });
+    return step.otherwise(row, plain, failed, held);
+  }
   const resolution = resolveWithLimit(db, pair.classification, scope, pair.confirm.rule_id, { ...limits, ground: { holds: true, ground: "two-sources" } });
   if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
-  const { ref, decided } = adoptOn(db, pair.confirm, pair.classification, resolution, context);
-  recordIndependence(db, pair.confirm.rule_id, decided, pair.absorb.source_id, context.now);
+  const adoption = adoptOn(db, pair.confirm, pair.classification, resolution, context, step.reason);
+  recordIndependence(db, pair.confirm.rule_id, adoption.decided, pair.absorb.source_id, context.now);
   context.absorb(db, scope, { ruleId: pair.absorb.rule_id, version: pair.absorb.version, sourceId: pair.absorb.source_id }, pair.confirm.rule_id, context.now);
-  return { ref };
+  return { ref: adoption.ref, adoption };
 }
 
 /**
