@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { agentEmailsOf } from "../../config/file.js";
 import { z } from "zod";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { scopeOfRuleId } from "../../domain/ids.js";
@@ -41,6 +42,7 @@ function proposeRule(ctx: ToolContext, request: ProposalInput): ProposalCreated 
         search: searchSettings(ctx.config),
         approval: ctx.config.approval,
         feeders: ctx.config.feeders,
+        agentEmails: agentEmailsOf(ctx.config),
         log: ctx.log,
         onQuoteNotFound: () => ctx.quoteRefusals.take(caller.grant.id),
         hold: ctx.memory.supportOn(request.scope),

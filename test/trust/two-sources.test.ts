@@ -135,7 +135,7 @@ function file(db: Db, c: Config, mail: MailSpec, quote: string, supported = true
     search: searchSettings(c),
     approval: c.approval,
     feeders: c.feeders,
-    release: undefined,
+    release: undefined, agentEmails: new Set<string>(),
     log: jsonLogger(() => undefined, () => NOW),
   });
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
@@ -158,7 +158,7 @@ const context = (c: Config): TrustRerunContext => ({
   search: searchSettings(c),
   approval: c.approval,
   feeders: c.feeders,
-  release: undefined,
+  release: undefined, agentEmails: new Set<string>(),
   log: jsonLogger(() => undefined, () => NOW),
   absorb: absorbCorroborating,
 });
@@ -180,7 +180,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     // Review R2: the ask on the absorbed proposal names the new cause and the confirmed statement.
     const asks = openAsks(db, "acme", NOW, "Europe/Berlin", { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) });
     expect(asks.map((ask) => ask.undecidable)).toEqual([{ cause: "corroborated", by: own, sourceVersion: null }]);
-    const page = String(await asksPage(VIEWER, "acme", asks, { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const page = String(await asksPage(VIEWER, "acme", asks, { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     expect(page).toContain("Another source said the same independently, so it confirmed");
     const confirmed = db.prepare("SELECT rule_id, version, status FROM current_version WHERE rule_id = ?").get(own) as { rule_id: string; version: number; status: string };
     expect(basisOf(db, confirmed)).toBe("two_sources");
@@ -304,7 +304,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
     const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", reading).map((ask) => ({ bases: ask.bases, holds: ask.holds, confirms: ask.confirms }));
-    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     expect(shown()).toEqual([{ bases: ["two-no-second-source"], holds: false, confirms: null }]);
     expect(await page()).toContain("No trust ground carries it: no other source says the same.");
     const own = file(db, c, ANNA_MAIL, QUOTE_A);
@@ -370,7 +370,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
     const page = async (trust: typeof reading & { gate?: QualityGatePort }): Promise<string> =>
-      String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+      String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
     // The pair confirms the asked statement itself: the line says a ground carries it, naming no other statement.
     expect(await page(reading)).toContain("A trust ground carries it now:");
@@ -424,7 +424,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     const asked = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
-    const html = String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const html = String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     expect(html).toContain("No trust ground carries it: neither comes from the operator.");
   });
 

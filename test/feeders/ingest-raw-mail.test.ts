@@ -94,7 +94,7 @@ describe("storeNotified", () => {
   });
 
   const config = parseConfig(validConfig());
-  const context = (feeder: string) => ({ feeder, now: NOW, search: searchSettings(config), approval: config.approval, release: undefined, log: { info: () => undefined, warn: () => undefined, error: () => undefined } as never });
+  const context = (feeder: string) => ({ feeder, now: NOW, search: searchSettings(config), approval: config.approval, release: undefined, agentEmails: new Set<string>(), log: { info: () => undefined, warn: () => undefined, error: () => undefined } as never });
   const request = (text: string): SourceRequest => {
     const built = buildRawMailRequest(parsed(rawMail(BASE, text)), [], { scope: "acme", limits: NO_SOURCE_LIMITS, auth: undefined, link: null });
     if (!built.ok) throw new Error(built.code);

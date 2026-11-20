@@ -4,8 +4,9 @@ import type { Logger } from "../../log.js";
 import { sourceKindOf } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
-import { resolveWithLimit } from "./intake.js";
+import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
+import { brakeOf, type BrakeReading } from "../../trust/sample.js";
 import { adoptOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
 
 /** The reason of the rerun's proposed copies (scope 0066); only this file names it outside the migrations. */
@@ -60,15 +61,28 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
   const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
   if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
+  // A held proposal writes no classification here, so the limit and the brake are logged once per run.
   const limit: { count: number | null } = { count: null };
-  const onLimit = (count: number): void => {
-    limit.count = count;
+  const braked: { brake: { judged: number; wrong: number } | null } = { brake: null };
+  // The brake is read once a page (#409 R8): it depends only on the sample items, the decisions on them and the
+  // releases. A page adopts open proposals that were never decided, which no sample holds, and writes no person's
+  // decision and no release, so nothing it writes can change the brake. A person's verdict or release given while the
+  // page runs takes effect from the next page.
+  let brake: BrakeReading | undefined;
+  const notes: ResolveNotes = {
+    onLimit: (count) => {
+      limit.count = count;
+    },
+    onBrake: (held) => {
+      braked.brake = held;
+    },
+    readBrake: () => (brake ??= brakeOf(db, context.now, context.agentEmails)),
   };
-  const step = byMode(db, scope, context, onLimit);
+  const step = byMode(db, scope, context, notes);
   for (const row of read) {
     answer.examined += 1;
     const outcome = db.transaction(() => {
-      const done = rerunOne(db, scope, row.rule_id, context, onLimit, step);
+      const done = rerunOne(db, scope, row.rule_id, context, notes, step);
       if (done.ref !== null && run !== null) recordAdoption(db, run, done.adoption);
       return done;
     })();
@@ -83,20 +97,21 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     answer.adopted_by[outcome.adoption.basis] = (answer.adopted_by[outcome.adoption.basis] ?? 0) + 1;
   }
   if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
+  if (braked.brake !== null) context.log.info("approval-brake", { scope, ...braked.brake });
   return answer;
 }
 
 /**
- * The rows of `resolve()` after the grounds (2b to 6): an open conflict, mode `manual`, a held class, a deadline and the
- * daily limit hold the proposal; a person's dismissed ask of any version stops it for good, also after a newer source
- * version, which lifts it for the grounds only (§17.3 1a).
+ * The rows of `resolve()` after the grounds (2b to 6): an open conflict, mode `manual`, a held class, a deadline, the
+ * engaged sample brake and the daily limit hold the proposal; a person's dismissed ask of any version stops it for good,
+ * also after a newer source version, which lifts it for the grounds only (§17.3 1a).
  */
-function byMode(db: Db, scope: string, context: TrustRerunContext, onLimit: (count: number) => void): FollowStep {
+function byMode(db: Db, scope: string, context: TrustRerunContext, notes: ResolveNotes): FollowStep {
   return {
     reason: RERUN_REASON,
     otherwise: (row, classification, ground): RerunOutcome => {
       if (everDismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
-      const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit, ground });
+      const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes, ground });
       if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis] };
       // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.
       if (resolution.mode === "manual" || (sourceKindOf(row.source_id) ?? "manual") === "manual") throw new Error("auto outcome without a mode or a source");

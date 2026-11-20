@@ -60,6 +60,16 @@ good, also after the source changed) and the daily limit. Run it with `--dry-run
 what a run would adopt. Set `proposal_ttl_days` to `null` before you switch the mode, so the backlog does not expire
 first. When a run stops at the daily limit, run it again from the start the next day, without `--after`.
 
+Every Monday the program draws up to `approval.auto_sample.size` (default 10) statements per scope that it adopted
+without you in the week before ([D458](../abweichungen.md)). They appear under "Auto-adopted sample" on the requests
+page (`/approval/asks?scope=<scope>`): "Right" keeps a statement, "Wrong" revokes it with a reason. Only your own
+decision counts as a verdict, also a spoken yes that ends in a confirmation by your person grant; an agent cannot judge.
+When more than 20 % of at least 5 judged statements of the last 28 days were wrong, the brake engages: nothing is
+adopted by mode or class until you, the operator, in person at your own terminal, release it with
+`groundnote approval brake release <scope> --as <your email> --reason <text>`; it asks you to type the scope. The brake
+does not run out when the wrong statements are older than 28 days; it holds until you release it. Your own mails and two independent sources still adopt. `groundnote doctor` shows `approval-brake` in
+red while the brake holds and `approval-sample` in yellow while a statement waits longer than 14 days for your verdict.
+
 ## Settings
 
 All keys sit under `approval` in `groundnote.json`.

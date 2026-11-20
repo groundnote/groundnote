@@ -69,6 +69,14 @@ export const OpsStatus = z.object({
       redaction: RedactionFacts.optional(),
       /** Proposals the next expiry tick would expire (D393), `null` when nothing expires; absent from a service before P3 or for a locked scope. */
       proposals_expiring: z.number().int().min(0).nullable().optional(),
+      /** The weekly sample (D458): items open longer than 14 days and the brake; absent from a service before it or for a locked scope. */
+      auto_sample: z
+        .object({
+          open_overdue: z.number().int().min(0),
+          brake: z.object({ engaged: z.boolean(), judged: z.number().int().min(0), wrong: z.number().int().min(0) }).strict(),
+        })
+        .strict()
+        .optional(),
     }),
   ),
   /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
@@ -185,6 +193,8 @@ export const CHECK_IDS = [
   "approval-participants",
   "operator-mailboxes",
   "approval-expiry",
+  "approval-sample",
+  "approval-brake",
   "memory-runners",
   "extraction-overdue",
   "extraction-failed",

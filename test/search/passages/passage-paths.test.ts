@@ -40,7 +40,7 @@ function page(texts: { text: string; path?: string[] }[], edited = "2026-11-02T0
 }
 
 function store(request: SourceRequest) {
-  const result = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SEARCH, approval: undefined, release: undefined, log });
+  const result = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SEARCH, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
   if (!result.ok) throw new Error(result.conflict);
   return result;
 }

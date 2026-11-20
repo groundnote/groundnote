@@ -332,7 +332,7 @@ describe("imapRunner: what a message becomes", () => {
     const built = parsedMail === null ? null : buildRawMailRequest(parsedMail, [], { scope: "acme", limits: parseConfig(validConfig()).limits, auth: undefined, link: null });
     if (built?.ok !== true) throw new Error("fixture mail not buildable");
     const config = parseConfig(validConfig());
-    storeNotified(acme, built.request, { feeder: "feeder:gmail-one", now: clock, search: searchSettings(config), approval: config.approval, release: undefined, log: deps().log }, { listener, extract: true });
+    storeNotified(acme, built.request, { feeder: "feeder:gmail-one", now: clock, search: searchSettings(config), approval: config.approval, release: undefined, agentEmails: new Set<string>(), log: deps().log }, { listener, extract: true });
     imap.deliver("INBOX", bytes);
     const runner = imapRunner(feederOf([{ path: "INBOX", scope: "acme", role: "received" }]), SECRETS, deps(), imap.open);
     await runner.tick();

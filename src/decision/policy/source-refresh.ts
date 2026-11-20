@@ -18,7 +18,8 @@ import { detectInjectionSignals } from "../../security/injection-signals.js";
 import { adopt } from "./adopt.js";
 import { classify, classifyAfterSourceChange, SourceReads, storedSender, withKeptExceptions, type Classification } from "./classify.js";
 import { insertClassification, resolveWithLimit } from "./intake.js";
-import { NO_CONFLICT_READ, resolve, type Resolution } from "./resolve.js";
+import { NO_BRAKE_READ, NO_CONFLICT_READ, resolve, type Resolution } from "./resolve.js";
+import { brakeOf } from "../../trust/sample.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
 
@@ -40,6 +41,8 @@ export interface RefreshContext {
   refuseNewVersion?: boolean;
   /** What an adoption of the refresh releases (`ReleaseLinks`), brought by the memory runtime. */
   release: ReleaseLinks | undefined;
+  /** `access.agent_emails`, for the verdicts the sample brake reads (D458). */
+  agentEmails: ReadonlySet<string>;
 }
 
 export type RefreshAction = "none" | "terminal" | "speaker-updated" | "moved-to-review" | "reclassified" | "adopted" | "quote-lost" | "speaker-suspect";
@@ -159,7 +162,7 @@ function fixedClassification(
     ...storedSender(run.db, requestOf(run, row), approval, run.reads),
     error: null,
   };
-  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ) };
+  return { classification, resolution: resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ, NO_BRAKE_READ) };
 }
 
 function demote(run: Refresh, row: RuleRow, reason: string, classification: Classification, resolution: Resolution): RuleRow {
@@ -208,7 +211,7 @@ function evaluateAdopted(run: Refresh, row: RuleRow, entries: RefreshedRule[]): 
   logClassifierError(run, classification);
   // No trust ground here: a refresh asks none, so a rule a ground adopted goes back to review unless mode or class
   // adopt it anyway, and then needs a person; the trust follow-up reads only proposals never confirmed (§17.5).
-  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ);
+  const resolution = resolve(classification, effectivePolicy({ approval }, run.scope), false, null, NO_CONFLICT_READ, NO_BRAKE_READ);
   if (resolution.outcome === "auto") return row;
   const next = demote(run, row, "source-refresh:review", classification, resolution);
   entries.push({ ref: ruleRef(row.rule_id, next.version), action: "moved-to-review" });
@@ -226,7 +229,8 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     // Reads of the scope only add reasons: what stays in review without them is kept without searching the scope for each rule.
     const cheap = withKeptExceptions(run.db, row.rule_id, classifyAfterSourceChange(run.db, request, approval, run.reads));
     logClassifierError(run, cheap);
-    if (resolve(cheap, policy, false, null, NO_CONFLICT_READ).outcome !== "auto") return row;
+    // The brake holds a proposal whatever the scope reads would add (row 4b), so it is asked here too.
+    if (resolve(cheap, policy, false, null, NO_CONFLICT_READ, () => brakeOf(run.db, now, run.context.agentEmails).engaged).outcome !== "auto") return row;
   }
   const classification = withKeptExceptions(run.db, row.rule_id, classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads }));
   logClassifierError(run, classification);
@@ -237,7 +241,11 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
     onLimit: (count) => {
       log.info("approval-daily-limit", { scope: run.scope, count });
     },
+    onBrake: (brake) => {
+      log.info("approval-brake", { scope: run.scope, ...brake });
+    },
     ground: null,
+    agentEmails: run.context.agentEmails,
   });
   if (resolution.outcome === "review") {
     if (speakerWritten) insertClassification(run.db, row.rule_id, row.version, classification, resolution, now);

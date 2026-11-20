@@ -263,7 +263,7 @@ describe("a proposed link after a feeder's correction, on the approval page", ()
     f.person(ANNA.address, ["acme"], ["read", "decide"]);
     const jwt = await f.sign({ email: ANNA.address }, { aud: AUD.approval });
     const db = f.stores.scopes.open("acme");
-    const context = { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    const context = { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW) };
     expect(storeAndRefresh(db, jamieSource(meeting(BOB.name)), context).ok).toBe(true);
     const { token } = serviceBearer(f);
     const proposed = await postProposal(f, token, proposalBody({ speaker: BOB.name, source: { kind: "jamie", id: SOURCE_ID, quote: QUOTE, timestamp_s: 120, link: null } }));

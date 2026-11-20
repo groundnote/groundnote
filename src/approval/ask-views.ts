@@ -4,9 +4,9 @@ import { neutralize } from "../security/untrusted.js";
 import type { TwoSourcesBasis } from "../decision/policy/trust-refresh.js";
 import type { OperatorSelfBasis } from "../trust/grounds.js";
 import type { TrustBasis, TrustLevel } from "../trust/schemas.js";
-import type { WeeklyItem, WeeklyList } from "../trust/weekly-schemas.js";
+import type { SampleItem, WeeklyItem, WeeklyList } from "../trust/weekly-schemas.js";
 import type { AskOutcome, AskView, OpenAskView, Undecidable } from "./ask-queries.js";
-import { crumbs, injectionNotice, layout, ruleHref, safeHref, when, type Html, type Viewer } from "./views.js";
+import { crumbs, hidden, injectionNotice, layout, ruleHref, safeHref, when, type Html, type Viewer } from "./views.js";
 
 /*
  * The asks of agents and people on the approval pages (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2).
@@ -186,6 +186,53 @@ function weeklySection(viewer: Viewer, scope: string, weekly: WeeklyList): Html 
 ${list}</section>`;
 }
 
+const VERDICT: Readonly<Record<SampleItem["verdict"], string>> = {
+  open: "Not judged yet",
+  right: "Judged right by a person",
+  wrong: "Judged wrong by a person",
+  withdrawn: "Withdrawn without a person's verdict",
+};
+
+/**
+ * One drawn adoption (D458). "Right" is a person's `review` of the version the policy confirmed, "Wrong" its `revoke`
+ * with a reason, both through `POST /v1/rules/:id/decision` (CSRF, same origin, right `decide`): the verdict is read
+ * from that decision, so only a person's decision counts.
+ */
+function sampleItem(viewer: Viewer, item: SampleItem): Html {
+  const id = item.ref.slice("rule/".length, item.ref.indexOf("@"));
+  const version = Number(item.ref.slice(item.ref.indexOf("@") + 1));
+  const forms =
+    item.verdict !== "open"
+      ? html``
+      : html`<form class="inline" method="post" action="/v1/rules/${encodeURIComponent(id)}/decision">${hidden("review", { version }, viewer)}<input type="hidden" name="reason" value="weekly sample: right"><button type="submit">Right</button></form>
+<details class="revoke"><summary>Wrong</summary><form method="post" action="/v1/rules/${encodeURIComponent(id)}/decision">${hidden("revoke", { version }, viewer)}
+<label for="${id}-sample-until">No longer valid from</label><input type="date" id="${id}-sample-until" name="valid_until" value="${viewer.today}" required>
+<label for="${id}-sample-reason">What is wrong? <span class="hint">Required</span></label><textarea id="${id}-sample-reason" name="reason" maxlength="1000" required></textarea>
+<button class="danger" type="submit">Wrong, revoke it</button></form></details>`;
+  return html`<li data-rule="${id}" data-verdict="${item.verdict}"><p><a href="${ruleHref(id)}">${item.statement}</a></p>
+<p class="said" lang=""><a href="${safeHref(item.source.link) ?? `${ruleHref(id)}#said`}" rel="noopener noreferrer">“${item.quote}”</a></p>
+${injectionNotice("quote", [item.quote])}
+<p class="meta">Adopted without a person on ${when(item.adopted_at, viewer.zone)}, basis <code>${item.trust.basis ?? "none"}</code>, sample of week ${item.week}. ${VERDICT[item.verdict]}.</p>
+${forms}</li>`;
+}
+
+/** The weekly sample of adoptions without a person and the brake of the scope (D458), below the asks. */
+function sampleSection(viewer: Viewer, scope: string, weekly: WeeklyList): Html {
+  const brake = weekly.brakes.find((b) => b.scope === scope);
+  const engaged =
+    brake?.engaged === true
+      ? html`<p class="alert" role="status" id="sample-brake">The brake is engaged: ${brake.wrong} of ${brake.judged} judged adoptions by mode were wrong in the last 28 days, so nothing is adopted by mode or class until a person releases it (<code>groundnote approval brake release</code>).</p>`
+      : html``;
+  const items = weekly.sample.filter((item) => item.scope === scope);
+  const list =
+    items.length === 0
+      ? html`<p class="empty">No adoption without a person was drawn for ${scope} in the last 28 days.</p>`
+      : html`<ul class="list">${items.map((item) => sampleItem(viewer, item))}</ul>`;
+  return html`<section id="sample" aria-labelledby="sample-h"><h2 id="sample-h">Auto-adopted sample</h2>
+<p class="meta">Statements the policy adopted without a person, drawn at random each week. Judge each one: right keeps it, wrong revokes it.</p>
+${engaged}${list}</section>`;
+}
+
 /** `GET /approval/asks?scope=`: the open asks of one scope, most used first, then oldest, and below them the weekly list. */
 export function asksPage(viewer: Viewer, scope: string, asks: readonly OpenAskView[], weekly: WeeklyList): Html {
   const intro =
@@ -195,6 +242,7 @@ export function asksPage(viewer: Viewer, scope: string, asks: readonly OpenAskVi
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Requests to confirm in ${scope}` }])}
 <div class="claim"><h1>Requests to confirm in ${scope}</h1><p class="meta">${intro}</p></div>
 ${asks.length === 0 ? html`<p class="empty">No open requests in ${scope}.</p>` : html`<ul class="list">${asks.map((ask) => openItem(viewer, scope, ask))}</ul>`}
+${sampleSection(viewer, scope, weekly)}
 ${weeklySection(viewer, scope, weekly)}`;
   return layout(`Requests to confirm in ${scope}`, viewer, body);
 }

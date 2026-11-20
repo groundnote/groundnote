@@ -40,6 +40,8 @@ import { randomSecret } from "../support/secrets.js";
 import { NO_STAGES } from "../../src/search/search.js";
 import { memoryOps } from "../../src/memory/ops.js";
 import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
+import { releaseBrake } from "../../src/decision/policy/sample.js";
+import { agentEmailsOf } from "../../src/config/file.js";
 import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -170,14 +172,16 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
         publicUrl: startup.config.public_url,
         agentApplicationEmails: new Set(),
         rerun: (db, scope, after) =>
-          rerunTrust(db, scope, { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating }, after),
+          rerunTrust(db, scope, { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(startup.config) }, after),
         approvalRerun: (db, scope, request) =>
           rerunApproval(
             db,
             scope,
-            { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating },
+            { now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(startup.config) },
             { ...request, startedBy: "ops" },
           ),
+        releaseBrake,
+        agentEmails: agentEmailsOf(startup.config),
       },
     keyDir,
       feeders,

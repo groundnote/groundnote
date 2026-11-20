@@ -42,7 +42,7 @@ function scope(opened: Stores[], text: string, first: SourceRequest = mail(text)
     }
   };
   const refresh = (next: SourceRequest | string) => {
-    const result = storeAndRefresh(db, typeof next === "string" ? mail(next) : next, { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, release: undefined, log: silentLog });
+    const result = storeAndRefresh(db, typeof next === "string" ? mail(next) : next, { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log: silentLog });
     if (!result.ok || result.refresh === null) throw new Error("expected a refresh");
     return result.refresh;
   };

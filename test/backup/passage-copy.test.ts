@@ -47,7 +47,7 @@ describe("copies and the passage tables (D403, docs/redaction.md §7)", () => {
       segments: [{ start_s: 0, speaker: null, text: "Bohrer nach Gebrauch zurücklegen.", heading_path: ["Werkzeug"] }],
       attachments: [],
     });
-    const stored = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SEARCH, approval: undefined, release: undefined, log });
+    const stored = storeAndRefresh(db, request, { feeder: "connector:acme-notion", now: NOW, search: SEARCH, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
     expect(stored.ok && stored.passages).toBe(true);
     const rows = missingPassageVectors(db, SPEC);
     writePassageVectors(db, rows.map((r) => ({ seq: r.seq, model: SPEC.id, dims: 4, textSha256: r.textSha256, vector: new Float32Array([0, 1, 0, 0]) })), NOW);

@@ -100,7 +100,7 @@ async function main(): Promise<void> {
       segments: page.segments.map((s) => ({ start_s: 0, speaker: null, ...s })),
       attachments: [],
     });
-    const stored = storeAndRefresh(db, request, { feeder: FEEDER, now, search: SETTINGS, approval: undefined, release: undefined, log });
+    const stored = storeAndRefresh(db, request, { feeder: FEEDER, now, search: SETTINGS, approval: undefined, release: undefined, log, agentEmails: new Set() });
     if (!stored.ok) throw new Error(`page ${page.id} not stored: ${stored.conflict}`);
   }
   let stages: SearchStages = NO_STAGES;

@@ -42,7 +42,7 @@ async function world(): Promise<{ f: AppFixture; port: ReturnType<typeof recordi
     segments: [{ start_s: 0, speaker: null, text: "Haken liegen im Regal oben." }],
     attachments: [],
   });
-  const stored = storeAndRefresh(f.stores.scopes.open("acme"), request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log: jsonLogger(() => undefined) });
+  const stored = storeAndRefresh(f.stores.scopes.open("acme"), request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined) });
   if (!stored.ok) throw new Error(stored.conflict);
   return { f, port };
 }

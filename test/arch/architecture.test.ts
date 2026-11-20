@@ -139,6 +139,13 @@ describe("architecture", () => {
     expect(files.filter((file) => (graph.get(file) ?? []).includes(approvalRerun))).toEqual(["src/main.ts"]);
   });
 
+  it("AT2c, D458: the draw and the release of the sample are reached from the ops wiring in src/main.ts alone, never from src/mcp/** or src/http/**", () => {
+    const sample = "src/decision/policy/sample.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(sample);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(sample);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(sample))).toEqual(["src/main.ts"]);
+  });
+
   it("AT1, D393: the expiry is reached from the tick in src/main.ts, never from src/mcp/**; the approval page only restores", () => {
     const expire = "src/decision/policy/expire.ts";
     expect(closure(graph, files.filter(isMcp))).not.toContain(expire);
@@ -428,6 +435,12 @@ describe("architecture", () => {
     }
     expect(filesContaining(writerOf("rule_version"))).not.toContain(approvalRerun);
     expect(filesContaining(writerOf("decision"))).not.toContain(approvalRerun);
+    // D458: only the sample writes its draws and the releases of the brake, and it writes no decision.
+    const sampleWriter = "src/decision/policy/sample.ts";
+    for (const table of ["auto_sample", "auto_sample_item", "sample_brake_release"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([sampleWriter]);
+    }
+    expect(filesContaining(writerOf("decision"))).not.toContain(sampleWriter);
 
     const decisionAllowed = new Set(["src/decision/decide.ts", adopt, retract]);
     expect(filesContaining(writerOf("decision")).filter((file) => !decisionAllowed.has(file) && !isMigration(file))).toEqual([]);
@@ -625,6 +638,8 @@ describe("architecture", () => {
         classifyMay(target) ||
         target === "src/log.ts" ||
         target === "src/trust/grounds.ts" ||
+        // D458: row 4b reads the sample brake, a reader of the trust layer.
+        target === "src/trust/sample.ts" ||
         target === "src/config/feeders.ts" ||
         [policy("classify"), policy("resolve"), policy("adopt"), policy("secrets")].includes(target),
       [policy("source-refresh")]: (target: string): boolean =>
@@ -633,6 +648,7 @@ describe("architecture", () => {
         target === "src/db/fts.ts" ||
         target === "src/db/passages.ts" ||
         target === "src/graph/links.ts" ||
+        target === "src/trust/sample.ts" ||
         [policy("classify"), policy("resolve"), policy("adopt"), policy("intake"), policy("secrets")].includes(target),
     };
     for (const [file, allowed] of Object.entries(cut)) {

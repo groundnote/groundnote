@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks";
 import { jevAllowed } from "../config/memory/index.js";
-import type { Config } from "../config/file.js";
+import { agentEmailsOf, type Config } from "../config/file.js";
 import type { HandoffConnectorConfig, IngestConnectorConfig } from "../config/memory/connectors.js";
 import type { IngestConnector, LinkConnector } from "../contracts/connector.js";
 import type { RelationVerdict } from "../contracts/extraction.js";
@@ -396,6 +396,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     feeders: config.feeders,
     log,
     release,
+    agentEmails: agentEmailsOf(config),
   });
   const proposals = new KindsProposalPort({
     open,

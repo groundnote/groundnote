@@ -91,7 +91,7 @@ function filed(s: Scope, request: ProposalRequest, gate?: QualityGatePort): stri
     search: SETTINGS,
     approval: MANUAL,
     feeders: [],
-    release: undefined,
+    release: undefined, agentEmails: new Set<string>(),
     log: jsonLogger(() => undefined, () => NOW),
     ...(gate === undefined ? {} : { gate }),
   });
@@ -106,7 +106,7 @@ function rerun(s: Scope, config: ApprovalConfig, options: { after?: number; dryR
   const answer = rerunApproval(
     s.db,
     "acme",
-    { now: NOW, search: SETTINGS, approval: config, feeders: [], release: options.release, log: jsonLogger((line) => s.logs.push(line), () => NOW), absorb: absorbCorroborating },
+    { now: NOW, search: SETTINGS, approval: config, feeders: [], release: options.release, log: jsonLogger((line) => s.logs.push(line), () => NOW), absorb: absorbCorroborating, agentEmails: new Set<string>() },
     { after: options.after ?? 0, dryRun: options.dryRun ?? false, startedBy: "ops" },
   );
   return ApprovalRerunAnswer.parse(answer);

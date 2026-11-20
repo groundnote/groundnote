@@ -66,6 +66,12 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "Classifies the open, never-decided proposals of the scope again under its current approval settings and adopts those whose outcome is now auto: a trust ground first, then the mode. Mandatory exceptions (also quote-support and quality-gate as raised at filing), open conflicts, commitments with a due date, classes set to review, a person's dismissed ask (for good) and the daily limit hold a proposal; the counts per basis say why. --dry-run stores nothing and names what the run would adopt. At most 200 a run; when more remain, run it again with the --after it names. After held daily-limit, run it again the next day from the start, without --after.",
     examples: ["groundnote approval rerun acme --dry-run", "groundnote approval rerun acme --after 812 --json"],
   },
+  "approval brake": {
+    usage: ["groundnote approval brake release <scope> --as <email> --reason <text> [--json]"],
+    about:
+      "Releases the engaged sample brake of the scope: adoptions by mode or class start again until the next wrong verdict engages it. The brake engages when more than 20 % of at least 5 judged sample items of the last 28 days were wrong. --as names your own person grant with decide; an agent application's e-mail is refused. Refused while the brake is not engaged.",
+    examples: ['groundnote approval brake release acme --as anna@example.org --reason "checked the wrong ones, settings fixed"'],
+  },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
   "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },
   "entity tree": { usage: ["groundnote entity tree <entity-id> [--depth <1-3>] [--page <n>] [--json]"], about: "Shows an entity with its children.", examples: ["groundnote entity tree acme-e0002 --depth 2"] },

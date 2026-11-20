@@ -465,6 +465,8 @@ export interface AutoAdoption {
   basis: string;
   ruleset: string;
   state: AutoState;
+  /** Drawn for the weekly sample (D458). */
+  sampled: boolean;
   /** The rule as it is now: what a revoke form names. */
   current: { version: number; status: VersionRow["status"]; validFrom: string };
 }
@@ -514,7 +516,8 @@ export function autoData(db: Db, since: string, zone: string): AutoData {
   const start = startOfDayInZone(since, zone).toISOString();
   const rows = db
     .prepare(
-      `SELECT d.id AS decision_id, d.rule_id, d.new_version, d.decided_at, d.mode, k.basis, k.ruleset, v.statement, v.quote, v.source_id
+      `SELECT d.id AS decision_id, d.rule_id, d.new_version, d.decided_at, d.mode, k.basis, k.ruleset, v.statement, v.quote, v.source_id,
+              EXISTS (SELECT 1 FROM auto_sample_item i WHERE i.decision_id = d.id) AS sampled
          FROM decision d JOIN classification k ON k.id = d.classification_id
          JOIN rule_version v ON v.rule_id = d.rule_id AND v.version = d.new_version
        WHERE d.origin = 'auto' AND d.decided_at >= ? AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'rule/' || d.rule_id) ORDER BY d.decided_at DESC, d.id DESC`,
@@ -530,6 +533,7 @@ export function autoData(db: Db, since: string, zone: string): AutoData {
     statement: string;
     quote: string;
     source_id: string;
+    sampled: number;
   }[];
   const adoptions = rows.map((row): AutoAdoption => {
     const now = currentVersion(db, row.rule_id);
@@ -545,6 +549,7 @@ export function autoData(db: Db, since: string, zone: string): AutoData {
       basis: row.basis,
       ruleset: row.ruleset,
       state: stateAfter(db, row.rule_id, row.decision_id, now.status),
+      sampled: row.sampled === 1,
       current: { version: now.version, status: now.status, validFrom: now.valid_from },
     };
   });

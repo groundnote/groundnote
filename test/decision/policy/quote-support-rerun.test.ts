@@ -56,7 +56,7 @@ const approval = (mode: string, extra: Record<string, unknown> = {}): ApprovalCo
   ApprovalConfig.parse({ mode, internal_senders: ["example.org"], authserv_ids: ["mx.example.org"], ...extra });
 
 function context(config: ApprovalConfig) {
-  return { now: NOW, search: SETTINGS, approval: config, feeders: [], release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating };
+  return { now: NOW, search: SETTINGS, approval: config, feeders: [], release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating };
 }
 
 async function heldForQuoteSupport(db: Db, config: ApprovalConfig, verdict: QuoteSupportVerdict): Promise<void> {
@@ -91,7 +91,7 @@ describe("a proposal the quote judge held stays with a person (security review S
         await heldForQuoteSupport(db, config, verdict);
         const raw = mailRequest({ text: `${QUOTE}\nNachtrag: gilt auch für die Ösen.`, attachments: [] });
         const request = SourceRequest.parse({ ...raw, source: { ...(raw.source as object), auth: { from: "einkauf@example.org", authentication_results: [TRUSTED] } } });
-        const stored = storeAndRefresh(db, request, { feeder: "service:1", now: NOW, search: SETTINGS, approval: config, release: undefined, log: jsonLogger(() => undefined, () => NOW) });
+        const stored = storeAndRefresh(db, request, { feeder: "service:1", now: NOW, search: SETTINGS, approval: config, release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW) });
         if (!stored.ok) throw new Error(stored.conflict);
         expect(db.prepare("SELECT status FROM current_version").pluck().all()).toEqual(["proposed"]);
         expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);

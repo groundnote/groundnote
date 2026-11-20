@@ -16,6 +16,7 @@ import type { SealedOps } from "../../src/ops/sealed-app.js";
 import type { KeyholderChannelView } from "../../src/sealed/channel.js";
 import { openStores, tempDir, type Stores } from "./db.js";
 import { randomSecret } from "./secrets.js";
+import { releaseBrake } from "../../src/decision/policy/sample.js";
 
 export interface OpsFixture {
   app: Hono;
@@ -48,6 +49,8 @@ export interface OpsFixtureOptions {
   rerun?: OpsDeps["trust"]["rerun"];
   /** The approval rerun behind `POST /ops/approval/:scope/rerun`; by default a manual scope with nothing open. */
   approvalRerun?: OpsDeps["trust"]["approvalRerun"];
+  /** The release of the sample brake behind `POST /ops/approval/:scope/brake/release`; by default the real writer. */
+  releaseBrake?: OpsDeps["trust"]["releaseBrake"];
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -95,6 +98,8 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
       approvalRerun:
         options.approvalRerun ??
         ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, next_after: null })),
+      releaseBrake: options.releaseBrake ?? releaseBrake,
+      agentEmails: options.agentApplicationEmails ?? new Set(),
     },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),

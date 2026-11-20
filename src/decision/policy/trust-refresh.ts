@@ -11,7 +11,7 @@ import { supportedAt } from "../../trust/supported.js";
 import { adopt } from "./adopt.js";
 import { classify, withKeptExceptions, type Classification } from "./classify.js";
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
-import { groundOf, insertClassification, resolveWithLimit, type IntakeContext } from "./intake.js";
+import { groundOf, insertClassification, resolveWithLimit, type IntakeContext, type ResolveNotes } from "./intake.js";
 import type { GroundAnswer, Resolution } from "./resolve.js";
 
 /** Proposals one rerun reads at most; `next_after` names where the next run starts. */
@@ -23,7 +23,7 @@ export const TRUST_RERUN_LIMIT = 200;
  */
 export type AbsorbCorroborating = (db: Db, scope: string, other: { ruleId: string; version: number; sourceId: string }, headId: string, at: Date) => void;
 
-export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate"> & { absorb: AbsorbCorroborating };
+export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate" | "agentEmails"> & { absorb: AbsorbCorroborating };
 
 /** What reading the ground `two-sources` needs, without the writers of an adoption: the asks page reads it too (V9b). */
 export type PairReading = Pick<TrustRerunContext, "now" | "search" | "approval" | "feeders" | "log" | "gate">;
@@ -76,12 +76,16 @@ export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, af
   if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
   // A held proposal writes no `daily-limit` row, so `limitLoggedToday` never sees one: one line per run instead.
   const limit: { count: number | null } = { count: null };
-  const onLimit = (count: number): void => {
-    limit.count = count;
+  // The follow-up adopts by a ground only, which the brake never holds (row 4b sits after row 2a).
+  const notes: ResolveNotes = {
+    onLimit: (count) => {
+      limit.count = count;
+    },
+    onBrake: () => undefined,
   };
   for (const row of read) {
     answer.examined += 1;
-    const adopted = db.transaction(() => rerunOne(db, scope, row.rule_id, context, onLimit))();
+    const adopted = db.transaction(() => rerunOne(db, scope, row.rule_id, context, notes))();
     if (adopted.ref !== null) answer.adopted.push(adopted.ref);
     else for (const reason of adopted.reasons) answer.held[reason] = (answer.held[reason] ?? 0) + 1;
   }
@@ -291,7 +295,7 @@ export function adoptOn(db: Db, row: StoredRow, classification: Classification, 
  * partner instead; where neither holds, the step's `otherwise`. `reasons`: the first failing id of each ground asked
  * (review R7). Shared with the approval rerun, which asks the grounds first exactly so (D455).
  */
-export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunContext, onLimit: (count: number) => void, step: FollowStep = TRUST_STEP): RerunOutcome {
+export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunContext, notes: ResolveNotes, step: FollowStep = TRUST_STEP): RerunOutcome {
   const row = followedRow(db, ruleId);
   // Adopted or absorbed by a pair earlier in the same run.
   if (row === undefined) return { ref: null, reasons: ["not-open"] };
@@ -299,7 +303,7 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
   const supported = supportedNow(db, row);
   const plain = classifyRow(db, scope, row, context, []);
   const self = groundOf(db, request, row.rule_id, plain, { approval: context.approval, feeders: context.feeders, supported });
-  const limits = { approval: context.approval, zone: context.search.zone, now: context.now, onLimit };
+  const limits = { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes };
   if (self?.holds === true) {
     const resolution = resolveWithLimit(db, plain, scope, row.rule_id, { ...limits, ground: self });
     if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
@@ -326,8 +330,11 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
  */
 export function followPair(db: Db, scope: string, ruleId: string, context: TrustRerunContext): string[] {
   if (!trustGroundsOf(context.approval, scope).includes("two-sources")) return [];
-  const outcome = rerunOne(db, scope, ruleId, context, (count) => {
-    context.log.info("approval-daily-limit", { scope, count });
+  const outcome = rerunOne(db, scope, ruleId, context, {
+    onLimit: (count) => {
+      context.log.info("approval-daily-limit", { scope, count });
+    },
+    onBrake: () => undefined,
   });
   return outcome.ref === null ? [] : [outcome.ref];
 }
