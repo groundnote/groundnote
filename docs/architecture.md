@@ -1878,6 +1878,10 @@ and logged in `classification` + `decision`. **Changes** invariants 1, 2, 11 and
 as in approval-modes.md §14. **Not built:** digest, model classifier (D81, D82). Structure adoption in A and B is built
 (D83 is replaced; [structure-adoption.md](structure-adoption.md), D141–D150).
 The operator decided the open questions on 2026-11-06 (approval-modes.md §16).
+**Accepted residual of r16 (D459, coordinator decision 2026-11-20, review S3 of PR #415):** for an external sender
+`digit-run` reads S only in the window around the quote, so an IBAN that stands only in a mail's signature no longer
+raises `uncertain`. Accepted because the IBAN never stands in the adopted statement and `payment` still holds as soon
+as a payment word or an IBAN stands in P; the operator may object at any time.
 
 ### 15.2 Redaction and encryption (docs/redaction.md, slices R1–R7)
 

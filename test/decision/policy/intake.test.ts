@@ -281,12 +281,12 @@ describe("mandatory exceptions in mode A (§5.4)", () => {
     expect(s.db.prepare("SELECT patterns FROM secret_finding").all()).toEqual([{ patterns: JSON.stringify([pattern]) }]);
   });
 
-  it("classifies the source link like the statement: an IBAN in it is payment (its digits no doubt since r16, #410)", () => {
+  it("classifies the source link like the statement: an IBAN in it is payment, and a link of the caller's own a doubt", () => {
     const s = scope();
     const link = "https://bank.example.org/pay?iban=DE89370400440532013000";
     expect(created(run(s, proposal({ source: { kind: "mail", id: INTERNAL_ID, quote: QUOTE, link } }), A))).toMatchObject({
       adoption: "review",
-      reasons: ["payment"],
+      reasons: ["payment", "uncertain"],
     });
   });
 
