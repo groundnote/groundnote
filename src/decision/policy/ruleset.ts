@@ -16,7 +16,7 @@ export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 export const RULESET = "r16";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "961f5b70e51d46d38fbf534650211962ad294162c89a4761bad2691b9b5817ca";
+export const RULESET_SHA256 = "fbbc0b3cd570b9f0115d3a601db49a94fb808a01c5aec0e56458b94651f128fb";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -65,12 +65,12 @@ export const WHOLE_TOKEN_MAX = 4;
 /**
  * r16 (issue #410): words in which the letters of a keyword stand without a compound joint or in another sense, masked
  * before the keyword match: `eingerichtet`, `ausgerichtet` are no `gericht`, `Ankündigung` no `kuendigung`,
- * `Benutzerkonto`, `Kundenkonto`, `Mailkonto` and `Arbeitszeitkonto` or `Gleitzeitkonto` no `konto`, `festgehalten` no
+ * `Benutzerkonto`, `Mailkonto` and `Arbeitszeitkonto` or `Gleitzeitkonto` no `konto`, `festgehalten` no
  * `gehalt`. A keyword still matches inside a word otherwise, since a German compound carries its sense in its head (`Mietkündigung`, `Anzahlung`, `Pauschalpreis`,
  * `Wartungsvertrag`): which of two same-shaped compounds holds the keyword (`Anzahlung` and `Ankündigung`, `Bankkonto`
  * and `Benutzerkonto`) is a matter of the word, not of its form, so the exceptions are words.
  */
-export const KEYWORD_OTHER_WORDS = ["gerichtet", "ankuendigung", "nutzerkonto", "kundenkonto", "mailkonto", "zeitkonto", "gehalten"] as const;
+export const KEYWORD_OTHER_WORDS = ["gerichtet", "ankuendigung", "nutzerkonto", "mailkonto", "zeitkonto", "gehalten"] as const;
 
 /** The normalized text the keyword lists read: every `KEYWORD_OTHER_WORDS` occurrence becomes `#`, which no keyword holds. */
 export function keywordText(normalizedText: string): string {

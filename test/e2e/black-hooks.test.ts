@@ -264,8 +264,8 @@ describe("E2E black hooks (cloudflare-access)", () => {
   // (elicitation, §17.6); a stateless client cannot give one.
   it("gives MCP no way to approve without the person: MCP JWT refused on the decision route, forged tool name fails, rule_attest without elicitation writes nothing", async () => {
     const w = await world();
-    // Without a mandatory exception, so the missing elicitation refuses: `link: null` takes the stored recording link, whose
-    // digits raise no doubt since r16 (D459); the caller's own `?t=` link would raise `digit-run`.
+    // Without a mandatory exception, so the missing elicitation refuses: `link: null` takes the stored recording link,
+    // which raises no `digit-run` since r16 (D459).
     expect((await callTool(w.mcp, "propose_rule", proposal({ source: { kind: "jamie", id: MEETING, quote: QUOTE, timestamp_s: 1062, link: null } }))).isError).not.toBe(true);
     expect(structured(await callTool(w.mcp, "read_rule", { ref: "rule/acme-0001" }))).toMatchObject({ classification: { reasons: ["mode"] } });
 

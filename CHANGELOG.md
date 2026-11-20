@@ -669,7 +669,7 @@ The first release. Groundnote is early: the API may still change.
   almost every proposal. A link the caller sets raises every doubt; look-alike letters, marks, non-ASCII digits and
   foreign letters still read the whole source. Where the quote stands nowhere, the whole source counts; a mail
   without line breaks is one line, so its window is the whole mail. The keyword lists no longer hit `eingerichtet`,
-  `ausgerichtet`, `Ankündigung`, `Benutzerkonto`, `Kundenkonto`, `Arbeitszeitkonto` or `festgehalten`; compounds such
+  `ausgerichtet`, `Ankündigung`, `Benutzerkonto`, `Arbeitszeitkonto` or `festgehalten`; compounds such
   as `Mietkündigung`, `Anzahlung` or `Bankkonto` still match. `groundnote approval rerun <scope>` adopts what r16 no
   longer holds; a proposal it still holds keeps its earlier classification. `--dry-run` counts both.
 - Autonomous approval, stage 3, part 1 (#404): the hint limit `TRUST_LIMIT` is keyed on `trust.basis`. Only a

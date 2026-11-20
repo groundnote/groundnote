@@ -368,8 +368,8 @@ lowercase, every character that is not a letter or digit → space, collapse spa
 characters matches only as a whole token; a longer one, and every multi-word keyword, matches as a
 substring of the normalized text (German compounds: `bankverbindungsaenderung`, `mietkuendigung`, `anzahlung`,
 `pauschalpreis`). Before the match, every occurrence of a word in `KEYWORD_OTHER_WORDS` (`gerichtet`, `ankuendigung`,
-`nutzerkonto`, `kundenkonto`, `mailkonto`, `zeitkonto`, `gehalten`) is masked, since the keyword's letters stand there
-in another word: `eingerichtet` is no `gericht`, `Ankündigung` no `kuendigung`, `Benutzerkonto`, `Kundenkonto`,
+`nutzerkonto`, `mailkonto`, `zeitkonto`, `gehalten`) is masked, since the keyword's letters stand there
+in another word: `eingerichtet` is no `gericht`, `Ankündigung` no `kuendigung`, `Benutzerkonto`,
 `Arbeitszeitkonto` no `konto`, `festgehalten` no `gehalt`
 (r16, D459). A rule of form alone, word start or a compound joint, cannot tell `Anzahlung` from `Ankündigung` or
 `Bankkonto` from `Benutzerkonto`, and word start alone loses the compounds that carry the keyword in their head.
