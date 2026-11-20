@@ -663,6 +663,15 @@ The first release. Groundnote is early: the API may still change.
 
 ### Changed
 
+- Ruleset `r16` (D459, issue #410): the doubts behind `uncertain` no longer read `digit-run` in the stored source link
+  of a proposal, nor `digit-run` and `amount-words` in an external source outside the window around the quote, so a
+  Notion page id, a meeting UUID, a mail signature, a reply header or an invoice elsewhere in the mail no longer hold
+  almost every proposal. A link the caller sets raises every doubt; look-alike letters, marks, non-ASCII digits and
+  foreign letters still read the whole source. Where the quote stands nowhere, the whole source counts; a mail
+  without line breaks is one line, so its window is the whole mail. The keyword lists no longer hit `eingerichtet`,
+  `ausgerichtet`, `Ankündigung`, `Benutzerkonto`, `Arbeitszeitkonto` or `festgehalten`; compounds such
+  as `Mietkündigung`, `Anzahlung` or `Bankkonto` still match. `groundnote approval rerun <scope>` adopts what r16 no
+  longer holds; a proposal it still holds keeps its earlier classification. `--dry-run` counts both.
 - Autonomous approval, stage 3, part 1 (#404): the hint limit `TRUST_LIMIT` is keyed on `trust.basis`. Only a
   statement a person confirmed (`person`, `operator_on_use`) carries money, a deadline or an action with effect
   outside; one adopted by the mode or a trust ground (`policy`, `operator_self`, `two_sources`) is marked in the model
