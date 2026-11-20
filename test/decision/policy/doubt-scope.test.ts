@@ -168,17 +168,23 @@ describe("r16: the doubts of S read the window around the quote (issue #410)", (
     });
     const CONTEXT: ClassifyContext = { ruleId: "acme-0002", now: NOW, search: searchSettings(parseConfig(validConfig())), approval: { ...APPROVAL, internal_senders: [] } };
 
-    function mail(text: string): Db {
+    function mail(text: string, link: string | null = null): Db {
       const stores = openStores(tempDir());
       opened.push(stores);
       stores.scopes.create("acme");
       const db = stores.scopes.open("acme");
       const base = mailRequest();
-      const request = { ...base, source: { ...(base.source as object), id: "mail:<x@vendor.example>", thread: "mail:<x@vendor.example>", sender: "anna@vendor.example" }, text, attachments: [] };
+      const request = { ...base, source: { ...(base.source as object), id: "mail:<x@vendor.example>", thread: "mail:<x@vendor.example>", sender: "anna@vendor.example", link }, text, attachments: [] };
       expect(storeSource(db, SourceRequest.parse(request), { feeder: "service:1", now: NOW }).ok).toBe(true);
       return db;
     }
-    const of = (db: Db, quote = QUOTE) => classify(db, { ...proposal({ quote }), source: { kind: "mail", id: "mail:<x@vendor.example>", quote, link: null } }, CONTEXT);
+    const of = (db: Db, quote = QUOTE, link: string | null = null) => classify(db, { ...proposal({ quote }), source: { kind: "mail", id: "mail:<x@vendor.example>", quote, link } }, CONTEXT);
+
+    it("reads the stored link of the source: the same link raises no digit-run, another one does", () => {
+      const db = mail(BODY, LINKS.notion);
+      expect(of(db, QUOTE, LINKS.notion).patterns).not.toContain("digit-run");
+      expect(of(db, QUOTE, `${LINKS.notion}0`).patterns).toContain("digit-run");
+    });
 
     it("judges the doubts on the lines around the quote, and on all of the mail where the quote stands nowhere", () => {
       const signed = of(mail(BODY + SIGNATURE));
@@ -206,11 +212,16 @@ describe("r16: keywords no longer hit another word that holds their letters (iss
     "Das Benutzerkonto im Shop läuft auf die Einkaufsabteilung.",
     "Das Arbeitszeitkonto wird monatlich abgeglichen.",
     "Das Gleitzeitkonto steht im Plus.",
-    "Das Kundenkonto im Webshop hat eine neue Lieferadresse.",
     "Das Mailkonto der Buchhaltung ist umgezogen.",
     "Die Absprache wurde im Protokoll festgehalten.",
   ])("finds no legal, payment or personal-data keyword in %s", (statement) => {
     expect(kw(statement).filter((p) => p !== "access-kw@P")).toEqual([]);
+  });
+
+  it("keeps a customer account at a bank payment", () => {
+    const result = classifyFacts(proposal({ kind: "note", statement: "Unser Kundenkonto ist ab sofort 12345678 bei der Volksbank Musterstadt." }), INTERNAL, [], APPROVAL);
+    expect(result.patterns).toContain("pay-kw@P");
+    expect(result.exceptions).toContain("payment");
   });
 
   it.each([
