@@ -181,12 +181,28 @@ export function resealFailedEvents(scope: string, code: string): EventInput[] {
 }
 
 /**
- * A delivery report the report spool dropped for good (issue #411): `sealed-release-unreported` with its scope and
- * operation where the line was readable, and the reason in the form of an event code, else `other`.
+ * The delivery reports one pass of the report spool dropped for good (issue #411): `sealed-release-report-refused` for
+ * a final refusal of the host, with the host's code as `reason` in the form of an event code, else `other`, and
+ * `sealed-release-unreported` for a drop of the holder's own (bound, age, broken line), so a host cannot pass off its
+ * refusal as the holder's (S1 of the #411 security review). One event per code and reason: with its scope and op for a
+ * single report, else with the number of reports as `count` (V2 of the #411 review: an expiry drops up to
+ * `REPORT_SPOOL_LINES` at once, and the event spool has no bound of its own).
  */
-export function unreportedEvents(dropped: DroppedReport): EventInput[] {
-  const reason = EventCode.safeParse(dropped.reason).success ? dropped.reason : OTHER_CODE;
-  return [{ code: "sealed-release-unreported", ...(dropped.scope === null ? {} : { scope: dropped.scope }), ...(dropped.op === null ? {} : { op: dropped.op }), reason }];
+export function unreportedEvents(dropped: readonly DroppedReport[]): EventInput[] {
+  const groups = new Map<string, { code: string; reason: string; items: DroppedReport[] }>();
+  for (const item of dropped) {
+    const code = item.by === "host" ? "sealed-release-report-refused" : "sealed-release-unreported";
+    const reason = EventCode.safeParse(item.reason).success ? item.reason : OTHER_CODE;
+    const key = `${code} ${reason}`;
+    const group = groups.get(key) ?? { code, reason, items: [] };
+    group.items.push(item);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ code, reason, items }): EventInput => {
+    const [only] = items;
+    if (items.length > 1 || only === undefined) return { code, reason, count: items.length };
+    return { code, ...(only.scope === null ? {} : { scope: only.scope }), ...(only.op === null ? {} : { op: only.op }), reason };
+  });
 }
 
 /** An outcome answered 4xx but 409 that holds up the spool (w14): once per release id, the host's code bounded to the form of a code. */

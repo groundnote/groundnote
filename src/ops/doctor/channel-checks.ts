@@ -90,8 +90,25 @@ function releaseFinding(list: KeyholderList): Finding {
   return warn("sealed-holder-release", `key holder ${seen.map((holder) => holder.id).join(", ")} runs release and hands values to its sinks`, "after the proof remove the release block from the holder's file and restart `keyholder run` (guide holder-release.md)");
 }
 
+/**
+ * Releases into an `endpoint` sink without the holder's delivery report on the host after an hour (issue #411): a report
+ * still in the holder's spool (the host answers 5xx or 401, the holder does not run), one the holder dropped (refused,
+ * older than 7 days, beyond 256 spooled, a broken line) or an endpoint that failed. Each has its holder event; this is
+ * the host's own view, so no lost report goes unnoticed.
+ */
+function unreportedFinding(list: KeyholderList): Finding {
+  const seen = list.holders.filter((holder) => holder.unreported.count > 0);
+  if (seen.length === 0) return ok("sealed-holder-release-unreported", "every release into an endpoint of the last 30 days has its delivery report, or is younger than an hour");
+  const named = seen.map((holder) => `${holder.id}: ${String(holder.unreported.count)} (${holder.unreported.releases.join(", ")}${holder.unreported.count > holder.unreported.releases.length ? ", …" : ""})`).join("; ");
+  return warn(
+    "sealed-holder-release-unreported",
+    `releases into an endpoint without a delivery report for more than an hour, by key holder: ${named}`,
+    "read the holder's events: sealed-endpoint-failed (the value did not arrive), sealed-release-unreported or sealed-release-report-refused (the report was dropped, with its reason); none of them means the report is still in the holder's spool/reports.jsonl, so check that `keyholder run` runs and the host answers its channel (guide holder-release.md)",
+  );
+}
+
 export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
-  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity", "sealed-holder-release"] as const;
+  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity", "sealed-holder-release", "sealed-holder-release-unreported"] as const;
   if (!facts.host) return ids.map((id) => skip(id, NO_HOST));
   if (facts.config?.sealed === undefined) return ids.map((id) => skip(id, facts.config === undefined ? "groundnote.json unreadable (see config-file)" : "no sealed block in groundnote.json"));
   if (facts.list === null) return ids.map((id) => skip(id, "the service did not answer (see ops-socket)"));
@@ -99,5 +116,5 @@ export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
     const code = shownCode(facts.list.code);
     return ids.map((id) => warn(id, `the service gave no key holder list: ${code}`, "see `groundnote keyholder list`"));
   }
-  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list), releaseFinding(facts.list.list)];
+  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list), releaseFinding(facts.list.list), unreportedFinding(facts.list.list)];
 }

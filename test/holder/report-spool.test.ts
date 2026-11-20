@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -7,16 +7,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ChannelQueue, type ChannelAnswer, type ChannelPort } from "../../src/holder/client.js";
 import type { EventInput } from "../../src/holder/event-schema.js";
 import { BoundedOnce } from "../../src/holder/events.js";
-import { OUTCOMES_PATH } from "../../src/holder/outcomes.js";
+import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes } from "../../src/holder/outcomes.js";
 import { HeldRevocations } from "../../src/holder/revocations.js";
 import { releaseWiring, type ReleaseWiring } from "../../src/holder/run.js";
 import { HolderError, type ReleaseBlock } from "../../src/holder/config.js";
 import { REPORT_SPOOL, REPORT_SPOOL_LINES, ReportSpool, type DroppedReport } from "../../src/holder/reports.js";
-import { SignedLine, SPOOL_DIR, type OpenedState } from "../../src/holder/state.js";
+import { readSpool, SignedLine, SPOOL_DIR, type OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
 import { REPORTS_PATH, SpawnBudget, type ReleaseTask } from "../../src/sealed/channel.js";
-import { readRelease } from "../../src/sealed/releases.js";
+import { UNREPORTED_AFTER_MS, UNREPORTED_WINDOW_MS } from "../../src/ops/keyholder-app.js";
+import { readRelease, unreportedReleases } from "../../src/sealed/releases.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
 import { NOW, tempDir } from "../support/db.js";
 import { client, close, holderKeys, holderState, host, listAcme, listener, ownDecrypt, poll, releaseConfig, request, useReleaseHost, VALUE, valueForms, type Host } from "./release-host-fixtures.js";
@@ -132,13 +133,7 @@ function takePlace(r: Pick<Rig, "budget">, hook: { answer: Hook }): { free: () =
 
 const reportAt = (r: Pick<Rig, "f" | "task">): unknown => readRelease(r.f.stores.scopes.open("acme"), r.task.release_id)?.report ?? null;
 
-const spoolOf = (state: OpenedState): string => {
-  try {
-    return readFileSync(join(state.dir, SPOOL_DIR, REPORT_SPOOL), "utf8");
-  } catch {
-    return "";
-  }
-};
+const spoolOf = (state: OpenedState): string[] => readSpool(state.dir, REPORT_SPOOL);
 
 describe("the report spool of the always-on holder (issue #411)", () => {
   it("a report answered 503 keyholder-busy beside the holder's own request stays spooled and lands at the next pass", async () => {
@@ -149,8 +144,9 @@ describe("the report spool of the always-on holder (issue #411)", () => {
     expect(await r.wiring.toEndpoint(r.task)).toMatchObject({ verdict: "released", delivery: { delivered: true } });
     expect(r.seen).toEqual([`${OUTCOMES_PATH} 201`, `${REPORTS_PATH} 503`]);
     expect(reportAt(r)).toBeNull();
-    const spooled = spoolOf(r.state);
-    expect(JSON.parse(SignedLine.parse(JSON.parse(spooled.trim())).statement)).toEqual({ v: 1, instance: "inst-a", scope: "acme", holder: holderKeys().id, release_id: r.task.release_id, op: r.f.op, sink: r.task.sink, delivered_at: r.f.clock.now.toISOString() });
+    const spooled = spoolOf(r.state).join("\n");
+    expect(spoolOf(r.state)).toHaveLength(1);
+    expect(JSON.parse(SignedLine.parse(JSON.parse(spooled)).statement)).toEqual({ v: 1, instance: "inst-a", scope: "acme", holder: holderKeys().id, release_id: r.task.release_id, op: r.f.op, sink: r.task.sink, delivered_at: r.f.clock.now.toISOString() });
     expect(valueForms(VALUE).map((form) => Buffer.from(spooled, "utf8").includes(form))).toEqual([false, false, false, false]);
 
     // The other request ends; the next pass, as the request loop runs it before each ask, sends the same bytes.
@@ -158,7 +154,7 @@ describe("the report spool of the always-on holder (issue #411)", () => {
     await r.wiring.outcomes.flush();
     expect(r.seen.slice(2)).toEqual([`${REPORTS_PATH} 201`]);
     expect(reportAt(r)).toMatchObject({ holder: holderKeys().id, at: r.f.clock.now.toISOString() });
-    expect(spoolOf(r.state)).toBe("");
+    expect(spoolOf(r.state)).toEqual([]);
     expect(r.events.map((event) => event.code)).toEqual(["sealed-release"]);
   });
 
@@ -178,7 +174,7 @@ describe("the report spool of the always-on holder (issue #411)", () => {
     await wiring.outcomes.flush();
     expect(seen).toEqual([`${REPORTS_PATH} 201`]);
     expect(reportAt(r)).toMatchObject({ holder: holderKeys().id });
-    expect(spoolOf(state)).toBe("");
+    expect(spoolOf(state)).toEqual([]);
   });
 
   it("a report is not sent while its outcome is still in the outcome spool, and goes right after it", async () => {
@@ -193,11 +189,11 @@ describe("the report spool of the always-on holder (issue #411)", () => {
     expect(reportAt(r)).toMatchObject({ holder: holderKeys().id });
   });
 
-  it("a final refusal drops the report from the spool and is sent as sealed-release-unreported with the host's code", async () => {
+  it("a final refusal drops the report from the spool and is sent as sealed-release-report-refused with the host's code", async () => {
     const r = await rig({ answer: (path) => (path === REPORTS_PATH ? { status: 409, body: { error: "sealed-report-exists" } } : null) });
     expect(await r.wiring.toEndpoint(r.task)).toMatchObject({ verdict: "released", report: "dropped" });
-    expect(spoolOf(r.state)).toBe("");
-    expect(r.events).toEqual([{ code: "sealed-release-unreported", scope: "acme", op: r.f.op, reason: "sealed-report-exists" }, { code: "sealed-release", scope: "acme", op: r.f.op, ref: r.task.ref }]);
+    expect(spoolOf(r.state)).toEqual([]);
+    expect(r.events).toEqual([{ code: "sealed-release-report-refused", scope: "acme", op: r.f.op, reason: "sealed-report-exists" }, { code: "sealed-release", scope: "acme", op: r.f.op, ref: r.task.ref }]);
     await r.wiring.outcomes.flush();
     expect(r.seen.filter((line) => line.startsWith(REPORTS_PATH))).toHaveLength(1);
   });
@@ -210,7 +206,7 @@ describe("the report spool of the always-on holder (issue #411)", () => {
     r.f.clock.now = new Date(r.f.clock.now.getTime() + 8 * 24 * 60 * 60_000);
     await r.wiring.outcomes.flush();
     expect(r.seen.filter((line) => line.startsWith(REPORTS_PATH))).toEqual([`${REPORTS_PATH} 503`]);
-    expect(spoolOf(r.state)).toBe("");
+    expect(spoolOf(r.state)).toEqual([]);
     expect(r.events).toContainEqual({ code: "sealed-release-unreported", scope: "acme", op: r.f.op, reason: "sealed-holder-report-expired" });
   });
 });
@@ -220,10 +216,11 @@ const line = (n: number, at: Date = NOW): string =>
   JSON.stringify({ statement: JSON.stringify({ v: 1, instance: "inst-a", scope: "acme", holder: holderKeys().id, release_id: `rel-${String(n).padStart(12, "0")}`, op: "op-aaaaaaaaaaa1", sink: "endpoint:tax-office", delivered_at: at.toISOString() }), signature: "invented-signature" });
 
 /** The spool over a real state, its POSTs answered as the test says: what was posted, and what the port heard. */
-async function unit(answer: (n: number) => Promise<ChannelAnswer>): Promise<{ spool: ReportSpool; state: OpenedState; posts: number[]; dropped: DroppedReport[] }> {
+async function unit(answer: (n: number) => Promise<ChannelAnswer>): Promise<{ spool: ReportSpool; state: OpenedState; posts: number[]; dropped: DroppedReport[]; passes: number }> {
   const state = await holderState();
   const posts: number[] = [];
   const dropped: DroppedReport[] = [];
+  const heard = { passes: 0 };
   const spool = new ReportSpool({
     state,
     client: {
@@ -234,14 +231,23 @@ async function unit(answer: (n: number) => Promise<ChannelAnswer>): Promise<{ sp
       },
     },
     now: () => NOW,
-    unreported: (heard) => {
-      dropped.push(heard);
+    unreported: (pass) => {
+      heard.passes += 1;
+      dropped.push(...pass);
     },
   });
-  return { spool, state, posts, dropped };
+  return {
+    spool,
+    state,
+    posts,
+    dropped,
+    get passes() {
+      return heard.passes;
+    },
+  };
 }
 
-const lines = (state: OpenedState): string[] => spoolOf(state).split("\n").filter((text) => text !== "");
+const lines = spoolOf;
 
 describe("the answers and bounds of the report spool (issue #411)", () => {
   it("201 and 200 settle a report; 503, any 5xx, 401 and a channel failure hold it with every report after it", async () => {
@@ -259,7 +265,7 @@ describe("the answers and bounds of the report spool (issue #411)", () => {
     const u = await unit((n) => Promise.resolve(n === 1 ? { status: 400, body: { error: "sealed-report-invalid", reason: "sealed-report-not-released" } } : n === 2 ? { status: 409, body: { error: "sealed-report-exists" } } : { status: 200, body: { stored: false } }));
     for (const n of [1, 2, 3]) await u.state.appendSpool(REPORT_SPOOL, line(n));
     expect([...(await u.spool.send(new Set()))]).toEqual([["rel-000000000001", "dropped"], ["rel-000000000002", "dropped"], ["rel-000000000003", "stored"]]);
-    expect(u.dropped.map((heard) => heard.reason)).toEqual(["sealed-report-not-released", "sealed-report-exists"]);
+    expect(u.dropped.map((heard) => `${heard.by} ${heard.reason}`)).toEqual(["host sealed-report-not-released", "host sealed-report-exists"]);
     expect(lines(u.state)).toEqual([]);
   });
 
@@ -270,7 +276,7 @@ describe("the answers and bounds of the report spool (issue #411)", () => {
     await u.state.appendSpool(REPORT_SPOOL, line(2));
     await u.spool.send(new Set(["rel-000000000001"]));
     expect(u.posts).toEqual([]);
-    expect(u.dropped).toEqual([{ scope: null, op: null, reason: "sealed-holder-report-spool-broken" }]);
+    expect(u.dropped).toEqual([{ scope: null, op: null, by: "holder", reason: "sealed-holder-report-spool-broken" }]);
     expect(lines(u.state)).toEqual([line(1), line(2)]);
   });
 
@@ -279,8 +285,53 @@ describe("the answers and bounds of the report spool (issue #411)", () => {
     for (let n = 1; n <= REPORT_SPOOL_LINES + 2; n += 1) await u.state.appendSpool(REPORT_SPOOL, line(n));
     await u.spool.send(new Set());
     expect(u.posts).toEqual([3]);
-    expect(u.dropped).toEqual([1, 2].map(() => ({ scope: "acme", op: "op-aaaaaaaaaaa1", reason: "sealed-holder-report-spool-full" })));
+    expect(u.dropped).toEqual([1, 2].map(() => ({ scope: "acme", op: "op-aaaaaaaaaaa1", by: "holder", reason: "sealed-holder-report-spool-full" })));
+    expect(u.passes).toBe(1);
     expect(lines(u.state)).toHaveLength(REPORT_SPOOL_LINES);
     expect(lines(u.state)[0]).toBe(line(3));
+  });
+});
+
+describe("a cut last line, the report's end states and the host's view (issue #411, R1, R4, A)", () => {
+  it("a last line cut before its newline stays a line of its own: the next report and the next outcome are kept whole", async () => {
+    const u = await unit(() => Promise.resolve({ status: 201, body: null }));
+    mkdirSync(join(u.state.dir, SPOOL_DIR), { recursive: true, mode: 0o700 });
+    for (const name of [REPORT_SPOOL, OUTCOME_SPOOL]) writeFileSync(join(u.state.dir, SPOOL_DIR, name), '{"statement":"cut by an invented cra', { mode: 0o600 });
+    await u.state.appendSpool(REPORT_SPOOL, line(1));
+    await u.state.appendSpool(OUTCOME_SPOOL, line(2));
+    expect(readSpool(u.state.dir, OUTCOME_SPOOL)).toEqual(['{"statement":"cut by an invented cra', line(2)]);
+    expect(lines(u.state)).toEqual(['{"statement":"cut by an invented cra', line(1)]);
+    await u.spool.send(new Set());
+    expect(u.posts).toEqual([1]);
+    expect(u.dropped).toEqual([{ scope: null, op: null, by: "holder", reason: "sealed-holder-report-spool-broken" }]);
+  });
+
+  it("report() answers lost when the state's writer refuses the report, and spooled when the pass after it fails", async () => {
+    const outcomesOf = (state: OpenedState): ReleaseOutcomes =>
+      new ReleaseOutcomes({ instance: "inst-a", holder: holderKeys().id, state, sign: () => Promise.reject(new Error("not signed in this test")), client: { request: () => Promise.resolve({ status: 201, body: null }) }, now: () => NOW, refused: () => undefined, held: () => undefined, unreported: () => undefined });
+    const released = await holderState();
+    const late = outcomesOf(released);
+    await close(released);
+    expect(await late.report(SignedLine.parse(JSON.parse(line(1))), "rel-000000000001")).toBe("lost");
+
+    const broken = await holderState();
+    await broken.appendSpool(OUTCOME_SPOOL, '{"statement":"cut by an invented cra');
+    expect(await outcomesOf(broken).report(SignedLine.parse(JSON.parse(line(2))), "rel-000000000002")).toBe("spooled");
+    expect(lines(broken)).toEqual([line(2)]);
+  });
+
+  it("the host names a release into an endpoint without its report once an hour passed, and no longer once the report landed", async () => {
+    let busy = true;
+    const r = await rig({ answer: (path) => (busy && path === REPORTS_PATH ? { status: 503, body: { error: "keyholder-busy" } } : null) });
+    await r.wiring.toEndpoint(r.task);
+    const db = r.f.stores.scopes.open("acme");
+    const seen = (now: Date): string[] => unreportedReleases(db, holderKeys().id, new Date(now.getTime() - UNREPORTED_WINDOW_MS), new Date(now.getTime() - UNREPORTED_AFTER_MS)).map((release) => release.id);
+    const decided = r.f.clock.now;
+    expect(seen(decided)).toEqual([]);
+    expect(seen(new Date(decided.getTime() + UNREPORTED_AFTER_MS + 1000))).toEqual([r.task.release_id]);
+    expect(seen(new Date(decided.getTime() + UNREPORTED_WINDOW_MS + 1000))).toEqual([]);
+    busy = false;
+    await r.wiring.outcomes.flush();
+    expect(seen(new Date(decided.getTime() + UNREPORTED_AFTER_MS + 1000))).toEqual([]);
   });
 });

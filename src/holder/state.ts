@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, type Stats } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, type Stats } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { Instant } from "../domain/schemas.js";
@@ -640,6 +640,7 @@ export function openState(input: OpenStateInput): OpenedState {
       appendSpool: (name, line) =>
         writer.run(() => {
           ensureSpool();
+          closeOpenLine(spoolDir, name);
           appendSynced(spoolDir, name, line);
         }),
       rewriteSpool: (name, lines) =>
@@ -656,6 +657,25 @@ export function openState(input: OpenStateInput): OpenedState {
     release();
     throw error;
   }
+}
+
+/**
+ * Ends a last line a crash cut before its newline (R1/S2 of the #411 review), so the next line is appended as a line of
+ * its own instead of merging with the cut one: the cut line stays as it is and its reader handles it as broken, and the
+ * new line stays readable.
+ */
+function closeOpenLine(dir: string, name: string): void {
+  const path = join(dir, name);
+  const stat = statOrNull(path, lstatSync);
+  if (stat === null || stat.size === 0) return;
+  const last = Buffer.alloc(1);
+  const fd = openSync(path, "r");
+  try {
+    readSync(fd, last, 0, 1, stat.size - 1);
+  } finally {
+    closeSync(fd);
+  }
+  if (last[0] !== 0x0a) appendSynced(dir, name, "");
 }
 
 /** Reads `spool/<name>` as lines; none while it does not exist. */

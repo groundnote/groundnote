@@ -473,6 +473,23 @@ export function takeCallerValue(
   return { ok: true, value };
 }
 
+/**
+ * Releases `holder` released into an `endpoint` sink, decided between `from` and `until`, for which the host holds no
+ * report (issue #411, doctor `sealed-holder-release-unreported`): a report still in the holder's spool, one it dropped,
+ * or an endpoint that failed, which sends none (c1). Oldest first.
+ */
+export function unreportedReleases(db: Db, holder: string, from: Date, until: Date): { id: string; decidedAt: string }[] {
+  const rows = db
+    .prepare(
+      `SELECT r.id, o.decided_at FROM sealed_release r JOIN sealed_release_outcome o ON o.release_id = r.id LEFT JOIN sealed_release_delivery d ON d.release_id = r.id
+        WHERE o.outcome = 'released' AND o.holder_id = ? AND r.sink LIKE 'endpoint:%' AND d.release_id IS NULL
+          AND julianday(o.decided_at) >= julianday(?) AND julianday(o.decided_at) <= julianday(?)
+        ORDER BY julianday(o.decided_at), r.id`,
+    )
+    .all(holder, from.toISOString(), until.toISOString()) as { id: string; decided_at: string }[];
+  return rows.map((row) => ({ id: row.id, decidedAt: row.decided_at }));
+}
+
 const storedReport = (db: Db, id: string): Stored | undefined =>
   db.prepare("SELECT statement, signature FROM sealed_release_delivery WHERE release_id = ?").get(id) as Stored | undefined;
 

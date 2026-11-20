@@ -59,8 +59,8 @@ export interface OutcomeDeps {
    * and holds up every outcome behind it, a `caller` outcome without its part until the grace, any other for good.
    */
   held: (held: HeldOutcome) => void;
-  /** Hears every delivery report dropped from the report spool for good (issue #411). */
-  unreported: (dropped: DroppedReport) => void;
+  /** Hears the delivery reports a pass of the report spool dropped for good, once per pass (issue #411). */
+  unreported: (dropped: readonly DroppedReport[]) => void;
 }
 
 /** An outcome the host answered 4xx but 409, so it stays in the spool: its release id, the status and the host's code. */
