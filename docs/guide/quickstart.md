@@ -26,6 +26,8 @@ For a real installation use [Install with Docker](install-docker.md).
 2. Write the configuration. It holds no secrets. `workshop` is the name of your first scope, a separate
    SQLite file for one team or topic. The `deadman_url` is a placeholder here; a real instance pings a dead-man switch with it.
    `"at_rest": { "kind": "volume" }` states that the data lies on an encrypted disk (required).
+   Stage c (the JEV reranker) stays off here because it needs an API key and sends text to the USA; once
+   you have tried the search, we recommend switching it on (README, "Our recommendation: switch stage c on").
 
    ```sh
    cat > groundnote.json <<'EOF'

@@ -117,6 +117,16 @@ top five is 0.83 for a, 0.88 for a + b and 0.85 for a + b + c at threshold 0.3, 
 false alarms of 12. That is why a lookup uses 0.3 and a search for an incoming message 0.5
 (`search.reranker.threshold` and `threshold_proactive`, [docs/providers.md](docs/providers.md)).
 
+**Our recommendation: switch stage c on.** It stays optional and off by default, because it sends text to
+a service in the USA (see [Privacy and the JEV reranker](#privacy-and-the-jev-reranker)). In the
+measurements above it is the only stage that filters questions without an answer (16 of 16 → 5 of 16 still
+get a hit on the synthetic set, 11 → 5 false alarms of 12 on real data), and on the synthetic set it raises
+recall@5 from 84 % to 90 % and MRR from 0.89 to 0.98. On real data the hit rate in the top five dropped
+slightly, 0.88 → 0.85. The price was about 200 ms per search and 0.06 USD for the whole measuring run.
+The same service can also judge whether a quote carries the statement drawn from it
+(`memory.scopes.<s>.jev_uses` with `support`, [docs/memory.md](docs/memory.md)); the trust rules
+`operator-self` and `two-sources` need it. We run both in every scope of our own instance.
+
 ## Data model
 
 <picture>
@@ -278,7 +288,11 @@ vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 Stage c sends the search query **and the candidate rule texts** to TypeSafe AI, which processes
 them in the **USA**. It is off by default, and a scope can only use it when it sets
 `reranker: true` and its `providers_allowed` list names `typesafe`; the API key comes from the
-environment. Stages a and b never send text anywhere: b runs a local model, and API providers for
+environment. With `jev_uses` holding `support`, the quote windows of proposals go there as well, and
+with `relation` unconfirmed proposals; attachments never go. Each use is switched per scope and off by
+default. To stop them in a scope, empty its `jev_uses` and remove `typesafe` or its `reranker: true`; a
+configuration that keeps `jev_uses` without the scope's reranker does not load (`memory-jev-needs-reranker`).
+Stages a and b never send text anywhere: b runs a local model, and API providers for
 it are not built. Read
 [docs/providers.md](docs/providers.md) for the data flow and the provider's terms before you
 switch it on.
