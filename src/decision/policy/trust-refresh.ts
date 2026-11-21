@@ -148,8 +148,9 @@ export interface StepAdoption {
 }
 
 /**
- * `classification`: the held proposal's own classification under the current ruleset, as this step computed it and never
- * stored (Weg B of #404, D464); absent where the proposal was no longer open.
+ * `classification`: the classification under the current ruleset that decided the hold, as this step computed it and never
+ * stored (way B of #404, D464): the proposal's own, or the pair's with the partner excluded where `two-sources` held;
+ * absent where the proposal was no longer open.
  */
 export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never; classification?: never } | { ref: null; reasons: string[]; classification?: Classification };
 
@@ -322,7 +323,8 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
     return outcome.ref === null ? { ...outcome, classification: plain } : outcome;
   }
   const resolution = resolveWithLimit(db, pair.classification, scope, pair.confirm.rule_id, { ...limits, ground: { holds: true, ground: "two-sources" } });
-  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classification: plain };
+  // The pair's classification, the partner excluded, is what the resolution read: `plain` meets the partner as a duplicate.
+  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classification: pair.classification };
   const adoption = adoptOn(db, pair.confirm, pair.classification, resolution, context, step.reason);
   recordIndependence(db, pair.confirm.rule_id, adoption.decided, pair.absorb.source_id, context.now);
   context.absorb(db, scope, { ruleId: pair.absorb.rule_id, version: pair.absorb.version, sourceId: pair.absorb.source_id }, pair.confirm.rule_id, context.now);

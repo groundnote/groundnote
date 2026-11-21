@@ -305,7 +305,7 @@ describe("approval rerun: review and security of #404 PR 2", () => {
   });
 });
 
-describe("approval rerun: the held proposals' current reasons (#404 Weg B, D464)", () => {
+describe("approval rerun: the held proposals' current reasons (#404 way B, D464)", () => {
   const total = (counts: Record<string, number>): number => Object.values(counts).reduce((a, b) => a + b, 0);
   const RED: QualityGatePort = { isBlocked: () => false, adoptionPaused: () => true, proactivePaused: () => false, red: () => [] };
 
@@ -383,6 +383,18 @@ describe("approval rerun: the held proposals' current reasons (#404 Weg B, D464)
     const dry = rerun(s, approval("autonomous"), { dryRun: true });
     expect(dry.held).toEqual({ "exception:payment": 1 });
     expect(dry.held_exceptions).toEqual({ payment: 1, uncertain: 1, "quality-gate": 1 });
+    expect(dry.held_without_exception).toBe(0);
+  });
+
+  it("review R4: a dismissed proposal is held as ask-dismissed and still counts its exceptions, outside the sum of exception bases", () => {
+    const s = scope();
+    const id = filed(s, proposal("Zahlungen für Haken gehen auf das bekannte Konto.", PAYMENT));
+    const asked = openAsk(s.db, { ruleId: id, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Regel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    expect(dismissAsk(s.db, asked.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    const dry = rerun(s, approval("autonomous"), { dryRun: true });
+    expect(dry.held).toEqual({ "ask-dismissed": 1 });
+    expect(dry.held_exceptions).toEqual({ payment: 1, uncertain: 1 });
     expect(dry.held_without_exception).toBe(0);
   });
 });

@@ -146,12 +146,15 @@ answer names the mode. A run that held proposals for the daily limit is run agai
 lie before `next_after`.
 Held proposals keep their stored classification; the approval page and the stored reasons show the old reasons until
 the proposal is stored again; the current reasons are counted by `--dry-run` (D464, #404 way B). For every held proposal
-the answer counts the classification the page computed under the current ruleset, which it never stores:
-`held_exceptions` per mandatory exception (every exception of a proposal, not only the first, so one proposal may count
-under several), `held_without_exception` for those held by another row (mode, class, conflict, a person's dismissal …),
-and `held_patterns` per pattern id (`digit-run`, `foreign-letter`, `due@P` …). Ids and counts only, never text; a
-proposal adopted earlier in the page (`not-open`) counts in none. The real run answers the same counts and writes
-nothing more for them. Storing a classification per ruleset for held proposals (way A) is not built.
+the answer counts the classification under the current ruleset that the page's resolution read (for a pair of
+`two-sources`, the pair's, with the partner excluded), which it never stores: `held_exceptions` per mandatory exception
+(every exception of a proposal, not only the first, so one proposal may count under several), `held_without_exception`
+for those whose classification raises no exception, and `held_patterns` per pattern id (`digit-run`, `foreign-letter`,
+`due@P` …). Ids and counts only, never text; a proposal adopted earlier in the page (`not-open`) counts in none. The
+held proposals counted under an `exception:*` basis of `held` plus `held_without_exception` equal the sum of `held`
+only without `not-open` and without an `ask-dismissed` proposal that raises an exception: the dismissal is read before
+the exceptions, so such a proposal counts in `held_exceptions` under the basis `ask-dismissed`. The real run answers the
+same counts and writes nothing more for them. Storing a classification per ruleset for held proposals (way A) is not built.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
