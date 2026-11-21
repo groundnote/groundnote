@@ -864,6 +864,25 @@ The first release. Groundnote is early: the API may still change.
   misses from an older service (architecture.md §16.18 "Report spool", D461).
 - A spool line of the always-on holder cut by a crash before its newline no longer merges with the next line appended
   to that spool (events, outcomes, reports), which lost both.
+- The always-on holder no longer collides with itself on the key-holder channel (#417, D462). The host checks one
+  message of a holder at a time and answered a second one `503 keyholder-busy`; the holder sent its round's requests,
+  the re-seal's and the integrity check of a release beside the queue of hello, outcome and report, so about every
+  second release of a release proof was denied `sealed-integrity-gate`. The holder now sends its requests one at a
+  time; only the long poll for requests, which holds no place on the host while it waits, goes beside them, and a
+  round's request or a re-seal request that starts during the host's check of that poll can still be answered busy
+  (taken as it is for this release). The re-seal then waits and sends again for every request of a run, not only for
+  its uploads; the round is asked again at the next poll. A re-seal whose integrity check or skip met busy waits
+  outside the release decisions, so it no longer holds up releases and hellos for a minute; an upload answered busy
+  still waits inside them, as before. The host counts busy refusals per holder within 24 hours, apart by kind:
+  `keyholder list` shows `busy` as the refusals the long poll's window can cause, those in hours of a re-seal, and
+  those of a second open long poll. The new doctor check `sealed-holder-busy` warns from 3 second polls (likely a
+  second process with the same holder file) and from 100 window refusals outside a re-seal (about 2 a day are normal
+  at rest); refusals during a re-seal never warn. A request of the holder now always ends at its deadline or the run's
+  end: a host answering `101 Switching Protocols` left it waiting for ever, and with it every later request and
+  SIGTERM. A release is denied when its operation's `not_after` or the request's `expires_at` passed while it waited,
+  read again at the journal line. **Deploy:** update host, CLI and holder together: `GET /ops/keyholders` and
+  `keyholder list --json` carry the required object `busy` (`window`, `reseal`, `second_poll`) per holder, which an
+  older CLI refuses and a newer CLI misses from an older service.
 - `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
   where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
   a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was

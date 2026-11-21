@@ -179,7 +179,7 @@ describe("the gate's outcomes (16.16 4f-1e, S4, b1, b8)", () => {
     expect((await h.gate.round(signal)).result).toBe("failed");
     expect(holderStops(h.state.dir)).toEqual([]);
     h.next({ result: "failed", cause: "busy" });
-    expect(await integrityGate(h.gate, signal)).toBe("refused");
+    expect(await integrityGate(h.gate, signal)).toBe("busy");
     expect(holderStops(h.state.dir)).toEqual([]);
     h.clock.t += INTEGRITY_OVERDUE_MS;
     h.next({ result: "failed", cause: "busy" });

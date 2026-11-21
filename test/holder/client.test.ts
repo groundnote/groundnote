@@ -338,6 +338,8 @@ describe("runHolder and the request poll (16.18 4i-6c, w1, w21)", () => {
       await vi.waitFor(() => {
         expect(presence.list().find((seen) => seen.holder === own.holder)?.release).toBe(said);
         expect(paths.slice(before)).toContain("/keyholder/v1/chains");
+        // The poll waits for the holder's one place, so it may go after the round's `chains` (#417).
+        if (said === "on") expect(paths.slice(before)).toContain(REQUESTS_PATH);
       }, { timeout: 30_000, interval: 50 });
     } finally {
       run.abort();

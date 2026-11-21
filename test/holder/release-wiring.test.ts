@@ -3,11 +3,13 @@ import type { ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { ChannelQueue, type ChannelAnswer, type ChannelPort } from "../../src/holder/client.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChannelQueue, VERIFY_ANSWER, type ChannelAnswer, type ChannelPort } from "../../src/holder/client.js";
 import type { ReleaseBlock } from "../../src/holder/config.js";
 import type { EventInput } from "../../src/holder/event-schema.js";
 import { BoundedOnce } from "../../src/holder/events.js";
+import type { IntegrityInput, IntegrityOutcome } from "../../src/holder/integrity.js";
+import { INTEGRITY_PATH, IntegrityGate, integrityGate } from "../../src/holder/integrity-gate.js";
 import { OUTCOME_SPOOL, OUTCOMES_PATH, ReleaseOutcomes } from "../../src/holder/outcomes.js";
 import { ReleaseDecisions } from "../../src/holder/release.js";
 import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
@@ -15,6 +17,9 @@ import { hello, helloHead, releaseOf, releaseWiring, type HolderRuntime, type Re
 import type { OpenedState } from "../../src/holder/state.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
+import { REQUESTS_PATH, SpawnBudget, VERIFY_PATH } from "../../src/sealed/channel.js";
+import { RELAY_PATH } from "../../src/sealed/direct.js";
+import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import type { JournalHead } from "../../src/sealed/statements.js";
 import { ROOT } from "../arch/graph.js";
 import { KEYGEN } from "../helpers/sealed-keys.js";
@@ -257,5 +262,200 @@ describe("the wiring of release under run (w5, w7, w18, w19, S4)", () => {
     const dir = join(ROOT, "src/holder");
     const naming = readdirSync(dir).filter((name) => name.endsWith(".ts") && readFileSync(join(dir, name), "utf8").includes("observeBody"));
     expect(naming).toEqual(["sinks.ts"]);
+  });
+});
+
+describe("the holder's one place on the host (#417)", () => {
+  /** How long the host holds a check at most: the release's integrity check frees it once it came back. */
+  const HOLD_MS = 3_000;
+  const OK: IntegrityOutcome = { result: "ok", manifest: { seq: 1, at: "2026-11-01T12:00:00Z", sha256: "c".repeat(64) }, repeat: false };
+
+  const busy = (answer: { status: number; body: unknown }): boolean =>
+    answer.status === 503 && typeof answer.body === "object" && answer.body !== null && "error" in answer.body && answer.body.error === "keyholder-busy";
+
+  interface Placed {
+    f: Host;
+    state: OpenedState;
+    plain: ReturnType<typeof client>;
+    wiring: ReleaseWiring;
+    /** Resolves once the host checks a message on a held path. */
+    inCheck: Promise<void>;
+    /** Lets the held checks go on. */
+    free: () => void;
+    /** The paths whose check the host finished, in order. */
+    checked: string[];
+  }
+
+  /** A request poll with the journal's head and `wait` seconds, as `requestsPath` makes it with 30. */
+  const pollPath = (state: OpenedState, wait: number): string => {
+    const head = state.journal().head();
+    return `${REQUESTS_PATH}?wait=${String(wait)}&state_id=${state.current().state_id}&journal_lines=${String(head.journal_lines)}&journal_sha256=${head.journal_sha256}&journal_prev=${head.journal_prev}`;
+  };
+  const polls = (p: Placed): string[] => p.checked.filter((path) => path.startsWith(REQUESTS_PATH));
+
+  /**
+   * The host with its one place per holder, whose check of a message on one of the `held` paths waits while it holds
+   * that place, until the integrity check of release `gateCall` (1 for the first) came back or `HOLD_MS` passed after it
+   * began; the holder's one client, the queue over it and the integrity gate with its request on that client, as `run`
+   * wires them. Only the verdict of the manifest is a double: `ok` for every answer that is not busy.
+   */
+  async function placed(held: readonly string[], gateCall = 1): Promise<Placed> {
+    const f = await host();
+    let entered!: () => void;
+    const inCheck = new Promise<void>((done) => (entered = done));
+    let free!: () => void;
+    const freed = new Promise<void>((done) => (free = done));
+    let calls = 0;
+    const checked: string[] = [];
+    const verify: typeof verifySshSignature = async (input) => {
+      if (input.namespace !== SEALED_CHANNEL_NAMESPACE) return verifySshSignature(input);
+      const { path } = JSON.parse(Buffer.from(input.message).toString("utf8")) as { path: string };
+      if (held.some((prefix) => path.startsWith(prefix))) {
+        entered();
+        await freed;
+      }
+      const result = await verifySshSignature(input);
+      checked.push(path);
+      return result;
+    };
+    const { port } = await listener(f, undefined, new SpawnBudget(), verify);
+    const state = await holderState();
+    await listAcme(state);
+    const plain = client(f, port);
+    const run = new AbortController();
+    const integrity = new IntegrityGate({
+      state,
+      instance: "inst-a",
+      keygen: KEYGEN,
+      now: () => f.clock.now,
+      log: jsonLogger(() => undefined),
+      fetch: (cut) => {
+        const fetched = plain.request("GET", INTEGRITY_PATH, undefined, cut);
+        calls += 1;
+        if (calls !== gateCall) return fetched;
+        setTimeout(free, HOLD_MS);
+        fetched.then(free, free);
+        return fetched;
+      },
+      send: () => Promise.resolve(),
+      first: () => true,
+      holderKeys: [],
+      check: (input: IntegrityInput) => Promise.resolve(input.fetched.kind === "answer" && !busy(input.fetched) ? OK : { result: "failed" }),
+    });
+    const wiring = releaseWiring({
+      config: releaseConfig(port, UNREACHABLE),
+      keygen: KEYGEN,
+      signEnv: { HOME: tempDir("holder-home-") },
+      state,
+      held: new HeldRevocations(state),
+      channel: new ChannelQueue({ client: plain, signal: run.signal }),
+      decrypt: ownDecrypt(),
+      gate: () => integrityGate(integrity, run.signal),
+      now: () => f.clock.now,
+      signal: run.signal,
+      send: () => Promise.resolve(),
+      once: new BoundedOnce(),
+      log: jsonLogger(() => undefined),
+    });
+    if (wiring === null) throw new Error("the wiring was not made with the release block");
+    return { f, state, plain, wiring, inCheck, free, checked };
+  }
+
+  it("a release while the relay and the verify of a poll round are in flight is not refused for busy, nor are they", async () => {
+    const p = await placed([RELAY_PATH, VERIFY_PATH]);
+    await request(p.f);
+    const task = await poll(p.plain, p.state);
+    const relay = p.plain.request("GET", RELAY_PATH);
+    await p.inCheck;
+    const verify = p.plain.request("GET", VERIFY_PATH, undefined, undefined, VERIFY_ANSWER);
+    expect(await p.wiring.toEndpoint(task)).toMatchObject({ verdict: "released" });
+    expect(busy(await relay)).toBe(false);
+    expect(busy(await verify)).toBe(false);
+  });
+
+  it("a release while the outcome of the release before it is in flight is not refused for busy", async () => {
+    const p = await placed([OUTCOMES_PATH], 2);
+    await request(p.f);
+    await request(p.f);
+    const first = await poll(p.plain, p.state);
+    const second = await poll(p.plain, p.state);
+    const releasing = p.wiring.toEndpoint(first);
+    await p.inCheck;
+    expect(await p.wiring.toEndpoint(second)).toMatchObject({ verdict: "released" });
+    expect(await releasing).toMatchObject({ verdict: "released" });
+  });
+
+  // The long poll beside the place (R2 of the #422 review).
+  it("the long poll holds no place while the host holds it: the relay and the verify of a round go through before it answers", async () => {
+    const p = await placed([]);
+    let answered = false;
+    // A wait of 15 s keeps the poll open well past the relay and the verify, also on a loaded machine.
+    const polled = p.plain.request("GET", pollPath(p.state, 15)).then((answer) => {
+      answered = true;
+      return answer;
+    });
+    // Past the host's check of the poll: from here the host holds no place for it.
+    await vi.waitFor(
+      () => {
+        expect(polls(p)).toHaveLength(1);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    expect(busy(await p.plain.request("GET", RELAY_PATH))).toBe(false);
+    expect(busy(await p.plain.request("GET", VERIFY_PATH, undefined, undefined, VERIFY_ANSWER))).toBe(false);
+    expect(answered).toBe(false);
+    expect((await polled).status).toBe(204);
+  }, 60_000);
+
+  it("the long poll waits for a place another request holds and goes only once that one is answered", async () => {
+    const p = await placed([RELAY_PATH]);
+    const relay = p.plain.request("GET", RELAY_PATH);
+    await p.inCheck;
+    const polled = p.plain.request("GET", pollPath(p.state, 1));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(polls(p)).toEqual([]);
+    p.free();
+    expect(busy(await relay)).toBe(false);
+    expect((await polled).status).toBe(204);
+    expect(p.checked.map((path) => path.split("?")[0])).toEqual([RELAY_PATH, REQUESTS_PATH]);
+  });
+});
+
+describe("the expiry read again in the journal line's turn (S2 of the #422 review)", () => {
+  /** The `denied` lines of the state's journal as written. */
+  const deniedLines = (state: OpenedState): unknown[] =>
+    readFileSync(join(state.dir, "journal.jsonl"), "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line): unknown => JSON.parse(line))
+      .filter((line) => typeof line === "object" && line !== null && "kind" in line && line.kind === "denied");
+
+  it("a request that expired while its gate waited is denied sealed-release-expired, journaled, and nothing is released", async () => {
+    let r: Awaited<ReturnType<typeof rig>> | null = null;
+    const made = await rig({
+      gate: () => {
+        // The gate's request waited for the place past the request's `expires_at`, not past the operation's `not_after`.
+        if (r !== null) r.f.clock.now = new Date(Date.parse(r.task.expires_at) + 1_000);
+        return Promise.resolve("ok");
+      },
+    });
+    r = made;
+    expect(await made.wiring.toEndpoint(made.task)).toMatchObject({ verdict: "denied", code: "sealed-release-expired" });
+    expect(made.state.journal().releaseCount({ op: made.f.op })).toBe(0);
+    expect(deniedLines(made.state)).toEqual([expect.objectContaining({ kind: "denied", release_id: made.task.release_id, reason: "operation", code: "sealed-release-expired" })]);
+  });
+
+  it("an operation past not_after while the gate waited is denied sealed-operation-expired, and nothing is released", async () => {
+    let r: Awaited<ReturnType<typeof rig>> | null = null;
+    const made = await rig({
+      gate: () => {
+        if (r !== null) r.f.clock.now = new Date(Date.parse(r.task.expires_at) + 2 * 24 * 60 * 60_000);
+        return Promise.resolve("ok");
+      },
+    });
+    r = made;
+    expect(await made.wiring.toEndpoint(made.task)).toMatchObject({ verdict: "denied", code: "sealed-operation-expired" });
+    expect(made.state.journal().releaseCount({ op: made.f.op })).toBe(0);
+    expect(deniedLines(made.state)).toEqual([expect.objectContaining({ kind: "denied", release_id: made.task.release_id, reason: "operation", code: "sealed-operation-expired" })]);
   });
 });

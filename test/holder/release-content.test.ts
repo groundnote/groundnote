@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { DecryptPort } from "../../src/holder/decrypt.js";
 import { applyChains, type ChannelEpoch } from "../../src/holder/pins.js";
 import { BoundedOnce, releaseEvents } from "../../src/holder/events.js";
-import { HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, suppressedCode, type DecisionDeps } from "../../src/holder/release.js";
+import { DENIED_LINES_PER_OP, HOLDER_DENIED_LINES_PER_OP, HOLDER_POT_SUPPRESSED, POT_LINES_PER_OP, ReleaseDecisions, suppressedCode, type DecisionDeps } from "../../src/holder/release.js";
 import { HeldRevocations, verifyBySshKeygen } from "../../src/holder/revocations.js";
 import { openState, type OpenedState, type SignedLine } from "../../src/holder/state.js";
 import { addStop } from "../../src/holder/stop.js";
@@ -554,6 +554,30 @@ describe("the date pin (4e-1b, S11)", () => {
 });
 
 describe("revocations and stop read again before the journal line (T3, condition from the 4i-2 review)", () => {
+  it("a request past expires_at at its journal line is host-caused: its code's lines, one summary line, then none (#417, R6)", async () => {
+    const r = await rig();
+    let clock = CLOCK;
+    r.deps.now = () => clock;
+    r.deps.state = {
+      ...r.state,
+      commitRelease: (commit, guard) => {
+        // The gate's request waited for the holder's one place past the request's `expires_at`.
+        clock = new Date(CLOCK.getTime() + 10 * 60_000);
+        return r.state.commitRelease(commit, guard);
+      },
+    };
+    const sealed = await seal();
+    const tasks = Array.from({ length: DENIED_LINES_PER_OP + 2 }, () => task(sealed));
+    for (const t of tasks) {
+      clock = CLOCK;
+      expect(await release(r, t)).toMatchObject({ verdict: "denied", reason: "operation", code: "sealed-release-expired" });
+    }
+    const journal = r.state.journal();
+    const op = tasks[0]?.op ?? "";
+    expect(journal.deniedCount({ op, codes: new Set(["sealed-release-expired"]) })).toBe(DENIED_LINES_PER_OP);
+    expect(journal.deniedCount({ op, codes: new Set([suppressedCode("sealed-release-expired")]) })).toBe(1);
+    expect(journal.releaseCount({ op })).toBe(0);
+  });
   it("a stop set and a lock held while the release waits for its line deny it, journaled with their code, nothing written and nothing decrypted", async () => {
     const r = await rig();
     r.deps.state = {

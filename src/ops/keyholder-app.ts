@@ -9,7 +9,7 @@ import { capIssues } from "../domain/schemas.js";
 import { encryptToRecipients } from "../keys/age.js";
 import type { Logger } from "../log.js";
 import { canonicalJson, recipientFingerprint } from "../sealed/chain.js";
-import { sameMachineSignal, type KeyholderChannelView, type SameMachineSignal } from "../sealed/channel.js";
+import { sameMachineSignal, type BusyCount, type KeyholderChannelView, type SameMachineSignal } from "../sealed/channel.js";
 import { unreportedReleases } from "../sealed/releases.js";
 import { SEALED_ENROLL_NAMESPACE, sshFingerprint, verifySshSignature } from "../sealed/ssh-signature.js";
 import { AgeRecipient, HolderId, SshPublicKey, sshKeyBlob } from "../sealed/statements.js";
@@ -173,6 +173,8 @@ export interface HolderChannelOut {
   integrity: "on" | "off" | null;
   /** Whether release runs on the holder, from its last hello (16.18 4i-6c, w21); null before one. */
   release: "on" | "off" | null;
+  /** Its `503 keyholder-busy` refusals within the last 24 hours by kind (#417, D462, `ChannelPresence.busyCount`). */
+  busy: BusyCount;
 }
 
 function channelOf(channel: KeyholderChannelView | undefined, id: string, now: Date): HolderChannelOut | null {
@@ -189,6 +191,7 @@ function channelOf(channel: KeyholderChannelView | undefined, id: string, now: D
     verify: seen.verify,
     integrity: seen.integrity,
     release: seen.release,
+    busy: channel.presence.busyCount(id, now),
   };
 }
 
