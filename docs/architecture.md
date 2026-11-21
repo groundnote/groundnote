@@ -1213,7 +1213,7 @@ is a `grant` decision of the person who attested the policy: `kind = reject`, `d
 `discard_policy_rejection` that names the decision, the run and through it the policy and its attestation
 (`attested_by person:N`, the policy hash, the dry-run count and the hash of the set the person saw); a trigger binds the
 row to exactly such a decision of a member of that set. The reason is reserved (#432 R1): the decision schema of the
-API, the approval page and the bulk call refuse it, and a trigger on `decision` admits it only for a reject of a member
+API, the approval page, the bulk call and the retract (HTTP and MCP `rule_retract`, R9) refuse it, and a trigger on `decision` admits it only for a reject of a member
 of an active policy by its attester at or after the attestation. `decision.origin` keeps its two values: widening its
 CHECK would rebuild `decision`, which other tables' foreign keys and triggers name (D465). The rule page, `DecisionOut`
 (`discard_policy`) and the export name such a rejection "discard policy N, attested by …", not as the person's own

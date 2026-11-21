@@ -157,8 +157,10 @@ describe("architecture", () => {
     // The apply rejects through decide() as the attesting person; it never adopts (invariant 12).
     expect(graph.get(apply) ?? []).toContain("src/decision/decide.ts");
     expect(filesContaining(/\badopt\(/).filter((file) => file === apply || file === attest || file === "src/decision/policy/discard-match.ts")).toEqual([]);
-    // #432 R1: the reserved reason is a literal of decide.ts alone (and the migration's trigger); the apply takes it from there.
-    expect(filesContaining(/["'`]discard-policy:["'`]/).filter((file) => !isMigration(file))).toEqual(["src/decision/decide.ts"]);
+    // #432 R1: the reserved reason is a literal of decide.ts alone (and the migration's trigger); the apply takes it from
+    // there. retract.ts names it only to refuse it (R9), as it does `attest:`, since AT1b keeps it away from decide.ts.
+    expect(filesContaining(/(?<!startsWith\()["'`]discard-policy:["'`]/).filter((file) => !isMigration(file))).toEqual(["src/decision/decide.ts"]);
+    expect(filesContaining(/startsWith\("discard-policy:"\)/).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/retract.ts"]);
   });
 
   it("AT1, D393: the expiry is reached from the tick in src/main.ts, never from src/mcp/**; the approval page only restores", () => {

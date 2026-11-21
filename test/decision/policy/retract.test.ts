@@ -148,6 +148,22 @@ describe("retract (docs/approval-modes.md §8)", () => {
     expect(await body(unknown)).toEqual({ error: "not-found" });
   });
 
+  it("refuses the reserved reason discard-policy: with 400 validation-failed on the API and on MCP, and stores nothing (#432 R9)", async () => {
+    const { f, token, db } = await adopted();
+    for (const reason of ["discard-policy:1", "  discard-policy:7"]) {
+      const response = await postRetract(f, token, "acme-0001", { version: 2, reason });
+      expect(response.status, reason).toBe(400);
+      expect((await body(response)).error, reason).toBe("validation-failed");
+    }
+    f.person("anna@example.org", ["acme"], ["read", "propose"]);
+    const mcp = await mcpClient(f.app, { "cf-access-jwt-assertion": await f.sign({ email: "anna@example.org" }, { aud: AUD.mcp }) });
+    clients.push(mcp);
+    const result = await callTool(mcp, "rule_retract", { ref: "rule/acme-0001@2", reason: "discard-policy:1" });
+    expect(result.isError).toBe(true);
+    expect(structured(result)).toMatchObject({ error: "validation-failed" });
+    expect(db.prepare("SELECT count(*) AS n FROM decision WHERE kind = 'retract'").get()).toEqual({ n: 0 });
+  });
+
   it("refuses a grant without propose", async () => {
     const { f } = await adopted();
     const reader = serviceBearer(f, ["acme"], ["read"]);
