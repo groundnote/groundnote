@@ -137,9 +137,9 @@ interface Timed {
   answer: AnswerRead;
 }
 
-/** The long poll of 4g: the host holds no place of its `SpawnBudget` while it waits for a request. */
-function placeless(path: string): boolean {
-  return path === REQUESTS_PATH || path.startsWith(`${REQUESTS_PATH}?`);
+/** The long poll of 4g, a `GET`: the host holds no place of its `SpawnBudget` while it waits for a request. */
+function placeless(input: Pick<Timed, "method" | "path">): boolean {
+  return input.method === "GET" && (input.path === REQUESTS_PATH || input.path.startsWith(`${REQUESTS_PATH}?`));
 }
 
 export class HolderClient {
@@ -195,13 +195,15 @@ export class HolderClient {
 
   /** One request in the place, or after it for the long poll; the deadline counts from when it is this request's turn. */
   private async within(input: Timed): Promise<ChannelAnswer> {
-    if (!placeless(input.path)) return this.place.run(() => this.timed(input));
+    if (!placeless(input)) return this.place.run(() => this.timed(input));
     await this.place.run(() => undefined);
     return this.timed(input);
   }
 
   private async timed(input: Timed): Promise<ChannelAnswer> {
     const { signal, ...rest } = input;
+    // A request whose run ended while it waited for the place spawns no `ssh-keygen` (S3 of the #422 review).
+    if (signal?.aborted === true) throw signal.reason;
     const ms = this.deps.deadlineMs ?? REQUEST_DEADLINE_MS;
     const cut = new AbortController();
     const timer = setTimeout(() => {
@@ -221,7 +223,22 @@ export class HolderClient {
     if (signal.aborted) throw signal.reason;
     const address = channelAddress(this.deps.config);
     const socket = await pinnedConnect({ ...address, pin: this.deps.config.host.channel_spki_sha256, signal });
-    return new Promise((done, fail) => {
+    return new Promise((resolve, reject) => {
+      // Settled once, and only then does the abort listener go: until then the deadline and the run's end settle it,
+      // whatever the socket does (S1 of the #422 review: a `101` destroyed the socket without `response` or `error`).
+      let settled = false;
+      const settle = (): void => {
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+      };
+      const done = (result: ChannelAnswer): void => {
+        settle();
+        resolve(result);
+      };
+      const fail = (error: unknown): void => {
+        settle();
+        reject(error instanceof Error ? error : new HolderError("sealed-holder-channel-failed", "the request failed"));
+      };
       const headers: Record<string, string> = {
         [CHANNEL_MESSAGE_HEADER]: Buffer.from(message, "utf8").toString("base64"),
         [CHANNEL_SIGNATURE_HEADER]: Buffer.from(signature, "utf8").toString("base64"),
@@ -283,8 +300,13 @@ export class HolderClient {
         fail(reason);
       };
       signal.addEventListener("abort", onAbort, { once: true });
+      // Every end of the connection without an answer fails the request, a switch of protocols included.
       socket.once("close", () => {
-        signal.removeEventListener("abort", onAbort);
+        if (!settled) fail(new HolderError("sealed-holder-channel-failed", "the host closed the connection without an answer"));
+      });
+      req.on("upgrade", (_res, upgraded) => {
+        upgraded.destroy();
+        fail(new HolderError("sealed-holder-channel-failed", "the host switched protocols"));
       });
       req.on("timeout", () => {
         if (!unread("slow")) req.destroy(new HolderError("sealed-holder-channel-failed", "the host did not answer in time"));
