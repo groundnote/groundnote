@@ -448,10 +448,14 @@ describe("stop, fresh state, lists and the integrity gate (T1, U2, V1, 16.16)", 
     await r.close();
   });
 
-  it("the integrity gate: refused and off are pre-check, whatever else passes", async () => {
+  it("the integrity gate: refused, busy and off are pre-check, whatever else passes", async () => {
     const refused = await rig({ gate: () => Promise.resolve("refused") });
     expect(await decide(refused, task(operationOf(refused.b)))).toMatchObject({ reason: "pre-check", code: "sealed-integrity-gate" });
     await refused.close();
+    // A gate whose request met 503 keyholder-busy refuses as any other refusal (#417, D462).
+    const busy = await rig({ gate: () => Promise.resolve("busy") });
+    expect(await decide(busy, task(operationOf(busy.b)))).toMatchObject({ reason: "pre-check", code: "sealed-integrity-gate" });
+    await busy.close();
     const off = await rig({ gate: () => Promise.resolve("off") });
     expect(await decide(off, task(operationOf(off.b)))).toMatchObject({ reason: "pre-check", code: "sealed-integrity-gate-off" });
     await off.close();

@@ -45,6 +45,7 @@ const HolderChannel = z
     verify: z.enum(["on", "off"]).nullable(),
     integrity: z.enum(["on", "off"]).nullable(),
     release: z.enum(["on", "off"]).nullable(),
+    busy: z.object({ window: z.number().int().nonnegative(), reseal: z.number().int().nonnegative(), second_poll: z.number().int().nonnegative() }).strict(),
   })
   .strict();
 const ChannelStatus = z.discriminatedUnion("state", [
@@ -258,8 +259,14 @@ function channelLine(status: KeyholderList["channel"]): string {
   return `open on ${visible(status.listen)}, TLS key SPKI SHA-256 ${status.spki_sha256}, certificate valid to ${status.not_after}`;
 }
 
+/** The busy refusals of 24 hours by kind (#417, D462); empty when there were none. */
+function busyFlag(busy: NonNullable<KeyholderList["holders"][number]["channel"]>["busy"]): string {
+  const parts = [busy.window > 0 ? `${String(busy.window)} window` : "", busy.reseal > 0 ? `${String(busy.reseal)} during re-seal` : "", busy.second_poll > 0 ? `${String(busy.second_poll)} second poll` : ""].filter((part) => part !== "");
+  return parts.length === 0 ? "" : `busy in 24 h: ${parts.join(", ")}`;
+}
+
 function contactLine(seen: NonNullable<KeyholderList["holders"][number]["channel"]>): string {
-  const flags = [seen.same_machine === null ? "" : `same machine as the host (${seen.same_machine})`, seen.duplicate ? "two processes alternate" : "", seen.verify === "off" ? "verification off" : "", seen.release === "on" ? "release on" : ""].filter((flag) => flag !== "");
+  const flags = [seen.same_machine === null ? "" : `same machine as the host (${seen.same_machine})`, seen.duplicate ? "two processes alternate" : "", seen.verify === "off" ? "verification off" : "", seen.release === "on" ? "release on" : "", busyFlag(seen.busy)].filter((flag) => flag !== "");
   return `last contact ${seen.last_contact} from ${visible(seen.peer ?? "unknown")}, machine ${visible(seen.machine ?? "-")}, process ${visible(seen.process ?? "-")}, state ${visible(seen.state_id ?? "-")}${flags.length === 0 ? "" : `; ${flags.join("; ")}`}`;
 }
 

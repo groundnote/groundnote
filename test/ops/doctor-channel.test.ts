@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { SealedConfig } from "../../src/config/sealed.js";
 import type { KeyholderList } from "../../src/ops/cli-keyholder.js";
-import { checkKeyholderChannel, type ChannelListFetch } from "../../src/ops/doctor/channel-checks.js";
+import { BUSY_SECOND_POLL_WARN, BUSY_WINDOW_WARN, checkKeyholderChannel, type ChannelListFetch } from "../../src/ops/doctor/channel-checks.js";
 
 // Doctor of the key-holder channel (16.14 4d-1, D439) from invented `keyholder list` answers.
 const PIN = "d".repeat(64);
+type Busy = NonNullable<KeyholderList["holders"][number]["channel"]>["busy"];
 
 function config(channel: boolean): { sealed: SealedConfig } {
   return { sealed: SealedConfig.parse({ scopes: { acme: { tier: "strict" } }, kinds: {}, ...(channel ? { channel: { listen: { host: "10.0.0.2", port: 8443 } } } : {}) }) };
 }
 
-function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-address" | "machine-id" | null; duplicate?: boolean; verify?: "on" | "off" | null; integrity?: "on" | "off" | null; release?: "on" | "off" | null } | null, unreported: KeyholderList["holders"][number]["unreported"] = { count: 0, releases: [], unreadable: [] }): KeyholderList["holders"][number] {
+function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-address" | "machine-id" | null; duplicate?: boolean; verify?: "on" | "off" | null; integrity?: "on" | "off" | null; release?: "on" | "off" | null; busy?: Partial<Busy> } | null, unreported: KeyholderList["holders"][number]["unreported"] = { count: 0, releases: [], unreadable: [] }): KeyholderList["holders"][number] {
   return {
     id,
     kind: "always-on",
@@ -19,7 +20,7 @@ function holder(id: string, seen: { same_machine?: "peer-loopback" | "peer-own-a
     enrolled_at: "2026-11-01T00:00:00.000Z",
     revoked_at: null,
     status: "active",
-    channel: seen === null ? null : { last_contact: "2026-11-12T10:00:00.000Z", peer: "10.0.0.9", machine: "m", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: seen.same_machine ?? null, duplicate: seen.duplicate ?? false, verify: seen.verify ?? null, integrity: seen.integrity ?? null, release: seen.release ?? null },
+    channel: seen === null ? null : { last_contact: "2026-11-12T10:00:00.000Z", peer: "10.0.0.9", machine: "m", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: seen.same_machine ?? null, duplicate: seen.duplicate ?? false, verify: seen.verify ?? null, integrity: seen.integrity ?? null, release: seen.release ?? null, busy: { window: 0, reseal: 0, second_poll: 0, ...seen.busy } },
     unreported,
   };
 }
@@ -33,7 +34,7 @@ const statuses = (findings: { id: string; status: string }[]): Record<string, st
 describe("doctor sealed-channel, sealed-holder-same-machine, sealed-holder-duplicate", () => {
   it("skips away from the host, without the sealed block and without an answer", () => {
     for (const facts of [{ host: false, config: config(true), list: null }, { host: true, config: undefined, list: null }, { host: true, config: config(true), list: null }]) {
-      expect(statuses(checkKeyholderChannel(facts))).toEqual({ "sealed-channel": "skip", "sealed-holder-same-machine": "skip", "sealed-holder-duplicate": "skip", "sealed-holder-verify-off": "skip", "sealed-holder-integrity": "skip", "sealed-holder-release": "skip", "sealed-holder-release-unreported": "skip" });
+      expect(statuses(checkKeyholderChannel(facts))).toEqual({ "sealed-channel": "skip", "sealed-holder-same-machine": "skip", "sealed-holder-duplicate": "skip", "sealed-holder-verify-off": "skip", "sealed-holder-integrity": "skip", "sealed-holder-release": "skip", "sealed-holder-release-unreported": "skip", "sealed-holder-busy": "skip" });
     }
   });
 
@@ -62,7 +63,7 @@ describe("doctor sealed-channel, sealed-holder-same-machine, sealed-holder-dupli
       config: config(true),
       list: list({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" }, [holder("h-00000001", { same_machine: "peer-loopback" }), holder("h-00000002", { duplicate: true, verify: "off" }), holder("h-00000003", null)]),
     });
-    expect(statuses(findings)).toEqual({ "sealed-channel": "ok", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "fail", "sealed-holder-integrity": "ok", "sealed-holder-release": "ok", "sealed-holder-release-unreported": "ok" });
+    expect(statuses(findings)).toEqual({ "sealed-channel": "ok", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "fail", "sealed-holder-integrity": "ok", "sealed-holder-release": "ok", "sealed-holder-release-unreported": "ok", "sealed-holder-busy": "ok" });
     expect(findings.find((finding) => finding.id === "sealed-holder-verify-off")?.message).toContain("h-00000002");
     expect(findings[1]?.message).toBe("key holder on the host's machine: h-00000001 (peer-loopback)");
     expect(findings[2]?.message).toContain("h-00000002");
@@ -72,7 +73,7 @@ describe("doctor sealed-channel, sealed-holder-same-machine, sealed-holder-dupli
   });
 
   it("warns with the code when the service gives no list", () => {
-    expect(statuses(checkKeyholderChannel({ host: true, config: config(true), list: { ok: false, code: "sealed-off" } }))).toEqual({ "sealed-channel": "warn", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "warn", "sealed-holder-integrity": "warn", "sealed-holder-release": "warn", "sealed-holder-release-unreported": "warn" });
+    expect(statuses(checkKeyholderChannel({ host: true, config: config(true), list: { ok: false, code: "sealed-off" } }))).toEqual({ "sealed-channel": "warn", "sealed-holder-same-machine": "warn", "sealed-holder-duplicate": "warn", "sealed-holder-verify-off": "warn", "sealed-holder-integrity": "warn", "sealed-holder-release": "warn", "sealed-holder-release-unreported": "warn", "sealed-holder-busy": "warn" });
   });
 });
 
@@ -164,5 +165,29 @@ describe("doctor sealed-holder-release-unreported (issue #411)", () => {
     expect(found).toMatchObject({ status: "warn" });
     expect(found?.message).toBe("scopes not readable, their delivery reports unknown: beta (quick-check-failed)");
     expect(found?.remedy).toContain("groundnote status");
+  });
+});
+
+describe("doctor sealed-holder-busy (#417, D462)", () => {
+  const open = { state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" } as const;
+  const finding = (holders: KeyholderList["holders"]) => checkKeyholderChannel({ host: true, config: config(true), list: list(open, holders) }).find((found) => found.id === "sealed-holder-busy");
+
+  it("warns from BUSY_SECOND_POLL_WARN second polls, naming the holder, its count and sealed-holder-duplicate", () => {
+    expect(BUSY_SECOND_POLL_WARN).toBe(3);
+    expect(finding([holder("h-00000001", { busy: { second_poll: BUSY_SECOND_POLL_WARN - 1 } }), holder("h-00000002", null)])).toMatchObject({ status: "ok" });
+    const found = finding([holder("h-00000001", { busy: { second_poll: BUSY_SECOND_POLL_WARN } }), holder("h-00000002", { busy: { second_poll: 1, window: 1 } })]);
+    expect(found).toMatchObject({ status: "warn", message: expect.stringContaining(`second long poll of key holder h-00000001 (${String(BUSY_SECOND_POLL_WARN)})`) as unknown });
+    expect(found?.message).toContain("second process");
+    expect(found?.message).not.toContain("h-00000002");
+    expect(found?.remedy).toContain("sealed-holder-duplicate");
+  });
+
+  it("warns from BUSY_WINDOW_WARN window refusals outside a re-seal, never for those in a re-seal's hours", () => {
+    expect(BUSY_WINDOW_WARN).toBe(100);
+    expect(finding([holder("h-00000001", { busy: { window: BUSY_WINDOW_WARN - 1 } })])).toMatchObject({ status: "ok" });
+    const found = finding([holder("h-00000001", { busy: { window: BUSY_WINDOW_WARN } })]);
+    expect(found).toMatchObject({ status: "warn", message: expect.stringContaining(`h-00000001 (${String(BUSY_WINDOW_WARN)})`) as unknown });
+    expect(found?.message).not.toContain("second long poll");
+    expect(finding([holder("h-00000001", { busy: { window: BUSY_WINDOW_WARN - 1, reseal: 2880 } })])).toMatchObject({ status: "ok" });
   });
 });

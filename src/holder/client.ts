@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { connect, type TLSSocket } from "node:tls";
 import { canonicalJson } from "../sealed/chain.js";
 import { MAX_DOCUMENT_BYTES } from "../config/sealed.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, sha256Hex, VERIFY_REF_HEADER, verifyAnswerLimit, type ChannelMessage } from "../sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, REQUESTS_PATH, sha256Hex, VERIFY_REF_HEADER, verifyAnswerLimit, type ChannelMessage } from "../sealed/channel.js";
 import { SEALED_CHANNEL_NAMESPACE, sshSign } from "../sealed/ssh-signature.js";
 import { channelAddress, HolderError, type HolderConfig } from "./config.js";
 import { SerialWriter } from "./state.js";
@@ -127,7 +127,31 @@ function bodyOf(raw: Buffer): unknown {
   }
 }
 
+/** One request as `within` takes it. */
+interface Timed {
+  method: "GET" | "POST";
+  path: string;
+  bytes: Buffer;
+  contentType: string | null;
+  signal: AbortSignal | undefined;
+  answer: AnswerRead;
+}
+
+/** The long poll of 4g, a `GET`: the host holds no place of its `SpawnBudget` while it waits for a request. */
+function placeless(input: Pick<Timed, "method" | "path">): boolean {
+  return input.method === "GET" && (input.path === REQUESTS_PATH || input.path.startsWith(`${REQUESTS_PATH}?`));
+}
+
 export class HolderClient {
+  /**
+   * The holder's one place on the host (#417, D462): the host checks one message of a holder at a time and answers a
+   * second `503 keyholder-busy`, so each request of this client holds this place from its signature to the last byte of
+   * its answer, and `run` makes one client. The long poll alone waits for the place without holding it: the host holds
+   * none while it waits, and the round must not wait up to 30 s behind it. Nothing that holds the place waits for another
+   * queue: the head of a hello or a poll is read before the request comes here.
+   */
+  private readonly place = new SerialWriter();
+
   constructor(private readonly deps: HolderClientDeps) {}
 
   /** The signed message of one request, canonical, as the host checks it (16.14 4d-1). */
@@ -169,8 +193,17 @@ export class HolderClient {
     return this.within({ method: "POST", path, bytes: frame, contentType: "application/octet-stream", signal, answer });
   }
 
-  private async within(input: { method: "GET" | "POST"; path: string; bytes: Buffer; contentType: string | null; signal: AbortSignal | undefined; answer: AnswerRead }): Promise<ChannelAnswer> {
+  /** One request in the place, or after it for the long poll; the deadline counts from when it is this request's turn. */
+  private async within(input: Timed): Promise<ChannelAnswer> {
+    if (!placeless(input)) return this.place.run(() => this.timed(input));
+    await this.place.run(() => undefined);
+    return this.timed(input);
+  }
+
+  private async timed(input: Timed): Promise<ChannelAnswer> {
     const { signal, ...rest } = input;
+    // A request whose run ended while it waited for the place spawns no `ssh-keygen` (S3 of the #422 review).
+    if (signal?.aborted === true) throw signal.reason;
     const ms = this.deps.deadlineMs ?? REQUEST_DEADLINE_MS;
     const cut = new AbortController();
     const timer = setTimeout(() => {
@@ -190,7 +223,22 @@ export class HolderClient {
     if (signal.aborted) throw signal.reason;
     const address = channelAddress(this.deps.config);
     const socket = await pinnedConnect({ ...address, pin: this.deps.config.host.channel_spki_sha256, signal });
-    return new Promise((done, fail) => {
+    return new Promise((resolve, reject) => {
+      // Settled once, and only then does the abort listener go: until then the deadline and the run's end settle it,
+      // whatever the socket does (S1 of the #422 review: a `101` destroyed the socket without `response` or `error`).
+      let settled = false;
+      const settle = (): void => {
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+      };
+      const done = (result: ChannelAnswer): void => {
+        settle();
+        resolve(result);
+      };
+      const fail = (error: unknown): void => {
+        settle();
+        reject(error instanceof Error ? error : new HolderError("sealed-holder-channel-failed", "the request failed"));
+      };
       const headers: Record<string, string> = {
         [CHANNEL_MESSAGE_HEADER]: Buffer.from(message, "utf8").toString("base64"),
         [CHANNEL_SIGNATURE_HEADER]: Buffer.from(signature, "utf8").toString("base64"),
@@ -252,8 +300,15 @@ export class HolderClient {
         fail(reason);
       };
       signal.addEventListener("abort", onAbort, { once: true });
+      // An abort between the connect and here fired no listener: settle it now, or nothing would.
+      if (signal.aborted) onAbort();
+      // Every end of the connection without an answer fails the request, a switch of protocols included.
       socket.once("close", () => {
-        signal.removeEventListener("abort", onAbort);
+        if (!settled) fail(new HolderError("sealed-holder-channel-failed", "the host closed the connection without an answer"));
+      });
+      req.on("upgrade", (_res, upgraded) => {
+        upgraded.destroy();
+        fail(new HolderError("sealed-holder-channel-failed", "the host switched protocols"));
       });
       req.on("timeout", () => {
         if (!unread("slow")) req.destroy(new HolderError("sealed-holder-channel-failed", "the host did not answer in time"));
@@ -276,7 +331,8 @@ export type ChannelPort = Pick<HolderClient, "request" | "postFrame">;
  * flight and a hello never pass each other. `chains`, the relay, `verify`, `integrity` and the attestations stay on the
  * plain client: a decision asks the integrity gate in its own turn while a hello waits in this queue for that turn, so
  * the gate's request in this queue would wait for itself. The re-seal of 4j-3 stays on the plain client for the same
- * reason: each item holds a turn of the decisions' queue while it sends.
+ * reason: each item holds a turn of the decisions' queue while it sends. The plain client holds one place for every request
+ * of the holder, this queue's included, so none of them meets another at the host (#417).
  */
 export class ChannelQueue implements ChannelPort {
   private readonly turn = new SerialWriter();
