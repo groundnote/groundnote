@@ -146,6 +146,19 @@ describe("architecture", () => {
     expect(files.filter((file) => (graph.get(file) ?? []).includes(sample))).toEqual(["src/main.ts"]);
   });
 
+  it("AT2c, D465: the discard policy is applied from the ops wiring in src/main.ts alone; a person attests it there or on the approval page, never on MCP", () => {
+    const apply = "src/decision/discard-apply.ts";
+    const attest = "src/decision/discard-attest.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(apply);
+    expect(closure(graph, files.filter(isMcp))).not.toContain(attest);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(apply);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(apply))).toEqual(["src/main.ts"]);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(attest)).sort()).toEqual(["src/approval/discard-routes.ts", "src/main.ts"]);
+    // The apply rejects through decide() as the attesting person; it never adopts (invariant 12).
+    expect(graph.get(apply) ?? []).toContain("src/decision/decide.ts");
+    expect(filesContaining(/\badopt\(/).filter((file) => file === apply || file === attest || file === "src/decision/policy/discard-match.ts")).toEqual([]);
+  });
+
   it("AT1, D393: the expiry is reached from the tick in src/main.ts, never from src/mcp/**; the approval page only restores", () => {
     const expire = "src/decision/policy/expire.ts";
     expect(closure(graph, files.filter(isMcp))).not.toContain(expire);
@@ -255,7 +268,9 @@ describe("architecture", () => {
     // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
     // §17.6 V3c: so does rule_attest, after the person's own answer in the client (AT1).
     const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
-    expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file))).toEqual([]);
+    // D465: the composition root wires the discard policy (its attestation and its apply) and nothing else of the person path.
+    expect((graph.get("src/main.ts") ?? []).filter(isPersonPath).sort()).toEqual(["src/decision/discard-apply.ts", "src/decision/discard-attest.ts"]);
+    expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file) && file !== "src/main.ts")).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
     for (const attester of ["src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]) {
       expect((graph.get(attester) ?? []).filter(isPersonPath), attester).toEqual(["src/decision/attest.ts"]);
@@ -288,8 +303,14 @@ describe("architecture", () => {
       "src/memory/runtime.ts",
       // D393: the composition root runs the expiry tick, the only caller of expireProposals.
       "src/main.ts",
+      // D465: the discard policy's attestation and apply read its matching, a reader of the classification.
+      "src/decision/discard-attest.ts",
+      "src/decision/discard-apply.ts",
     ]);
     const importers = files.filter((file) => !isPolicy(file) && (graph.get(file) ?? []).some(isPolicy));
+    for (const discard of ["src/decision/discard-attest.ts", "src/decision/discard-apply.ts"]) {
+      expect((graph.get(discard) ?? []).filter(isPolicy), discard).toEqual(["src/decision/policy/discard-match.ts"]);
+    }
     // Structure's classifier reuses the pure secret scan only (AT1c); D434 (16.8 "note scanned"): the note of a sealed
     // operation passes the same scan, so `src/sealed/operations.ts` may reach `secrets.ts` and its ruleset, nothing else.
     const sealedOperations = "src/sealed/operations.ts";
@@ -441,6 +462,20 @@ describe("architecture", () => {
       expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([sampleWriter]);
     }
     expect(filesContaining(writerOf("decision"))).not.toContain(sampleWriter);
+    // D465: the person's writer of the policy, its attestation and revocation; the apply's journal; neither writes a
+    // decision or a version itself (the apply rejects through decide()).
+    const discardAttest = "src/decision/discard-attest.ts";
+    const discardApply = "src/decision/discard-apply.ts";
+    for (const table of ["discard_policy", "discard_policy_attestation", "discard_policy_revocation"]) {
+      expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([discardAttest]);
+    }
+    for (const table of ["discard_policy_run", "discard_policy_rejection"]) {
+      expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([discardApply]);
+    }
+    for (const writer of [discardAttest, discardApply, "src/decision/policy/discard-match.ts"]) {
+      expect(filesContaining(writerOf("decision")), writer).not.toContain(writer);
+      expect(filesContaining(writerOf("rule_version")), writer).not.toContain(writer);
+    }
 
     const decisionAllowed = new Set(["src/decision/decide.ts", adopt, retract]);
     expect(filesContaining(writerOf("decision")).filter((file) => !decisionAllowed.has(file) && !isMigration(file))).toEqual([]);

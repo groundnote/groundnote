@@ -907,3 +907,61 @@ Each slice ends green on `pnpm lint && pnpm typecheck && pnpm test`, one commit 
 | 4 | Sensitive classes and their keyword lists (§5.3)? | The four classes `personal-data`, `legal`, `pricing`, `access` stay (D80). |
 | 5 | Structure adoption in A/B and holding large moves as requests? | Built: [structure-adoption.md](structure-adoption.md) (D141–D150 replace D83). |
 | 6 | Retract by service tokens: restrict to persons? | Stays allowed (§8, M8). It reaches only rules the policy adopted automatically (`409 not-auto-adopted` otherwise, D85), always writes a new `superseded` version and a `retract` decision naming the grant, and is visible in the audit: the rule page history, the retracts on `/approval/auto` and the export history. |
+
+## 17. Discard policy (D465, #412)
+
+A person decides a **rule** for a backlog once, and the instance applies it: a discard policy rejects held proposals
+whose first mandatory exception is `volume` (more than `MAX_ENTRIES_PER_SOURCE` entries from one source). It is the
+form of the bulk reject of §10 (`POST /v1/rules/bulk-decision`, invariant 12 of architecture.md) that needs no click
+per batch; like it, it **only rejects and never adopts**.
+
+1. **Filter, declarative and narrow** (`DiscardFilter`, `src/trust/discard-schemas.ts`): `exception` = `volume`
+   (mandatory, the only value in v1), optional `source_ids` (1–200 stored source ids), `source_kind`, `proposal_kind`,
+   `extracted_before` (a zone day: the proposal's version 1 was stored before its start). `action` = `reject`, the only
+   value. No free text, no match on statement, quote or any other content. The hash `policy_sha256` covers the scope and
+   the filter (source ids sorted).
+2. **The first exception is computed when the policy is read** (way B of #404, D464): `classifyRow` of the trust
+   follow-up (current ruleset, the scope's current settings, the kept exceptions of `withKeptExceptions`); the stored
+   classification is never read. A proposal whose current first exception is another one is left alone
+   (`exception-changed`), also when its stored one was `volume`.
+3. **Draft, then the person attests.** A draft (`groundnote approval discard-policy draft …`, ops access) rejects
+   nothing. Only a person attests it, through `attestDiscardPolicy` (`src/decision/discard-attest.ts`), the one function
+   every person channel calls: the ops route behind the CLI at a terminal with the scope typed (stdin, stdout and stderr a
+   terminal, as `rule attest`), the approval page `/approval/discard-policies?scope=<s>` with CSRF and the right `decide`,
+   and a spoken yes of the voice path later (E-029; the function takes a person grant, `via: "voice"`). A grant that is
+   no person's, or an e-mail of `access.agent_emails`, is `403 not-a-person`; agents never attest or revoke (AGENTS.md).
+4. **The count the person saw.** Attesting names `policy_sha256` and the `dry_run_count` of the preview the person read
+   (`GET /ops/approval/:scope/discard-policies/:id`, the page). In the transaction of the attestation the count is
+   computed again; another number is `409 dry-run-mismatch` (the current count in the answer), another hash `409
+   policy-changed`. `discard_policy_attestation` stores `person:N`, the e-mail, the channel, the hash, the count and the
+   highest `rule.seq` (`cutoff_seq`). A preview reads at most 5000 candidates (`DISCARD_COUNT_MAX`); a broader policy is
+   `422 too-many-candidates`.
+5. **Expiry 0 days.** A policy matches only proposals whose rule existed at the attestation (`rule.seq <= cutoff_seq`,
+   also a trigger of the journal); a later proposal, of the same source too, never matches. A proposal with a version
+   written after the attestation by anything but the policy's own content-identical copies (`changed_by` `policy@*`)
+   is left alone (`changed-since-attestation`).
+6. **Apply** (`applyDiscardPolicies`, `src/decision/discard-apply.ts`): on the hourly tick (`startDiscardTimer`, one page
+   of 200 per active policy and scope, from where the previous tick stopped) or `groundnote approval discard-policy apply
+   <scope> [--dry-run] [--after <seq>]`. The candidates are the selection of the trust follow-up (open, never decided, not
+   waiting, not erased) within the filter. Left alone: a proposal a person asked about (`trust_ask` by `person:*`, open
+   or closed: `person-ask`), a commitment with a due date (`commitment-due`, as in §10), and 2 and 5 above. Each match is
+   rejected through `decide()` as the attesting person (`decided_by` `person:N`, `decided_by_identity` the e-mail,
+   `reason` `discard-policy:<id>`): one `decision`, one `rejected` version, one `rejected_fts` row, and one
+   `discard_policy_rejection` row of the page's `discard_policy_run` (`started_by` `ops`·`tick`). A page that rejects
+   nothing stores no run. **Daily limit**: 1000 rejections by discard policies per scope file and zone day
+   (`DISCARD_DAILY_LIMIT`); the page stops with `stopped: "daily-limit"`. The apply stops a policy whose attesting grant
+   is no longer an active person grant with `decide` in the scope (`attester-inactive`). A **dry run** reads the same
+   pages in one transaction and rolls them back, the process log silent: it stores and logs nothing (`run: null`).
+7. **Visible and reversible.** The weekly list (`WeeklyList.discard_policies`: per policy its state and rejections, in
+   all and in the window) and `doctor` (`approval-discard`, per attested policy the rejected count) show it.
+   `groundnote approval discard-policy revoke <scope> <id> --as <email>` (terminal, scope typed) or the page revokes it
+   (`revokeDiscardPolicy`, a person only): no run of a revoked policy is stored (trigger). What it rejected stays a
+   person's rejection like any other: the statement can be proposed again, and the source re-extracted.
+
+Schema: scope migration 0068 (`discard_policy`, `discard_policy_attestation`, `discard_policy_revocation`,
+`discard_policy_run`, `discard_policy_rejection`; append-only, exported, kept by a redaction like `decision`: ids, enums,
+a hash, counts, times and the person's grant and e-mail, no text of a rule or a source). Triggers: an attestation names
+the stored hash of its policy; a journal row names a `reject` of the attesting person with the reason
+`discard-policy:<id>` and a `rejected` version, of a rule at most `cutoff_seq`, of a policy not revoked. Writers:
+`discard-attest.ts` (policy, attestation, revocation), `discard-apply.ts` (run, rejection; reached from `src/main.ts`
+alone, AT2c); neither writes a `decision` or `rule_version` row itself (AT3).

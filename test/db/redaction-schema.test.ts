@@ -54,6 +54,13 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   auto_sample: ["week", "drawn_at"],
   auto_sample_item: ["rule_id"],
   sample_brake_release: ["released_at", "released_by", "released_by_identity", "reason"],
+  // D465: the discard policies, the person's attestation and revocation, the runs and their rejections; ids, enums, a
+  // hash, counts, times and the person's grant and e-mail as in `decision`, no text of a rule or a source.
+  discard_policy: ["drafted_at", "exception", "source_ids", "source_kind", "proposal_kind", "extracted_before", "action", "policy_sha256"],
+  discard_policy_attestation: ["attested_at", "attested_by", "attested_by_identity", "via", "policy_sha256"],
+  discard_policy_revocation: ["revoked_at", "revoked_by", "revoked_by_identity", "via"],
+  discard_policy_run: ["started_at", "started_by"],
+  discard_policy_rejection: ["rule_id"],
   secret_finding: ["source_id", "ruleset", "patterns", "grant_id", "channel", "found_at"],
   redaction: ["id", "target", "category", "decided_by", "decided_by_identity", "redacted_at"],
   redaction_seal: [],

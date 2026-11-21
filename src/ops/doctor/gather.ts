@@ -12,7 +12,7 @@ import { FeedersStatus, GrantList, NotionVerification, OpsStatus, type Finding, 
 import { checkAgentGrants, checkMcpReleaseGrants, GRANTS_UNKNOWN_SHAPE } from "./grant-checks.js";
 import type { z } from "zod";
 import { detectAtRest } from "./at-rest.js";
-import { checkAutoSample, checkInternalParticipants, checkOperatorMailboxes, checkProposalExpiry, checkSampleBrake } from "./approval-checks.js";
+import { checkAutoSample, checkDiscardPolicies, checkInternalParticipants, checkOperatorMailboxes, checkProposalExpiry, checkSampleBrake } from "./approval-checks.js";
 import { checkFeeders } from "./feeder-checks.js";
 import {
   checkAtRest,
@@ -533,6 +533,7 @@ export async function gatherFindings(io: GatherIo): Promise<Finding[]> {
     host ? checkProposalExpiry(ops.status) : skip("approval-expiry", NO_HOST),
     host ? checkAutoSample(ops.status) : skip("approval-sample", NO_HOST),
     host ? checkSampleBrake(ops.status) : skip("approval-brake", NO_HOST),
+    host ? checkDiscardPolicies(ops.status) : skip("approval-discard", NO_HOST),
     ...checkMemory(await memoryFacts(io, ops.status, feederStatus)),
     ...(await sealedFindings(io, host, config, ops.status)),
     ...(await grantFindings(io, host, ops.status)),

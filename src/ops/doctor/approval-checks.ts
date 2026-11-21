@@ -84,3 +84,11 @@ export function checkSampleBrake(status: OpsStatus | undefined): Finding {
     "look at the wrong items on /approval/asks and fix the approval settings; only the operator, in person at their own terminal, releases it (groundnote approval brake release <scope> --as <email> --reason <text>)",
   );
 }
+
+/** `approval-discard` (D465): per attested discard policy of an open scope, how many proposals it rejected; informs, never fails. */
+export function checkDiscardPolicies(status: OpsStatus | undefined): Finding {
+  if (status === undefined) return skip("approval-discard", "the service did not answer (see ops-listener)");
+  const policies = status.scopes.flatMap((s) => (s.discard_policies ?? []).filter((p) => p.state !== "draft").map((p) => ({ scope: s.scope, ...p })));
+  if (policies.length === 0) return skip("approval-discard", "no attested discard policy");
+  return ok("approval-discard", policies.map((p) => `${p.scope} policy ${String(p.id)} (${p.state}) rejected ${String(p.applied)}`).join(", "));
+}

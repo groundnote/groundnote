@@ -33,7 +33,7 @@ export type PairReading = Pick<TrustRerunContext, "now" | "search" | "approval" 
  * not replaced, not expired, D393), never decided, never anything but proposed, not waiting for the judge, not replacing
  * another rule, not erased. Shared by `openProposals` and `followable`.
  */
-const FOLLOWED = `c.supersedes IS NULL
+export const FOLLOWED = `c.supersedes IS NULL
           AND NOT EXISTS (SELECT 1 FROM rule_version o WHERE o.rule_id = r.id AND o.status <> 'proposed')
           AND NOT EXISTS (SELECT 1 FROM decision d WHERE d.rule_id = r.id)
           AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = r.id)
@@ -177,7 +177,8 @@ function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | un
     | undefined;
 }
 
-function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): Classification {
+/** The classification of `row` under the current ruleset with the kept exceptions (D455), never stored; shared with the discard policy (D465). */
+export function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): Classification {
   const classification = classify(db, requestOf(scope, row), {
     ruleId: row.rule_id,
     replaces,

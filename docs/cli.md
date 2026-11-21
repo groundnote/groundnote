@@ -88,6 +88,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `trust rerun` | `POST /ops/trust/:scope/rerun` | ops token | ops |
 | `approval rerun` | `POST /ops/approval/:scope/rerun` | ops token | ops |
 | `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
+| `approval discard-policy draft\|list\|attest\|revoke\|apply` | `/ops/approval/:scope/discard-policies…` (D465) | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -361,6 +362,30 @@ release it engages again at the next verdict that trips it. While no brake is en
 `brake-not-engaged`. Judge the
 sample on `/approval/asks?scope=<scope>` ("Right" or "Wrong"); `doctor` warns on `approval-sample` while an item is open
 longer than 14 days and fails on `approval-brake` while a brake is engaged.
+
+### `approval discard-policy`
+
+```
+groundnote approval discard-policy draft <scope> [--source <id>]... [--source-kind <kind>] [--kind <kind>] [--extracted-before <YYYY-MM-DD>] [--json]
+groundnote approval discard-policy list <scope> [--json]
+groundnote approval discard-policy attest <scope> <id> --as <email> [--json]
+groundnote approval discard-policy revoke <scope> <id> --as <email> [--json]
+groundnote approval discard-policy apply <scope> [--dry-run] [--after <seq>] [--json]
+```
+
+The discard policy a person attests once (approval-modes.md §17, D465) through `/ops/approval/:scope/discard-policies`.
+It rejects held proposals whose first mandatory exception is `volume` under the current ruleset, never adopts. `draft`
+stores a filter (`--source` repeatable, up to 200 source ids; `--source-kind`; `--kind`; `--extracted-before` a zone day);
+it rejects nothing. `attest` shows the policy, what it leaves alone and its dry-run count now, asks you to type the scope,
+and sends back the hash and the count you saw: a count that moved since is refused with `dry-run-mismatch`. Only the
+operator runs `attest` and `revoke`, in person at their own terminal: stdin, stdout and stderr must be a terminal, also
+with `--json` (exit 64 `attest-needs-terminal`, `revoke-needs-terminal`); `--as` names your own person grant with
+`decide`, an agent application's e-mail is refused. The approval page `/approval/discard-policies?scope=<scope>` offers
+the same attestation and revocation. An attested policy matches only proposals that existed when it was attested.
+`apply` reads one page of 200 per active policy (`--after` the `next_after` of the previous run) and rejects each match
+as a decision in the attesting person's name with the reason `discard-policy:<id>`; at most 1000 per scope and zone day.
+The hourly tick runs it too. `--dry-run` stores and logs nothing. `revoke` stops a policy; what it rejected stays.
+`trust weekly` and `doctor` (`approval-discard`) show what each policy rejected.
 
 ### `entity …`
 

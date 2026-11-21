@@ -28,6 +28,7 @@ import { registerExtraction } from "./routes/extraction.js";
 import { handoffRoutes } from "./routes/handoff.js";
 import { knowledgeRoutes } from "./routes/knowledge.js";
 import { ASK_DISMISS_PATH, ASKS_PAGE_PATH, registerAskPages } from "../approval/ask-routes.js";
+import { DISCARD_ACTION_PATH, registerDiscardPages } from "../approval/discard-routes.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
 import { approvalErrorPage, BULK_DECISION_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
@@ -184,7 +185,7 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
     if (caller.channel !== "approval" || path === ASKS_PAGE_PATH) return requests;
-    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path) || ASK_DISMISS_PATH.test(path)) return decisions;
+    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path) || ASK_DISMISS_PATH.test(path) || DISCARD_ACTION_PATH.test(path)) return decisions;
     return EXPORT_PATH.test(path) ? exports : undefined;
   };
   return async (c, next) => {
@@ -270,6 +271,7 @@ export function createApp(deps: AppDeps): App {
   registerRedactions(app, routeDeps);
   registerApproval(app, routeDeps);
   registerAskPages(app, routeDeps, memory.gate);
+  registerDiscardPages(app, routeDeps, memory.gate);
   registerRedactionPages(app, routeDeps);
   registerIdentityPages(app, routeDeps);
   registerExpiredPages(app, routeDeps);

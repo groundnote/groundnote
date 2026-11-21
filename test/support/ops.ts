@@ -17,6 +17,11 @@ import type { KeyholderChannelView } from "../../src/sealed/channel.js";
 import { openStores, tempDir, type Stores } from "./db.js";
 import { randomSecret } from "./secrets.js";
 import { releaseBrake } from "../../src/decision/policy/sample.js";
+import { parseConfig } from "../../src/config/file.js";
+import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
+import { searchSettings } from "../../src/domain/rules.js";
+import { discardOps } from "../../src/main.js";
+import { validConfig } from "./config.js";
 
 export interface OpsFixture {
   app: Hono;
@@ -51,6 +56,8 @@ export interface OpsFixtureOptions {
   approvalRerun?: OpsDeps["trust"]["approvalRerun"];
   /** The release of the sample brake behind `POST /ops/approval/:scope/brake/release`; by default the real writer. */
   releaseBrake?: OpsDeps["trust"]["releaseBrake"];
+  /** The discard policy behind `/ops/approval/:scope/discard-policies`; by default the real writers without an approval block. */
+  discard?: OpsDeps["trust"]["discard"];
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -100,6 +107,15 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
         ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, next_after: null })),
       releaseBrake: options.releaseBrake ?? releaseBrake,
       agentEmails: options.agentApplicationEmails ?? new Set(),
+      discard:
+        options.discard ??
+        discardOps({
+          follow: () => ({ now: now(), search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger((line) => logs.push(line)), absorb: absorbCorroborating, agentEmails: new Set() }),
+          lexical: DEFAULT_OPTIONS,
+          approval: undefined,
+          ops: stores.ops,
+          agentEmails: options.agentApplicationEmails ?? new Set(),
+        }),
     },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),
