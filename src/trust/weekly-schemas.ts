@@ -63,6 +63,18 @@ export const BrakeState = z
   .strict();
 export type BrakeState = z.infer<typeof BrakeState>;
 
+/** A discard policy of one scope (approval-modes.md §17, D465): its state and the proposals it rejected, in all and in the window. */
+export const DiscardApplied = z
+  .object({
+    scope: ScopeName,
+    id: z.number().int().positive(),
+    state: z.enum(["draft", "withdrawn", "active", "revoked"]),
+    applied: z.number().int().nonnegative(),
+    applied_since: z.number().int().nonnegative(),
+  })
+  .strict();
+export type DiscardApplied = z.infer<typeof DiscardApplied>;
+
 export const WeeklyList = z
   .object({
     since: Instant,
@@ -72,6 +84,8 @@ export const WeeklyList = z
     // The newest sample of each scope file: at most 50 a scope, 20 scope files a call (D458).
     sample: z.array(SampleItem).max(1000),
     brakes: z.array(BrakeState),
+    /** The discard policies of the scope files (D465); absent from a service before them. */
+    discard_policies: z.array(DiscardApplied).optional(),
   })
   .strict();
 export type WeeklyList = z.infer<typeof WeeklyList>;

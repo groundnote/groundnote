@@ -498,10 +498,11 @@ function rejectedSimilar(page: RulePage, zone: string): Html {
 <ul class="list">${page.rejectedSimilar.map((r) => rejectedItem(r, zone))}</ul></section>`;
 }
 
-/** Who decided: a person by e-mail, a service by its label, the policy by its ruleset. */
+/** Who decided: a person by e-mail, a service by its label, the policy by its ruleset, a discard policy with its attester. */
 function decidedBy(d: DecisionView, viewer: Viewer): string {
   if (d.origin === "auto") return d.decidedBy;
-  return d.identity ?? viewer.grantLabel(d.decidedBy);
+  const person = d.identity ?? viewer.grantLabel(d.decidedBy);
+  return d.discardPolicy === null ? person : `Discard policy ${String(d.discardPolicy)}, attested by ${person}`;
 }
 
 const ORIGIN_LABEL: Readonly<Record<DecisionView["origin"], string>> = { grant: "A grant", auto: "The policy, without a person" };
@@ -512,7 +513,7 @@ function history(page: RulePage, viewer: Viewer): Html {
     page.decisions.length === 0
       ? html`<p class="meta">No decisions yet.</p>`
       : html`<div class="scroll"><table><caption class="meta">Decisions</caption><thead><tr><th scope="col">Decision</th><th scope="col">On version</th><th scope="col">By</th><th scope="col">Origin</th><th scope="col">Mode</th><th scope="col">When</th><th scope="col">Reason</th></tr></thead><tbody>${page.decisions.map(
-          (d) => html`<tr data-origin="${d.origin}"><td>${DECISION_LABEL[d.kind]}</td><td class="num">${d.version}</td><td>${decidedBy(d, viewer)}</td><td>${ORIGIN_LABEL[d.origin]}</td><td>${d.mode ?? "none"}</td><td>${when(d.decidedAt, zone)}</td><td>${d.reason ?? ""}</td></tr>`,
+          (d) => html`<tr data-origin="${d.origin}"><td>${DECISION_LABEL[d.kind]}</td><td class="num">${d.version}</td><td>${decidedBy(d, viewer)}</td><td>${d.discardPolicy === null ? ORIGIN_LABEL[d.origin] : "A discard policy the person attested"}</td><td>${d.mode ?? "none"}</td><td>${when(d.decidedAt, zone)}</td><td>${d.reason ?? ""}</td></tr>`,
         )}</tbody></table></div>`;
   return html`<section aria-labelledby="history"><h2 id="history">History</h2>
 <div class="scroll"><table><caption class="meta">Versions</caption><thead><tr><th scope="col">Version</th><th scope="col">State</th><th scope="col">Statement</th><th scope="col">Why</th><th scope="col">When</th></tr></thead><tbody>${page.versions.map(

@@ -207,6 +207,16 @@ export function grantExpired(grant: Grant, now: Date): boolean {
 }
 
 /**
+ * Whether the person grant `grant` (id and e-mail as stored at an attestation) is still an active person grant with
+ * `decide` in `scope`, never an agent application's e-mail (D431): what an attested discard policy runs on (D465).
+ */
+export function personStillDecides(grants: readonly Grant[], grant: { id: string; identity: string }, scope: string, now: Date, agentEmails: ReadonlySet<string>): boolean {
+  const held = grants.find((g) => g.id === grant.id);
+  if (held?.kind !== "person" || !held.active || held.identity !== grant.identity) return false;
+  return !grantExpired(held, now) && held.rights.includes("decide") && held.scopes.includes(scope) && !agentEmails.has(held.identity.toLowerCase());
+}
+
+/**
  * Step 1: a verified credential (or none) → the caller with its active grant. `agentApplicationEmails` are the
  * e-mails of `access.agent_emails` (D431): such a person proposes on `mcp` but never decides on `approval`.
  */
