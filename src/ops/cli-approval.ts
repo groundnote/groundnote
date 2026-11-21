@@ -9,7 +9,8 @@ import { EXIT_NEEDS_TERMINAL } from "./cli-trust.js";
 /**
  * `groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]` (approval-modes.md §2, third exception, D455):
  * the open proposals of one scope that were never decided are classified again under its current settings, through the
- * ops route. `--dry-run` stores nothing and names what the real run of the same page would adopt.
+ * ops route. `--dry-run` stores nothing and names what the real run of the same page would adopt, and for the held ones
+ * their reasons under the current ruleset (D464).
  */
 const approvalRerun: OpsHandler = async (args, io, ops) => {
   const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, after: { type: "string" }, "dry-run": { type: "boolean" } } });
@@ -28,6 +29,10 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     for (const ref of answer.adopted) io.stdout(`${verb} ${visible(ref)}\n`);
     for (const [basis, count] of Object.entries(answer.adopted_by)) io.stdout(`by ${visible(basis)}: ${String(count)}\n`);
     for (const [basis, count] of Object.entries(answer.held)) io.stdout(`held ${String(count)}: ${visible(basis)}\n`);
+    // The held proposals' reasons under the current ruleset; their stored classification keeps the old ones (D464).
+    for (const [exception, count] of Object.entries(answer.held_exceptions)) io.stdout(`now held ${String(count)}: exception ${visible(exception)}\n`);
+    if (answer.held_without_exception > 0) io.stdout(`now held ${String(answer.held_without_exception)}: no exception\n`);
+    for (const [pattern, count] of Object.entries(answer.held_patterns)) io.stdout(`now held ${String(count)}: pattern ${visible(pattern)}\n`);
   });
   return EXIT.ok;
 };

@@ -82,6 +82,9 @@ describe("a proposal the quote judge held stays with a person (security review S
         await heldForQuoteSupport(db, config, verdict);
         const answer = rerunApproval(db, "acme", context(config), { after: 0, dryRun: false, startedBy: "ops" });
         expect(answer).toMatchObject({ examined: 1, adopted: [], held: { "exception:quote-support": 1 } });
+        // D464: the kept exception counts among the current reasons, though no later classification computes it.
+        expect(answer.held_exceptions["quote-support"]).toBe(1);
+        expect(answer.held_without_exception).toBe(0);
         expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
       });
 

@@ -304,3 +304,97 @@ describe("approval rerun: review and security of #404 PR 2", () => {
     expect(s.logs.filter((line) => line.includes("release-probe"))).toHaveLength(2);
   });
 });
+
+describe("approval rerun: the held proposals' current reasons (#404 way B, D464)", () => {
+  const total = (counts: Record<string, number>): number => Object.values(counts).reduce((a, b) => a + b, 0);
+  const RED: QualityGatePort = { isBlocked: () => false, adoptionPaused: () => true, proactivePaused: () => false, red: () => [] };
+
+  /** A commitment with a due date whose stored classification is an older ruleset's: held as `uncertain` for a digit run. */
+  function heldUnderOldRuleset(s: Scope): string {
+    const debtor = `entity/${seedEntity(s.db, { name: "Lager Nord", type: "department" })}`;
+    const id = addRule(s.db, {
+      status: "proposed",
+      kind: "commitment",
+      statement: "Das Lager Nord schickt die Liste der Kartongrößen.",
+      sourceId: MAIL,
+      quote: DEADLINE,
+      timestampS: null,
+      details: { debtor, creditor: null, due: "2026-12-01", due_basis: "stated", state: "open" },
+    });
+    insert(s.db, "classification", {
+      rule_id: id,
+      version: 1,
+      ruleset: "r1",
+      mode: "manual",
+      classes: "[]",
+      exceptions: '["uncertain"]',
+      patterns: '["digit-run"]',
+      detector: "[]",
+      sender: "internal",
+      sender_basis: "internal-domain",
+      model: null,
+      outcome: "review",
+      reasons: '["exception:uncertain"]',
+      basis: "exception:uncertain",
+      classified_at: NOW.toISOString(),
+    });
+    return id;
+  }
+
+  it("counts the exceptions of the current ruleset: a proposal held as uncertain under the old one counts without it", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s);
+    const before = allCounts(s.db);
+    const dry = rerun(s, approval("autonomous"), { dryRun: true });
+    expect(allCounts(s.db)).toEqual(before);
+    expect(s.logs).toEqual([]);
+    expect(dry.held).toEqual({ "mode-hold:due": 1 });
+    expect(dry.held_exceptions).toEqual({});
+    expect(dry.held_without_exception).toBe(1);
+    expect(dry.held_patterns).toEqual({ "due@P": 1 });
+    // The stored classification keeps the old reasons until the version is stored again (Weg A is not built).
+    rerun(s, approval("autonomous"));
+    expect(s.db.prepare("SELECT exceptions FROM classification WHERE rule_id = ?").pluck().all(old)).toEqual(['["uncertain"]']);
+  });
+
+  it("the counts add up to held, ids and numbers only; the real run counts the same and writes nothing more", () => {
+    const s = scope();
+    backlog(s);
+    heldUnderOldRuleset(s);
+    const dry = rerun(s, approval("autonomous"), { dryRun: true });
+    expect(dry.held).toEqual({ "exception:payment": 1, "mode-hold:due": 2 });
+    // The payment proposal raises both, and counts under each.
+    expect(dry.held_exceptions).toEqual({ payment: 1, uncertain: 1 });
+    expect(dry.held_without_exception).toBe(2);
+    // One count per held proposal: those held for an exception raise at least that one, the others none.
+    const forException = Object.entries(dry.held).filter(([basis]) => basis.startsWith("exception:"));
+    expect(total(Object.fromEntries(forException)) + dry.held_without_exception).toBe(total(dry.held));
+    for (const [basis, n] of forException) expect(dry.held_exceptions[basis.slice("exception:".length)]).toBeGreaterThanOrEqual(n);
+    expect(total(dry.held)).toBe(dry.examined - dry.adopted.length);
+    for (const id of Object.keys(dry.held_patterns)) expect(id).toMatch(/^[a-z0-9:@-]+$/i);
+    const real = rerun(s, approval("autonomous"));
+    expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
+    expect(s.db.prepare("SELECT count(*) FROM rule_version WHERE reason = 'policy-rerun:reclassify'").pluck().get()).toBe(2);
+  });
+
+  it("every exception of one proposal counts, not only the first", () => {
+    const s = scope();
+    filed(s, proposal("Zahlungen für Haken gehen auf das bekannte Konto.", PAYMENT), RED);
+    const dry = rerun(s, approval("autonomous"), { dryRun: true });
+    expect(dry.held).toEqual({ "exception:payment": 1 });
+    expect(dry.held_exceptions).toEqual({ payment: 1, uncertain: 1, "quality-gate": 1 });
+    expect(dry.held_without_exception).toBe(0);
+  });
+
+  it("review R4: a dismissed proposal is held as ask-dismissed and still counts its exceptions, outside the sum of exception bases", () => {
+    const s = scope();
+    const id = filed(s, proposal("Zahlungen für Haken gehen auf das bekannte Konto.", PAYMENT));
+    const asked = openAsk(s.db, { ruleId: id, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Regel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    expect(dismissAsk(s.db, asked.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    const dry = rerun(s, approval("autonomous"), { dryRun: true });
+    expect(dry.held).toEqual({ "ask-dismissed": 1 });
+    expect(dry.held_exceptions).toEqual({ payment: 1, uncertain: 1 });
+    expect(dry.held_without_exception).toBe(0);
+  });
+});

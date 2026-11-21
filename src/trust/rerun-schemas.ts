@@ -40,6 +40,15 @@ export const ApprovalRerunAnswer = z
     adopted_by: z.record(z.string(), z.number().int().positive()),
     /** Per basis of the resolution a proposal stays with (`exception:payment`, `open-conflict`, `mode-hold:due` …). */
     held: z.record(z.string(), z.number().int().positive()),
+    /**
+     * Per mandatory exception, the held proposals whose classification under the current ruleset raises it (D464): every
+     * exception of a proposal counts, so one proposal may count under several. Computed by the run, never stored.
+     */
+    held_exceptions: z.record(z.string(), z.number().int().positive()),
+    /** Held proposals whose current classification raises no exception (held by mode, a class, a conflict, a dismissal …). */
+    held_without_exception: z.number().int().nonnegative(),
+    /** Per pattern id of the current classification (`digit-run`, `foreign-letter`, `due@P`, `<id>@S` …), the held proposals that raise it. */
+    held_patterns: z.record(z.string(), z.number().int().positive()),
     /** More open proposals than one run reads: the `after` of the next run, else null. */
     next_after: z.number().int().positive().nullable(),
   })

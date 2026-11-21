@@ -4,6 +4,7 @@ import type { Logger } from "../../log.js";
 import { sourceKindOf } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
+import type { Classification } from "./classify.js";
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
@@ -56,7 +57,20 @@ export function rerunApproval(db: Db, scope: string, context: TrustRerunContext,
 function page(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
   const { mode } = effectivePolicy({ approval: context.approval }, scope);
   const run = request.dryRun ? null : startRun(db, request, mode, context.now);
-  const answer: ApprovalRerunAnswer = { scope, mode, run, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, next_after: null };
+  const answer: ApprovalRerunAnswer = {
+    scope,
+    mode,
+    run,
+    dry_run: request.dryRun,
+    examined: 0,
+    adopted: [],
+    adopted_by: {},
+    held: {},
+    held_exceptions: {},
+    held_without_exception: 0,
+    held_patterns: {},
+    next_after: null,
+  };
   const rows = openProposals(db, request.after, null);
   const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
@@ -91,6 +105,7 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
       const [reason] = outcome.reasons;
       if (reason === undefined) throw new Error(`${row.rule_id} held without a reason`);
       answer.held[reason] = (answer.held[reason] ?? 0) + 1;
+      if (outcome.classification !== undefined) countCurrent(answer, outcome.classification);
       continue;
     }
     answer.adopted.push(outcome.ref);
@@ -99,6 +114,17 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
   if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
   if (braked.brake !== null) context.log.info("approval-brake", { scope, ...braked.brake });
   return answer;
+}
+
+/**
+ * The held proposal's reasons under the current ruleset (D464): every exception and pattern id of the classification this
+ * page computed, which a held proposal never stores, so its stored classification and the approval page keep the reasons
+ * of the version's own classification. Ids and counts only, never text.
+ */
+function countCurrent(answer: ApprovalRerunAnswer, classification: Classification): void {
+  if (classification.exceptions.length === 0) answer.held_without_exception += 1;
+  for (const exception of classification.exceptions) answer.held_exceptions[exception] = (answer.held_exceptions[exception] ?? 0) + 1;
+  for (const pattern of new Set(classification.patterns)) answer.held_patterns[pattern] = (answer.held_patterns[pattern] ?? 0) + 1;
 }
 
 /**
