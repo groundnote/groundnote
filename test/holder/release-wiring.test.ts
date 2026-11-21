@@ -389,19 +389,23 @@ describe("the holder's one place on the host (#417)", () => {
   it("the long poll holds no place while the host holds it: the relay and the verify of a round go through before it answers", async () => {
     const p = await placed([]);
     let answered = false;
-    const polled = p.plain.request("GET", pollPath(p.state, 3)).then((answer) => {
+    // A wait of 15 s keeps the poll open well past the relay and the verify, also on a loaded machine.
+    const polled = p.plain.request("GET", pollPath(p.state, 15)).then((answer) => {
       answered = true;
       return answer;
     });
     // Past the host's check of the poll: from here the host holds no place for it.
-    await vi.waitFor(() => {
-      expect(polls(p)).toHaveLength(1);
-    });
+    await vi.waitFor(
+      () => {
+        expect(polls(p)).toHaveLength(1);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
     expect(busy(await p.plain.request("GET", RELAY_PATH))).toBe(false);
     expect(busy(await p.plain.request("GET", VERIFY_PATH, undefined, undefined, VERIFY_ANSWER))).toBe(false);
     expect(answered).toBe(false);
     expect((await polled).status).toBe(204);
-  });
+  }, 60_000);
 
   it("the long poll waits for a place another request holds and goes only once that one is answered", async () => {
     const p = await placed([RELAY_PATH]);
@@ -418,6 +422,14 @@ describe("the holder's one place on the host (#417)", () => {
 });
 
 describe("the expiry read again in the journal line's turn (S2 of the #422 review)", () => {
+  /** The `denied` lines of the state's journal as written. */
+  const deniedLines = (state: OpenedState): unknown[] =>
+    readFileSync(join(state.dir, "journal.jsonl"), "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line): unknown => JSON.parse(line))
+      .filter((line) => typeof line === "object" && line !== null && "kind" in line && line.kind === "denied");
+
   it("a request that expired while its gate waited is denied sealed-release-expired, journaled, and nothing is released", async () => {
     let r: Awaited<ReturnType<typeof rig>> | null = null;
     const made = await rig({
@@ -430,6 +442,7 @@ describe("the expiry read again in the journal line's turn (S2 of the #422 revie
     r = made;
     expect(await made.wiring.toEndpoint(made.task)).toMatchObject({ verdict: "denied", code: "sealed-release-expired" });
     expect(made.state.journal().releaseCount({ op: made.f.op })).toBe(0);
+    expect(deniedLines(made.state)).toEqual([expect.objectContaining({ kind: "denied", release_id: made.task.release_id, reason: "operation", code: "sealed-release-expired" })]);
   });
 
   it("an operation past not_after while the gate waited is denied sealed-operation-expired, and nothing is released", async () => {
@@ -443,5 +456,6 @@ describe("the expiry read again in the journal line's turn (S2 of the #422 revie
     r = made;
     expect(await made.wiring.toEndpoint(made.task)).toMatchObject({ verdict: "denied", code: "sealed-operation-expired" });
     expect(made.state.journal().releaseCount({ op: made.f.op })).toBe(0);
+    expect(deniedLines(made.state)).toEqual([expect.objectContaining({ kind: "denied", release_id: made.task.release_id, reason: "operation", code: "sealed-operation-expired" })]);
   });
 });

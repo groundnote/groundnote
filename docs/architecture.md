@@ -9427,14 +9427,24 @@ release proof was refused as `sealed-integrity-gate`).
   a window, and it is systematic, not chance: a poll that waited for the place starts in the same tick as the next
   request waiting there, and the host checks both at once; any request that starts during the poll's check meets it
   too. Hello, outcome, frame and report never meet it, since they wait in the same turn of `ChannelQueue` as the poll.
-  The release's own gate never does either, since the request loop decides a request only after its poll answered. It
-  meets the round's requests (the round fails and is asked again next poll; the integrity round counts as failed,
-  #414) and the re-seal's: an upload waits `BUSY_WAIT_MS` and is sent again, as 4j-4 decided, while the gate's request
-  of an item, `start`, a skip and `end` have no such wait, so the run ends `halted` (`integrity`, `host`) or
-  `refused`, and the next pin or start takes the rest. Closing the window needs the host to tell the holder when its
-  check of the poll is done, before the poll's answer; the final head cannot go early, since the status (`200` with a
-  task, `204`) is known only after the wait, and an interim `102` or a status sent first would change the channel's
-  contract. Left open for a decision (review of #422, R1).
+  The release's own gate never does either, since the request loop decides a request only after its poll answered.
+- That window is taken as it is for 0.1.0 (decided by the coordinator; the channel's contract stays): closing it needs
+  the host to tell the holder when its check of the poll is done, before the poll's answer, and the final head cannot go
+  early, since the status (`200` with a task, `204`) is known only after the wait; an interim `102` or a status sent
+  first would change the contract. What follows when it is met:
+  - The round's request fails; the round is asked again at the next poll, the integrity round counts as failed (#414).
+  - The re-seal waits `BUSY_WAIT_MS` and sends again, until the run's end, for every request of a run: `start`, an
+    upload, a skip and `end`, and the gate's request before the run and before each item (`integrityGate` names that
+    `busy` apart from `refused`; a release is refused for both). Before each further attempt stop, `fresh` and the gate
+    are read anew, as 4j-4 decided for the uploads. A request answered busy was refused by the host's channel check
+    before any handler ran, so the host took nothing of it; the same statement goes again under a channel message
+    signed anew with a fresh nonce, and the host stores one start, one skip and one end.
+  - Visibility: the host counts each `503 keyholder-busy` per holder (`ChannelPresence.busy`, within 24 hours, at most
+    64, in memory since the service started; the channel check's refusal and the attestation's second place), and
+    `GET /ops/keyholders` and `keyholder list` show it as `busy`. Doctor `sealed-holder-busy` warns from 3 within 24
+    hours: the window is met often, two processes run as one holder, or a stranger's messages name the holder (the
+    count comes before the signature check, so it is a hint, never a verdict). The holder's own log and events name
+    each halt (`holder-channel`, `sealed-reseal-halted`).
 - The integrity request does not go into the turn of `ChannelQueue`, against the first plan of the issue: a decision
   holds the decisions' turn while it asks the gate, and a hello or poll in the channel's turn waits for that turn to read
   its head (w5), so the gate's request there would wait for itself; the re-seal asks the gate inside an item's turn too.
@@ -9442,8 +9452,16 @@ release proof was refused as `sealed-integrity-gate`).
   holds the place waits for another queue, so the place adds no cycle.
 - A request may wait for the place before its check, so the journal line's turn reads the operation's `not_after` and
   the request's `expires_at` again at its own clock (`lateDenial`, S2 of the review of #422): no release passes after
-  either, as SECURITY.md says. Each such denial is journaled as the other late denials are.
-- No request is sent again because of `keyholder-busy`: the holder no longer causes it itself outside the window above.
+  either, as SECURITY.md says. Both denials are journaled in the host's pot (`HOST_CAUSED`, `DENIED_LINES_PER_OP` per
+  code, `POT_LINES_PER_OP` per pot), not among the reserved codes of the other late denials: the host sets `expires_at`
+  and chooses when it hands a request, and it chooses when it sends an operation past its signed `not_after`
+  (`sealed-operation-expired` was host-caused already before the operation's checks). The bound of 306 lines per
+  operation and day stays, since the pot is bounded as a whole.
+- The round waits for the place too: behind at most one request each of the request loop, the re-seal and a release's
+  gate. Usually that is milliseconds. Only a host that holds every request to its deadline makes a round longer than
+  `ROUND_ALIVE_MS` (5 minutes; about 7.5 minutes then, against about 4.5 before #417), and then the dead-man check goes
+  silent, which for such a host is right (taken as it is for 0.1.0, decided by the coordinator).
+- Apart from the re-seal above, no request is sent again because of `keyholder-busy`.
 - Tests: `test/holder/release-wiring.test.ts`, "the holder's one place on the host (#417)": over the real channel
   listener with one place per holder, whose check of the held paths waits, a release while the relay and the `verify`
   of a round are in flight, and one while the outcome of the release before it is in flight, are released and none of
@@ -9452,7 +9470,13 @@ release proof was refused as `sealed-integrity-gate`).
   for a place another request holds. "The expiry read again": a request past `expires_at` and an operation past
   `not_after` while the gate waited are denied (red before). `test/holder/client.timed.test.ts`: a `101` fails at once
   and the next request is answered; a `102` followed by silence on an open socket is cut at the deadline and the next
-  request is answered (the `101` red before: the test timed out).
+  request is answered (the `101` red before: the test timed out); a request whose run ended while it waited for the
+  place is never signed (`signed` called once, for the stalled one; red without the check). `test/holder/reseal.test.ts`,
+  "start, a skip, end and the gate answered 503 keyholder-busy": each is sent again after `BUSY_WAIT_MS` with the same
+  statement, and the host stores one start, skip and end; the gate is asked again before the run and before an item;
+  the run's end during that wait halts with `ended` (all red before). `test/sealed/channel.test.ts` (the count, its
+  window and bound), `test/http/keyholder-releases.test.ts` (two refusals counted, an answered request not),
+  `test/ops/doctor-channel.test.ts` (`sealed-holder-busy` ok below 3, a warning from 3 naming the holder) (red before).
 
 **4i-6c The request loop, status, guide, proof description.** Release asks for requests only with the block.
 - w1, w2: a loop of its own beside the poll loop, as the stop timer is, so a release never holds the round the heartbeat

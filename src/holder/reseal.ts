@@ -49,7 +49,7 @@ export interface ResealDeps {
   /** The one decisions' queue of the process: each item is one `turn` (j1). */
   decisions: Pick<ReleaseDecisions, "turn">;
   /** `integrityGate()` of 16.16: only `ok` passes, `off` does not. */
-  gate: () => Promise<"ok" | "off" | "refused">;
+  gate: () => Promise<"ok" | "off" | "refused" | "busy">;
   decrypt: DecryptPort;
   encrypt: EncryptPort;
   sign: ResealSignPort;
@@ -83,17 +83,26 @@ const busy = (answer: ChannelAnswer): boolean =>
  * (`stored: false`) and answers with the next item, so a frame whose answer was lost counts as uploaded. The wait stays
  * in the item's turn (j1); before each further attempt stop, `fresh` and the gate are read anew, and a change halts
  * with its reason, nothing sent after it (option X of the coordinator, 2026-11-18).
+ *
+ * Since #417 (D462) `start`, a skip and `end` go the same way: a `503 keyholder-busy` is the channel check's answer
+ * before any handler ran, so the host took nothing of the request, and the same statement goes again under a channel
+ * message signed anew with a fresh nonce. The long poll goes beside the holder's one place and may meet these requests
+ * at the host's check (decided by the coordinator for 0.1.0: taken as it is, the re-seal waits and goes on).
  */
-async function upload(deps: ResealDeps, frame: Buffer): Promise<ChannelAnswer | { halted: HaltReason }> {
+async function sent(deps: ResealDeps, send: () => Promise<ChannelAnswer>): Promise<ChannelAnswer | { halted: HaltReason }> {
   const wait = deps.wait ?? pauseFor;
   for (;;) {
-    const answer = await deps.channel.postFrame(RESEAL_BLOB_PATH, frame, deps.signal, RESEAL_ANSWER);
+    const answer = await send();
     if (!busy(answer)) return answer;
     await wait(BUSY_WAIT_MS, deps.signal);
     if (runEnded(deps)) return { halted: "ended" };
-    const halt = await blocked(deps);
+    const halt = await cleared(deps);
     if (halt !== null) return { halted: halt };
   }
+}
+
+function upload(deps: ResealDeps, frame: Buffer): Promise<ChannelAnswer | { halted: HaltReason }> {
+  return sent(deps, () => deps.channel.postFrame(RESEAL_BLOB_PATH, frame, deps.signal, RESEAL_ANSWER));
 }
 
 /** Why a run did not start or stopped: the switch, the state of S5, or what failed on the way. */
@@ -133,11 +142,27 @@ function ownHead(deps: ResealDeps, scope: string): PinnedEpoch<StandardRecipient
 }
 
 /** S5, read anew: a stop of `stop.d/` from disk, `fresh`, and the integrity gate; null while all three let it run. */
-async function blocked(deps: ResealDeps): Promise<"stopped" | "fresh" | "integrity" | null> {
+async function blocked(deps: ResealDeps): Promise<"stopped" | "fresh" | "integrity" | "busy" | null> {
   const stops = readStops(deps.state.dir);
   if (stops.unreadable || stops.stops.size > 0) return "stopped";
   if (deps.state.current().fresh) return "fresh";
-  return (await deps.gate()) === "ok" ? null : "integrity";
+  const gate = await deps.gate();
+  if (gate === "ok") return null;
+  return gate === "busy" ? "busy" : "integrity";
+}
+
+/**
+ * S5 as `blocked` reads it, a gate whose request met `503 keyholder-busy` asked again after `BUSY_WAIT_MS`, as an upload
+ * is (#417, D462); `ended` once the run's end came during a wait.
+ */
+async function cleared(deps: ResealDeps): Promise<"stopped" | "fresh" | "integrity" | "ended" | null> {
+  const wait = deps.wait ?? pauseFor;
+  for (;;) {
+    const found = await blocked(deps);
+    if (found !== "busy") return found;
+    await wait(BUSY_WAIT_MS, deps.signal);
+    if (runEnded(deps)) return "ended";
+  }
 }
 
 interface Run {
@@ -162,7 +187,9 @@ function answerOf(answer: ChannelAnswer): ResealAnswer | null {
 
 /** A skip of `item` with `code` (j4): a `blob` post without an upload; the answer carries the next item. */
 async function skip(deps: ResealDeps, run: Run, item: ResealItem, code: string): Promise<Step> {
-  const answer = answerOf(await deps.channel.request("POST", RESEAL_BLOB_PATH, { run: run.id, scope: run.scope, sid: item.sid, n: item.n, code }, deps.signal, RESEAL_ANSWER));
+  const posted = await sent(deps, () => deps.channel.request("POST", RESEAL_BLOB_PATH, { run: run.id, scope: run.scope, sid: item.sid, n: item.n, code }, deps.signal, RESEAL_ANSWER));
+  if ("halted" in posted) return posted;
+  const answer = answerOf(posted);
   return answer === null ? { halted: "host" } : { done: "skipped", skipped: { sid: item.sid, n: item.n, code }, answer };
 }
 
@@ -235,7 +262,7 @@ async function resealed(deps: ResealDeps, run: Run, item: ResealItem, blob: Buff
 
 /** One item in its turn of the decisions' queue (j1, R13). */
 async function oneItem(deps: ResealDeps, run: Run, item: ResealItem): Promise<Step> {
-  const halt = await blocked(deps);
+  const halt = await cleared(deps);
   if (halt !== null) return { halted: halt };
   if (item.scope !== run.scope) return { halted: "host" };
   const old = Buffer.from(item.blob, "base64");
@@ -258,10 +285,11 @@ async function oneItem(deps: ResealDeps, run: Run, item: ResealItem): Promise<St
 }
 
 /** Starts the run: the signed `SealedResealStart` for the own head; the host's answer, or how it refused. */
-async function started(deps: ResealDeps, run: Run): Promise<ResealAnswer | { refused: ChannelAnswer } | { halted: "sign" }> {
+async function started(deps: ResealDeps, run: Run): Promise<ResealAnswer | { refused: ChannelAnswer } | { halted: HaltReason }> {
   const start = await signed(deps, RESEAL_START, { scope: run.scope, run: run.id, tier: "standard", epoch: run.head.set.epoch, set_sha256: run.head.sha256, started_at: deps.now().toISOString() });
   if (start === null) return { halted: "sign" };
-  const answer = await deps.channel.request("POST", RESEAL_START_PATH, start, deps.signal, RESEAL_ANSWER);
+  const answer = await sent(deps, () => deps.channel.request("POST", RESEAL_START_PATH, start, deps.signal, RESEAL_ANSWER));
+  if ("halted" in answer) return answer;
   return answerOf(answer) ?? { refused: answer };
 }
 
@@ -280,7 +308,9 @@ export async function resealScope(deps: ResealDeps, scope: string): Promise<Rese
   if (deps.config.release === undefined) return { verdict: "off", reason: "release-off" };
   const head = ownHead(deps, scope);
   if (head === null) return { verdict: "off", reason: "unpinned" };
-  const before = await blocked(deps);
+  const before = await cleared(deps);
+  // The run's end while the gate waited before a run began: nothing started, so nothing to report (as `runOnce` reads it).
+  if (before === "ended") throw new HolderError("sealed-holder-run-ended", "the run ended");
   if (before !== null) return { verdict: "off", reason: before };
   const run: Run = { scope, id: runId(), head };
   let resealedCount = 0;
@@ -300,7 +330,8 @@ export async function resealScope(deps: ResealDeps, scope: string): Promise<Rese
     }
     const end = await signed(deps, RESEAL_END, { scope, run: run.id, count: resealedCount, ended_at: deps.now().toISOString() });
     if (end === null) return halted("sign");
-    const ended = await deps.channel.request("POST", RESEAL_END_PATH, end, deps.signal);
+    const ended = await sent(deps, () => deps.channel.request("POST", RESEAL_END_PATH, end, deps.signal));
+    if ("halted" in ended) return halted(ended.halted);
     if (ended.status !== 200 && ended.status !== 201) return halted("host");
     return { verdict: "ended", run: run.id, resealed: resealedCount, skipped };
   } catch (error) {

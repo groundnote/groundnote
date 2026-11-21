@@ -860,11 +860,15 @@ The first release. Groundnote is early: the API may still change.
   the re-seal's and the integrity check of a release beside the queue of hello, outcome and report, so about every
   second release of a release proof was denied `sealed-integrity-gate`. The holder now sends its requests one at a
   time; only the long poll for requests, which holds no place on the host while it waits, goes beside them, and a
-  round's request or a re-seal that starts during the host's check of that poll can still be answered busy. A request
-  of the holder now always ends at its deadline or the run's end: a host answering `101 Switching Protocols` left it
-  waiting for ever, and with it every later request and SIGTERM. A release is denied when its operation's `not_after`
-  or the request's `expires_at` passed while it waited, read again at the journal line. Update the holder; the host is
-  unchanged.
+  round's request or a re-seal request that starts during the host's check of that poll can still be answered busy
+  (taken as it is for this release). The re-seal then waits and sends again for every request of a run, not only for
+  its uploads; the round is asked again at the next poll. The host counts busy refusals per holder: `keyholder list`
+  shows `busy` within 24 hours, and the new doctor check `sealed-holder-busy` warns from 3. A request of the holder now
+  always ends at its deadline or the run's end: a host answering `101 Switching Protocols` left it waiting for ever,
+  and with it every later request and SIGTERM. A release is denied when its operation's `not_after` or the request's
+  `expires_at` passed while it waited, read again at the journal line. **Deploy:** update host, CLI and holder together:
+  `GET /ops/keyholders` and `keyholder list --json` carry the required field `busy` per holder, which an older CLI
+  refuses and a newer CLI misses from an older service.
 - `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
   where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
   a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was

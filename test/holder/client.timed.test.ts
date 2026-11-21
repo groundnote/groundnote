@@ -1,7 +1,7 @@
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { createServer as createTlsServer, type TLSSocket } from "node:tls";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { HolderClient, VERIFY_ANSWER } from "../../src/holder/client.js";
 import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { VERIFY_REF_HEADER } from "../../src/sealed/channel.js";
@@ -135,12 +135,15 @@ describe("the holder's one place against a host that never answers (S1 of the #4
   it("a request whose run ended while it waited for the place is not signed or sent", async () => {
     const host = await rawHost(["HTTP/1.1 102 Processing\r\n\r\n", ANSWERED]);
     try {
+      const signing = vi.spyOn(host.client, "signed");
       const stalled = host.client.request("GET", "/keyholder/v1/chains");
       const end = new AbortController();
       const waiting = host.client.request("GET", "/keyholder/v1/integrity", undefined, end.signal);
       end.abort(new Error("invented run end"));
       await expect(stalled).rejects.toThrow("sealed-holder-channel-failed");
       await expect(waiting).rejects.toThrow("invented run end");
+      // Only the stalled request was signed: the one whose run ended in the wait spawned no `ssh-keygen` (R5).
+      expect(signing.mock.calls.map(([, path]) => path)).toEqual(["/keyholder/v1/chains"]);
     } finally {
       await host.close();
     }

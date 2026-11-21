@@ -54,8 +54,10 @@ export const DENIED_LINES_PER_OP = 8;
  * not the request's, of another subject than the signed ref entry's, not signed by the pinned strict epoch, without a
  * verdict of its check or dated beyond the clock plus 5 minutes; a label other than the operation's; a blob of a standard epoch the holder has not pinned (an honest
  * host may run ahead); a `SealedDates` whose check gave no verdict. From 4i-4c: an `endpoint:<id>` sink the operation
- * names and `release.endpoints` does not (the host chooses the sink among the operation's). Another `op` is not here: it
- * is denied before the operation verified and never journaled.
+ * names and `release.endpoints` does not (the host chooses the sink among the operation's). From #417 (D462): a request
+ * past its `expires_at` at the journal line, since the host sets `expires_at` and chooses when it hands the request;
+ * `sealed-operation-expired` was here already, also for the journal line: the host chooses when it sends an operation
+ * past its signed `not_after`. Another `op` is not here: it is denied before the operation verified and never journaled.
  */
 const HOST_CAUSED: ReadonlySet<string> = new Set([
   "sealed-release-ref",
@@ -64,6 +66,7 @@ const HOST_CAUSED: ReadonlySet<string> = new Set([
   "sealed-release-endpoint-unlisted",
   "sealed-operation-lifetime",
   "sealed-operation-expired",
+  "sealed-release-expired",
   "sealed-operation-before-state",
   "sealed-release-revocation-unverified",
   "sealed-release-restore",
@@ -162,7 +165,7 @@ export interface DecisionDeps {
   /** Whether `scope` has its stored list for the current `state_id` (V1, `unlistedScopes`). */
   listed: (scope: string) => Promise<boolean>;
   /** `integrityGate()` of 16.16: a check anew before each release. */
-  gate: () => Promise<"ok" | "off" | "refused">;
+  gate: () => Promise<"ok" | "off" | "refused" | "busy">;
   now: () => Date;
   /** `verifyOperation` of `src/sealed/operation.ts`; a test counts its calls. */
   verifyOperation?: typeof verifyOperation;

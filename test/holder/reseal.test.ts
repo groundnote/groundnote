@@ -57,7 +57,7 @@ interface Rig {
   h: Holder;
   /** Every request body the host's listener read, copied when read. */
   bodies: Buffer[];
-  gate: { answer: "ok" | "off" | "refused" };
+  gate: { answer: "ok" | "off" | "refused" | "busy" };
   decrypts: { count: number };
   encrypts: { count: number };
   deps: ResealDeps;
@@ -71,7 +71,7 @@ async function rig(): Promise<Rig> {
   const state = await holderState();
   await listAcme(state);
   const h = holder(f, state, c);
-  const gate = { answer: "ok" as "ok" | "off" | "refused" };
+  const gate = { answer: "ok" as "ok" | "off" | "refused" | "busy" };
   const decrypts = { count: 0 };
   const encrypts = { count: 0 };
   const own = ownDecrypt();
@@ -521,5 +521,96 @@ describe("an upload answered 503 keyholder-busy (S1 of the 4j-4 security review,
     expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 1 });
     expect(count(r, "sealed_reseal_map")).toBe(1);
     expect(current(r, r.f.sid).gen).toBe(2);
+  });
+});
+
+describe("start, a skip, end and the gate answered 503 keyholder-busy (#417, D462)", () => {
+  /**
+   * The rig's channel, as it stands, with the first request to `path` answered busy before it reaches the host: the
+   * channel check's answer, so the host took nothing of it. Counts the requests to `path` and keeps their bodies.
+   */
+  function busyOnce(r: Rig, path: string): { bodies: unknown[] } {
+    const inner = r.deps.channel;
+    const seen = { bodies: [] as unknown[] };
+    r.deps.channel = {
+      request: (method, asked, payload, signal, answer) => {
+        if (asked !== path) return inner.request(method, asked, payload, signal, answer);
+        seen.bodies.push(payload);
+        return seen.bodies.length === 1 ? Promise.resolve(BUSY) : inner.request(method, asked, payload, signal, answer);
+      },
+      postFrame: (...args) => inner.postFrame(...args),
+    };
+    return seen;
+  }
+
+  async function waiting(): Promise<{ r: Rig; waits: number[] }> {
+    const r = await rig();
+    expect(await releaseOnce(r)).toMatchObject({ verdict: "released" });
+    await newEpoch(r);
+    const waits: number[] = [];
+    r.deps.wait = (ms) => {
+      waits.push(ms);
+      return Promise.resolve();
+    };
+    return { r, waits };
+  }
+
+  it("sends the same start again after the wait, under a channel message signed anew; the run ends once", async () => {
+    const { r, waits } = await waiting();
+    const start = busyOnce(r, RESEAL_START_PATH);
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 1 });
+    expect(waits).toEqual([BUSY_WAIT_MS]);
+    expect(start.bodies).toHaveLength(2);
+    expect(start.bodies[1]).toEqual(start.bodies[0]);
+    expect(db(r).prepare("SELECT count FROM sealed_reseal_run_end").all()).toEqual([{ count: 1 }]);
+  });
+
+  it("sends the same end again after the wait; the host stores one end", async () => {
+    const { r, waits } = await waiting();
+    const end = busyOnce(r, RESEAL_END_PATH);
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 1 });
+    expect(waits).toEqual([BUSY_WAIT_MS]);
+    expect(end.bodies).toHaveLength(2);
+    expect(db(r).prepare("SELECT count FROM sealed_reseal_run_end").all()).toEqual([{ count: 1 }]);
+  });
+
+  it("sends the same skip again after the wait; the blob counts as skipped once", async () => {
+    const r = await rig();
+    await newEpoch(r);
+    const envelope = sealEnvelope({ v: 1, scope: "beta", sid: r.f.sid, version: 1, kind: "note-id", subject: { type: "entity", ref: `entity/${r.f.entity}` }, form: "value", value: "ERFUNDENER-FREMDWERT-3318" });
+    rewriting(r, r.f.sid, carrying(await encryptToRecipients(envelope, [ownRecipient()])));
+    const waits: number[] = [];
+    r.deps.wait = (ms) => {
+      waits.push(ms);
+      return Promise.resolve();
+    };
+    const blob = busyOnce(r, RESEAL_BLOB_PATH);
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 0, skipped: [{ sid: r.f.sid, n: 1, code: "sealed-release-envelope" }] });
+    expect(waits).toEqual([BUSY_WAIT_MS]);
+    expect(blob.bodies).toHaveLength(2);
+    expect(blob.bodies[1]).toEqual(blob.bodies[0]);
+  });
+
+  it("asks the gate again after the wait when its request met busy, before the run and before an item", async () => {
+    const { r, waits } = await waiting();
+    const answers: ("ok" | "busy")[] = ["busy", "ok", "busy", "ok"];
+    r.deps.gate = () => Promise.resolve(answers.shift() ?? "ok");
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "ended", resealed: 1 });
+    expect(waits).toEqual([BUSY_WAIT_MS, BUSY_WAIT_MS]);
+    expect(answers).toEqual([]);
+  });
+
+  it("the run's end while the gate waits halts the run with ended, nothing sent after it", async () => {
+    const { r } = await waiting();
+    const end = new AbortController();
+    r.deps.signal = end.signal;
+    const answers: ("ok" | "busy")[] = ["ok", "busy"];
+    r.deps.gate = () => Promise.resolve(answers.shift() ?? "ok");
+    r.deps.wait = () => {
+      end.abort();
+      return Promise.resolve();
+    };
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "halted", reason: "ended", resealed: 0 });
+    expect(current(r, r.f.sid).gen).toBe(1);
   });
 });

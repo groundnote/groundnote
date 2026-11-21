@@ -93,7 +93,7 @@ docker port groundnote
   (run step 1), `sealed-channel-tls-unreadable` (mode 0700 and 0600 of the service user), `sealed-channel-tls-expired`
   (step 1 with `--force` and a new pin on every holder).
 - `docker port groundnote` shows `8443/tcp -> 10.0.0.2:8443`, never `0.0.0.0:8443` or `[::]:8443`.
-- `sealed-holder-same-machine` and `sealed-holder-duplicate` warn once a holder has connected
+- `sealed-holder-same-machine`, `sealed-holder-duplicate` and `sealed-holder-busy` warn once a holder has connected
   (`groundnote keyholder list` shows what the channel saw of each holder).
 - `sealed-integrity-report` fails while the channel is open and the host's integrity report is not set up; set it up
   with [host-integrity.md](host-integrity.md).

@@ -300,6 +300,8 @@ export class HolderClient {
         fail(reason);
       };
       signal.addEventListener("abort", onAbort, { once: true });
+      // An abort between the connect and here fired no listener: settle it now, or nothing would.
+      if (signal.aborted) onAbort();
       // Every end of the connection without an answer fails the request, a switch of protocols included.
       socket.once("close", () => {
         if (!settled) fail(new HolderError("sealed-holder-channel-failed", "the host closed the connection without an answer"));
