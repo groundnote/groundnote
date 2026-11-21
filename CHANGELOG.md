@@ -847,6 +847,14 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
+- A sender on the key-holder channel's network that knows the instance name, an active key holder's id and its
+  public `auth_key` can no longer make that holder's requests busy (#424, D463). The host took the holder's place for
+  the signature check before the signature held, so wrongly signed messages naming the holder kept its own requests at
+  `503 keyholder-busy`, and an always-on holder could fail its integrity checks, have releases refused and stop itself
+  after 2 hours. A message from another address than the one the holder last authenticated from now checks its
+  signature in a small pool of its own, counted per address and per IPv6 /64, and takes the holder's place only once
+  the signature holds; such refusals no longer count in the holder's `busy` of `keyholder list`. Give each holder an
+  address of its own: a sender behind the holder's address still reaches its place.
 - The always-on holder no longer stops itself with a false `sealed-manifest-mismatch` alarm when its integrity check
   meets `503 keyholder-busy` because another request of the same holder holds its channel place: that answer, with
   exactly that body, counts as a failed check like a transport error, the release of that moment is refused and the

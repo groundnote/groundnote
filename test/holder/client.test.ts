@@ -14,7 +14,7 @@ import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { IDLE_TIMEOUT_MS, listen, type Listener } from "../../src/http/listen.js";
 import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
-import { ChannelPresence, NonceWindow, ReleaseTask, REQUESTS_PATH, SpawnBudget } from "../../src/sealed/channel.js";
+import { ChannelPresence, NonceWindow, ReleaseTask, REQUESTS_PATH, SpawnBudget, StrangerChecks } from "../../src/sealed/channel.js";
 import type { EpochOut } from "../../src/sealed/chain-store.js";
 import { verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, type SshTestKey } from "../helpers/sealed-keys.js";
@@ -127,6 +127,7 @@ beforeAll(async () => {
         return key === undefined ? undefined : { auth_key: key.publicKey, revoked: false };
       },
       nonces: new NonceWindow(),
+      strangers: new StrangerChecks(),
       budget: new SpawnBudget(),
       verify: verifySshSignature,
       now: () => new Date(),

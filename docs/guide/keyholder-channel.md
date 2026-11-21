@@ -71,7 +71,10 @@ interface only, and the holder trusts the host by the pin of the channel's key, 
 
 The channel holds at most 4 sockets per peer address, 16 per IPv6 /64 and 256 in all, and cuts a socket that
 sends no request within 10 s; a holder needs two. Give each holder an address of its own: holders behind one
-address share its 4.
+address share its 4. The host checks a message from the address its holder last authenticated from in that holder's
+own place and every other message in a small pool of its own (one per address and per IPv6 /64, two in all): a sender
+behind a holder's address reaches the holder's place as the holder does, and a holder whose address changed, or every
+holder after a restart of the service, waits in that pool until its first success.
 
 ## Expected output
 

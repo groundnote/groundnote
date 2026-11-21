@@ -135,7 +135,7 @@ export const BUSY_WINDOW_WARN = 100;
  * The holder sends its requests one at a time beside its long poll, whose window meets about one request per poll start
  * that falls into a round or a re-seal (D462, taken as it is for 0.1.0). Hours with a re-seal request of the holder are
  * left out: a re-seal meets the window at nearly every poll start. A warning means two processes run as one holder, a
- * stranger's messages name it (a window refusal comes before the signature check), a slow channel, or the holder's
+ * sender behind the holder's own address names it (one elsewhere is not counted, #424), a slow channel, or the holder's
  * requests no longer go one at a time.
  */
 function busyFinding(list: KeyholderList): Finding {

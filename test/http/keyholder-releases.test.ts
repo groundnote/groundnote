@@ -13,7 +13,7 @@ import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs } from "../../src/sealed/chain-store.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, EXPIRY_GRACE_MS, NonceWindow, ReleaseTask, RESEAL_START_PATH, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, EXPIRY_GRACE_MS, NonceWindow, ReleaseTask, RESEAL_START_PATH, sha256Hex, SpawnBudget, StrangerChecks, type ChannelGate } from "../../src/sealed/channel.js";
 import { readOperation } from "../../src/sealed/operations.js";
 import { readRelease, releaseTask } from "../../src/sealed/releases.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
@@ -139,6 +139,7 @@ function gate(f: Ready, options: { budget?: SpawnBudget; verify?: ChannelGate["v
       return key === undefined ? undefined : { auth_key: key, revoked: false };
     },
     nonces: new NonceWindow(),
+    strangers: new StrangerChecks(),
     budget: options.budget ?? new SpawnBudget(),
     verify: options.verify ?? verifySshSignature,
     now: () => f.clock.now,
