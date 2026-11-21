@@ -234,11 +234,13 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 - [ ] **SECURITY.md, private vulnerability reporting** is on once public
   (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`; while the repository
   is private the endpoint answers 404).
-- [ ] **Security issues kept private.** While the repository is private, repository security advisories are not
-  available (the endpoint answers 404), so a security finding lives in a private issue. Before the repository goes
-  public: the fix of issue #424 is merged and the issue is closed, or the issue is deleted; an advisory is added once
-  advisories work if a released version was affected. Check: `gh issue view 424 --json state --jq .state` answers
-  `CLOSED` or the issue is not found.
+- [ ] **No security issue goes public with the repository.** While the repository is private, repository security
+  advisories are not available (the endpoint answers 404), so a security finding is tracked in an issue of this
+  repository, which becomes public with it, closed or not. Before the repository goes public: the fix of issue #424
+  is merged, and the issue is deleted or transferred to a private repository; once advisories work, an advisory
+  follows if an operator ran an affected `main`. Check:
+  `gh issue view 424 -R groundnote/groundnote --json state --jq .state` fails with
+  `Could not resolve to an issue or pull request with the number of 424` (any other error is not a pass).
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
