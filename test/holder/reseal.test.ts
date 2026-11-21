@@ -636,4 +636,38 @@ describe("start, a skip, end and the gate answered 503 keyholder-busy (#417, D46
     goOn();
     expect(await running).toMatchObject({ verdict: "ended", resealed: 1 });
   });
+
+  it("the item's new turn asks the gate again: refused there halts with integrity, nothing re-sealed (R3)", async () => {
+    const { r, waits } = await waiting();
+    const answers: ("ok" | "busy" | "refused")[] = ["ok", "busy", "ok", "refused"];
+    r.deps.gate = () => Promise.resolve(answers.shift() ?? "ok");
+    expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "halted", reason: "integrity", resealed: 0 });
+    expect(waits).toEqual([BUSY_WAIT_MS]);
+    expect(answers).toEqual([]);
+    expect(current(r, r.f.sid).gen).toBe(1);
+  });
+
+  it("a skip answered busy waits outside the decisions' turn: a hello's head is read meanwhile (R3)", async () => {
+    const r = await rig();
+    await newEpoch(r);
+    const envelope = sealEnvelope({ v: 1, scope: "beta", sid: r.f.sid, version: 1, kind: "note-id", subject: { type: "entity", ref: `entity/${r.f.entity}` }, form: "value", value: "ERFUNDENER-FREMDWERT-5172" });
+    rewriting(r, r.f.sid, carrying(await encryptToRecipients(envelope, [ownRecipient()])));
+    let entered!: () => void;
+    const inWait = new Promise<void>((done) => (entered = done));
+    let goOn!: () => void;
+    const released = new Promise<void>((done) => (goOn = done));
+    r.deps.wait = async () => {
+      entered();
+      await released;
+    };
+    busyOnce(r, RESEAL_BLOB_PATH);
+    const running = resealScope(r.deps, "acme");
+    await inWait;
+    const head = await Promise.race([r.h.decisions.head().then(() => "read"), new Promise<string>((done) => setTimeout(() => {
+          done("held");
+        }, 2_000))]);
+    expect(head).toBe("read");
+    goOn();
+    expect(await running).toMatchObject({ verdict: "ended", resealed: 0, skipped: [{ sid: r.f.sid, n: 1, code: "sealed-release-envelope" }] });
+  });
 });
