@@ -728,8 +728,13 @@ function datePinDenial(version: DatedVersion, task: ReleaseTask, pin: DatePin | 
  * verified ones; so a stop or revocation that came while the release waited binds it. Then the date pin as the writer
  * holds it (16.18 4i-6a, w10): `verify` pins through the same writer outside the decisions' queue, so another statement
  * it pinned since the date step denies the release here, and the release never goes on with the statement it checked.
+ * The operation's `not_after` and the request's `expires_at` are read again at the clock of this turn: the gate's request
+ * may have waited for the holder's one place (S2 of the #422 review), and no release passes after either.
  */
 function lateDenial(deps: DecisionDeps, task: ReleaseTask, passed: Passed, dated: string): Denied | null {
+  const now = deps.now().getTime();
+  if (now > Date.parse(passed.operation.not_after)) return deny("operation", "sealed-operation-expired");
+  if (now > Date.parse(task.expires_at)) return deny("operation", "sealed-release-expired");
   const stops = readStops(deps.state.dir);
   if (stops.unreadable || stops.stops.size > 0) return deny("stopped", "sealed-holder-stop");
   const revoked = revocationDenial([...deps.held.statementsOf(task.scope), ...passed.revocations], task);

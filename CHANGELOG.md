@@ -859,8 +859,12 @@ The first release. Groundnote is early: the API may still change.
   message of a holder at a time and answered a second one `503 keyholder-busy`; the holder sent its round's requests,
   the re-seal's and the integrity check of a release beside the queue of hello, outcome and report, so about every
   second release of a release proof was denied `sealed-integrity-gate`. The holder now sends its requests one at a
-  time; only the long poll for requests, which holds no place on the host while it waits, goes beside them. Update the
-  holder; the host is unchanged.
+  time; only the long poll for requests, which holds no place on the host while it waits, goes beside them, and a
+  round's request or a re-seal that starts during the host's check of that poll can still be answered busy. A request
+  of the holder now always ends at its deadline or the run's end: a host answering `101 Switching Protocols` left it
+  waiting for ever, and with it every later request and SIGTERM. A release is denied when its operation's `not_after`
+  or the request's `expires_at` passed while it waited, read again at the journal line. Update the holder; the host is
+  unchanged.
 - `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
   where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
   a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was
