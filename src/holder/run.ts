@@ -49,9 +49,10 @@ export const STOP_CHECK_MS = 1_000;
  * first wait for the holder's one place, behind at most one request each of the request loop, the re-seal and a
  * release's gate (#417, D462). Usually that is milliseconds: a re-seal holds the place for one request at a time, never
  * while it waits after busy. The hello reads its head in the decisions' turn, so it also waits for a re-seal item in
- * progress, an upload's `BUSY_WAIT_MS` after busy included (option X of 4j-4). Only a host that holds every request to its deadline, the re-seal's uploads included,
- * makes a round longer than this span, about 7.5 minutes, and then the dead-man check rightly goes silent (taken as it
- * is, decided by the coordinator for 0.1.0).
+ * progress, and an upload answered busy waits in that turn (Option X of 4j-4): `BUSY_WAIT_MS` each time, as often as the
+ * host answers busy, until the run's end or a stop. So a host that holds every request to its deadline (about 7.5
+ * minutes a round), or one that answers the uploads busy at once, makes a round longer than this span, and then the
+ * dead-man check rightly goes silent (taken as it is, decided by the coordinator for 0.1.0).
  */
 export const ROUND_ALIVE_MS = HEARTBEAT_INTERVAL_MS;
 export const STOP_ALIVE_MS = 30 * STOP_CHECK_MS;

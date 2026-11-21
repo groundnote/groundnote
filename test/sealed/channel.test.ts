@@ -10,7 +10,6 @@ import type { StoredManifest } from "../../src/sealed/manifest-store.js";
 import {
   CHANNEL_MESSAGE_HEADER,
   CHANNEL_SIGNATURE_HEADER,
-  BUSY_KEPT,
   ChannelPresence,
   NonceWindow,
   sameMachineSignal,
@@ -432,15 +431,36 @@ describe("doctor signals of the channel (16.14 4d-1)", () => {
     expect(presence.duplicate(B, at(40))).toBe(false);
   });
 
-  it("counts the busy refusals of a holder within 24 hours, at most BUSY_KEPT, apart from every other holder (#417)", () => {
+  it("counts the busy refusals of a holder by kind in hourly buckets over 24 hours, apart from every other holder (#417)", () => {
     const presence = new ChannelPresence();
-    presence.busy(A, at(0));
-    presence.busy(A, at(60));
-    expect(presence.busyCount(A, at(60))).toBe(2);
-    expect(presence.busyCount(B, at(60))).toBe(0);
-    expect(presence.busyCount(A, at(24 * 60 + 30))).toBe(1);
-    for (let i = 0; i < BUSY_KEPT + 5; i += 1) presence.busy(B, at(100));
-    expect(presence.busyCount(B, at(100))).toBe(BUSY_KEPT);
+    presence.busy(A, at(0), "window");
+    presence.busy(A, at(60), "window");
+    presence.busy(A, at(61), "second-poll");
+    expect(presence.busyCount(A, at(61))).toEqual({ window: 2, reseal: 0, second_poll: 1 });
+    expect(presence.busyCount(B, at(61))).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+    // The bucket of the first hour expires 24 hours after it began, the second one an hour later.
+    expect(presence.busyCount(A, at(24 * 60 - 1))).toEqual({ window: 2, reseal: 0, second_poll: 1 });
+    expect(presence.busyCount(A, at(24 * 60))).toEqual({ window: 1, reseal: 0, second_poll: 1 });
+    expect(presence.busyCount(A, at(25 * 60))).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+  });
+
+  it("moves an hour's window refusals to the re-seal when the holder sent a re-seal request in that hour (#417)", () => {
+    const presence = new ChannelPresence();
+    presence.busy(A, at(0), "window");
+    presence.busy(A, at(70), "window");
+    presence.busy(A, at(75), "second-poll");
+    presence.resealing(A, at(119));
+    expect(presence.busyCount(A, at(120))).toEqual({ window: 1, reseal: 1, second_poll: 1 });
+    expect(presence.busyCount(B, at(120))).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+  });
+
+  it("keeps at most 24 buckets per holder however long it is refused (#417, R4)", () => {
+    const presence = new ChannelPresence();
+    for (let hour = 0; hour < 24 * 30; hour += 1) {
+      for (let i = 0; i < 10; i += 1) presence.busy(A, at(hour * 60 + i), "window");
+    }
+    expect(presence.busyCount(A, at(24 * 30 * 60 - 1))).toEqual({ window: 240, reseal: 0, second_poll: 0 });
+    expect(presence.busyBuckets()).toBe(24);
   });
 });
 

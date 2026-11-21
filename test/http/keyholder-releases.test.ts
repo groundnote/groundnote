@@ -13,7 +13,7 @@ import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs } from "../../src/sealed/chain-store.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, EXPIRY_GRACE_MS, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, EXPIRY_GRACE_MS, NonceWindow, ReleaseTask, RESEAL_START_PATH, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
 import { readOperation } from "../../src/sealed/operations.js";
 import { readRelease, releaseTask } from "../../src/sealed/releases.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
@@ -261,6 +261,24 @@ describe("GET /keyholder/v1/requests", () => {
     expect((await call(f, createKeyholderChannelApp(deps(f, gate(f))), alwaysOn, "GET", POLL)).status).toBe(204);
   });
 
+  it("counts a second open poll apart from the window, and a re-seal request moves its hour's window refusals to the re-seal (#417)", async () => {
+    const f = await ready();
+    const channelDeps = deps(f, gate(f));
+    const channel = createKeyholderChannelApp(channelDeps);
+    const waiting = call(f, channel, alwaysOn, "GET", `${POLL}&wait=20`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 0, reseal: 0, second_poll: 2 });
+    await request(f);
+    expect((await waiting).status).toBe(200);
+    channelDeps.presence.busy(alwaysOn.id, f.clock.now, "window");
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 1, reseal: 0, second_poll: 2 });
+    // Refused by the handler, but an authenticated re-seal request of the holder all the same.
+    expect((await call(f, channel, alwaysOn, "POST", RESEAL_START_PATH, "{}")).status).toBe(400);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 0, reseal: 1, second_poll: 2 });
+  });
+
   it("bounds the poll: one open poll per holder, wait at most 30, and a new request ends a waiting poll at once", async () => {
     const f = await ready();
     const channel = createKeyholderChannelApp(deps(f, gate(f)));
@@ -406,16 +424,16 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     const channel = createKeyholderChannelApp(channelDeps);
     await request(f);
     const task = await fetchTask(f, channel);
-    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toBe(0);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 0, reseal: 0, second_poll: 0 });
     const pending = call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(503);
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(503);
-    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toBe(2);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 2, reseal: 0, second_poll: 0 });
     open?.();
     expect((await pending).status).toBe(201);
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
-    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toBe(2);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 2, reseal: 0, second_poll: 0 });
   });
 
   it("an integrity check answered 503 keyholder-busy beside the holder's own outcome refuses the release without a stop or an alarm (#414)", async () => {

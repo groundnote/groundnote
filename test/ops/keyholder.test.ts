@@ -410,7 +410,7 @@ describe("keyholder list with the key-holder channel (16.14 4d-1)", () => {
     const listed = JSON.parse(c.out.pop() ?? "") as { holders: { id: string; channel: unknown }[]; channel: unknown };
     expect(listed.channel).toEqual({ state: "open", listen: "10.0.0.2:8443", spki_sha256: PIN, not_after: "2031-11-11T00:00:00.000Z" });
     expect(listed.holders.map((h) => [h.id, h.channel])).toEqual([
-      ["h-test0002", { last_contact: seen(-1).toISOString(), peer: "10.0.0.9", machine: "machine-host-1", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: "machine-id", duplicate: true, verify: "off", integrity: "on", release: "on", busy: 0 }],
+      ["h-test0002", { last_contact: seen(-1).toISOString(), peer: "10.0.0.9", machine: "machine-host-1", process: "1".repeat(32), state_id: "e".repeat(32), same_machine: "machine-id", duplicate: true, verify: "off", integrity: "on", release: "on", busy: { window: 0, reseal: 0, second_poll: 0 } }],
       ["h-test0003", null],
     ]);
     expect(await run(c, "keyholder list", [])).toBe(0);

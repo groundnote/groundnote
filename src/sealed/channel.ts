@@ -446,43 +446,89 @@ export interface HolderPresence {
 export const DUPLICATE_WINDOW_MS = 15 * 60_000;
 /** The span over which `503 keyholder-busy` refusals of a holder are counted for doctor (#417, D462). */
 export const BUSY_WINDOW_MS = 24 * 60 * 60_000;
-/**
- * The refusals the long poll's window can explain in `BUSY_WINDOW_MS`: measured, a healthy holder meets about one busy
- * per poll start (1.03 with its round and its poll without rest, `test/holder/busy-rate.timed.test.ts`), and it starts
- * at most one poll per `REQUEST_WAIT_CEILING_S` that waits the ceiling (architecture.md §16.18 "The holder's one place").
- */
-export const BUSY_POLL_STARTS = BUSY_WINDOW_MS / (REQUEST_WAIT_CEILING_S * 1000);
-/**
- * Doctor `sealed-holder-busy` warns from twice what the window can explain, so only busy the window cannot cause warns:
- * two processes as one holder, a stranger's messages naming it, or the holder's requests no longer one at a time. The
- * count is kept up to this bound per holder; only enrolled holders are counted.
- */
-export const BUSY_KEPT = 2 * BUSY_POLL_STARTS;
+/** One counter per hour: the window is the current hour and the 23 before it. */
+export const BUSY_BUCKET_MS = 60 * 60_000;
+const BUSY_BUCKETS = BUSY_WINDOW_MS / BUSY_BUCKET_MS;
 
 /**
- * Per holder: last contact, peer address and its last hello; the changes of its `process` value for `duplicate`; the
- * times of its `503 keyholder-busy` refusals within `BUSY_WINDOW_MS`, in memory since the service started.
+ * Where a `503 keyholder-busy` came from (#417, D462): `window` is a refusal of the channel check or of the attestation's
+ * second place, which the long poll's window can cause; `second-poll` a second open long poll of a holder that passed the
+ * channel check, which no window causes.
+ */
+export type BusyKind = "window" | "second-poll";
+
+/**
+ * A holder's refusals within `BUSY_WINDOW_MS`: `window` in hours without a re-seal request of the holder, `reseal` in
+ * hours with one (a re-seal meets the window at nearly every poll start), `second_poll` apart.
+ */
+export interface BusyCount {
+  window: number;
+  reseal: number;
+  second_poll: number;
+}
+
+interface BusyBucket {
+  hour: number;
+  window: number;
+  second_poll: number;
+  reseal: boolean;
+}
+
+const hourOf = (now: Date): number => Math.floor(now.getTime() / BUSY_BUCKET_MS);
+
+/**
+ * Per holder: last contact, peer address and its last hello; the changes of its `process` value for `duplicate`; its
+ * `503 keyholder-busy` refusals and re-seal requests in hourly buckets over `BUSY_WINDOW_MS`, in memory since the
+ * service started. A refusal costs O(1) and a holder at most `BUSY_BUCKETS` buckets; only holders the channel check
+ * knows and that are not revoked are counted.
  */
 export class ChannelPresence {
   private readonly current = new Map<string, HolderPresence>();
   private readonly changes = new Map<string, { process: string; at: number }[]>();
-  private readonly refusals = new Map<string, number[]>();
+  private readonly buckets = new Map<string, BusyBucket[]>();
 
-  /** A refusal `503 keyholder-busy` of a message naming `holder`: the holder met itself, or another held its place. */
-  busy(holder: string, now: Date): void {
-    const kept = this.busyWithin(holder, now);
-    kept.push(now.getTime());
-    this.refusals.set(holder, kept.slice(-BUSY_KEPT));
+  /** A refusal `503 keyholder-busy` of a message naming `holder`. */
+  busy(holder: string, now: Date, kind: BusyKind): void {
+    const bucket = this.bucket(holder, now);
+    if (kind === "window") bucket.window += 1;
+    else bucket.second_poll += 1;
   }
 
-  /** The refusals of `holder` within `BUSY_WINDOW_MS`, at most `BUSY_KEPT`. */
-  busyCount(holder: string, now: Date): number {
-    return this.busyWithin(holder, now).length;
+  /** An authenticated re-seal request of `holder`: its hour's window refusals count as the re-seal's. */
+  resealing(holder: string, now: Date): void {
+    this.bucket(holder, now).reseal = true;
   }
 
-  private busyWithin(holder: string, now: Date): number[] {
-    const since = now.getTime() - BUSY_WINDOW_MS;
-    return (this.refusals.get(holder) ?? []).filter((at) => at >= since);
+  busyCount(holder: string, now: Date): BusyCount {
+    const since = hourOf(now) - BUSY_BUCKETS;
+    const count: BusyCount = { window: 0, reseal: 0, second_poll: 0 };
+    for (const bucket of this.buckets.get(holder) ?? []) {
+      if (bucket.hour <= since) continue;
+      if (bucket.reseal) count.reseal += bucket.window;
+      else count.window += bucket.window;
+      count.second_poll += bucket.second_poll;
+    }
+    return count;
+  }
+
+  /** The buckets kept over every holder: the memory bound of R4, at most `BUSY_BUCKETS` per holder ever counted. */
+  busyBuckets(): number {
+    let kept = 0;
+    for (const buckets of this.buckets.values()) kept += buckets.length;
+    return kept;
+  }
+
+  /** The bucket of `now`'s hour, which replaces the one 24 hours before it. */
+  private bucket(holder: string, now: Date): BusyBucket {
+    const hour = hourOf(now);
+    const kept = this.buckets.get(holder) ?? Array.from({ length: BUSY_BUCKETS }, () => ({ hour: -1, window: 0, second_poll: 0, reseal: false }));
+    this.buckets.set(holder, kept);
+    const index = hour % BUSY_BUCKETS;
+    const found = kept[index];
+    if (found?.hour === hour) return found;
+    const fresh = { hour, window: 0, second_poll: 0, reseal: false };
+    kept[index] = fresh;
+    return fresh;
   }
 
   contact(holder: string, peer: string | null, now: Date): void {

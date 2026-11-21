@@ -116,9 +116,11 @@ const Wait = z
   })
   .strict();
 
+const RESEAL_PATHS: readonly string[] = [RESEAL_START_PATH, RESEAL_BLOB_PATH, RESEAL_END_PATH];
+
 /** The posts whose own `ssh-keygen` keeps the spawn place the channel check took (4g-3, 4j-1). */
 function keepsPlace(method: string, path: string): boolean {
-  return method === "POST" && [OUTCOMES_PATH, REPORTS_PATH, RESEAL_START_PATH, RESEAL_BLOB_PATH, RESEAL_END_PATH].includes(path);
+  return method === "POST" && [OUTCOMES_PATH, REPORTS_PATH, ...RESEAL_PATHS].includes(path);
 }
 
 /** The codes of the signature check, answered as they are; every other refusal of an attestation is `sealed-attest-invalid`. */
@@ -261,7 +263,11 @@ function registerReleasePaths(app: Hono<KeyholderChannelEnv>, deps: KeyholderCha
     const holder = c.get("holder");
     // A journal that stepped back under this `state_id` is handed nothing until a new one comes (d5).
     if (deps.journals.check(holder, parsed.data, "channel", deps.gate.now()) === "behind") return Response.json({ error: "sealed-holder-journal-behind" }, { status: 409 });
-    if (polling.has(holder)) return Response.json({ error: "keyholder-busy" }, { status: 503 });
+    if (polling.has(holder)) {
+      // Counted apart (#417, D462): a second open poll of an authenticated holder is a second process, never the window.
+      deps.presence.busy(holder, deps.gate.now(), "second-poll");
+      return Response.json({ error: "keyholder-busy" }, { status: 503 });
+    }
     polling.add(holder);
     try {
       const deadline = Date.now() + (parsed.data.wait ?? 0) * 1000;
@@ -444,8 +450,8 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
         keepsPlace(c.req.method, url.pathname),
       );
       if (!auth.ok) {
-        // Counted for doctor `sealed-holder-busy` (#417, D462): the holder's own requests should no longer meet.
-        if (auth.code === "keyholder-busy") deps.presence.busy(auth.holder, deps.gate.now());
+        // Counted for doctor `sealed-holder-busy` (#417, D462): the long poll's window, or another than the holder.
+        if (auth.code === "keyholder-busy") deps.presence.busy(auth.holder, deps.gate.now(), "window");
         return Response.json({ error: auth.code }, { status: auth.status });
       }
       // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
@@ -460,6 +466,8 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
         c.set("holder", auth.message.holder);
         c.set("body", body);
         deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
+        // A re-seal meets the long poll's window at nearly every poll start; doctor counts its hours apart (#417).
+        if (c.req.method === "POST" && RESEAL_PATHS.includes(url.pathname)) deps.presence.resealing(auth.message.holder, deps.gate.now());
         await next();
       } finally {
         auth.place?.();
@@ -532,7 +540,7 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     const holder = c.get("holder");
     const release = deps.gate.budget.acquire(holder);
     if (release === null) {
-      deps.presence.busy(holder, deps.gate.now());
+      deps.presence.busy(holder, deps.gate.now(), "window");
       return Response.json({ error: "keyholder-busy" }, { status: 503 });
     }
     try {
