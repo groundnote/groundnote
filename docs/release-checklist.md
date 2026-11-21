@@ -237,8 +237,8 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 - [ ] **Security issues kept private.** While the repository is private, repository security advisories are not
   available (the endpoint answers 404), so a security finding lives in a private issue. Before the repository goes
   public: the fix of issue #424 is merged and the issue is closed, or the issue is deleted; an advisory is added once
-  advisories work if a released version was affected. Check: `gh issue list --state open --search 424` lists
-  nothing.
+  advisories work if a released version was affected. Check: `gh issue view 424 --json state --jq .state` answers
+  `CLOSED` or the issue is not found.
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
