@@ -446,8 +446,18 @@ export interface HolderPresence {
 export const DUPLICATE_WINDOW_MS = 15 * 60_000;
 /** The span over which `503 keyholder-busy` refusals of a holder are counted for doctor (#417, D462). */
 export const BUSY_WINDOW_MS = 24 * 60 * 60_000;
-/** At most this many refusals are kept per holder: doctor needs a count above its threshold, not every one. */
-export const BUSY_KEPT = 64;
+/**
+ * The refusals the long poll's window can explain in `BUSY_WINDOW_MS`: measured, a healthy holder meets about one busy
+ * per poll start (1.03 with its round and its poll without rest, `test/holder/busy-rate.timed.test.ts`), and it starts
+ * at most one poll per `REQUEST_WAIT_CEILING_S` that waits the ceiling (architecture.md §16.18 "The holder's one place").
+ */
+export const BUSY_POLL_STARTS = BUSY_WINDOW_MS / (REQUEST_WAIT_CEILING_S * 1000);
+/**
+ * Doctor `sealed-holder-busy` warns from twice what the window can explain, so only busy the window cannot cause warns:
+ * two processes as one holder, a stranger's messages naming it, or the holder's requests no longer one at a time. The
+ * count is kept up to this bound per holder; only enrolled holders are counted.
+ */
+export const BUSY_KEPT = 2 * BUSY_POLL_STARTS;
 
 /**
  * Per holder: last contact, peer address and its last hello; the changes of its `process` value for `duplicate`; the

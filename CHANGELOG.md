@@ -863,8 +863,9 @@ The first release. Groundnote is early: the API may still change.
   round's request or a re-seal request that starts during the host's check of that poll can still be answered busy
   (taken as it is for this release). The re-seal then waits and sends again for every request of a run, not only for
   its uploads; the round is asked again at the next poll. The host counts busy refusals per holder: `keyholder list`
-  shows `busy` within 24 hours, and the new doctor check `sealed-holder-busy` warns from 3. A request of the holder now
-  always ends at its deadline or the run's end: a host answering `101 Switching Protocols` left it waiting for ever,
+  shows `busy` within 24 hours, and the new doctor check `sealed-holder-busy` warns only beyond what that window can
+  cause (5760 within 24 hours, twice its measured bound). A re-seal whose integrity check met busy waits outside the
+  release decisions, so it no longer holds up releases and hellos for a minute. A request of the holder now always ends at its deadline or the run's end: a host answering `101 Switching Protocols` left it waiting for ever,
   and with it every later request and SIGTERM. A release is denied when its operation's `not_after` or the request's
   `expires_at` passed while it waited, read again at the journal line. **Deploy:** update host, CLI and holder together:
   `GET /ops/keyholders` and `keyholder list --json` carry the required field `busy` per holder, which an older CLI

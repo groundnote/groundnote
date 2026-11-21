@@ -1,6 +1,7 @@
 import type { SealedConfig } from "../../config/sealed.js";
 import type { KeyholderList } from "../cli-keyholder.js";
 import type { Finding } from "../schemas.js";
+import { BUSY_KEPT } from "../../sealed/channel.js";
 import { fail, NO_HOST, ok, skip, warn } from "./checks.js";
 import { shownCode } from "./service-checks.js";
 
@@ -113,14 +114,17 @@ function unreportedFinding(list: KeyholderList): Finding {
   return warn("sealed-holder-release-unreported", parts.join("; "), remedies.join("; "));
 }
 
-/** From this many `503 keyholder-busy` refusals of one holder within 24 hours doctor warns (#417, D462). */
-export const BUSY_WARN_COUNT = 3;
+/**
+ * From this many `503 keyholder-busy` refusals of one holder within 24 hours doctor warns (#417, D462): twice what the
+ * long poll's window can cause, measured at about one per poll start (`BUSY_KEPT`).
+ */
+export const BUSY_WARN_COUNT = BUSY_KEPT;
 
 /**
- * The holder sends its requests one at a time, so a refusal `503 keyholder-busy` is rare: its long poll can meet a
- * request of its round or its re-seal during the host's check (D462, taken as it is for 0.1.0). Repeated refusals mean
- * that window is hit often, two processes run as one holder, or a stranger's messages name it (a busy refusal comes
- * before the signature check).
+ * The holder sends its requests one at a time beside its long poll, whose window meets about one request per poll start
+ * while a round or a re-seal runs (D462, taken as it is for 0.1.0); that is never more than one refusal per poll start.
+ * More than twice that is busy the window cannot cause: two processes run as one holder, a stranger's messages name it
+ * (a busy refusal comes before the signature check), or the holder's requests no longer go one at a time.
  */
 function busyFinding(list: KeyholderList): Finding {
   const seen = list.holders.filter((holder) => (holder.channel?.busy ?? 0) >= BUSY_WARN_COUNT);
@@ -128,8 +132,8 @@ function busyFinding(list: KeyholderList): Finding {
   const named = seen.map((holder) => `${holder.id} (${String(holder.channel?.busy ?? 0)})`).join(", ");
   return warn(
     "sealed-holder-busy",
-    `the channel refused key holder ${named} with 503 keyholder-busy ${String(BUSY_WARN_COUNT)} times or more within 24 hours; a round or a re-seal of it may have halted`,
-    "read the holder's log (holder-channel, holder-reseal) and events (sealed-reseal-halted); run host and holder of the same release, check sealed-holder-duplicate, and look for requests on the channel the holder did not send",
+    `the channel refused key holder ${named} with 503 keyholder-busy ${String(BUSY_WARN_COUNT)} times or more within 24 hours, more than its long poll can cause`,
+    "check sealed-holder-duplicate and `groundnote keyholder list` (count, peer, last contact per holder): a second process with the same holder file, or a peer that is not the holder's machine; run host and holder of the same release; on the holder's machine its log names failed rounds (holder-channel) and re-seal runs (holder-reseal-failed, holder-reseal)",
   );
 }
 

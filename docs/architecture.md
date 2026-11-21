@@ -9439,12 +9439,37 @@ release proof was refused as `sealed-integrity-gate`).
     are read anew, as 4j-4 decided for the uploads. A request answered busy was refused by the host's channel check
     before any handler ran, so the host took nothing of it; the same statement goes again under a channel message
     signed anew with a fresh nonce, and the host stores one start, one skip and one end.
-  - Visibility: the host counts each `503 keyholder-busy` per holder (`ChannelPresence.busy`, within 24 hours, at most
-    64, in memory since the service started; the channel check's refusal and the attestation's second place), and
-    `GET /ops/keyholders` and `keyholder list` show it as `busy`. Doctor `sealed-holder-busy` warns from 3 within 24
-    hours: the window is met often, two processes run as one holder, or a stranger's messages name the holder (the
-    count comes before the signature check, so it is a hint, never a verdict). The holder's own log and events name
-    each halt (`holder-channel`, `sealed-reseal-halted`).
+  - The re-seal never waits inside the decisions' turn for the gate (V2/S1 of the last review round of #422): an item
+    asks the gate once in its turn; on `busy` it leaves the turn, waits `BUSY_WAIT_MS` outside it, reads the run's end
+    and asks the gate again (with the same wait after busy, before any turn), then takes the same item in a new turn.
+    A skip answered busy goes again outside the turn too, after the same wait; `start` and `end` were outside it
+    already. So a hello's head, the long poll behind it and a release's decision wait at most for one request of an
+    item, not for a minute. Only the upload still waits inside the item's turn, as 4j-4 built it (Option X): its
+    `BUSY_WAIT_MS` after busy, and the gate's request read anew before each further attempt, which waits there after
+    busy as well; that wait was decided with 4j-4 and is not rebuilt here.
+  - Visibility: the host counts the refusals of the channel check (`SpawnBudget` had no place, `authenticateChannel`)
+    and of the attestation's second place per holder (`ChannelPresence.busy`, within 24 hours, in memory since the
+    service started); the `503 keyholder-busy` of a second open long poll (`polling`) is not counted, since it comes
+    from the holder's own second process or a stranger and never from the window. `GET /ops/keyholders` and
+    `keyholder list` show the count as `busy`. Doctor `sealed-holder-busy` warns from `BUSY_KEPT` = 5760 within 24
+    hours, and the count is kept up to that bound. The threshold is measured, not guessed:
+    `test/holder/busy-rate.timed.test.ts` (run only with `GROUNDNOTE_MEASURE_BUSY` set to its output file) drives one
+    holder over the real listener with one place, a long poll without pause (`wait=0`) beside 600 rounds of `chains`,
+    relay, `verify` and `integrity` without rest. Measured 2026-11-21: 1469 poll starts, 583 polls and 933 of 2400
+    round requests answered busy in 25.2 s (42 ms a round), so 1.03 busy answers per poll start that meets a round in
+    flight, and never more than one per poll start a round could meet. A holder polls at most once per
+    `REQUEST_WAIT_CEILING_S` (30 s), so 2880 poll starts in 24 hours (`BUSY_POLL_STARTS`) bound what the window can
+    cause: about that many during a re-seal, whose requests follow each other without rest, and, at a round of about
+    42 ms a minute, an estimated 2 to 4 a day for a holder at rest (2880 × 1.03 × 42 ms / 60 s for the polls, about as
+    many for round requests in a poll's check). The old threshold of 3 would have warned for healthy holders. Doctor
+    warns from twice the bound, so only busy that the window cannot cause warns: two processes run as one holder, a
+    stranger's messages name the holder (the count comes before the signature check, so it is a hint, never a
+    verdict), or the holder's requests no longer go one at a time. The holder's own log and events name each halt
+    (`holder-channel`, `sealed-reseal-halted`).
+  - During a re-seal nearly every poll start meets the window (the measurement's case): each costs the item
+    `BUSY_WAIT_MS`, and a poll answered busy waits `POLL_MS` before the next ask, so releases may start up to a minute
+    late while a re-seal runs. That is the price of the window for 0.1.0; the change of the host's contract named
+    above removes it.
 - The integrity request does not go into the turn of `ChannelQueue`, against the first plan of the issue: a decision
   holds the decisions' turn while it asks the gate, and a hello or poll in the channel's turn waits for that turn to read
   its head (w5), so the gate's request there would wait for itself; the re-seal asks the gate inside an item's turn too.
@@ -9474,9 +9499,14 @@ release proof was refused as `sealed-integrity-gate`).
   place is never signed (`signed` called once, for the stalled one; red without the check). `test/holder/reseal.test.ts`,
   "start, a skip, end and the gate answered 503 keyholder-busy": each is sent again after `BUSY_WAIT_MS` with the same
   statement, and the host stores one start, skip and end; the gate is asked again before the run and before an item;
-  the run's end during that wait halts with `ended` (all red before). `test/sealed/channel.test.ts` (the count, its
-  window and bound), `test/http/keyholder-releases.test.ts` (two refusals counted, an answered request not),
-  `test/ops/doctor-channel.test.ts` (`sealed-holder-busy` ok below 3, a warning from 3 naming the holder) (red before).
+  the run's end during that wait halts with `ended` (all red before); an item whose gate met busy waits outside the
+  decisions' turn, so a hello's head is read and a release decided meanwhile (red before: the head waited the whole
+  `BUSY_WAIT_MS`). `test/holder/release-order.test.ts`: a gate answering `busy` denies the release `pre-check`
+  `sealed-integrity-gate`. `test/holder/release-content.test.ts`: a request past `expires_at` at its journal line is
+  journaled in the host's pot, `DENIED_LINES_PER_OP` lines, one summary line, then none. `test/sealed/channel.test.ts`
+  (the count, its window and bound), `test/http/keyholder-releases.test.ts` (two refusals counted, an answered request
+  not), `test/ops/doctor-channel.test.ts` (`sealed-holder-busy` ok below `BUSY_WARN_COUNT`, a warning from it naming
+  the holder) (red before). `test/holder/busy-rate.timed.test.ts`: the measurement above.
 
 **4i-6c The request loop, status, guide, proof description.** Release asks for requests only with the block.
 - w1, w2: a loop of its own beside the poll loop, as the stop timer is, so a release never holds the round the heartbeat
