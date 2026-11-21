@@ -360,7 +360,7 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-pin.ts": { count: 1, source: "jsonLine of the CLI's own pin report" },
   "cli-sealed-revocations.ts": { count: 2, source: "jsonLine of the CLI's own status and resend reports; holder ids from the pinned chains, state ids checked by StateId" },
   "cli-sealed.ts": { count: 1, source: "the chain export through escapeInvisibleJson" },
-  "cli-approval.ts": { count: 6, source: "approval rerun: adopted refs, bases, held bases and the held proposals' current exception and pattern ids of the host after visible(), counts checked by ApprovalRerunAnswer" },
+  "cli-approval.ts": { count: 9, source: "approval rerun: adopted refs, bases, held bases and the held proposals' current exception and pattern ids of the host after visible(), counts checked by ApprovalRerunAnswer; discard-policy list and apply: the policy line (ids, enums, dates, source ids after visible()), rejected refs and reasons after visible(), counts checked by DiscardPolicyList and DiscardApplyAnswer" },
   "cli-trust.ts": { count: 2, source: "trust rerun: adopted refs and held reasons of the host after visible(), counts checked by TrustRerunAnswer" },
   "doctor/run.ts": { count: 2, source: "jsonLine of the CLI's own doctor report" },
 };
@@ -373,11 +373,11 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
 const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string }>> = {
   "cli.ts": { count: 3, source: "the one sink: io.stderr of every command, and the CLI's own start error; whether it is a terminal (rule attest)" },
   "cli-trust.ts": {
-    count: 11,
+    count: 12,
     source:
-      "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal; trust weekly: the empty list with the scope and `since` checked by WeeklyList (the list itself through renderHuman); trust rerun: the scope checked by ScopeName and the counts checked by TrustRerunAnswer",
+      "rule attest: statement, quote, source, date, filer and the answer after visible(); TRUST_LIMIT, the unchecked hint and the CLI's own refusal; trust weekly: the empty list with the scope and `since` checked by WeeklyList (the list itself through renderHuman), the discard policies' ids, states and counts checked by WeeklyList; trust rerun: the scope checked by ScopeName and the counts checked by TrustRerunAnswer",
   },
-  "cli-approval.ts": { count: 3, source: "approval rerun: run id, counts and mode checked by ApprovalRerunAnswer, next_after an integer; approval brake release: scope, time and counts checked by BrakeReleaseAnswer, and the CLI's own refusal without a terminal" },
+  "cli-approval.ts": { count: 13, source: "approval rerun: run id, counts and mode checked by ApprovalRerunAnswer, next_after an integer; approval brake release: scope, time and counts checked by BrakeReleaseAnswer, and the CLI's own refusal without a terminal; discard-policy draft, withdraw, attest, revoke, list and apply: the policy line, the set hash, skip reasons after visible() and counts checked by the discard schemas, the CLI's own refusal without a terminal" },
   "cli-backup-run.ts": { count: 14, source: "run, probe and verify texts of the host after visible(); the CLI's own dead-man lines from groundnote.json" },
   "cli-commands.ts": { count: 11, source: "backup verify after visible(); export and restore lines from the local machine" },
   "cli-config.ts": { count: 3, source: "the CLI's own config file and path" },
@@ -413,7 +413,7 @@ const PROMPT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-config.ts": { count: 1, source: "the CLI's own key name of cli.json" },
   "cli-io.ts": { count: 2, source: "the Stdin interface" },
   "cli-trust.ts": { count: 1, source: "rule attest: a fixed prompt with the rule id and the e-mail checked by their schemas" },
-  "cli-approval.ts": { count: 1, source: "approval brake release: a fixed prompt with the scope and the e-mail of --as checked by their schemas" },
+  "cli-approval.ts": { count: 2, source: "approval brake release and discard-policy attest|revoke: a fixed prompt with the scope, the policy id, the dry-run count and the e-mail of --as checked by their schemas" },
   "cli-sealed-manifest.ts": { count: 1, source: "a fixed prompt with the draft's seq and the CLI's own group names" },
   "cli-sealed-create.ts": { count: 1, source: "a fixed prompt" },
   "cli-sealed-op.ts": { count: 1, source: "a fixed prompt" },

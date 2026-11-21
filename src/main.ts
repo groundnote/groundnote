@@ -14,6 +14,10 @@ import type { ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
 import { drawSample, releaseBrake } from "./decision/policy/sample.js";
+import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
+import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
+import { personStillDecides } from "./auth/scope-check.js";
+import type { DiscardOps } from "./ops/app.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
@@ -162,6 +166,85 @@ export function startSampleTimer(scopes: ScopeStore, configured: readonly string
   return timer;
 }
 
+/** What the discard policy needs per scope beside the scope file: the follow-up's settings, a person's grant still active. */
+export interface DiscardWiring {
+  follow: () => TrustRerunContext;
+  lexical: DiscardApplyContext["lexical"];
+  approval: ApprovalConfig | undefined;
+  ops: Pick<OpsStore, "listGrants">;
+  /** `access.agent_emails` and, in `cloudflare-access` mode, the agent applications' e-mails. */
+  agentEmails: ReadonlySet<string>;
+}
+
+function discardContext(wiring: DiscardWiring, scope: string): DiscardApplyContext {
+  const follow = wiring.follow();
+  return {
+    ...follow,
+    lexical: wiring.lexical,
+    structure: { approval: wiring.approval, scope, zone: follow.search.zone, log: follow.log },
+    // The attesting person still holds an active person grant with `decide` in the scope (D465): a disabled grant stops it.
+    attesterActive: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, follow.now, wiring.agentEmails),
+  };
+}
+
+/** The discard policy behind the ops routes (approval-modes.md §17, D465): the person's writers and the apply. */
+export function discardOps(wiring: DiscardWiring): DiscardOps {
+  return {
+    draft: (db, scope, filter) => draftDiscardPolicy(db, scope, filter, wiring.follow().now),
+    withdraw: (db, id) => withdrawDiscardPolicy(db, id, "ops", wiring.follow().now),
+    preview: (db, scope, id) => previewDiscardPolicy(db, scope, id, wiring.follow()),
+    attest: (db, scope, person, request) => attestDiscardPolicy(db, scope, person, request, wiring.follow()),
+    revoke: (db, person, id) => revokeDiscardPolicy(db, person, id, wiring.follow().now),
+    apply: (db, scope, request) => applyDiscardPolicies(db, scope, discardContext(wiring, scope), { ...request, startedBy: "ops" }),
+  };
+}
+
+/** What the tick keeps between passes: the place per scope and policy, and the policies whose halt was logged. */
+export interface DiscardTickState {
+  cursors: Map<string, Map<number, number>>;
+  halted: Set<string>;
+}
+
+/**
+ * One pass of the discard tick (D465): one page per active policy and scope, from where the last pass of the policy
+ * stopped; at the end of its set a policy starts again from the first. A policy whose attesting grant is no longer active
+ * is logged once, not every hour (#432 R8). A scope not created or locked waits; a scope that fails is logged.
+ */
+export function discardTick(scopes: ScopeStore, configured: readonly string[], wiring: DiscardWiring, log: Logger, state: DiscardTickState): void {
+  for (const scope of configured) {
+    try {
+      const db = openForExpiry(scopes, scope);
+      if (db === null) continue;
+      const own = state.cursors.get(scope) ?? new Map<number, number>();
+      const answer = applyDiscardPolicies(db, scope, discardContext(wiring, scope), { after: 0, dryRun: false, startedBy: "tick", cursors: own });
+      for (const applied of answer.policies) {
+        if (applied.next_after === null) own.delete(applied.policy);
+        else own.set(applied.policy, applied.next_after);
+        const key = `${scope} ${String(applied.policy)}`;
+        if (applied.stopped !== "attester-inactive") state.halted.delete(key);
+        else if (!state.halted.has(key)) {
+          state.halted.add(key);
+          log.warn("discard-policy-halted", { scope, policy: applied.policy, reason: "attester-inactive" });
+        }
+      }
+      state.cursors.set(scope, own);
+      if (answer.policies.some((p) => p.run !== null)) scopes.recordWrite(scope);
+    } catch (error) {
+      log.error("discard-tick-failed", { scope, name: error instanceof Error ? error.name : typeof error });
+    }
+  }
+}
+
+/** The discard policies on the hourly tick (D465): the only `tick` caller of `applyDiscardPolicies`. */
+export function startDiscardTimer(scopes: ScopeStore, configured: readonly string[], wiring: DiscardWiring, log: Logger): NodeJS.Timeout {
+  const state: DiscardTickState = { cursors: new Map(), halted: new Set() };
+  const timer = setInterval(() => {
+    discardTick(scopes, configured, wiring, log, state);
+  }, EXPIRY_TICK_MS);
+  timer.unref();
+  return timer;
+}
+
 function openForExpiry(scopes: ScopeStore, scope: string): Db | null {
   if (!scopes.exists(scope)) return null;
   try {
@@ -303,6 +386,13 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
 
   // The trust follow-up and the approval rerun read the same settings at the time of the call.
   const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
+  const discardWiring: DiscardWiring = {
+    follow: followContext,
+    lexical,
+    approval: config.approval,
+    ops,
+    agentEmails: new Set([...agentEmailsOf(config), ...agentApplicationEmails(authSettings(env, config, keys))]),
+  };
   let opsListener;
   try {
     const opsApp = createOpsApp({
@@ -328,6 +418,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         approvalRerun: (db, scope, request) => rerunApproval(db, scope, followContext(), { ...request, startedBy: "ops" }),
         releaseBrake,
         agentEmails: agentEmailsOf(config),
+        discard: discardOps(discardWiring),
       },
       memory: memoryOps({
         config,
@@ -383,6 +474,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   purgeRetry.unref();
   const expiry = startExpiryTimer(scopes, configured, config.approval, now, log);
   const sample = startSampleTimer(scopes, configured, config.approval, config.zone, now, log);
+  const discard = startDiscardTimer(scopes, configured, discardWiring, log);
   const stopFeeders = startFeederTimer(feeders, log);
   const stopMemory = startMemoryTimer(memory, log);
   return {
@@ -392,6 +484,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       clearInterval(purgeRetry);
       clearInterval(expiry);
       clearInterval(sample);
+      clearInterval(discard);
       // Before the listener: an open session stream would keep its connection, and its question ends in the scope file.
       for (const step of closing) await step();
       await publicListener.close();

@@ -93,6 +93,8 @@ export interface DecisionOut {
   decided_at: string;
   reason: string | null;
   new_version: number | null;
+  /** The discard policy that wrote this rejection under the attestation of the person named in `decided_by` (D465); null otherwise. */
+  discard_policy: number | null;
 }
 
 const Keywords = z.array(z.string());
@@ -275,7 +277,7 @@ export function readRule(deps: RuleReadDeps, input: { id: string; version: numbe
               WHERE r.id = ? ORDER BY c.version`)
     .all(input.id) as FullVersionRow[];
   const decisions = db
-    .prepare(`SELECT kind, origin, mode, version, decided_by, decided_at, reason, new_version FROM decision
+    .prepare(`SELECT kind, origin, mode, version, decided_by, decided_at, reason, new_version, (SELECT r.policy_id FROM discard_policy_rejection j JOIN discard_policy_run r ON r.id = j.run_id WHERE j.decision_id = decision.id) AS discard_policy FROM decision
               WHERE rule_id = ? ORDER BY id`)
     .all(input.id) as DecisionOut[];
   return {

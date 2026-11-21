@@ -12,8 +12,14 @@ import { findSecrets } from "./secrets.js";
 export const RetractRequest = z
   .object({
     version: z.number().int().positive(),
-    // As `notAttest` of decide.ts (AT1b keeps policy/** away from it): only `attest()` writes a reason `attest:` (§17.6).
-    reason: z.string().min(1).max(1000).refine((reason) => !reason.startsWith("attest:"), { message: "reason must not start with attest:" }),
+    // As `notAttest` and `notDiscard` of decide.ts (AT1b keeps policy/** away from it): only `attest()` writes a reason
+    // `attest:` (§17.6), only the discard policy its reserved reason (D465, #432 R9), which the trigger would refuse.
+    reason: z
+      .string()
+      .min(1)
+      .max(1000)
+      .refine((reason) => !reason.startsWith("attest:"), { message: "reason must not start with attest:" })
+      .refine((reason) => !reason.trimStart().startsWith("discard-policy:"), { message: "reason must not start with discard-policy:" }),
   })
   .strict();
 export type RetractRequest = z.infer<typeof RetractRequest>;

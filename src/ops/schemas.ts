@@ -77,6 +77,10 @@ export const OpsStatus = z.object({
         })
         .strict()
         .optional(),
+      /** The discard policies (D465): state and rejections so far; absent from a service before them or for a locked scope. */
+      discard_policies: z
+        .array(z.object({ id: z.number().int().positive(), state: z.enum(["draft", "withdrawn", "active", "revoked"]), applied: z.number().int().min(0), attester_active: z.boolean().nullable() }).strict())
+        .optional(),
     }),
   ),
   /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
@@ -195,6 +199,7 @@ export const CHECK_IDS = [
   "approval-expiry",
   "approval-sample",
   "approval-brake",
+  "approval-discard",
   "memory-runners",
   "extraction-overdue",
   "extraction-failed",

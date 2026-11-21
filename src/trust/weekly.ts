@@ -8,6 +8,7 @@ import { basisOf, conflictsOf, exceptionsOf, heldFromDefaultView, trustOf, type 
 import { usesInScope, useWindowStart, type RuleUses } from "./uses.js";
 import { brakeOf, openSampled, sampledSince, SAMPLE_BRAKE, MS_PER_DAY, type SampledRow } from "./sample.js";
 import { WEEKLY_MAX, WeeklyList, type BrakeState, type SampleItem, type WeeklyItem } from "./weekly-schemas.js";
+import { discardApplied } from "./discard.js";
 
 interface CurrentRow {
   rule_id: string;
@@ -168,11 +169,13 @@ export function weeklyList(files: readonly { scope: string; db: Db }[], now: Dat
     const item = itemOf(candidate, readerOf(candidate), publicUrl);
     if (item !== null) items.push(item);
   }
+  const since = useWindowStart(now, zone);
   return WeeklyList.parse({
-    since: useWindowStart(now, zone).toISOString(),
+    since: since.toISOString(),
     until: now.toISOString(),
     scopes: files.map(({ scope }) => scope),
     items,
     ...samplesOf(files, now, publicUrl, agentEmails),
+    discard_policies: files.flatMap(({ scope, db }) => discardApplied(db, since).map((policy) => ({ scope, ...policy }))),
   });
 }
