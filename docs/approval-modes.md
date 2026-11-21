@@ -877,6 +877,12 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
   only `src/main.ts` imports it.
 - **AT2c, D458** the closure of `src/mcp/**` and of `src/http/**` does not reach `src/decision/policy/sample.ts`; only
   `src/main.ts` imports it; it alone writes `auto_sample`, `auto_sample_item` and `sample_brake_release`, and no `decision`.
+- **AT2c, D465** the closure of `src/mcp/**` reaches neither `src/decision/discard-apply.ts` nor
+  `src/decision/discard-attest.ts`, that of `src/http/**` not the apply; only `src/main.ts` imports the apply, only
+  `src/main.ts` and `src/approval/discard-routes.ts` the attestation; the reserved reason `discard-policy:` is a literal of
+  `src/decision/decide.ts` alone (#432 R1). **AT3** `discard-attest.ts` alone writes `discard_policy`,
+  `discard_policy_withdrawal`, `discard_policy_attestation`, `discard_policy_member` and `discard_policy_revocation`,
+  `discard-apply.ts` alone `discard_policy_run` and `discard_policy_rejection`; neither writes a `decision` or version.
 - **AT1, D393** the closure of `src/mcp/**` does not reach `src/decision/policy/expire.ts`; only `src/main.ts` and
   `src/approval/expired.ts` import it, only `src/main.ts` calls `expireProposals`, and only `expire.ts` writes
   `proposal_expiry` and `proposal_restore`; only `src/domain/kinds/proposal-port.ts` writes `proposal_replaced`.
@@ -896,6 +902,7 @@ Each slice ends green on `pnpm lint && pnpm typecheck && pnpm test`, one commit 
 | A7 | expiry (D393) | `test/decision/policy/expire.test.ts`: expires after `proposal_ttl_days` (gone from the queues and `open_proposals`, found with `include_proposals`); a new proposal of the same quote is created, not `duplicate`, without `contra-duplicate`; never a commitment with a due date, a waiting, a redacted proposal, a contradiction, one with `supersedes` whose classification lacks it, or one without a classification; a failing scope does not stop the tick of the others; nothing without the block or with `null`; a person still confirms one; restore is append-only and starts the clock again; the restore route refuses without CSRF, for an agent token and across scopes. `test/db/scope-schema.test.ts` for 0030, `test/config/approval.test.ts`, AT1 above |
 | A8 | approval rerun (D455) | `test/decision/policy/approval-rerun.test.ts`: after a switch from `manual` to `autonomous` the neutral backlog is adopted and the rest held per basis (`exception:payment`, `mode-hold:due`), a second call adopts nothing; an open conflict, a dismissed ask, a held class, a decision row and an expiry are never adopted; the dry run leaves every table's row count equal and answers what the real run adopts; `manual` adopts by mode nothing; the daily limit with one log line; pages of 200 with `next_after`. `test/trust/operator-self.test.ts`: the ground first, a `manual` scope adopts by the ground with the rerun's mark. `test/trust/approval-rerun-ops.test.ts`: route and CLI. `test/db/migrations-0066.test.ts`: the mark only by `policy@*`, content unchanged, append-only, an adoption row only for an `auto` decision; AT2c, AT3 |
 | A9 | weekly sample and brake (D458) | `test/decision/policy/sample.test.ts`: the zone week before, also across the DST change in `Europe/Berlin`; at most `size` items with an injected random source, a repeated tick writes nothing, an empty week stores `population = 0`; the population leaves out what a person reviewed, retracted or revoked; verdicts: a person's review right, a person's revoke or retract wrong, a service grant's retract withdrawn; one wrong of five does not brake, two of five do, four judged never; intake and rerun held with `sample-brake` and one log line, a trust ground and a mandatory exception untouched; a release lifts it until the next wrong verdict, refused while not engaged and with a secret; the weekly list carries `sample` and `brakes`; scope 0067 append-only, the item trigger and the release CHECKs. `test/decision/policy/resolve.test.ts`: row 4b in order. `test/trust/sample-ops.test.ts`: release route and CLI, an agent application's e-mail and a grant without `decide` refused. the brake holds past the 28 days until a release (#409 R2); a speaker copy keeps an item, a demotion or redaction withdraws it, a decision by an agent application's e-mail is no verdict, an older open item stays listed and counted (#409); the `sample-full` trigger. a person's wrong verdict holds the brake after a redaction or demotion (#409 R9). `test/trust/sample-scale.test.ts`: 3000 items read through `decision_rule_id` (query plan) with the same statements prepared as for 50 (#409 R8). `test/decision/policy/brake-paths.test.ts`: row 4b on the settle after the quote judge and in step 3b with and without its pre-check. `test/trust/weekly.test.ts`: the CLI shows an engaged brake with an empty list. `test/trust/sample-ops.test.ts` also: no terminal or a wrong typed scope writes nothing, with and without `--json`. `test/approval/asks.test.ts`: the sample block with Right and Wrong, a person's Right through the form makes the verdict right, origin and right `decide` checked; `/approval/auto` marks the sampled rule. `test/ops/doctor-approval.test.ts`; AT2c, AT3 |
+| A10 | discard policy (D465, #412, #432) | `test/decision/discard-policy.test.ts`: only rejects, as the attesting person with the reserved reason and a journal row; nothing before the attestation; an agent's e-mail and a grant that is no person's refused; 409 for another count, another policy hash and another set (an ask after the dry run keeps the count); the classification now only narrows the attested set; a later proposal never; revoke stops it; the dry run writes and logs nothing; the daily limit per zone day; a person's ask, `changed-since-attestation`, a proposal a person confirmed meanwhile and `attester-inactive` left alone; `commitment-due` and 422 `too-many-candidates` in the dry run; `source_kind`, `proposal_kind`, `extracted_before` with real hits; withdrawal and the limit of 20 open drafts; scope 0068 append-only; the triggers `reason-reserved`, `not-a-policy-rejection`, `rule-after-attestation`, `set-closed`, `policy-revoked`; the export names the policy and the use verdicts leave its rejections out. `test/decision/discard-policy-grow.test.ts`: a source that crosses `volume` after the attestation adds nothing (#432 S1). `test/decision/discard-policy-pages.test.ts`: more than one page with `next_after`, the tick's cursor, the halt logged once. `test/approval/discard-pages.test.ts`: the list without dry run, one draft's page with it, attest, revoke and withdraw with CSRF and `decide`, the rule page names the policy. `test/trust/discard-ops.test.ts`: routes and CLI, `--after` needs `--policy`, `doctor` warns on a halt; AT2, AT2c, AT3 |
 
 ## 16. Decisions of the operator (2026-11-06)
 
@@ -930,38 +937,51 @@ per batch; like it, it **only rejects and never adopts**.
    terminal, as `rule attest`), the approval page `/approval/discard-policies?scope=<s>` with CSRF and the right `decide`,
    and a spoken yes of the voice path later (E-029; the function takes a person grant, `via: "voice"`). A grant that is
    no person's, or an e-mail of `access.agent_emails`, is `403 not-a-person`; agents never attest or revoke (AGENTS.md).
-4. **The count the person saw.** Attesting names `policy_sha256` and the `dry_run_count` of the preview the person read
-   (`GET /ops/approval/:scope/discard-policies/:id`, the page). In the transaction of the attestation the count is
-   computed again; another number is `409 dry-run-mismatch` (the current count in the answer), another hash `409
-   policy-changed`. `discard_policy_attestation` stores `person:N`, the e-mail, the channel, the hash, the count and the
-   highest `rule.seq` (`cutoff_seq`). A preview reads at most 5000 candidates (`DISCARD_COUNT_MAX`); a broader policy is
-   `422 too-many-candidates`.
-5. **Expiry 0 days.** A policy matches only proposals whose rule existed at the attestation (`rule.seq <= cutoff_seq`,
-   also a trigger of the journal); a later proposal, of the same source too, never matches. A proposal with a version
-   written after the attestation by anything but the policy's own content-identical copies (`changed_by` `policy@*`)
-   is left alone (`changed-since-attestation`).
+4. **The set the person saw** (#432 S1). Attesting names `policy_sha256`, the `dry_run_count` and the `match_sha256` of
+   the preview the person read (`GET /ops/approval/:scope/discard-policies/:id`, one draft's page): `match_sha256` is
+   the hash of the matched set, every `<rule>@<version>` sorted, with the scope. In the transaction of the attestation
+   the set is computed again; another number is `409 dry-run-mismatch` (the current count in the answer), another set of
+   the same number `409 match-changed`, another policy hash `409 policy-changed`. `discard_policy_attestation` stores
+   `person:N`, the e-mail, the channel, both hashes, the count and the highest `rule.seq` (`cutoff_seq`);
+   `discard_policy_member` stores the set itself in the same transaction (a trigger refuses a member past the count, of a
+   rule after `cutoff_seq`, or once a run or a revocation exists). A preview reads at most 5000 candidates
+   (`DISCARD_COUNT_MAX`); a broader policy is `422 too-many-candidates`. A draft nobody attested can be withdrawn
+   (`discard_policy_withdrawal`, append-only; CLI `withdraw`, the page, by ops or the person); a scope holds at most 20
+   open drafts (`409 too-many-drafts`).
+5. **Only the attested set.** The apply reads only the members of the policy; the filter is not evaluated again, so a
+   later proposal, and an older one of a source that crosses `volume` only later, never matches. The classification now
+   and the skips only take members out. A proposal with a version written after the attestation by anything but the
+   policy's own content-identical copies (`changed_by` `policy@*`) is left alone (`changed-since-attestation`).
 6. **Apply** (`applyDiscardPolicies`, `src/decision/discard-apply.ts`): on the hourly tick (`startDiscardTimer`, one page
-   of 200 per active policy and scope, from where the previous tick stopped) or `groundnote approval discard-policy apply
-   <scope> [--dry-run] [--after <seq>]`. The candidates are the selection of the trust follow-up (open, never decided, not
-   waiting, not erased) within the filter. Left alone: a proposal a person asked about (`trust_ask` by `person:*`, open
+   of 200 per active policy and scope, from where the previous tick stopped for that policy) or `groundnote approval
+   discard-policy apply <scope> [--dry-run] [--policy <id> [--after <seq>]]` (`next_after` is a place of one policy, so
+   `--after` needs `--policy`). The candidates are the members that are still in the selection of the trust follow-up
+   (open, never decided, not waiting, not erased). Left alone: a proposal a person asked about (`trust_ask` by `person:*`, open
    or closed: `person-ask`), a commitment with a due date (`commitment-due`, as in §10), and 2 and 5 above. Each match is
    rejected through `decide()` as the attesting person (`decided_by` `person:N`, `decided_by_identity` the e-mail,
-   `reason` `discard-policy:<id>`): one `decision`, one `rejected` version, one `rejected_fts` row, and one
+   `reason` `discard-policy:<id>`, reserved: no person, form, API or bulk call writes it, and a trigger admits it only for
+   a member's reject by the attester at or after the attestation, #432 R1): one `decision`, one `rejected` version, one
+   `rejected_fts` row, and one
    `discard_policy_rejection` row of the page's `discard_policy_run` (`started_by` `ops`·`tick`). A page that rejects
    nothing stores no run. **Daily limit**: 1000 rejections by discard policies per scope file and zone day
    (`DISCARD_DAILY_LIMIT`); the page stops with `stopped: "daily-limit"`. The apply stops a policy whose attesting grant
-   is no longer an active person grant with `decide` in the scope (`attester-inactive`). A **dry run** reads the same
+   is no longer an active person grant with `decide` in the scope (`attester-inactive`); the tick logs such a halt once
+   (`discard-policy-halted`), not every hour. A **dry run** reads the same
    pages in one transaction and rolls them back, the process log silent: it stores and logs nothing (`run: null`).
 7. **Visible and reversible.** The weekly list (`WeeklyList.discard_policies`: per policy its state and rejections, in
-   all and in the window) and `doctor` (`approval-discard`, per attested policy the rejected count) show it.
+   all and in the window) and `doctor` (`approval-discard`, per attested policy the rejected count, a warning while an
+   active policy halts) show it. The rule page, `DecisionOut.discard_policy` and the export name a rejection "discard
+   policy N, attested by …", not as the person's own decision, and the use verdicts leave it out (#432 R6).
    `groundnote approval discard-policy revoke <scope> <id> --as <email>` (terminal, scope typed) or the page revokes it
    (`revokeDiscardPolicy`, a person only): no run of a revoked policy is stored (trigger). What it rejected stays a
    person's rejection like any other: the statement can be proposed again, and the source re-extracted.
 
-Schema: scope migration 0068 (`discard_policy`, `discard_policy_attestation`, `discard_policy_revocation`,
-`discard_policy_run`, `discard_policy_rejection`; append-only, exported, kept by a redaction like `decision`: ids, enums,
-a hash, counts, times and the person's grant and e-mail, no text of a rule or a source). Triggers: an attestation names
-the stored hash of its policy; a journal row names a `reject` of the attesting person with the reason
-`discard-policy:<id>` and a `rejected` version, of a rule at most `cutoff_seq`, of a policy not revoked. Writers:
-`discard-attest.ts` (policy, attestation, revocation), `discard-apply.ts` (run, rejection; reached from `src/main.ts`
-alone, AT2c); neither writes a `decision` or `rule_version` row itself (AT3).
+Schema: scope migration 0068 (`discard_policy`, `discard_policy_withdrawal`, `discard_policy_attestation`,
+`discard_policy_member`, `discard_policy_revocation`, `discard_policy_run`, `discard_policy_rejection`; append-only,
+exported, kept by a redaction like `decision`: ids, enums, hashes, counts, times and the person's grant and e-mail, no
+text of a rule or a source). Triggers: an attestation names the stored hash of its policy and no withdrawn draft; a
+member as in 4; a `decision` with the reason `discard-policy:*` is a member's reject by the attester at or after the
+attestation of a policy not revoked; a journal row names such a `reject` and its `rejected` version, of a member, of a
+policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestation, member, revocation), `discard-apply.ts`
+(run, rejection; reached from `src/main.ts` alone, AT2c, D465); neither writes a `decision` or `rule_version` row itself
+(AT3).

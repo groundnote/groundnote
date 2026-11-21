@@ -54,6 +54,7 @@ export const CLI_ROUTES = {
   discardPreview: { method: "GET", path: "/ops/approval/:scope/discard-policies/:id", channel: "ops" },
   discardAttest: { method: "POST", path: "/ops/approval/:scope/discard-policies/:id/attest", channel: "ops" },
   discardRevoke: { method: "POST", path: "/ops/approval/:scope/discard-policies/:id/revoke", channel: "ops" },
+  discardWithdraw: { method: "POST", path: "/ops/approval/:scope/discard-policies/:id/withdraw", channel: "ops" },
   discardApply: { method: "POST", path: "/ops/approval/:scope/discard-policies/apply", channel: "ops" },
   backupVerify: { method: "POST", path: "/ops/backup/verify", channel: "ops" },
   backupRun: { method: "POST", path: "/ops/backup/run", channel: "ops" },

@@ -24,7 +24,10 @@ export const DISCARD_COUNT_MAX = 5000;
 export type DiscardSkip = "exception-changed" | "person-ask" | "commitment-due" | "changed-since-attestation";
 
 /** What reading a policy needs: the settings the classification runs with, the zone from `search`. */
-export type DiscardReading = PairReading;
+export type DiscardReading = PairReading & {
+  /** {@link DISCARD_COUNT_MAX} unless a test sets it. */
+  countMax?: number;
+};
 
 export type DiscardCandidate = StoredRow & { seq: number };
 
@@ -46,16 +49,16 @@ export function policyHash(scope: string, filter: DiscardFilter): string {
 
 /**
  * The followable proposals (the selection of the trust follow-up and the approval rerun: open, never decided, not
- * waiting, not erased) after `after` in `rule.seq` and at most `cutoff` where given, that the stored fields of the filter
+ * waiting, not erased) after `after` in `rule.seq`, that the stored fields of the filter
  * admit and whose source holds more than `MAX_ENTRIES_PER_SOURCE` entries (the condition of `volume`, read cheaply first).
  */
-export function discardCandidates(db: Db, filter: DiscardFilter, bounds: { after: number; cutoff: number | null; zone: string; limit: number }): DiscardCandidate[] {
+export function discardCandidates(db: Db, filter: DiscardFilter, bounds: { after: number; zone: string; limit: number }): DiscardCandidate[] {
   const sources = filter.source_ids === null ? null : JSON.stringify(filter.source_ids);
   const before = filter.extracted_before === null ? null : dayBoundsInZone(filter.extracted_before, bounds.zone).start.toISOString();
   return db
     .prepare(
       `SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id
-        WHERE r.seq > ? AND (? IS NULL OR r.seq <= ?) AND ${FOLLOWED}
+        WHERE r.seq > ? AND ${FOLLOWED}
           AND (? IS NULL OR c.source_id IN (SELECT value FROM json_each(?)))
           AND (? IS NULL OR substr(c.source_id, 1, length(?) + 1) = ? || ':')
           AND (? IS NULL OR c.kind = ?)
@@ -66,8 +69,6 @@ export function discardCandidates(db: Db, filter: DiscardFilter, bounds: { after
     )
     .all(
       bounds.after,
-      bounds.cutoff,
-      bounds.cutoff,
       sources,
       sources,
       filter.source_kind,
@@ -107,22 +108,64 @@ export function discardSkip(db: Db, scope: string, row: DiscardCandidate, contex
   return first === "volume" ? null : "exception-changed";
 }
 
-export type DiscardCount = { ok: true; count: number; skipped: Record<string, number> } | { ok: false; code: "too-many-candidates" };
+/** One proposal of a matched set: the version the dry run read. */
+export interface DiscardMember {
+  rule_id: string;
+  version: number;
+}
+
+export type DiscardMatch = { ok: true; members: DiscardMember[]; skipped: Record<string, number>; matchSha256: string } | { ok: false; code: "too-many-candidates" };
+
+/** The hash of a matched set a person attests beside its count (#432 S1): the scope and every `<rule>@<version>`, sorted. */
+export function matchHash(scope: string, members: readonly DiscardMember[]): string {
+  const lines = members.map((m) => `${m.rule_id}@${String(m.version)}`).sort();
+  return createHash("sha256").update(JSON.stringify({ scope, members: lines })).digest("hex");
+}
 
 /**
- * The dry run a person sees before attesting (§17): every candidate up to `cutoff` (none: every proposal there is now)
- * read with the same skips as the apply, the process log silent. Reads at most {@link DISCARD_COUNT_MAX} candidates.
+ * The dry run of a draft (§17): every candidate there is now, read with the same skips as the apply, the process log
+ * silent; the members are the set an attestation binds the policy to. Reads at most {@link DISCARD_COUNT_MAX} candidates.
  */
-export function countDiscard(db: Db, scope: string, filter: DiscardFilter, context: DiscardReading, cutoff: { seq: number; attestedAt: string } | null): DiscardCount {
+export function matchDiscard(db: Db, scope: string, filter: DiscardFilter, context: DiscardReading): DiscardMatch {
   const silent = { ...context, log: SILENT };
-  const rows = discardCandidates(db, filter, { after: 0, cutoff: cutoff?.seq ?? null, zone: context.search.zone, limit: DISCARD_COUNT_MAX + 1 });
-  if (rows.length > DISCARD_COUNT_MAX) return { ok: false, code: "too-many-candidates" };
+  const max = context.countMax ?? DISCARD_COUNT_MAX;
+  const rows = discardCandidates(db, filter, { after: 0, zone: context.search.zone, limit: max + 1 });
+  if (rows.length > max) return { ok: false, code: "too-many-candidates" };
+  const skipped: Record<string, number> = {};
+  const members: DiscardMember[] = [];
+  for (const row of rows) {
+    const skip = discardSkip(db, scope, row, silent, null);
+    if (skip === null) members.push({ rule_id: row.rule_id, version: row.version });
+    else skipped[skip] = (skipped[skip] ?? 0) + 1;
+  }
+  return { ok: true, members, skipped, matchSha256: matchHash(scope, members) };
+}
+
+/**
+ * The members of an attested policy that are still open and followable, after `after` in `rule.seq` (#432 S1): the apply
+ * reads only these, whatever the filter would match now; the fresh classification and the skips narrow them further.
+ */
+export function memberCandidates(db: Db, policyId: number, after: number, limit: number): DiscardCandidate[] {
+  return db
+    .prepare(
+      `SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id
+         JOIN discard_policy_member m ON m.rule_id = r.id AND m.policy_id = ?
+        WHERE r.seq > ? AND ${FOLLOWED}
+        ORDER BY r.seq
+        LIMIT ?`,
+    )
+    .all(policyId, after, limit) as DiscardCandidate[];
+}
+
+/** What an attested policy would still reject now: its open members with the skips of the apply, the log silent. */
+export function remainingDiscard(db: Db, scope: string, policyId: number, attestedAt: string, context: DiscardReading): { count: number; skipped: Record<string, number> } {
+  const silent = { ...context, log: SILENT };
   const skipped: Record<string, number> = {};
   let count = 0;
-  for (const row of rows) {
-    const skip = discardSkip(db, scope, row, silent, cutoff?.attestedAt ?? null);
+  for (const row of memberCandidates(db, policyId, 0, DISCARD_COUNT_MAX)) {
+    const skip = discardSkip(db, scope, row, silent, attestedAt);
     if (skip === null) count += 1;
     else skipped[skip] = (skipped[skip] ?? 0) + 1;
   }
-  return { ok: true, count, skipped };
+  return { count, skipped };
 }

@@ -68,7 +68,7 @@ export const DiscardApplied = z
   .object({
     scope: ScopeName,
     id: z.number().int().positive(),
-    state: z.enum(["draft", "active", "revoked"]),
+    state: z.enum(["draft", "withdrawn", "active", "revoked"]),
     applied: z.number().int().nonnegative(),
     applied_since: z.number().int().nonnegative(),
   })

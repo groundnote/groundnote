@@ -157,6 +157,8 @@ describe("architecture", () => {
     // The apply rejects through decide() as the attesting person; it never adopts (invariant 12).
     expect(graph.get(apply) ?? []).toContain("src/decision/decide.ts");
     expect(filesContaining(/\badopt\(/).filter((file) => file === apply || file === attest || file === "src/decision/policy/discard-match.ts")).toEqual([]);
+    // #432 R1: the reserved reason is a literal of decide.ts alone (and the migration's trigger); the apply takes it from there.
+    expect(filesContaining(/["'`]discard-policy:["'`]/).filter((file) => !isMigration(file))).toEqual(["src/decision/decide.ts"]);
   });
 
   it("AT1, D393: the expiry is reached from the tick in src/main.ts, never from src/mcp/**; the approval page only restores", () => {
@@ -260,7 +262,7 @@ describe("architecture", () => {
     expect(reached.filter(forbidden)).toEqual([]);
   });
 
-  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app and rule_attest", () => {
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/**, for attest.ts alone the ops app and rule_attest, and for the discard policy src/main.ts", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
     // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
     // changes only the owner fields of `details` and writes no decision, so it confirms nothing
@@ -466,7 +468,7 @@ describe("architecture", () => {
     // decision or a version itself (the apply rejects through decide()).
     const discardAttest = "src/decision/discard-attest.ts";
     const discardApply = "src/decision/discard-apply.ts";
-    for (const table of ["discard_policy", "discard_policy_attestation", "discard_policy_revocation"]) {
+    for (const table of ["discard_policy", "discard_policy_withdrawal", "discard_policy_attestation", "discard_policy_member", "discard_policy_revocation"]) {
       expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([discardAttest]);
     }
     for (const table of ["discard_policy_run", "discard_policy_rejection"]) {

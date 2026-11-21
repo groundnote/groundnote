@@ -8,12 +8,12 @@ import Database from "better-sqlite3";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
+import { grantExpired, logAccess, personStillDecides, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
 import { weeklyList } from "../trust/weekly.js";
 import { ApprovalRerunRequest, BrakeReleaseRequest, TrustRerunRequest, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
 import { sampleFacts, type BrakeReleaser, type ReleaseOutcome } from "../trust/sample.js";
-import type { PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
+import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
 import { discardPolicies } from "../trust/discard.js";
 import { DiscardApplyRequest, DiscardAttestRequest, DiscardFilter, DiscardRevokeRequest, type DiscardApplyAnswer, type DiscardPolicyState } from "../trust/discard-schemas.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
@@ -142,12 +142,14 @@ export interface OpsDeps {
 
 /** The writers and readers of the discard policy behind `/ops/approval/:scope/discard-policies` (D465). */
 export interface DiscardOps {
-  draft: (db: Db, scope: string, filter: DiscardFilter) => DiscardPolicyState;
+  draft: (db: Db, scope: string, filter: DiscardFilter) => DraftOutcome;
+  /** A draft withdrawn before anyone attested it (#432 R3), by the ops socket. */
+  withdraw: (db: Db, id: number) => PolicyOutcome;
   preview: (db: Db, scope: string, id: number) => PreviewOutcome;
   /** The one entry every person channel calls (`attestDiscardPolicy`). */
-  attest: (db: Db, scope: string, person: PolicyPerson, request: { id: number; policySha256: string; dryRunCount: number }) => PolicyOutcome;
+  attest: (db: Db, scope: string, person: PolicyPerson, request: { id: number; policySha256: string; dryRunCount: number; matchSha256: string }) => PolicyOutcome;
   revoke: (db: Db, person: PolicyPerson, id: number) => PolicyOutcome;
-  apply: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => DiscardApplyAnswer;
+  apply: (db: Db, scope: string, request: { after: number; dryRun: boolean; policy?: number }) => DiscardApplyAnswer;
 }
 
 
@@ -330,7 +332,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         redaction: redactionOf(scope, created, reason),
         ...(deps.expiring === undefined || !created || reason !== null ? {} : { proposals_expiring: deps.expiring(deps.scopes.open(scope)) }),
         ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now(), deps.trust.agentEmails) }),
-        ...(!created || reason !== null ? {} : { discard_policies: discardPolicies(deps.scopes.open(scope)).map(({ id, state, applied }) => ({ id, state, applied })) }),
+        ...(!created || reason !== null ? {} : { discard_policies: discardFacts(deps, scope) }),
       };
     });
     return {
@@ -879,6 +881,20 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
   });
 }
 
+/** Per discard policy of an open scope, for `doctor` (#432 R8): state, rejections, and for an active one whether its attester still decides. */
+function discardFacts(deps: OpsDeps, scope: string): { id: number; state: DiscardPolicyState["state"]; applied: number; attester_active: boolean | null }[] {
+  const agents = new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]);
+  return discardPolicies(deps.scopes.open(scope)).map((p) => ({
+    id: p.id,
+    state: p.state,
+    applied: p.applied,
+    attester_active:
+      p.state !== "active" || p.attested_by === null || p.attested_by_identity === null
+        ? null
+        : personStillDecides(deps.ops.listGrants(), { id: p.attested_by, identity: p.attested_by_identity }, scope, deps.now(), agents),
+  }));
+}
+
 /** The open scope file of a known scope, or the refusal the route answers. */
 function openKnown(deps: OpsDeps, name: string | undefined): { ok: true; scope: string; db: Db } | { ok: false; response: Response } {
   const scope = ScopeName.safeParse(name);
@@ -917,7 +933,7 @@ async function discardPersonAction(c: Context, deps: OpsDeps, action: "attest" |
   const person: PolicyPerson = { grantId: named.grant.id, identity: named.grant.identity, agentEmails: new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]), via: "cli" };
   const outcome =
     attest?.success === true
-      ? deps.trust.discard.attest(opened.db, opened.scope, person, { id: id.data, policySha256: attest.data.policy_sha256, dryRunCount: attest.data.dry_run_count })
+      ? deps.trust.discard.attest(opened.db, opened.scope, person, { id: id.data, policySha256: attest.data.policy_sha256, dryRunCount: attest.data.dry_run_count, matchSha256: attest.data.match_sha256 })
       : deps.trust.discard.revoke(opened.db, person, id.data);
   if (!outcome.ok) {
     deps.log.info(`discard-policy-${action}-refused`, { scope: opened.scope, policy: id.data, code: outcome.error.code });
@@ -941,10 +957,22 @@ function registerDiscard(app: Hono, deps: OpsDeps): void {
     if (!filter?.success) return fail(400, "validation-failed", { issues: filter?.error.issues ?? [] });
     const opened = openKnown(deps, c.req.param("scope"));
     if (!opened.ok) return opened.response;
-    const policy = deps.trust.discard.draft(opened.db, opened.scope, filter.data);
+    const drafted = deps.trust.discard.draft(opened.db, opened.scope, filter.data);
+    if (!drafted.ok) return fail(drafted.error.status, drafted.error.code);
     deps.scopes.recordWrite(opened.scope);
-    deps.log.info("discard-policy-drafted", { scope: opened.scope, policy: policy.id });
-    return c.json(policy, 201);
+    deps.log.info("discard-policy-drafted", { scope: opened.scope, policy: drafted.policy.id });
+    return c.json(drafted.policy, 201);
+  });
+  app.post(`${base}/:id/withdraw`, (c) => {
+    const id = PolicyIdParam.safeParse(c.req.param("id"));
+    if (!id.success) return fail(400, "validation-failed", { message: "invalid policy id" });
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    const outcome = deps.trust.discard.withdraw(opened.db, id.data);
+    if (!outcome.ok) return fail(outcome.error.status, outcome.error.code);
+    deps.scopes.recordWrite(opened.scope);
+    deps.log.info("discard-policy-withdrawn", { scope: opened.scope, policy: id.data });
+    return c.json(outcome.policy, 200);
   });
   app.get(base, (c) => {
     const opened = openKnown(deps, c.req.param("scope"));
@@ -957,7 +985,7 @@ function registerDiscard(app: Hono, deps: OpsDeps): void {
     if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
     const opened = openKnown(deps, c.req.param("scope"));
     if (!opened.ok) return opened.response;
-    const answer = deps.trust.discard.apply(opened.db, opened.scope, { after: request.data.after, dryRun: request.data.dry_run });
+    const answer = deps.trust.discard.apply(opened.db, opened.scope, { after: request.data.after, dryRun: request.data.dry_run, ...(request.data.policy === undefined ? {} : { policy: request.data.policy }) });
     if (!answer.dry_run && answer.policies.some((p) => p.run !== null)) deps.scopes.recordWrite(opened.scope);
     return c.json(answer, 200);
   });

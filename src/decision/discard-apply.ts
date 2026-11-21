@@ -3,15 +3,16 @@ import { dayBoundsInZone, todayIn } from "../domain/time.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import { discardPolicies } from "../trust/discard.js";
 import type { DiscardApplied, DiscardApplyAnswer, DiscardPolicyState } from "../trust/discard-schemas.js";
-import { decide, type DecideContext } from "./decide.js";
-import { DISCARD_PAGE, discardCandidates, discardSkip, SILENT, type DiscardReading } from "./policy/discard-match.js";
+import { decide, DISCARD_REASON, type DecideContext } from "./decide.js";
+import { DISCARD_PAGE, discardSkip, memberCandidates, SILENT, type DiscardReading } from "./policy/discard-match.js";
 
 /*
  * The instance applies an attested discard policy (docs/approval-modes.md §17, D465, #412): on the hourly tick or through
- * `POST /ops/approval/:scope/discard-policies/apply`. Each rejection is a normal `reject` through `decide()`, as the
- * person who attested the policy, with the reason `discard-policy:<id>`, and one `discard_policy_rejection` row of the
- * page's `discard_policy_run`; the only writer of both tables. It only rejects, never adopts (invariant 12). Reached from
- * the ops wiring in `src/main.ts` alone (AT2c).
+ * `POST /ops/approval/:scope/discard-policies/apply`. It reads only the set the person attested (`discard_policy_member`,
+ * #432 S1), narrowed by the classification now and the skips. Each rejection is a normal `reject` through `decide()`, as
+ * the person who attested the policy, with the reserved reason `discard-policy:<id>` (only this file sets it), and one
+ * `discard_policy_rejection` row of the page's `discard_policy_run`; the only writer of both tables. It only rejects,
+ * never adopts (invariant 12). Imported by `src/main.ts` alone (test/arch "AT2c, D465").
  */
 
 /** Rejections by every discard policy of one scope file per zone day. */
@@ -32,13 +33,14 @@ export interface DiscardApplyRequest {
   startedBy: "ops" | "tick";
   /** The tick's place per policy id, where it differs from `after`. */
   cursors?: ReadonlyMap<number, number>;
+  /** Only this policy (#432 R7): `after` is a place of one policy. */
+  policy?: number;
 }
 
 interface Attestation {
   attested_by: string;
   attested_by_identity: string;
   attested_at: string;
-  cutoff_seq: number;
 }
 
 /** Carries the answer of a dry run out of the transaction it rolls back. */
@@ -50,7 +52,7 @@ class DryRunDone extends Error {
 
 /** One page per active policy of the scope; a dry run reads the same pages and rolls them back, the log silent. */
 export function applyDiscardPolicies(db: Db, scope: string, context: DiscardApplyContext, request: DiscardApplyRequest): DiscardApplyAnswer {
-  const active = discardPolicies(db).filter((policy) => policy.state === "active");
+  const active = discardPolicies(db).filter((policy) => policy.state === "active" && (request.policy === undefined || policy.id === request.policy));
   const policies = active.map((policy) => {
     const own = { ...request, after: request.cursors?.get(policy.id) ?? request.after };
     return request.dryRun ? dryPage(db, scope, policy, context, own) : page(db, scope, policy, context, own);
@@ -70,24 +72,24 @@ function dryPage(db: Db, scope: string, policy: DiscardPolicyState, context: Dis
   throw new Error("dry run ended without an answer");
 }
 
-/** Rejections by discard policies of this scope file in the zone day of `now`. */
+/** Rejections by discard policies of this scope file in the zone day of `now`: those of the runs started in it (index). */
 function rejectedToday(db: Db, zone: string, now: Date): number {
   const { start, end } = dayBoundsInZone(todayIn(zone, now), zone);
   return db
-    .prepare("SELECT count(*) FROM discard_policy_rejection j JOIN decision d ON d.id = j.decision_id WHERE d.decided_at >= ? AND d.decided_at < ?")
+    .prepare("SELECT count(*) FROM discard_policy_run r JOIN discard_policy_rejection j ON j.run_id = r.id WHERE r.started_at >= ? AND r.started_at < ?")
     .pluck()
     .get(start.toISOString(), end.toISOString()) as number;
 }
 
 function page(db: Db, scope: string, policy: DiscardPolicyState, context: DiscardApplyContext, request: DiscardApplyRequest): DiscardApplied {
   const answer: DiscardApplied = { policy: policy.id, run: null, examined: 0, rejected: [], skipped: {}, stopped: null, next_after: null };
-  const attestation = db.prepare("SELECT attested_by, attested_by_identity, attested_at, cutoff_seq FROM discard_policy_attestation WHERE policy_id = ?").get(policy.id) as
+  const attestation = db.prepare("SELECT attested_by, attested_by_identity, attested_at FROM discard_policy_attestation WHERE policy_id = ?").get(policy.id) as
     | Attestation
     | undefined;
   if (attestation === undefined) throw new Error(`active discard policy ${String(policy.id)} has no attestation`);
   if (!context.attesterActive({ id: attestation.attested_by, identity: attestation.attested_by_identity }, scope)) return { ...answer, stopped: "attester-inactive" };
   const zone = context.search.zone;
-  const rows = discardCandidates(db, policy.filter, { after: request.after, cutoff: attestation.cutoff_seq, zone, limit: DISCARD_PAGE + 1 });
+  const rows = memberCandidates(db, policy.id, request.after, DISCARD_PAGE + 1);
   const read = rows.slice(0, DISCARD_PAGE);
   const limit = context.dailyLimit ?? DISCARD_DAILY_LIMIT;
   let today = rejectedToday(db, zone, context.now);
@@ -105,7 +107,7 @@ function page(db: Db, scope: string, policy: DiscardPolicyState, context: Discar
     const outcome = db.transaction((): string => {
       const skip = discardSkip(db, scope, row, context, attestation.attested_at);
       if (skip !== null) return skip;
-      const decided = decide(db, row.rule_id, { decision: "reject", version: row.version, reason: `discard-policy:${String(policy.id)}` }, decider);
+      const decided = decide(db, row.rule_id, { decision: "reject", version: row.version, reason: `${DISCARD_REASON}${String(policy.id)}` }, decider);
       if (!decided.ok) return decided.error.code;
       answer.run ??= startRun(db, policy.id, request, context.now);
       recordRejection(db, answer.run, row.rule_id);
@@ -117,7 +119,7 @@ function page(db: Db, scope: string, policy: DiscardPolicyState, context: Discar
   }
   // A skipped proposal stays open and would come first again: the next page starts after the last one read.
   if (answer.stopped === null && rows.length > DISCARD_PAGE) answer.next_after = last;
-  if (answer.run !== null || answer.stopped !== null) context.log.info("discard-policy-applied", { scope, policy: policy.id, run: answer.run, examined: answer.examined, rejected: answer.rejected.length, stopped: answer.stopped });
+  if (answer.run !== null || answer.stopped === "daily-limit") context.log.info("discard-policy-applied", { scope, policy: policy.id, run: answer.run, examined: answer.examined, rejected: answer.rejected.length, stopped: answer.stopped });
   return answer;
 }
 

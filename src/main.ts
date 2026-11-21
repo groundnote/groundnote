@@ -15,8 +15,8 @@ import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
 import { drawSample, releaseBrake } from "./decision/policy/sample.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
-import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy } from "./decision/discard-attest.js";
-import { grantExpired } from "./auth/scope-check.js";
+import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
+import { personStillDecides } from "./auth/scope-check.js";
 import type { DiscardOps } from "./ops/app.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
@@ -183,11 +183,7 @@ function discardContext(wiring: DiscardWiring, scope: string): DiscardApplyConte
     lexical: wiring.lexical,
     structure: { approval: wiring.approval, scope, zone: follow.search.zone, log: follow.log },
     // The attesting person still holds an active person grant with `decide` in the scope (D465): a disabled grant stops it.
-    attesterActive: (grant, on) => {
-      const held = wiring.ops.listGrants().find((g) => g.id === grant.id);
-      if (held?.kind !== "person" || !held.active || held.identity !== grant.identity) return false;
-      return !grantExpired(held, follow.now) && held.rights.includes("decide") && held.scopes.includes(on) && !wiring.agentEmails.has(held.identity.toLowerCase());
-    },
+    attesterActive: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, follow.now, wiring.agentEmails),
   };
 }
 
@@ -195,6 +191,7 @@ function discardContext(wiring: DiscardWiring, scope: string): DiscardApplyConte
 export function discardOps(wiring: DiscardWiring): DiscardOps {
   return {
     draft: (db, scope, filter) => draftDiscardPolicy(db, scope, filter, wiring.follow().now),
+    withdraw: (db, id) => withdrawDiscardPolicy(db, id, "ops", wiring.follow().now),
     preview: (db, scope, id) => previewDiscardPolicy(db, scope, id, wiring.follow()),
     attest: (db, scope, person, request) => attestDiscardPolicy(db, scope, person, request, wiring.follow()),
     revoke: (db, person, id) => revokeDiscardPolicy(db, person, id, wiring.follow().now),
@@ -202,32 +199,48 @@ export function discardOps(wiring: DiscardWiring): DiscardOps {
   };
 }
 
+/** What the tick keeps between passes: the place per scope and policy, and the policies whose halt was logged. */
+export interface DiscardTickState {
+  cursors: Map<string, Map<number, number>>;
+  halted: Set<string>;
+}
+
 /**
- * The discard policies on the hourly tick (D465): one page per active policy and scope, from where the last tick of the
- * policy stopped; at the end of its candidates a policy starts again from the first. The only `tick` caller of
- * `applyDiscardPolicies`. A scope not created or locked waits for the next tick; a scope that fails is logged.
+ * One pass of the discard tick (D465): one page per active policy and scope, from where the last pass of the policy
+ * stopped; at the end of its set a policy starts again from the first. A policy whose attesting grant is no longer active
+ * is logged once, not every hour (#432 R8). A scope not created or locked waits; a scope that fails is logged.
  */
-export function startDiscardTimer(scopes: ScopeStore, configured: readonly string[], wiring: DiscardWiring, log: Logger): NodeJS.Timeout {
-  const cursors = new Map<string, Map<number, number>>();
-  const tick = (): void => {
-    for (const scope of configured) {
-      try {
-        const db = openForExpiry(scopes, scope);
-        if (db === null) continue;
-        const own = cursors.get(scope) ?? new Map<number, number>();
-        const answer = applyDiscardPolicies(db, scope, discardContext(wiring, scope), { after: 0, dryRun: false, startedBy: "tick", cursors: own });
-        for (const applied of answer.policies) {
-          if (applied.next_after === null) own.delete(applied.policy);
-          else own.set(applied.policy, applied.next_after);
+export function discardTick(scopes: ScopeStore, configured: readonly string[], wiring: DiscardWiring, log: Logger, state: DiscardTickState): void {
+  for (const scope of configured) {
+    try {
+      const db = openForExpiry(scopes, scope);
+      if (db === null) continue;
+      const own = state.cursors.get(scope) ?? new Map<number, number>();
+      const answer = applyDiscardPolicies(db, scope, discardContext(wiring, scope), { after: 0, dryRun: false, startedBy: "tick", cursors: own });
+      for (const applied of answer.policies) {
+        if (applied.next_after === null) own.delete(applied.policy);
+        else own.set(applied.policy, applied.next_after);
+        const key = `${scope} ${String(applied.policy)}`;
+        if (applied.stopped !== "attester-inactive") state.halted.delete(key);
+        else if (!state.halted.has(key)) {
+          state.halted.add(key);
+          log.warn("discard-policy-halted", { scope, policy: applied.policy, reason: "attester-inactive" });
         }
-        cursors.set(scope, own);
-        if (answer.policies.some((p) => p.run !== null)) scopes.recordWrite(scope);
-      } catch (error) {
-        log.error("discard-tick-failed", { scope, name: error instanceof Error ? error.name : typeof error });
       }
+      state.cursors.set(scope, own);
+      if (answer.policies.some((p) => p.run !== null)) scopes.recordWrite(scope);
+    } catch (error) {
+      log.error("discard-tick-failed", { scope, name: error instanceof Error ? error.name : typeof error });
     }
-  };
-  const timer = setInterval(tick, EXPIRY_TICK_MS);
+  }
+}
+
+/** The discard policies on the hourly tick (D465): the only `tick` caller of `applyDiscardPolicies`. */
+export function startDiscardTimer(scopes: ScopeStore, configured: readonly string[], wiring: DiscardWiring, log: Logger): NodeJS.Timeout {
+  const state: DiscardTickState = { cursors: new Map(), halted: new Set() };
+  const timer = setInterval(() => {
+    discardTick(scopes, configured, wiring, log, state);
+  }, EXPIRY_TICK_MS);
   timer.unref();
   return timer;
 }

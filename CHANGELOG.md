@@ -170,15 +170,16 @@ The first release. Groundnote is early: the API may still change.
 
 ### Added
 
-- Discard policy the person attests once (#412, D465): `groundnote approval discard-policy draft|list|attest|revoke|apply`
+- Discard policy the person attests once (#412, D465): `groundnote approval discard-policy draft|withdraw|list|attest|revoke|apply`
   and `/approval/discard-policies?scope=<scope>`. A policy rejects held proposals whose first mandatory exception is
   `volume` under the current ruleset (filter: source ids, source kind, kind, proposed before a day; no free text), never
   adopts. Only a person attests or revokes it, at their own terminal with the scope typed or on the approval page with
-  CSRF and `decide`; the attestation stores the person, the policy hash and the dry-run count they saw, and another count
-  is refused (`409 dry-run-mismatch`). It matches only proposals that existed at the attestation. The hourly tick or
+  CSRF and `decide`; the attestation stores the person, the policy hash, the dry-run count and the set they saw, and
+  another count (`409 dry-run-mismatch`) or set (`409 match-changed`) is refused. It rejects only that set (#432). Its
+  reason `discard-policy:<id>` is reserved; a draft can be withdrawn; the rule page and the export name the policy. The hourly tick or
   `apply` rejects one page of 200 per policy, each a decision in the attesting person's name (`discard-policy:<id>`), at
   most 1000 per scope and zone day; `--dry-run` stores and logs nothing. The weekly list and `doctor`
-  (`approval-discard`) show what each policy rejected. Scope migration 0068 (append-only, exported). AGENTS.md forbids
+  (`approval-discard`, a warning while a policy halts) show what each policy rejected. Scope migration 0068 (append-only, exported). AGENTS.md forbids
   agents to attest or revoke a discard policy.
 - Autonomous approval, stage 3, part 2 (#404, D455): `groundnote approval rerun <scope> [--dry-run] [--after <seq>]
   [--json]` through `POST /ops/approval/:scope/rerun` classifies the open, never-decided proposals of a scope again under

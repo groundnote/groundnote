@@ -40,15 +40,19 @@ const PolicyId = z.number().int().positive();
 export const DiscardPolicyState = z
   .object({
     id: PolicyId,
-    state: z.enum(["draft", "active", "revoked"]),
+    state: z.enum(["draft", "withdrawn", "active", "revoked"]),
     filter: DiscardFilter,
     policy_sha256: Sha256,
     drafted_at: z.iso.datetime(),
     attested_by: z.string().nullable(),
+    attested_by_identity: z.string().nullable(),
     attested_at: z.iso.datetime().nullable(),
     /** The dry-run count the person saw when attesting. */
     dry_run_count: z.number().int().nonnegative().nullable(),
+    /** The hash of the matched set the person saw; the policy rejects only that set (#432 S1). */
+    match_sha256: Sha256.nullable(),
     revoked_at: z.iso.datetime().nullable(),
+    withdrawn_at: z.iso.datetime().nullable(),
     /** Proposals the policy rejected so far. */
     applied: z.number().int().nonnegative(),
   })
@@ -65,20 +69,30 @@ export const DiscardPolicyPreview = z
     policy: DiscardPolicyState,
     /** Open proposals the policy would reject now, under the current ruleset; the count an attestation must name. */
     dry_run_count: z.number().int().nonnegative(),
+    /** The hash of the matched set (`<rule>@<version>` sorted, with the scope); an attestation must name it too. */
+    match_sha256: Sha256,
     /** Per reason, the candidates it would leave alone now (`exception-changed`, `person-ask`, `commitment-due` …). */
     skipped: z.record(z.string(), z.number().int().positive()),
   })
   .strict();
 export type DiscardPolicyPreview = z.infer<typeof DiscardPolicyPreview>;
 
-/** The body of `POST /ops/approval/:scope/discard-policies/:id/attest`: the person, the hash and the count they saw. */
-export const DiscardAttestRequest = z.object({ as: z.email(), policy_sha256: Sha256, dry_run_count: z.number().int().nonnegative() }).strict();
+/** The body of `POST /ops/approval/:scope/discard-policies/:id/attest`: the person, the hashes and the count they saw. */
+export const DiscardAttestRequest = z.object({ as: z.email(), policy_sha256: Sha256, dry_run_count: z.number().int().nonnegative(), match_sha256: Sha256 }).strict();
 
 /** The body of `POST /ops/approval/:scope/discard-policies/:id/revoke`. */
 export const DiscardRevokeRequest = z.object({ as: z.email() }).strict();
 
 /** The body of `POST /ops/approval/:scope/discard-policies/apply`. */
-export const DiscardApplyRequest = z.object({ after: z.number().int().nonnegative().default(0), dry_run: z.boolean().default(false) }).strict();
+export const DiscardApplyRequest = z
+  .object({
+    after: z.number().int().nonnegative().default(0),
+    dry_run: z.boolean().default(false),
+    /** One policy only; `after` is the `next_after` of that policy (#432 R7). */
+    policy: PolicyId.optional(),
+  })
+  .strict()
+  .refine((r) => r.after === 0 || r.policy !== undefined, { message: "after needs policy: next_after is per policy", path: ["after"] });
 
 /** One active policy's page of an apply. */
 export const DiscardApplied = z

@@ -232,8 +232,9 @@ function seedApprovalRerun(db: Db): void {
 }
 
 /**
- * A discard policy of scope 0068 (D465) that rejected `acme-0006` of the mail: the draft, the person's attestation, a run,
- * the rejected version and the person's `reject` with the policy's reason, its journal row; and a revoked second policy.
+ * A discard policy of scope 0068 (D465) that rejected `acme-0006` of the mail: the draft, the person's attestation with
+ * its one member, a run, the rejected version and the person's `reject` with the policy's reason, its journal row; a
+ * revoked second policy and a withdrawn third draft.
  */
 function seedDiscardPolicy(db: Db): void {
   insert(db, "rule", ruleRow(6));
@@ -242,15 +243,18 @@ function seedDiscardPolicy(db: Db): void {
   insert(db, "rule_version", version({ ...mail, version: 2, status: "rejected", reason: "discard-policy:1", changed_by: "person:1" }));
   const policy = { drafted_at: AT, exception: "volume", source_ids: JSON.stringify([MAIL]), source_kind: "mail", proposal_kind: "rule", extracted_before: "2026-11-01", action: "reject", policy_sha256: "a".repeat(64) };
   insert(db, "discard_policy", policy);
-  insert(db, "discard_policy_attestation", { policy_id: 1, attested_at: AT, attested_by: "person:1", attested_by_identity: "anna@example.org", via: "cli", policy_sha256: "a".repeat(64), dry_run_count: 1, cutoff_seq: 6 });
+  insert(db, "discard_policy_attestation", { policy_id: 1, attested_at: AT, attested_by: "person:1", attested_by_identity: "anna@example.org", via: "cli", policy_sha256: "a".repeat(64), dry_run_count: 1, match_sha256: "c".repeat(64), cutoff_seq: 6 });
+  insert(db, "discard_policy_member", { policy_id: 1, rule_id: "acme-0006", version: 1 });
   const run = insert(db, "discard_policy_run", { policy_id: 1, started_at: AT, started_by: "tick", after_seq: 0 });
   const decision = insert(db, "decision", {
     rule_id: "acme-0006", version: 1, kind: "reject", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: "discard-policy:1", new_version: 2,
   });
   insert(db, "discard_policy_rejection", { decision_id: Number(decision.lastInsertRowid), run_id: Number(run.lastInsertRowid), rule_id: "acme-0006", version: 2 });
   insert(db, "discard_policy", { ...policy, source_ids: null, policy_sha256: "b".repeat(64) });
-  insert(db, "discard_policy_attestation", { policy_id: 2, attested_at: AT, attested_by: "person:1", attested_by_identity: "anna@example.org", via: "approval", policy_sha256: "b".repeat(64), dry_run_count: 0, cutoff_seq: 6 });
+  insert(db, "discard_policy_attestation", { policy_id: 2, attested_at: AT, attested_by: "person:1", attested_by_identity: "anna@example.org", via: "approval", policy_sha256: "b".repeat(64), dry_run_count: 0, match_sha256: "d".repeat(64), cutoff_seq: 6 });
   insert(db, "discard_policy_revocation", { policy_id: 2, revoked_at: AT, revoked_by: "person:1", revoked_by_identity: "anna@example.org", via: "voice" });
+  insert(db, "discard_policy", { ...policy, source_kind: null, policy_sha256: "e".repeat(64) });
+  insert(db, "discard_policy_withdrawal", { policy_id: 3, withdrawn_at: AT, withdrawn_by: "ops" });
 }
 
 export function tombstone(db: Db, target: string, category = "erasure-request"): void {

@@ -85,10 +85,15 @@ export function checkSampleBrake(status: OpsStatus | undefined): Finding {
   );
 }
 
-/** `approval-discard` (D465): per attested discard policy of an open scope, how many proposals it rejected; informs, never fails. */
+/**
+ * `approval-discard` (D465): per attested discard policy of an open scope, how many proposals it rejected; warns while
+ * an active policy halts because its attesting grant no longer decides (#432 R8), never fails.
+ */
 export function checkDiscardPolicies(status: OpsStatus | undefined): Finding {
   if (status === undefined) return skip("approval-discard", "the service did not answer (see ops-listener)");
-  const policies = status.scopes.flatMap((s) => (s.discard_policies ?? []).filter((p) => p.state !== "draft").map((p) => ({ scope: s.scope, ...p })));
+  const policies = status.scopes.flatMap((s) => (s.discard_policies ?? []).filter((p) => p.state === "active" || p.state === "revoked").map((p) => ({ scope: s.scope, ...p })));
   if (policies.length === 0) return skip("approval-discard", "no attested discard policy");
-  return ok("approval-discard", policies.map((p) => `${p.scope} policy ${String(p.id)} (${p.state}) rejected ${String(p.applied)}`).join(", "));
+  const message = policies.map((p) => `${p.scope} policy ${String(p.id)} (${p.state}${p.attester_active === false ? ", halted" : ""}) rejected ${String(p.applied)}`).join(", ");
+  if (!policies.some((p) => p.attester_active === false)) return ok("approval-discard", message);
+  return warn("approval-discard", message, "the person who attested a halted policy no longer holds an active person grant with decide in its scope: re-enable the grant, or revoke the policy and let a person attest a new one");
 }

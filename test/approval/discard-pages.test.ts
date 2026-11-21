@@ -2,12 +2,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { csrfToken } from "../../src/auth/csrf.js";
 import type { Db } from "../../src/db/connection.js";
 import { draftDiscardPolicy } from "../../src/decision/discard-attest.js";
-import { DiscardFilter } from "../../src/trust/discard-schemas.js";
+import { matchHash } from "../../src/decision/policy/discard-match.js";
+import { DiscardFilter, type DiscardPolicyState } from "../../src/trust/discard-schemas.js";
 import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
-import { NOW } from "../support/db.js";
+import { insert, jamieSource, NOW } from "../support/db.js";
+import { addRule } from "../search/support.js";
 
-// The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests and revokes
-// with CSRF; a grant without `decide`, a missing token and a foreign origin are refused. Invented names only.
+// The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests, revokes and
+// withdraws with CSRF; a grant without `decide`, a missing token and a foreign origin are refused. The list computes no
+// dry run; one draft's page does (#432 R3). Invented names only.
 
 const ANNA = "anna@example.org";
 const BEN = "ben@example.org";
@@ -44,19 +47,33 @@ async function setup(): Promise<Setup> {
 
 const csrfOf = (s: Setup, email = ANNA) => csrfToken(String(s.f.env.GROUNDNOTE_SESSION_SECRET), email);
 const FILTER = DiscardFilter.parse({ exception: "volume", source_kind: "mail" });
+/** The hash of the empty set the dry run of an empty scope shows. */
+const EMPTY = matchHash("acme", []);
+
+function drafted(db: Db): DiscardPolicyState {
+  const outcome = draftDiscardPolicy(db, "acme", FILTER, NOW);
+  if (!outcome.ok) throw new Error(outcome.error.code);
+  return outcome.policy;
+}
 
 describe("/approval/discard-policies (§17, D465)", () => {
-  it("shows a draft with its dry run and attests it with CSRF and decide, as the person on the page", async () => {
+  it("shows a draft's dry run on its own page and attests it with CSRF and decide, as the person on the page", async () => {
     const s = await setup();
-    const policy = draftDiscardPolicy(s.acme, "acme", FILTER, NOW);
-    const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
-    expect(page).toContain("It would reject <strong>0</strong> open proposals now.");
+    const policy = drafted(s.acme);
+    const list = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(list).not.toContain("It would reject");
+    expect(list).toContain(`href="/approval/discard-policies/${String(policy.id)}?scope=acme"`);
+    const page = await (await s.get(`/approval/discard-policies/${String(policy.id)}?scope=acme`)).text();
+    expect(page).toContain(`It would reject <strong>0</strong> open proposals now (set ${EMPTY.slice(0, 12)}); only these, never a later one.`);
     expect(page).toContain(`<input type="hidden" name="policy_sha256" value="${policy.policy_sha256}">`);
-    const fields = { scope: "acme", policy_sha256: policy.policy_sha256, dry_run_count: "0" };
+    expect(page).toContain(`<input type="hidden" name="match_sha256" value="${EMPTY}">`);
+    expect((await s.get("/approval/discard-policies/77?scope=acme")).status).toBe(404);
+    const fields = { scope: "acme", policy_sha256: policy.policy_sha256, dry_run_count: "0", match_sha256: EMPTY };
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, fields)).status).toBe(403);
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { ...fields, csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { ...fields, csrf: csrfOf(s) }, { origin: "https://evil.example.org" })).status).toBe(403);
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { ...fields, dry_run_count: "4", csrf: csrfOf(s) })).status).toBe(409);
+    expect((await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { ...fields, match_sha256: "f".repeat(64), csrf: csrfOf(s) })).status).toBe(409);
     expect(s.acme.prepare("SELECT count(*) FROM discard_policy_attestation").pluck().get()).toBe(0);
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { ...fields, csrf: csrfOf(s) })).status).toBe(303);
     expect(s.acme.prepare("SELECT attested_by_identity, via, dry_run_count FROM discard_policy_attestation").get()).toEqual({ attested_by_identity: ANNA, via: "approval", dry_run_count: 0 });
@@ -64,11 +81,50 @@ describe("/approval/discard-policies (§17, D465)", () => {
 
   it("revokes an attested policy with CSRF and decide only", async () => {
     const s = await setup();
-    const policy = draftDiscardPolicy(s.acme, "acme", FILTER, NOW);
+    const policy = drafted(s.acme);
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s) })).status).toBe(409);
-    await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { scope: "acme", policy_sha256: policy.policy_sha256, dry_run_count: "0", csrf: csrfOf(s) });
+    await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { scope: "acme", policy_sha256: policy.policy_sha256, dry_run_count: "0", match_sha256: EMPTY, csrf: csrfOf(s) });
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s) })).status).toBe(303);
     expect(s.acme.prepare("SELECT revoked_by_identity, via FROM discard_policy_revocation").get()).toEqual({ revoked_by_identity: ANNA, via: "approval" });
+  });
+
+  it("withdraws a draft with CSRF and decide only; an attested one stays", async () => {
+    const s = await setup();
+    const policy = drafted(s.acme);
+    const path = `/approval/discard-policies/${String(policy.id)}/withdraw`;
+    expect((await s.post(path, { scope: "acme" })).status).toBe(403);
+    expect((await s.post(path, { scope: "acme", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
+    expect((await s.post(path, { scope: "acme", csrf: csrfOf(s) })).status).toBe(303);
+    expect(s.acme.prepare("SELECT withdrawn_by FROM discard_policy_withdrawal").pluck().get()).toMatch(/^person:\d+$/);
+    expect(await (await s.get("/approval/discard-policies?scope=acme")).text()).toContain("never attested");
+    expect((await s.get(`/approval/discard-policies/${String(policy.id)}?scope=acme`)).status).toBe(409);
+    const other = drafted(s.acme);
+    await s.post(`/approval/discard-policies/${String(other.id)}/attest`, { scope: "acme", policy_sha256: other.policy_sha256, dry_run_count: "0", match_sha256: EMPTY, csrf: csrfOf(s) });
+    expect((await s.post(`/approval/discard-policies/${String(other.id)}/withdraw`, { scope: "acme", csrf: csrfOf(s) })).status).toBe(409);
+  });
+
+  it("names a policy's rejection on the rule page as the discard policy the person attested, not as their decision (#432 R6)", async () => {
+    const s = await setup();
+    insert(s.acme, "source", jamieSource());
+    const id = addRule(s.acme, { status: "proposed", statement: "Graue Haken bestellen wir nur mit Lieferzeit.", keywords: ["haken"] });
+    const policy = drafted(s.acme);
+    const at = NOW.toISOString();
+    const seq = s.acme.prepare("SELECT max(seq) FROM rule").pluck().get() as number;
+    s.acme
+      .prepare("INSERT INTO discard_policy_attestation (policy_id, attested_at, attested_by, attested_by_identity, via, policy_sha256, dry_run_count, match_sha256, cutoff_seq) VALUES (?, ?, 'person:1', ?, 'cli', ?, 1, ?, ?)")
+      .run(policy.id, at, ANNA, policy.policy_sha256, matchHash("acme", [{ rule_id: id, version: 1 }]), seq);
+    s.acme.prepare("INSERT INTO discard_policy_member (policy_id, rule_id, version) VALUES (?, ?, 1)").run(policy.id, id);
+    const run = s.acme.prepare("INSERT INTO discard_policy_run (policy_id, started_at, started_by, after_seq) VALUES (?, ?, 'tick', 0)").run(policy.id, at);
+    s.acme
+      .prepare("INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading) SELECT rule_id, 2, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, NULL, expires_on, supersedes, NULL, 'rejected', ?, 'person:1', ?, details, reading FROM rule_version WHERE rule_id = ? AND version = 1")
+      .run(`discard-policy:${String(policy.id)}`, at, id);
+    const decision = s.acme
+      .prepare("INSERT INTO decision (rule_id, version, kind, origin, decided_by, decided_by_identity, decided_at, reason, new_version) VALUES (?, 1, 'reject', 'grant', 'person:1', ?, ?, ?, 2)")
+      .run(id, ANNA, at, `discard-policy:${String(policy.id)}`);
+    s.acme.prepare("INSERT INTO discard_policy_rejection (decision_id, run_id, rule_id, version) VALUES (?, ?, ?, 2)").run(Number(decision.lastInsertRowid), Number(run.lastInsertRowid), id);
+    const page = await (await s.get(`/approval/rules/${id}`)).text();
+    expect(page).toContain(`Discard policy ${String(policy.id)}, attested by ${ANNA}`);
+    expect(page).toContain("A discard policy the person attested");
   });
 });

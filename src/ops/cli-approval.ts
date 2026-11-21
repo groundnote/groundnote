@@ -74,6 +74,7 @@ const DISCARD_OPTIONS = {
   kind: { type: "string" },
   "extracted-before": { type: "string" },
   after: { type: "string" },
+  policy: { type: "string" },
   "dry-run": { type: "boolean" },
 } as const;
 
@@ -145,8 +146,8 @@ const discardList: OpsHandler = async (args, io, ops) => {
 
 /**
  * `attest` and `revoke` (D465): the operator, in person at their own terminal, through the ops route; `--as` names their
- * own person grant with `decide`. The attestation shows the policy and its dry run now and sends back the hash and the
- * count shown, so a count that moved since is refused (409). A hurdle like `rule attest`, also with `--json`.
+ * own person grant with `decide`. The attestation shows the policy and its dry run now and sends back the hashes and the
+ * count shown, so a count or a set that moved since is refused (409). A hurdle like `rule attest`, also with `--json`.
  */
 const discardPerson = (action: "attest" | "revoke"): OpsHandler => async (args, io, ops) => {
   const { values, positionals } = parseDiscard(args);
@@ -165,8 +166,8 @@ const discardPerson = (action: "attest" | "revoke"): OpsHandler => async (args, 
     const preview = DiscardPolicyPreview.parse(await callOps(ops, "discardPreview", { params: { scope, id } }));
     io.stderr(`${filterLine(preview.policy)}\n`);
     for (const [reason, count] of Object.entries(preview.skipped)) io.stderr(`left alone ${String(count)}: ${visible(reason)}\n`);
-    io.stderr(`it would reject ${String(preview.dry_run_count)} open proposals now, each a decision in your name; later proposals never match\n`);
-    body = { as, policy_sha256: preview.policy.policy_sha256, dry_run_count: preview.dry_run_count };
+    io.stderr(`it would reject ${String(preview.dry_run_count)} open proposals now (set ${preview.match_sha256}), only these and never a later one, each under this policy in your name\n`);
+    body = { as, policy_sha256: preview.policy.policy_sha256, dry_run_count: preview.dry_run_count, match_sha256: preview.match_sha256 };
     what = `attest discard policy ${id} (rejects ${String(preview.dry_run_count)})`;
   }
   const typed = await io.stdin.readLine(`type the scope ${scope} to ${what} as ${as}: `);
@@ -182,13 +183,20 @@ const discardApply: OpsHandler = async (args, io, ops) => {
   const { values, positionals } = parseDiscard(args);
   const scope = scopeOf(one(positionals, "<scope>"));
   if (values.after !== undefined && !/^\d{1,15}$/.test(values.after)) throw new CommandUsageError("--after takes the next_after of the previous run");
-  const body = { after: values.after === undefined ? 0 : Number(values.after), dry_run: values["dry-run"] === true };
+  if (values.policy !== undefined) policyIdOf(values.policy);
+  // `next_after` is a place of one policy (#432 R7): `--after` goes with `--policy`.
+  if (values.after !== undefined && values.policy === undefined) throw new CommandUsageError("--after needs --policy <id>: next_after is per policy");
+  const body = {
+    after: values.after === undefined ? 0 : Number(values.after),
+    dry_run: values["dry-run"] === true,
+    ...(values.policy === undefined ? {} : { policy: Number(values.policy) }),
+  };
   const answer = DiscardApplyAnswer.parse(await callOps(ops, "discardApply", { params: { scope }, body }));
   emit(io, values.json, answer, () => {
     if (answer.policies.length === 0) io.stderr(`no attested discard policy in ${scope}; nothing was read\n`);
     const verb = answer.dry_run ? "would reject" : "rejected";
     for (const p of answer.policies) {
-      const more = p.next_after === null ? "" : `, more remain: run it again with --after ${String(p.next_after)}`;
+      const more = p.next_after === null ? "" : `, more remain: run it again with --policy ${String(p.policy)} --after ${String(p.next_after)}`;
       const stopped = p.stopped === null ? "" : `, stopped: ${p.stopped}`;
       io.stderr(`policy ${String(p.policy)}: ${String(p.examined)} read, ${String(p.rejected.length)} ${verb}${stopped}${more}\n`);
       for (const ref of p.rejected) io.stdout(`${verb} ${visible(ref)}\n`);
@@ -198,8 +206,23 @@ const discardApply: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
+/** `withdraw <scope> <id>` (#432 R3): a draft nobody attested goes away; ops access, as for the draft. */
+const discardWithdraw: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseDiscard(args);
+  const [scopeArg, idArg, ...rest] = positionals;
+  if (rest.length > 0) throw new CommandUsageError("groundnote approval discard-policy withdraw takes <scope> <id>");
+  const scope = scopeOf(scopeArg);
+  const id = policyIdOf(idArg);
+  const policy = DiscardPolicyState.parse(await callOps(ops, "discardWithdraw", { params: { scope, id } }));
+  emit(io, values.json, policy, () => {
+    io.stderr(`withdrew ${filterLine(policy)}\n`);
+  });
+  return EXIT.ok;
+};
+
 const DISCARD_ACTIONS: Readonly<Record<string, OpsHandler>> = {
   draft: discardDraft,
+  withdraw: discardWithdraw,
   list: discardList,
   attest: discardPerson("attest"),
   revoke: discardPerson("revoke"),
@@ -207,13 +230,13 @@ const DISCARD_ACTIONS: Readonly<Record<string, OpsHandler>> = {
 };
 
 /**
- * `groundnote approval discard-policy draft|list|attest|revoke|apply …` (approval-modes.md §17, D465): the CLI reads two
+ * `groundnote approval discard-policy draft|withdraw|list|attest|revoke|apply …` (approval-modes.md §17, D465): the CLI reads two
  * words a command, so the action is the first argument.
  */
 const discardPolicy: OpsHandler = (args, io, ops) => {
   const [action, ...rest] = args;
   const handler = action === undefined ? undefined : DISCARD_ACTIONS[action];
-  if (handler === undefined) throw new CommandUsageError("groundnote approval discard-policy needs: draft, list, attest, revoke or apply");
+  if (handler === undefined) throw new CommandUsageError("groundnote approval discard-policy needs: draft, withdraw, list, attest, revoke or apply");
   return handler(rest, io, ops);
 };
 

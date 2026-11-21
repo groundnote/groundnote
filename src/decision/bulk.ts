@@ -2,7 +2,7 @@ import { z } from "zod";
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { RULE_ID, ruleRef, scopeOfRuleId } from "../domain/ids.js";
-import { decide, notAttest, type DecideContext, type DecisionError, type DecisionErrorCode } from "./decide.js";
+import { decide, notAttest, notDiscard, type DecideContext, type DecisionError, type DecisionErrorCode } from "./decide.js";
 
 /** The bulk decision on rules held for one reason (practice test 2, Q9; P3, D392): approval channel although under `/v1/`. */
 export const BULK_DECISION_PATH = "/v1/rules/bulk-decision";
@@ -57,7 +57,13 @@ const BulkReject = z
     scope: Scope,
     /** The stored `classification.basis` of every named rule. */
     hold: z.string().regex(EXCEPTION_HOLD),
-    reason: z.string().trim().min(1).max(BULK_REASON_MAX).refine(notAttest, { message: "reason must not start with attest:" }),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(BULK_REASON_MAX)
+      .refine(notAttest, { message: "reason must not start with attest:" })
+      .refine(notDiscard, { message: "reason must not start with discard-policy:" }),
     rules: Rules,
   })
   .strict();

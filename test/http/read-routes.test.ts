@@ -172,7 +172,7 @@ describe("GET /v1/rules/:id", () => {
       [`rule/${id}@2`, "confirmed"],
     ]);
     expect(result.decisions).toEqual([
-      { kind: "confirm", origin: "grant", mode: null, version: 1, decided_by: "person:1", decided_at: "2026-10-01T08:00:00Z", reason: null, new_version: 2 },
+      { kind: "confirm", origin: "grant", mode: null, version: 1, decided_by: "person:1", decided_at: "2026-10-01T08:00:00Z", reason: null, new_version: 2, discard_policy: null },
     ]);
     expect(logRows(s.acme)).toEqual([{ operation: "read_rule", outcome: 200, refs: JSON.stringify([`rule/${id}@2`]) }]);
   });
