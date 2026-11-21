@@ -4033,7 +4033,8 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 
 **4d-1 Key-holder channel on the host** (R4). **Built** (2026-11-12, D439): the message form and its pre-checks
 (`src/sealed/channel.ts`: `ChannelMessage`, `authenticateChannel`, `NonceWindow`, `SpawnBudget` with one check per holder and
-four per instance, `ChannelPresence` with `duplicate`, `sameMachineSignal`), the namespace `SEALED_CHANNEL_NAMESPACE` beside
+four per instance, `StrangerChecks` for a message from another address than its holder's last (#424, D463),
+`ChannelPresence` with `duplicate`, `sameMachineSignal`), the namespace `SEALED_CHANNEL_NAMESPACE` beside
 the enroll namespace, the routes and the listener in `src/http/keyholder-channel.ts` (TLS 1.3 only), the TLS key in
 `src/keys/channel-tls.ts`, the wiring in `src/main.ts`, `keyholder list` with the channel and doctor. Confirmed by the
 coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, state_id, verify, integrity}` (strict; `process` 32 hex
@@ -4076,11 +4077,15 @@ everything but `body_sha256`; the body is read bounded by its own limit and its 
     `body_sha256` with the SHA-256 of the body it read, `holder` with the row it checks against.
   - **Before any `ssh-keygen` is spawned** (S6) the host checks, in this order and without a process: the body within
     its limit; the canonical form; `instance`, `method`, `path` and `body_sha256` as above; the holder id names a row
-    of `key_holder` that is not revoked; `at` within 5 minutes; the nonce not yet seen in that window; a free place in
-    the spawn budget (one check per holder at a time, a fixed number per instance); the holder's `auth_key` is no key a
+    of `key_holder` that is not revoked; `at` within 5 minutes; the nonce not yet seen in that window; a free place for
+    the check (#424, D463): from the address the holder last authenticated from the holder's place of the spawn budget
+    (one per holder at a time, a fixed number per instance), from any other address a place of the strangers' checks
+    (one per address and per IPv6 /64, two per instance), never the holder's; the holder's `auth_key` is no key a
     stored chain shows (review of 4d-1, last since it reads every chain). Only then `verifySshSignature`
-    against that holder's `auth_key`, never a lookup by the key (D425 S3); the nonce is taken once the signature holds.
-    An unknown, revoked or wrongly signed holder gets the same `401 keyholder-auth`; no place: `503 keyholder-busy`.
+    against that holder's `auth_key`, never a lookup by the key (D425 S3). A message from another address takes the
+    holder's place only once the signature holds; the nonce is read again and taken once the signature holds and the
+    holder's place is held. An unknown, revoked or wrongly signed holder gets the same `401 keyholder-auth`; no place,
+    before or after the signature: `503 keyholder-busy`.
   - Sub-path `GET /keyholder/v1/chains?since=`: the stored sets and pin confirmations of the scopes whose chains name
     the holder; nothing for a holder no epoch names (16.5).
   - Per holder in memory: last contact, peer address, and the `machine` value and a random `process` value of its
@@ -9410,9 +9415,20 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   entry keyed by version, the event of a broken spool removed, the once of `held` removed, the port `held` never called.
 
 **The holder's one place (#417, D462, review of #422).** The host gives each holder one place of its `SpawnBudget` and
-answers a second request whose check needs one at that moment `503 keyholder-busy`. It holds that place only while it
-checks the channel signature (`authenticateChannel`), and for an outcome, a report and the re-seal paths through their
-own `ssh-keygen` (`keepsPlace`); the attestation takes a second place inside the handler. The long poll of
+answers a second request whose check needs one at that moment `503 keyholder-busy`. Since #424 (D463) the channel check
+(`authenticateChannel`) takes that place for the signature only for a message from the address the holder last
+authenticated from (`ChannelPresence.atKnownPeer`), as before. A message from any other address checks its signature in
+a place of `StrangerChecks` (one per address and per IPv6 /64, `STRANGER_CHECK_LIMIT` = 2 per instance, an IPv4 address
+mapped into IPv6 counted as itself) and takes the holder's place only once the signature holds: a sender elsewhere never
+holds it, and senders at however many addresses never take the holders' places. The holder's place is given back at
+once, or kept for an outcome, a report and the re-seal paths through their own `ssh-keygen` (`keepsPlace`); the
+attestation takes a second place inside the handler. After the signature nothing awaits until the nonce is taken, so an
+equal message checked beside it from another address is refused `keyholder-auth`. At most `CHANNEL_SPAWN_LIMIT +
+STRANGER_CHECK_LIMIT` = 6 `ssh-keygen` of the channel run at once. What stays: a holder whose address changed, and every
+holder after a restart of the service (the addresses live in memory), checks in the strangers' places until its first
+success, which strangers can hold; senders that share the holder's address (one machine, NAT, a gateway such as
+Docker's port publishing, a loopback forward) reach its place as before #424, so each holder gets an address of its own
+on the holders' network. The long poll of
 `GET /keyholder/v1/requests` holds it only for its check, not while it waits. The holder's own requests met there:
 the gate's request of a release, made on the plain client inside the decision's turn, beside the round's hello,
 `chains`, relay, `verify` and attestations and the re-seal's requests (#411, #414; about every second release of a
@@ -9455,7 +9471,10 @@ release proof was refused as `sealed-integrity-gate`).
     kind, in memory since the service started (`ChannelPresence`). `window` are the refusals of the channel check
     (`SpawnBudget` had no place, `authenticateChannel`) and of the attestation's second place, which the window can
     cause; the check refuses busy only after its checks without a process, so only a holder the host knows and that is
-    not revoked is counted, but before the signature, so a stranger who copies such a holder's id can add to it.
+    not revoked is counted. A refusal counts when the holder's place was held: before the signature only for a message
+    from the address the holder last authenticated from, after it always; a refusal for want of a place of
+    `StrangerChecks` counts for no holder, so a stranger who copies the holder's id at another address adds nothing to
+    it (#424, D463).
     `second-poll` is the refusal of a second open long poll (`polling`): it comes only after the channel check, so only
     from the authenticated holder, and one holder runs one poll at a time, so no window causes it, only a second process
     or machine with the same holder file (or, rarely, a poll the holder gave up while the host still held it). An
@@ -9477,8 +9496,8 @@ release proof was refused as `sealed-integrity-gate`).
     `askOnce`) and a round of about 42 ms after each `POLL_MS`, so a poll start meets a round with a chance of about
     42 ms / 60 s: 2880 × 1.03 × 0.0007 ≈ 2 a day (the 1.03 holds the round requests already). 100 a day is what a round
     of about 2 s gives, some 50 times the measured one: the margin for a WAN and a slow host. More at rest means two
-    processes, a stranger, a slow channel, or requests that no longer go one at a time; the count comes before the
-    signature check, so it is a hint, never a verdict. The holder's own log and events name each halt
+    processes, a sender behind the holder's address, a slow channel, or requests that no longer go one at a time;
+    before the signature the count trusts the holder's address (#424), so it is a hint, never a verdict. The holder's own log and events name each halt
     (`holder-channel`, `sealed-reseal-halted`).
   - During a re-seal nearly every poll start meets the window (the measurement's case): each costs the item
     `BUSY_WAIT_MS`, and a poll answered busy waits `POLL_MS` before the next ask, so releases may start up to a minute

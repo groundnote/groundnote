@@ -6,6 +6,7 @@ import { Day, Instant } from "../domain/schemas.js";
 import { clientBlobLimit } from "./blob-structure.js";
 import { canonicalJson, FUTURE_SKEW_MS } from "./chain.js";
 import { MediaType } from "./envelope.js";
+import { PeerSlots, peerKeys } from "./peer-limits.js";
 import { SEALED_CHANNEL_NAMESPACE, type verifySshSignature } from "./ssh-signature.js";
 import { GrantId, HolderId, JournalHead, N, Nonce, OpId, ReleaseId, ResealRunId, SealedKind, SealedRef, SealedVersionRef, Sha256, Sid, Sink, sshKeyBlob, Subject, type SshPublicKey } from "./statements.js";
 
@@ -38,6 +39,8 @@ export const CHANNEL_SIGNATURE_HEADER = "x-groundnote-channel-signature";
 const MAX_HEADER_BYTES = 4096;
 /** One `ssh-keygen` per holder at a time and this many per instance (16.14 4d-1, U6). */
 export const CHANNEL_SPAWN_LIMIT = 4;
+/** Signature checks at once of messages from an address other than their holder's last (#424), beside the holders'. */
+export const STRANGER_CHECK_LIMIT = 2;
 
 export function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -72,6 +75,29 @@ export class SpawnBudget {
   }
 }
 
+/**
+ * The places of the signature check of a message from an address other than the one its holder last authenticated
+ * from (#424): apart from the holders' places, so such a sender never takes one; one per address and one per IPv6 /64,
+ * since one machine commonly holds a whole /64 (as `PeerSlots`), and `limit` per instance.
+ */
+export class StrangerChecks {
+  private readonly peers = new PeerSlots({ maxPerAddress: 1, maxPerPrefix: 1 });
+  private taken = 0;
+
+  constructor(private readonly limit: number = STRANGER_CHECK_LIMIT) {}
+
+  acquire(peer: string | null): (() => void) | null {
+    if (this.taken >= this.limit) return null;
+    const slot = this.peers.take(peer ?? "");
+    if (slot === null) return null;
+    this.taken += 1;
+    return () => {
+      this.taken -= 1;
+      slot();
+    };
+  }
+}
+
 /** The row of `key_holder` the message names; nothing else of it is needed here. */
 export interface ChannelHolder {
   auth_key: SshPublicKey;
@@ -83,6 +109,12 @@ export interface ChannelGate {
   keygen: string;
   holder(id: string): ChannelHolder | undefined;
   nonces: NonceWindow;
+  /** The places of the signature check of a message from an address other than its holder's last (#424). */
+  strangers: StrangerChecks;
+  /**
+   * The holders' places, by holder: for the signature check of a message from the address its holder last authenticated
+   * from, otherwise only once the signature holds (#424).
+   */
   budget: SpawnBudget;
   /** `verifySshSignature` in production; a counted double in tests. */
   verify: typeof verifySshSignature;
@@ -108,16 +140,21 @@ export interface ChannelRequest {
   body: Uint8Array | null;
   message: string | undefined;
   signature: string | undefined;
+  /** The peer address of the connection, null where none is known. */
+  peer: string | null;
+  /** Whether `peer` is the address `holder` last authenticated from (`ChannelPresence.atKnownPeer`). */
+  atKnownPeer(holder: string): boolean;
 }
 
 /**
- * `place` is the spawn place the check took, still held when the caller asked to keep it, otherwise null. A busy refusal
- * names the holder its message named, for `ChannelPresence.busy`; its signature was not checked yet.
+ * `place` is the holder's place the check took, still held when the caller asked to keep it, otherwise null. A busy
+ * refusal names the holder its message named; `counted` when it is the holder's own for `ChannelPresence.busy`: its
+ * holder's place was held, and the message came from the holder's last address or its signature held (#424).
  */
 export type ChannelAuth =
   | { ok: true; message: ChannelMessage; place: (() => void) | null }
   | { ok: false; status: 401; code: "keyholder-auth" }
-  | { ok: false; status: 503; code: "keyholder-busy"; holder: string };
+  | { ok: false; status: 503; code: "keyholder-busy"; holder: string; counted: boolean };
 
 const REFUSED = { ok: false, status: 401, code: "keyholder-auth" } as const;
 
@@ -148,11 +185,21 @@ function precheck(gate: ChannelGate, request: ChannelRequest, bytes: Buffer): { 
   return { message, authKey: holder.auth_key };
 }
 
+/** The holder's `auth_key` stands in no chain and signed `bytes` under the channel's namespace. */
+async function signatureHolds(gate: ChannelGate, authKey: SshPublicKey, bytes: Buffer, signature: Buffer): Promise<boolean> {
+  // Reading every chain costs more than the checks before it, so it comes last, still before any process.
+  if (gate.chainKeys().has(sshKeyBlob(authKey).toString("base64"))) return false;
+  const verified = await gate.verify({ keygen: gate.keygen, namespace: SEALED_CHANNEL_NAMESPACE, message: bytes, signature: signature.toString("utf8"), signers: [authKey] });
+  return verified.ok;
+}
+
 /**
  * Authenticates one channel request. An unknown, revoked, stale, replayed or wrongly signed holder gets the same
- * `keyholder-auth`; only a message that passed every other check takes a place of the spawn budget. With `keep` an
- * authenticated request keeps that place for the `ssh-keygen` of its own body (an outcome or a report, 4g-3) and gives
- * it back through `place`; otherwise it is given back here.
+ * `keyholder-auth`. Only a message that passed every other check reaches a place for its signature (#424): from the
+ * address its holder last authenticated from the holder's place of `budget`, as before; from any other address a place
+ * of `strangers`, and the holder's place only once the signature holds, so a sender elsewhere never holds it. With
+ * `keep` an authenticated request keeps the holder's place for the `ssh-keygen` of its own body (an outcome or a
+ * report, 4g-3) and gives it back through `place`; otherwise it is given back here.
  */
 export async function authenticateChannel(gate: ChannelGate, request: ChannelRequest, keep = false): Promise<ChannelAuth> {
   const bytes = decodeHeader(request.message);
@@ -160,21 +207,23 @@ export async function authenticateChannel(gate: ChannelGate, request: ChannelReq
   if (bytes === null || signature === null) return REFUSED;
   const checked = precheck(gate, request, bytes);
   if (checked === null) return REFUSED;
-  const release = gate.budget.acquire(checked.message.holder);
-  if (release === null) return { ok: false, status: 503, code: "keyholder-busy", holder: checked.message.holder };
+  const holder = checked.message.holder;
+  const own = request.atKnownPeer(holder);
+  const check = own ? gate.budget.acquire(holder) : gate.strangers.acquire(request.peer);
+  if (check === null) return { ok: false, status: 503, code: "keyholder-busy", holder, counted: own };
+  let holds = false;
+  try {
+    holds = await signatureHolds(gate, checked.authKey, bytes, signature);
+  } finally {
+    if (!own || !holds) check();
+  }
+  if (!holds) return REFUSED;
+  // From here on nothing awaits: an equal message checked beside this one from another address meets the nonce here.
+  const release = own ? check : gate.budget.acquire(holder);
+  if (release === null) return { ok: false, status: 503, code: "keyholder-busy", holder, counted: true };
   let kept = false;
   try {
-    // Reading every chain costs more than the checks before it, so it comes last, still before any process.
-    if (gate.chainKeys().has(sshKeyBlob(checked.authKey).toString("base64"))) return REFUSED;
-    const verified = await gate.verify({
-      keygen: gate.keygen,
-      namespace: SEALED_CHANNEL_NAMESPACE,
-      message: bytes,
-      signature: signature.toString("utf8"),
-      signers: [checked.authKey],
-    });
-    if (!verified.ok) return REFUSED;
-    // Taken while the holder's only place is held: an equal message checked `has` before and was refused a place.
+    if (gate.nonces.has(checked.message.nonce)) return REFUSED;
     gate.nonces.take(checked.message.nonce, new Date(checked.message.at), gate.now());
     kept = keep;
   } finally {
@@ -492,6 +541,15 @@ export class ChannelPresence {
     const bucket = this.bucket(holder, now);
     if (kind === "window") bucket.window += 1;
     else bucket.second_poll += 1;
+  }
+
+  /**
+   * Whether `peer` is the address `holder` last authenticated from: a refusal before the signature is the holder's own
+   * only from there (#424); from any other address it may be a stranger's who copied the holder's id.
+   */
+  atKnownPeer(holder: string, peer: string | null): boolean {
+    const known = this.current.get(holder)?.peer ?? null;
+    return known !== null && peer !== null && peerKeys(known).address === peerKeys(peer).address;
   }
 
   /** An authenticated re-seal request of `holder`: its hour's window refusals count as the re-seal's. */

@@ -4,7 +4,7 @@ import { createKeyholderChannelApp } from "../../src/http/keyholder-channel.js";
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
 import type { EpochOut } from "../../src/sealed/chain-store.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, sha256Hex, SpawnBudget, StrangerChecks, type ChannelGate } from "../../src/sealed/channel.js";
 import { RELAY_PAGE, RELAY_PATH, RelayAnswer } from "../../src/sealed/direct.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { ScopeLockedError } from "../../src/db/scope-store.js";
@@ -48,6 +48,7 @@ function app(stores: Stores, locked: readonly string[] = []) {
     keygen: KEYGEN,
     holder: (id) => (id === A ? { auth_key: keyA.publicKey, revoked: false } : id === B ? { auth_key: keyB.publicKey, revoked: false } : undefined),
     nonces: new NonceWindow(),
+    strangers: new StrangerChecks(),
     budget: new SpawnBudget(),
     verify: verifySshSignature,
     now: () => NOW,

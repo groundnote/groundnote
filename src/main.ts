@@ -45,7 +45,7 @@ import { nodeReportFs } from "./sealed/integrity-report.js";
 import { newestManifest } from "./sealed/manifest-store.js";
 import { callerStoreFor } from "./sealed/caller-store.js";
 import { HolderJournals } from "./sealed/holder-journal.js";
-import { ChannelPresence, NonceWindow, SpawnBudget, type KeyholderChannelView } from "./sealed/channel.js";
+import { ChannelPresence, NonceWindow, SpawnBudget, StrangerChecks, type KeyholderChannelView } from "./sealed/channel.js";
 import { removedSealedScopes } from "./sealed/scope-guard.js";
 import { IMAGE_SSH_KEYGEN, resolveSshKeygen, verifySshSignature } from "./sealed/ssh-signature.js";
 import { channelHolderOf, hostFacts, openKeyholderChannel } from "./http/keyholder-channel.js";
@@ -274,6 +274,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
               keygen: sealed.keygen,
               holder: channelHolderOf(ops.db),
               nonces: new NonceWindow(),
+              strangers: new StrangerChecks(),
               budget: new SpawnBudget(),
               verify: verifySshSignature,
               now,

@@ -444,14 +444,24 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     // The body may carry a `caller` value (4g-4): its bytes go once the request is answered or refused (S4 of the 4g-4 review).
     try {
       if (body !== null) deps.observeBody?.(body);
+      const peer = deps.peer(c.env);
       const auth = await authenticateChannel(
         deps.gate,
-        { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
+        {
+          method: c.req.method,
+          path: `${url.pathname}${url.search}`,
+          body,
+          message: c.req.header(CHANNEL_MESSAGE_HEADER),
+          signature: c.req.header(CHANNEL_SIGNATURE_HEADER),
+          peer,
+          atKnownPeer: (holder) => deps.presence.atKnownPeer(holder, peer),
+        },
         keepsPlace(c.req.method, url.pathname),
       );
       if (!auth.ok) {
-        // Counted for doctor `sealed-holder-busy` (#417, D462): the long poll's window, or another than the holder.
-        if (auth.code === "keyholder-busy") deps.presence.busy(auth.holder, deps.gate.now(), "window");
+        // Counted for doctor `sealed-holder-busy` (#417, D462): the long poll's window. Only the holder's own refusals, so
+        // a stranger who copies its id at another address cannot add to it (#424).
+        if (auth.code === "keyholder-busy" && auth.counted) deps.presence.busy(auth.holder, deps.gate.now(), "window");
         return Response.json({ error: auth.code }, { status: auth.status });
       }
       // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
@@ -465,7 +475,7 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
         }
         c.set("holder", auth.message.holder);
         c.set("body", body);
-        deps.presence.contact(auth.message.holder, deps.peer(c.env), deps.gate.now());
+        deps.presence.contact(auth.message.holder, peer, deps.gate.now());
         // A re-seal meets the long poll's window at nearly every poll start; doctor counts its hours apart (#417).
         if (c.req.method === "POST" && RESEAL_PATHS.includes(url.pathname)) deps.presence.resealing(auth.message.holder, deps.gate.now());
         await next();

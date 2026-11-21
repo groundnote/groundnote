@@ -16,7 +16,7 @@ import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs } from "../../src/sealed/chain-store.js";
-import { ChannelPresence, NonceWindow, ReleaseTask, SpawnBudget } from "../../src/sealed/channel.js";
+import { ChannelPresence, NonceWindow, ReleaseTask, SpawnBudget, StrangerChecks } from "../../src/sealed/channel.js";
 import { CallerStore } from "../../src/sealed/caller-store.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { readOperation } from "../../src/sealed/operations.js";
@@ -171,6 +171,7 @@ export async function listener(f: Host, observeBody?: (body: Uint8Array) => void
       keygen: KEYGEN,
       holder: (id) => (id === alwaysOn.id ? { auth_key: alwaysOn.auth.publicKey, revoked: false } : undefined),
       nonces: new NonceWindow(),
+      strangers: new StrangerChecks(),
       budget,
       verify,
       now: () => f.clock.now,
