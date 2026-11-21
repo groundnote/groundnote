@@ -16,7 +16,7 @@ import {
   ChannelPresence,
   NonceWindow,
   sha256Hex,
-  SpawnBudget,
+  SpawnBudget, StrangerChecks,
   VERIFY_REF_HEADER,
   VerifyTask,
   type ChannelGate,
@@ -259,6 +259,7 @@ describe("routes /keyholder/v1/verify and /keyholder/v1/attestations (16.14 4e-1
       keygen: KEYGEN,
       holder: (id) => (id === alwaysOn ? { auth_key: authKey.publicKey, revoked: false } : undefined),
       nonces: new NonceWindow(),
+      strangers: new StrangerChecks(),
       budget,
       verify: verifySshSignature,
       now: () => NOW,
@@ -491,6 +492,7 @@ describe("scope before existence (16.14 4e-1, S1)", () => {
       keygen: KEYGEN,
       holder: (id) => (id === alwaysOn ? { auth_key: authKey.publicKey, revoked: false } : id === lonely ? { auth_key: lonelyAuth.publicKey, revoked: false } : undefined),
       nonces: new NonceWindow(),
+      strangers: new StrangerChecks(),
       budget: new SpawnBudget(),
       verify: (input) => {
         if (input.namespace === ATTEST) attestSpawns.push(input.signers);
