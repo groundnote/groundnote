@@ -360,7 +360,7 @@ const STDOUT_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-pin.ts": { count: 1, source: "jsonLine of the CLI's own pin report" },
   "cli-sealed-revocations.ts": { count: 2, source: "jsonLine of the CLI's own status and resend reports; holder ids from the pinned chains, state ids checked by StateId" },
   "cli-sealed.ts": { count: 1, source: "the chain export through escapeInvisibleJson" },
-  "cli-approval.ts": { count: 3, source: "approval rerun: adopted refs, bases and held bases of the host after visible(), counts checked by ApprovalRerunAnswer" },
+  "cli-approval.ts": { count: 6, source: "approval rerun: adopted refs, bases, held bases and the held proposals' current exception and pattern ids of the host after visible(), counts checked by ApprovalRerunAnswer" },
   "cli-trust.ts": { count: 2, source: "trust rerun: adopted refs and held reasons of the host after visible(), counts checked by TrustRerunAnswer" },
   "doctor/run.ts": { count: 2, source: "jsonLine of the CLI's own doctor report" },
 };

@@ -23,6 +23,9 @@ const ANSWER: ApprovalRerunAnswer = {
   adopted: ["rule/acme-0001@3"],
   adopted_by: { "mode-autonomous": 1 },
   held: { "mode-hold:due": 2 },
+  held_exceptions: { uncertain: 1 },
+  held_without_exception: 1,
+  held_patterns: { "digit-run": 1 },
   next_after: null,
 };
 
@@ -103,7 +106,9 @@ describe("POST /ops/approval/:scope/rerun and groundnote approval rerun (D455)",
     const human = cli(f);
     expect(await runCommand(["approval", "rerun", "acme"], human.io, () => human.ops)).toBe(EXIT.ok);
     expect(human.err()).toBe("run 4: 3 open proposals read, 1 adopted\n");
-    expect(human.out()).toBe("adopted rule/acme-0001@3\nby mode-autonomous: 1\nheld 2: mode-hold:due\n");
+    expect(human.out()).toBe(
+      "adopted rule/acme-0001@3\nby mode-autonomous: 1\nheld 2: mode-hold:due\nnow held 1: exception uncertain\nnow held 1: no exception\nnow held 1: pattern digit-run\n",
+    );
   });
 
   it("--dry-run asks for a dry run and says nothing was stored; --after is passed on and the next start named", async () => {

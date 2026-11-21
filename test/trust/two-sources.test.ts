@@ -208,6 +208,8 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     file(db, c, KUNDE_MAIL, QUOTE_B);
     const answer = rerunApproval(db, "acme", context(c), { after: 0, dryRun: false, startedBy: "ops" });
     expect(answer).toMatchObject({ examined: 2, adopted: [`rule/${own}@3`], adopted_by: { "trust-two-sources": 1 }, held: { "not-open": 1 } });
+    // D464: the absorbed partner was read by no classification, so it counts in none of the current reasons.
+    expect([answer.held_exceptions, answer.held_without_exception, answer.held_patterns]).toEqual([{}, 0, {}]);
     expect(db.prepare("SELECT reason FROM rule_version WHERE rule_id = ? AND version = 2").pluck().get(own)).toBe("policy-rerun:reclassify");
     expect(db.prepare("SELECT rule_id, version FROM approval_rerun_adoption").all()).toEqual([{ rule_id: own, version: 3 }]);
   });
@@ -447,6 +449,16 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     const answer = rerunTrust(db, "acme", context(c));
     expect(answer.adopted).toEqual([]);
     expect(answer.held["daily-limit"]).toBe(2);
+  });
+
+  it("D464 review R1: a pair held by the daily limit counts the classification the resolution read, not the partner as a duplicate", () => {
+    const c = config(["two-sources"], { mode: "autonomous", max_auto_per_day: 0 });
+    const db = scope();
+    file(db, c, ANNA_MAIL, QUOTE_A);
+    file(db, c, KUNDE_MAIL, QUOTE_B);
+    const answer = rerunApproval(db, "acme", context(c), { after: 0, dryRun: true, startedBy: "ops" });
+    expect(answer).toMatchObject({ examined: 2, adopted: [], held: { "daily-limit": 2 }, held_without_exception: 2 });
+    expect(answer.held_exceptions).toEqual({});
   });
 
   it("trigger (b): the judge's supported for the second statement completes the pair, whichever settles last", () => {

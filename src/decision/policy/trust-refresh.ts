@@ -147,7 +147,12 @@ export interface StepAdoption {
   basis: string;
 }
 
-export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never } | { ref: null; reasons: string[] };
+/**
+ * `classification`: the classification under the current ruleset that decided the hold, as this step computed it and never
+ * stored (way B of #404, D464): the proposal's own, or the pair's with the partner excluded where `two-sources` held;
+ * absent where the proposal was no longer open.
+ */
+export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never; classification?: never } | { ref: null; reasons: string[]; classification?: Classification };
 
 /** Reason of the proposed copy a later classification writes: the trust follow-up's (0062) or the approval rerun's (0066). */
 export type CopyReason = "trust-refresh:reclassify" | "policy-rerun:reclassify";
@@ -306,7 +311,7 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
   const limits = { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes };
   if (self?.holds === true) {
     const resolution = resolveWithLimit(db, plain, scope, row.rule_id, { ...limits, ground: self });
-    if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
+    if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classification: plain };
     const adoption = adoptOn(db, row, plain, resolution, context, step.reason);
     return { ref: adoption.ref, adoption };
   }
@@ -314,10 +319,12 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
   if (!pair.holds) {
     const held = self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis];
     const failed: GroundAnswer | null = self ?? (pair.basis === "two-off" ? null : { holds: false, basis: pair.basis });
-    return step.otherwise(row, plain, failed, held);
+    const outcome = step.otherwise(row, plain, failed, held);
+    return outcome.ref === null ? { ...outcome, classification: plain } : outcome;
   }
   const resolution = resolveWithLimit(db, pair.classification, scope, pair.confirm.rule_id, { ...limits, ground: { holds: true, ground: "two-sources" } });
-  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
+  // The pair's classification, the partner excluded, is what the resolution read: `plain` meets the partner as a duplicate.
+  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classification: pair.classification };
   const adoption = adoptOn(db, pair.confirm, pair.classification, resolution, context, step.reason);
   recordIndependence(db, pair.confirm.rule_id, adoption.decided, pair.absorb.source_id, context.now);
   context.absorb(db, scope, { ruleId: pair.absorb.rule_id, version: pair.absorb.version, sourceId: pair.absorb.source_id }, pair.confirm.rule_id, context.now);
