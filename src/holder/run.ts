@@ -47,9 +47,11 @@ export const STOP_CHECK_MS = 1_000;
  * `STOP_ALIVE_MS`). A round is `POLL_MS` of rest, the pins, and its requests (hello, chains, the relay, the integrity
  * check when due, each up to `REQUEST_DEADLINE_MS`, and the verification within `VERIFY_ROUND_MS`); each request may
  * first wait for the holder's one place, behind at most one request each of the request loop, the re-seal and a
- * release's gate (#417, D462). Usually that is milliseconds; only a host that holds every request to its deadline makes
- * a round longer than this span, about 7.5 minutes, and then the dead-man check rightly goes silent (taken as it is,
- * decided by the coordinator for 0.1.0).
+ * release's gate (#417, D462). Usually that is milliseconds: a re-seal holds the place for one request at a time, never
+ * while it waits after busy. The hello reads its head in the decisions' turn, so it also waits for a re-seal item in
+ * progress, an upload's `BUSY_WAIT_MS` after busy included (option X of 4j-4). Only a host that holds every request to its deadline, the re-seal's uploads included,
+ * makes a round longer than this span, about 7.5 minutes, and then the dead-man check rightly goes silent (taken as it
+ * is, decided by the coordinator for 0.1.0).
  */
 export const ROUND_ALIVE_MS = HEARTBEAT_INTERVAL_MS;
 export const STOP_ALIVE_MS = 30 * STOP_CHECK_MS;

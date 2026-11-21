@@ -87,7 +87,9 @@ const busy = (answer: ChannelAnswer): boolean =>
  * Since #417 (D462) `start`, a skip and `end` go the same way: a `503 keyholder-busy` is the channel check's answer
  * before any handler ran, so the host took nothing of the request, and the same statement goes again under a channel
  * message signed anew with a fresh nonce. The long poll goes beside the holder's one place and may meet these requests
- * at the host's check (decided by the coordinator for 0.1.0: taken as it is, the re-seal waits and goes on).
+ * at the host's check (decided by the coordinator for 0.1.0: taken as it is, the re-seal waits and goes on). `start`
+ * and `end` wait outside the decisions' turn, and a skip too (`outsideTurn`); only the upload waits inside it, as
+ * option X decided, and with it a gate read again there whose request met busy.
  */
 async function sent(deps: ResealDeps, send: () => Promise<ChannelAnswer>): Promise<ChannelAnswer | { halted: HaltReason }> {
   const wait = deps.wait ?? pauseFor;
@@ -124,8 +126,12 @@ export type ResealReport =
   /** The end is stored; `resealed` is the signed `count`, `skipped` the blobs passed over. */
   | { verdict: "ended"; run: string; resealed: number; skipped: Skipped[] };
 
-/** What one item did: re-sealed or skipped with the host's next answer, or a halt. */
-type Step = { done: "resealed" | "skipped"; skipped?: Skipped; answer: ResealAnswer } | { halted: HaltReason };
+/**
+ * What one item did: re-sealed or skipped with the host's next answer, or a halt; or, met by `503 keyholder-busy` at
+ * its gate or its skip, what is to happen again once `BUSY_WAIT_MS` passed outside the decisions' turn (#417, D462).
+ */
+type Settled = { done: "resealed" | "skipped"; skipped?: Skipped; answer: ResealAnswer } | { halted: HaltReason };
+type Step = Settled | { again: "gate" } | { again: "skip"; code: string };
 
 const RUN_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -185,12 +191,35 @@ function answerOf(answer: ChannelAnswer): ResealAnswer | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** A skip of `item` with `code` (j4): a `blob` post without an upload; the answer carries the next item. */
-async function skip(deps: ResealDeps, run: Run, item: ResealItem, code: string): Promise<Step> {
-  const posted = await sent(deps, () => deps.channel.request("POST", RESEAL_BLOB_PATH, { run: run.id, scope: run.scope, sid: item.sid, n: item.n, code }, deps.signal, RESEAL_ANSWER));
-  if ("halted" in posted) return posted;
+/** The skip of `item` with `code` (j4): a `blob` post without an upload; the answer carries the next item. */
+function skipRequest(deps: ResealDeps, run: Run, item: ResealItem, code: string): Promise<ChannelAnswer> {
+  return deps.channel.request("POST", RESEAL_BLOB_PATH, { run: run.id, scope: run.scope, sid: item.sid, n: item.n, code }, deps.signal, RESEAL_ANSWER);
+}
+
+function skipStep(item: ResealItem, code: string, posted: ChannelAnswer): Settled {
   const answer = answerOf(posted);
   return answer === null ? { halted: "host" } : { done: "skipped", skipped: { sid: item.sid, n: item.n, code }, answer };
+}
+
+/** A skip in the item's turn, sent once: after busy it goes again outside the turn (`outsideTurn`). */
+async function skip(deps: ResealDeps, run: Run, item: ResealItem, code: string): Promise<Step> {
+  const posted = await skipRequest(deps, run, item, code);
+  return busy(posted) ? { again: "skip", code } : skipStep(item, code, posted);
+}
+
+/**
+ * After an item met busy at its gate or its skip, outside the decisions' turn, so a hello, a poll, an outcome and a
+ * release do not wait behind it (S1 of the last review round of #422): `BUSY_WAIT_MS`, then stop, `fresh` and the gate
+ * read anew as `cleared` does; then the skip again as `sent` sends, or null to take the same item in a new turn.
+ */
+async function outsideTurn(deps: ResealDeps, run: Run, item: ResealItem, step: Exclude<Step, Settled>): Promise<Settled | null> {
+  await (deps.wait ?? pauseFor)(BUSY_WAIT_MS, deps.signal);
+  if (runEnded(deps)) return { halted: "ended" };
+  const halt = await cleared(deps);
+  if (halt !== null) return { halted: halt };
+  if (step.again === "gate") return null;
+  const posted = await sent(deps, () => skipRequest(deps, run, item, step.code));
+  return "halted" in posted ? posted : skipStep(item, step.code, posted);
 }
 
 /**
@@ -260,9 +289,14 @@ async function resealed(deps: ResealDeps, run: Run, item: ResealItem, blob: Buff
   }
 }
 
-/** One item in its turn of the decisions' queue (j1, R13). */
+/**
+ * One item in its turn of the decisions' queue (j1, R13). The gate is asked once: a gate whose request met busy gives
+ * the turn back, and the item waits outside it (`outsideTurn`), never inside, where a hello's head, the poll's and every
+ * release wait for the turn.
+ */
 async function oneItem(deps: ResealDeps, run: Run, item: ResealItem): Promise<Step> {
-  const halt = await cleared(deps);
+  const halt = await blocked(deps);
+  if (halt === "busy") return { again: "gate" };
   if (halt !== null) return { halted: halt };
   if (item.scope !== run.scope) return { halted: "host" };
   const old = Buffer.from(item.blob, "base64");
@@ -322,7 +356,10 @@ export async function resealScope(deps: ResealDeps, scope: string): Promise<Rese
     if ("refused" in first) return { verdict: "refused", status: first.refused.status, code: refusedCode(first.refused.body) };
     for (let next = first.next; next !== null; ) {
       const item = next;
-      const step = await deps.decisions.turn(() => oneItem(deps, run, item));
+      const inTurn = await deps.decisions.turn(() => oneItem(deps, run, item));
+      const step = "again" in inTurn ? await outsideTurn(deps, run, item, inTurn) : inTurn;
+      // The gate met busy: the same item in a new turn.
+      if (step === null) continue;
       if ("halted" in step) return halted(step.halted);
       if (step.done === "resealed") resealedCount += 1;
       if (step.skipped !== undefined) skipped.push(step.skipped);

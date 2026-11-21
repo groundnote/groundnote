@@ -613,4 +613,27 @@ describe("start, a skip, end and the gate answered 503 keyholder-busy (#417, D46
     expect(await resealScope(r.deps, "acme")).toMatchObject({ verdict: "halted", reason: "ended", resealed: 0 });
     expect(current(r, r.f.sid).gen).toBe(1);
   });
+
+  it("an item whose gate met busy waits outside the decisions' turn: a hello's head is read and a release decided meanwhile", async () => {
+    const { r } = await waiting();
+    let entered!: () => void;
+    const inWait = new Promise<void>((done) => (entered = done));
+    let goOn!: () => void;
+    const released = new Promise<void>((done) => (goOn = done));
+    r.deps.wait = async () => {
+      entered();
+      await released;
+    };
+    const answers: ("ok" | "busy")[] = ["ok", "busy"];
+    r.deps.gate = () => Promise.resolve(answers.shift() ?? "ok");
+    const running = resealScope(r.deps, "acme");
+    await inWait;
+    const head = await Promise.race([r.h.decisions.head().then(() => "read"), new Promise<string>((done) => setTimeout(() => {
+          done("held");
+        }, 2_000))]);
+    expect(head).toBe("read");
+    expect(await releaseOnce(r)).toMatchObject({ verdict: "released", handed: VALUE });
+    goOn();
+    expect(await running).toMatchObject({ verdict: "ended", resealed: 1 });
+  });
 });
