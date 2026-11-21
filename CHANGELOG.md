@@ -180,6 +180,12 @@ The first release. Groundnote is early: the API may still change.
   journal `approval_rerun` and `approval_rerun_adoption` (append-only, exported) and admits the copy reason
   `policy-rerun:reclassify`. Set `approval.proposal_ttl_days` to `null` before switching a scope's mode, so the backlog
   does not expire before the rerun reads it.
+- `groundnote approval rerun <scope> --dry-run` counts the held proposals' reasons under the current ruleset (#404 way B,
+  D464): `held_exceptions` per mandatory exception (every exception of a proposal, not only the first),
+  `held_without_exception` and `held_patterns` per pattern id, ids and counts only, in the JSON answer, in the text
+  output (`now held <n>: …`) and in the real run, which writes nothing more for them. Held proposals keep their stored
+  classification; the approval page and the stored reasons show the old reasons until the proposal is stored again; the
+  current reasons are counted by `--dry-run`. No schema change.
 - The always-on holder's key generator (architecture.md §16.5, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift`
   makes a Secure Enclave key usable after the first unlock without Touch ID, writes it in `age-plugin-se`'s identity
   encoding to a new file of mode 0600 and prints the holder's `age1tag1…` recipient. The stock `age-plugin-se` decrypts

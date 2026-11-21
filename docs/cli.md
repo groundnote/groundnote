@@ -334,7 +334,13 @@ when more remain, `next_after` is the `--after` of the next run. A run that held
 (`held.daily-limit`) is run again from the start the next day, without `--after`, since the held proposals lie before
 `next_after`. `--dry-run` reads the same page, stores nothing and
 logs nothing, and names what the real run would adopt: run it first. In mode `manual` only a trust ground adopts, and
-the answer says so. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
+the answer says so.
+Held proposals keep their stored classification; the approval page and the stored reasons show the old reasons until
+the proposal is stored again; the current reasons are counted by `--dry-run` (D464). For the held proposals of the page
+the answer counts their reasons under the current ruleset: `held_exceptions` per mandatory exception (each exception of
+a proposal counts, so one proposal may count under several), `held_without_exception`, and `held_patterns` per pattern
+id; ids and counts only. Without `--json` these are the lines `now held <n>: exception <id>`, `now held <n>: no
+exception` and `now held <n>: pattern <id>`. The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
 expire before the rerun reads it.
 
 ### `approval brake release`
