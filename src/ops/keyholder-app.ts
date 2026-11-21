@@ -173,6 +173,8 @@ export interface HolderChannelOut {
   integrity: "on" | "off" | null;
   /** Whether release runs on the holder, from its last hello (16.18 4i-6c, w21); null before one. */
   release: "on" | "off" | null;
+  /** Its `503 keyholder-busy` refusals within the last 24 hours, at most 64 (#417, D462). */
+  busy: number;
 }
 
 function channelOf(channel: KeyholderChannelView | undefined, id: string, now: Date): HolderChannelOut | null {
@@ -189,6 +191,7 @@ function channelOf(channel: KeyholderChannelView | undefined, id: string, now: D
     verify: seen.verify,
     integrity: seen.integrity,
     release: seen.release,
+    busy: channel.presence.busyCount(id, now),
   };
 }
 

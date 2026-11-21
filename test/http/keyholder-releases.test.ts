@@ -392,6 +392,32 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
   });
 
+  it("counts each 503 keyholder-busy of a holder for doctor, and nothing for an answered request (#417)", async () => {
+    const f = await ready();
+    let open: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const verify: ChannelGate["verify"] = async (input) => {
+      if (input.namespace === OUTCOME) await held;
+      return verifySshSignature(input);
+    };
+    const channelDeps = deps(f, gate(f, { budget: new SpawnBudget(2), verify }));
+    const channel = createKeyholderChannelApp(channelDeps);
+    await request(f);
+    const task = await fetchTask(f, channel);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toBe(0);
+    const pending = call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(503);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(503);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toBe(2);
+    open?.();
+    expect((await pending).status).toBe(201);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toBe(2);
+  });
+
   it("an integrity check answered 503 keyholder-busy beside the holder's own outcome refuses the release without a stop or an alarm (#414)", async () => {
     const f = await ready();
     let open: (() => void) | undefined;
@@ -429,7 +455,7 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
       holderKeys: [],
     });
     const signal = new AbortController().signal;
-    expect(await integrityGate(integrity, signal)).toBe("refused");
+    expect(await integrityGate(integrity, signal)).toBe("busy");
     expect(await integrity.round(signal)).toEqual({ result: "failed", cause: "busy" });
     expect([...readStops(state.dir).stops.values()]).toEqual([]);
     expect(events).toEqual([]);

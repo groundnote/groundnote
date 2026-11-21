@@ -443,7 +443,11 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
         { method: c.req.method, path: `${url.pathname}${url.search}`, body, message: c.req.header(CHANNEL_MESSAGE_HEADER), signature: c.req.header(CHANNEL_SIGNATURE_HEADER) },
         keepsPlace(c.req.method, url.pathname),
       );
-      if (!auth.ok) return Response.json({ error: auth.code }, { status: auth.status });
+      if (!auth.ok) {
+        // Counted for doctor `sealed-holder-busy` (#417, D462): the holder's own requests should no longer meet.
+        if (auth.code === "keyholder-busy") deps.presence.busy(auth.holder, deps.gate.now());
+        return Response.json({ error: auth.code }, { status: auth.status });
+      }
       // Everything after the check gives a kept place back, also when it throws (R6 of the 4g-3 review).
       try {
         if (body === null) {
@@ -527,7 +531,10 @@ export function createKeyholderChannelApp(deps: KeyholderChannelDeps): Hono<Keyh
     if (!parsed.success) return Response.json({ error: "validation-failed" }, { status: 400 });
     const holder = c.get("holder");
     const release = deps.gate.budget.acquire(holder);
-    if (release === null) return Response.json({ error: "keyholder-busy" }, { status: 503 });
+    if (release === null) {
+      deps.presence.busy(holder, deps.gate.now());
+      return Response.json({ error: "keyholder-busy" }, { status: 503 });
+    }
     try {
       const ctx = { instance: deps.gate.instance, keygen: deps.gate.keygen, verify: deps.gate.verify, scopeDb: (scope: string) => (deps.scopes.includes(scope) ? openScope(deps, scope) : undefined) };
       const signed = { bytes: Buffer.from(parsed.data.statement, "utf8"), signature: parsed.data.signature };

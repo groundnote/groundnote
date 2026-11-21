@@ -110,8 +110,14 @@ export interface ChannelRequest {
   signature: string | undefined;
 }
 
-/** `place` is the spawn place the check took, still held when the caller asked to keep it, otherwise null. */
-export type ChannelAuth = { ok: true; message: ChannelMessage; place: (() => void) | null } | { ok: false; status: 401 | 503; code: "keyholder-auth" | "keyholder-busy" };
+/**
+ * `place` is the spawn place the check took, still held when the caller asked to keep it, otherwise null. A busy refusal
+ * names the holder its message named, for `ChannelPresence.busy`; its signature was not checked yet.
+ */
+export type ChannelAuth =
+  | { ok: true; message: ChannelMessage; place: (() => void) | null }
+  | { ok: false; status: 401; code: "keyholder-auth" }
+  | { ok: false; status: 503; code: "keyholder-busy"; holder: string };
 
 const REFUSED = { ok: false, status: 401, code: "keyholder-auth" } as const;
 
@@ -155,7 +161,7 @@ export async function authenticateChannel(gate: ChannelGate, request: ChannelReq
   const checked = precheck(gate, request, bytes);
   if (checked === null) return REFUSED;
   const release = gate.budget.acquire(checked.message.holder);
-  if (release === null) return { ok: false, status: 503, code: "keyholder-busy" };
+  if (release === null) return { ok: false, status: 503, code: "keyholder-busy", holder: checked.message.holder };
   let kept = false;
   try {
     // Reading every chain costs more than the checks before it, so it comes last, still before any process.
@@ -438,11 +444,36 @@ export interface HolderPresence {
 
 /** Process values that alternate within this span mean two processes run as one holder (16.14 4d-1, R17). */
 export const DUPLICATE_WINDOW_MS = 15 * 60_000;
+/** The span over which `503 keyholder-busy` refusals of a holder are counted for doctor (#417, D462). */
+export const BUSY_WINDOW_MS = 24 * 60 * 60_000;
+/** At most this many refusals are kept per holder: doctor needs a count above its threshold, not every one. */
+export const BUSY_KEPT = 64;
 
-/** Per holder: last contact, peer address and its last hello; the changes of its `process` value for `duplicate`. */
+/**
+ * Per holder: last contact, peer address and its last hello; the changes of its `process` value for `duplicate`; the
+ * times of its `503 keyholder-busy` refusals within `BUSY_WINDOW_MS`, in memory since the service started.
+ */
 export class ChannelPresence {
   private readonly current = new Map<string, HolderPresence>();
   private readonly changes = new Map<string, { process: string; at: number }[]>();
+  private readonly refusals = new Map<string, number[]>();
+
+  /** A refusal `503 keyholder-busy` of a message naming `holder`: the holder met itself, or another held its place. */
+  busy(holder: string, now: Date): void {
+    const kept = this.busyWithin(holder, now);
+    kept.push(now.getTime());
+    this.refusals.set(holder, kept.slice(-BUSY_KEPT));
+  }
+
+  /** The refusals of `holder` within `BUSY_WINDOW_MS`, at most `BUSY_KEPT`. */
+  busyCount(holder: string, now: Date): number {
+    return this.busyWithin(holder, now).length;
+  }
+
+  private busyWithin(holder: string, now: Date): number[] {
+    const since = now.getTime() - BUSY_WINDOW_MS;
+    return (this.refusals.get(holder) ?? []).filter((at) => at >= since);
+  }
 
   contact(holder: string, peer: string | null, now: Date): void {
     const known = this.current.get(holder);

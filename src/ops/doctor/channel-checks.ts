@@ -113,8 +113,28 @@ function unreportedFinding(list: KeyholderList): Finding {
   return warn("sealed-holder-release-unreported", parts.join("; "), remedies.join("; "));
 }
 
+/** From this many `503 keyholder-busy` refusals of one holder within 24 hours doctor warns (#417, D462). */
+export const BUSY_WARN_COUNT = 3;
+
+/**
+ * The holder sends its requests one at a time, so a refusal `503 keyholder-busy` is rare: its long poll can meet a
+ * request of its round or its re-seal during the host's check (D462, taken as it is for 0.1.0). Repeated refusals mean
+ * that window is hit often, two processes run as one holder, or a stranger's messages name it (a busy refusal comes
+ * before the signature check).
+ */
+function busyFinding(list: KeyholderList): Finding {
+  const seen = list.holders.filter((holder) => (holder.channel?.busy ?? 0) >= BUSY_WARN_COUNT);
+  if (seen.length === 0) return ok("sealed-holder-busy", `no key holder was refused busy ${String(BUSY_WARN_COUNT)} times or more within 24 hours`);
+  const named = seen.map((holder) => `${holder.id} (${String(holder.channel?.busy ?? 0)})`).join(", ");
+  return warn(
+    "sealed-holder-busy",
+    `the channel refused key holder ${named} with 503 keyholder-busy ${String(BUSY_WARN_COUNT)} times or more within 24 hours; a round or a re-seal of it may have halted`,
+    "read the holder's log (holder-channel, holder-reseal) and events (sealed-reseal-halted); run host and holder of the same release, check sealed-holder-duplicate, and look for requests on the channel the holder did not send",
+  );
+}
+
 export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
-  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity", "sealed-holder-release", "sealed-holder-release-unreported"] as const;
+  const ids = ["sealed-channel", "sealed-holder-same-machine", "sealed-holder-duplicate", "sealed-holder-verify-off", "sealed-holder-integrity", "sealed-holder-release", "sealed-holder-release-unreported", "sealed-holder-busy"] as const;
   if (!facts.host) return ids.map((id) => skip(id, NO_HOST));
   if (facts.config?.sealed === undefined) return ids.map((id) => skip(id, facts.config === undefined ? "groundnote.json unreadable (see config-file)" : "no sealed block in groundnote.json"));
   if (facts.list === null) return ids.map((id) => skip(id, "the service did not answer (see ops-socket)"));
@@ -122,5 +142,5 @@ export function checkKeyholderChannel(facts: ChannelFacts): Finding[] {
     const code = shownCode(facts.list.code);
     return ids.map((id) => warn(id, `the service gave no key holder list: ${code}`, "see `groundnote keyholder list`"));
   }
-  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list), releaseFinding(facts.list.list), unreportedFinding(facts.list.list)];
+  return [channelFinding(facts, facts.list.list), sameMachineFinding(facts.list.list), duplicateFinding(facts.list.list), verifyOffFinding(facts.list.list), integrityFinding(facts, facts.list.list), releaseFinding(facts.list.list), unreportedFinding(facts.list.list), busyFinding(facts.list.list)];
 }

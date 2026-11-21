@@ -10,6 +10,7 @@ import type { StoredManifest } from "../../src/sealed/manifest-store.js";
 import {
   CHANNEL_MESSAGE_HEADER,
   CHANNEL_SIGNATURE_HEADER,
+  BUSY_KEPT,
   ChannelPresence,
   NonceWindow,
   sameMachineSignal,
@@ -429,6 +430,17 @@ describe("doctor signals of the channel (16.14 4d-1)", () => {
     presence.hello(B, hello("2"), null, at(20));
     presence.hello(B, hello("3"), null, at(40));
     expect(presence.duplicate(B, at(40))).toBe(false);
+  });
+
+  it("counts the busy refusals of a holder within 24 hours, at most BUSY_KEPT, apart from every other holder (#417)", () => {
+    const presence = new ChannelPresence();
+    presence.busy(A, at(0));
+    presence.busy(A, at(60));
+    expect(presence.busyCount(A, at(60))).toBe(2);
+    expect(presence.busyCount(B, at(60))).toBe(0);
+    expect(presence.busyCount(A, at(24 * 60 + 30))).toBe(1);
+    for (let i = 0; i < BUSY_KEPT + 5; i += 1) presence.busy(B, at(100));
+    expect(presence.busyCount(B, at(100))).toBe(BUSY_KEPT);
   });
 });
 
