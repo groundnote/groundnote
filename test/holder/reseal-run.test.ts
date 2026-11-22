@@ -302,7 +302,7 @@ describe("runs under run (j6)", () => {
 });
 
 /** `ResealRuns` with `resealScope` replaced by `answer`, its sends and logs recorded. */
-function runs(answer: (scope: string) => Promise<Reseal.ResealReport>, served: string[] = ["acme"]): { runs: ResealRuns; end: AbortController; sent: EventInput[]; warned: string[] } {
+function runs(answer: (scope: string) => Promise<Reseal.ResealReport>, served: string[] = ["acme"], gated = true): { runs: ResealRuns; end: AbortController; sent: EventInput[]; warned: string[] } {
   const end = new AbortController();
   const sent: EventInput[] = [];
   const warned: string[] = [];
@@ -323,6 +323,7 @@ function runs(answer: (scope: string) => Promise<Reseal.ResealReport>, served: s
         warned.push(event);
       },
     },
+    gated,
   });
   return { runs: made, end, sent, warned };
 }
@@ -444,6 +445,89 @@ describe("ResealRuns (j6, the errors of resealScope)", () => {
       }
       expect(r.warned).toEqual(warned);
       expect(r.sent).toEqual([]);
+    }
+  });
+});
+
+const HELD_OFF: Reseal.ResealReport = { verdict: "off", reason: "integrity" };
+const HELD_HALTED: Reseal.ResealReport = { verdict: "halted", code: "sealed-reseal-halted", reason: "integrity", run: "rs-abcdefabcdef", resealed: 0, skipped: [] };
+
+/** Ends `count` rounds one after another, each once the runs it started settled. */
+async function rounds(r: ReturnType<typeof runs>, count: number, calls: () => number): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    const before = calls();
+    r.runs.roundEnded();
+    await vi.waitFor(() => {
+      expect(calls()).toBeGreaterThan(before);
+    });
+    await new Promise((done) => setTimeout(done, 20));
+  }
+}
+
+describe("ResealRuns after the integrity gate held a run (D466)", () => {
+  it("a pin while the service runs, the gate waits, then answers ok: the run comes at the end of the next round without a new pin, then none", async () => {
+    resealed.calls.length = 0;
+    // The gate as the holder meets it after a new standard epoch: it waits until the manifest naming the epoch is in.
+    let gate: "wait" | "ok" = "wait";
+    const r = runs(() => Promise.resolve(gate === "ok" ? ENDED : HELD_OFF));
+    try {
+      const looping = r.runs.loop();
+      await rounds(r, 1, () => resealed.calls.length);
+      expect(resealed.calls).toEqual(["acme"]);
+      // The poll pins standard epoch 2 while the service runs (j6); the manifest is not signed yet.
+      r.runs.pinned([{ scope: "acme", tier: "standard" }]);
+      await rounds(r, 2, () => resealed.calls.length);
+      expect(resealed.calls).toEqual(["acme", "acme", "acme"]);
+      // The manifest came: the gate answers ok at the next ask, with no new pin and no restart.
+      gate = "ok";
+      await rounds(r, 1, () => resealed.calls.length);
+      expect(resealed.calls).toEqual(["acme", "acme", "acme", "acme"]);
+      // After the run that passed the gate nothing is due any more.
+      r.runs.roundEnded();
+      await new Promise((done) => setTimeout(done, 50));
+      expect(resealed.calls).toHaveLength(4);
+      r.end.abort();
+      await looping;
+    } finally {
+      resealed.replace = null;
+    }
+    expect(r.sent.map((event) => event.code)).toEqual(["sealed-reseal-started", "sealed-reseal-ended"]);
+  });
+
+  it("a run the gate cut is asked again too; a run held by a stop, fresh or the switch is not", async () => {
+    resealed.calls.length = 0;
+    const answers: Reseal.ResealReport[] = [HELD_HALTED, ENDED];
+    const r = runs((scope) => Promise.resolve(scope === "acme" ? (answers.shift() ?? ENDED) : { verdict: "off", reason: scope === "beta" ? "stopped" : "fresh" }), ["acme", "beta", "gamma"]);
+    try {
+      const looping = r.runs.loop();
+      await rounds(r, 1, () => resealed.calls.length);
+      expect(resealed.calls).toEqual(["acme", "beta", "gamma"]);
+      await rounds(r, 1, () => resealed.calls.length);
+      expect(resealed.calls).toEqual(["acme", "beta", "gamma", "acme"]);
+      r.runs.roundEnded();
+      await new Promise((done) => setTimeout(done, 50));
+      expect(resealed.calls).toHaveLength(4);
+      r.end.abort();
+      await looping;
+    } finally {
+      resealed.replace = null;
+    }
+  });
+
+  it("without the integrity gate a run held as integrity is not asked again (the gate answers off, never ok)", async () => {
+    resealed.calls.length = 0;
+    const r = runs(() => Promise.resolve(HELD_OFF), ["acme"], false);
+    try {
+      const looping = r.runs.loop();
+      await rounds(r, 1, () => resealed.calls.length);
+      r.runs.roundEnded();
+      r.runs.roundEnded();
+      await new Promise((done) => setTimeout(done, 50));
+      expect(resealed.calls).toEqual(["acme"]);
+      r.end.abort();
+      await looping;
+    } finally {
+      resealed.replace = null;
     }
   });
 });
