@@ -203,6 +203,35 @@ describe("operator-self after the judge (architecture.md §17.3, §17.5, option 
     expect(without.windows[0]).toContain("Title: Verpackung Haken");
   });
 
+  it("D467, S6 stays closed: a quote of the quoted customer gets the whole mail's window, and its supported carries no ground", async () => {
+    const db = scope();
+    const { result, classification, windows } = await settled(db, config(), { support: "supported", confidence: 0.9 }, "Schwarze Haken künftig im Sammelkarton liefern.", CUSTOMER_QUOTE);
+    expect(windows).toHaveLength(1);
+    expect(windows[0]).toContain(CUSTOMER_QUOTE);
+    expect(windows[0]).toContain(OWN_QUOTE);
+    expect(windows[0]).toContain("Title: Verpackung Haken");
+    expect(result).toMatchObject({ outcome: "created", status: "proposed" });
+    expect(classification).toMatchObject({ outcome: "review", trust: null });
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
+  });
+
+  it("D467, review R1/S1: a supported on a window that is not the own text alone reaches no ground, though the quote stands in the own text", async () => {
+    const db = scope();
+    const c = config();
+    if (c.approval === undefined) throw new Error("approval missing");
+    const judge = new Judge({ support: "supported", confidence: 0.9 });
+    // A window builder that shows the whole mail: S6 then rests on `ownText` alone, not on the quote's place.
+    const port = kindsPort({ db, judge, approval: c.approval, feeders: c.feeders, window: () => ({ window: { from: "excerpt", window: TEXT }, ownText: false }) });
+    const waiting = await port.propose(entry("Schwarze Haken einzeln verpackt liefern.", OWN_QUOTE));
+    if (waiting.outcome !== "waiting") throw new Error(`expected waiting, got ${waiting.outcome}`);
+    expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed" });
+    expect(judge.windows).toEqual([TEXT]);
+    expect(classificationOf(db)).toMatchObject({ outcome: "review", trust: null, trust_bases: ["self-not-supported"] });
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
+  });
+
   it("V7c security review S4: a source version that comes in while the judge runs voids its supported", async () => {
     const db = scope();
     const c = config();

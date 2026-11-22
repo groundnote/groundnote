@@ -34,10 +34,12 @@ function subject(judge: QuoteSupportPort): ProposalSubject {
     gate,
     window: (_db, query) => {
       const id = sourceOf.get(query.quote) ?? query.sourceId;
-      if (attachments.has(id)) return { from: "attachment" };
+      // Segments, the quote alone and an attachment are never a window of a mail's own text.
+      const ownText = false;
+      if (attachments.has(id)) return { window: { from: "attachment" }, ownText };
       const window = segments.get(id);
-      if (window === undefined || !query.canRead) return { from: "quote", window: query.quote };
-      return segmentsOrQuote(window, query.quote, "segments");
+      if (window === undefined || !query.canRead) return { window: { from: "quote", window: query.quote }, ownText };
+      return { window: segmentsOrQuote(window, query.quote, "segments"), ownText };
     },
   });
   return {
