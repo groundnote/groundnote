@@ -10,7 +10,7 @@ import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../..
 import type { Db } from "../../src/db/connection.js";
 import { intake } from "../../src/decision/policy/intake.js";
 import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
-import { FIRST_MARK, followPair, followSentSightings, rerunTrust, twoSourcesNow, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
+import { FIRST_MARK, followPair, followSentSightings, rerunOne, rerunTrust, twoSourcesNow, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -459,6 +459,20 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     const answer = rerunApproval(db, "acme", context(c), { after: 0, dryRun: true, startedBy: "ops" });
     expect(answer).toMatchObject({ examined: 2, adopted: [], held: { "daily-limit": 2 }, held_without_exception: 2 });
     expect(answer.held_exceptions).toEqual({});
+  });
+
+  it("D466 #436 R2: a held pair hands out the classification it counts with the request and source facts it read, the partner's", () => {
+    const c = config(["two-sources"], { mode: "autonomous", max_auto_per_day: 0 });
+    const db = scope();
+    file(db, c, ANNA_MAIL, QUOTE_A);
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
+    // The customer's proposal is held by the pair, which confirms the operator's side: the doubt sites read that side.
+    const outcome = rerunOne(db, "acme", customer, context(c), { onLimit: () => undefined, onBrake: () => undefined });
+    expect(outcome).toMatchObject({ ref: null, reasons: ["daily-limit"] });
+    expect(outcome.classified?.request.source).toMatchObject({ kind: "mail", id: MAIL_A, quote: QUOTE_A });
+    expect(outcome.classified?.facts?.texts.find((t) => t.field === "excerpt")?.text).toBe(ANNA_MAIL.text);
+    // A pair whose classification raises an exception is no pair (`indep-exception-*`), so a held pair raises no text doubt.
+    expect(rerunApproval(db, "acme", context(c), { after: 0, dryRun: true, startedBy: "ops" }).held_doubt_sites).toEqual({});
   });
 
   it("trigger (b): the judge's supported for the second statement completes the pair, whichever settles last", () => {

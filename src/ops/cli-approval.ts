@@ -34,6 +34,7 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     for (const [exception, count] of Object.entries(answer.held_exceptions)) io.stdout(`now held ${String(count)}: exception ${visible(exception)}\n`);
     if (answer.held_without_exception > 0) io.stdout(`now held ${String(answer.held_without_exception)}: no exception\n`);
     for (const [pattern, count] of Object.entries(answer.held_patterns)) io.stdout(`now held ${String(count)}: pattern ${visible(pattern)}\n`);
+    for (const [site, count] of Object.entries(answer.held_doubt_sites)) io.stdout(`now held ${String(count)}: doubt site ${visible(site)}\n`);
   });
   return EXIT.ok;
 };

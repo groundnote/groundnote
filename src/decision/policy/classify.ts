@@ -291,7 +291,7 @@ function textDoubts(text: string): DoubtId[] {
 }
 
 /** A touched segment's label: S for the injection detector only (docs/feeders.md §14), a name is no finding. */
-const SPEAKER_LABEL = "speaker-label";
+export const SPEAKER_LABEL = "speaker-label";
 
 interface Scan {
   patterns: Set<ClassPatternId>;
@@ -783,9 +783,24 @@ function guarded(evaluate: () => Classification): Classification {
 
 /** §5 for a proposal already stored as `context.ruleId` (inside the intake transaction). */
 export function classify(db: Db, request: ProposalRequest, context: ClassifyContext): Classification {
-  return guarded(() =>
-    classifyFacts(request, readSourceFacts(db, request, context.reads), readContradictions(db, request, context), context.approval, readMemoryFacts(db, request, context)),
-  );
+  return classifyRead(db, request, context).classification;
+}
+
+/** A classification with the request and the source facts it read; `facts` null where reading them threw. */
+export interface ClassifiedRead {
+  classification: Classification;
+  request: ProposalRequest;
+  facts: SourceFacts | null;
+}
+
+/** `classify`, handing out what it read: the approval rerun counts the sites of the doubts on it (D466) without reading the source again. */
+export function classifyRead(db: Db, request: ProposalRequest, context: ClassifyContext): ClassifiedRead {
+  const read: { facts: SourceFacts | null } = { facts: null };
+  const classification = guarded(() => {
+    read.facts = readSourceFacts(db, request, context.reads);
+    return classifyFacts(request, read.facts, readContradictions(db, request, context), context.approval, readMemoryFacts(db, request, context));
+  });
+  return { classification, request, facts: read.facts };
 }
 
 /**

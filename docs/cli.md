@@ -340,8 +340,15 @@ Held proposals keep their stored classification; the approval page and the store
 the proposal is stored again; the current reasons are counted by `--dry-run` (D464). For the held proposals of the page
 the answer counts their reasons under the current ruleset: `held_exceptions` per mandatory exception (each exception of
 a proposal counts, so one proposal may count under several), `held_without_exception`, and `held_patterns` per pattern
-id; ids and counts only. Without `--json` these are the lines `now held <n>: exception <id>`, `now held <n>: no
-exception` and `now held <n>: pattern <id>`. The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
+id; ids and counts only. `held_doubt_sites` counts where their text doubts stand (D466, approval-modes.md §2): the
+doubts of script, marks and digit forms per code point, Unicode script, source kind and place (`P` the proposal, `N` the
+window around the quote, `S` the source beyond it), e.g. `foreign-letter|U+0142|Latin|mail|S`, at most 200 code points a
+page and the rest as `<doubt>|other|<source kind>|<place>`; a character of a script other than Latin, Common, Inherited
+and the look-alike scripts by its script alone, e.g. `foreign-letter|Han|mail|S`; `digit-run` per source kind, place and
+window, e.g. `digit-run|mail|S|no-window`; sites that cannot be read as `<doubt>|<source kind>|unread`. Code points,
+script names and counts only, never text. Without `--json` these are the lines `now held
+<n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>` and `now held <n>: doubt site <key>`.
+The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
 expire before the rerun reads it.
 
 ### `approval brake release`
