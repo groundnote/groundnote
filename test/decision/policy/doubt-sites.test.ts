@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
-import { classifyFacts, type SourceFacts } from "../../../src/decision/policy/classify.js";
+import { classifyFacts, readSourceFacts, type SourceFacts } from "../../../src/decision/policy/classify.js";
 import { doubtSites, MAX_SITE_CODE_POINTS, SCRIPT_DOUBTS, scriptOf, siteKeys } from "../../../src/decision/policy/doubt-sites.js";
+import { FOREIGN_LETTER, skeleton } from "../../../src/decision/policy/ruleset.js";
 import { intake } from "../../../src/decision/policy/intake.js";
 import { absorbCorroborating } from "../../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
@@ -95,12 +96,34 @@ describe("D466: the sites of the text doubts", () => {
     expect(keysOf(proposal({ link: NOTION_LINK }), INTERNAL)).toEqual(["digit-run|mail|P|not-read"]);
   });
 
+  it("names no code point of a script other than Latin, Common, Inherited and the look-alikes (#436 R1): the script alone", () => {
+    const footer = "此邮件仅供收件人使用 이 메일은 기밀입니다 ご確認ください שלום";
+    expect(keysOf(proposal(), externalMail(`${BODY}\n\n${footer}`, QUOTE))).toEqual([
+      "foreign-letter|Han|mail|S",
+      "foreign-letter|Hangul|mail|S",
+      "foreign-letter|Hiragana|mail|S",
+      "foreign-letter|Hebrew|mail|S",
+    ]);
+    // Greek and Cyrillic are look-alike scripts: their code points are named, so the measurement can tell them apart.
+    expect(keysOf(proposal(), externalMail(`${BODY}\n\nΩ Ж`, QUOTE))).toEqual(["foreign-letter|U+03A9|Greek|mail|S", "foreign-letter|U+0416|Cyrillic|mail|S"]);
+  });
+
   it(`names at most ${String(MAX_SITE_CODE_POINTS)} code points a page, the rest as other`, () => {
-    const many = Array.from({ length: 250 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("");
-    const keys = keysOf(proposal(), externalMail(`${BODY}\n\n${many}`, QUOTE));
+    const letters: string[] = [];
+    for (let cp = 0x100; letters.length < 250; cp += 1) {
+      const ch = String.fromCodePoint(cp);
+      if (FOREIGN_LETTER.test(skeleton(ch)) && /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(ch)) letters.push(ch);
+    }
+    const keys = keysOf(proposal(), externalMail(`${BODY}\n\n${letters.join(" ")}`, QUOTE));
     expect(keys.filter((k) => k.includes("|U+"))).toHaveLength(MAX_SITE_CODE_POINTS);
     expect(keys.filter((k) => k.includes("|other|"))).toEqual(["foreign-letter|other|mail|S"]);
-    expect(keys.every((k) => k.endsWith("|mail|S"))).toBe(true);
+    expect(keys.every((k) => k.startsWith("foreign-letter|") && k.endsWith("|mail|S"))).toBe(true);
+  });
+
+  it("counts a combining mark and a non-ASCII digit in P (#436 R4)", () => {
+    expect(keysOf(proposal({ statement: "Den Typ x́ vor Bestellungen schwarzer Haken prüfen." }), INTERNAL)).toEqual(["combining-mark|U+0301|Inherited|mail|P"]);
+    expect(keysOf(proposal({ statement: "Schwarze Haken kommen in ٣ Tagen." }), INTERNAL)).toEqual(["non-ascii-digits|Arabic|mail|P"]);
+    expect(keysOf(proposal({ statement: "Schwarze Haken kommen in ३ Tagen." }), INTERNAL)).toEqual(["non-ascii-digits|Devanagari|mail|P"]);
   });
 
   it("names the Unicode script of a code point", () => {
@@ -144,15 +167,21 @@ describe("D466: the approval rerun counts the sites of its held proposals", () =
   });
   const SETTINGS = searchSettings(parseConfig(validConfig()));
   const MAIL = "mail:<x@vendor.example>";
+  /** Every shape of a key: a named code point, `other`, a script alone, `digit-run`, `unread`. */
+  const KEY = /^[a-z-]+\|(U\+[0-9A-F]{4,6}\|[A-Za-z_]+|other|[A-Z][A-Za-z_]+)\|[a-z]+\|[PNS]$|^digit-run\|[a-z]+\|[PNS]\|[a-z-]+$|^[a-z-]+\|[a-z]+\|unread$/;
 
-  function stored(): Stores {
+  const mailOf = (text: string, attachment: string | null): Record<string, unknown> => {
+    const base = mailRequest();
+    const attachments = attachment === null ? [] : [{ filename: "lieferschein.pdf", media_type: "application/pdf", size: 1024, external: null, text: attachment, text_origin: "ocr" }];
+    return { ...base, source: { ...(base.source as object), id: MAIL, thread: MAIL, sender: "anna.muster@vendor.example" }, text, attachments };
+  };
+
+  function stored(text = BODY + SIGNATURE, attachment: string | null = null): Stores {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
     const db = stores.scopes.open("acme");
-    const base = mailRequest();
-    const request = { ...base, source: { ...(base.source as object), id: MAIL, thread: MAIL, sender: "anna.muster@vendor.example" }, text: BODY + SIGNATURE, attachments: [] };
-    expect(storeSource(db, SourceRequest.parse(request), { feeder: "service:1", now: NOW }).ok).toBe(true);
+    expect(storeSource(db, SourceRequest.parse(mailOf(text, attachment)), { feeder: "service:1", now: NOW }).ok).toBe(true);
     const created = intake(db, { ...proposal(), source: { kind: "mail", id: MAIL, quote: QUOTE, link: null } }, {
       channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: NOW, publicUrl: "https://groundnote.example.org", search: SETTINGS,
       approval: APPROVAL, feeders: [], release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW),
@@ -160,6 +189,19 @@ describe("D466: the approval rerun counts the sites of its held proposals", () =
     expect(created.ok).toBe(true);
     return stores;
   }
+
+  it("follows mailNear: a quote only in the attachment has the window of its lines; a quote in a one-line text has all of it (#436 R5)", () => {
+    const reference = "Unsere Referenz 1234 5678 9012 3456 bitte angeben.";
+    const request = { ...proposal(), source: { kind: "mail" as const, id: MAIL, quote: QUOTE, link: null } };
+    const read = (stores: Stores): string[] => keysOf(request, readSourceFacts(stores.scopes.open("acme"), request));
+    // The body has no line break and no quote: N is the attachment's lines around the quote, not the whole body.
+    expect(read(stored(`Hallo, siehe Anhang. ${reference}`, ["Lieferschein", QUOTE, reference, "", "Seite 1"].join("\n")))).toEqual(["digit-run|mail|N|window"]);
+    expect(read(stored(`Hallo, siehe Anhang. ${reference}`, ["Lieferschein", QUOTE, "", "", "", "Seite 1"].join("\n")))).toEqual([]);
+    // The quote in a body without a line break: N is the whole body.
+    expect(read(stored(`Hallo, ${QUOTE} ${reference}`))).toEqual(["digit-run|mail|N|one-line"]);
+    // The quote in an attachment without a line break: N is the whole attachment.
+    expect(read(stored(["Hallo,", "siehe Anhang."].join("\n"), `${QUOTE} ${reference}`))).toEqual(["digit-run|mail|N|one-line"]);
+  });
 
   const rerun = (stores: Stores, dryRun: boolean): ApprovalRerunAnswer =>
     ApprovalRerunAnswer.parse(
@@ -178,7 +220,7 @@ describe("D466: the approval rerun counts the sites of its held proposals", () =
     expect(dry.held_doubt_sites).toEqual({ "foreign-letter|U+0142|Latin|mail|S": 1 });
     const answer = JSON.stringify(dry);
     for (const word of ["Paweł", "Nowak", "Haken", "Beschläge", "Musterstadt", "vendor", "ł"]) expect(answer).not.toContain(word);
-    for (const key of Object.keys(dry.held_doubt_sites)) expect(key).toMatch(/^[a-z-]+\|(U\+[0-9A-F]{4,6}\|[A-Za-z_]+|other)\|[a-z]+\|[PNS]$|^digit-run\|[a-z]+\|[PNS]\|[a-z-]+$/);
+    for (const key of Object.keys(dry.held_doubt_sites)) expect(key).toMatch(KEY);
     const real = rerun(stores, false);
     expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
   });

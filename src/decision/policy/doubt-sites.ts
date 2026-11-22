@@ -1,29 +1,20 @@
 /**
  * Where the text doubts of a proposal stand (D466): a measurement of the approval rerun, never part of the classification.
- * It reads the texts `classifyFacts` reads, in the same forms, and decides nothing: for the doubts of script, marks and
- * digit forms the code point the rule read and whether it stands in P, in the window N or in S outside N; for `digit-run`
- * only the place and the window. Code points, places and counts only, never text.
+ * It reads the texts `classifyFacts` read, in the same forms, and decides nothing: for the doubts of script, marks and
+ * digit forms the code point the rule read (only for Latin, Common, Inherited and the look-alike scripts; any other
+ * script by its name alone) and whether it stands in P, in the window N or in S outside N; for `digit-run` only the place
+ * and the window. Code points, script names, places and counts only, never text.
  */
 
+import { createHash } from "node:crypto";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { proposalTexts, type ScanText } from "../../domain/kinds/proposal-texts.js";
 import { boundCombining } from "../../security/combining.js";
 import { SPEAKER_LABEL, type SourceFacts } from "./classify.js";
 import { hasDigitRun } from "./digits.js";
-import {
-  CONFUSABLE_SCRIPTS,
-  FOREIGN_LETTER,
-  LOOKALIKE_SCRIPT_LETTER,
-  matchesOf,
-  NEAR_DOUBTS,
-  NON_ASCII_DIGIT,
-  SCAN_MAX_CHARS,
-  SCRIPT_WORD,
-  skeleton,
-  SOURCE_LINK_SKIPPED_DOUBTS,
-} from "./ruleset.js";
+import { CONFUSABLE_SCRIPTS, FOREIGN_LETTER, LOOKALIKE_SCRIPT_LETTER, NON_ASCII_DIGIT, SCAN_MAX_CHARS, SCRIPT_WORD, skeleton, SOURCE_LINK_SKIPPED_DOUBTS } from "./ruleset.js";
 
-/** The doubts whose sites name a code point (§5.1). */
+/** The doubts whose sites name a code point or a script (§5.1). */
 export const SCRIPT_DOUBTS = ["non-ascii-digits", "mixed-script", "combining-mark", "foreign-letter"] as const;
 export type ScriptDoubt = (typeof SCRIPT_DOUBTS)[number];
 
@@ -31,9 +22,9 @@ export type ScriptDoubt = (typeof SCRIPT_DOUBTS)[number];
 export type DoubtPlace = "P" | "N" | "S";
 
 /**
- * What the source's window was: `window` found, `no-window` (the quote stands nowhere or the search ran out, so all of S
- * counts), `one-line` (a mail without a line break, so N is the whole mail), `not-read` (an internal sender or a manual
- * source: S raises no doubt).
+ * What the source's window was, as `mailNear` and `nearOf` built it: `window` found, `no-window` (the quote stands
+ * nowhere or the search ran out, so all of S counts), `one-line` (the quote stands in a mail text or attachment without a
+ * line break, so N holds that whole text), `not-read` (an internal sender or a manual source: S raises no doubt).
  */
 export type SourceWindow = "window" | "no-window" | "one-line" | "not-read";
 
@@ -56,40 +47,66 @@ export interface DoubtSites {
 /** Code points named per page of the rerun; any further one counts as `other`, so the answer stays small. */
 export const MAX_SITE_CODE_POINTS = 200;
 
-/** The form `findingsFor` scans: cut, with long runs of marks bounded. */
-const scanned = (text: string): string => boundCombining(text.slice(0, SCAN_MAX_CHARS));
+const NON_ASCII_DIGITS = new RegExp(NON_ASCII_DIGIT.source, "gu");
+const FOREIGN_LETTERS = new RegExp(FOREIGN_LETTER.source, "gu");
+const LOOKALIKE_LETTERS = new RegExp(LOOKALIKE_SCRIPT_LETTER.source, "gu");
+const MARK_AFTER = /[\p{L}\p{N}](\p{M})/gu;
 
-const MARK_AFTER = /[\p{L}\p{N}](\p{M})/u;
+/** What one scanned text yields for the sites: per `doubt code point` its count, and whether it raises `digit-run`. */
+interface TextSites {
+  codePoints: ReadonlyMap<string, number>;
+  digitRun: boolean;
+}
 
-/** The code points one text raises each script doubt with, as `textDoubts` reads them (NFKC, or the skeleton). */
-function scriptCodePoints(text: string): [ScriptDoubt, number][] {
+const add = (counts: Map<string, number>, doubt: ScriptDoubt, ch: string): void => {
+  const key = `${doubt} ${String(ch.codePointAt(0) ?? 0)}`;
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+};
+
+/** One text as `textDoubts` reads it (NFKC, or the skeleton), counted over the matches without collecting them. */
+function textSites(text: string): TextSites {
   const nfkc = text.normalize("NFKC");
-  const found: [ScriptDoubt, string][] = [
-    ...matchesOf(NON_ASCII_DIGIT, nfkc).map((m): [ScriptDoubt, string] => ["non-ascii-digits", m[0]]),
-    ...(LOOKALIKE_SCRIPT_LETTER.test(nfkc) ? mixedScriptLetters(nfkc) : []).map((ch): [ScriptDoubt, string] => ["mixed-script", ch]),
-    ...matchesOf(MARK_AFTER, nfkc).map((m): [ScriptDoubt, string] => ["combining-mark", m[1] ?? ""]),
-    ...matchesOf(FOREIGN_LETTER, skeleton(text)).map((m): [ScriptDoubt, string] => ["foreign-letter", m[0]]),
-  ];
-  return found.map(([doubt, ch]) => [doubt, ch.codePointAt(0) ?? 0]);
+  const shaped = skeleton(text);
+  const counts = new Map<string, number>();
+  for (const m of nfkc.matchAll(NON_ASCII_DIGITS)) add(counts, "non-ascii-digits", m[0]);
+  if (LOOKALIKE_SCRIPT_LETTER.test(nfkc)) {
+    for (const word of nfkc.matchAll(SCRIPT_WORD)) {
+      if (CONFUSABLE_SCRIPTS.filter((script) => script.test(word[0])).length < 2) continue;
+      for (const letter of word[0].matchAll(LOOKALIKE_LETTERS)) add(counts, "mixed-script", letter[0]);
+    }
+  }
+  for (const m of nfkc.matchAll(MARK_AFTER)) add(counts, "combining-mark", m[1] ?? "");
+  for (const m of shaped.matchAll(FOREIGN_LETTERS)) add(counts, "foreign-letter", m[0]);
+  return { codePoints: counts, digitRun: hasDigitRun(shaped) };
 }
 
-/** The letters of a look-alike script other than Latin in every word with letters of two such scripts. */
-function mixedScriptLetters(nfkc: string): string[] {
-  return matchesOf(SCRIPT_WORD, nfkc)
-    .filter((m) => CONFUSABLE_SCRIPTS.filter((script) => script.test(m[0])).length > 1)
-    .flatMap((m) => matchesOf(LOOKALIKE_SCRIPT_LETTER, m[0]).map((letter) => letter[0]));
-}
+/**
+ * The sites of each text read once per page: a page reads up to 200 proposals, often many of one source whose texts run
+ * to 200 000 characters each (security review of #436, S1). Keyed by the hash of the scanned text, holds counts only, and
+ * lives as long as the page.
+ */
+export class SiteMemo {
+  private readonly known = new Map<string, TextSites>();
 
-const NONE = (): readonly string[] => [];
+  of(text: string): TextSites {
+    const cut = boundCombining(text.slice(0, SCAN_MAX_CHARS));
+    // UTF-16, not UTF-8: UTF-8 would give a lone surrogate the hash of U+FFFD.
+    const key = createHash("sha256").update(cut, "utf16le").digest("hex");
+    const held = this.known.get(key);
+    if (held !== undefined) return held;
+    const found = textSites(cut);
+    this.known.set(key, found);
+    return found;
+  }
+}
 
 /** Per `doubt code point`, how often the texts hold it. */
-function codePointCounts(texts: readonly ScanText[], skipped: (field: string) => readonly string[] = NONE): Map<string, number> {
+function codePointCounts(texts: readonly ScanText[], memo: SiteMemo, skipped: (field: string) => readonly string[] = () => []): Map<string, number> {
   const counts = new Map<string, number>();
   for (const { field, text } of texts) {
-    for (const [doubt, codePoint] of scriptCodePoints(scanned(text))) {
-      if (skipped(field).includes(doubt)) continue;
-      const key = `${doubt} ${String(codePoint)}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+    for (const [key, n] of memo.of(text).codePoints) {
+      if (skipped(field).includes(key.split(" ")[0] ?? "")) continue;
+      counts.set(key, (counts.get(key) ?? 0) + n);
     }
   }
   return counts;
@@ -101,50 +118,51 @@ const siteOf = (key: string, place: DoubtPlace): ScriptSite => {
 };
 
 /**
- * S's script sites. Without N every occurrence counts as S. With N, a doubt of `NEAR_DOUBTS` counts only what N holds;
- * any other doubt reads all of S, so its occurrences in S count as N as far as N holds them too and as S beyond that
- * (N is cut from S, but a meeting's N may hold segments S does not, which raise nothing).
+ * S's script sites: a script doubt reads all of S, so its occurrences in S count as N as far as N holds them too and as
+ * S beyond that, and without N all count as S. N is not always cut from S (a meeting's N holds the wide window, S only
+ * the core): what stands only in N raises nothing and counts nowhere.
  */
-function sourceScriptSites(texts: readonly ScanText[], near: readonly ScanText[] | undefined): ScriptSite[] {
-  const inS = codePointCounts(texts);
-  if (near === undefined) return [...inS.keys()].map((key) => siteOf(key, "S"));
-  const inN = codePointCounts(near);
+function sourceScriptSites(texts: readonly ScanText[], near: readonly ScanText[] | undefined, memo: SiteMemo): ScriptSite[] {
+  const inS = codePointCounts(texts, memo);
+  const inN = near === undefined ? new Map<string, number>() : codePointCounts(near, memo);
   const sites: ScriptSite[] = [];
-  for (const key of new Set([...inS.keys(), ...inN.keys()])) {
-    const nearOnly = NEAR_DOUBTS.includes(key.split(" ")[0] ?? "");
-    const inside = nearOnly ? (inN.get(key) ?? 0) : Math.min(inS.get(key) ?? 0, inN.get(key) ?? 0);
-    const outside = nearOnly ? 0 : (inS.get(key) ?? 0) - inside;
+  for (const [key, all] of inS) {
+    const inside = Math.min(all, inN.get(key) ?? 0);
     if (inside > 0) sites.push(siteOf(key, "N"));
-    if (outside > 0) sites.push(siteOf(key, "S"));
+    if (all > inside) sites.push(siteOf(key, "S"));
   }
   return sites;
 }
 
-const raisesDigitRun = (text: string): boolean => hasDigitRun(skeleton(scanned(text)));
+/** A mail text or attachment `mailNear` cut by lines. */
+const cutByLines = (field: string): boolean => field === "excerpt" || field.startsWith("attachment:");
 
 function windowOf(source: SourceFacts, external: boolean): SourceWindow {
   if (!external || source.texts.length === 0) return "not-read";
   if (source.near === undefined) return "no-window";
-  return source.texts.some((t) => t.field === "excerpt" && !/\r?\n/u.test(t.text)) ? "one-line" : "window";
+  // A window of a text without a line break is that whole text: `nearText` joins the lines of a window with spaces.
+  const windows = new Set(source.near.filter((t) => t.field === "near").map((t) => t.text));
+  return source.texts.some((t) => cutByLines(t.field) && !/\r?\n/u.test(t.text) && windows.has(t.text)) ? "one-line" : "window";
 }
 
 /**
- * The sites of the text doubts of `request` against its source, read as `classifyFacts` reads them: every P field (the
- * stored link without the doubts it skips), and for an external sender S without its speaker labels, `NEAR_DOUBTS` from
- * N where there is one. `external` is the sender of the classification the sites explain.
+ * The sites of the text doubts of `request` against its source, read as `classifyFacts` read them: every P field (the
+ * stored link without the doubts it skips), and for an external sender S without its speaker labels, `digit-run` from N
+ * where there is one. `external` is the sender of the classification the sites explain.
  */
-export function doubtSites(request: ProposalRequest, source: SourceFacts, external: boolean): DoubtSites {
+export function doubtSites(request: ProposalRequest, source: SourceFacts, external: boolean, memo: SiteMemo = new SiteMemo()): DoubtSites {
   const storedLink = request.source.link !== null && request.source.link === source.link;
   const skipped = (field: string): readonly string[] => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []);
   const pTexts = proposalTexts(request);
   const sTexts = source.texts.filter((t) => t.field !== SPEAKER_LABEL);
-  const script = [...codePointCounts(pTexts, skipped).keys()].map((key) => siteOf(key, "P"));
-  if (external) script.push(...sourceScriptSites(sTexts, source.near));
+  const script = [...codePointCounts(pTexts, memo, skipped).keys()].map((key) => siteOf(key, "P"));
+  if (external) script.push(...sourceScriptSites(sTexts, source.near, memo));
   const window = windowOf(source, external);
+  const digitRun = (t: ScanText): boolean => memo.of(t.text).digitRun;
   const digit: DigitSite[] = [];
-  if (pTexts.some((t) => !skipped(t.field).includes("digit-run") && raisesDigitRun(t.text))) digit.push({ place: "P", window });
-  if (external && source.near?.some((t) => raisesDigitRun(t.text)) === true) digit.push({ place: "N", window });
-  if (external && source.near === undefined && sTexts.some((t) => raisesDigitRun(t.text))) digit.push({ place: "S", window });
+  if (pTexts.some((t) => !skipped(t.field).includes("digit-run") && digitRun(t))) digit.push({ place: "P", window });
+  if (external && source.near?.some(digitRun) === true) digit.push({ place: "N", window });
+  if (external && source.near === undefined && sTexts.some(digitRun)) digit.push({ place: "S", window });
   return { script, digit };
 }
 
@@ -177,21 +195,32 @@ export function scriptOf(codePoint: number): string {
   return SCRIPTS.find(([, pattern]) => pattern.test(ch))?.[0] ?? "unlisted";
 }
 
+/**
+ * The scripts whose code points a site names (#436 R1): Latin, the look-alike scripts of the ruleset, and Common and
+ * Inherited (marks, digits, signs). A letter of any other script is named by its script alone, so that the code points
+ * of a page spell no text of a language like Chinese, where one character is a word.
+ */
+const NAMED_POINT_SCRIPTS: readonly RegExp[] = [...CONFUSABLE_SCRIPTS, /\p{Script=Common}/u, /\p{Script=Inherited}/u];
+const namesCodePoint = (codePoint: number): boolean => NAMED_POINT_SCRIPTS.some((script) => script.test(String.fromCodePoint(codePoint)));
+
 const hex = (codePoint: number): string => `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
 
+/** The part of a key that says what was read: `U+XXXX|<script>`, `other` beyond the page's bound, or `<script>` alone. */
+function pointOf(codePoint: number, named: Set<number>): string {
+  if (!namesCodePoint(codePoint)) return scriptOf(codePoint);
+  if (!named.has(codePoint) && named.size < MAX_SITE_CODE_POINTS) named.add(codePoint);
+  return named.has(codePoint) ? `${hex(codePoint)}|${scriptOf(codePoint)}` : "other";
+}
+
 /**
- * The keys one proposal counts under, each once: `<doubt>|U+XXXX|<script>|<source kind>|<place>`, a code point beyond
- * `MAX_SITE_CODE_POINTS` of the page (`named`, kept by the caller) as `<doubt>|other|<source kind>|<place>`, and
- * `digit-run|<source kind>|<place>|<window>`. Only the doubts the counted classification raises.
+ * The keys one proposal counts under, each once, for the doubts the counted classification raises:
+ * `<doubt>|U+XXXX|<script>|<source kind>|<place>` for a code point of a named script, beyond `MAX_SITE_CODE_POINTS` of
+ * the page (`named`, kept by the caller) `<doubt>|other|<source kind>|<place>`, `<doubt>|<script>|<source kind>|<place>`
+ * for any other script, and `digit-run|<source kind>|<place>|<window>`.
  */
 export function siteKeys(sites: DoubtSites, kind: string, raised: ReadonlySet<string>, named: Set<number>): string[] {
   const keys = new Set<string>();
-  for (const site of sites.script) {
-    if (!raised.has(site.doubt)) continue;
-    if (!named.has(site.codePoint) && named.size < MAX_SITE_CODE_POINTS) named.add(site.codePoint);
-    const point = named.has(site.codePoint) ? `${hex(site.codePoint)}|${scriptOf(site.codePoint)}` : "other";
-    keys.add(`${site.doubt}|${point}|${kind}|${site.place}`);
-  }
+  for (const site of sites.script) if (raised.has(site.doubt)) keys.add(`${site.doubt}|${pointOf(site.codePoint, named)}|${kind}|${site.place}`);
   if (raised.has("digit-run")) for (const site of sites.digit) keys.add(`digit-run|${kind}|${site.place}|${site.window}`);
   return [...keys];
 }

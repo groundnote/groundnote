@@ -51,8 +51,10 @@ export const ApprovalRerunAnswer = z
     held_patterns: z.record(z.string(), z.number().int().positive()),
     /**
      * Per site of a text doubt the current classification raises, the held proposals with it (D466): the script doubts as
-     * `<doubt>|U+XXXX|<script>|<source kind>|<P|N|S>`, beyond 200 code points a page as `<doubt>|other|<source kind>|<place>`,
-     * `digit-run` as `digit-run|<source kind>|<P|N|S>|<window>`. Code points and counts only, never text.
+     * `<doubt>|U+XXXX|<script>|<source kind>|<P|N|S>` for Latin, Common, Inherited and the look-alike scripts, beyond 200
+     * code points a page as `<doubt>|other|<source kind>|<place>`, any other script as `<doubt>|<script>|<source kind>|<place>`;
+     * `digit-run` as `digit-run|<source kind>|<P|N|S>|<window>`; sites that cannot be read as `<doubt>|<source kind>|unread`.
+     * Code points, script names and counts only, never text.
      */
     held_doubt_sites: z.record(z.string(), z.number().int().positive()),
     /** More open proposals than one run reads: the `after` of the next run, else null. */

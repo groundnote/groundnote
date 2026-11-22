@@ -1,11 +1,11 @@
 import type { Db } from "../../db/connection.js";
 import { effectivePolicy } from "../../config/approval.js";
 import type { Logger } from "../../log.js";
-import { requestOf, sourceKindOf, type StoredRow } from "../../domain/kinds/stored-request.js";
+import { sourceKindOf } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
-import { readSourceFacts, type Classification } from "./classify.js";
-import { doubtSites, SCRIPT_DOUBTS, siteKeys } from "./doubt-sites.js";
+import type { Classification, ClassifiedRead } from "./classify.js";
+import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys } from "./doubt-sites.js";
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
@@ -73,8 +73,7 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     held_doubt_sites: {},
     next_after: null,
   };
-  // The code points the page names; any further one counts as `other` (D466).
-  const named = new Set<number>();
+  const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
   const rows = openProposals(db, request.after, null);
   const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
@@ -109,9 +108,9 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
       const [reason] = outcome.reasons;
       if (reason === undefined) throw new Error(`${row.rule_id} held without a reason`);
       answer.held[reason] = (answer.held[reason] ?? 0) + 1;
-      if (outcome.classification !== undefined) {
-        countCurrent(answer, outcome.classification);
-        countDoubtSites(db, scope, row, outcome.classification, answer, named);
+      if (outcome.classified !== undefined) {
+        countCurrent(answer, outcome.classified.classification);
+        countDoubtSites(outcome.classified, answer, sites);
       }
       continue;
     }
@@ -136,17 +135,37 @@ function countCurrent(answer: ApprovalRerunAnswer, classification: Classificatio
 
 const SITED_DOUBTS: readonly string[] = [...SCRIPT_DOUBTS, "digit-run"];
 
+/** What the sites of one page share: the code points it names (any further one counts as `other`) and the texts it read. */
+interface SitePage {
+  named: Set<number>;
+  memo: SiteMemo;
+  log: Logger;
+}
+
 /**
- * Where the held proposal's text doubts stand (D466): its own texts and source read again as the classification read
- * them, counted only for the doubts the counted classification raises (for a pair of `two-sources`, the pair's). A
- * measurement: it reads the source a second time, only for a proposal with such a doubt, and decides nothing.
+ * Where the held proposal's text doubts stand (D466), on the request and the source facts the counted classification
+ * read (for a pair of `two-sources`, the pair's, which may be the partner's), only for the doubts it raises. A
+ * measurement that decides nothing: where the sites cannot be read, each such doubt counts as `<doubt>|<kind>|unread`
+ * and the page goes on, the classification untouched.
  */
-function countDoubtSites(db: Db, scope: string, row: StoredRow, classification: Classification, answer: ApprovalRerunAnswer, named: Set<number>): void {
+function countDoubtSites(classified: ClassifiedRead, answer: ApprovalRerunAnswer, page: SitePage): void {
+  const { classification, request, facts } = classified;
   const raised = new Set(classification.patterns);
-  if (!SITED_DOUBTS.some((doubt) => raised.has(doubt))) return;
-  const request = requestOf(scope, row);
-  const sites = doubtSites(request, readSourceFacts(db, request), classification.sender === "external");
-  for (const key of siteKeys(sites, request.source.kind, raised, named)) answer.held_doubt_sites[key] = (answer.held_doubt_sites[key] ?? 0) + 1;
+  const doubts = SITED_DOUBTS.filter((doubt) => raised.has(doubt));
+  if (doubts.length === 0) return;
+  const kind = request.source.kind;
+  const keys = (facts === null ? null : readSites(classified, facts, page)) ?? doubts.map((doubt) => `${doubt}|${kind}|unread`);
+  for (const key of keys) answer.held_doubt_sites[key] = (answer.held_doubt_sites[key] ?? 0) + 1;
+}
+
+function readSites({ classification, request }: ClassifiedRead, facts: NonNullable<ClassifiedRead["facts"]>, page: SitePage): string[] | null {
+  try {
+    const sites = doubtSites(request, facts, classification.sender === "external", page.memo);
+    return siteKeys(sites, request.source.kind, new Set(classification.patterns), page.named);
+  } catch (error) {
+    page.log.error("doubt-sites-error", { name: error instanceof Error ? error.name : "unknown" });
+    return null;
+  }
 }
 
 /**
