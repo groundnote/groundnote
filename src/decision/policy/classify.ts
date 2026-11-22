@@ -291,7 +291,7 @@ function textDoubts(text: string): DoubtId[] {
 }
 
 /** A touched segment's label: S for the injection detector only (docs/feeders.md §14), a name is no finding. */
-const SPEAKER_LABEL = "speaker-label";
+export const SPEAKER_LABEL = "speaker-label";
 
 interface Scan {
   patterns: Set<ClassPatternId>;

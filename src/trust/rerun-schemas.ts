@@ -49,6 +49,12 @@ export const ApprovalRerunAnswer = z
     held_without_exception: z.number().int().nonnegative(),
     /** Per pattern id of the current classification (`digit-run`, `foreign-letter`, `due@P`, `<id>@S` …), the held proposals that raise it. */
     held_patterns: z.record(z.string(), z.number().int().positive()),
+    /**
+     * Per site of a text doubt the current classification raises, the held proposals with it (D466): the script doubts as
+     * `<doubt>|U+XXXX|<script>|<source kind>|<P|N|S>`, beyond 200 code points a page as `<doubt>|other|<source kind>|<place>`,
+     * `digit-run` as `digit-run|<source kind>|<P|N|S>|<window>`. Code points and counts only, never text.
+     */
+    held_doubt_sites: z.record(z.string(), z.number().int().positive()),
     /** More open proposals than one run reads: the `after` of the next run, else null. */
     next_after: z.number().int().positive().nullable(),
   })

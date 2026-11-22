@@ -1,10 +1,11 @@
 import type { Db } from "../../db/connection.js";
 import { effectivePolicy } from "../../config/approval.js";
 import type { Logger } from "../../log.js";
-import { sourceKindOf } from "../../domain/kinds/stored-request.js";
+import { requestOf, sourceKindOf, type StoredRow } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
-import type { Classification } from "./classify.js";
+import { readSourceFacts, type Classification } from "./classify.js";
+import { doubtSites, SCRIPT_DOUBTS, siteKeys } from "./doubt-sites.js";
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
@@ -69,8 +70,11 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     held_exceptions: {},
     held_without_exception: 0,
     held_patterns: {},
+    held_doubt_sites: {},
     next_after: null,
   };
+  // The code points the page names; any further one counts as `other` (D466).
+  const named = new Set<number>();
   const rows = openProposals(db, request.after, null);
   const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
@@ -105,7 +109,10 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
       const [reason] = outcome.reasons;
       if (reason === undefined) throw new Error(`${row.rule_id} held without a reason`);
       answer.held[reason] = (answer.held[reason] ?? 0) + 1;
-      if (outcome.classification !== undefined) countCurrent(answer, outcome.classification);
+      if (outcome.classification !== undefined) {
+        countCurrent(answer, outcome.classification);
+        countDoubtSites(db, scope, row, outcome.classification, answer, named);
+      }
       continue;
     }
     answer.adopted.push(outcome.ref);
@@ -125,6 +132,21 @@ function countCurrent(answer: ApprovalRerunAnswer, classification: Classificatio
   if (classification.exceptions.length === 0) answer.held_without_exception += 1;
   for (const exception of classification.exceptions) answer.held_exceptions[exception] = (answer.held_exceptions[exception] ?? 0) + 1;
   for (const pattern of new Set(classification.patterns)) answer.held_patterns[pattern] = (answer.held_patterns[pattern] ?? 0) + 1;
+}
+
+const SITED_DOUBTS: readonly string[] = [...SCRIPT_DOUBTS, "digit-run"];
+
+/**
+ * Where the held proposal's text doubts stand (D466): its own texts and source read again as the classification read
+ * them, counted only for the doubts the counted classification raises (for a pair of `two-sources`, the pair's). A
+ * measurement: it reads the source a second time, only for a proposal with such a doubt, and decides nothing.
+ */
+function countDoubtSites(db: Db, scope: string, row: StoredRow, classification: Classification, answer: ApprovalRerunAnswer, named: Set<number>): void {
+  const raised = new Set(classification.patterns);
+  if (!SITED_DOUBTS.some((doubt) => raised.has(doubt))) return;
+  const request = requestOf(scope, row);
+  const sites = doubtSites(request, readSourceFacts(db, request), classification.sender === "external");
+  for (const key of siteKeys(sites, request.source.kind, raised, named)) answer.held_doubt_sites[key] = (answer.held_doubt_sites[key] ?? 0) + 1;
 }
 
 /**

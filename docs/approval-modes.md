@@ -155,6 +155,20 @@ held proposals counted under an `exception:*` basis of `held` plus `held_without
 only without `not-open` and without an `ask-dismissed` proposal that raises an exception: the dismissal is read before
 the exceptions, so such a proposal counts in `held_exceptions` under the basis `ask-dismissed`. The real run answers the
 same counts and writes nothing more for them. Storing a classification per ruleset for held proposals (way A) is not built.
+Beside them `held_doubt_sites` counts where the text doubts of that classification stand (D466), a measurement that
+decides nothing: for a held proposal whose classification raises `digit-run` or a doubt of script, marks or digit forms
+(§5.1), the page reads the proposal's texts and its source once more as the classification reads them. Each script doubt
+(`non-ascii-digits`, `mixed-script`, `combining-mark`, `foreign-letter`) counts per code point the rule read (on the
+skeleton for `foreign-letter`, so `µ` counts as the Greek `U+03BC`; the mark for `combining-mark`; the letter of the
+other script for `mixed-script`) as `<doubt>|U+XXXX|<script>|<source kind>|<place>`, the script being the Unicode
+`Script` value. The place is `P` (a field of the proposal), `N` (the window around the quote, §5.3b) or `S` (the source
+outside N, or all of it where there is no N); a code point standing both inside N and beyond it counts under both.
+`digit-run` counts as `digit-run|<source kind>|<place>|<window>`, the window being `window`, `no-window` (the quote stands
+nowhere or the search ran out, so all of S counts), `one-line` (a mail without a line break, so N is the whole mail) or
+`not-read` (an internal sender or a manual source, whose S raises no doubt). Every key counts once per held proposal;
+a page names at most 200 code points, any further one counts as `<doubt>|other|<source kind>|<place>`. Only the doubts
+the counted classification raises (for a pair of `two-sources`, the pair's, read on the held proposal's own texts).
+Code points, places and counts, never text, no neighbouring character, no proposal id.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next

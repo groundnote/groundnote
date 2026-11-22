@@ -104,7 +104,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
       rerun: options.rerun ?? ((_, scope) => ({ scope, grounds: [], examined: 0, adopted: [], held: {}, next_after: null })),
       approvalRerun:
         options.approvalRerun ??
-        ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, next_after: null })),
+        ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, held_doubt_sites: {}, next_after: null })),
       releaseBrake: options.releaseBrake ?? releaseBrake,
       agentEmails: options.agentApplicationEmails ?? new Set(),
       discard:
