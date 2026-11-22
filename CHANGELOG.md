@@ -864,7 +864,7 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
-- The always-on holder with `integrity_gate` now re-seals after a new standard epoch without a restart (D466). It pins
+- The always-on holder with `integrity_gate` now re-seals after a new standard epoch without a restart (D468). It pins
   the epoch first and the manifest naming it can only be signed after that, so the run of that pin met a waiting
   integrity check and did not start, and nothing re-sealed the scope until the service started again. A run the
   check did not let start is now asked again at the end of each poll round until the check answers `ok` or a stop

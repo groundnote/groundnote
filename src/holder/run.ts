@@ -370,7 +370,7 @@ export interface ResealLoopInput {
 /**
  * A run the integrity gate did not let start (`off` with the reason `integrity`). A run it cut (`halted`) is not asked
  * again: that run sent its events, and a host that answers `ok` and then fails each item's check could repeat them every
- * round (S1 of the D466 security review); the next pin or start takes it.
+ * round (S1 of the D468 security review); the next pin or start takes it.
  */
 function heldByGate(report: ResealReport): boolean {
   return report.verdict === "off" && report.reason === "integrity";
@@ -382,7 +382,7 @@ function heldByGate(report: ResealReport): boolean {
  * once a poll round ended, the first one included: the host verifies one message of a holder at a time and answers
  * another `503 keyholder-busy`, and the round's requests go through the plain client too. A run cut by a stop, a failure
  * or the run's end is not resumed; the next pin, or the next start, takes what is left. With `integrity_gate`, a run the
- * gate did not let start is due again at the end of the next round, until the gate answers `ok` or a stop ends it (D466):
+ * gate did not let start is due again at the end of the next round, until the gate answers `ok` or a stop ends it (D468):
  * the manifest that names a new standard epoch can only be signed after that epoch, so the holder pins it first and the
  * gate waits until the manifest comes. Without the gate `integrityGate` answers `off` and never `ok`, so nothing is due again.
  * `resealScope` decides per scope whether anything is due (the own head, the block, stop, `fresh` and the gate, asked

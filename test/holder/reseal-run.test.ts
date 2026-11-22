@@ -463,7 +463,7 @@ async function rounds(r: ReturnType<typeof runs>, count: number, calls: () => nu
   }
 }
 
-describe("ResealRuns after the integrity gate held a run (D466)", () => {
+describe("ResealRuns after the integrity gate held a run (D468)", () => {
   it("a pin while the service runs, the gate waits, then answers ok: the run comes at the end of the next round without a new pin, then none", async () => {
     resealed.calls.length = 0;
     // The start's run passes the gate; the gate waits only from the pin on, as in step 7 of the operator proof 4j-5.

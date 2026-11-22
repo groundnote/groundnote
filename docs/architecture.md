@@ -10122,7 +10122,7 @@ way of `resend` needs the running holder.
 - j6 A run starts at the holder's start and after each pin of a standard epoch while the scope has current `standard`
   blobs below the pinned head; a run cut by a stop or a crash is not resumed, the next run takes what is left. With
   `integrity_gate`, a run the gate did not let start is due again at the end of each later poll round until the gate
-  answers `ok` or a stop ends it (b8, a mismatch); a run the gate cut waits for the next pin or start (D466).
+  answers `ok` or a stop ends it (b8, a mismatch); a run the gate cut waits for the next pin or start (D468).
 - j7 `sealed_reseal_run` and `sealed_reseal_run_end` keep `statement` and `signature` beside the columns of 16.4, as
   scope 0051 does, so the signed bytes stay checkable.
 
@@ -10340,7 +10340,7 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
   or start takes what is left. With `integrity_gate` set, a run the gate did not let start (`off` with the reason
   `integrity`) makes its scope due again for the end of the next round, so the run follows by itself once the manifest
   naming the new epoch is accepted; the gate is asked anew before each run, and a stop ends the repetition. A run the
-  gate cut (`halted`) sent its events and is not asked again (D466). `endRun` waits for the loop before the notifier, the writer and the lock (w25), so a
+  gate cut (`halted`) sent its events and is not asked again (D468). `endRun` waits for the loop before the notifier, the writer and the lock (w25), so a
   blob in flight leaves `hash-pins.json` whole, its pin synced before the upload, and the host map and generation 2
   together or neither.
 - Errors of `resealScope` (the note of 4j-3): a `HolderError` (a write of the state, `sealed-hash-pin-conflict`) halts
