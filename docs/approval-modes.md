@@ -484,6 +484,13 @@ Building and checking the stream are one pass each (prefix sums for the window).
 | `large-subtree` | structure only (§11) |
 | `secret` | §5.2; never reaches the table (rejected) |
 
+`quote-support` (docs/memory.md, "Quote support") is not computed by `classify()`: `settle` raises it after the quote
+judge, and every later classification keeps it (`withKeptExceptions`, §2). Since D467 the judge sees a quote outside a
+mail's own text in the whole mail's window, also in a scope with a trust ground; a `supported` there frees the proposal
+from `quote-support`, so in `autonomous` or `classified` a statement of a quoted customer that the judge finds supported
+from its context is adopted by mode where nothing else holds it (residual R7, architecture.md §17.3). It never carries a
+trust ground (`quote_supported` only for a window of the own text alone).
+
 `external-sensitive` and `attachment-unreadable` read the sender of §4, so for a meeting they rest on the basis ids of its speakers table
 (`sender-jamie`, `sender-jamie-no-participants`, `sender-jamie-quote-unlocated`, `sender-jamie-speaker-missing`, `-unmatched`, `-ambiguous`,
 `-no-address`, `-not-listed`; internal: `sender-jamie-internal`); a chat always counts as external (`sender-chat`).

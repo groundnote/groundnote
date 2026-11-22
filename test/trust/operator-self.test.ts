@@ -203,6 +203,19 @@ describe("operator-self after the judge (architecture.md §17.3, §17.5, option 
     expect(without.windows[0]).toContain("Title: Verpackung Haken");
   });
 
+  it("D467, S6 stays closed: a quote of the quoted customer gets the whole mail's window, and its supported carries no ground", async () => {
+    const db = scope();
+    const { result, classification, windows } = await settled(db, config(), { support: "supported", confidence: 0.9 }, "Schwarze Haken künftig im Sammelkarton liefern.", CUSTOMER_QUOTE);
+    expect(windows).toHaveLength(1);
+    expect(windows[0]).toContain(CUSTOMER_QUOTE);
+    expect(windows[0]).toContain(OWN_QUOTE);
+    expect(windows[0]).toContain("Title: Verpackung Haken");
+    expect(result).toMatchObject({ outcome: "created", status: "proposed" });
+    expect(classification).toMatchObject({ outcome: "review", trust: null });
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
+  });
+
   it("V7c security review S4: a source version that comes in while the judge runs voids its supported", async () => {
     const db = scope();
     const c = config();
