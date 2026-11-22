@@ -735,7 +735,7 @@ export function searchWithin(text: string, pattern: SearchPattern, budget: WorkB
 }
 
 /** Where the first match from `from` on ends, or -1. */
-function endOfMatch(text: string, pattern: SearchPattern, budget: WorkBudget, decoded: DecodedText, from = 0): number {
+export function endOfMatch(text: string, pattern: SearchPattern, budget: WorkBudget, decoded: DecodedText, from = 0): number {
   const { anchor, units, failure } = pattern;
   const end = text.length;
   let left = budget.left;
