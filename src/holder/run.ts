@@ -365,13 +365,15 @@ export interface ResealLoopInput {
   send: (events: readonly EventInput[]) => Promise<void>;
   once: Pick<BoundedOnce, "first">;
   log: Pick<Logger, "info" | "warn">;
-  /** Whether the holder runs the integrity gate (`integrity_gate`): only then a run the gate held is asked again (D466). */
-  gated: boolean;
 }
 
-/** A run the integrity gate held: not started (`off`) or cut (`halted`) with the reason `integrity`. */
+/**
+ * A run the integrity gate did not let start (`off` with the reason `integrity`). A run it cut (`halted`) is not asked
+ * again: that run sent its events, and a host that answers `ok` and then fails each item's check could repeat them every
+ * round (S1 of the D466 security review); the next pin or start takes it.
+ */
 function heldByGate(report: ResealReport): boolean {
-  return (report.verdict === "off" || report.verdict === "halted") && report.reason === "integrity";
+  return report.verdict === "off" && report.reason === "integrity";
 }
 
 /**
@@ -379,9 +381,10 @@ function heldByGate(report: ResealReport): boolean {
  * epoch, one run at a time, beside the poll loop so a run never holds the round the heartbeat reads. The runs due start
  * once a poll round ended, the first one included: the host verifies one message of a holder at a time and answers
  * another `503 keyholder-busy`, and the round's requests go through the plain client too. A run cut by a stop, a failure
- * or the run's end is not resumed; the next pin, or the next start, takes what is left. A run the integrity gate held is
- * due again at the end of the next round, until the gate answers `ok` (D466): the manifest that names a new standard
- * epoch can only be signed after that epoch, so the holder pins it first and the gate waits until the manifest comes.
+ * or the run's end is not resumed; the next pin, or the next start, takes what is left. With `integrity_gate`, a run the
+ * gate did not let start is due again at the end of the next round, until the gate answers `ok` or a stop ends it (D466):
+ * the manifest that names a new standard epoch can only be signed after that epoch, so the holder pins it first and the
+ * gate waits until the manifest comes. Without the gate `integrityGate` answers `off` and never `ok`, so nothing is due again.
  * `resealScope` decides per scope whether anything is due (the own head, the block, stop, `fresh` and the gate, asked
  * anew each time). An error it throws that is a `HolderError` ends that run with `sealed-reseal-halted` and its code,
  * the loop goes on; any other ends the loop and the run, as in the request loop.
@@ -451,7 +454,7 @@ export class ResealRuns {
       return;
     }
     // Added after the round's runs were taken, so it runs at the end of the next round, not again in this one.
-    if (this.input.gated && heldByGate(report)) this.due.add(scope);
+    if (deps.config.integrity_gate === true && heldByGate(report)) this.due.add(scope);
     if (report.verdict === "refused") log.warn("holder-reseal-refused", { status: report.status });
     if (report.verdict === "ended" || report.verdict === "halted") {
       log.info("holder-reseal", { verdict: report.verdict, resealed: report.resealed, skipped: report.skipped.length, ...(report.verdict === "halted" ? { reason: report.reason } : {}) });
@@ -629,7 +632,7 @@ function resealOf(
   const { config } = runtime;
   const sign = resealSigner({ keygen: input.keygen, signingKey: config.signing_key, signEnv: runtime.signEnv });
   const deps = { config, keygen: input.keygen, state: input.state, decisions: release.decisions, gate: input.gate, decrypt, encrypt, sign, channel: input.channel, now: runtime.now, signal: input.signal };
-  return new ResealRuns({ deps, served: input.served, send: input.send, once: input.once, log: runtime.log, gated: input.gated });
+  return new ResealRuns({ deps, served: input.served, send: input.send, once: input.once, log: runtime.log });
 }
 
 /** Whether the alarm `sealed-holder-verify-off` is due again: once per heartbeat period while verification is off. */
@@ -677,7 +680,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
   const channel = new ChannelQueue({ client, signal: ending });
   const gate = (): Promise<"ok" | "off" | "refused" | "busy"> => integrityGate(integrity, ending);
   const release = releaseOf({ runtime, state, held, channel, decrypt, keygen: ctx.keygen, gate, signal: ending, send: sendTo, once: alarmed });
-  const reseal = resealOf({ runtime, release, decrypt, keygen: ctx.keygen, state, gate, channel: client, signal: ending, served: () => state.servedScopes(), send: sendTo, once: alarmed, gated: integrity !== null });
+  const reseal = resealOf({ runtime, release, decrypt, keygen: ctx.keygen, state, gate, channel: client, signal: ending, served: () => state.servedScopes(), send: sendTo, once: alarmed });
   const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client, held, relay: { since: null }, channel, release, reseal };
   const stopWatching = watchStops(loop, () => {
     stopCheckAt = Date.now();

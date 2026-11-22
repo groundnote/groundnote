@@ -864,6 +864,11 @@ The first release. Groundnote is early: the API may still change.
 
 ### Fixed
 
+- The always-on holder with `integrity_gate` now re-seals after a new standard epoch without a restart (D466). It pins
+  the epoch first and the manifest naming it can only be signed after that, so the run of that pin met a waiting
+  integrity check and did not start, and nothing re-sealed the scope until the service started again. A run the
+  check did not let start is now asked again at the end of each poll round until the check answers `ok` or a stop
+  ends it; a run the check cut mid-way still waits for the next pin or start.
 - A sender on the key-holder channel's network that knows the instance name, an active key holder's id and its
   public `auth_key` can no longer make that holder's requests busy (#424, D463). The host took the holder's place for
   the signature check before the signature held, so wrongly signed messages naming the holder kept its own requests at
