@@ -4,7 +4,7 @@ import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
 import { classifyFacts, readSourceFacts, type SourceFacts } from "../../../src/decision/policy/classify.js";
-import { doubtSites, MAX_SITE_CODE_POINTS, SCRIPT_DOUBTS, scriptOf, siteKeys } from "../../../src/decision/policy/doubt-sites.js";
+import { doubtSites, MAX_SITE_CODE_POINTS, SCRIPT_DOUBTS, scriptOf, SITE_MEMO_ENTRIES, SiteMemo, siteKeys } from "../../../src/decision/policy/doubt-sites.js";
 import { FOREIGN_LETTER, skeleton } from "../../../src/decision/policy/ruleset.js";
 import { intake } from "../../../src/decision/policy/intake.js";
 import { absorbCorroborating } from "../../../src/domain/kinds/proposal-port.js";
@@ -118,6 +118,39 @@ describe("D466: the sites of the text doubts", () => {
     expect(keys.filter((k) => k.includes("|U+"))).toHaveLength(MAX_SITE_CODE_POINTS);
     expect(keys.filter((k) => k.includes("|other|"))).toEqual(["foreign-letter|other|mail|S"]);
     expect(keys.every((k) => k.startsWith("foreign-letter|") && k.endsWith("|mail|S"))).toBe(true);
+  });
+
+  it("bounds the memo and what it holds per text, and counts right (#436 S4/R7)", () => {
+    const latin: string[] = [];
+    for (let cp = 0x100; latin.length < 250; cp += 1) {
+      const ch = String.fromCodePoint(cp);
+      if (FOREIGN_LETTER.test(skeleton(ch)) && /\p{Script=Latin}/u.test(ch)) latin.push(ch);
+    }
+    const han = Array.from({ length: 3000 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("");
+    const text = (i: number): string => `${han} ${latin.join(" ")} ${han} Nr. ${String(i)}`;
+    const memo = new SiteMemo();
+    for (let i = 0; i < SITE_MEMO_ENTRIES + 100; i += 1) {
+      const held = memo.of(text(i)).codePoints;
+      // 200 code points of Latin, one count for all of Han, one for the Latin letters beyond 200.
+      expect(held.size).toBe(MAX_SITE_CODE_POINTS + 2);
+      expect(memo.size).toBeLessThanOrEqual(SITE_MEMO_ENTRIES);
+    }
+    expect(memo.size).toBe(SITE_MEMO_ENTRIES);
+    const held = memo.of(text(0)).codePoints;
+    expect(held.get("foreign-letter Han")).toBe(6000);
+    // Some of the letters share their skeleton: the code points the rule reads are those of the skeleton.
+    const distinct = new Set(Array.from(skeleton(latin.join(" ")).matchAll(new RegExp(FOREIGN_LETTER.source, "gu")), (m) => m[0]));
+    expect(distinct.size).toBeGreaterThan(MAX_SITE_CODE_POINTS);
+    expect(held.get("foreign-letter other")).toBe(distinct.size - MAX_SITE_CODE_POINTS);
+    expect(held.get(`foreign-letter ${String(latin[0]?.codePointAt(0))}`)).toBe(1);
+    // The sites through the page's memo: the same keys as a fresh read.
+    const facts = externalMail(`${BODY}\n\n${text(0)}`, QUOTE);
+    const classification = classifyFacts(proposal(), facts, [], APPROVAL);
+    const raised = new Set(classification.patterns);
+    const viaMemo = siteKeys(doubtSites(proposal(), facts, true, memo), "mail", raised, new Set());
+    expect(viaMemo).toEqual(keysOf(proposal(), facts));
+    expect(viaMemo.filter((k) => k.includes("|U+"))).toHaveLength(MAX_SITE_CODE_POINTS);
+    expect(viaMemo.filter((k) => !k.includes("|U+"))).toEqual(["foreign-letter|Han|mail|S", "foreign-letter|other|mail|S"]);
   });
 
   it("counts a combining mark and a non-ASCII digit in P (#436 R4)", () => {

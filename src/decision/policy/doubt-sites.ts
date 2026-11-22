@@ -28,9 +28,12 @@ export type DoubtPlace = "P" | "N" | "S";
  */
 export type SourceWindow = "window" | "no-window" | "one-line" | "not-read";
 
+/** What a script site names: a code point of a named script, any other script by its name, or `other` beyond the bound. */
+export type SiteChar = { codePoint: number } | { script: string } | "other";
+
 export interface ScriptSite {
   doubt: ScriptDoubt;
-  codePoint: number;
+  char: SiteChar;
   place: DoubtPlace;
 }
 
@@ -52,55 +55,95 @@ const FOREIGN_LETTERS = new RegExp(FOREIGN_LETTER.source, "gu");
 const LOOKALIKE_LETTERS = new RegExp(LOOKALIKE_SCRIPT_LETTER.source, "gu");
 const MARK_AFTER = /[\p{L}\p{N}](\p{M})/gu;
 
-/** What one scanned text yields for the sites: per `doubt code point` its count, and whether it raises `digit-run`. */
+/**
+ * What one scanned text yields for the sites: per `<doubt> <what>` its count, `<what>` being a code point of a named script
+ * (in decimal, at most `MAX_SITE_CODE_POINTS` a text), the name of any other script, or `other`; and whether it raises
+ * `digit-run`. At most about 200 code points, the scripts and four `other` a text, whatever its length (#436 S4/R7).
+ */
 interface TextSites {
   codePoints: ReadonlyMap<string, number>;
   digitRun: boolean;
 }
 
-const add = (counts: Map<string, number>, doubt: ScriptDoubt, ch: string): void => {
-  const key = `${doubt} ${String(ch.codePointAt(0) ?? 0)}`;
-  counts.set(key, (counts.get(key) ?? 0) + 1);
-};
+/** Counts the characters of one text by what a site names of them, the named code points bounded. */
+class TextCounter {
+  readonly counts = new Map<string, number>();
+  private readonly named = new Set<number>();
+  /** Per code point seen, the name of its script where a site names the script alone, null where it names the code point. */
+  private readonly scripts = new Map<number, string | null>();
+
+  add(doubt: ScriptDoubt, ch: string): void {
+    const codePoint = ch.codePointAt(0) ?? 0;
+    let script = this.scripts.get(codePoint);
+    if (script === undefined) {
+      script = namesCodePoint(codePoint) ? null : scriptOf(codePoint);
+      this.scripts.set(codePoint, script);
+    }
+    if (script === null && !this.named.has(codePoint) && this.named.size < MAX_SITE_CODE_POINTS) this.named.add(codePoint);
+    const what = script ?? (this.named.has(codePoint) ? String(codePoint) : "other");
+    const key = `${doubt} ${what}`;
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+  }
+}
 
 /** One text as `textDoubts` reads it (NFKC, or the skeleton), counted over the matches without collecting them. */
 function textSites(text: string): TextSites {
   const nfkc = text.normalize("NFKC");
   const shaped = skeleton(text);
-  const counts = new Map<string, number>();
-  for (const m of nfkc.matchAll(NON_ASCII_DIGITS)) add(counts, "non-ascii-digits", m[0]);
+  const counter = new TextCounter();
+  for (const m of nfkc.matchAll(NON_ASCII_DIGITS)) counter.add("non-ascii-digits", m[0]);
   if (LOOKALIKE_SCRIPT_LETTER.test(nfkc)) {
     for (const word of nfkc.matchAll(SCRIPT_WORD)) {
       if (CONFUSABLE_SCRIPTS.filter((script) => script.test(word[0])).length < 2) continue;
-      for (const letter of word[0].matchAll(LOOKALIKE_LETTERS)) add(counts, "mixed-script", letter[0]);
+      for (const letter of word[0].matchAll(LOOKALIKE_LETTERS)) counter.add("mixed-script", letter[0]);
     }
   }
-  for (const m of nfkc.matchAll(MARK_AFTER)) add(counts, "combining-mark", m[1] ?? "");
-  for (const m of shaped.matchAll(FOREIGN_LETTERS)) add(counts, "foreign-letter", m[0]);
-  return { codePoints: counts, digitRun: hasDigitRun(shaped) };
+  for (const m of nfkc.matchAll(MARK_AFTER)) counter.add("combining-mark", m[1] ?? "");
+  for (const m of shaped.matchAll(FOREIGN_LETTERS)) counter.add("foreign-letter", m[0]);
+  return { codePoints: counter.counts, digitRun: hasDigitRun(shaped) };
 }
 
 /**
+ * Texts the memo of a page holds. A page reads at most 200 proposals, each a handful of texts, and a source's texts are
+ * one entry for all its proposals; an entry holds at most about 550 counts (200 code points, the scripts per doubt, four
+ * `other`), so the memo stays below about 60 MB even for texts built to fill it.
+ */
+export const SITE_MEMO_ENTRIES = 1024;
+
+/**
  * The sites of each text read once per page: a page reads up to 200 proposals, often many of one source whose texts run
- * to 200 000 characters each (security review of #436, S1). Keyed by the hash of the scanned text, holds counts only, and
- * lives as long as the page.
+ * to 200 000 characters each (security review of #436, S1). Keyed by the hash of the scanned text, holds counts only,
+ * least recently used out beyond `SITE_MEMO_ENTRIES` (S4/R7), and lives as long as the page.
  */
 export class SiteMemo {
+  /** Least recently used first: a `Map` iterates in insertion order. */
   private readonly known = new Map<string, TextSites>();
+
+  get size(): number {
+    return this.known.size;
+  }
 
   of(text: string): TextSites {
     const cut = boundCombining(text.slice(0, SCAN_MAX_CHARS));
     // UTF-16, not UTF-8: UTF-8 would give a lone surrogate the hash of U+FFFD.
     const key = createHash("sha256").update(cut, "utf16le").digest("hex");
     const held = this.known.get(key);
-    if (held !== undefined) return held;
+    if (held !== undefined) {
+      this.known.delete(key);
+      this.known.set(key, held);
+      return held;
+    }
     const found = textSites(cut);
     this.known.set(key, found);
+    for (const oldest of this.known.keys()) {
+      if (this.known.size <= SITE_MEMO_ENTRIES) break;
+      this.known.delete(oldest);
+    }
     return found;
   }
 }
 
-/** Per `doubt code point`, how often the texts hold it. */
+/** Per `<doubt> <what>`, how often the texts hold it. */
 function codePointCounts(texts: readonly ScanText[], memo: SiteMemo, skipped: (field: string) => readonly string[] = () => []): Map<string, number> {
   const counts = new Map<string, number>();
   for (const { field, text } of texts) {
@@ -113,8 +156,9 @@ function codePointCounts(texts: readonly ScanText[], memo: SiteMemo, skipped: (f
 }
 
 const siteOf = (key: string, place: DoubtPlace): ScriptSite => {
-  const [doubt, codePoint] = key.split(" ");
-  return { doubt: doubt as ScriptDoubt, codePoint: Number(codePoint), place };
+  const [doubt, what = ""] = key.split(" ");
+  const char: SiteChar = what === "other" ? "other" : /^\d+$/u.test(what) ? { codePoint: Number(what) } : { script: what };
+  return { doubt: doubt as ScriptDoubt, char, place };
 };
 
 /**
@@ -205,9 +249,11 @@ const namesCodePoint = (codePoint: number): boolean => NAMED_POINT_SCRIPTS.some(
 
 const hex = (codePoint: number): string => `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
 
-/** The part of a key that says what was read: `U+XXXX|<script>`, `other` beyond the page's bound, or `<script>` alone. */
-function pointOf(codePoint: number, named: Set<number>): string {
-  if (!namesCodePoint(codePoint)) return scriptOf(codePoint);
+/** The part of a key that says what was read: `U+XXXX|<script>`, `other` beyond the bound of a text or the page, or `<script>` alone. */
+function pointOf(char: SiteChar, named: Set<number>): string {
+  if (char === "other") return "other";
+  if ("script" in char) return char.script;
+  const { codePoint } = char;
   if (!named.has(codePoint) && named.size < MAX_SITE_CODE_POINTS) named.add(codePoint);
   return named.has(codePoint) ? `${hex(codePoint)}|${scriptOf(codePoint)}` : "other";
 }
@@ -220,7 +266,7 @@ function pointOf(codePoint: number, named: Set<number>): string {
  */
 export function siteKeys(sites: DoubtSites, kind: string, raised: ReadonlySet<string>, named: Set<number>): string[] {
   const keys = new Set<string>();
-  for (const site of sites.script) if (raised.has(site.doubt)) keys.add(`${site.doubt}|${pointOf(site.codePoint, named)}|${kind}|${site.place}`);
+  for (const site of sites.script) if (raised.has(site.doubt)) keys.add(`${site.doubt}|${pointOf(site.char, named)}|${kind}|${site.place}`);
   if (raised.has("digit-run")) for (const site of sites.digit) keys.add(`digit-run|${kind}|${site.place}|${site.window}`);
   return [...keys];
 }
