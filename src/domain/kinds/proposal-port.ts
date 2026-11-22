@@ -414,14 +414,13 @@ export class KindsProposalPort implements ProposalPort {
     const verdict = await this.deps.judge.judge({ ...built.window, scope: parsed.scope, statement: row.statement });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };
-    // A version that came in while the judge ran was not what it saw (V7c security review, S4).
-    const supported = verdict.support === "supported" && latestSourceVersion(db, row.source_id) === judgedVersion;
+    // A version that came in while the judge ran was not what it saw (V7c security review, S4). Only a window of the own
+    // text alone binds the statement to the operator's words: a `supported` on any other window frees the proposal from
+    // `quote-support` through `effect` but reaches no ground, now or after a later switch (V7b security review, S6; D467).
+    const supported = verdict.support === "supported" && built.ownText && latestSourceVersion(db, row.source_id) === judgedVersion;
     return db.transaction(() => {
       const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
-      // Kept for the trust follow-up only when the judge saw the own text alone, or S6 would come back through a later
-      // switch of the scope to a ground (V7b security review), or through the whole mail's window of a quote outside the
-      // own text (D467).
-      if (result.outcome !== "created" || !supported || !built.ownText || judgedVersion === undefined) return result;
+      if (result.outcome !== "created" || !supported || judgedVersion === undefined) return result;
       const context = this.followContext(parsed.scope);
       recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: context.now });
       // Trigger (b) of §17.5 under decision A, in a savepoint of its own: its failure keeps the judge's paid verdict and

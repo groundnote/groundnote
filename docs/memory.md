@@ -479,7 +479,8 @@ or for a source without segments the two paragraphs on each side of the one that
 a ground (`operator-self` or `two-sources`), for a quote in the mail's own text (before the first reply or forward marker,
 architecture.md §17.3) only the paragraphs of the own text and no title, and for a quote outside it the whole mail's window
 as in a scope without a ground, whose `supported` frees the proposal from `quote-support` but never carries a ground (D467).
-The paragraphs are read as `checkQuote` reads (`readings`: without mail markers, a hyphen at a line end joined). The window holds at most
+The paragraphs are read as `checkQuote` reads (`readings`: without mail markers, a hyphen at a line end joined; a paragraph of
+markers alone is empty) and the quote found by its linear search on its budget (`endOfMatch`). The window holds at most
 `SUPPORT_WINDOW_CHARS` (4000); context gives way from the outside in, and when the quote's own segment or paragraph does not fit,
 the window is the header and the quote alone. Every line carries its mark, so a `>` from a quoted mail never passes for the quote.
 The paragraph way needs the whole quote in the mail text; a quote that stands whole in one attachment with wording

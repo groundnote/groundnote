@@ -2,7 +2,7 @@ import type { SupportWindow } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
 import { ownText } from "../../trust/own-text.js";
-import { attachmentHolding, normalizeQuote, quoteFromAttachment, quoteSpan, readings } from "../quote-check.js";
+import { attachmentHolding, endOfMatch, MAX_PROBE_CHARS, quoteFromAttachment, quoteSpan, readings, searchPattern, type DecodedText, type WorkBudget } from "../quote-check.js";
 import { latestSourceVersion, readSourceVersion, type SourceVersion, type VersionSegment } from "../source-read.js";
 
 /** Segments, or paragraphs of a source without segments, shown on each side of the quote. */
@@ -36,9 +36,11 @@ export interface WindowQuery {
 }
 
 /**
- * The window and whether it shows the own text alone (`ownText`): only then may a `supported` on it carry a trust ground
- * (`quote_supported`, architecture.md §17.5). A quote outside the own text gets the whole mail's window as in a scope
- * without a ground (D467), so the exception `quote-support` reads the context, and its verdict carries no ground.
+ * The window and whether it is a window of the own text alone (`ownText`): paragraphs of a mail's own text in a scope
+ * with a ground, and nothing else, not the quote alone, a segment window or an attachment. Only then may a `supported`
+ * on it carry a trust ground (`quote_supported`, architecture.md §17.5). A quote outside the own text gets the whole
+ * mail's window as in a scope without a ground (D467), so the exception `quote-support` reads the context, and its
+ * verdict carries no ground.
  */
 export interface BuiltWindow {
   window: SupportWindow;
@@ -53,24 +55,28 @@ export interface BuiltWindow {
  * alone for a blind agent or when the window holds a secret.
  */
 export function supportWindow(db: Db, query: WindowQuery): BuiltWindow {
-  const kept = (window: SupportWindow): BuiltWindow => ({ window, ownText: query.ownTextOnly });
-  const alone = kept({ from: "quote", window: query.quote });
+  const noGround = (window: SupportWindow): BuiltWindow => ({ window, ownText: false });
+  const alone = noGround({ from: "quote", window: query.quote });
   if (query.sourceId.startsWith("manual:")) return alone;
   // Before the blind exit: the quote alone of an agent without `read` would hand attachment text to the judge.
-  if (quoteFromAttachment(db, query.sourceId, query.quote)) return kept({ from: "attachment" });
+  if (quoteFromAttachment(db, query.sourceId, query.quote)) return noGround({ from: "attachment" });
   if (!query.canRead) return alone;
   const version = latestSourceVersion(db, query.sourceId);
   const source = version === undefined ? undefined : readSourceVersion(db, query.sourceId, version);
   if (source === undefined) return alone;
   const header = headerOf(source, query.ownTextOnly);
   const span = source.segments.length === 0 ? null : quoteSpan(source.segments, query.quote);
-  if (span !== null) return kept(scanned("segments", header, segmentBlocks(source.segments, span), query.quote));
+  if (span !== null) return noGround(scanned("segments", header, segmentBlocks(source.segments, span), query.quote));
   const own = query.ownTextOnly && source.excerpt !== null ? paragraphBlocks(ownText(source.excerpt), query.quote) : null;
-  if (own !== null) return kept(scanned("excerpt", header, own, query.quote));
+  if (own !== null) {
+    // The secret scan may have cut it to the quote alone, which is no window of the own text.
+    const window = scanned("excerpt", header, own, query.quote);
+    return { window, ownText: window.from === "excerpt" };
+  }
   const paragraphs = paragraphBlocks(source.excerpt, query.quote);
-  if (paragraphs !== null) return { window: scanned("excerpt", headerOf(source, false), paragraphs, query.quote), ownText: false };
-  if (attachmentHolding(source.attachments, query.quote) !== null) return kept({ from: "attachment" });
-  return kept(scanned("quote", header, [{ quote: true, text: query.quote }], query.quote));
+  if (paragraphs !== null) return noGround(scanned("excerpt", headerOf(source, false), paragraphs, query.quote));
+  if (attachmentHolding(source.attachments, query.quote) !== null) return noGround({ from: "attachment" });
+  return noGround(scanned("quote", header, [{ quote: true, text: query.quote }], query.quote));
 }
 
 /** One segment or paragraph; `quote` marks the ones the quote stands in. */
@@ -100,19 +106,23 @@ function segmentBlocks(segments: readonly VersionSegment[], span: { first: numbe
  * The paragraphs the quote spans and their neighbours, or null when the mail text does not hold the whole
  * quote: a quote from an attachment whose start also stands in the mail goes the attachment's way. Read as
  * `checkQuote` reads (`readings`: without mail markers, then with a hyphen at a line end joined), or a quote the
- * intake found in a quoted reply over two lines or across a hyphen would reach the judge alone (D467). Each paragraph
- * is read once per form and the quote found once in their join, so the work stays linear.
+ * intake found in a quoted reply over two lines or across a hyphen would reach the judge alone (D467); a paragraph
+ * of mail markers alone reads as empty there and is left out here too. Each paragraph is read once per form, the
+ * second form only where it differs, and the quote found in their join by the linear search of `checkQuote` on its
+ * budget: the sender writes the mail, and native search turns quadratic on a repeating text. A spent budget finds nothing.
  */
 function paragraphBlocks(excerpt: string | null, quote: string): Block[] | null {
   if (excerpt === null) return null;
-  const paragraphs = excerpt
+  const read = excerpt
     .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter((p) => normalizeQuote(p) !== "");
-  const forms = paragraphs.map(readingPair);
-  const wanted = [...new Set(readingPair(quote))].filter((w) => w !== "");
-  for (const form of [0, 1] as const) {
-    const normalized = forms.map((pair) => pair[form]);
+    .map((p) => ({ text: p.trim(), forms: readingPair(p.trim()) }))
+    .filter((p) => p.forms[0] !== "");
+  const paragraphs = read.map((p) => p.text);
+  const wanted = [...new Set(readingPair(quote))].filter((w) => w !== "").map((w) => ({ length: w.length, pattern: searchPattern(w) }));
+  const budget: WorkBudget = { left: MAX_PROBE_CHARS };
+  const formsToRead = read.every((p) => p.forms[0] === p.forms[1]) ? ([0] as const) : ([0, 1] as const);
+  for (const form of formsToRead) {
+    const normalized = read.map((p) => p.forms[form]);
     const starts: number[] = [];
     let offset = 0;
     for (const text of normalized) {
@@ -120,12 +130,13 @@ function paragraphBlocks(excerpt: string | null, quote: string): Block[] | null 
       offset += text.length + 1;
     }
     const joined = normalized.join(" ");
+    const decoded: DecodedText = { codes: null };
     for (const reading of wanted) {
-      const hit = joined.indexOf(reading);
-      if (hit < 0) continue;
+      const stop = endOfMatch(joined, reading.pattern, budget, decoded);
+      if (stop < 0) continue;
       const paragraphAt = (position: number): number => starts.findLastIndex((s) => s <= position);
-      const at = paragraphAt(hit);
-      const end = paragraphAt(hit + reading.length - 1);
+      const at = paragraphAt(stop - reading.length);
+      const end = paragraphAt(stop - 1);
       const from = Math.max(0, at - SUPPORT_CONTEXT_SEGMENTS);
       return paragraphs.slice(from, end + SUPPORT_CONTEXT_SEGMENTS + 1).map((text, i) => ({ quote: from + i >= at && from + i <= end, text }));
     }

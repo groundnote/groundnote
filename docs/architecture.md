@@ -10670,8 +10670,10 @@ the judge; never in a source refresh. It needs the configured feeders, which eve
 the own text is cut from `ownText` of the mail text (`WindowQuery.ownTextOnly`, `src/domain/kinds/support-window.ts`), so
 the quoted customer below never stands in the context a statement could follow from (V7b security review S6, decided by
 the coordinator 2026-11-19, option B). A quote outside the own text gets the whole mail's window, as in a scope without a
-ground (D467): its verdict decides only `quote-support`, and `settle` keeps its `supported` in `quote_supported` only
-for a window of the own text alone (`BuiltWindow.ownText`), so S6 stays closed. Graph's `text_form` follows
+ground (D467): its verdict decides only `quote-support`. `settle` hands a `supported` to the grounds and keeps it in
+`quote_supported` only for a window of the own text alone (`BuiltWindow.ownText`: paragraphs of the own text, never the
+quote alone, a segment window or an attachment), so S6 does not rest on the ground's own check of the quote's place
+alone and stays closed. Graph's `text_form` follows
 `body.contentType` of its answer: `graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers
 `supported` for a statement the quote does not carry (its own error or an injection in the window, the window's header
 included, whose title of a reply is the customer's subject); the ground then adopts it, as the daily limit allows. Since
