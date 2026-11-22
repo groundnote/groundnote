@@ -368,14 +368,26 @@ export interface ResealLoopInput {
 }
 
 /**
+ * A run the integrity gate did not let start (`off` with the reason `integrity`). A run it cut (`halted`) is not asked
+ * again: that run sent its events, and a host that answers `ok` and then fails each item's check could repeat them every
+ * round (S1 of the D468 security review); the next pin or start takes it.
+ */
+function heldByGate(report: ResealReport): boolean {
+  return report.verdict === "off" && report.reason === "integrity";
+}
+
+/**
  * The re-seal under `run` (16.19 4j-4, j6): a run of each served scope at the start and one after each pin of a standard
  * epoch, one run at a time, beside the poll loop so a run never holds the round the heartbeat reads. The runs due start
  * once a poll round ended, the first one included: the host verifies one message of a holder at a time and answers
  * another `503 keyholder-busy`, and the round's requests go through the plain client too. A run cut by a stop, a failure
- * or the run's end is not resumed; the next pin, or the next start, takes what is left. `resealScope` decides per scope
- * whether anything is due (the own head, the block, stop, `fresh` and the gate). An error it throws that is a
- * `HolderError` ends that run with `sealed-reseal-halted` and its code, the loop goes on; any other ends the loop and the
- * run, as in the request loop.
+ * or the run's end is not resumed; the next pin, or the next start, takes what is left. With `integrity_gate`, a run the
+ * gate did not let start is due again at the end of the next round, until the gate answers `ok` or a stop ends it (D468):
+ * the manifest that names a new standard epoch can only be signed after that epoch, so the holder pins it first and the
+ * gate waits until the manifest comes. Without the gate `integrityGate` answers `off` and never `ok`, so nothing is due again.
+ * `resealScope` decides per scope whether anything is due (the own head, the block, stop, `fresh` and the gate, asked
+ * anew each time). An error it throws that is a `HolderError` ends that run with `sealed-reseal-halted` and its code,
+ * the loop goes on; any other ends the loop and the run, as in the request loop.
  */
 export class ResealRuns {
   private readonly due = new Set<string>();
@@ -441,6 +453,8 @@ export class ResealRuns {
       await send(resealFailedEvents(scope, error.code));
       return;
     }
+    // Added after the round's runs were taken, so it runs at the end of the next round, not again in this one.
+    if (deps.config.integrity_gate === true && heldByGate(report)) this.due.add(scope);
     if (report.verdict === "refused") log.warn("holder-reseal-refused", { status: report.status });
     if (report.verdict === "ended" || report.verdict === "halted") {
       log.info("holder-reseal", { verdict: report.verdict, resealed: report.resealed, skipped: report.skipped.length, ...(report.verdict === "halted" ? { reason: report.reason } : {}) });

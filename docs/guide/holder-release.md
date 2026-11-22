@@ -107,7 +107,10 @@ answers `ok`; it reads all three again before every value and halts when one cha
   stays as it was.
 - **Stopped runs.** A stop, a fresh state, an integrity check other than `ok`, a failure or the end of the service
   halts a run before its next value. A halted run is not continued: the next pin of a standard epoch, or the next
-  start of the service, starts a new run that takes what is left. What a halted run re-sealed stands.
+  start of the service, starts a new run that takes what is left. What a halted run re-sealed stands. A run the
+  integrity check did not let start (`integrity_gate`, for example after a new standard epoch until the manifest naming
+  it is signed) is asked again at the end of each poll round, so it follows by itself once the host serves that
+  manifest; no restart is needed. Without an `ok` the overdue stop after 2 hours ends the wait.
 - **Events.** The notifier gets `sealed-reseal-started`, `sealed-reseal-skipped` once per code with the code as
   `reason` and the number of values as `count`, then `sealed-reseal-ended` with the number of re-sealed values as
   `count` or `sealed-reseal-halted` with its reason (`stopped`, `fresh`, `integrity`, `host`, `ended` and others). A

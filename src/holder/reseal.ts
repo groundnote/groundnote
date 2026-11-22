@@ -43,7 +43,7 @@ export function resealSigner(input: { keygen: string; signingKey: string; signEn
 
 export interface ResealDeps {
   /** `release` decides whether anything is re-sealed (j9); `integrity_gate` alone switches nothing on. */
-  config: Pick<HolderConfig, "instance" | "holder" | "release">;
+  config: Pick<HolderConfig, "instance" | "holder" | "release" | "integrity_gate">;
   keygen: string;
   state: Pick<OpenedState, "dir" | "current" | "pinStore" | "hashPins" | "pinHash" | "datePins" | "pinDates">;
   /** The one decisions' queue of the process: each item is one `turn` (j1). */
