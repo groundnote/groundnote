@@ -155,6 +155,26 @@ held proposals counted under an `exception:*` basis of `held` plus `held_without
 only without `not-open` and without an `ask-dismissed` proposal that raises an exception: the dismissal is read before
 the exceptions, so such a proposal counts in `held_exceptions` under the basis `ask-dismissed`. The real run answers the
 same counts and writes nothing more for them. Storing a classification per ruleset for held proposals (way A) is not built.
+Beside them `held_doubt_sites` counts where the text doubts of that classification stand (D466), a measurement that
+decides nothing: for a held proposal whose classification raises `digit-run` or a doubt of script, marks or digit forms
+(§5.1), the page reads the request and the source facts that classification read (for a pair of `two-sources`, the
+pair's, which may be the partner's, with its sender), in the forms the classification reads, each text once a page.
+Each script doubt (`non-ascii-digits`, `mixed-script`, `combining-mark`, `foreign-letter`) counts per character the rule
+read (on the skeleton for `foreign-letter`, so `µ` counts as the Greek `U+03BC`; the mark for `combining-mark`; the
+letter of the other script for `mixed-script`). A character of Latin, Common, Inherited or a look-alike script
+(`CONFUSABLE_SCRIPTS`) counts by its code point as `<doubt>|U+XXXX|<script>|<source kind>|<place>`, the script being the
+Unicode `Script` value; a page names at most 200 code points, any further one counts as
+`<doubt>|other|<source kind>|<place>`. A character of any other script (Han, Hangul, Kana, Arabic …) counts by its
+script alone as `<doubt>|<script>|<source kind>|<place>`, so no code points spell a text. The place is `P` (a field of
+the proposal), `N` (the window around the quote, §5.3b) or `S` (the source outside N, or all of it where there is no N);
+a character standing both inside N and beyond it counts under both, and one standing only in N (a meeting's N holds the
+wide window, its S the core) counts nowhere, since it raises nothing. `digit-run` counts as
+`digit-run|<source kind>|<place>|<window>`, the window being `window`, `no-window` (the quote stands nowhere or the search
+ran out, so all of S counts), `one-line` (the quote stands in a mail text or attachment without a line break, so N holds
+all of it; a quote only in an attachment has the window of the attachment's lines) or `not-read` (an internal sender or
+a manual source, whose S raises no doubt). Every key counts once per held proposal. Where the sites cannot be read, each
+raised doubt counts as `<doubt>|<source kind>|unread` and the page goes on. Code points, script names, places and
+counts, never text, no neighbouring character, no proposal id.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next

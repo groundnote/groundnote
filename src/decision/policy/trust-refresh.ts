@@ -9,7 +9,7 @@ import { dismissedByPerson } from "../../trust/grounds.js";
 import type { TrustRerunAnswer } from "../../trust/rerun-schemas.js";
 import { supportedAt } from "../../trust/supported.js";
 import { adopt } from "./adopt.js";
-import { classify, withKeptExceptions, type Classification } from "./classify.js";
+import { classifyRead, withKeptExceptions, type Classification, type ClassifiedRead } from "./classify.js";
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
 import { groundOf, insertClassification, resolveWithLimit, type IntakeContext, type ResolveNotes } from "./intake.js";
 import type { GroundAnswer, Resolution } from "./resolve.js";
@@ -148,11 +148,11 @@ export interface StepAdoption {
 }
 
 /**
- * `classification`: the classification under the current ruleset that decided the hold, as this step computed it and never
- * stored (way B of #404, D464): the proposal's own, or the pair's with the partner excluded where `two-sources` held;
- * absent where the proposal was no longer open.
+ * `classified`: the classification under the current ruleset that decided the hold, as this step computed it and never
+ * stored (way B of #404, D464), with the request and the source facts it read (D466): the proposal's own, or the pair's
+ * with the partner excluded where `two-sources` held, which may be the partner's; absent where the proposal was no longer open.
  */
-export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never; classification?: never } | { ref: null; reasons: string[]; classification?: Classification };
+export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never; classified?: never } | { ref: null; reasons: string[]; classified?: ClassifiedRead };
 
 /** Reason of the proposed copy a later classification writes: the trust follow-up's (0062) or the approval rerun's (0066). */
 export type CopyReason = "trust-refresh:reclassify" | "policy-rerun:reclassify";
@@ -179,7 +179,12 @@ function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | un
 
 /** The classification of `row` under the current ruleset with the kept exceptions (D455), never stored; shared with the discard policy (D465). */
 export function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): Classification {
-  const classification = classify(db, requestOf(scope, row), {
+  return classifyRowRead(db, scope, row, context, replaces).classification;
+}
+
+/** `classifyRow` with the request and the source facts the classification read (D466). */
+function classifyRowRead(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): ClassifiedRead {
+  const read = classifyRead(db, requestOf(scope, row), {
     ruleId: row.rule_id,
     replaces,
     now: context.now,
@@ -187,8 +192,8 @@ export function classifyRow(db: Db, scope: string, row: StoredRow, context: Pair
     approval: context.approval,
     ...(context.gate === undefined ? {} : { gate: context.gate }),
   });
-  if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
-  return withKeptExceptions(db, row.rule_id, classification);
+  if (read.classification.error !== null) context.log.error("classify-error", { name: read.classification.error });
+  return { ...read, classification: withKeptExceptions(db, row.rule_id, read.classification) };
 }
 
 /** Condition 7 of §17.3 and the pair rule of §17.4: the judge's `supported` for the source's current version. */
@@ -225,7 +230,7 @@ const PAIR_CHECKS = 5;
 /** The first failing id of `two-sources` (§17.4): its own, a person's dismissal, or a failing condition of independence. */
 export type TwoSourcesBasis = "two-off" | "two-no-second-source" | "two-not-supported" | "ask-dismissed" | "two-partner-dismissed" | Exclude<IndependenceBasis, "indep-ok">;
 
-type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classification: Classification } | { holds: false; basis: TwoSourcesBasis };
+type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classified: ClassifiedRead } | { holds: false; basis: TwoSourcesBasis };
 
 /**
  * The ground `two-sources` for `row` (architecture.md §17.4, decision A of the coordinator 2026-11-19): a followable
@@ -257,16 +262,17 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
     if (checks === PAIR_CHECKS) break;
     checks += 1;
     const [a, b] = other.seq < row.seq ? [other, row] : [row, other];
-    let read: [Classification, Classification] | undefined;
+    let read: [ClassifiedRead, ClassifiedRead] | undefined;
     // Read once, and only after conditions 1, 2, 4–6 and 3 hold (security review V9, S3).
-    const classified = (): [Classification, Classification] => (read ??= [classifyRow(db, scope, a, context, [b.rule_id]), classifyRow(db, scope, b, context, [a.rule_id])]);
+    const both = (): [ClassifiedRead, ClassifiedRead] => (read ??= [classifyRowRead(db, scope, a, context, [b.rule_id]), classifyRowRead(db, scope, b, context, [a.rule_id])]);
+    const classified = (): [Classification, Classification] => [both()[0].classification, both()[1].classification];
     const check = independence(db, scope, a, b, classified, settings);
     if (check.verdict === "dependent") {
       first ??= check.basis;
       continue;
     }
-    const [classA, classB] = classified();
-    return check.confirm === "a" ? { holds: true, confirm: a, absorb: b, classification: classA } : { holds: true, confirm: b, absorb: a, classification: classB };
+    const [readA, readB] = both();
+    return check.confirm === "a" ? { holds: true, confirm: a, absorb: b, classified: readA } : { holds: true, confirm: b, absorb: a, classified: readB };
   }
   return { holds: false, basis: first ?? "two-no-second-source" };
 }
@@ -307,12 +313,13 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
   if (row === undefined) return { ref: null, reasons: ["not-open"] };
   const request = requestOf(scope, row);
   const supported = supportedNow(db, row);
-  const plain = classifyRow(db, scope, row, context, []);
+  const plainRead = classifyRowRead(db, scope, row, context, []);
+  const plain = plainRead.classification;
   const self = groundOf(db, request, row.rule_id, plain, { approval: context.approval, feeders: context.feeders, supported });
   const limits = { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes };
   if (self?.holds === true) {
     const resolution = resolveWithLimit(db, plain, scope, row.rule_id, { ...limits, ground: self });
-    if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classification: plain };
+    if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classified: plainRead };
     const adoption = adoptOn(db, row, plain, resolution, context, step.reason);
     return { ref: adoption.ref, adoption };
   }
@@ -321,12 +328,13 @@ export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRe
     const held = self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis];
     const failed: GroundAnswer | null = self ?? (pair.basis === "two-off" ? null : { holds: false, basis: pair.basis });
     const outcome = step.otherwise(row, plain, failed, held);
-    return outcome.ref === null ? { ...outcome, classification: plain } : outcome;
+    return outcome.ref === null ? { ...outcome, classified: plainRead } : outcome;
   }
-  const resolution = resolveWithLimit(db, pair.classification, scope, pair.confirm.rule_id, { ...limits, ground: { holds: true, ground: "two-sources" } });
+  const { classification } = pair.classified;
+  const resolution = resolveWithLimit(db, classification, scope, pair.confirm.rule_id, { ...limits, ground: { holds: true, ground: "two-sources" } });
   // The pair's classification, the partner excluded, is what the resolution read: `plain` meets the partner as a duplicate.
-  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classification: pair.classification };
-  const adoption = adoptOn(db, pair.confirm, pair.classification, resolution, context, step.reason);
+  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classified: pair.classified };
+  const adoption = adoptOn(db, pair.confirm, classification, resolution, context, step.reason);
   recordIndependence(db, pair.confirm.rule_id, adoption.decided, pair.absorb.source_id, context.now);
   context.absorb(db, scope, { ruleId: pair.absorb.rule_id, version: pair.absorb.version, sourceId: pair.absorb.source_id }, pair.confirm.rule_id, context.now);
   return { ref: adoption.ref, adoption };
