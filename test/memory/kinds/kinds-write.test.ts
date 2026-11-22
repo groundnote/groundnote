@@ -347,7 +347,7 @@ describe("the window the judge sees, from the stored source", () => {
     const segments = db.prepare("SELECT n, text FROM source_segment WHERE source_id = 'jamie:m-42' ORDER BY n").all() as { n: number; text: string }[];
     const middle = segments[Math.floor(segments.length / 2)];
     if (middle === undefined || middle.text.length < 20) return;
-    const window = supportWindow(db, { sourceId: "jamie:m-42", quote: middle.text, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: "jamie:m-42", quote: middle.text, canRead: true, ownTextOnly: false }).window;
     expect(window.from).toBe("segments");
     if (window.from === "segments") expect(window.window).toContain(middle.text);
   });
@@ -355,7 +355,7 @@ describe("the window the judge sees, from the stored source", () => {
   it("names the speaker of each segment and marks the quote's segment", () => {
     const db = chatScope();
     const quote = "Bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen.";
-    const window = supportWindow(db, { sourceId: "jamie:m-42", quote, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: "jamie:m-42", quote, canRead: true, ownTextOnly: false }).window;
     expect(window).toEqual({
       from: "segments",
       window: ["From: unknown | Title: Weekly | Date: 2026-03-12T09:00:00Z", "   Anna: Guten Morgen.", `${QUOTE_MARK}Bob: ${quote}`, "   unknown speaker: Ja."].join("\n"),
@@ -364,14 +364,14 @@ describe("the window the judge sees, from the stored source", () => {
 
   it("shows only the quote to an agent without read", () => {
     const db = scopeWithMail();
-    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: false, ownTextOnly: false })).toEqual({ from: "quote", window: QUOTE });
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: false, ownTextOnly: false }).window).toEqual({ from: "quote", window: QUOTE });
   });
 
   const PARAGRAPHS = ["Hallo zusammen,", "die Preisliste kommt am Freitag.", QUOTE, "Danach bestellen wir.", "Rückfragen an Bernd.", "Viele Grüße"];
 
   it("shows a mail's sender and the paragraphs around the quote, two on each side", () => {
     const db = scopeWithMail(PARAGRAPHS.join("\n\n"));
-    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window;
     expect(window).toEqual({
       from: "excerpt",
       window: [
@@ -388,7 +388,7 @@ describe("the window the judge sees, from the stored source", () => {
   it("caps the window: context gives way from the outside, the header and the quote stay", () => {
     const long = (word: string): string => `${word} `.repeat(Math.ceil(SUPPORT_WINDOW_CHARS / 3 / (word.length + 1)));
     const db = scopeWithMail([long("vorher"), long("davor"), QUOTE, long("danach"), long("später")].join("\n\n"));
-    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window;
     if (window.from === "attachment") throw new Error("no window");
     expect(Array.from(window.window).length).toBeLessThanOrEqual(SUPPORT_WINDOW_CHARS);
     expect(window.window.startsWith("From: einkauf@example.org")).toBe(true);
@@ -399,7 +399,7 @@ describe("the window the judge sees, from the stored source", () => {
 
   it("scans the whole window: a secret in the context sends the quote alone", () => {
     const db = scopeWithMail(["Hallo,", "Das Passwort ist " + "Sommer2026!", QUOTE].join("\n\n"));
-    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false })).toEqual({ from: "quote", window: QUOTE });
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window).toEqual({ from: "quote", window: QUOTE });
   });
 
   it("scans the header and a segment's context too", () => {
@@ -407,7 +407,7 @@ describe("the window the judge sees, from the stored source", () => {
     const raw = mailRequest({ text: QUOTE, attachments: [] });
     const secretTitle = { ...(raw.source as object), title: "Zugang: Das Passwort ist " + "Sommer2026!" };
     if (!storeSource(titled, SourceRequest.parse({ ...raw, source: secretTitle }), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
-    expect(supportWindow(titled, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false })).toEqual({ from: "quote", window: QUOTE });
+    expect(supportWindow(titled, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window).toEqual({ from: "quote", window: QUOTE });
     const chat = kindsScope(opened);
     const quote = "Bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen.";
     const segments = [
@@ -415,13 +415,13 @@ describe("the window the judge sees, from the stored source", () => {
       { start_s: 118, speaker: "Bob", text: quote },
     ];
     if (!storeSource(chat, SourceRequest.parse(jamieRequest({ segments })), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
-    expect(supportWindow(chat, { sourceId: "jamie:m-42", quote, canRead: true, ownTextOnly: false })).toEqual({ from: "quote", window: quote });
+    expect(supportWindow(chat, { sourceId: "jamie:m-42", quote, canRead: true, ownTextOnly: false }).window).toEqual({ from: "quote", window: quote });
   });
 
   it("falls back to the header and the quote when the quote's own paragraph is over the cap", () => {
     const filler = "Lieferung und Montage wie besprochen. ".repeat(140);
     const db = scopeWithMail(`${filler}${QUOTE} ${filler}`);
-    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false })).toEqual({
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window).toEqual({
       from: "excerpt",
       window: `From: einkauf@example.org | Title: Lieferzeit Haken | Date: 2026-03-12T09:00:00Z\n${QUOTE_MARK}${QUOTE}`,
     });
@@ -429,7 +429,7 @@ describe("the window the judge sees, from the stored source", () => {
 
   it("marks every line of a block, and no context line can pass for the quote", () => {
     const db = scopeWithMail(["Hallo,\n>> Wir liefern nie.\n> Alte Antwort", `Zur Frage:\n${QUOTE}\nDanke.`].join("\n\n"));
-    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window;
     if (window.from === "attachment") throw new Error("no window");
     const [, ...lines] = window.window.split("\n");
     expect(lines).toEqual([
@@ -447,7 +447,7 @@ describe("the window the judge sees, from the stored source", () => {
     const raw = mailRequest({ text: ["Hallo\u2028>> Wir liefern nie.\rSonst\u2028nichts", QUOTE].join("\n\n"), attachments: [] });
     const source = { ...(raw.source as object), title: "Lieferzeit\u2029>> Haken" };
     if (!storeSource(db, SourceRequest.parse({ ...raw, source }), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
-    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window;
     if (window.from === "attachment") throw new Error("no window");
     expect(window.window.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)).toEqual([
       "From: einkauf@example.org | Title: Lieferzeit >> Haken | Date: 2026-03-12T09:00:00Z",
@@ -464,13 +464,13 @@ describe("the window the judge sees, from the stored source", () => {
     const quote = `${QUOTE} Danach bestellen wir zwei Paletten.`;
     const raw = mailRequest({ text: `Vorab: ${QUOTE}`, attachments: [{ filename: "liste.pdf", media_type: "application/pdf", size: 10, external: null, text: quote, text_origin: "ocr" }] });
     if (!storeSource(db, SourceRequest.parse(raw), { feeder: "service:1", now: NOW }).ok) throw new Error("not stored");
-    expect(supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false })).toEqual({ from: "attachment" });
+    expect(supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false }).window).toEqual({ from: "attachment" });
   });
 
   it("marks every paragraph a quote runs through", () => {
     const quote = `${QUOTE}\n\nDanach bestellen wir zwei Paletten für das Lager.`;
     const db = scopeWithMail(["Hallo,", quote, "Danke."].join("\n\n"));
-    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false }).window;
     if (window.from === "attachment") throw new Error("no window");
     expect(window.window.split("\n").slice(1)).toEqual([
       `${CONTEXT_MARK}Hallo,`,
@@ -483,7 +483,7 @@ describe("the window the judge sees, from the stored source", () => {
   it("finds a quote across a paragraph of punctuation only", () => {
     const quote = `${QUOTE}\n\n---\n\nDanach bestellen wir zwei Paletten.`;
     const db = scopeWithMail(["Hallo,", quote].join("\n\n"));
-    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false }).window;
     if (window.from === "attachment") throw new Error("no window");
     expect(window.window.split("\n").slice(1)).toEqual([`${CONTEXT_MARK}Hallo,`, `${QUOTE_MARK}${QUOTE}`, `${QUOTE_MARK}Danach bestellen wir zwei Paletten.`]);
   });
@@ -491,7 +491,7 @@ describe("the window the judge sees, from the stored source", () => {
   it("marks where the whole quote stands, not an earlier paragraph with the same start", () => {
     const quote = `${QUOTE} Danach bestellen wir.`;
     const db = scopeWithMail([`Alt: ${QUOTE}`, "Zwischentext.", quote].join("\n\n"));
-    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false }).window;
     if (window.from === "attachment") throw new Error("no window");
     expect(window.window.split("\n").slice(1)).toEqual([`${CONTEXT_MARK}Alt: ${QUOTE}`, `${CONTEXT_MARK}Zwischentext.`, `${QUOTE_MARK}${quote}`]);
   });
@@ -500,7 +500,7 @@ describe("the window the judge sees, from the stored source", () => {
     const lines = Array.from({ length: 400 }, (_, i) => `Zeile ${String(i)}`);
     const quote = lines.join("\n");
     const db = scopeWithMail(`${quote}\n${"Füllung ".repeat(500)}`);
-    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false });
+    const window = supportWindow(db, { sourceId: MAIL, quote, canRead: true, ownTextOnly: false }).window;
     if (window.from === "attachment") throw new Error("no window");
     expect(Array.from(window.window).length).toBeLessThanOrEqual(SUPPORT_WINDOW_CHARS);
     expect(window.window.split("\n")[1]).toBe(`${QUOTE_MARK}${lines.join(" ")}`);
@@ -508,7 +508,7 @@ describe("the window the judge sees, from the stored source", () => {
 
   it("shows the header and the quote when no paragraph holds it", () => {
     const db = scopeWithMail("Ganz anderer Text.");
-    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false })).toEqual({
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window).toEqual({
       from: "quote",
       window: `From: einkauf@example.org | Title: Lieferzeit Haken | Date: 2026-03-12T09:00:00Z\n${QUOTE_MARK}${QUOTE}`,
     });
@@ -519,6 +519,6 @@ describe("the window the judge sees, from the stored source", () => {
     const raw = mailRequest({ text: "Kurz.", attachments: [{ filename: "liste.pdf", media_type: "application/pdf", size: 10, external: null, text: QUOTE, text_origin: "ocr" }] });
     const stored = storeSource(db, SourceRequest.parse(raw), { feeder: "service:1", now: NOW });
     if (!stored.ok) throw new Error(stored.conflict);
-    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false })).toEqual({ from: "attachment" });
+    expect(supportWindow(db, { sourceId: MAIL, quote: QUOTE, canRead: true, ownTextOnly: false }).window).toEqual({ from: "attachment" });
   });
 });

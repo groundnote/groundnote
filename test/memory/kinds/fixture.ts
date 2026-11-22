@@ -1,12 +1,12 @@
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import type { FeederConfig } from "../../../src/config/feeders.js";
 import { parseConfig } from "../../../src/config/file.js";
-import type { EntryProposal, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../../src/contracts/ports.js";
+import type { EntryProposal, QualityGatePort, QuoteSupportPort } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
 import type { IntakeContext } from "../../../src/decision/policy/intake.js";
 import { KindsProposalPort } from "../../../src/domain/kinds/proposal-port.js";
 import type { FileProposalLink } from "../../../src/domain/kinds/proposal-links.js";
-import type { WindowQuery } from "../../../src/domain/kinds/support-window.js";
+import type { BuiltWindow, WindowQuery } from "../../../src/domain/kinds/support-window.js";
 import { searchSettings } from "../../../src/domain/rules.js";
 import { jsonLogger } from "../../../src/log.js";
 import { proposalLinks } from "../../../src/memory/runtime.js";
@@ -65,7 +65,7 @@ export interface PortOptions {
   approval?: ApprovalConfig;
   supportOn?: boolean;
   gate?: QualityGatePort;
-  window?: (db: Db, query: WindowQuery) => SupportWindow;
+  window?: (db: Db, query: WindowQuery) => BuiltWindow;
   /** The clock of `settle`, for a retry that comes later than the proposal. */
   settleNow?: () => Date;
   /** Where the log lines of propose and of the link filing go. */

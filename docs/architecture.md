@@ -10120,7 +10120,9 @@ way of `resend` needs the running holder.
 - j5 The holder takes every chain from the host and checks each map with the signer's `signing_key`, its own among
   them; `state_dir` keeps its layout.
 - j6 A run starts at the holder's start and after each pin of a standard epoch while the scope has current `standard`
-  blobs below the pinned head; a run cut by a stop or a crash is not resumed, the next run takes what is left.
+  blobs below the pinned head; a run cut by a stop or a crash is not resumed, the next run takes what is left. With
+  `integrity_gate`, a run the gate did not let start is due again at the end of each later poll round until the gate
+  answers `ok` or a stop ends it (b8, a mismatch); a run the gate cut waits for the next pin or start (D468).
 - j7 `sealed_reseal_run` and `sealed_reseal_run_end` keep `statement` and `signature` beside the columns of 16.4, as
   scope 0051 does, so the signed bytes stay checkable.
 
@@ -10335,7 +10337,10 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
 - Runs (j6): each scope the state serves is due at the start, and a scope again after each pin of a standard epoch
   (`PinReport.pinned`, a strict pin starts nothing); the runs due start one after another once a poll round ended
   (after the integrity round), and a scope due twice runs once. A halted or refused run is not continued; the next pin
-  or start takes what is left. `endRun` waits for the loop before the notifier, the writer and the lock (w25), so a
+  or start takes what is left. With `integrity_gate` set, a run the gate did not let start (`off` with the reason
+  `integrity`) makes its scope due again for the end of the next round, so the run follows by itself once the manifest
+  naming the new epoch is accepted; the gate is asked anew before each run, and a stop ends the repetition. A run the
+  gate cut (`halted`) sent its events and is not asked again (D468). `endRun` waits for the loop before the notifier, the writer and the lock (w25), so a
   blob in flight leaves `hash-pins.json` whole, its pin synced before the upload, and the host map and generation 2
   together or neither.
 - Errors of `resealScope` (the note of 4j-3): a `HolderError` (a write of the state, `sealed-hash-pin-conflict`) halts
@@ -10666,13 +10671,20 @@ statement with a greeting of own text; condition 8 reads `conflictsOf(…, "all"
 The ground holds only when the quote judge settles a held proposal with `supported` (`KindsProposalPort.decide`): intake
 alone reads it with `supported` false, and `trust-operator-without-support` makes every proposal of such a scope wait for
 the judge; never in a source refresh. It needs the configured feeders, which every intake context names
-(`IntakeContext.feeders`). In a scope with `operator-self` the judge's window is cut from `ownText` of the mail text
-(`WindowQuery.ownTextOnly`, `src/domain/kinds/support-window.ts`), so the quoted customer below never stands in the
-context a statement could follow from (V7b security review S6, decided by the coordinator 2026-11-19, option B); a quote
-outside the own text shows the judge the quote alone. Graph's `text_form` follows `body.contentType` of its answer:
-`graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers `supported` for a statement the quote
-does not carry (its own error or an injection in the window, the window's header included, whose title of a reply is the
-customer's subject); the ground then adopts it, as the daily limit allows.
+(`IntakeContext.feeders`). In a scope with any ground (`operator-self` or `two-sources`) the judge's window for a quote in
+the own text is cut from `ownText` of the mail text (`WindowQuery.ownTextOnly`, `src/domain/kinds/support-window.ts`), so
+the quoted customer below never stands in the context a statement could follow from (V7b security review S6, decided by
+the coordinator 2026-11-19, option B). A quote outside the own text gets the whole mail's window, as in a scope without a
+ground (D467): its verdict decides only `quote-support`. `settle` hands a `supported` to the grounds and keeps it in
+`quote_supported` only for a window of the own text alone (`BuiltWindow.ownText`: paragraphs of the own text, never the
+quote alone, a segment window or an attachment), so S6 does not rest on the ground's own check of the quote's place
+alone and stays closed. Graph's `text_form` follows
+`body.contentType` of its answer: `graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers
+`supported` for a statement the quote does not carry (its own error or an injection in the window, the window's header
+included, whose title of a reply is the customer's subject); the ground then adopts it, as the daily limit allows. Since
+D467 the quoted customer is context again for a quote outside the own text: the judge may find a statement of the
+customer supported from it, and in mode `autonomous` or `classified` such a proposal then loses the hold `quote-support`
+and is adopted by mode where no other exception or hold stands; no ground adopts it.
 Residual R8: an attribution line a client wraps onto three or more lines leaves its first lines in the own text.
 Residual R9: the judge reads only the statement; the `details` of a fact or commitment (key, value, due date) are adopted
 with it unchecked against the quote.
@@ -10740,8 +10752,8 @@ S1), so no link ever points at a proposal; `two-sources` reads pairs of open pro
 older or newer, with the same `statementKey` (candidates from `duplicateCandidates`, at most 20, of which at most 5 are
 checked for independence per run, partners without `supported` or with a dismissed ask not counted; the same kind, a commitment or question only while open, neither rule nor source redacted);
 both found `supported` by the quote-support judge for their sources' current versions (`two-sources` needs `support`
-in the scope's `jev_uses`, `trust-two-sources-without-support`, and in a scope with any ground the judge sees the own
-text alone); no dismissed ask on either; and conditions 1–8, read in `src/decision/policy/independence.ts` rather than
+in the scope's `jev_uses`, `trust-two-sources-without-support`, and in a scope with any ground only a `supported` on a
+window of the own text alone counts, D467); no dismissed ask on either; and conditions 1–8, read in `src/decision/policy/independence.ts` rather than
 `src/trust/`, since they read the sender rules of approval-modes.md §4, which 17.9 S1 keeps out of `src/trust/**`.
 Each side is classified with the other alone excluded (`replaces`): their `contra-duplicate` is what the pair absorbs,
 while a third open proposal of the statement holds both for a person (`indep-exception-contradiction`, review R1).
@@ -10807,8 +10819,9 @@ of its own: a `proposed` copy with reason `trust-refresh:reclassify` by `policy@
 `rule_version_transition` and `rule_version_trust_refresh` checks column by column; `adopt()` confirms it. Condition 7
 reads the judge's `supported` from `quote_supported` (scope 0062, `src/trust/supported.ts`): `KindsProposalPort.settle`
 keeps it for the source version whose window the judge saw, and only when that window showed the own text alone
-(`ownTextOnly`, its header then without the title, a reply's title being the customer's subject), so a verdict on the
-whole mail never carries the ground after a later switch to `operator-self` (S6); a version that came in while the judge
+(`BuiltWindow.ownText`, its header then without the title, a reply's title being the customer's subject), so a verdict on
+the whole mail, also the whole mail's window of a quote outside the own text in a scope with a ground (D467), never
+carries the ground, neither now nor after a later switch to `operator-self` (S6); a version that came in while the judge
 ran makes the verdict count as not supported, in `decide` too, and a newer source version needs the judge again. A
 dismissed ask (17.6) writes no decision, but it is a person's no: condition 1a stops every ground for that version
 until a source version is fetched after the dismissal (decided by the coordinator 2026-11-19, V7c-2). A proposal filed

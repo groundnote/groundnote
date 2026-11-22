@@ -25,6 +25,12 @@ security fixes.
   confirm, reject, revoke or review** a rule. Quotes of meeting (`jamie`) and mail sources are
   verified against the stored source before a proposal is accepted. Manual proposals carry no
   verified quote; the approval page labels them as unchecked and names the channel that filed them.
+  Exception: in the approval modes `autonomous` and `classified` the operator lets a proposal without
+  a mandatory exception or hold be adopted without a person. Where quote support is on, a model
+  judge decides whether the quote carries the statement, and it reads a mail's quoted text as
+  context; a statement it wrongly finds supported (its own error or text that pushes it) is then
+  adopted without a person (residual R7, [architecture.md](docs/architecture.md) §17.3). In mode
+  `manual` only a trust ground the operator switched on adopts without a person.
 - **Token theft and channel separation.** `/mcp`, `/approval` and the rest of `/v1/*` each require
   their own audience in `cloudflare-access` mode. An MCP token is useless on the approval routes,
   and service tokens are rejected there. Per-service API tokens are stored as SHA-256 hashes only.
