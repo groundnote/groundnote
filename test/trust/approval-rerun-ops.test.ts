@@ -27,6 +27,9 @@ const ANSWER: ApprovalRerunAnswer = {
   held_without_exception: 1,
   held_patterns: { "digit-run": 1 },
   held_doubt_sites: { "digit-run|mail|N|window": 1 },
+  held_exception_sets: { uncertain: 1 },
+  held_digit_runs: { by_trigger: { window16: 1 }, by_field: { "N|near": 1 } },
+  digit_run_shadow: { would_free: 1, would_leave_no_exception: 1 },
   next_after: null,
 };
 
@@ -108,7 +111,9 @@ describe("POST /ops/approval/:scope/rerun and groundnote approval rerun (D455)",
     expect(await runCommand(["approval", "rerun", "acme"], human.io, () => human.ops)).toBe(EXIT.ok);
     expect(human.err()).toBe("run 4: 3 open proposals read, 1 adopted\n");
     expect(human.out()).toBe(
-      "adopted rule/acme-0001@3\nby mode-autonomous: 1\nheld 2: mode-hold:due\nnow held 1: exception uncertain\nnow held 1: no exception\nnow held 1: pattern digit-run\nnow held 1: doubt site digit-run|mail|N|window\n",
+      "adopted rule/acme-0001@3\nby mode-autonomous: 1\nheld 2: mode-hold:due\nnow held 1: exception uncertain\nnow held 1: no exception\nnow held 1: pattern digit-run\nnow held 1: doubt site digit-run|mail|N|window\n" +
+        "now held 1: exceptions uncertain\nnow held 1: digit-run rule window16\nnow held 1: digit-run field N|near\n" +
+        "r18 candidate (measured, not applied): 1 would lose digit-run, 1 of them no exception left\n",
     );
   });
 

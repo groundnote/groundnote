@@ -35,6 +35,14 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     if (answer.held_without_exception > 0) io.stdout(`now held ${String(answer.held_without_exception)}: no exception\n`);
     for (const [pattern, count] of Object.entries(answer.held_patterns)) io.stdout(`now held ${String(count)}: pattern ${visible(pattern)}\n`);
     for (const [site, count] of Object.entries(answer.held_doubt_sites)) io.stdout(`now held ${String(count)}: doubt site ${visible(site)}\n`);
+    for (const [set, count] of Object.entries(answer.held_exception_sets)) io.stdout(`now held ${String(count)}: exceptions ${visible(set)}\n`);
+    for (const [trigger, count] of Object.entries(answer.held_digit_runs.by_trigger)) io.stdout(`now held ${String(count)}: digit-run rule ${trigger}\n`);
+    for (const [field, count] of Object.entries(answer.held_digit_runs.by_field)) io.stdout(`now held ${String(count)}: digit-run field ${visible(field)}\n`);
+    // A measured candidate (D474), never applied: the classification above is r17's.
+    const shadow = answer.digit_run_shadow;
+    if (Object.keys(answer.held_digit_runs.by_trigger).length > 0) {
+      io.stdout(`r18 candidate (measured, not applied): ${String(shadow.would_free)} would lose digit-run, ${String(shadow.would_leave_no_exception)} of them no exception left\n`);
+    }
   });
   return EXIT.ok;
 };
