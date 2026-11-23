@@ -83,7 +83,11 @@ export interface ExtractionServiceDeps {
   now: () => Date;
 }
 
-export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError };
+/**
+ * `withdrawn` stays in the server: set when the delivery released the claim for an erased rule (D473), so the batch can
+ * tell it from a lost lease; the route answers only `error`, the runner contract is unchanged.
+ */
+export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError; withdrawn?: "rule-redacted" };
 
 /** Why a job was taken back before a window or the batch upload (D473); `lease-lost`: it is no longer this claim's, nothing changed. */
 export type Withdrawal = "source-redacted" | "rule-redacted" | "lease-lost";
@@ -483,11 +487,14 @@ export class ExtractionService {
     const list = issues.slice(0, 50).map((i) => i.slice(0, 500));
     const outcome: ExtractionOutcome = { state: "rejected_output", issues: list };
     if (d.row.invalid_attempts < INVALID_OUTPUT_RETRIES) {
-      // A retry sends the packs again, also from the external runner: once a rule they name was erased since the claim,
-      // the claim is released instead, no attempt counted, and the next claim builds the packs without it (D473).
+      // A retry sends the source and the packs again, also from the external runner (D473): a source erased since the
+      // delivery read it ends the job as at the claim; a rule the packs name erased since the claim releases it instead,
+      // no attempt counted, and the next claim builds the packs without it.
+      if (!targetsSendable(d.db, [`source/${d.row.source_id}`])) return this.ended(d, { state: "skipped", reason: "source-redacted" });
       if (!targetsSendable(d.db, this.claimedRules(d.db, d.row.id))) {
-        releaseDelivery(d.db, d.row.id, d.mark, d.now);
-        return { ok: false, error: "lease-expired" };
+        if (!releaseDelivery(d.db, d.row.id, d.mark, d.now)) return { ok: false, error: "lease-expired" };
+        this.deps.log.info("extraction-deliver-withdrawn", { scope: scopeOfJob(d.row.id), job: d.row.id, reason: "rule-redacted" });
+        return { ok: false, error: "lease-expired", withdrawn: "rule-redacted" };
       }
       const remedy = remedyOf(list);
       const again = windows ?? this.windowsOf(d.db, d.row.id);

@@ -138,13 +138,30 @@ describe("deliver", () => {
     // the external runner's claim is out; the rule is erased before it delivers an invalid output
     tombstone(w.db, "rule/acme-0042");
     const wrong = result([commitment({ quote: "das hat so niemand gesagt in diesem Meeting" })]);
-    expect(await deliver(w, job, wrong)).toEqual({ ok: false, error: "lease-expired" });
+    expect(await deliver(w, job, wrong)).toEqual({ ok: false, error: "lease-expired", withdrawn: "rule-redacted" });
+    const logged = w.logs.filter((l) => l.includes("extraction-deliver-withdrawn")).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(logged).toEqual([expect.objectContaining({ level: "info", scope: "acme", job: job.job, reason: "rule-redacted" })]);
+    expect(logged.some((l) => JSON.stringify(l).includes(candidate.statement))).toBe(false);
     expect(w.db.prepare("SELECT state, attempts, invalid_attempts, remedy FROM extraction_job").get()).toEqual({ state: "queued", attempts: 0, invalid_attempts: 0, remedy: null });
     expect(w.db.prepare("SELECT count(*) FROM extraction_claim").pluck().get()).toBe(0);
     expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(USAGE.input_tokens);
     const again = await claimOne(w);
     expect(again.windows.flatMap((x) => x.pack.candidates)).toEqual([]);
     expect(again.windows.some((x) => x.prompt.user.includes(candidate.statement))).toBe(false);
+  });
+
+  it("gives no retry once the source was erased after the delivery read it: an intake refusal then ends the job skipped (D473, security S1)", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    w.proposals.refuseWith("quote-not-found", "Quote the segment word for word.");
+    const propose = w.proposals.propose.bind(w.proposals);
+    // the erasure commits while the proposal port works, after the delivery's own check of the source
+    w.proposals.propose = (proposal) => {
+      tombstone(w.db, `source/${SOURCE}`);
+      return propose(proposal);
+    };
+    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "skipped", reason: "source-redacted" }, retry: null } });
+    expect(w.db.prepare("SELECT state, invalid_attempts FROM extraction_job").get()).toEqual({ state: "skipped", invalid_attempts: 0 });
   });
 
   it("refuses refs that were not in the pack and entities that no participant holds", async () => {

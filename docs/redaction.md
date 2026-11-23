@@ -135,8 +135,10 @@ makes the POST `409 preview-outdated` (D233). At most 49 dependents are offered;
   and a batch left empty sends nothing.
   **Remaining limit (D473):** the external runner's prompts leave the server with the claim, every window at once; the
   server can only check at delivery, where an erased source ends the job unread; an erased candidate's statement was out
-  with the claim already. A retry would send the same packs again: once a rule they name was erased, the delivery
-  releases the claim instead of granting the retry, so only the first send remains. Its contract stays unchanged.
+  with the claim already. A retry would send the source and the same packs again: the delivery that would grant it
+  checks first, and a source erased before that check ends the job `skipped(source-redacted)`, a rule erased before it
+  releases the claim instead. What remains is every send of the external runner after the server's last check: the first
+  send, and a retry granted before the erasure, which the runner sends with the same packs. Its contract stays unchanged.
 - A restore in which `ops.sqlite` predates the redaction: the journal does not know it (section 7).
 - The `eingang` buffer of the contract does not exist before Phase 4; when it lands it gets a hook.
 
