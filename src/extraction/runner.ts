@@ -31,6 +31,12 @@ import { addUsage, chargedTokens } from "./usage.js";
 export interface JobSource {
   claim(request: { runner: string; scopes: string[]; limit: number }): Promise<ClaimedJob[]>;
   deliver(job: string, request: { lease: string; windows: ResultWindow[]; usage: Usage }): Promise<DeliverAnswer>;
+  /**
+   * Whether the job's prompts may still go to the model, asked before every window (D473). The service answers from its
+   * scope file; `HttpJobSource` has none: the external runner's prompts left the server with the claim, and `deliver`
+   * checks there. A window not sent is delivered `not_called`, and the server ends the job as it ends an erased one.
+   */
+  stillSendable?(job: ClaimedJob): boolean;
 }
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
@@ -68,9 +74,11 @@ async function runWindows(
   left: number,
   schema: Record<string, unknown>,
   charge: Charge,
+  sendable: () => boolean,
 ): Promise<{ outputs: (string | null)[]; usage: Usage }> {
   let usage = NO_USAGE;
   const outputs: (string | null)[] = [];
+  let withdrawn = false;
   // The job's limit holds over every window and attempt, also when the estimate of the claim fell short (D436): a call
   // gets at most what is left after its estimated input, and a window whose input no longer fits is not called (null),
   // delivered as `not_called`, so the server ends the job as failed(token-estimate-exhausted:<mark>), or token-limit once
@@ -79,7 +87,9 @@ async function runWindows(
   for (const prompt of prompts) {
     const input = inputTokens(prompt, schema, charge.input_factor);
     const rest = left - chargedTokens(usage, charge) - input;
-    if (rest <= 0) {
+    // An erasure committed while an earlier window or job ran stops this one and every later one (D473).
+    withdrawn ||= !sendable();
+    if (rest <= 0 || withdrawn) {
       outputs.push(null);
       continue;
     }
@@ -122,9 +132,11 @@ export class ModelRunner implements ExtractionRunner {
     let due = job.windows;
     let remedy: string | null = null;
     let budget = job.max_tokens;
+    const { jobs } = this.deps;
+    const sendable = (): boolean => jobs.stillSendable?.(job) ?? true;
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
       const prompts = due.map((w) => (remedy === null ? w.prompt : withRemedy(w.prompt, remedy)));
-      const { outputs, usage } = await runWindows(this.deps.model, prompts, budget, job.output_schema, job.charge);
+      const { outputs, usage } = await runWindows(this.deps.model, prompts, budget, job.output_schema, job.charge, sendable);
       due.forEach((w, i) => held.set(w.pack.window.index, outputs[i] ?? null));
       const windows = job.windows.map((w): ResultWindow => {
         const output = held.get(w.pack.window.index);

@@ -76,7 +76,7 @@ export interface BatchRow {
 }
 
 export interface BatchRunnerDeps {
-  service: Pick<ExtractionService, "claimBatch" | "deliver">;
+  service: Pick<ExtractionService, "claimBatch" | "deliver" | "stillSendable" | "withdrawn">;
   client: ExtractionBatchClient;
   scopes: { open(scope: string): Db; exists(scope: string): boolean };
   settings: ExtractionSettings;
@@ -548,6 +548,13 @@ export class BatchRunner {
     const taken: { id: string; token: string }[] = [];
     let reserved = 0;
     for (const job of claimed) {
+      // The claim built this job's prompts and then awaited the packs of the jobs after it: an erasure committed meanwhile
+      // takes it out before the upload (D473). Nothing of it is sent, so it books nothing.
+      if (!this.deps.service.stillSendable(job)) {
+        this.deps.service.withdrawn(job);
+        this.deps.log.info("extraction-batch-withdrawn", { scope, job: job.job, reason: "source-redacted" });
+        continue;
+      }
       const perWindow = batchWindowTokens(job);
       if (perWindow < BATCH_MIN_WINDOW_TOKENS) {
         releaseClaim(db, job.job, job.lease, now, "live");

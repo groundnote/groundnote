@@ -126,10 +126,12 @@ makes the POST `409 preview-outdated` (D233). At most 49 dependents are offered;
   (`targetsSendable`, `windowSendable`), and sends nothing more if so. The quote judge (live `settle` and the approval
   rejudge) does so since D471; the relation judge (both ends), the rerank (every head and passage; one erased item
   withdraws the whole request, the search keeps a+b) and the coverage verdict since D472.
-- **Known limit (D472):** the extraction path to Anthropic does not check yet. A job reads its source before it sends,
-  and nothing asks again for window 2 and later of a job (`src/extraction/service.ts`), the second job of a runner tick
-  (`src/extraction/runner.ts`) or a batch submit (`src/extraction/batch.ts`): source text erased meanwhile can still go
-  to the extraction model once. A fix of its own follows, as it may touch the contract of the external runner.
+- The extraction path checks the same way since D473: the internal runner asks the service before every window of a
+  job, so a later window and the next job of a tick whose source was erased meanwhile are not sent (the job ends
+  `skipped(source-redacted)` at delivery, with the usage of what was sent), and the batch takes such a job out between
+  its claim and the POST (`skipped(source-redacted)`, nothing booked; an emptied batch sends nothing).
+  **Remaining limit (D473):** the external runner's prompts leave the server with the claim, every window at once; the
+  server can only check at delivery, where an erased source ends the job unread. Its contract stays unchanged.
 - A restore in which `ops.sqlite` predates the redaction: the journal does not know it (section 7).
 - The `eingang` buffer of the contract does not exist before Phase 4; when it lands it gets a hook.
 

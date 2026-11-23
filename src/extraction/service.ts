@@ -34,6 +34,7 @@ import {
   holdOverJobLimit,
   holdForRetry,
   jobById,
+  leaseHash,
   leaseSecondsFor,
   leaseMatches,
   mayExtract,
@@ -285,6 +286,28 @@ export class ExtractionService {
   private readable(db: Db, row: Pick<JobRow, "source_id" | "source_version">): SourceVersion | undefined {
     if (hasTombstone(db, `source/${row.source_id}`)) return undefined;
     return readSourceVersion(db, row.source_id, row.source_version);
+  }
+
+  /**
+   * Whether the prompts of a claimed job may still go to the model (D473): its source has no tombstone. The prompts carry
+   * the text of that source alone (its segments, an attachment's mail context); the claim built them before the waits that
+   * follow it. The internal runner asks this before every window and the batch before its POST; the external runner's
+   * prompts left with the claim, so for it `deliver` checks, as it does for every runner.
+   */
+  stillSendable(job: ClaimedJob): boolean {
+    const db = this.deps.scopes.open(scopeOfJob(job.job));
+    const row = jobById(db, job.job);
+    return row !== undefined && this.readable(db, row) !== undefined;
+  }
+
+  /**
+   * A claimed job the batch takes out before its POST because its source was erased since the claim (D473): it ends
+   * `skipped(source-redacted)` as a claim or a delivery that finds the tombstone ends it, with no usage, since nothing was
+   * sent. Only the holder of the claim's lease ends it.
+   */
+  withdrawn(job: ClaimedJob): boolean {
+    const db = this.deps.scopes.open(scopeOfJob(job.job));
+    return finish(db, job.job, { state: "skipped", reason: "source-redacted" }, this.deps.now(), false, leaseHash(job.lease));
   }
 
   async deliver(jobId: string, request: ResultRequest): Promise<DeliverAnswer> {
