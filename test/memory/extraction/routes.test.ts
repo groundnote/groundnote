@@ -10,7 +10,9 @@ import type { AppEnv } from "../../../src/http/app.js";
 import { toErrorResponse } from "../../../src/http/errors.js";
 import { registerExtraction, type ExtractionRouteDeps } from "../../../src/http/routes/extraction.js";
 import { jsonLogger } from "../../../src/log.js";
-import { MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
+import type { ExtractionModel } from "../../../src/contracts/extraction.js";
+import { tombstone } from "../../support/redaction.js";
+import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
 
 const worlds: World[] = [];
 afterEach(() => {
@@ -120,6 +122,33 @@ describe("POST /v1/extraction/jobs/claim and /:id/result", () => {
       { operation: "claim_extraction", outcome: 200 },
       { operation: "deliver_extraction", outcome: 200 },
     ]);
+  });
+
+  it("gives the external runner no retry once a rule of its packs was erased before the delivery: one send, the claim free (D473, R4)", async () => {
+    const w = world();
+    worlds.push(w);
+    const candidate = { ref: "rule/acme-0042@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zur Preisliste.", said_at: "2026-03-01T10:00:00Z" };
+    w.entries.candidateList = [candidate];
+    seedMeeting(w.db);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const a = app(w, caller(["extract"]));
+    const fetchFn = ((url: URL, init: RequestInit) => Promise.resolve(a.request(url.pathname, init))) as unknown as typeof fetch;
+    const sent: string[] = [];
+    const model: ExtractionModel = {
+      complete: (prompt) => {
+        sent.push(prompt.user);
+        // the erasure commits while the runner's call is out; its output is invalid and would earn a retry
+        tombstone(w.db, "rule/acme-0042");
+        return Promise.resolve({ text: result([commitment({ quote: "das hat so niemand gesagt in diesem Meeting" })]), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
+      },
+    };
+    const runner = new ModelRunner({ jobs: new HttpJobSource("https://groundnote.example.org", "token", fetchFn), model, scopes: ["acme"], name: "mini", log: jsonLogger(() => undefined, () => w.now.at) });
+    expect(await runner.tick(1)).toBe(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(candidate.statement);
+    expect(w.db.prepare("SELECT state, attempts, invalid_attempts FROM extraction_job").get()).toEqual({ state: "queued", attempts: 0, invalid_attempts: 0 });
+    const [again] = await w.service.claim({ runner: "mini", scopes: ["acme"], limit: 1 });
+    expect(again?.windows.some((x) => x.prompt.user.includes(candidate.statement))).toBe(false);
   });
 
   it.each([
