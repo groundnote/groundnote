@@ -4,13 +4,19 @@ import type { Db } from "../../db/connection.js";
 import { ruleRef } from "../../domain/ids.js";
 import { rationaleQuote, supportWindow, type BuiltWindow } from "../../domain/kinds/support-window.js";
 import { quoteFromAttachment } from "../../domain/quote-check.js";
-import { QUOTE_SUPPORT_LIFTED, quoteSupportLifted, recordRejudge, recordRejudgeRun, rejudgedSince, type RejudgeHalt } from "../../domain/quote-rejudge.js";
+import {
+  QUOTE_REJUDGE_FINAL,
+  quoteSupportLifted,
+  recordRejudge,
+  recordRejudgeRun,
+  REJUDGE_DAILY_LIMIT,
+  rejudgedSince,
+  type RejudgeHalt,
+} from "../../domain/quote-rejudge.js";
 import { latestSourceVersion } from "../../domain/source-read.js";
 import type { ApprovalRejudgeAnswer } from "../../trust/rerun-schemas.js";
 import { FOLLOWED, TRUST_RERUN_LIMIT } from "./trust-refresh.js";
 
-/** Judge calls of the rejudge per scope and UTC day (E-037, option A): some 0.03 USD at most a day and scope. */
-export const REJUDGE_DAILY_LIMIT = 500;
 /** The share of the grant `service:quote-support`'s monthly cap at which the rejudge halts: the rest is the live judge's. */
 export const REJUDGE_BUDGET_SHARE = 0.5;
 
@@ -27,7 +33,7 @@ export interface RejudgeDeps {
   budgetShare: () => number;
   /** Input tokens and nano-USD of one ask over a window and a statement (`supportAskCost`); null without stage c, which asks nothing. */
   askCost: ((window: string, statement: string) => { tokens: number; nanoUsd: number }) | null;
-  /** The extraction's grant: only its proposals read the stored source; an agent's get the quote alone, as without `read`. */
+  /** The extraction's grant: only its proposals are asked again (S1); the live judge read the source for them. */
   extractionGrant: string;
   now: () => Date;
 }
@@ -41,35 +47,49 @@ interface Candidate {
   quote: string;
   details: string | null;
   seq: number;
-  proposer: string;
+}
+
+const PROPOSER = "(SELECT v.changed_by FROM rule_version v WHERE v.rule_id = r.id AND v.version = 1)";
+
+/**
+ * The open proposals the rejudge may ask for (D470): those of `FOLLOWED` (open, never decided, not waiting, no
+ * `supersedes`, not erased) that carry `quote-support` from a stored classification and have no final answer for their
+ * current versions (S2: one draw per pair, only `failed` again).
+ */
+const HELD = `${FOLLOWED}
+          AND EXISTS (SELECT 1 FROM classification k, json_each(k.exceptions) e WHERE k.rule_id = r.id AND e.value = 'quote-support')
+          AND NOT ${QUOTE_REJUDGE_FINAL}`;
+
+const CANDIDATE = "SELECT c.rule_id, c.version, c.kind, c.statement, c.source_id, c.quote, c.details, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id";
+
+/**
+ * The proposals of `HELD` that the extraction proposed, after `after` in `rule.seq`; one more than a page, so the caller
+ * sees whether more remain. An agent's proposal is left out (S1): the live judge read the source where the agent could
+ * (`can_read`), which is no longer stored, so the rejudge could only ask with less and lift a no that rests on context.
+ */
+function candidates(db: Db, after: number, extractionGrant: string): Candidate[] {
+  return db.prepare(`${CANDIDATE} WHERE r.seq > ? AND ${HELD} AND ${PROPOSER} = ? ORDER BY r.seq LIMIT ?`).all(after, extractionGrant, TRUST_RERUN_LIMIT + 1) as Candidate[];
+}
+
+/** The candidate again, as it stands now: undefined once it left `HELD` or its version moved on (R1). */
+function reread(db: Db, row: Candidate, extractionGrant: string): Candidate | undefined {
+  return db.prepare(`${CANDIDATE} WHERE r.id = ? AND c.version = ? AND ${HELD} AND ${PROPOSER} = ?`).get(row.rule_id, row.version, extractionGrant) as Candidate | undefined;
+}
+
+/** Open proposals of `HELD` another grant proposed: never asked again, counted so the operator sees them (S1). */
+function notExtraction(db: Db, extractionGrant: string): number {
+  return db.prepare(`SELECT count(*) FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE ${HELD} AND ${PROPOSER} IS NOT ?`).pluck().get(extractionGrant) as number;
 }
 
 /**
- * The open proposals the rejudge reads (D470): those of `FOLLOWED` (open, never decided, not waiting, no `supersedes`,
- * not erased) that carry `quote-support` from a stored classification and whose newest answer for their current versions
- * is not `supported`. One more than a page, so the caller sees whether more remain.
+ * The window `settle` would build now for a proposal of the extraction (D467), which reads the stored source: an
+ * attachment (D414), the own text alone in a scope with a ground, else the whole mail.
  */
-function candidates(db: Db, after: number): Candidate[] {
-  return db
-    .prepare(
-      `SELECT c.rule_id, c.version, c.kind, c.statement, c.source_id, c.quote, c.details, r.seq AS seq,
-              (SELECT v.changed_by FROM rule_version v WHERE v.rule_id = r.id AND v.version = 1) AS proposer
-         FROM rule r JOIN open_proposal c ON c.rule_id = r.id
-        WHERE r.seq > ? AND ${FOLLOWED}
-          AND EXISTS (SELECT 1 FROM classification k, json_each(k.exceptions) e WHERE k.rule_id = r.id AND e.value = 'quote-support')
-          AND NOT ${QUOTE_SUPPORT_LIFTED}
-        ORDER BY r.seq
-        LIMIT ?`,
-    )
-    .all(after, TRUST_RERUN_LIMIT + 1) as Candidate[];
-}
-
-/** The window `settle` would build now (D467): an attachment (D414), the own text alone in a scope with a ground, else the whole mail. */
 function windowOf(db: Db, scope: string, row: Candidate, deps: RejudgeDeps): BuiltWindow {
   const rationale = rationaleQuote(row.kind, row.details === null ? null : JSON.parse(row.details));
   if (rationale !== null && quoteFromAttachment(db, row.source_id, rationale)) return { window: { from: "attachment" }, ownText: false };
   const ownTextOnly = trustGroundsOf(deps.approval, scope).length > 0;
-  return supportWindow(db, { sourceId: row.source_id, quote: row.quote, canRead: row.proposer === deps.extractionGrant, ownTextOnly });
+  return supportWindow(db, { sourceId: row.source_id, quote: row.quote, canRead: true, ownTextOnly });
 }
 
 const utcDayStart = (now: Date): Date => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -91,6 +111,8 @@ function blank(db: Db, scope: string, deps: RejudgeDeps, request: RejudgeRequest
     run: null,
     dry_run: request.dryRun,
     examined: 0,
+    skipped_not_extraction: notExtraction(db, deps.extractionGrant),
+    left_selection: 0,
     judged: 0,
     supported: [],
     held: {},
@@ -124,18 +146,19 @@ function hold(answer: ApprovalRejudgeAnswer, reason: keyof ApprovalRejudgeAnswer
 }
 
 /**
- * The approval rejudge (D470, #434 part B): for each open proposal of the page that carries the kept exception
- * `quote-support`, the quote-support judge is asked again with the window of D467 at the source's current version, and
- * its answer is kept per source version (`quote_rejudge`). A newer `supported` lifts the exception in every later
- * classification (`withKeptExceptions`); the rejudge itself adopts nothing and writes no trust ground. A quote from an
- * attachment never goes to the judge (D414). The live judge goes first, a day holds at most `REJUDGE_DAILY_LIMIT` calls,
- * and the run halts at `REJUDGE_BUDGET_SHARE` of the grant's monthly cap; every halt is named in the answer and its run.
- * A dry run calls no judge and stores nothing: it counts the windows of the page and what their asks would cost.
+ * The approval rejudge (D470, #434 part B): for each open proposal of the extraction on the page that carries the kept
+ * exception `quote-support` and has no final answer for its current versions, the quote-support judge is asked again with
+ * the window of D467 at the source's current version, and its answer is kept per rule and source version
+ * (`quote_rejudge`). A `supported` lifts the exception in every later classification (`withKeptExceptions`); the rejudge
+ * itself adopts nothing and writes no trust ground. A quote from an attachment never goes to the judge (D414), an agent's
+ * proposal is never asked (S1). The live judge goes first, a day holds at most `REJUDGE_DAILY_LIMIT` calls, and the run
+ * halts at `REJUDGE_BUDGET_SHARE` of the grant's monthly cap; every halt is named in the answer and its run. A dry run
+ * calls no judge and stores nothing: it counts the windows of the page and what their asks would cost.
  */
 export async function rejudgeQuotes(db: Db, scope: string, deps: RejudgeDeps, request: RejudgeRequest): Promise<ApprovalRejudgeAnswer> {
   if (request.dryRun) return dryRun(db, scope, deps, request);
   const answer = blank(db, scope, deps, request);
-  const rows = candidates(db, request.after);
+  const rows = candidates(db, request.after, deps.extractionGrant);
   const page = rows.slice(0, TRUST_RERUN_LIMIT);
   let done = request.after;
   answer.halted = deps.supportOn(scope) ? null : "support-off";
@@ -156,7 +179,14 @@ export async function rejudgeQuotes(db: Db, scope: string, deps: RejudgeDeps, re
 }
 
 /** One proposal; a halt reason when the page stops before it, else null once it is counted. */
-async function rejudgeOne(db: Db, scope: string, deps: RejudgeDeps, row: Candidate, answer: ApprovalRejudgeAnswer): Promise<RejudgeHalt | null> {
+async function rejudgeOne(db: Db, scope: string, deps: RejudgeDeps, listed: Candidate, answer: ApprovalRejudgeAnswer): Promise<RejudgeHalt | null> {
+  // The page was read before the earlier calls' awaits: a person's decision, an erasure, a wait or a new version since
+  // then takes the proposal out (R1). From here to the call nothing awaits, so statement and window are read as they stand.
+  const row = reread(db, listed, deps.extractionGrant);
+  if (row === undefined) {
+    answer.left_selection += 1;
+    return null;
+  }
   // Read with the window, which shows the latest version: the answer holds for that version only (§17.5, V7c).
   const judgedVersion = latestSourceVersion(db, row.source_id);
   const built = windowOf(db, scope, row, deps);
@@ -201,22 +231,26 @@ class DryRunDone extends Error {
 
 /**
  * The page as a real run would read it, without a judge call: the windows (whose build may store the readings of an old
- * source, rolled back here) and the cost of their asks. `halted` names what would stop a real run before its first call.
+ * source, rolled back here) and the cost of the asks the day still allows (R6). `halted` names what would stop a real run:
+ * before its first call, or `daily-limit` where the page holds more asks than the day has left.
  */
 function dryRun(db: Db, scope: string, deps: RejudgeDeps, request: RejudgeRequest): ApprovalRejudgeAnswer {
   try {
     db.transaction(() => {
       const answer = blank(db, scope, deps, request);
-      const rows = candidates(db, request.after);
+      const rows = candidates(db, request.after, deps.extractionGrant);
       const page = rows.slice(0, TRUST_RERUN_LIMIT);
+      const room = Math.max(0, REJUDGE_DAILY_LIMIT - answer.judged_today);
+      let capped = false;
       for (const row of page) {
         const built = windowOf(db, scope, row, deps);
         countWindow(answer, built);
         answer.examined += 1;
         if (built.window.from === "attachment") hold(answer, "attachment");
+        else if (answer.estimate.calls >= room) capped = true;
         else addCost(answer, deps, built.window.window, row.statement);
       }
-      answer.halted = deps.supportOn(scope) ? haltBefore(db, deps, answer.judged_today) : "support-off";
+      answer.halted = deps.supportOn(scope) ? (haltBefore(db, deps, answer.judged_today) ?? (capped ? "daily-limit" : null)) : "support-off";
       if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = page[page.length - 1]?.seq ?? null;
       throw new DryRunDone(answer);
     })();

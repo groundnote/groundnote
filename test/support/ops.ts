@@ -115,6 +115,8 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
             run: request.dryRun ? null : 1,
             dry_run: request.dryRun,
             examined: 0,
+            skipped_not_extraction: 0,
+            left_selection: 0,
             judged: 0,
             supported: [],
             held: {},

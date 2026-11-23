@@ -5,10 +5,10 @@ import { EntryProposalBody } from "../../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
 import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
-import { REJUDGE_DAILY_LIMIT, rejudgeQuotes, type RejudgeDeps } from "../../../src/decision/policy/quote-rejudge.js";
+import { rejudgeQuotes, type RejudgeDeps } from "../../../src/decision/policy/quote-rejudge.js";
 import { storeAndRefresh } from "../../../src/decision/policy/source-refresh.js";
 import { absorbCorroborating } from "../../../src/domain/kinds/proposal-port.js";
-import { quoteSupportLifted } from "../../../src/domain/quote-rejudge.js";
+import { quoteSupportLifted, REJUDGE_DAILY_LIMIT } from "../../../src/domain/quote-rejudge.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { supportAskCost } from "../../../src/extraction/support.js";
@@ -49,13 +49,19 @@ function scopeWithMail(): Db {
 
 const CONFIG = ApprovalConfig.parse({ mode: "classified", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
 
-function entryProposal(quote: string, statement?: string): EntryProposal {
+/** The fixture's extraction grant (`kindsPort`); an agent proposes under another grant (S1). */
+const EXTRACTION = "service:extraction";
+const BY_EXTRACTION = { by: "extraction", job: "acme-j0001", profile_hash: "p1" } as const;
+const BY_AGENT = { by: "agent", grant: "service:1", can_read: true } as const;
+
+function entryProposal(quote: string, statement?: string, origin: EntryProposal["origin"] = BY_EXTRACTION): EntryProposal {
   const body = EntryProposalBody.parse(validFixture("proposals", "fact", EntryProposalBody));
   return {
     scope: "acme",
-    body: statement === undefined ? body : { ...body, statement },
+    // A fact with a key is the same statement by subject, key and value (D437): another value is another statement.
+    body: statement === undefined ? body : EntryProposalBody.parse({ ...body, statement, details: { ...(body.details as Record<string, unknown>), value: statement } }),
     source: { id: MAIL, version: 1, quote, timestamp_s: null, link: null },
-    origin: { by: "agent", grant: "service:1", can_read: true },
+    origin,
     corroborates: [],
     answers: [],
     motivated_by: [],
@@ -63,10 +69,16 @@ function entryProposal(quote: string, statement?: string): EntryProposal {
   };
 }
 
+/** A statement per quote, so the extraction's proposals of one job are no duplicates; the first keeps the fixture's. */
+const STATEMENTS: Readonly<Record<string, string | undefined>> = {
+  [SECOND]: "Für Ösen gilt eine Mindestmenge von zehn Stück.",
+  [LISTED]: "Die Preisliste für Haken gilt bis Ende März.",
+};
+
 /** A proposal the live judge held for `quote-support`; its rule id. */
-async function held(db: Db, quote: string, verdict: QuoteSupportVerdict = { support: "unsupported", confidence: 0.9 }): Promise<string> {
+async function held(db: Db, quote: string, verdict: QuoteSupportVerdict = { support: "unsupported", confidence: 0.9 }, origin: EntryProposal["origin"] = BY_EXTRACTION): Promise<string> {
   const port = kindsPort({ db, judge: { judge: () => Promise.resolve(verdict) }, approval: CONFIG });
-  const waiting = await port.propose(entryProposal(quote));
+  const waiting = await port.propose(entryProposal(quote, STATEMENTS[quote], origin));
   if (waiting.outcome !== "waiting") throw new Error(waiting.outcome);
   expect(await port.settle(waiting.ref, 0)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
   return db.prepare("SELECT rule_id FROM current_version ORDER BY rule_id DESC LIMIT 1").pluck().get() as string;
@@ -96,7 +108,7 @@ function deps(judge: QuoteSupportPort, over: Partial<RejudgeDeps> = {}): Rejudge
     supportOn: () => true,
     budgetShare: () => 0.1,
     askCost: (window, statement) => supportAskCost("jev-1.14.0", window, statement),
-    extractionGrant: "service:1",
+    extractionGrant: EXTRACTION,
     now: () => NOW,
     ...over,
   };
@@ -188,20 +200,28 @@ describe("the approval rejudge (D470)", () => {
 describe("the rejudge's budget and the live judge's precedence (D470, E-037 option A)", () => {
   it(`halts at ${String(REJUDGE_DAILY_LIMIT)} judge calls of the scope in the UTC day, before a call`, async () => {
     const db = scopeWithMail();
-    const rule = await held(db, QUOTE);
-    const insert = db.prepare("INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at) VALUES (?, 1, 1, 'excerpt', 'unsupported', ?)");
-    for (let i = 0; i < REJUDGE_DAILY_LIMIT - 1; i += 1) insert.run(rule, NOW.toISOString());
+    const first = await held(db, QUOTE);
+    const second = await held(db, SECOND);
+    // `failed` answers are asked again (S2), so they may stand many times for one pair; each counts as a call.
+    const insert = db.prepare("INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at) VALUES (?, 1, 1, 'excerpt', 'failed', ?)");
+    for (let i = 0; i < REJUDGE_DAILY_LIMIT - 2; i += 1) insert.run(first, NOW.toISOString());
     // A call of the day before does not count.
-    insert.run(rule, new Date(NOW.getTime() - 86_400_000).toISOString());
-    const first = await rejudgeQuotes(db, "acme", deps(judgeOf({ support: "unsupported", confidence: 0.9 })), { after: 0, dryRun: false });
-    expect(first).toMatchObject({ judged: 1, judged_today: REJUDGE_DAILY_LIMIT, halted: null });
-    const judge = judgeOf(SUPPORTED);
-    const second = await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: false });
-    expect(second).toMatchObject({ examined: 0, judged: 0, halted: "daily-limit", skipped: 1, next_after: null });
-    expect(judge.asked).toEqual([]);
-    expect(db.prepare("SELECT halted FROM quote_rejudge_run ORDER BY id").pluck().all()).toEqual([null, "daily-limit"]);
-    // The dry run names the halt a real run would meet.
-    expect(await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: true })).toMatchObject({ halted: "daily-limit" });
+    insert.run(first, new Date(NOW.getTime() - 86_400_000).toISOString());
+    // The dry run caps its estimate at the 2 calls the day has left and names nothing else (R6).
+    expect(await rejudgeQuotes(db, "acme", deps(judgeOf(SUPPORTED)), { after: 0, dryRun: true })).toMatchObject({ examined: 2, estimate: { calls: 2 }, halted: null });
+    insert.run(first, NOW.toISOString());
+    // One call left: the dry run counts one ask and names the halt the real run meets at the second (R6).
+    expect(await rejudgeQuotes(db, "acme", deps(judgeOf(SUPPORTED)), { after: 0, dryRun: true })).toMatchObject({ examined: 2, estimate: { calls: 1 }, halted: "daily-limit" });
+    const judge = judgeOf({ support: "unsupported", confidence: 0.9 });
+    const run = await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: false });
+    expect(run).toMatchObject({ examined: 1, judged: 1, judged_today: REJUDGE_DAILY_LIMIT, halted: "daily-limit", skipped: 1 });
+    expect(judge.asked).toHaveLength(1);
+    const firstSeq = db.prepare("SELECT seq FROM rule WHERE id = ?").pluck().get(first) as number;
+    expect(run.next_after).toBe(firstSeq);
+    expect(quoteSupportLifted(db, second)).toBe(false);
+    expect(db.prepare("SELECT halted FROM quote_rejudge_run ORDER BY id").pluck().all()).toEqual(["daily-limit"]);
+    // Nothing is left for the day: the dry run counts no ask.
+    expect(await rejudgeQuotes(db, "acme", deps(judge), { after: firstSeq, dryRun: true })).toMatchObject({ examined: 1, estimate: { calls: 0 }, halted: "daily-limit" });
   });
 
   it("halts once the grant service:quote-support has spent half its monthly cap", async () => {
@@ -250,6 +270,72 @@ describe("quote_rejudge and quote_rejudge_run are append-only (D470)", () => {
     expect(() => db.prepare("INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at) VALUES (?, 1, 1, 'excerpt', 'maybe', ?)").run(rule, NOW.toISOString())).toThrow(/CHECK/);
     expect(() => db.prepare("INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at) VALUES (?, 1, 1, 'attachment', 'supported', ?)").run(rule, NOW.toISOString())).toThrow(/CHECK/);
     expect(() => db.prepare("INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at) VALUES ('acme-9999', 1, 1, 'excerpt', 'supported', ?)").run(NOW.toISOString())).toThrow(/FOREIGN KEY/);
-    expect(db.prepare("SELECT verdict FROM quote_rejudge").pluck().all()).toEqual(["unsupported"]);
+    // S2: one final answer per rule and source version; `failed` may stand beside it.
+    expect(() => db.prepare("INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at) VALUES (?, 1, 1, 'excerpt', 'supported', ?)").run(rule, NOW.toISOString())).toThrow(/UNIQUE/);
+    db.prepare("INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at) VALUES (?, 1, 1, 'excerpt', 'failed', ?)").run(rule, NOW.toISOString());
+    expect(db.prepare("SELECT verdict FROM quote_rejudge ORDER BY seq").pluck().all()).toEqual(["unsupported", "failed"]);
+  });
+});
+
+describe("what the rejudge never asks for (D470, review of #443)", () => {
+  it("S1: a proposal of an agent is never asked again, only counted; the extraction's is", async () => {
+    const db = scopeWithMail();
+    await held(db, QUOTE, undefined, BY_AGENT);
+    const own = await held(db, SECOND);
+    const judge = judgeOf(SUPPORTED);
+    const dry = await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: true });
+    expect(dry).toMatchObject({ examined: 1, skipped_not_extraction: 1 });
+    const answer = await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: false });
+    expect(answer).toMatchObject({ examined: 1, judged: 1, skipped_not_extraction: 1, supported: [`rule/${own}@1`] });
+    expect(judge.asked.map((request) => request.statement)).toHaveLength(1);
+    expect(db.prepare("SELECT DISTINCT rule_id FROM quote_rejudge").pluck().all()).toEqual([own]);
+  });
+
+  it("S2: one final answer per rule and source version; only failed is asked again", async () => {
+    const db = scopeWithMail();
+    const rule = await held(db, QUOTE);
+    expect(await rejudgeQuotes(db, "acme", deps(judgeOf({ support: "not-judged", reason: "failed" })), { after: 0, dryRun: false })).toMatchObject({ judged: 1, held: { failed: 1 } });
+    expect(await rejudgeQuotes(db, "acme", deps(judgeOf({ support: "unsupported", confidence: 0.9 })), { after: 0, dryRun: false })).toMatchObject({ judged: 1, held: { unsupported: 1 } });
+    const judge = judgeOf(SUPPORTED);
+    expect(await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: false })).toMatchObject({ examined: 0, judged: 0 });
+    expect(judge.asked).toEqual([]);
+    expect(quoteSupportLifted(db, rule)).toBe(false);
+    expect(db.prepare("SELECT verdict FROM quote_rejudge ORDER BY seq").pluck().all()).toEqual(["failed", "unsupported"]);
+  });
+
+  it("R1: a proposal erased while the judge answers an earlier one is not sent to the judge", async () => {
+    const db = scopeWithMail();
+    const first = await held(db, QUOTE);
+    const second = await held(db, SECOND);
+    const asked: QuoteSupportRequest[] = [];
+    const judge: QuoteSupportPort = {
+      judge: (request) => {
+        asked.push(request);
+        if (asked.length === 1) {
+          db.prepare("INSERT INTO redaction (seq, id, target, category, decided_by, decided_by_identity, redacted_at) VALUES (1, 'acme-t0001', ?, 'erasure-request', 'person:1', 'anna@example.org', ?)").run(`rule/${second}`, NOW.toISOString());
+        }
+        return Promise.resolve(SUPPORTED);
+      },
+    };
+    const answer = await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: false });
+    expect(asked).toHaveLength(1);
+    expect(answer).toMatchObject({ examined: 2, judged: 1, left_selection: 1, supported: [`rule/${first}@1`] });
+    expect(db.prepare("SELECT rule_id FROM quote_rejudge").pluck().all()).toEqual([first]);
+  });
+
+  it("R5: a source version that comes in while the judge answers leaves the exception in place", async () => {
+    const db = scopeWithMail();
+    const rule = await held(db, QUOTE);
+    const judge: QuoteSupportPort = {
+      judge: () => {
+        const stored = storeAndRefresh(db, mail(`${QUOTE}\n\n${SECOND}\nNachtrag: gilt auch für die Ösen.`), { feeder: "service:1", now: NOW, search: SETTINGS, approval: CONFIG, release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW) });
+        if (!stored.ok) throw new Error(stored.conflict);
+        return Promise.resolve(SUPPORTED);
+      },
+    };
+    const answer = await rejudgeQuotes(db, "acme", deps(judge), { after: 0, dryRun: false });
+    expect(answer).toMatchObject({ judged: 1, supported: [], held: { "version-changed": 1 } });
+    expect(db.prepare("SELECT source_version, verdict FROM quote_rejudge").all()).toEqual([{ source_version: 1, verdict: "supported" }]);
+    expect(quoteSupportLifted(db, rule)).toBe(false);
   });
 });

@@ -2,10 +2,12 @@ import type { Migration } from "../../migrate.js";
 
 /**
  * The approval rejudge (D470, #434 part B): the quote-support judge asked again, on the operator's call, for an open
- * proposal that carries the kept exception `quote-support`. `quote_rejudge` keeps each answer of a judge call for the
- * rule's version and the source version whose window it saw; only the newest row for the current versions counts, so a
- * newer source version needs the judge again. `quote_rejudge_run` keeps one row per finished run with its counts and
- * the reason it halted, which `doctor` shows. Ids, enums, counts and times only, no text; append-only.
+ * proposal of the extraction that carries the kept exception `quote-support`. `quote_rejudge` keeps each answer of a
+ * judge call for the rule's version and the source version whose window it saw. One answer other than `failed` per such
+ * pair is final (`quote_rejudge_final`): the judge is drawn once per pair, never until it says `supported`; only a
+ * `failed` is asked again, and a newer version of either needs the judge again. `quote_rejudge_run` keeps one row per
+ * finished run with its counts and the reason it halted, which `doctor` shows. Ids, enums, counts and times only, no
+ * text; append-only.
  */
 export const migration: Migration = {
   version: 69,
@@ -20,6 +22,7 @@ CREATE TABLE quote_rejudge (
   judged_at TEXT NOT NULL CHECK (judged_at GLOB '????-??-??T??:??:??*Z'),
   FOREIGN KEY (rule_id, rule_version) REFERENCES rule_version(rule_id, version));
 CREATE INDEX quote_rejudge_rule ON quote_rejudge(rule_id, seq);
+CREATE UNIQUE INDEX quote_rejudge_final ON quote_rejudge(rule_id, rule_version, source_version) WHERE verdict <> 'failed';
 CREATE INDEX quote_rejudge_judged ON quote_rejudge(judged_at);
 CREATE TRIGGER quote_rejudge_no_update BEFORE UPDATE ON quote_rejudge BEGIN SELECT RAISE(ABORT, 'append-only'); END;
 CREATE TRIGGER quote_rejudge_no_delete BEFORE DELETE ON quote_rejudge BEGIN SELECT RAISE(ABORT, 'append-only'); END;

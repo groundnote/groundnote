@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
+import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef } from "../domain/schemas.js";
 import { SOURCE_CHANGES } from "../domain/source-schemas.js";
 
@@ -88,7 +89,7 @@ export const OpsStatus = z.object({
           examined: z.number().int().min(0),
           judged: z.number().int().min(0),
           supported: z.number().int().min(0),
-          halted: z.enum(["daily-limit", "budget-half", "budget", "judge-pending", "support-off"]).nullable(),
+          halted: z.enum(REJUDGE_HALTS).nullable(),
         })
         .strict()
         .nullable()

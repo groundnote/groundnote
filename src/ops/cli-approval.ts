@@ -64,6 +64,8 @@ const approvalRejudge: OpsHandler = async (args, io, ops) => {
     io.stdout(`windows: ${String(answer.windows.context)} with context, ${String(answer.windows.quote)} quote alone, ${String(answer.windows.attachment)} attachment (never judged)\n`);
     io.stdout(`cost: ${String(answer.estimate.input_tokens)} input tokens, ${answer.estimate.usd.toFixed(6)} USD${answer.dry_run ? " expected" : ""}\n`);
     io.stdout(`today (UTC): ${String(answer.judged_today)} of ${String(answer.daily_limit)} judge calls; grant spent ${(answer.budget_share * 100).toFixed(1)} % of its monthly cap\n`);
+    if (answer.skipped_not_extraction > 0) io.stdout(`not asked ${String(answer.skipped_not_extraction)}: proposed by an agent, a person decides\n`);
+    if (answer.left_selection > 0) io.stdout(`left the selection ${String(answer.left_selection)}: decided, erased, waiting or a new version before their call\n`);
     for (const ref of answer.supported) io.stdout(`supported ${visible(ref)}\n`);
     for (const [reason, count] of Object.entries(answer.held)) io.stdout(`still held ${String(count)}: ${visible(reason)}\n`);
     const where = answer.next_after === null ? "from the start" : `with --after ${String(answer.next_after)}`;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef, ScopeName } from "../domain/schemas.js";
 
 /** The answer of the trust follow-up (architecture.md §17.5, `POST /ops/trust/:scope/rerun`, `groundnote trust rerun`). */
@@ -67,7 +68,7 @@ export type ApprovalRerunAnswer = z.infer<typeof ApprovalRerunAnswer>;
 export const ApprovalRejudgeRequest = z.object({ after: z.number().int().nonnegative().default(0), dry_run: z.boolean().default(false) }).strict();
 
 /** Why a rejudge stopped before the end of its page (D470); a halt is never silent. */
-export const RejudgeHalted = z.enum(["daily-limit", "budget-half", "budget", "judge-pending", "support-off"]);
+export const RejudgeHalted = z.enum(REJUDGE_HALTS);
 
 /** Per answer a proposal keeps `quote-support` with: the judge's verdict, an attachment (D414) or a source version that changed meanwhile. */
 export const RejudgeHeld = z.enum(["partial", "unsupported", "attachment", "failed", "budget", "version-changed"]);
@@ -79,8 +80,15 @@ export const ApprovalRejudgeAnswer = z
     /** The `quote_rejudge_run` row of the run; null for a dry run, which calls no judge and stores nothing. */
     run: z.number().int().positive().nullable(),
     dry_run: z.boolean(),
-    /** Open proposals with the kept `quote-support` the page read. */
+    /** Open proposals of the extraction with the kept `quote-support` and no final answer for their current versions the page read. */
     examined: z.number().int().nonnegative(),
+    /**
+     * Open proposals of the scope held for `quote-support` that another grant than the extraction proposed (an agent): the
+     * live judge read the source for them where the agent could, the rejudge never asks for them, a person decides (S1).
+     */
+    skipped_not_extraction: z.number().int().nonnegative(),
+    /** Proposals of the page that a decision, an erasure, a wait or a new version took out of the selection before their call. */
+    left_selection: z.number().int().nonnegative(),
     /** Judge calls of this run (0 in a dry run). */
     judged: z.number().int().nonnegative(),
     /** Refs whose `quote-support` the new `supported` lifts; a later `approval rerun` may adopt them, the rejudge adopts nothing. */

@@ -6,15 +6,23 @@ import { runCommand } from "../../src/ops/cli-run.js";
 import { checkRejudge } from "../../src/ops/doctor/approval-checks.js";
 import type { OpsStatus } from "../../src/ops/schemas.js";
 import type { ApprovalRejudgeAnswer } from "../../src/trust/rerun-schemas.js";
-import { closeStores } from "../support/db.js";
-import { opsFixture, type OpsFixture } from "../support/ops.js";
+import { parseConfig, type Config } from "../../src/config/file.js";
+import type { Db } from "../../src/db/connection.js";
+import { rejudgeOps } from "../../src/main.js";
+import { SUPPORT_GRANT } from "../../src/memory/runtime.js";
+import { usageRow, writeUsage } from "../../src/search/rerank/budget.js";
+import { validConfig } from "../support/config.js";
+import { closeStores, openStores, tempDir, type Stores } from "../support/db.js";
+import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
 
 // D470: `POST /ops/approval/:scope/rejudge`, `groundnote approval rejudge` and doctor's `approval-rejudge`. The rejudge
 // itself is tested in test/decision/policy/quote-rejudge.test.ts; here the route, the CLI and the doctor line. Invented refs only.
 
 const fixtures: OpsFixture[] = [];
+const opened: Stores[] = [];
 afterEach(() => {
   for (const f of fixtures.splice(0)) closeStores(f.stores);
+  for (const stores of opened.splice(0)) closeStores(stores);
 });
 
 const ANSWER: ApprovalRejudgeAnswer = {
@@ -22,6 +30,8 @@ const ANSWER: ApprovalRejudgeAnswer = {
   run: 7,
   dry_run: false,
   examined: 3,
+  skipped_not_extraction: 2,
+  left_selection: 1,
   judged: 2,
   supported: ["rule/acme-0001@1"],
   held: { partial: 1, attachment: 1 },
@@ -131,7 +141,7 @@ describe("POST /ops/approval/:scope/rejudge and groundnote approval rejudge (D47
     const human = cli(f);
     expect(await runCommand(["approval", "rejudge", "acme"], human.io, () => human.ops)).toBe(EXIT.ok);
     expect(human.out()).toBe(
-      "windows: 2 with context, 0 quote alone, 1 attachment (never judged)\ncost: 1500 input tokens, 0.000063 USD\ntoday (UTC): 12 of 500 judge calls; grant spent 12.5 % of its monthly cap\nsupported rule/acme-0001@1\nstill held 1: partial\nstill held 1: attachment\n",
+      "windows: 2 with context, 0 quote alone, 1 attachment (never judged)\ncost: 1500 input tokens, 0.000063 USD\ntoday (UTC): 12 of 500 judge calls; grant spent 12.5 % of its monthly cap\nnot asked 2: proposed by an agent, a person decides\nleft the selection 1: decided, erased, waiting or a new version before their call\nsupported rule/acme-0001@1\nstill held 1: partial\nstill held 1: attachment\n",
     );
     const dry = cli(f);
     expect(await runCommand(["approval", "rejudge", "acme", "--dry-run", "--after", "812"], dry.io, () => dry.ops)).toBe(EXIT.ok);
@@ -140,6 +150,45 @@ describe("POST /ops/approval/:scope/rejudge and groundnote approval rejudge (D47
     expect(f.logs.filter((line) => line.includes('"approval-rejudge"'))).toHaveLength(1);
     const bad = cli(f);
     expect(await runCommand(["approval", "rejudge", "acme", "--after", "x"], bad.io, () => bad.ops)).not.toBe(EXIT.ok);
+  });
+});
+
+describe("rejudgeOps: the wiring of src/main.ts (D470, R4)", () => {
+  const base = parseConfig(validConfig());
+  const stageC = (cap: number): Config => ({
+    ...base,
+    search: {
+      ...base.search,
+      reranker: { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 10, monthly_cap_usd_per_grant: cap, monthly_cap_usd_agents: 1, timeout_ms: 2000, threshold: 0.5, threshold_proactive: 0.5 },
+    },
+  });
+  const memory = { supportJudge: { judge: () => Promise.reject(new Error("an empty scope asks nothing")) }, supportOn: () => true };
+
+  function scopeWithUsage(): { stores: Stores; db: Db } {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    // 10 000 000 input tokens at 42 nUSD: 0.42 USD booked on the live judge's grant this month, and some on another grant.
+    writeUsage(stores.ops, usageRow({ now: FIXTURE_NOW, zone: base.zone, provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: SUPPORT_GRANT, calls: 1, unmeteredCalls: 0, inputTokens: 10_000_000, outputTokens: 0 }));
+    writeUsage(stores.ops, usageRow({ now: FIXTURE_NOW, zone: base.zone, provider: "typesafe", model: "jev-1.14.0", scope: "acme", grantId: "service:1", calls: 1, unmeteredCalls: 0, inputTokens: 10_000_000, outputTokens: 0 }));
+    return { stores, db: stores.scopes.open("acme") };
+  }
+
+  it("budget_share is the grant's booked usage of the month over its cap; a cap of 0 counts as spent", async () => {
+    const { stores, db } = scopeWithUsage();
+    const answer = await rejudgeOps(stageC(2), memory, stores.ops, () => FIXTURE_NOW)(db, "acme", { after: 0, dryRun: true });
+    expect(answer).toMatchObject({ budget_share: 0.21, halted: null });
+    const half = await rejudgeOps(stageC(0.8), memory, stores.ops, () => FIXTURE_NOW)(db, "acme", { after: 0, dryRun: true });
+    expect(half.budget_share).toBeCloseTo(0.525, 12);
+    expect(half.halted).toBe("budget-half");
+    expect(await rejudgeOps(stageC(0), memory, stores.ops, () => FIXTURE_NOW)(db, "acme", { after: 0, dryRun: true })).toMatchObject({ budget_share: 1, halted: "budget-half" });
+  });
+
+  it("without stage c the rejudge asks nothing: support-off, no share, no cost", async () => {
+    const { stores, db } = scopeWithUsage();
+    expect(base.search.reranker.enabled).toBe(false);
+    const answer = await rejudgeOps(base, memory, stores.ops, () => FIXTURE_NOW)(db, "acme", { after: 0, dryRun: false });
+    expect(answer).toMatchObject({ halted: "support-off", budget_share: 0, judged: 0, estimate: { calls: 0, input_tokens: 0, usd: 0 } });
   });
 });
 

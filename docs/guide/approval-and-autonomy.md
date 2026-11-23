@@ -60,11 +60,12 @@ good, also after the source changed) and the daily limit. Run it with `--dry-run
 what a run would adopt. Set `proposal_ttl_days` to `null` before you switch the mode, so the backlog does not expire
 first. When a run stops at the daily limit, run it again from the start the next day, without `--after`.
 
-A proposal the quote judge held for `quote-support` before its window showed a forwarded or quoted mail in context can
-be asked again: `groundnote approval rejudge <scope> --dry-run` names how many would be asked and what that costs,
-without asking; the same without `--dry-run` asks ([D470](../abweichungen.md)). A `supported` answer lifts only that
-exception, adopts nothing and gives no trust ground: run `groundnote approval rerun <scope> --dry-run` afterwards. A quote
-from an attachment stays with you. The rejudge stops at 500 judge calls per scope and day, at half the monthly cap of
+A proposal of the extraction that the quote judge held for `quote-support` before its window showed a forwarded or
+quoted mail in context can be asked again: `groundnote approval rejudge <scope> --dry-run` names how many would be asked
+and what that costs, without asking; the same without `--dry-run` asks ([D470](../abweichungen.md)). Each proposal is
+asked once per version of it and its source. A `supported` answer lifts only that exception, adopts nothing and gives
+no trust ground: run `groundnote approval rerun <scope> --dry-run` afterwards. A quote from an attachment and a proposal
+an agent made stay with you; the answer counts the latter as `skipped_not_extraction`. The rejudge stops at 500 judge calls per scope and day, at half the monthly cap of
 the grant `service:quote-support`, and while new proposals wait for the judge; it then exits 5, names the reason and
 where to go on, and `groundnote doctor` shows the line `approval-rejudge` in yellow until a run ends without a stop.
 

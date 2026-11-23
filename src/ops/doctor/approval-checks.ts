@@ -1,4 +1,5 @@
 import { effectivePolicy, internalParticipantsOf, type ApprovalConfig } from "../../config/approval.js";
+import { REJUDGE_DAILY_LIMIT, type RejudgeHalt } from "../../domain/quote-rejudge.js";
 import type { Finding, OpsStatus } from "../schemas.js";
 import { fail, ok, skip, warn } from "./checks.js";
 
@@ -86,8 +87,8 @@ export function checkSampleBrake(status: OpsStatus | undefined): Finding {
 }
 
 /** What to do after each halt of the approval rejudge (D470). */
-const REJUDGE_FIX: Readonly<Record<string, string>> = {
-  "daily-limit": "the scope used its 500 judge calls of the day (UTC): run groundnote approval rejudge again tomorrow with the --after it named",
+const REJUDGE_FIX: Readonly<Record<RejudgeHalt, string>> = {
+  "daily-limit": `the scope used its ${String(REJUDGE_DAILY_LIMIT)} judge calls of the day (UTC): run groundnote approval rejudge again tomorrow with the --after it named`,
   "budget-half": "the grant service:quote-support spent half its monthly cap, the rest is kept for new proposals: run it again next month, or raise search.reranker.monthly_cap_usd_per_grant",
   budget: "stage c refused the call for a monthly cap (see stage-c-budget): run it again once the cap allows",
   "judge-pending": "proposals were waiting for the live judge, which goes first: run it again after the next memory pass",
@@ -105,7 +106,7 @@ export function checkRejudge(status: OpsStatus | undefined): Finding {
   const message = runs.map((r) => `${r.scope}: ${String(r.supported)} of ${String(r.judged)} judged supported at ${r.finished_at}${r.halted === null ? "" : `, halted (${r.halted})`}`).join("; ");
   const halted = runs.filter((r) => r.halted !== null);
   if (halted.length === 0) return ok("approval-rejudge", message);
-  return warn("approval-rejudge", message, halted.map((r) => `${r.scope}: ${REJUDGE_FIX[r.halted ?? ""] ?? "run it again"}`).join("; "));
+  return warn("approval-rejudge", message, halted.map((r) => `${r.scope}: ${r.halted === null ? "" : REJUDGE_FIX[r.halted]}`).join("; "));
 }
 
 /**

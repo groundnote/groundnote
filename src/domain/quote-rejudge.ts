@@ -12,15 +12,26 @@ export type RejudgeVerdict = "supported" | "partial" | "unsupported" | "failed";
 export const REJUDGE_HALTS = ["daily-limit", "budget-half", "budget", "judge-pending", "support-off"] as const;
 export type RejudgeHalt = (typeof REJUDGE_HALTS)[number];
 
-/**
- * True for the rule `r.id` when the newest answer for its current version and its source's current version is
- * `supported`: then the kept exception `quote-support` falls (D470). An answer for an older version of either counts
- * for nothing, so a newer source version needs the judge again.
- */
-export const QUOTE_SUPPORT_LIFTED = `(SELECT q.verdict FROM quote_rejudge q
+/** Judge calls of the rejudge per scope and UTC day (E-037, option A): some 0.03 USD at most a day and scope. */
+export const REJUDGE_DAILY_LIMIT = 500;
+
+/** The final answer (anything but `failed`) for the rule `r.id`'s current version and its source's current version, if any. */
+const finalAnswer = (verdict: string): string => `EXISTS (SELECT 1 FROM quote_rejudge q
     JOIN current_version v ON v.rule_id = q.rule_id AND v.version = q.rule_version
     JOIN current_source s ON s.id = v.source_id AND s.version = q.source_version
-   WHERE q.rule_id = r.id ORDER BY q.seq DESC LIMIT 1) IS 'supported'`;
+   WHERE q.rule_id = r.id AND ${verdict})`;
+
+/**
+ * True for the rule `r.id` once the judge gave a final answer for its current version and its source's current version
+ * (D470, S2): one draw per pair, only `failed` is asked again (`quote_rejudge_final` holds one such row per pair).
+ */
+export const QUOTE_REJUDGE_FINAL = finalAnswer("q.verdict <> 'failed'");
+
+/**
+ * True for the rule `r.id` when the final answer for its current versions is `supported`: then the kept exception
+ * `quote-support` falls (D470). An answer for an older version of either counts for nothing.
+ */
+export const QUOTE_SUPPORT_LIFTED = finalAnswer("q.verdict = 'supported'");
 
 export function quoteSupportLifted(db: Db, ruleId: string): boolean {
   const row = db.prepare(`SELECT ${QUOTE_SUPPORT_LIFTED} AS lifted FROM rule r WHERE r.id = ?`).get(ruleId) as { lifted: number } | undefined;
