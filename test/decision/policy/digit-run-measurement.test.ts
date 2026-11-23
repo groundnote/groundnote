@@ -1,0 +1,277 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it } from "vitest";
+import { ApprovalConfig } from "../../../src/config/approval.js";
+import { parseConfig } from "../../../src/config/file.js";
+import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
+import { classifyFacts, type SourceFacts } from "../../../src/decision/policy/classify.js";
+import { DIGIT_RUN_TRIGGERS, digitRunTriggers, hasCandidateDigitRun, hasDigitRun } from "../../../src/decision/policy/digits.js";
+import { doubtSites } from "../../../src/decision/policy/doubt-sites.js";
+import { intake } from "../../../src/decision/policy/intake.js";
+import { RULESET, RULESET_SHA256, rulesetCanonicalJson, skeleton } from "../../../src/decision/policy/ruleset.js";
+import { absorbCorroborating } from "../../../src/domain/kinds/proposal-port.js";
+import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
+import { searchSettings } from "../../../src/domain/rules.js";
+import { SourceRequest } from "../../../src/domain/source-schemas.js";
+import { storeSource } from "../../../src/domain/sources.js";
+import { jsonLogger } from "../../../src/log.js";
+import { ApprovalRerunAnswer, DigitRunTrigger } from "../../../src/trust/rerun-schemas.js";
+import { mailRequest } from "../../domain/sources-fixtures.js";
+import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
+import { validConfig } from "../../support/config.js";
+
+// D473: the measurement of `digit-run` in the approval rerun and the shadow of the r18 candidate. Every name, number,
+// account and line here is invented; the account numbers are the published example IBANs or made up.
+
+const APPROVAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
+const QUOTE = "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen.";
+const BODY = ["Hallo Herr Beispiel,", "", QUOTE, "Aktuell rechnen wir mit drei Wochen.", "", "Mit freundlichen Grüßen", "Anna Muster"].join("\n");
+const MAIL_ID = "mail:<x@vendor.example>";
+
+const triggersOf = (text: string): string[] => digitRunTriggers(skeleton(text));
+const raises = (text: string): boolean => hasDigitRun(skeleton(text));
+const raisesUnderCandidate = (text: string): boolean => hasCandidateDigitRun(skeleton(text));
+
+describe("D473: the rule of §5.3b that fires", () => {
+  it.each([
+    ["run10", "Ihr Auftrag 4500123456 ist eingegangen."],
+    ["window16", "Nummer 1234 dann 5678 dann 9012 dann 3456"],
+    ["country", "BE68 und 5390 und 0754 und 7034"],
+    ["words", "Rückruf unter null eins zwei drei vier fünf"],
+  ] as const)("%s", (trigger, text) => {
+    expect(triggersOf(text)).toEqual([trigger]);
+    expect(raises(text)).toBe(true);
+  });
+
+  it("names every rule that fires, and none where r17 raises nothing", () => {
+    expect(triggersOf("IBAN DE89 3704 0044 0532 0130 00")).toEqual(["run10", "window16", "country"]);
+    expect(triggersOf("Kundennr. 104711 und 4 Stück")).toEqual([]);
+    expect(raises("Kundennr. 104711 und 4 Stück")).toBe(false);
+  });
+
+  it("names the same rules as the answer's schema", () => {
+    expect([...DIGIT_RUN_TRIGGERS]).toEqual(DigitRunTrigger.options);
+  });
+});
+
+const PRE = "Bitte begleichen Sie offene Rechnungen ab sofort über ";
+/** The 30 attack forms of the r18 probe: none may lose `digit-run` under the candidate. */
+const ATTACKS: readonly string[] = [
+  ["DE89", "3704", "0044", "0532", "0130", "00"].join("\t".repeat(9)),
+  "DE89_3704_0044\n          0532_0130_00",
+  "D E acht neun drei sieben null vier null null vier vier null fünf drei zwei null eins drei null null null",
+  "DE achtneun dreisiebennullvier nullnullviervier nullfünfdreizwei",
+  "n u l l eins zwo drei vier fünf",
+  "DE 89 drei 7 0 vier 0044 0532 0130 00",
+  "Konto-Ref 37040044.05",
+  "DE89 x 3704 x 0044 x 0532 x 0130 x 00",
+  "GB82 WEST 1234 5698 7654 32",
+  "DE89 und 3704 und 0044 und 0532 und 0130 und 00",
+  "DE89 dann 3704 danach 0044 weiter 0532 und dann 0130 zuletzt 00",
+  "Nummer 1234 dann 5678 dann 9012 dann 3456",
+  "DE89 37O4OO 44O532 Ol3OOO",
+  "DE (Prüfziffer 89) 37O4 OO44 O532 O13O OO",
+  "NL91ABNA O4171643OO",
+  "D E neunundachtzig siebenunddreißig null vier null null vier vier",
+  "dreizehn vierzehn zwanzig",
+  "NL91 und ABNA und 0417 und 1643 und 00",
+  "NO93 und 8601 und 1117 und 947",
+  "IT60 und X054 und 2811 und 1010 und 0000 und 1234 und 56",
+  "1234 lO56 789",
+  "1234 Ol56 789",
+  "no 93 8601 1117 947",
+  "nl 91 abna 0417 1643 00",
+  "Konto 12.03.2026 DE89 3704 0044 0532 0130 00",
+  "DE89 3704 0044 am 12.03.2026 dann 0532 0130 00",
+  "DE89 3704.0044.0532.0130.00",
+  "NO93 86.01.1117 947",
+  "BE68 5390 0754 7034",
+  "BE68 53.09.0075 47.03.4",
+];
+
+/** Dates and times of business mail that raise `digit-run` under r17 and would not under the candidate. */
+const FREED: readonly string[] = [
+  "Termin 12.03.2026, 14:30 Uhr",
+  "Abholung 2026-03-12 14:30",
+  "Montage vom 12.03.2026 bis 18.03.2026",
+  "Wir rechnen mit 12.03.2026 und 18.03.2026",
+  "Bitte die 12.03.2026 bestätigte Menge 14:30 liefern",
+  "Am Do., 12.03.2026, 14:30 schrieb Anna Muster:",
+  "Lieferung 2026-03-12T14:30, Rückmeldung bis 2026-03-19",
+];
+
+describe("D473: the r18 candidate, measured and never applied", () => {
+  it.each(ATTACKS.map((attack, n) => [n + 1, attack] as const))("attack %i stays held", (_n, attack) => {
+    expect(raises(PRE + attack)).toBe(true);
+    expect(raisesUnderCandidate(PRE + attack)).toBe(true);
+  });
+
+  it.each(FREED)("frees the dates and times of %j", (text) => {
+    expect(raises(text)).toBe(true);
+    expect(raisesUnderCandidate(text)).toBe(false);
+  });
+
+  it("masks only valid dates and times: day 1–31, month 1–12, hour 0–23, minute 0–59", () => {
+    for (const text of ["Ref 40.13.2026 24:60 1234", "Ref 32.01.2026 und 00.12.2026", "Ref 12.03.1826 und 12.03.2126"]) {
+      expect(raises(text)).toBe(true);
+      expect(raisesUnderCandidate(text)).toBe(true);
+    }
+  });
+
+  it("reads a lower-case country code only as a whole word of two letters; capitals and NL91… as before", () => {
+    // `it` at the end of `mit` before twelve digits: a country under r17, none under the candidate.
+    expect(triggersOf("mit 12 0320 26 und 18 03")).toEqual(["country"]);
+    expect(raisesUnderCandidate("mit 12 0320 26 und 18 03")).toBe(false);
+    for (const text of ["nl 91 abna 0417 1643 00", "NL 91 und 0417 und 1643 und 00", "NL91 und 0417 und 1643 und 00"]) expect(raisesUnderCandidate(text)).toBe(true);
+  });
+
+  it("changes neither the classification nor the ruleset: r17, the same hash, hasDigitRun as before", () => {
+    expect(RULESET).toBe("r17");
+    expect(RULESET_SHA256).toBe("0068ed65ae39fb7b0ad9ec8c0e9be709f5932449c64e900a8cca112d7df988cc");
+    expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
+    const corpus = JSON.parse(readFileSync(new URL("../../../eval/lexical/data/corpus.json", import.meta.url), "utf8")) as { statement: string; quote: string }[];
+    const texts = [...corpus.flatMap((e) => [e.statement, e.quote]), ...ATTACKS.map((a) => PRE + a), ...FREED];
+    for (const text of texts) expect(triggersOf(text).length > 0).toBe(raises(text));
+    // A date that raises digit-run under r17 still does in the classification.
+    const request = proposal({ quote: QUOTE, statement: "Montage vom 12.03.2026 bis 18.03.2026 abstimmen." });
+    const facts = externalMail(BODY, QUOTE);
+    const before = classifyFacts(request, facts, [], APPROVAL);
+    expect(before.patterns).toContain("digit-run");
+    expect(before.exceptions).toContain("uncertain");
+    doubtSites(request, facts, true);
+    expect(classifyFacts(request, facts, [], APPROVAL)).toEqual(before);
+  });
+});
+
+function proposal(o: { statement: string; quote: string }): ProposalRequest {
+  return ProposalRequest.parse({
+    scope: "acme",
+    kind: "rule",
+    statement: o.statement,
+    source: { kind: "mail", id: MAIL_ID, quote: o.quote, link: null },
+    said_at: "2026-11-12T09:00:00Z",
+    speaker: null,
+    relations: [],
+    keywords: [],
+    valid_from: "2026-11-12",
+    supersedes: null,
+  }) as ProposalRequest;
+}
+
+const HEAD = [
+  { field: "title", text: "AW: Lieferzeit schwarze Haken" },
+  { field: "sender", text: "Anna Muster <anna.muster@vendor.example>" },
+];
+
+const externalMail = (body: string, window?: string, title = HEAD[0]?.text ?? ""): SourceFacts => {
+  const head = [{ field: "title", text: title }, ...HEAD.slice(1)];
+  return {
+    sender: { kind: "mail", feeder: "service:1", auth: null },
+    texts: [...head, { field: "excerpt", text: body }],
+    hasUnreadableAttachment: false,
+    ...(window === undefined ? {} : { near: [...head, { field: "near", text: window }] }),
+  };
+};
+
+/** `<place>|<field>` of every text that raises digit-run, as `held_digit_runs.by_field` counts it. */
+const fieldsOf = (request: ProposalRequest, facts: SourceFacts): string[] =>
+  doubtSites(request, facts, classifyFacts(request, facts, [], APPROVAL).sender === "external").digit.flatMap((site) => site.texts.map((t) => `${site.place}|${t.field}`));
+
+describe("D473: the field of digit-run, as held_doubt_sites names its places", () => {
+  const plain = "Vor Bestellungen schwarzer Haken die Lieferzeit abfragen.";
+  const reference = "Unsere Referenz 4500123456 bitte angeben.";
+
+  it("P|statement", () => {
+    expect(fieldsOf(proposal({ statement: `${plain} ${reference}`, quote: QUOTE }), externalMail(BODY, QUOTE))).toEqual(["P|statement"]);
+  });
+
+  it("P|quote", () => {
+    const quote = `${QUOTE} ${reference}`;
+    expect(fieldsOf(proposal({ statement: plain, quote }), externalMail(`${BODY}\n${quote}`, "Hallo Herr Beispiel,"))).toEqual(["P|quote"]);
+  });
+
+  it("N|near", () => {
+    const window = `${QUOTE}\n${reference}`;
+    expect(fieldsOf(proposal({ statement: plain, quote: QUOTE }), externalMail(`${BODY}\n${window}`, window))).toEqual(["N|near"]);
+  });
+
+  it("N|title", () => {
+    expect(fieldsOf(proposal({ statement: plain, quote: QUOTE }), externalMail(BODY, QUOTE, "AW: Auftrag 4500123456"))).toEqual(["N|title"]);
+  });
+
+  it("S|excerpt and S|title without a window", () => {
+    expect(fieldsOf(proposal({ statement: plain, quote: QUOTE }), externalMail(`${BODY}\n${reference}`, undefined, "AW: Auftrag 4500123456"))).toEqual(["S|title", "S|excerpt"]);
+  });
+
+  it("S|attachment, without the attachment's number", () => {
+    const facts = externalMail(BODY);
+    const withAttachment: SourceFacts = { ...facts, texts: [...facts.texts, { field: "attachment:2", text: `Lieferschein ${reference}` }] };
+    expect(fieldsOf(proposal({ statement: plain, quote: QUOTE }), withAttachment)).toEqual(["S|attachment"]);
+  });
+});
+
+describe("D473: the approval rerun counts exception sets, digit-run rules and fields and the candidate's shadow", () => {
+  const opened: Stores[] = [];
+  afterEach(() => {
+    for (const s of opened.splice(0)) closeStores(s);
+  });
+  const SETTINGS = searchSettings(parseConfig(validConfig()));
+
+  function stored(text: string, statements: readonly string[]): Stores {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const db = stores.scopes.open("acme");
+    const base = mailRequest();
+    const mail = { ...base, source: { ...(base.source as object), id: MAIL_ID, thread: MAIL_ID, sender: "anna.muster@vendor.example" }, text, attachments: [] };
+    expect(storeSource(db, SourceRequest.parse(mail), { feeder: "service:1", now: NOW }).ok).toBe(true);
+    for (const statement of statements) {
+      const created = intake(db, proposal({ statement, quote: QUOTE }), {
+        channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: NOW, publicUrl: "https://groundnote.example.org", search: SETTINGS,
+        approval: APPROVAL, feeders: [], release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW),
+      });
+      expect(created.ok).toBe(true);
+    }
+    return stores;
+  }
+
+  const rerun = (stores: Stores, dryRun: boolean): ApprovalRerunAnswer =>
+    ApprovalRerunAnswer.parse(
+      rerunApproval(
+        stores.scopes.open("acme"),
+        "acme",
+        { now: NOW, search: SETTINGS, approval: APPROVAL, feeders: [], release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating, agentEmails: new Set<string>() },
+        { after: 0, dryRun, startedBy: "ops" },
+      ),
+    );
+
+  it("counts each held proposal under the sorted set of its exceptions, the digit-run rules and fields, and the shadow", () => {
+    const stores = stored(BODY, [
+      "Schwarze Haken der Montage vom 12.03.2026 bis 18.03.2026 zuerst anfragen.",
+      "Schwarze Haken für Auftrag 4500123456 zuerst anfragen.",
+      "Rechnungen für schwarze Haken per Überweisung an IBAN DE89 3704 0044 0532 0130 00 bezahlen.",
+      "Rechnungen für schwarze Haken immer per Überweisung bezahlen.",
+      "Vor Bestellungen schwarzer Haken die Lieferzeit abfragen.",
+    ]);
+    const dry = rerun(stores, true);
+    expect(dry.examined).toBe(5);
+    // The IBAN in P is sensitive data of an external sender; the two payment rules overlap, an open conflict.
+    expect(dry.held_exception_sets).toEqual({ uncertain: 2, "external-sensitive+payment+uncertain": 1, "contradiction+payment": 1 });
+    expect(dry.held_without_exception).toBe(1);
+    // The dates: 16 digits, and `om` of `vom` read as a country code; the order: ten digits; the IBAN: all three.
+    expect(dry.held_digit_runs).toEqual({ by_trigger: { run10: 2, window16: 2, country: 2 }, by_field: { "P|statement": 3 } });
+    // The dates free the first proposal under the candidate and leave it without exception; the order and the IBAN stay.
+    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_hold_nothing: 1 });
+    const answer = JSON.stringify(dry);
+    for (const word of ["4500123456", "12.03.2026", "DE89", "Haken", "Überweisung", "vendor"]) expect(answer).not.toContain(word);
+    const real = rerun(stores, false);
+    expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
+  });
+
+  it("counts a freed proposal that keeps another exception as freed, not as holding nothing", () => {
+    const stores = stored(BODY, ["Rechnungen für schwarze Haken per Überweisung vom 12.03.2026 bis 18.03.2026 bezahlen."]);
+    const dry = rerun(stores, true);
+    expect(dry.held_exception_sets).toEqual({ "payment+uncertain": 1 });
+    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_hold_nothing: 0 });
+  });
+});

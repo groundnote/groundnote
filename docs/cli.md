@@ -349,8 +349,19 @@ window around the quote, `S` the source beyond it), e.g. `foreign-letter|U+0142|
 page and the rest as `<doubt>|other|<source kind>|<place>`; a character of a script other than Latin, Common, Inherited
 and the look-alike scripts by its script alone, e.g. `foreign-letter|Han|mail|S`; `digit-run` per source kind, place and
 window, e.g. `digit-run|mail|S|no-window`; sites that cannot be read as `<doubt>|<source kind>|unread`. Code points,
-script names and counts only, never text. Without `--json` these are the lines `now held
-<n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>` and `now held <n>: doubt site <key>`.
+script names and counts only, never text. Three counters measure `digit-run` before a ruleset `r18` (D473):
+`held_exception_sets` counts each held proposal once under the sorted set of its exceptions joined by `+`, e.g.
+`uncertain` or `external-sensitive+uncertain`, so `uncertain` alone says how many only a doubt holds;
+`held_digit_runs` counts the proposals with `digit-run` per rule (`by_trigger`: `run10` ten digits in a row, `window16`
+sixteen digits in 120 characters, `country` a country code with twelve digits in its window, `words` six digit words)
+and per field (`by_field`: `<P|N|S>|<field>`, e.g. `P|quote`, `N|near`, `N|title`, `S|attachment`); `digit_run_shadow`
+counts what a candidate for `r18` would change (`would_free`: no text would raise `digit-run` once valid dates
+`TT.MM.(19|20)JJ`, `JJJJ-MM-TT` and times `hh:mm` are masked and a lower-case country code counts only as a whole word of
+two letters; `would_hold_nothing`: of these, those left without any exception). The candidate is measured, never
+applied: the classification stays `r17`. Field names and counts only. Without `--json` these are the lines `now held
+<n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>`, `now held <n>: doubt site <key>`,
+`now held <n>: exceptions <set>`, `now held <n>: digit-run rule <rule>`, `now held <n>: digit-run field <field>` and
+`r18 candidate (measured, not applied): <n> would lose digit-run, <m> of them no exception left`.
 The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
 expire before the rerun reads it.
 

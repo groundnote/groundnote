@@ -4,8 +4,8 @@ import type { Logger } from "../../log.js";
 import { sourceKindOf } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
-import type { Classification, ClassifiedRead } from "./classify.js";
-import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys } from "./doubt-sites.js";
+import type { Classification, ClassifiedRead, DoubtId } from "./classify.js";
+import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys, type DoubtSites } from "./doubt-sites.js";
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
@@ -71,6 +71,9 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     held_without_exception: 0,
     held_patterns: {},
     held_doubt_sites: {},
+    held_exception_sets: {},
+    held_digit_runs: { by_trigger: {}, by_field: {} },
+    digit_run_shadow: { would_free: 0, would_hold_nothing: 0 },
     next_after: null,
   };
   const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
@@ -129,6 +132,10 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
  */
 function countCurrent(answer: ApprovalRerunAnswer, classification: Classification): void {
   if (classification.exceptions.length === 0) answer.held_without_exception += 1;
+  else {
+    const set = [...classification.exceptions].sort().join("+");
+    answer.held_exception_sets[set] = (answer.held_exception_sets[set] ?? 0) + 1;
+  }
   for (const exception of classification.exceptions) answer.held_exceptions[exception] = (answer.held_exceptions[exception] ?? 0) + 1;
   for (const pattern of new Set(classification.patterns)) answer.held_patterns[pattern] = (answer.held_patterns[pattern] ?? 0) + 1;
 }
@@ -154,18 +161,52 @@ function countDoubtSites(classified: ClassifiedRead, answer: ApprovalRerunAnswer
   const doubts = SITED_DOUBTS.filter((doubt) => raised.has(doubt));
   if (doubts.length === 0) return;
   const kind = request.source.kind;
-  const keys = (facts === null ? null : readSites(classified, facts, page)) ?? doubts.map((doubt) => `${doubt}|${kind}|unread`);
+  const sites = facts === null ? null : readSites(classified, facts, page);
+  const keys = sites === null ? doubts.map((doubt) => `${doubt}|${kind}|unread`) : siteKeys(sites, kind, raised, page.named);
   for (const key of keys) answer.held_doubt_sites[key] = (answer.held_doubt_sites[key] ?? 0) + 1;
+  if (sites !== null && raised.has("digit-run")) countDigitRuns(sites, classification, answer);
 }
 
-function readSites({ classification, request }: ClassifiedRead, facts: NonNullable<ClassifiedRead["facts"]>, page: SitePage): string[] | null {
+function readSites({ classification, request }: ClassifiedRead, facts: NonNullable<ClassifiedRead["facts"]>, page: SitePage): DoubtSites | null {
   try {
-    const sites = doubtSites(request, facts, classification.sender === "external", page.memo);
-    return siteKeys(sites, request.source.kind, new Set(classification.patterns), page.named);
+    return doubtSites(request, facts, classification.sender === "external", page.memo);
   } catch (error) {
     page.log.error("doubt-sites-error", { name: error instanceof Error ? error.name : "unknown" });
     return null;
   }
+}
+
+/** Every doubt id, so that a new one cannot be missed by `heldOnlyByDigitRun`. */
+const DOUBT_IDS: Record<DoubtId, true> = {
+  "scan-truncated": true,
+  "non-ascii-digits": true,
+  "mixed-script": true,
+  "combining-mark": true,
+  "foreign-letter": true,
+  "amount-words": true,
+  "digit-run": true,
+  "attachment-unreadable": true,
+  "classifier-error": true,
+};
+const OTHER_DOUBTS: ReadonlySet<string> = new Set(Object.keys(DOUBT_IDS).filter((doubt) => doubt !== "digit-run"));
+
+/** Whether the classification would raise no mandatory exception without `digit-run`: `uncertain` alone, and for it no other doubt. */
+const heldOnlyByDigitRun = (classification: Classification): boolean =>
+  classification.exceptions.every((exception) => exception === "uncertain") && !classification.patterns.some((pattern) => OTHER_DOUBTS.has(pattern));
+
+/**
+ * The measurement of `digit-run` (D473) on the sites `countDoubtSites` read: per rule of §5.3b and per field each key once
+ * a proposal, and the r18 candidate as a shadow that decides nothing. A proposal counts as freed only where every text
+ * that raises `digit-run` under `r17` would raise it no more.
+ */
+function countDigitRuns(sites: DoubtSites, classification: Classification, answer: ApprovalRerunAnswer): void {
+  const { by_trigger: byTrigger, by_field: byField } = answer.held_digit_runs;
+  const texts = sites.digit.flatMap((site) => site.texts.map((text) => ({ ...text, place: site.place })));
+  for (const trigger of new Set(texts.flatMap((text) => text.triggers))) byTrigger[trigger] = (byTrigger[trigger] ?? 0) + 1;
+  for (const field of new Set(texts.map((text) => `${text.place}|${text.field}`))) byField[field] = (byField[field] ?? 0) + 1;
+  if (texts.length === 0 || texts.some((text) => text.candidate)) return;
+  answer.digit_run_shadow.would_free += 1;
+  if (heldOnlyByDigitRun(classification)) answer.digit_run_shadow.would_hold_nothing += 1;
 }
 
 /**
