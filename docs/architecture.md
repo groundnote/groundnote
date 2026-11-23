@@ -2008,7 +2008,8 @@ matched_on, matched_terms, same_source, same_batch}`, at most 3, best first. `sc
 similarity of the stemmed statement terms, 0–1. `matched_on` ⊆ `same-quote`, `same-source`,
 `same-batch`, `similar-statement`, `shared-keywords`, `shared-relation`. Reported only with an equal
 quote, or `score ≥ 0.6`, or `score ≥ 0.35` plus a shared keyword, relation or source. Candidates are
-stage a's and every other rule of the same source. `same_batch`: the caller's own grant filed it in
+stage a's and every other rule of the same source; a stage-a hit whose head is erased is none, also when the hit is on
+the rule that head superseded (D473). `same_batch`: the caller's own grant filed it in
 the last 6 hours. Statements stay foreign text; without `read` the list stays empty.
 
 **Order (overrides 6.3).** `supersedes` is checked before the quote: a refusal after a found quote would

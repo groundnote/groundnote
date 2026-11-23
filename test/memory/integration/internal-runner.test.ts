@@ -8,11 +8,10 @@ import { jsonLogger } from "../../../src/log.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { extractionSettingsOf, memoryRuntime } from "../../../src/memory/runtime.js";
 import { searchSettings } from "../../../src/domain/rules.js";
-import { describeTarget, purgeInTransaction } from "../../../src/redaction/purge.js";
+import { redact } from "../../../src/redaction/redact.js";
 import { duplicateCandidates } from "../../../src/search/duplicates.js";
 import { resolveOptions } from "../../../src/search/lexical/options.js";
 import { validConfig } from "../../support/config.js";
-import { tombstone } from "../../support/redaction.js";
 import { addRule, supersede } from "../../search/support.js";
 import { closeStores, openStores, tempDir, type Stores } from "../../support/db.js";
 import { MODEL, seedMeeting, SEGMENTS, SOURCE } from "../extraction/setup.js";
@@ -159,8 +158,8 @@ describe("a supersede chain whose head was erased, through the runtime read port
   const OLD = "Die Preisliste geht immer freitags an den Einkauf.";
   const NEW = "Die Preisliste geht ab sofort donnerstags an den Einkauf.";
 
-  /** Rule A superseded by rule B, both on the words of the meeting; B erased through the redaction path if asked. */
-  function chain(erase: boolean) {
+  /** Rule A superseded by rule B, both on the words of the meeting; B erased through `redact`, the erasure's entry point, if asked. */
+  async function chain(erase: boolean) {
     const stores = openStores(tempDir("groundnote-erased-head-"));
     opened.push(stores);
     stores.scopes.create("acme");
@@ -169,18 +168,17 @@ describe("a supersede chain whose head was erased, through the runtime read port
     const a = addRule(db, { status: "confirmed", statement: OLD, keywords: ["preisliste", "einkauf"], validFrom: "2026-01-05" });
     const b = addRule(db, { status: "confirmed", statement: NEW, keywords: ["preisliste", "einkauf"], validFrom: "2026-03-02", supersedes: a });
     supersede(db, a, b, "2026-03-01");
-    if (erase) {
-      db.transaction(() => {
-        const purged = describeTarget(db, `rule/${b}`);
-        tombstone(db, `rule/${b}`);
-        purgeInTransaction(db, [purged], { lexical: resolveOptions({}) });
-      })();
-    }
     const config = parseConfig({
       ...validConfig(),
       scopes: [{ name: "acme", providers_allowed: ["anthropic"] }],
       memory: { extraction: { enabled: true, runner: "internal", model: MODEL, api_key_env: KEY, price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } } },
     });
+    if (erase) {
+      await redact(
+        { ops: stores.ops, scopes: stores.scopes, lexical: resolveOptions({}), backup: config.backup, log: jsonLogger(() => undefined), now: () => AT },
+        { scope: "acme", targets: [`rule/${b}`], category: "erasure-request", rotateKey: false, decidedBy: "person:1", decidedByIdentity: "anna@example.org", channel: "approval", audit: () => undefined },
+      );
+    }
     const bodies: string[] = [];
     const fetch = (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       bodies.push(typeof init?.body === "string" ? init.body : "");
@@ -194,14 +192,14 @@ describe("a supersede chain whose head was erased, through the runtime read port
     return { memory, bodies, job, candidates, a, b };
   }
 
-  it("the runtime's candidate search resolves the hit on A to B, and once B is erased to nothing, not back to A", () => {
-    const kept = chain(false);
+  it("the runtime's candidate search resolves the hit on A to B, and once B is erased to nothing, not back to A", async () => {
+    const kept = await chain(false);
     expect(kept.candidates()).toEqual([kept.b]);
-    expect(chain(true).candidates()).toEqual([]);
+    expect((await chain(true)).candidates()).toEqual([]);
   });
 
   it("without the erasure, the hit on A resolves to B and B goes into the pack", async () => {
-    const s = chain(false);
+    const s = await chain(false);
     await s.memory.tick();
     expect(s.bodies).toHaveLength(1);
     expect(s.bodies[0]).toContain(`rule/${s.b}@`);
@@ -209,7 +207,7 @@ describe("a supersede chain whose head was erased, through the runtime read port
   });
 
   it("with B erased, the claim holds neither B nor A in its place, the window goes out once and the job ends instead of circling", async () => {
-    const s = chain(true);
+    const s = await chain(true);
     await s.memory.tick();
     await s.memory.tick();
     await s.memory.tick();
