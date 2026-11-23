@@ -8,6 +8,7 @@ import type { SearchSettings } from "../search/search.js";
 import { isStopword } from "../search/stopwords.js";
 import { tokenize } from "../search/terms.js";
 import { ruleRef } from "./ids.js";
+import { redactedIds } from "./redacted.js";
 import { normalizeQuote } from "./quote-check.js";
 import type { ProposalRequest } from "./proposal-schemas.js";
 import { RuleRef } from "./schemas.js";
@@ -82,9 +83,11 @@ export function reportDuplicates(db: Db, request: ProposalRequest, exclude: stri
   const visibility: Visibility = { today: todayIn(search.zone, now), asOf: null, includeProposals: true };
   const candidates = new Map<string, VersionRow>();
   for (const c of duplicateCandidates(db, request, [exclude], search, now, STAGE_A_CANDIDATES)) candidates.set(c.row.rule_id, c.row);
+  // As in `duplicateCandidates`: an erased head is no candidate, whether the row is its own or one it superseded (D473).
+  const erased = redactedIds(db, "rule");
   for (const row of sameSourceRows(db, sourceId, exclude)) {
     const head = resolveHead(db, row, visibility);
-    if (head !== null && head.rule_id !== exclude) candidates.set(head.rule_id, head);
+    if (head !== null && head.rule_id !== exclude && !erased.has(head.rule_id)) candidates.set(head.rule_id, head);
   }
 
   const wanted = stemsOf(request.statement, search.languages);
