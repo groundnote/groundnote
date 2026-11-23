@@ -18,7 +18,7 @@ import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
 import { BATCH_PRICE_FACTOR, extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
-import { targetsSendable } from "../domain/redacted.js";
+import { redactedIds, targetsSendable } from "../domain/redacted.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
 import { chargeOf } from "./usage.js";
@@ -233,7 +233,15 @@ export class ExtractionService {
       if (finish(db, row.id, { state: "empty" }, this.deps.now(), false, lease)) this.retire(scope, row);
       return null;
     }
-    const rendered = built.windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
+    // The read port leaves erased rules out; one erased while the packs were awaited is left out here, so no claim carries
+    // it and a job `withdrawnBeforeSend` released for it is never built with it again (D473).
+    const erased = redactedIds(db, "rule");
+    const kept = (entry: { ref: string }): boolean => !erased.has(entry.ref.replace(/^rule\//u, "").replace(/@\d+$/u, ""));
+    const windows = built.windows.map((w) => ({
+      ...w,
+      pack: { ...w.pack, candidates: w.pack.candidates.filter(kept), previous: w.pack.previous === null ? null : { ...w.pack.previous, entries: w.pack.previous.entries.filter(kept) } },
+    }));
+    const rendered = windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
     const schema = outputSchema();
     const need = promptNeed(
       rendered.map((w) => w.prompt),
@@ -265,7 +273,7 @@ export class ExtractionService {
       if (until === null) return null;
       db.prepare("UPDATE extraction_job SET granted_tokens = ? WHERE id = ?").run(maxTokens, row.id);
       db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
-      for (const { pack, bounds } of built.windows) {
+      for (const { pack, bounds } of windows) {
         const refs = [...pack.candidates.map((c) => c.ref), ...(pack.previous?.entries.map((e) => e.ref) ?? [])];
         insert.run(row.id, row.source_id, bounds.index, bounds.count, bounds.first, bounds.last, JSON.stringify(refs), JSON.stringify(pack.participants.map((p) => ({ n: p.n, entity: p.entity }))));
       }

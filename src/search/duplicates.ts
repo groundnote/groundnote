@@ -1,4 +1,5 @@
 import type { Db } from "../db/connection.js";
+import { redactedIds } from "../domain/redacted.js";
 import { todayIn } from "../domain/time.js";
 import { resolveHead, type Visibility } from "./filter.js";
 import { buildMatch } from "./fts-query.js";
@@ -61,10 +62,13 @@ export function duplicateCandidates(
     includeProposals: true,
   });
   const excluded = new Set<string>(exclude);
+  // An erased rule has no index rows, but a hit on the rule it superseded still resolves to it (`superseded_by` stays):
+  // such a head is no candidate, and the hit does not fall back to the rule it replaced (D473).
+  const erased = redactedIds(db, "rule");
   const heads = new Map<string, DuplicateCandidate>();
   for (const hit of stage.hits) {
     const head = resolveHead(db, hit.row, visibility);
-    if (head === null || excluded.has(head.rule_id) || expired(db, head)) continue;
+    if (head === null || excluded.has(head.rule_id) || erased.has(head.rule_id) || expired(db, head)) continue;
     const seen = heads.get(head.rule_id);
     if (seen !== undefined) {
       seen.coverage = maxOrNull(seen.coverage, hit.coverage);

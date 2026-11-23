@@ -7,9 +7,15 @@ import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { jsonLogger } from "../../../src/log.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { extractionSettingsOf, memoryRuntime } from "../../../src/memory/runtime.js";
+import { searchSettings } from "../../../src/domain/rules.js";
+import { describeTarget, purgeInTransaction } from "../../../src/redaction/purge.js";
+import { duplicateCandidates } from "../../../src/search/duplicates.js";
+import { resolveOptions } from "../../../src/search/lexical/options.js";
 import { validConfig } from "../../support/config.js";
+import { tombstone } from "../../support/redaction.js";
+import { addRule, supersede } from "../../search/support.js";
 import { closeStores, openStores, tempDir, type Stores } from "../../support/db.js";
-import { MODEL, seedMeeting, SOURCE } from "../extraction/setup.js";
+import { MODEL, seedMeeting, SEGMENTS, SOURCE } from "../extraction/setup.js";
 
 const opened: Stores[] = [];
 afterEach(() => {
@@ -146,5 +152,71 @@ describe("open Message Batches after the switch went off (D415, review R1/S1)", 
   it("refuses to start without the key while a scope file holds an open batch, naming the scope", () => {
     const s = withOpenBatch({ enabled: true }, () => undefined);
     expect(() => s.start()).toThrow(/extraction-batch-key-missing: scope\(s\) acme hold open Message Batches/);
+  });
+});
+
+describe("a supersede chain whose head was erased, through the runtime read port (D473, R6/S3)", () => {
+  const OLD = "Die Preisliste geht immer freitags an den Einkauf.";
+  const NEW = "Die Preisliste geht ab sofort donnerstags an den Einkauf.";
+
+  /** Rule A superseded by rule B, both on the words of the meeting; B erased through the redaction path if asked. */
+  function chain(erase: boolean) {
+    const stores = openStores(tempDir("groundnote-erased-head-"));
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const db = stores.scopes.open("acme");
+    seedMeeting(db);
+    const a = addRule(db, { status: "confirmed", statement: OLD, keywords: ["preisliste", "einkauf"], validFrom: "2026-01-05" });
+    const b = addRule(db, { status: "confirmed", statement: NEW, keywords: ["preisliste", "einkauf"], validFrom: "2026-03-02", supersedes: a });
+    supersede(db, a, b, "2026-03-01");
+    if (erase) {
+      db.transaction(() => {
+        const purged = describeTarget(db, `rule/${b}`);
+        tombstone(db, `rule/${b}`);
+        purgeInTransaction(db, [purged], { lexical: resolveOptions({}) });
+      })();
+    }
+    const config = parseConfig({
+      ...validConfig(),
+      scopes: [{ name: "acme", providers_allowed: ["anthropic"] }],
+      memory: { extraction: { enabled: true, runner: "internal", model: MODEL, api_key_env: KEY, price: { input_usd_per_mtok: 3, output_usd_per_mtok: 15 } } },
+    });
+    const bodies: string[] = [];
+    const fetch = (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      bodies.push(typeof init?.body === "string" ? init.body : "");
+      return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify({ nothing_found: true }) }], usage: { input_tokens: 10, output_tokens: 2 } }), { status: 200 }));
+    };
+    const memory = memoryRuntime({ config, feederSecrets: new Map(), ops: stores.ops, scopes: stores.scopes, rerank: null, secret: (name) => (name === KEY ? "k".repeat(40) : undefined), fetch, now: () => AT, log: jsonLogger(() => undefined), tokenVault: memoryVault() });
+    new ExtractionListener(memory.extractionSettings, () => AT).stored(db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const job = (): unknown => db.prepare("SELECT state, attempts FROM extraction_job").get();
+    const candidates = (): string[] =>
+      duplicateCandidates(db, { statement: SEGMENTS.map((x) => x.text).join(" "), keywords: [] }, [], searchSettings(config), AT, 20).map((c) => c.row.rule_id);
+    return { memory, bodies, job, candidates, a, b };
+  }
+
+  it("the runtime's candidate search resolves the hit on A to B, and once B is erased to nothing, not back to A", () => {
+    const kept = chain(false);
+    expect(kept.candidates()).toEqual([kept.b]);
+    expect(chain(true).candidates()).toEqual([]);
+  });
+
+  it("without the erasure, the hit on A resolves to B and B goes into the pack", async () => {
+    const s = chain(false);
+    await s.memory.tick();
+    expect(s.bodies).toHaveLength(1);
+    expect(s.bodies[0]).toContain(`rule/${s.b}@`);
+    expect(s.bodies[0]).not.toContain(OLD);
+  });
+
+  it("with B erased, the claim holds neither B nor A in its place, the window goes out once and the job ends instead of circling", async () => {
+    const s = chain(true);
+    await s.memory.tick();
+    await s.memory.tick();
+    await s.memory.tick();
+    expect(s.bodies).toHaveLength(1);
+    expect(s.bodies[0]).not.toContain(`rule/${s.b}`);
+    expect(s.bodies[0]).not.toContain(`rule/${s.a}`);
+    expect(s.bodies[0]).not.toContain(OLD);
+    expect(s.job()).toEqual({ state: "empty", attempts: 0 });
   });
 });

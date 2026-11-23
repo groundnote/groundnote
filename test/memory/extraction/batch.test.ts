@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { BATCH_PRICE_FACTOR, listCostUsd, priceOf, reservationsUsd } from "../../../src/config/memory/index.js";
 import type { Db } from "../../../src/db/connection.js";
-import { hasTombstone, readSourceVersion } from "../../../src/domain/source-read.js";
+import { readSourceVersion } from "../../../src/domain/source-read.js";
 import { ANTHROPIC_BATCHES_URL, anthropicBatchClient } from "../../../src/extraction/anthropic-batch.js";
 import { BatchRunner, batchHealth } from "../../../src/extraction/batch.js";
 import { inputFactorOf, claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
@@ -225,15 +225,17 @@ describe("an erasure between the batch's claim and its POST (D473)", () => {
   it("a candidate rule erased after the claim: nothing is uploaded, the job is released unbooked, and a new claim builds it without the rule", async () => {
     const api = setup();
     const candidate = { ref: "rule/acme-0001@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zu den Ösen.", said_at: "2026-03-01T10:00:00Z" };
-    // the read port leaves an erased rule out, as the runtime's does
-    w.entries.candidates = () => Promise.resolve([candidate].filter((c) => !hasTombstone(w.db, c.ref.replace(/@\d+$/u, ""))));
+    // a read port that still returns the rule after its erasure: the claim leaves it out itself
+    w.entries.candidates = () => Promise.resolve([candidate]);
     await runnerWith(api, erasingAfterClaim("rule/acme-0001")).tick();
     expect(api.count("POST batches")).toBe(0);
     expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "batch", attempts: 0, outcome: null });
     expect(usageOf(w.db).n).toBe(0);
-    const [again] = await w.service.claimBatch("acme", "batch", 1);
-    expect(again?.windows.flatMap((x) => x.pack.candidates)).toEqual([]);
-    expect(again?.windows.some((x) => x.prompt.user.includes(candidate.statement))).toBe(false);
+    // the next claim is built without the rule and goes up instead of being released again
+    await runnerWith(api, w.service).tick();
+    expect(api.count("POST batches")).toBe(1);
+    expect(JSON.stringify([...api.batches.values()].map((b) => b.requests))).not.toContain(candidate.statement);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched", lane: "batch", attempts: 0 });
   });
 
   it("takes the erased job out before the upload: it ends skipped(source-redacted) unbooked, the other goes", async () => {

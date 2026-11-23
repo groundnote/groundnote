@@ -17,7 +17,6 @@ import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
 import { tombstone } from "../../support/redaction.js";
-import { hasTombstone } from "../../../src/domain/source-read.js";
 import { HttpJobSource } from "../../../src/extraction/http-jobs.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, world, type World } from "./setup.js";
 import { outputSchema, renderPrompt, unwrapAnswer, withRemedy, wrappedSchema } from "../../../src/extraction/prompt.js";
@@ -177,8 +176,8 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     worlds.push(w);
     const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(1900)}` });
     const candidate = { ref: "rule/acme-0001@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zu den Ösen.", said_at: "2026-03-01T10:00:00Z" };
-    // the read port leaves an erased rule out, as the runtime's does
-    w.entries.candidates = () => Promise.resolve([candidate].filter((c) => !hasTombstone(w.db, c.ref.replace(/@\d+$/u, ""))));
+    // a read port that still returns the rule after its erasure: the claim leaves it out itself
+    w.entries.candidates = () => Promise.resolve([candidate]);
     seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
     const prompts: RenderedPrompt[] = [];
@@ -195,9 +194,13 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(w.db.prepare("SELECT state, attempts, outcome FROM extraction_job").get()).toEqual({ state: "queued", attempts: 0, outcome: null });
     expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(10);
     expect(w.db.prepare("SELECT count(*) FROM extraction_claim").pluck().get()).toBe(0);
-    const [again] = await w.service.claim({ runner: "internal", scopes: ["acme"], limit: 1 });
-    expect(again?.windows.flatMap((x) => x.pack.candidates)).toEqual([]);
-    expect(again?.windows.some((x) => x.prompt.user.includes(candidate.statement))).toBe(false);
+    // the next claim is built without the rule and runs to its end instead of being released again
+    const runner = new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log });
+    expect(await runner.tick(1)).toBe(1);
+    expect(prompts.length).toBeGreaterThan(2);
+    expect(prompts.slice(1).some((p) => p.user.includes(candidate.statement))).toBe(false);
+    expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
+    expect(await runner.tick(1)).toBe(0);
   });
 
   it("a job source without withdrawnBeforeSend, as the external runner's, still sends every window after an erasure; deliver ends it skipped (D473, contract unchanged)", async () => {

@@ -5,6 +5,7 @@ import { ExtractionService } from "../../../src/extraction/service.js";
 import { jsonLogger } from "../../../src/log.js";
 import { kindsPort } from "../kinds/fixture.js";
 import { insert } from "../../support/db.js";
+import { tombstone } from "../../support/redaction.js";
 import { commitment, MODEL, result, seedMeeting, SEGMENTS, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
 
 /**
@@ -202,5 +203,29 @@ describe("from delivery through the real port (D410)", () => {
     expect(await service.claim({ runner: "mini", scopes: ["acme"], limit: 1 })).toEqual([]);
     expect(w.db.prepare("SELECT by_rule_id, cause, source_version FROM proposal_replaced WHERE rule_id = ?").get(oldId)).toEqual({ by_rule_id: null, cause: "source-version", source_version: 2 });
     expect(w.db.prepare("SELECT count(*) FROM proposal_key").pluck().get()).toBe(0);
+  });
+});
+
+describe("a rule of the previous version's entries erased between claim and send (D473)", () => {
+  it("withdrawnBeforeSend releases the job unbooked, and the next claim builds the previous entries without the rule", async () => {
+    const w = setup();
+    const first = await claimOne(w);
+    await deliver(w, first, result());
+    newVersion(w);
+    for (const segment of [...SEGMENTS, { n: 3, start_s: 30, speaker: "Anna Beispiel", text: "Danke, dann warte ich bis Freitag darauf." }]) insert(w.db, "source_version_segment", { source_id: SOURCE, version: 2, ...segment });
+    w.db.prepare("INSERT INTO source_participant (source_id, version, n, name, address) SELECT source_id, 2, n, name, address FROM source_participant WHERE source_id = ? AND version = 1").run(SOURCE);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 2, extract: true });
+    const entry = { ref: "rule/acme-0099@1", kind: "rule" as const, statement: "Erfundene Regel aus der ersten Fassung.", said_at: "2026-03-12T09:00:00Z" };
+    w.entries.sourceList = [entry];
+    const nothing: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
+    const job = await claimOne(w);
+    expect(job.windows.flatMap((x) => x.pack.previous?.entries ?? []).map((e) => e.ref)).toEqual([entry.ref]);
+    expect(w.service.withdrawnBeforeSend(job, nothing)).toBeNull();
+    tombstone(w.db, "rule/acme-0099");
+    expect(w.service.withdrawnBeforeSend(job, nothing)).toBe("rule-redacted");
+    expect(w.db.prepare("SELECT state, attempts FROM extraction_job WHERE source_version = 2").get()).toEqual({ state: "queued", attempts: 0 });
+    const again = await claimOne(w);
+    expect(again.windows.flatMap((x) => x.pack.previous?.entries ?? [])).toEqual([]);
+    expect(w.service.withdrawnBeforeSend(again, nothing)).toBeNull();
   });
 });
