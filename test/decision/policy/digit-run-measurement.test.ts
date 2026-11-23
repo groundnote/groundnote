@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
-import { classifyFacts, textPatterns, type SourceFacts } from "../../../src/decision/policy/classify.js";
+import { DETAIL_TEXT_FIELDS } from "../../../src/contracts/kinds.js";
+import { classifyFacts, readSourceFacts, SPEAKER_LABEL, textPatterns, type SourceFacts } from "../../../src/decision/policy/classify.js";
 import { DIGIT_RUN_TRIGGERS, digitRunTriggers, hasCandidateDigitRun, hasDigitRun } from "../../../src/decision/policy/digits.js";
-import { doubtSites } from "../../../src/decision/policy/doubt-sites.js";
+import { digitField, doubtSites } from "../../../src/decision/policy/doubt-sites.js";
+import { proposalTexts } from "../../../src/domain/kinds/proposal-texts.js";
 import { ibanValid } from "../../../src/decision/policy/iban.js";
 import { intake } from "../../../src/decision/policy/intake.js";
 import { RULESET, RULESET_SHA256, rulesetCanonicalJson, skeleton } from "../../../src/decision/policy/ruleset.js";
@@ -17,7 +19,7 @@ import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { jsonLogger } from "../../../src/log.js";
 import { ApprovalRerunAnswer, DigitRunField, DigitRunTrigger } from "../../../src/trust/rerun-schemas.js";
-import { mailRequest } from "../../domain/sources-fixtures.js";
+import { jamieRequest, mailRequest } from "../../domain/sources-fixtures.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
 
@@ -319,9 +321,68 @@ describe("D474: the approval rerun counts exception sets, digit-run rules and fi
   });
 });
 
-describe("D474: by_field holds place and field name only (review R3)", () => {
-  it.each(["P|statement", "P|reading.applies_when", "P|details.rationale_quote", "N|near", "S|attachment", "N|speaker-label"])("accepts %s", (key) => {
-    expect(DigitRunField.safeParse(key).success).toBe(true);
+/** Every P field `proposalTexts` names: each kind with every optional text and every text field of its `details`. */
+function proposalFields(): Set<string> {
+  const fields = new Set<string>();
+  for (const [kind, detailFields] of Object.entries(DETAIL_TEXT_FIELDS) as [keyof typeof DETAIL_TEXT_FIELDS, readonly string[]][]) {
+    const base = proposal({ statement: "Vor Bestellungen die Lieferzeit abfragen.", quote: QUOTE });
+    const texts = proposalTexts({
+      ...base,
+      kind,
+      source: { ...base.source, link: "https://example.org/x" },
+      keywords: ["Haken"],
+      relations: [{ kind: "about", name: "Haken", ref: "entity/haken" }],
+      speaker: "Anna Muster",
+      details: Object.fromEntries(detailFields.map((field) => [field, "Text"])),
+      reading: { context: "Kontext", questions: [{ text: "Frage?", lang: "de" }, { text: "Question?", lang: "en" }], applies_when: "Immer" },
+    });
+    for (const { field } of texts) fields.add(field);
+  }
+  return fields;
+}
+
+/** Every S and N field `readSourceFacts` names for a mail with a readable attachment and for a meeting, with the speaker label. */
+function sourceFields(): Set<string> {
+  const stores = openStores(tempDir());
+  try {
+    stores.scopes.create("acme");
+    const db = stores.scopes.open("acme");
+    const mail = mailRequest();
+    expect(storeSource(db, SourceRequest.parse({ ...mail, text: `${BODY}\n` }), { feeder: "service:1", now: NOW }).ok).toBe(true);
+    expect(storeSource(db, SourceRequest.parse(jamieRequest()), { feeder: "service:1", now: NOW }).ok).toBe(true);
+    const fields = new Set<string>([SPEAKER_LABEL]);
+    const quote = "Bei den schwarzen Haken";
+    const sources: ProposalRequest["source"][] = [
+      { kind: "mail", id: "mail:<abc@example.org>", quote, link: null },
+      { kind: "jamie", id: "jamie:m-42", quote, timestamp_s: 118, link: null },
+    ];
+    for (const source of sources) {
+      const facts = readSourceFacts(db, { ...proposal({ statement: "Vor Bestellungen die Lieferzeit abfragen.", quote }), source });
+      for (const { field } of [...facts.texts, ...(facts.near ?? [])]) fields.add(field);
+    }
+    return fields;
+  } finally {
+    closeStores(stores);
+  }
+}
+
+/** The keys `by_field` may carry that the schema refuses; empty while every field name fits `DigitRunField`. */
+const refusedKeys = (fields: Iterable<string>): string[] =>
+  [...fields].flatMap((field) => (["P", "N", "S"] as const).map((place) => `${place}|${digitField(field)}`)).filter((key) => !DigitRunField.safeParse(key).success);
+
+describe("D474: by_field holds place and field name only (review R3, R6)", () => {
+  it("takes every field name the scans name, derived from proposalTexts, DETAIL_TEXT_FIELDS, readSourceFacts and SPEAKER_LABEL", () => {
+    const fromProposal = proposalFields();
+    const fromSource = sourceFields();
+    // The sources the derivation must reach: a detail field, a reading field, the mail's head, an attachment, the meeting.
+    for (const field of ["statement", "link", "details.rationale_quote", "reading.applies_when"]) expect(fromProposal).toContain(field);
+    for (const field of ["title", "sender", "excerpt", "near", "window", SPEAKER_LABEL]) expect(fromSource).toContain(field);
+    expect([...fromSource].some((field) => field.startsWith("attachment:"))).toBe(true);
+    expect(refusedKeys([...fromProposal, ...fromSource])).toEqual([]);
+  });
+
+  it("a future field name with a digit or a capital is refused, so the derivation above turns red", () => {
+    expect(refusedKeys(["details.value2", "details.Value", "reading.appliesWhen"])).toHaveLength(9);
   });
 
   it.each(["P|Bitte zahlen Sie an DE89", "X|statement", "P|", "P|statement ", "S|attachment:2", `P|${"a".repeat(70)}`])("refuses %j", (key) => {
