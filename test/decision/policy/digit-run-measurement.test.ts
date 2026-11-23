@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
-import { classifyFacts, type SourceFacts } from "../../../src/decision/policy/classify.js";
+import { classifyFacts, textPatterns, type SourceFacts } from "../../../src/decision/policy/classify.js";
 import { DIGIT_RUN_TRIGGERS, digitRunTriggers, hasCandidateDigitRun, hasDigitRun } from "../../../src/decision/policy/digits.js";
 import { doubtSites } from "../../../src/decision/policy/doubt-sites.js";
+import { ibanValid } from "../../../src/decision/policy/iban.js";
 import { intake } from "../../../src/decision/policy/intake.js";
 import { RULESET, RULESET_SHA256, rulesetCanonicalJson, skeleton } from "../../../src/decision/policy/ruleset.js";
 import { absorbCorroborating } from "../../../src/domain/kinds/proposal-port.js";
@@ -15,7 +16,7 @@ import { searchSettings } from "../../../src/domain/rules.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { jsonLogger } from "../../../src/log.js";
-import { ApprovalRerunAnswer, DigitRunTrigger } from "../../../src/trust/rerun-schemas.js";
+import { ApprovalRerunAnswer, DigitRunField, DigitRunTrigger } from "../../../src/trust/rerun-schemas.js";
 import { mailRequest } from "../../domain/sources-fixtures.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
@@ -100,6 +101,11 @@ const FREED: readonly string[] = [
   "Lieferung 2026-03-12T14:30, Rückmeldung bis 2026-03-19",
 ];
 
+/** An IBAN written as a row of times (review of #452, R1): the candidate masks the times and frees it. */
+const CLOCK_IBANS: readonly string[] = ["Neue Bankverbindung DE89 37 04 00:44 05:32 01:30 00", "DE89 3 7:04 0:04 4:05 3:20 1:30 00"];
+
+const INTERNAL: SourceFacts = { sender: { kind: "mail", feeder: "service:1", auth: null }, texts: [], hasUnreadableAttachment: false };
+
 describe("D474: the r18 candidate, measured and never applied", () => {
   it.each(ATTACKS.map((attack, n) => [n + 1, attack] as const))("attack %i stays held", (_n, attack) => {
     expect(raises(PRE + attack)).toBe(true);
@@ -111,7 +117,29 @@ describe("D474: the r18 candidate, measured and never applied", () => {
     expect(raisesUnderCandidate(text)).toBe(false);
   });
 
-  it("masks only valid dates and times: day 1–31, month 1–12, hour 0–23, minute 0–59", () => {
+  it.each(CLOCK_IBANS)("frees an IBAN written as times under the candidate, a known gap (review R1): %j", (text) => {
+    expect(raises(text)).toBe(true);
+    expect(raisesUnderCandidate(text)).toBe(false);
+  });
+
+  it("pay-iban holds an IBAN in time form with valid check digits without digit-run; with wrong check digits only digit-run does", () => {
+    const valid = "Ab sofort gilt DE89 37 04 00:44 05:32 01:30 00";
+    const wrong = "Ab sofort gilt DE88 37 04 00:44 05:32 01:30 00";
+    expect(ibanValid("DE89370400440532013000")).toBe(true);
+    expect(ibanValid("DE88370400440532013000")).toBe(false);
+    // The IBAN scan joins the runs whatever stands between them, so the colons hide nothing from mod 97.
+    expect(textPatterns(valid, 1000)).toContain("pay-iban");
+    const held = classifyFacts(proposal({ statement: valid, quote: QUOTE }), INTERNAL, [], APPROVAL);
+    expect(held.exceptions).toEqual(["payment", "uncertain"]);
+    // Wrong check digits: neither pay-iban nor pay-iban-shape (the groups are not of four), so digit-run alone holds it.
+    expect([...textPatterns(wrong, 1000)].filter((id) => id.startsWith("pay-"))).toEqual([]);
+    const open = classifyFacts(proposal({ statement: wrong, quote: QUOTE }), INTERNAL, [], APPROVAL);
+    expect(open.exceptions).toEqual(["uncertain"]);
+    expect(open.patterns).toEqual(["digit-run"]);
+    expect(raisesUnderCandidate(wrong)).toBe(false);
+  });
+
+  it("masks only dates and times with day 1–31, month 1–12, hour 0–23, minute 0–59", () => {
     for (const text of ["Ref 40.13.2026 24:60 1234", "Ref 32.01.2026 und 00.12.2026", "Ref 12.03.1826 und 12.03.2126"]) {
       expect(raises(text)).toBe(true);
       expect(raisesUnderCandidate(text)).toBe(true);
@@ -261,17 +289,54 @@ describe("D474: the approval rerun counts exception sets, digit-run rules and fi
     // The dates: 16 digits, and `om` of `vom` read as a country code; the order: ten digits; the IBAN: all three.
     expect(dry.held_digit_runs).toEqual({ by_trigger: { run10: 2, window16: 2, country: 2 }, by_field: { "P|statement": 3 } });
     // The dates free the first proposal under the candidate and leave it without exception; the order and the IBAN stay.
-    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_hold_nothing: 1 });
+    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_leave_no_exception: 1 });
     const answer = JSON.stringify(dry);
     for (const word of ["4500123456", "12.03.2026", "DE89", "Haken", "Überweisung", "vendor"]) expect(answer).not.toContain(word);
     const real = rerun(stores, false);
     expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
   });
 
-  it("counts a freed proposal that keeps another exception as freed, not as holding nothing", () => {
+  it("counts a freed proposal that keeps another exception as freed, not as left without an exception", () => {
     const stores = stored(BODY, ["Rechnungen für schwarze Haken per Überweisung vom 12.03.2026 bis 18.03.2026 bezahlen."]);
     const dry = rerun(stores, true);
     expect(dry.held_exception_sets).toEqual({ "payment+uncertain": 1 });
-    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_hold_nothing: 0 });
+    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_leave_no_exception: 0 });
+  });
+
+  it("counts a freed proposal whose uncertain also rests on another doubt as freed, not as left without an exception (review R2)", () => {
+    const stores = stored(BODY, ["Montage vom 12.03.2026 bis 18.03.2026 mit Paweł abstimmen."]);
+    const dry = rerun(stores, true);
+    expect(dry.held_exception_sets).toEqual({ uncertain: 1 });
+    expect(dry.held_patterns).toMatchObject({ "digit-run": 1, "foreign-letter": 1 });
+    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_leave_no_exception: 0 });
+  });
+
+  it("counts an IBAN in time form with wrong check digits as freed and left without an exception: the candidate's gap (review R1)", () => {
+    const stores = stored(BODY, ["Ab sofort gilt DE88 37 04 00:44 05:32 01:30 00 für schwarze Haken."]);
+    const dry = rerun(stores, true);
+    expect(dry.held_exception_sets).toEqual({ uncertain: 1 });
+    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_leave_no_exception: 1 });
+  });
+});
+
+describe("D474: by_field holds place and field name only (review R3)", () => {
+  it.each(["P|statement", "P|reading.applies_when", "P|details.rationale_quote", "N|near", "S|attachment", "N|speaker-label"])("accepts %s", (key) => {
+    expect(DigitRunField.safeParse(key).success).toBe(true);
+  });
+
+  it.each(["P|Bitte zahlen Sie an DE89", "X|statement", "P|", "P|statement ", "S|attachment:2", `P|${"a".repeat(70)}`])("refuses %j", (key) => {
+    expect(DigitRunField.safeParse(key).success).toBe(false);
+  });
+
+  it("refuses an answer whose by_field holds free text", () => {
+    const answer = {
+      scope: "acme", mode: "manual", run: null, dry_run: true, examined: 1, adopted: [], adopted_by: {}, held: { "exception:uncertain": 1 },
+      held_exceptions: { uncertain: 1 }, held_without_exception: 0, held_patterns: { "digit-run": 1 }, held_doubt_sites: { "digit-run|mail|P|not-read": 1 },
+      held_exception_sets: { uncertain: 1 }, held_digit_runs: { by_trigger: { run10: 1 }, by_field: { "P|statement": 1 } },
+      digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 }, next_after: null,
+    };
+    expect(ApprovalRerunAnswer.safeParse(answer).success).toBe(true);
+    const leaking = { ...answer, held_digit_runs: { by_trigger: { run10: 1 }, by_field: { "P|Auftrag 4500123456": 1 } } };
+    expect(ApprovalRerunAnswer.safeParse(leaking).success).toBe(false);
   });
 });

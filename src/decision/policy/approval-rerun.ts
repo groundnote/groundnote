@@ -73,7 +73,7 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     held_doubt_sites: {},
     held_exception_sets: {},
     held_digit_runs: { by_trigger: {}, by_field: {} },
-    digit_run_shadow: { would_free: 0, would_hold_nothing: 0 },
+    digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 },
     next_after: null,
   };
   const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
@@ -206,7 +206,7 @@ function countDigitRuns(sites: DoubtSites, classification: Classification, answe
   for (const field of new Set(texts.map((text) => `${text.place}|${text.field}`))) byField[field] = (byField[field] ?? 0) + 1;
   if (texts.length === 0 || texts.some((text) => text.candidate)) return;
   answer.digit_run_shadow.would_free += 1;
-  if (heldOnlyByDigitRun(classification)) answer.digit_run_shadow.would_hold_nothing += 1;
+  if (heldOnlyByDigitRun(classification)) answer.digit_run_shadow.would_leave_no_exception += 1;
 }
 
 /**

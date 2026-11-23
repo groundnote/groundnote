@@ -41,7 +41,7 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     // A measured candidate (D474), never applied: the classification above is r17's.
     const shadow = answer.digit_run_shadow;
     if (Object.keys(answer.held_digit_runs.by_trigger).length > 0) {
-      io.stdout(`r18 candidate (measured, not applied): ${String(shadow.would_free)} would lose digit-run, ${String(shadow.would_hold_nothing)} of them no exception left\n`);
+      io.stdout(`r18 candidate (measured, not applied): ${String(shadow.would_free)} would lose digit-run, ${String(shadow.would_leave_no_exception)} of them no exception left\n`);
     }
   });
   return EXIT.ok;

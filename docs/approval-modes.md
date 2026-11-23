@@ -185,10 +185,13 @@ classification raises `digit-run` and whose sites were read, `held_digit_runs.by
 fire on its texts (`run10` ten digits in a row, `window16` sixteen in 120 characters, `country` a country code with
 twelve digits in its window, `words` six digit words) and `held_digit_runs.by_field` the fields as `<place>|<field>`
 (`P|statement`, `P|quote`, `N|near`, `N|title`, `S|excerpt`, `S|attachment` …), each key once a proposal.
-`digit_run_shadow` reads the same texts under the r18 candidate of D474 (valid dates `TT.MM.(19|20)JJ` and
-`JJJJ-MM-TT` and times `hh:mm` masked before the digit stream, a lower-case country code only as a whole word of two
-letters): `would_free` counts the proposals none of whose texts would raise `digit-run`, `would_hold_nothing` those of
-them left without any mandatory exception. The candidate is measured only; the classification stays `r17`.
+`digit_run_shadow` reads the same texts under the r18 candidate of D474 (dates `TT.MM.(19|20)JJ` and `JJJJ-MM-TT`
+with day 1–31 and month 1–12 and times `hh:mm` masked before the digit stream, a lower-case country code only as a whole
+word of two letters): `would_free` counts the proposals none of whose texts would raise `digit-run`,
+`would_leave_no_exception` those of them left without any mandatory exception. The candidate is measured only; the
+classification stays `r17`. `would_free` is no proof that the candidate withstands attacks: an IBAN written as a row of
+times (`DE89 37 04 00:44 05:32 01:30 00`) is freed by it. With valid check digits `pay-iban` (mod 97, which joins the
+runs whatever stands between them) still raises `payment`; with wrong check digits nothing but `digit-run` holds it (D474).
 
 **The approval rejudge (D470, #434 part B).** The kept `quote-support` of a proposal that the quote judge held before
 the window of D467 is asked anew by `rejudgeQuotes` (`src/decision/policy/quote-rejudge.ts`, `POST

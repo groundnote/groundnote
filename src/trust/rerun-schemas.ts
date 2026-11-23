@@ -28,6 +28,12 @@ export const ApprovalRerunRequest = z.object({ after: z.number().int().nonnegati
 /** The rule of §5.3b that makes a text raise `digit-run` (D474), as `DIGIT_RUN_TRIGGERS` of src/decision/policy/digits.ts names it. */
 export const DigitRunTrigger = z.enum(["run10", "window16", "country", "words"]);
 
+/**
+ * A key of `held_digit_runs.by_field` (D474): the place and a field name of the scan (`statement`, `reading.applies_when`,
+ * `details.rationale_quote`, `attachment`, `speaker-label` …), never free text.
+ */
+export const DigitRunField = z.string().max(64).regex(/^[PNS]\|[a-z][a-z._-]*$/);
+
 /** The answer of the approval rerun (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`). */
 export const ApprovalRerunAnswer = z
   .object({
@@ -75,15 +81,15 @@ export const ApprovalRerunAnswer = z
     held_digit_runs: z
       .object({
         by_trigger: z.partialRecord(DigitRunTrigger, z.number().int().positive()),
-        by_field: z.record(z.string(), z.number().int().positive()),
+        by_field: z.record(DigitRunField, z.number().int().positive()),
       })
       .strict(),
     /**
      * The r18 candidate of D474, measured and never applied: of the held proposals with `digit-run` whose sites were read,
-     * `would_free` those whose texts would raise it no more, and of these `would_hold_nothing` those left without any
+     * `would_free` those whose texts would raise it no more, and of these `would_leave_no_exception` those left without any
      * mandatory exception (`uncertain` only for `digit-run`).
      */
-    digit_run_shadow: z.object({ would_free: z.number().int().nonnegative(), would_hold_nothing: z.number().int().nonnegative() }).strict(),
+    digit_run_shadow: z.object({ would_free: z.number().int().nonnegative(), would_leave_no_exception: z.number().int().nonnegative() }).strict(),
     /** More open proposals than one run reads: the `after` of the next run, else null. */
     next_after: z.number().int().positive().nullable(),
   })

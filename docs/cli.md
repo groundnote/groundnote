@@ -355,9 +355,9 @@ script names and counts only, never text. Three counters measure `digit-run` bef
 `held_digit_runs` counts the proposals with `digit-run` per rule (`by_trigger`: `run10` ten digits in a row, `window16`
 sixteen digits in 120 characters, `country` a country code with twelve digits in its window, `words` six digit words)
 and per field (`by_field`: `<P|N|S>|<field>`, e.g. `P|quote`, `N|near`, `N|title`, `S|attachment`); `digit_run_shadow`
-counts what a candidate for `r18` would change (`would_free`: no text would raise `digit-run` once valid dates
-`TT.MM.(19|20)JJ`, `JJJJ-MM-TT` and times `hh:mm` are masked and a lower-case country code counts only as a whole word of
-two letters; `would_hold_nothing`: of these, those left without any exception). The candidate is measured, never
+counts what a candidate for `r18` would change (`would_free`: no text would raise `digit-run` once dates
+`TT.MM.(19|20)JJ`, `JJJJ-MM-TT` with day 1–31 and month 1–12 and times `hh:mm` are masked and a lower-case country code counts only as a whole word of
+two letters; `would_leave_no_exception`: of these, those left without any exception). The candidate is measured, never
 applied: the classification stays `r17`. Field names and counts only. Without `--json` these are the lines `now held
 <n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>`, `now held <n>: doubt site <key>`,
 `now held <n>: exceptions <set>`, `now held <n>: digit-run rule <rule>`, `now held <n>: digit-run field <field>` and

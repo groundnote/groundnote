@@ -57,9 +57,10 @@ interface DigitReading {
 }
 
 /**
- * The r18 candidate's first part (D474), masked before the stream is built: a valid calendar date `TT.MM.(19|20)JJ` or
- * `JJJJ-MM-TT`, each with an optional time `hh:mm` right after it, or a time `hh:mm` alone; day 1–31, month 1–12, hour
- * 0–23, minute 0–59. Not part of `r17` and not hashed: nothing in the classification reads it.
+ * The r18 candidate's first part (D474), masked before the stream is built: a date `TT.MM.(19|20)JJ` or `JJJJ-MM-TT`
+ * with day 1–31 and month 1–12 (no calendar check: `31.02.2026` counts), each with an optional time `hh:mm` right after
+ * it, or a time `hh:mm` alone, hour 0–23, minute 0–59. Not part of `r17` and not hashed: nothing in the classification
+ * reads it.
  */
 export const CANDIDATE_DATE_TIME =
   /(?<![\p{L}\p{N}.])(?:(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:19|20)\d\d|(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))(?:,?[ T](?:[01]?\d|2[0-3]):[0-5]\d)?(?![\p{L}\p{N}:])|(?<![\p{L}\p{N}:.])(?:[01]?\d|2[0-3]):[0-5]\d(?![\p{L}\p{N}:])/gu;
@@ -172,7 +173,7 @@ export function digitRunTriggers(shaped: string): DigitRunTrigger[] {
 }
 
 /**
- * Whether a skeleton text would still raise `digit-run` under the r18 candidate of D474: valid dates and times masked
+ * Whether a skeleton text would still raise `digit-run` under the r18 candidate of D474: dates and times masked
  * before the stream, a lower-case country code found in the stream only as a whole word of two letters. Measured by the
  * approval rerun, never applied: the classification reads `hasDigitRun`.
  */

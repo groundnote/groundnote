@@ -29,7 +29,7 @@ const ANSWER: ApprovalRerunAnswer = {
   held_doubt_sites: { "digit-run|mail|N|window": 1 },
   held_exception_sets: { uncertain: 1 },
   held_digit_runs: { by_trigger: { window16: 1 }, by_field: { "N|near": 1 } },
-  digit_run_shadow: { would_free: 1, would_hold_nothing: 1 },
+  digit_run_shadow: { would_free: 1, would_leave_no_exception: 1 },
   next_after: null,
 };
 
