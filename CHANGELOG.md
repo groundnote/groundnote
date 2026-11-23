@@ -682,9 +682,10 @@ The first release. Groundnote is early: the API may still change.
 
 - Ruleset `r17` (D469): the injection detector and every keyword family also read the text with the Latin letters
   that have no base letter folded (`ı`→`i`, `ł`→`l`, `ø`→`o`, `æ`→`ae`, small capitals and more, `LATIN_FOLDS`), so
-  `ıgnore`, `øverride` or `Bankverbındung` are found. A letter of the Latin script outside A–Z, such as `ł`, `ı` or
-  `ø` in a name or a broken encoding elsewhere in an external mail, raises `foreign-letter` only in the window around
-  the quote; a letter of another script (Cyrillic, Greek, CJK) still holds from the whole source, and the statement
+  `ıgnore`, `øverride` or `Bankverbındung` are found; the detector also reads the letters with two readings the other
+  way (`łgnore`, `ruıes`). A letter of that table, such as `ł`, `ı` or `ø` in a name or a broken encoding elsewhere in
+  an external mail, raises `foreign-letter` only in the window around the quote; a Latin letter the table does not fold
+  (`ɨ`, `ǝ`) and a letter of another script (Cyrillic, Greek, CJK) still hold from the whole source, and the statement
   itself still raises every foreign letter. `groundnote approval rerun <scope>` adopts what r17 no longer holds.
 - Ruleset `r16` (D459, issue #410): the doubts behind `uncertain` no longer read `digit-run` in the stored source link
   of a proposal, nor `digit-run` and `amount-words` in an external source outside the window around the quote, so a

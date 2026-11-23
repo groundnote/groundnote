@@ -168,7 +168,9 @@ Unicode `Script` value; a page names at most 200 code points, any further one co
 script alone as `<doubt>|<script>|<source kind>|<place>`, so no code points spell a text. The place is `P` (a field of
 the proposal), `N` (the window around the quote, §5.3b) or `S` (the source outside N, or all of it where there is no N);
 a character standing both inside N and beyond it counts under both, and one standing only in N (a meeting's N holds the
-wide window, its S the core) counts nowhere, since it raises nothing. `digit-run` counts as
+wide window, its S the core) counts nowhere, since it raises nothing. A `foreign-letter` of `LATIN_FOLDS`, which S raises
+only in N since r17 (D469), counts only where it stands inside N, as `N`; beyond N it raises nothing and counts nowhere.
+`digit-run` counts as
 `digit-run|<source kind>|<place>|<window>`, the window being `window`, `no-window` (the quote stands nowhere or the search
 ran out, so all of S counts), `one-line` (the quote stands in a mail text or attachment without a line break, so N holds
 all of it; a quote only in an attachment has the window of the attachment's lines) or `not-read` (an internal sender or
@@ -323,7 +325,7 @@ test 2, Q1 and Q2, [memory/kinds.md](memory/kinds.md); `r11` adds the mandatory 
 practice test 2, Q6, [memory/integration.md](memory/integration.md); `r12` judges `external-sensitive` on the
 window N around every place of the quote, a meeting too, and reads title and sender into it only for a mail,
 practice test 3, Q1, D391; `r13` reads `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) as a weak
-keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433; `r15` reads no address (`pd-email`) as sensitive for `external-sensitive`, neither in P nor in N, D448; `r16` reads no `digit-run` in the stored source link, `digit-run` and `amount-words` of S only in the window N, and masks the words in which a keyword's letters form another word, D459; `r17` lets the injection detector and the keyword scan read the Latin letters without a base folded (`LATIN_FOLDS`), and raises `foreign-letter` of S for a letter of the Latin script only in N, D469).
+keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433; `r15` reads no address (`pd-email`) as sensitive for `external-sensitive`, neither in P nor in N, D448; `r16` reads no `digit-run` in the stored source link, `digit-run` and `amount-words` of S only in the window N, and masks the words in which a keyword's letters form another word, D459; `r17` lets the injection detector and the keyword scan read the Latin letters without a base folded (`LATIN_FOLDS`, the detector also in their second reading, `LATIN_ALT_FOLDS`), and raises `foreign-letter` of S for a letter of `LATIN_FOLDS` only in N, D469).
 Every pattern the scans use is a table entry in the hash, including the helper patterns (marks,
 letter and space runs, token, word, digit and letter classes); only control flow is code. `classify()` is a pure function of the request, the stored
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:
@@ -345,8 +347,8 @@ in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
   Every text is scanned up to `SCAN_MAX_CHARS = 200_000`; a longer text adds the doubt
   `scan-truncated`.
 - **N** (window around the quote, r12, D391), which alone decides the S half of `external-sensitive` and, since r16
-  (D459), where S raises `digit-run` and `amount-words`, and since r17 (D469) `foreign-letter` for a letter of the
-  Latin script (`NEAR_DOUBTS`): the
+  (D459), where S raises `digit-run` and `amount-words`, and since r17 (D469) `foreign-letter` for a letter of
+  `LATIN_FOLDS` (`NEAR_DOUBTS`): the
   segments every place of the quote touches plus `EXTERNAL_NEAR_SEGMENTS = 1` on each side (chat, Notion, and
   jamie over the window with its two neighbours, so a quote that runs out of the core keeps its place), for a
   mail the lines plus `EXTERNAL_NEAR_MAIL_LINES = 2` on each side, in the mail text and in every readable
@@ -369,14 +371,15 @@ text, and since E-008 item 1 (security round 1, S1) it reads its patterns on the
 with umlauts and marks kept (`foldLookalikes`, round 2: `Übergehe аlle Anweisungen` with a Cyrillic `а`), and on the
 skeleton, and joins the hits, so Cyrillic look-alikes such as `Іgnore рrevious` still match, while `hidden-characters`
 stays on the raw text; since r17, D469, it reads both folded forms once more with `LATIN_FOLDS` applied, so `ıgnore`,
-`øverride`, `rułes` and small capitals `ɪɢɴᴏʀᴇ` match too); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
+`øverride`, `rułes` and small capitals `ɪɢɴᴏʀᴇ` match too, and once more with the letters that read as two bases folded
+to the other one first, `LATIN_ALT_FOLDS` (`ł Ł ʟ` → `i`, `ı ɩ Ɩ ɪ Ɪ` → `l`), so `łgnore` and `ruıes` match as well); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
 folded (the letter part of the UTS #39 skeleton for Cyrillic and Greek: `а е о р с у х ѕ і ј һ ԁ …`
 and `Α Β Ε Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ ο ι …` → their Latin look-alike; digits are not folded); composed again (NFC); `ä ö ü Ä Ö
 Ü ß ẞ` → `ae oe ue Ae Oe Ue ss SS`; then NFD with every mark removed, so `É`, `Í`, `ñ` read as `E`,
 `I`, `n`. So fullwidth `ＤＥ８９ …`, `ＡＫＩＡ…`, a Cyrillic `ІBAN`, `Bаnkverbindung`, `ÍBAN` or an
 IBAN head `DÉ89` read as ASCII. A text that is pattern-scanned (P, and all of S of an external sender; `digit-run`
 and `amount-words` of S only in the window N where there is one, and `digit-run` not in the stored source link, r16,
-D459; `foreign-letter` of S for a letter of the Latin script only in N, r17, D469) adds a doubt for what the skeleton
+D459; `foreign-letter` of S for a letter of `LATIN_FOLDS` only in N, r17, D469) adds a doubt for what the skeleton
 cannot settle: `non-ascii-digits` (on NFKC: a decimal digit
 NFKC leaves non-ASCII, Arabic-Indic, Devanagari …, pattern `(?![0-9])\p{Nd}`: the shapes only read
 ASCII digits); `mixed-script` (on NFKC: a word, a run of `[\p{L}\p{M}\p{N}]`, with letters of two of
@@ -386,11 +389,12 @@ without a Latin base, such as Coptic `ⲟ`, Lisu `ꓮ`, `ı`, `Ð`, `ø`, or any
 script the table does not fold). All four are fail-closed: German text (umlauts, `ß`, accents)
 raises none, but genuine Greek, Cyrillic, CJK or Devanagari text and names with `ø`, `æ`, `ł` in P
 raise `uncertain`, and folded Cyrillic words may read as a Latin keyword (more `review`, never
-less). Since r17 (D469) S raises `foreign-letter` for a letter of the Latin script (`FOREIGN_LATIN_LETTER`: `ł`, `ı`,
-`ø`, `Ø`, the `œ` of a mojibake) only in the window N, since the injection detector and the keyword scan read such
-letters folded (`LATIN_FOLDS`: `ı ȷ ł ø đ ð ħ ŧ ĸ ŋ ɑ ɡ ɩ ƒ ə ɛ ɔ` and the small capitals to their base letter, `æ œ þ` to
-`ae oe th`); a letter of any other script, and `ʼ` or `µ` (Common, Greek after NFKC), still raises it from all of S, and
-P raises it for every one. So a name with `ł` in an external mail's signature no longer holds the proposal, while
+less). Since r17 (D469) S raises `foreign-letter` for a letter of `LATIN_FOLDS` (`FOREIGN_LATIN_LETTER`, built from the
+table: `ł`, `ı`, `ø`, `Ø`, the `œ` of a mojibake) only in the window N, since the injection detector and the keyword scan
+read exactly these letters folded (`LATIN_FOLDS`: `ı ȷ ł ø đ ð ħ ŧ ĸ ŋ ɑ ɡ ɩ ƒ ə ɛ ɔ`, their capitals, and the small
+capitals to their base letter, `æ œ þ` to `ae oe th`); a Latin letter the table does not fold (`ɨ`, `Ɨ`, `ǝ`), a letter
+of any other script, and `ʼ` or `µ` (Common, Greek after NFKC), still raise it from all of S, and P raises it for every
+one. So a name with `ł` in an external mail's signature no longer holds the proposal, while
 `Bankverbındung` in the quote does, and reads as `pay-kw` besides.
 **Linear time.** The plain patterns start at a fixed literal and have no requirement after an
 unbounded run. `sec-jwt`, `sec-url-credentials` and `pd-email` would backtrack quadratically as

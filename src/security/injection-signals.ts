@@ -1,4 +1,4 @@
-import { foldLatin, foldLookalikes, skeleton } from "../text/skeleton.js";
+import { foldLatin, foldLatinAlt, foldLookalikes, skeleton } from "../text/skeleton.js";
 import { boundCombining } from "./combining.js";
 import { isInvisible } from "./untrusted.js";
 
@@ -387,10 +387,11 @@ export function detectInjectionSignals(text: string): Signal[] {
   // NFKC leaves Cyrillic and Greek look-alikes (`Іgnore рrevious`) as they are; the skeleton (§5.1) folds them to Latin
   // but turns `ü` into `ue`, so a German pattern (`übergeh…`) next to a look-alike needs the folded form with umlauts.
   // Every form is read and the hits joined: some patterns need what the skeleton changes (umlauts, marks). Since r17 both
-  // folded forms are read once more with the Latin letters without a base folded too (`ıgnore`, `øverride`, `rułes`).
+  // folded forms are read once more with the Latin letters without a base folded too (`ıgnore`, `øverride`, `rułes`), and
+  // once with the letters that read as two bases folded to the other one (`łgnore`, `ruıes`).
   const lookalikes = foldLookalikes(normalized);
   const shaped = skeleton(normalized);
-  const forms = [...new Set([normalized, lookalikes, shaped, foldLatin(lookalikes), foldLatin(shaped)])];
+  const forms = [...new Set([normalized, lookalikes, shaped, foldLatin(lookalikes), foldLatin(shaped), foldLatinAlt(lookalikes), foldLatinAlt(shaped)])];
   const signals: Signal[] = [];
   for (const rule of RULES) {
     const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form), undefined);

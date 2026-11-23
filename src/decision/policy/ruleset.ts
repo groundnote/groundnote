@@ -11,6 +11,8 @@ import {
   CONFUSABLE_SCRIPTS,
   DEFAULT_IGNORABLE,
   foldLatin,
+  foldLatinAlt,
+  LATIN_ALT_FOLDS,
   LATIN_FOLDS,
   LOOKALIKE_SCRIPT_LETTER,
   MARK,
@@ -19,17 +21,18 @@ import {
   UMLAUTS,
 } from "../../text/skeleton.js";
 
-export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, foldLatin, LATIN_FOLDS, LOOKALIKE_SCRIPT_LETTER, MARK, skeleton, SKELETON_STEPS, UMLAUTS };
+export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, foldLatin, foldLatinAlt, LATIN_ALT_FOLDS, LATIN_FOLDS, LOOKALIKE_SCRIPT_LETTER, MARK, skeleton, SKELETON_STEPS, UMLAUTS };
 
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
 /**
- * A `FOREIGN_LETTER` of the Latin script (`ł`, `ı`, `ø`, `Ø`, the `œ` of a mojibake): S raises `foreign-letter` for it only
- * in the window N (r17), since the injection detector and the keyword scan read it folded (`LATIN_FOLDS`). A letter of
- * any other script still raises it from all of S, and P raises it for every one.
+ * A `FOREIGN_LETTER` of `LATIN_FOLDS` (`ł`, `ı`, `ø`, `Ø`, the `œ` of a mojibake): S raises `foreign-letter` for it only in
+ * the window N (r17), since the injection detector and the keyword scan read exactly these letters folded. The class is
+ * built from the table, so a Latin letter the table does not fold (`ɨ`, `Ɨ`, `ǝ`) is still unread by the detector and
+ * raises it from all of S, as does a letter of any other script; P raises it for every one.
  */
-export const FOREIGN_LATIN_LETTER = /(?![A-Za-z])(?=\p{Script=Latin})\p{L}/u;
+export const FOREIGN_LATIN_LETTER = new RegExp(`[${Object.keys(LATIN_FOLDS).join("")}]`, "u");
 
 /** The scan's own id of `foreign-letter` raised by a `FOREIGN_LATIN_LETTER`; stored and shown as `foreign-letter`. */
 export const FOREIGN_LATIN_DOUBT = "foreign-letter:latin";
@@ -37,7 +40,7 @@ export const FOREIGN_LATIN_DOUBT = "foreign-letter:latin";
 export const RULESET = "r17";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "3693d3451a7f1b6aaeab4fe876d640c7efa0086d4e186bdcd859b4496796f32c";
+export const RULESET_SHA256 = "0068ed65ae39fb7b0ad9ec8c0e9be709f5932449c64e900a8cca112d7df988cc";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
@@ -55,8 +58,8 @@ export const SOURCE_LINK_SKIPPED_DOUBTS: readonly string[] = ["digit-run"];
 /**
  * The doubts S raises only in the window N around the quote, where there is one (r16, issue #410): numbers and amounts
  * elsewhere in a mail (a signature, a reply header, an invoice) say nothing about the quote. Since r17 also
- * `foreign-letter` for a letter of the Latin script (`FOREIGN_LATIN_DOUBT`): a name with `ł` or `ø` in a signature says
- * nothing either, and the detector reads such letters folded. The other doubts of script, marks, digit forms and
+ * `foreign-letter` for a letter of `LATIN_FOLDS` (`FOREIGN_LATIN_DOUBT`): a name with `ł` or `ø` in a signature says
+ * nothing either, and the detector reads exactly these letters folded. The other doubts of script, marks, digit forms and
  * `scan-truncated` cover what the injection detector cannot see through and still read all of S.
  */
 export const NEAR_DOUBTS: readonly string[] = ["digit-run", "amount-words", FOREIGN_LATIN_DOUBT];
@@ -632,6 +635,7 @@ export function rulesetCanonicalJson(): string {
     foreign_letter: sourceOf(FOREIGN_LETTER),
     foreign_latin_letter: sourceOf(FOREIGN_LATIN_LETTER),
     latin_folds: LATIN_FOLDS,
+    latin_alt_folds: LATIN_ALT_FOLDS,
     iban: {
       run: sourceOf(IBAN_RUN),
       head: sourceOf(IBAN_HEAD),
