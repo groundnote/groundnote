@@ -12,11 +12,26 @@ import { proposalTexts, type ScanText } from "../../domain/kinds/proposal-texts.
 import { boundCombining } from "../../security/combining.js";
 import { SPEAKER_LABEL, type SourceFacts } from "./classify.js";
 import { hasDigitRun } from "./digits.js";
-import { CONFUSABLE_SCRIPTS, FOREIGN_LETTER, LOOKALIKE_SCRIPT_LETTER, NON_ASCII_DIGIT, SCAN_MAX_CHARS, SCRIPT_WORD, skeleton, SOURCE_LINK_SKIPPED_DOUBTS } from "./ruleset.js";
+import {
+  CONFUSABLE_SCRIPTS,
+  FOREIGN_LATIN_DOUBT,
+  FOREIGN_LATIN_LETTER,
+  FOREIGN_LETTER,
+  LOOKALIKE_SCRIPT_LETTER,
+  NEAR_DOUBTS,
+  NON_ASCII_DIGIT,
+  SCAN_MAX_CHARS,
+  SCRIPT_WORD,
+  skeleton,
+  SOURCE_LINK_SKIPPED_DOUBTS,
+} from "./ruleset.js";
 
 /** The doubts whose sites name a code point or a script (§5.1). */
 export const SCRIPT_DOUBTS = ["non-ascii-digits", "mixed-script", "combining-mark", "foreign-letter"] as const;
 export type ScriptDoubt = (typeof SCRIPT_DOUBTS)[number];
+
+/** What the counter keeps apart: a Latin `foreign-letter` counts in S only inside N where there is one (r17). */
+type CountedDoubt = ScriptDoubt | typeof FOREIGN_LATIN_DOUBT;
 
 /** P: a field of the proposal; N: the window around the quote; S: the source outside N, or all of it where N is missing. */
 export type DoubtPlace = "P" | "N" | "S";
@@ -72,7 +87,7 @@ class TextCounter {
   /** Per code point seen, the name of its script where a site names the script alone, null where it names the code point. */
   private readonly scripts = new Map<number, string | null>();
 
-  add(doubt: ScriptDoubt, ch: string): void {
+  add(doubt: CountedDoubt, ch: string): void {
     const codePoint = ch.codePointAt(0) ?? 0;
     let script = this.scripts.get(codePoint);
     if (script === undefined) {
@@ -99,7 +114,7 @@ function textSites(text: string): TextSites {
     }
   }
   for (const m of nfkc.matchAll(MARK_AFTER)) counter.add("combining-mark", m[1] ?? "");
-  for (const m of shaped.matchAll(FOREIGN_LETTERS)) counter.add("foreign-letter", m[0]);
+  for (const m of shaped.matchAll(FOREIGN_LETTERS)) counter.add(FOREIGN_LATIN_LETTER.test(m[0]) ? FOREIGN_LATIN_DOUBT : "foreign-letter", m[0]);
   return { codePoints: counter.counts, digitRun: hasDigitRun(shaped) };
 }
 
@@ -156,24 +171,28 @@ function codePointCounts(texts: readonly ScanText[], memo: SiteMemo, skipped: (f
 }
 
 const siteOf = (key: string, place: DoubtPlace): ScriptSite => {
-  const [doubt, what = ""] = key.split(" ");
+  const [doubt = "", what = ""] = key.split(" ");
   const char: SiteChar = what === "other" ? "other" : /^\d+$/u.test(what) ? { codePoint: Number(what) } : { script: what };
-  return { doubt: doubt as ScriptDoubt, char, place };
+  return { doubt: (doubt === FOREIGN_LATIN_DOUBT ? "foreign-letter" : doubt) as ScriptDoubt, char, place };
 };
 
 /**
- * S's script sites: a script doubt reads all of S, so its occurrences in S count as N as far as N holds them too and as
- * S beyond that, and without N all count as S. N is not always cut from S (a meeting's N holds the wide window, S only
- * the core): what stands only in N raises nothing and counts nowhere.
+ * S's script sites. Without N every occurrence counts as S. A doubt of `NEAR_DOUBTS` (a Latin `foreign-letter`, r17) is
+ * read on N alone, so only what N holds counts, as N. Any other script doubt reads all of S, so its occurrences in S count
+ * as N as far as N holds them too and as S beyond that; N is not always cut from S (a meeting's N holds the wide window,
+ * S only the core), and what stands only in N raises nothing for it and counts nowhere.
  */
 function sourceScriptSites(texts: readonly ScanText[], near: readonly ScanText[] | undefined, memo: SiteMemo): ScriptSite[] {
   const inS = codePointCounts(texts, memo);
-  const inN = near === undefined ? new Map<string, number>() : codePointCounts(near, memo);
+  if (near === undefined) return [...inS.keys()].map((key) => siteOf(key, "S"));
+  const inN = codePointCounts(near, memo);
   const sites: ScriptSite[] = [];
-  for (const [key, all] of inS) {
-    const inside = Math.min(all, inN.get(key) ?? 0);
+  for (const key of new Set([...inS.keys(), ...inN.keys()])) {
+    const nearOnly = NEAR_DOUBTS.includes(key.split(" ")[0] ?? "");
+    const inside = nearOnly ? (inN.get(key) ?? 0) : Math.min(inS.get(key) ?? 0, inN.get(key) ?? 0);
+    const outside = nearOnly ? 0 : (inS.get(key) ?? 0) - inside;
     if (inside > 0) sites.push(siteOf(key, "N"));
-    if (all > inside) sites.push(siteOf(key, "S"));
+    if (outside > 0) sites.push(siteOf(key, "S"));
   }
   return sites;
 }

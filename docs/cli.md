@@ -342,7 +342,8 @@ the answer counts their reasons under the current ruleset: `held_exceptions` per
 a proposal counts, so one proposal may count under several), `held_without_exception`, and `held_patterns` per pattern
 id; ids and counts only. `held_doubt_sites` counts where their text doubts stand (D466, approval-modes.md §2): the
 doubts of script, marks and digit forms per code point, Unicode script, source kind and place (`P` the proposal, `N` the
-window around the quote, `S` the source beyond it), e.g. `foreign-letter|U+0142|Latin|mail|S`, at most 200 code points a
+window around the quote, `S` the source beyond it), e.g. `foreign-letter|U+0142|Latin|mail|N` (since r17 a letter of
+`LATIN_FOLDS` such as `ł` counts only in N) or `foreign-letter|U+0416|Cyrillic|mail|S`, at most 200 code points a
 page and the rest as `<doubt>|other|<source kind>|<place>`; a character of a script other than Latin, Common, Inherited
 and the look-alike scripts by its script alone, e.g. `foreign-letter|Han|mail|S`; `digit-run` per source kind, place and
 window, e.g. `digit-run|mail|S|no-window`; sites that cannot be read as `<doubt>|<source kind>|unread`. Code points,

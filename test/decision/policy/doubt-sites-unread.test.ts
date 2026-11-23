@@ -31,7 +31,7 @@ const APPROVAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["exam
 const SETTINGS = searchSettings(parseConfig(validConfig()));
 const MAIL = "mail:<x@vendor.example>";
 const QUOTE = "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen.";
-const TEXT = ["Hallo Herr Beispiel,", "", QUOTE, "", "Mit freundlichen Grüßen", "", "", "Einkauf: Paweł Nowak"].join("\n");
+const TEXT = ["Hallo Herr Beispiel,", "", QUOTE, "", "Mit freundlichen Grüßen", "", "", "Hausmarke Ж"].join("\n");
 
 const opened: Stores[] = [];
 afterEach(() => {
@@ -84,6 +84,6 @@ describe("D466: sites that cannot be read", () => {
     const errors = logs.map((line) => JSON.parse(line) as { event?: string; msg?: string; name?: string }).filter((line) => JSON.stringify(line).includes("doubt-sites-error"));
     expect(errors).toHaveLength(1);
     expect(JSON.stringify(errors[0])).toContain("RangeError");
-    expect(logs.join("\n")).not.toContain("Paweł");
+    expect(logs.join("\n")).not.toContain("Ж");
   });
 });
