@@ -18,7 +18,7 @@ import type { Logger } from "../log.js";
 import { checkWindow, dedupeAcrossWindows, remedyOf } from "./check.js";
 import { inputTokens } from "./estimate.js";
 import { outputSchema, renderPrompt, withRemedy } from "./prompt.js";
-import type { DeliverAnswer } from "./service.js";
+import type { DeliverAnswer, Withdrawal } from "./service.js";
 import { addUsage, chargedTokens } from "./usage.js";
 
 /**
@@ -32,11 +32,12 @@ export interface JobSource {
   claim(request: { runner: string; scopes: string[]; limit: number }): Promise<ClaimedJob[]>;
   deliver(job: string, request: { lease: string; windows: ResultWindow[]; usage: Usage }): Promise<DeliverAnswer>;
   /**
-   * Whether the job's prompts may still go to the model, asked before every window (D473). The service answers from its
-   * scope file; `HttpJobSource` has none: the external runner's prompts left the server with the claim, and `deliver`
-   * checks there. A window not sent is delivered `not_called`, and the server ends the job as it ends an erased one.
+   * Asked before every window (D473): null while everything the job's prompts carry may still go to the model; else the
+   * source or one of the rules in them was erased since the claim, the job source has taken the job back with `usage`
+   * (what this attempt sent so far) and the runner sends and delivers nothing more. The service answers from its scope
+   * file; `HttpJobSource` has none: the external runner's prompts left the server with the claim, and `deliver` checks.
    */
-  stillSendable?(job: ClaimedJob): boolean;
+  withdrawnBeforeSend?(job: ClaimedJob, usage: Usage): Withdrawal | null;
 }
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
@@ -74,22 +75,22 @@ async function runWindows(
   left: number,
   schema: Record<string, unknown>,
   charge: Charge,
-  sendable: () => boolean,
-): Promise<{ outputs: (string | null)[]; usage: Usage }> {
+  withdrawn: (usage: Usage) => Withdrawal | null,
+): Promise<{ outputs: (string | null)[]; usage: Usage } | { withdrawn: Withdrawal }> {
   let usage = NO_USAGE;
   const outputs: (string | null)[] = [];
-  let withdrawn = false;
   // The job's limit holds over every window and attempt, also when the estimate of the claim fell short (D436): a call
   // gets at most what is left after its estimated input, and a window whose input no longer fits is not called (null),
   // delivered as `not_called`, so the server ends the job as failed(token-estimate-exhausted:<mark>), or token-limit once
   // the limit is reached (D451). What was spent counts as the
   // server charges it (D449), cache reads and writes at their price over the input price.
   for (const prompt of prompts) {
+    // An erasure committed while an earlier window or job ran stops this window and every later one (D473).
+    const taken = withdrawn(usage);
+    if (taken !== null) return { withdrawn: taken };
     const input = inputTokens(prompt, schema, charge.input_factor);
     const rest = left - chargedTokens(usage, charge) - input;
-    // An erasure committed while an earlier window or job ran stops this one and every later one (D473).
-    withdrawn ||= !sendable();
-    if (rest <= 0 || withdrawn) {
+    if (rest <= 0) {
       outputs.push(null);
       continue;
     }
@@ -133,10 +134,17 @@ export class ModelRunner implements ExtractionRunner {
     let remedy: string | null = null;
     let budget = job.max_tokens;
     const { jobs } = this.deps;
-    const sendable = (): boolean => jobs.stillSendable?.(job) ?? true;
+    const withdrawn = (usage: Usage): Withdrawal | null => jobs.withdrawnBeforeSend?.(job, usage) ?? null;
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
       const prompts = due.map((w) => (remedy === null ? w.prompt : withRemedy(w.prompt, remedy)));
-      const { outputs, usage } = await runWindows(this.deps.model, prompts, budget, job.output_schema, job.charge, sendable);
+      const ran = await runWindows(this.deps.model, prompts, budget, job.output_schema, job.charge, withdrawn);
+      if ("withdrawn" in ran) {
+        // The outputs of this attempt go with the job: a later claim builds its windows anew, and a delivery of part of
+        // them would be refused as incomplete. The job source booked what was sent.
+        this.deps.log.info("extraction-runner-withdrawn", { job: job.job, reason: ran.withdrawn });
+        return false;
+      }
+      const { outputs, usage } = ran;
       due.forEach((w, i) => held.set(w.pack.window.index, outputs[i] ?? null));
       const windows = job.windows.map((w): ResultWindow => {
         const output = held.get(w.pack.window.index);

@@ -25,6 +25,9 @@ import { currentProfileHash, type ExtractionSettings } from "./profile.js";
 import type { ExtractionService } from "./service.js";
 import { addUsage } from "./usage.js";
 
+/** The usage of a job taken out before the upload: none of it was sent (D473). */
+const NOTHING_SENT: Usage = { input_tokens: 0, output_tokens: 0, cost_usd: null };
+
 /**
  * The batch runner (D415): backfill and re-extraction of the scopes with batch on go over the Message Batches API at
  * half the price. Per scope and tick it first moves its open batches on, read from the database so a new process takes
@@ -76,7 +79,7 @@ export interface BatchRow {
 }
 
 export interface BatchRunnerDeps {
-  service: Pick<ExtractionService, "claimBatch" | "deliver" | "stillSendable" | "withdrawn">;
+  service: Pick<ExtractionService, "claimBatch" | "deliver" | "withdrawnBeforeSend">;
   client: ExtractionBatchClient;
   scopes: { open(scope: string): Db; exists(scope: string): boolean };
   settings: ExtractionSettings;
@@ -549,10 +552,11 @@ export class BatchRunner {
     let reserved = 0;
     for (const job of claimed) {
       // The claim built this job's prompts and then awaited the packs of the jobs after it: an erasure committed meanwhile
-      // takes it out before the upload (D473). Nothing of it is sent, so it books nothing.
-      if (!this.deps.service.stillSendable(job)) {
-        this.deps.service.withdrawn(job);
-        this.deps.log.info("extraction-batch-withdrawn", { scope, job: job.job, reason: "source-redacted" });
+      // takes it out before the upload (D473): ended for an erased source, released for an erased rule in its packs.
+      // Nothing of it is sent, so it books nothing.
+      const withdrawal = this.deps.service.withdrawnBeforeSend(job, NOTHING_SENT);
+      if (withdrawal !== null) {
+        if (withdrawal !== "lease-lost") this.deps.log.info("extraction-batch-withdrawn", { scope, job: job.job, reason: withdrawal });
         continue;
       }
       const perWindow = batchWindowTokens(job);

@@ -17,6 +17,8 @@ import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
 import { tombstone } from "../../support/redaction.js";
+import { hasTombstone } from "../../../src/domain/source-read.js";
+import { HttpJobSource } from "../../../src/extraction/http-jobs.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, world, type World } from "./setup.js";
 import { outputSchema, renderPrompt, unwrapAnswer, withRemedy, wrappedSchema } from "../../../src/extraction/prompt.js";
 import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../../../src/contracts/extraction.js";
@@ -132,7 +134,7 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
         return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
       },
     };
-    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(1);
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(0);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]?.user).not.toContain("Teil 3 der Besprechung");
     expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"skipped","reason":"source-redacted"}');
@@ -168,6 +170,56 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
       .prepare("SELECT outcome, (SELECT coalesce(sum(input_tokens + output_tokens), 0) + coalesce(sum(cost_usd), 0) FROM extraction_usage u WHERE u.job_id = j.id) AS usage FROM extraction_job j WHERE source_id = ?")
       .get(erased);
     expect(ended).toEqual({ outcome: '{"state":"skipped","reason":"source-redacted"}', usage: 0 });
+  });
+
+  it("a candidate rule erased after the first window: no further window, the claim is released with the usage booked, and a new claim builds the packs without it (D473)", async () => {
+    const w = world();
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(1900)}` });
+    const candidate = { ref: "rule/acme-0001@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zu den Ösen.", said_at: "2026-03-01T10:00:00Z" };
+    // the read port leaves an erased rule out, as the runtime's does
+    w.entries.candidates = () => Promise.resolve([candidate].filter((c) => !hasTombstone(w.db, c.ref.replace(/@\d+$/u, ""))));
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const prompts: RenderedPrompt[] = [];
+    const model: ExtractionModel = {
+      complete: (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) tombstone(w.db, "rule/acme-0001");
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
+      },
+    };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]?.user).toContain(candidate.statement);
+    expect(w.db.prepare("SELECT state, attempts, outcome FROM extraction_job").get()).toEqual({ state: "queued", attempts: 0, outcome: null });
+    expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(10);
+    expect(w.db.prepare("SELECT count(*) FROM extraction_claim").pluck().get()).toBe(0);
+    const [again] = await w.service.claim({ runner: "internal", scopes: ["acme"], limit: 1 });
+    expect(again?.windows.flatMap((x) => x.pack.candidates)).toEqual([]);
+    expect(again?.windows.some((x) => x.prompt.user.includes(candidate.statement))).toBe(false);
+  });
+
+  it("a job source without withdrawnBeforeSend, as the external runner's, still sends every window after an erasure; deliver ends it skipped (D473, contract unchanged)", async () => {
+    const w = world();
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung: ${"Abschlag Strom ".repeat(1900)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    expect("withdrawnBeforeSend" in new HttpJobSource("https://groundnote.example.org", "t", fetch)).toBe(false);
+    const prompts: RenderedPrompt[] = [];
+    const model: ExtractionModel = {
+      complete: (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) tombstone(w.db, `source/${SOURCE}`);
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
+      },
+    };
+    const jobs: JobSource = { claim: (r) => w.service.claim(r), deliver: (j, r) => w.service.deliver(j, r) };
+    await new ModelRunner({ jobs, model, scopes: ["acme"], name: "mini", log }).tick(1);
+    expect(prompts).toHaveLength(2);
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"skipped","reason":"source-redacted"}');
+    expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(20);
   });
 
   it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-estimate-exhausted below its limit (security findings runner.ts, jobs.ts; D451)", async () => {

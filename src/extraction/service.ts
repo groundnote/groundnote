@@ -18,6 +18,7 @@ import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
 import { BATCH_PRICE_FACTOR, extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
+import { targetsSendable } from "../domain/redacted.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
 import { chargeOf } from "./usage.js";
@@ -35,6 +36,7 @@ import {
   holdForRetry,
   jobById,
   leaseHash,
+  releaseClaim,
   leaseSecondsFor,
   leaseMatches,
   mayExtract,
@@ -81,6 +83,9 @@ export interface ExtractionServiceDeps {
 }
 
 export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError };
+
+/** Why a job was taken back before a window or the batch upload (D473); `lease-lost`: it is no longer this claim's, nothing changed. */
+export type Withdrawal = "source-redacted" | "rule-redacted" | "lease-lost";
 
 /** The scope is the prefix of a job id (`<scope>-j0001`), so a result names its scope without asking. */
 export function scopeOfJob(id: string): string {
@@ -289,25 +294,29 @@ export class ExtractionService {
   }
 
   /**
-   * Whether the prompts of a claimed job may still go to the model (D473): its source has no tombstone. The prompts carry
-   * the text of that source alone (its segments, an attachment's mail context); the claim built them before the waits that
-   * follow it. The internal runner asks this before every window and the batch before its POST; the external runner's
-   * prompts left with the claim, so for it `deliver` checks, as it does for every runner.
+   * Takes a claimed job back before a window or the batch upload once anything its prompts carry was erased since the
+   * claim (D473); null while all of it may still go. The prompts carry the text of the job's source (segments, an
+   * attachment's mail context, the participants' names) and the statements of the rules its packs name as candidates and
+   * previous entries (`rule/<id>@<v>`, read from the packs the prompts were rendered from). `usage` is what this attempt sent so far:
+   * it is booked once here, as a delivery books it, and the attempt's outputs are dropped. An erased source ends the job
+   * `skipped(source-redacted)`, as claim and delivery end it; an erased rule alone releases the claim without counting an
+   * attempt, so a later claim builds the packs anew, without that rule. Only the holder of the lease does either. The
+   * internal runner asks this before every window and the batch before its POST; the external runner's prompts left with
+   * the claim, so for it `deliver` checks, as it does for every runner.
    */
-  stillSendable(job: ClaimedJob): boolean {
+  withdrawnBeforeSend(job: ClaimedJob, usage: Usage): Withdrawal | null {
     const db = this.deps.scopes.open(scopeOfJob(job.job));
     const row = jobById(db, job.job);
-    return row !== undefined && this.readable(db, row) !== undefined;
-  }
-
-  /**
-   * A claimed job the batch takes out before its POST because its source was erased since the claim (D473): it ends
-   * `skipped(source-redacted)` as a claim or a delivery that finds the tombstone ends it, with no usage, since nothing was
-   * sent. Only the holder of the claim's lease ends it.
-   */
-  withdrawn(job: ClaimedJob): boolean {
-    const db = this.deps.scopes.open(scopeOfJob(job.job));
-    return finish(db, job.job, { state: "skipped", reason: "source-redacted" }, this.deps.now(), false, leaseHash(job.lease));
+    if (row?.state !== "claimed" || !leaseMatches(row, job.lease)) return "lease-lost";
+    const rules = job.windows.flatMap(({ pack }) => [...pack.candidates, ...(pack.previous?.entries ?? [])]).map((entry) => entry.ref.replace(/@\d+$/u, ""));
+    const sourceGone = this.readable(db, row) === undefined;
+    if (!sourceGone && targetsSendable(db, rules)) return null;
+    const now = this.deps.now();
+    return db.transaction((): Withdrawal => {
+      if (usage.input_tokens + usage.output_tokens > 0) recordJobUsage(db, job.job, this.costed(usage), this.deps.settings, now);
+      if (sourceGone) return finish(db, job.job, { state: "skipped", reason: "source-redacted" }, now, false, leaseHash(job.lease)) ? "source-redacted" : "lease-lost";
+      return releaseClaim(db, job.job, job.lease, now) ? "rule-redacted" : "lease-lost";
+    })();
   }
 
   async deliver(jobId: string, request: ResultRequest): Promise<DeliverAnswer> {

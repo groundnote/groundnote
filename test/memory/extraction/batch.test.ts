@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { BATCH_PRICE_FACTOR, listCostUsd, priceOf, reservationsUsd } from "../../../src/config/memory/index.js";
 import type { Db } from "../../../src/db/connection.js";
-import { readSourceVersion } from "../../../src/domain/source-read.js";
+import { hasTombstone, readSourceVersion } from "../../../src/domain/source-read.js";
 import { ANTHROPIC_BATCHES_URL, anthropicBatchClient } from "../../../src/extraction/anthropic-batch.js";
 import { BatchRunner, batchHealth } from "../../../src/extraction/batch.js";
 import { inputFactorOf, claimNeed, neededWithRetry } from "../../../src/extraction/estimate.js";
@@ -205,24 +205,40 @@ const later = (minutes: number): void => {
 };
 
 describe("an erasure between the batch's claim and its POST (D473)", () => {
-  /** The service, but the source `erased` gets its tombstone after the claim built the prompts and before the POST. */
-  function erasingAfterClaim(erased: string): Pick<ExtractionService, "claimBatch" | "deliver" | "stillSendable" | "withdrawn"> {
+  /** The service, but `target` gets its tombstone after the claim built the prompts and before the POST. */
+  function erasingAfterClaim(target: string): Pick<ExtractionService, "claimBatch" | "deliver" | "withdrawnBeforeSend"> {
     const service = w.service;
     return {
       claimBatch: async (scope, runner, limit) => {
         const claimed = await service.claimBatch(scope, runner, limit);
-        tombstone(w.db, `source/${erased}`);
+        tombstone(w.db, target);
         return claimed;
       },
       deliver: (job, request) => service.deliver(job, request),
-      stillSendable: (job) => service.stillSendable(job),
-      withdrawn: (job) => service.withdrawn(job),
+      withdrawnBeforeSend: (job, usage) => service.withdrawnBeforeSend(job, usage),
     };
   }
 
+  const runnerWith = (api: FakeApi, service: Pick<ExtractionService, "claimBatch" | "deliver" | "withdrawnBeforeSend">): BatchRunner =>
+    new BatchRunner({ service, client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at });
+
+  it("a candidate rule erased after the claim: nothing is uploaded, the job is released unbooked, and a new claim builds it without the rule", async () => {
+    const api = setup();
+    const candidate = { ref: "rule/acme-0001@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zu den Ösen.", said_at: "2026-03-01T10:00:00Z" };
+    // the read port leaves an erased rule out, as the runtime's does
+    w.entries.candidates = () => Promise.resolve([candidate].filter((c) => !hasTombstone(w.db, c.ref.replace(/@\d+$/u, ""))));
+    await runnerWith(api, erasingAfterClaim("rule/acme-0001")).tick();
+    expect(api.count("POST batches")).toBe(0);
+    expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "batch", attempts: 0, outcome: null });
+    expect(usageOf(w.db).n).toBe(0);
+    const [again] = await w.service.claimBatch("acme", "batch", 1);
+    expect(again?.windows.flatMap((x) => x.pack.candidates)).toEqual([]);
+    expect(again?.windows.some((x) => x.prompt.user.includes(candidate.statement))).toBe(false);
+  });
+
   it("takes the erased job out before the upload: it ends skipped(source-redacted) unbooked, the other goes", async () => {
     const api = setup(batchSettings(), ["jamie:m1", M2]);
-    await new BatchRunner({ service: erasingAfterClaim("jamie:m1"), client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at }).tick();
+    await new BatchRunner({ service: erasingAfterClaim("source/jamie:m1"), client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at }).tick();
     const [batch] = [...api.batches.values()];
     const m1 = w.db.prepare("SELECT id FROM extraction_job WHERE source_id = 'jamie:m1'").pluck().get() as string;
     expect(batch?.requests.some((r) => r.custom_id.includes(m1))).toBe(false);
@@ -234,7 +250,7 @@ describe("an erasure between the batch's claim and its POST (D473)", () => {
 
   it("sends nothing when every job of the batch was erased", async () => {
     const api = setup();
-    await new BatchRunner({ service: erasingAfterClaim("jamie:m1"), client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at }).tick();
+    await new BatchRunner({ service: erasingAfterClaim("source/jamie:m1"), client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at }).tick();
     expect(api.count("POST batches")).toBe(0);
     expect(batchRow(w.db)).toBeUndefined();
     expect(jobOf(w.db)).toMatchObject({ state: "skipped", outcome: "skipped" });
@@ -549,7 +565,7 @@ describe("the batch runner (D415)", () => {
 
   it("books the paid usage of a delivery the service refuses and lets the job count a failure instead of holding its lease", async () => {
     const api = setup();
-    const refusing = { claimBatch: w.service.claimBatch.bind(w.service), stillSendable: w.service.stillSendable.bind(w.service), withdrawn: w.service.withdrawn.bind(w.service), deliver: () => Promise.resolve({ ok: false as const, error: "windows-incomplete" as const }) };
+    const refusing = { claimBatch: w.service.claimBatch.bind(w.service), withdrawnBeforeSend: w.service.withdrawnBeforeSend.bind(w.service), deliver: () => Promise.resolve({ ok: false as const, error: "windows-incomplete" as const }) };
     const runner = runnerOf(api, w.settings, refusing as unknown as ExtractionService);
     await runner.tick();
     api.end();

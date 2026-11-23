@@ -290,11 +290,13 @@ quote-support window, a relation verdict's two statements, a rerank or coverage 
 but still waiting in the port (for a place, or for the retry after a 429/529) is not sent: the port asks before every
 request whether a rule or source it was read from is erased by now (D471, D472, A6; `docs/redaction.md` section 2).
 
-The extraction path in the server checks the same way (D473): the internal runner asks before every window of a job, so
-neither a later window nor the next job of a tick carries a source erased meanwhile, and the batch takes such a job out
-between `claimBatch` and its POST (an emptied batch sends nothing). Residual risk, accepted (D473): the external runner's
-prompts of every window leave the server with the claim, so the server cannot stop them; it checks at delivery, where an
-erased source ends the job unread. The runner contract stays unchanged.
+The extraction path in the server checks the same way (D473). A job's prompts carry its source's text and the statements
+of the rules its packs name (candidates, previous entries); the internal runner asks before every window of a job and the
+batch between `claimBatch` and its POST whether any of them was erased since the claim. An erased source ends the job, an
+erased rule releases it for a claim built without that rule; neither a later window nor the next job of a tick nor a batch
+upload carries it, and an emptied batch sends nothing. Residual risk, accepted (D473): the external runner's prompts of
+every window leave the server with the claim, so the server cannot stop them; it checks at delivery, where an erased
+source ends the job unread. The runner contract stays unchanged.
 
 ## Out of scope
 

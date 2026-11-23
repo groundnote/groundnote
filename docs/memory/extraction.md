@@ -134,7 +134,7 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   the database, so a new process resumes them: the state first (an ended batch is never canceled, a refused cancel waits
   for the next tick); once ended `collect` (which deletes); a failed DELETE is repeated every tick with `remove`, and
   until it holds the row stands `collected` and no new batch of the scope is submitted (`doctor`: "no new batch until
-  deleted"). Then, when none is open, it claims up to 100 jobs (at most 500 requests) and submits them. Order: the
+  deleted"). Then, when none is open, it claims up to 100 jobs (at most 500 requests) and submits them. Before a job joins the upload, `withdrawnBeforeSend` asks whether its source or a rule its packs name was erased since the claim (D473): an erased source ends it `skipped(source-redacted)`, an erased rule alone releases the claim for a new one built without that rule, neither books anything, and a batch left empty sends nothing. Order: the
   batch row in `submitting` and the jobs `batched` under it in one transaction, then the POST, then the provider id;
   an answer for a row given up meanwhile takes the batch over without jobs, which cancels and deletes it unread. Only a
   4xx of the provider, or a refusal before the call, deletes the row and counts each job a failure; any other failure
@@ -257,9 +257,9 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   need from the text (`claimNeed`, 9 500 tokens fixed part per window), `prepare` measures the rendered prompts; a job
   whose measured need is larger and no longer fits goes back to `budget` (log line `extraction-cap-held`).
   The runner spends at most the grant, over every window and the retry: a call gets what is left after its estimated
-  input, a window whose input no longer fits is not called and goes out as `not_called`, and the delivery ends the job as
+  input, a window whose input no longer fits is not called and goes out as `not_called` (its one meaning; the external runner sends it over HTTP, so the value stays as it is), and the delivery ends the job as
   `failed(token-estimate-exhausted:<mark>)` when the claim granted its whole need with retry, as `failed(token-limit:<limit>)`
-  when the rest of the limit cut the grant (`extraction_job.granted_tokens`, D451). Usage counts as charged, cache reads and
+  when the rest of the limit cut the grant (`extraction_job.granted_tokens`, D451). Before every window the internal runner asks its job source `withdrawnBeforeSend` (D473): once the source or a rule of the packs (candidates, previous entries) was erased since the claim it sends and delivers nothing more; the service books what the attempt sent, drops its outputs and ends the job `skipped(source-redacted)` for an erased source or releases the claim without counting an attempt for an erased rule, so a later claim builds the packs anew. `HttpJobSource` has no such method: the external runner's prompts left with the claim, and `deliver` checks. Usage counts as charged, cache reads and
   writes at their price (D449); the subscription runner's input is estimated by `EXTERNAL_INPUT_FACTOR` 2.4 on the live
   lane, the batch lane keeps 1 (D450). The delivery checks booked tokens against the limit of the kind, not the grant: the
   internal and the batch runner hold the grant, an external runner reports its usage itself. A model call's input is not capped by `max_tokens`, so a job whose estimate fell
