@@ -16,6 +16,8 @@ import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
 import { jsonLogger } from "../../../src/log.js";
+import { tombstone } from "../../support/redaction.js";
+import { HttpJobSource } from "../../../src/extraction/http-jobs.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, world, type World } from "./setup.js";
 import { outputSchema, renderPrompt, unwrapAnswer, withRemedy, wrappedSchema } from "../../../src/extraction/prompt.js";
 import type { ExtractionModel, ModelLimits, RenderedPrompt, Usage } from "../../../src/contracts/extraction.js";
@@ -114,6 +116,113 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     expect(model.prompts[2]?.user).toContain("Teil 3 der Besprechung");
     expect(model.prompts[2]?.user).not.toContain("Teil 1 der Besprechung");
     expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
+  });
+
+  it("sends no further window once the source was erased after the first; the job ends skipped(source-redacted) with the first call's usage only (D473)", async () => {
+    const w = world();
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(1900)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const prompts: RenderedPrompt[] = [];
+    const model: ExtractionModel = {
+      complete: (prompt) => {
+        prompts.push(prompt);
+        // the erasure commits while the first window's call runs
+        if (prompts.length === 1) tombstone(w.db, `source/${SOURCE}`);
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
+      },
+    };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]?.user).not.toContain("Teil 3 der Besprechung");
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"skipped","reason":"source-redacted"}');
+    expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(10);
+  });
+
+  it("sends nothing of the second job of a tick whose source was erased while the first ran; it ends skipped(source-redacted) without usage (D473)", async () => {
+    const w = world();
+    worlds.push(w);
+    const other = "jamie:m2";
+    seedMeeting(w.db);
+    seedMeeting(w.db, other, [{ n: 1, start_s: 0, speaker: "Bernd Muster", text: "Die Ösen kommen ab sofort nur noch in Kartons zu zehn Stück." }]);
+    const listener = new ExtractionListener(w.settings, () => w.now.at);
+    listener.stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    listener.stored(w.db, { scope: "acme", source_id: other, version: 1, extract: true });
+    const prompts: RenderedPrompt[] = [];
+    let erased: string | null = null;
+    const model: ExtractionModel = {
+      complete: (prompt) => {
+        prompts.push(prompt);
+        // the erasure of the job not running now commits while this one's call runs
+        if (erased === null) {
+          erased = prompt.user.includes("Ösen") ? SOURCE : other;
+          tombstone(w.db, `source/${erased}`);
+        }
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
+      },
+    };
+    await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(2);
+    expect(prompts).toHaveLength(1);
+    // the delivery books what was sent: nothing, so tokens and cost stay 0
+    const ended = w.db
+      .prepare("SELECT outcome, (SELECT coalesce(sum(input_tokens + output_tokens), 0) + coalesce(sum(cost_usd), 0) FROM extraction_usage u WHERE u.job_id = j.id) AS usage FROM extraction_job j WHERE source_id = ?")
+      .get(erased);
+    expect(ended).toEqual({ outcome: '{"state":"skipped","reason":"source-redacted"}', usage: 0 });
+  });
+
+  it("a candidate rule erased after the first window: no further window, the claim is released with the usage booked, and a new claim builds the packs without it (D473)", async () => {
+    const w = world();
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung bei der Beispiel Energie GmbH: ${"Abschlag Strom ".repeat(1900)}` });
+    const candidate = { ref: "rule/acme-0001@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zu den Ösen.", said_at: "2026-03-01T10:00:00Z" };
+    // a read port that still returns the rule after its erasure: the claim leaves it out itself
+    w.entries.candidates = () => Promise.resolve([candidate]);
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const prompts: RenderedPrompt[] = [];
+    const model: ExtractionModel = {
+      complete: (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) tombstone(w.db, "rule/acme-0001");
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
+      },
+    };
+    expect(await new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log }).tick(1)).toBe(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]?.user).toContain(candidate.statement);
+    expect(w.db.prepare("SELECT state, attempts, outcome FROM extraction_job").get()).toEqual({ state: "queued", attempts: 0, outcome: null });
+    expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(10);
+    expect(w.db.prepare("SELECT count(*) FROM extraction_claim").pluck().get()).toBe(0);
+    // the next claim is built without the rule and runs to its end instead of being released again
+    const runner = new ModelRunner({ jobs: w.service, model, scopes: ["acme"], name: "internal", log });
+    expect(await runner.tick(1)).toBe(1);
+    expect(prompts.length).toBeGreaterThan(2);
+    expect(prompts.slice(1).some((p) => p.user.includes(candidate.statement))).toBe(false);
+    expect(w.db.prepare("SELECT state FROM extraction_job").pluck().get()).toBe("empty");
+    expect(await runner.tick(1)).toBe(0);
+  });
+
+  it("a job source without withdrawnBeforeSend, as the external runner's, still sends every window after an erasure; deliver ends it skipped (D473, contract unchanged)", async () => {
+    const w = world();
+    worlds.push(w);
+    const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung: ${"Abschlag Strom ".repeat(1900)}` });
+    seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    expect("withdrawnBeforeSend" in new HttpJobSource("https://groundnote.example.org", "t", fetch)).toBe(false);
+    const prompts: RenderedPrompt[] = [];
+    const model: ExtractionModel = {
+      complete: (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) tombstone(w.db, `source/${SOURCE}`);
+        return Promise.resolve({ text: JSON.stringify({ nothing_found: true }), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
+      },
+    };
+    const jobs: JobSource = { claim: (r) => w.service.claim(r), deliver: (j, r) => w.service.deliver(j, r) };
+    await new ModelRunner({ jobs, model, scopes: ["acme"], name: "mini", log }).tick(1);
+    expect(prompts).toHaveLength(2);
+    expect(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get()).toBe('{"state":"skipped","reason":"source-redacted"}');
+    expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(20);
   });
 
   it("holds what the claim granted when the estimate falls short: no call past it, the job ends token-estimate-exhausted below its limit (security findings runner.ts, jobs.ts; D451)", async () => {
