@@ -182,7 +182,7 @@ describe("JEV coverage verdict and ask (evaluation J1, addendum to package outpu
     const { stores } = searchScopes();
     const jev = new FakeJev([answerWith(() => 0.7)]);
     const stage = stages(jev, stores.ops).c as RerankStage;
-    const ask = { question: "Does the quote carry the statement?", criteria: { true: "yes", false: "no" }, state: { window: "w" }, items: [{ statement: "s" }], deadline: performance.now() + 60_000, signal: new AbortController().signal };
+    const ask = { question: "Does the quote carry the statement?", criteria: { true: "yes", false: "no" }, state: { window: "w" }, items: [{ statement: "s" }], deadline: performance.now() + 60_000, signal: new AbortController().signal, stillSendable: () => true };
     const answer = await stage.ask("acme", "service:1", ask);
     expect(answer).toMatchObject({ state: "called", result: { ok: true, scores: [0.7] } });
     expect(await stage.ask("beta", "service:1", ask)).toMatchObject({ state: "stopped", outcome: { state: "failed" } });

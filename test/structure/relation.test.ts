@@ -174,6 +174,30 @@ describe("intake of judged links", () => {
     }
   });
 
+  it("a source end is its own target: its erasure while the port waits stops the send (D472)", async () => {
+    const w = world();
+    const { n } = w.db.prepare("SELECT coalesce(max(seq), 0) + 1 AS n FROM rule").get() as { n: number };
+    insert(w.db, "rule", ruleRow(n));
+    const id = `acme-${String(n).padStart(4, "0")}`;
+    const details = JSON.stringify({ debtor: "entity/acme-e0001", creditor: null, due: "none", due_basis: "stated", state: "open", handoff: null });
+    const commitment = { rule_id: id, kind: "commitment", statement: "Bernd schickt die Preisliste bis Freitag.", details };
+    insert(w.db, "rule_version", version(commitment));
+    insert(w.db, "rule_version", version({ ...commitment, version: 2, status: "confirmed", reason: "confirmed", changed_by: "person:1" }));
+    const answer = propose(w, "source/jamie:m1", `rule/${id}`, "fulfils");
+    expect(answer.reasons).toEqual(["relation-pending"]);
+    const seen: boolean[] = [];
+    const judge: RelationJudgePort = {
+      judge: (request) => {
+        seen.push(request.stillSendable());
+        tombstone(w.db, "source/jamie:m1");
+        seen.push(request.stillSendable());
+        return Promise.resolve({ relation: "not-judged", reason: "failed" });
+      },
+    };
+    await askHeld("acme", w.deps, judge, new RelationSettler(w.deps));
+    expect(seen).toEqual([true, false]);
+  });
+
   it("without the use switched on, nothing is adopted: a person gets it", async () => {
     const w = world();
     propose(w, rule(w, "A"), rule(w, "B"));

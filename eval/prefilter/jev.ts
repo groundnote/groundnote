@@ -24,6 +24,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const MODEL = "jev-1.14.0";
 const REFUSED = new Set(["privat"]);
 const TIMEOUT_MS = 20_000;
+/** The items are invented eval data, read from no scope file: nothing of them can be erased while a call waits (D472). */
+const EVAL_DATA = (): boolean => true;
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -69,7 +71,7 @@ async function main(): Promise<void> {
       break;
     }
     const t0 = performance.now();
-    const result = await client.ask({ ...ask, deadline: performance.now() + TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const result = await client.ask({ ...ask, deadline: performance.now() + TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS), stillSendable: EVAL_DATA });
     times.push(performance.now() - t0);
     // unmetered requests are already booked with their estimate by the client
     spentTokens += result.usage.inputTokens;

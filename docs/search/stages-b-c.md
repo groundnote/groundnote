@@ -427,7 +427,7 @@ query and candidate statements are processed by TypeSafe AI **in the USA**.
 | c | `not-allowed` | `provider typesafe not allowed for this scope` |
 | c | `budget` | `monthly cap of <cap> USD reached (<YYYY-MM>, <zone>)` · `monthly cap of <cap> USD per grant reached (<YYYY-MM>, <zone>)` |
 | c | `skipped` | `another scope of this search does not allow the reranker` |
-| c | `failed` | `timeout after <ms> ms` · `provider answered <status>` · `network error` · `invalid answer` · `no free reranker place within <ms> ms` |
+| c | `failed` | `timeout after <ms> ms` · `provider answered <status>` · `network error` · `invalid answer` · `no free reranker place within <ms> ms` · `withdrawn before sending` (a head or a passage's page was erased while the call waited for its place or its retry; D472) |
 | c | `ran` | null; `nothing to rerank` when no head reached c (no call, no cost) |
 | b, c | `failed` | `internal error` when the stage throws (section 15.13; class and code only in the log) |
 

@@ -126,6 +126,10 @@ makes the POST `409 preview-outdated` (D233). At most 49 dependents are offered;
   (`targetsSendable`, `windowSendable`), and sends nothing more if so. The quote judge (live `settle` and the approval
   rejudge) does so since D471; the relation judge (both ends), the rerank (every head and passage; one erased item
   withdraws the whole request, the search keeps a+b) and the coverage verdict since D472.
+- **Known limit (D472):** the extraction path to Anthropic does not check yet. A job reads its source before it sends,
+  and nothing asks again for window 2 and later of a job (`src/extraction/service.ts`), the second job of a runner tick
+  (`src/extraction/runner.ts`) or a batch submit (`src/extraction/batch.ts`): source text erased meanwhile can still go
+  to the extraction model once. A fix of its own follows, as it may touch the contract of the external runner.
 - A restore in which `ops.sqlite` predates the redaction: the journal does not know it (section 7).
 - The `eingang` buffer of the contract does not exist before Phase 4; when it lands it gets a hook.
 
@@ -1110,7 +1114,7 @@ callers of every external judge hand to its port as `stillSendable` (D471, D472)
 |---|---|---|---|
 | `src/db/redaction-columns.ts` | `REDACTION_COLUMNS`, generator, marker constants | types only | `src/db/fts.ts`, tests |
 | `src/db/copy-schema.ts` | schema check of a copy (section 7) | `src/db/**` | `src/backup/inspect.ts`, `src/backup/restore.ts`, `src/redaction/replay.ts` |
-| `src/domain/redacted.ts` | `tombstoneOf`, `redactedIds` (read only) | db | domain, graph, search, approval, structure, export |
+| `src/domain/redacted.ts` | `tombstoneOf`, `redactedIds`, `targetsSendable`, `windowSendable` (read only; D471, D472) | db | domain, graph, search, approval, structure, export, decision (`quote-rejudge.ts`) |
 | `src/redaction/schemas.ts` | request and result shapes | domain/schemas | redaction, http, approval |
 | `src/redaction/targets.ts` | resolve a target, dependents, counts, stamp (read only) | db, domain, graph (read) | redaction |
 | `src/redaction/preview.ts` | sign and verify the preview token | `node:crypto`, config | redaction |

@@ -505,7 +505,7 @@ describe("the agents' cap (D435)", () => {
     const asked: string[] = [];
     const asker = { ask: () => (asked.push("ask"), Promise.reject(new Error("must not be asked"))) };
     const c = new RerankStage({ reranker: { ...ON, monthly_cap_usd_agents: 0 }, scopes: SCOPES, client: jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() }), asker, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) });
-    const question = { question: "q", criteria: { true: "yes", false: "no" }, state: {}, items: [{ statement: "s" }], deadline: performance.now() + 60_000, signal: new AbortController().signal };
+    const question = { question: "q", criteria: { true: "yes", false: "no" }, state: {}, items: [{ statement: "s" }], deadline: performance.now() + 60_000, signal: new AbortController().signal, stillSendable: () => true };
     expect(await c.ask("acme", "agent:1", question)).toMatchObject({ state: "stopped", outcome: { state: "budget", reason: expect.stringContaining("for agent grants") as unknown } });
     expect(asked).toEqual([]);
     expect(jev.calls).toHaveLength(0);

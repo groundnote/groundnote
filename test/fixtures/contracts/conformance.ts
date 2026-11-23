@@ -1242,7 +1242,12 @@ export function handoffPortContract(make: (target: HandoffConnector | null) => H
   });
 }
 
-export function relationJudgeContract(make: (verdict: RelationVerdict) => RelationJudgePort | Promise<RelationJudgePort>): void {
+/** The relation judge, and what left the server to be judged. */
+export interface RelationJudgeSubject extends RelationJudgePort {
+  readonly requests: readonly unknown[];
+}
+
+export function relationJudgeContract(make: (verdict: RelationVerdict) => RelationJudgeSubject | Promise<RelationJudgeSubject>): void {
   const request: RelationRequest = {
     scope: SCOPE,
     link_type: "fulfils",
@@ -1252,9 +1257,10 @@ export function relationJudgeContract(make: (verdict: RelationVerdict) => Relati
   };
 
   describe("RelationJudgePort contract", () => {
-    it("answers not-judged/failed where stillSendable says no (D472)", async () => {
+    it("answers not-judged/failed and sends nothing where stillSendable says no (D472)", async () => {
       const judge = await make({ relation: "agrees", confidence: 0.9 });
       expect(await judge.judge({ ...request, stillSendable: () => false })).toEqual({ relation: "not-judged", reason: "failed" });
+      expect(judge.requests).toEqual([]);
     });
 
     it.each(fixtures("extraction/relation-verdict").valid.map((f) => f.name))("answers the verdict %s in its shape", async (name) => {

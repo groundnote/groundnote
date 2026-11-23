@@ -82,7 +82,7 @@ export interface JevInput {
   deadline: number;
   signal: AbortSignal;
   /** As {@link JevAsk.stillSendable}: asked right before every request (D472). */
-  stillSendable?: () => boolean;
+  stillSendable: () => boolean;
 }
 
 export interface JevClient {
@@ -106,7 +106,7 @@ export interface JevAsk {
    * Asked right before every request, the first and a retry: false sends nothing more and answers `withdrawn` (D471). The
    * body was built before the waits for a place and for a retry; an erasure committed meanwhile must stop it.
    */
-  stillSendable?: () => boolean;
+  stillSendable: () => boolean;
 }
 
 /** The general form beside `score`; one score per item, in their order. */
@@ -319,7 +319,7 @@ export function jevClient(deps: JevClientDeps): JevClient & JevAsker {
     try {
       for (let attempts = 1; ; attempts += 1) {
         if (signal.aborted) return failure("timeout", null);
-        if (input.stillSendable?.() === false) return failure("withdrawn", null);
+        if (!input.stillSendable()) return failure("withdrawn", null);
         const result = await attempt(body, signal);
         if (result.kind === "answer") {
           const { scores, reported } = parseAnswer(result.text, count);

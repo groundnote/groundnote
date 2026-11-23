@@ -21,6 +21,8 @@ import { auc, bestCut, cutAt, type Scored } from "./metrics.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TIMEOUT_MS = 20_000;
+/** The items are invented eval data, read from no scope file: nothing of them can be erased while a call waits (D472). */
+const EVAL_DATA = (): boolean => true;
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -76,7 +78,7 @@ async function main(): Promise<void> {
     }
     await pacer.before(next);
     const t0 = performance.now();
-    const result = await client.ask({ ...ask, deadline: performance.now() + TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const result = await client.ask({ ...ask, deadline: performance.now() + TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS), stillSendable: EVAL_DATA });
     times.push(performance.now() - t0);
     spentTokens += result.usage.inputTokens;
     const score = result.ok ? result.scores[0] : undefined;

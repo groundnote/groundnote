@@ -67,7 +67,8 @@ function answerFor(verdict: RelationVerdict): { answer: JevAskResult; on: boolea
 describe("JevRelationJudge", () => {
   relationJudgeContract((verdict) => {
     const { answer, on } = answerFor(verdict);
-    return judgeWith(answer, on).judge;
+    const { judge, ask } = judgeWith(answer, on);
+    return { judge: (request) => judge.judge(request), requests: ask.asked };
   });
 
   const request = { scope: "acme", link_type: "fulfils", from: { ref: "source/mail:<a@b>", statement: "Die Preisliste ist angekommen." }, to: { ref: "rule/acme-0001@1", statement: "Bernd schickt die Preisliste." }, stillSendable: () => true } as const;
