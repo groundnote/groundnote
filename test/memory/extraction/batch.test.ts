@@ -616,6 +616,24 @@ describe("the batch runner (D415)", () => {
     expect(usageOf(w.db, M2).n).toBe(0);
   });
 
+  it("runs no correction once a rule of the packs was erased while the batch ran: the claim is released, logged as info, never as a refusal (D473)", async () => {
+    const api = setup();
+    const candidate = { ref: "rule/acme-0042@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zur Preisliste.", said_at: "2026-03-01T10:00:00Z" };
+    w.entries.candidateList = [candidate];
+    api.answer = (_id, round) => (round === 1 ? succeeded(result([commitment({ segment: 99 })])) : succeeded());
+    const runner = runnerOf(api);
+    await runner.tick();
+    expect(JSON.stringify(api.batches.get("msgbatch_1")?.requests)).toContain(candidate.statement);
+    tombstone(w.db, "rule/acme-0042");
+    api.end();
+    await runner.tick();
+    expect(jobOf(w.db)).toMatchObject({ invalid_attempts: 0, remedy: 0, attempts: 0 });
+    expect(w.logs.filter((l) => l.includes("extraction-batch-deliver-refused"))).toEqual([]);
+    expect(w.logs.filter((l) => l.includes("extraction-deliver-withdrawn") && l.includes('"level":"info"'))).toHaveLength(1);
+    const later = [...api.batches.values()].slice(1).map((b) => JSON.stringify(b.requests));
+    expect(later.some((r) => r.includes(candidate.statement))).toBe(false);
+  });
+
   it("runs the correction in the next batch round with the remedy kept on the job", async () => {
     const api = setup();
     api.answer = (_id, round) => (round === 1 ? succeeded(result([commitment({ segment: 99 })])) : succeeded());

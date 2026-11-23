@@ -502,6 +502,8 @@ export class BatchRunner {
     const booked = this.usageRows(db, job.id);
     try {
       const answer = await this.deps.service.deliver(job.id, { lease: token, windows: outputs, usage });
+      // The service released the claim for an erased rule and logged it (D473): no refusal, the job waits queued.
+      if (!answer.ok && answer.withdrawn !== undefined) return;
       if (!answer.ok) {
         this.deps.log.warn("extraction-batch-deliver-refused", { scope, job: job.id, error: answer.error });
         if (this.usageRows(db, job.id) === booked) recordJobUsage(db, job.id, usage, this.deps.settings, this.deps.now());

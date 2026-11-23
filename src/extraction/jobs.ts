@@ -591,11 +591,20 @@ export function reclaimBatched(db: Db, id: string, batchId: string, leaseSeconds
  * the job also changes its lane, as a job too large for a batch does.
  */
 export function releaseClaim(db: Db, id: string, token: string, now: Date, lane: Lane | null = null): boolean {
+  return releaseHeld(db, id, leaseHash(token), now, lane);
+}
+
+/** `releaseClaim` for a delivery in progress: it holds the job under its `mark` (`beginDelivery`), not the runner's lease. */
+export function releaseDelivery(db: Db, id: string, mark: string, now: Date): boolean {
+  return releaseHeld(db, id, mark, now, null);
+}
+
+function releaseHeld(db: Db, id: string, held: string, now: Date, lane: Lane | null): boolean {
   const changed = db
     .prepare(
       "UPDATE extraction_job SET state = 'queued', lane = coalesce(?, lane), lease_sha256 = NULL, lease_until = NULL, updated_at = ? WHERE id = ? AND state = 'claimed' AND lease_sha256 = ?",
     )
-    .run(lane, iso(now), id, leaseHash(token)).changes;
+    .run(lane, iso(now), id, held).changes;
   if (changed === 1) db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(id);
   return changed === 1;
 }
