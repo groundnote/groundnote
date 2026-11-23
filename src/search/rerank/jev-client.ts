@@ -81,6 +81,8 @@ export interface JevInput {
   /** Monotonic ms (same clock as `now`); nothing is sent or awaited past it. */
   deadline: number;
   signal: AbortSignal;
+  /** As {@link JevAsk.stillSendable}: asked right before every request (D472). */
+  stillSendable?: () => boolean;
 }
 
 export interface JevClient {

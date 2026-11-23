@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeQualityGate, FakeRelationJudge } from "../../src/contracts/fakes/index.js";
+import type { RelationJudgePort } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import type { GraphError } from "../../src/graph/errors.js";
 import type { ProposableType } from "../../src/graph/link-types.js";
@@ -8,6 +9,7 @@ import { intakeLink, intakeProposalLink, type IntakeDeps } from "../../src/struc
 import { askHeld, RelationSettler, type RelationDeps } from "../../src/structure/policy/relation.js";
 import { insert, jamieSource, NOW, ruleRow, version } from "../support/db.js";
 import { linkSettlePortContract } from "../fixtures/contracts/conformance.js";
+import { tombstone } from "../support/redaction.js";
 import { closeIdentityFixtures, identityWorld, type IdentityWorld } from "../memory/identity/support.js";
 
 afterEach(closeIdentityFixtures);
@@ -150,6 +152,26 @@ describe("intake of judged links", () => {
     const judge = new FakeRelationJudge({ relation: "agrees", confidence: 0.95 });
     expect(await askHeld("acme", w.deps, judge, new RelationSettler(w.deps))).toEqual([{ link: held.link.id, result: { outcome: "waiting" } }]);
     expect(judge.requests).toHaveLength(0);
+  });
+
+  it("hands the judge a stillSendable over both ends: an end erased while the port waits stops the send (D472)", async () => {
+    for (const end of ["from", "to"] as const) {
+      const w = world();
+      const refs = { from: rule(w, "Erst die Lieferzeit erfragen."), to: rule(w, "Lieferzeit vor der Bestellung klären.") };
+      propose(w, refs.from, refs.to);
+      const seen: boolean[] = [];
+      // stands for the port: it asks before the request, the erasure commits while it waits, it asks again before the retry
+      const judge: RelationJudgePort = {
+        judge: (request) => {
+          seen.push(request.stillSendable());
+          tombstone(w.db, refs[end]);
+          seen.push(request.stillSendable());
+          return Promise.resolve({ relation: "not-judged", reason: "failed" });
+        },
+      };
+      await askHeld("acme", w.deps, judge, new RelationSettler(w.deps));
+      expect(seen, end).toEqual([true, false]);
+    }
   });
 
   it("without the use switched on, nothing is adopted: a person gets it", async () => {

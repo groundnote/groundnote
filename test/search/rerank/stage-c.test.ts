@@ -12,6 +12,7 @@ import { NOW, type Stores } from "../../support/db.js";
 import { addRule, run, searchScopes, SETTINGS } from "../support.js";
 import { API_KEY, answerWith, FakeJev, type Reply } from "./fake-jev.js";
 import { ruleHead } from "../../support/heads.js";
+import { tombstone } from "../../support/redaction.js";
 
 const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 600_000, threshold: 0.5, threshold_proactive: 0.5 };
 const SCOPES: RerankScope[] = [
@@ -620,6 +621,58 @@ describe("stage c under parallel searches (D267)", () => {
     expect(await waiter).toEqual({ state: "called", result: { ok: false, reason: "withdrawn", status: null, usage: { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 } } });
     expect(sent).toHaveLength(2);
     expect(sent.join("")).not.toContain("Geschwärzter Text.");
+  });
+
+  it("a search whose head was erased while it waited for a place sends nothing once it gets one; c fails, a+b stays (D472)", async () => {
+    const w = world();
+    const held: { body: string; release: (response: Response) => void }[] = [];
+    const fetch = (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> => {
+      const body = typeof init?.body === "string" ? init.body : "";
+      return new Promise((release) => held.push({ body, release }));
+    };
+    // a deadline of seconds, so a send that should not happen fails in seconds, not at the test's timeout
+    const stages = stageWith(w, fetch, { ...ON, timeout_ms: 5_000 });
+    const holders = [run(w.stores, BODY, NOW, SETTINGS, stages), run(w.stores, BODY, NOW, SETTINGS, stages)];
+    const waiter = run(w.stores, BODY, NOW, SETTINGS, stages);
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(RERANK_CALLS_PER_GRANT);
+    });
+    // the erasure commits while the third search waits for one of the grant's two places
+    tombstone(w.stores.scopes.open("acme"), `rule/${String(w.ids[1])}`);
+    for (const call of held) call.release(new Response(JSON.stringify((SCORED(call.body) as { body: unknown }).body), { status: 200 }));
+    expect((await Promise.all(holders)).map((r) => r.stages.c.state)).toEqual(["ran", "ran"]);
+    expect((await waiter).stages.c).toMatchObject({ state: "failed", reason: "withdrawn before sending" });
+    expect(held).toHaveLength(2);
+  });
+
+  it("a search whose head was erased between the 429 and the retry sends no retry (D472)", async () => {
+    const w = world();
+    const erasedThenBusy = (): Reply => {
+      tombstone(w.stores.scopes.open("acme"), `rule/${String(w.ids[1])}`);
+      return { kind: "text", status: 429, body: "", headers: { "Retry-After": "0" } };
+    };
+    const jev = new FakeJev([erasedThenBusy, SCORED]);
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev));
+    expect(r.stages.c).toMatchObject({ state: "failed", reason: "withdrawn before sending" });
+    expect(jev.calls).toHaveLength(1);
+  });
+
+  it("the coverage verdict over a head erased between the 429 and the retry sends no retry and gives none (D472)", async () => {
+    const w = world();
+    const acme = w.stores.scopes.open("acme");
+    const jev = new FakeJev([
+      () => {
+        tombstone(acme, `rule/${String(w.ids[1])}`);
+        return { kind: "text", status: 429, body: "", headers: { "Retry-After": "0" } };
+      },
+      { kind: "json", body: { answers: { "0": { noul: 0.9 } }, usage: { input_tokens: 10, output_tokens: 1 } } },
+    ]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const c = new RerankStage({ reranker: ON, scopes: SCOPES, client, asker: client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) });
+    const query = { text: "hooks", terms: ["hooks"], variants: {}, includeProposals: true, proactive: false };
+    const candidates = [{ scope: "acme", ruleId: String(w.ids[1]), seq: 2, version: 1, score: 1 }];
+    expect(await c.cover({ query, grantId: "service:1", scope: "acme", db: acme, candidates, deadline: performance.now() + 5_000, signal: new AbortController().signal })).toBeNull();
+    expect(jev.calls).toHaveLength(1);
   });
 
   it("a search that finds no free place before its deadline fails with a+b and no call", async () => {

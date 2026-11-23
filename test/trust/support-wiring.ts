@@ -49,7 +49,7 @@ function config(): Config {
       semantic: { enabled: false },
       reranker: { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 10, monthly_cap_usd_per_grant: 10, monthly_cap_usd_agents: 1, timeout_ms: 2000, threshold: 0.5, threshold_proactive: 0.5 },
     },
-    memory: { scopes: { acme: { jev_uses: ["support"] } } },
+    memory: { scopes: { acme: { jev_uses: ["support", "relation"] } } },
     approval: { mode: "classified", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] },
   });
 }

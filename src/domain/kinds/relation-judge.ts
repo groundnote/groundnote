@@ -10,7 +10,8 @@ import type { RelationJudgePort, RelationRequest } from "../../contracts/ports.j
  * The client is narrow on purpose: package output gives the JEV client a general `ask`, and the
  * integration wires it in. Until then this file depends on nothing but that shape.
  */
-export type JevAskFailure = "budget" | "timeout" | "network" | "http" | "invalid";
+/** `withdrawn`: `stillSendable` said no before a request, so nothing more was sent (D472). */
+export type JevAskFailure = "budget" | "timeout" | "network" | "http" | "invalid" | "withdrawn";
 
 export interface JevAskInput {
   question: string;
@@ -21,6 +22,8 @@ export interface JevAskInput {
   /** Monotonic ms; nothing is sent or awaited past it. */
   deadline: number;
   signal: AbortSignal;
+  /** Asked right before every request; false sends nothing more (D472). */
+  stillSendable: () => boolean;
 }
 
 /** One score in [0, 1] per item, or why there is none. */
@@ -70,6 +73,7 @@ export class JevRelationJudge implements RelationJudgePort {
         items: [request.link_type],
         deadline: this.deps.now() + this.deps.timeoutMs,
         signal: AbortSignal.timeout(this.deps.timeoutMs),
+        stillSendable: request.stillSendable,
       });
     } catch {
       // No answer in time, or none at all: the contract's `failed`, which waits and retries (linkRelationEffect).
