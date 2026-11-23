@@ -394,7 +394,7 @@ describe("§13.1 step 3b: an open proposal", () => {
     ]);
     expect(r.versions(id).slice(-2)).toMatchObject([
       { version: 2, status: "proposed", reason: "source-refresh:speaker", speaker: ANNA.name },
-      { version: 3, status: "confirmed", changed_by: "policy@r16" },
+      { version: 3, status: "confirmed", changed_by: "policy@r17" },
     ]);
     expect(lastClassification(r, id)).toMatchObject({ version: 2, outcome: "auto", sender_basis: "sender-jamie-internal" });
     expect(r.db.prepare("SELECT version, new_version, origin, mode FROM decision WHERE rule_id = ?").all(id)).toEqual([{ version: 2, new_version: 3, origin: "auto", mode: "autonomous" }]);

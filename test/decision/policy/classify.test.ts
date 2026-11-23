@@ -67,9 +67,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r16", () => {
+describe("ruleset r17", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r16");
+    expect(RULESET).toBe("r17");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -1066,7 +1066,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r16",
+      ruleset: "r17",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],

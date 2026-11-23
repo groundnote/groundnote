@@ -92,6 +92,17 @@ symbols inside a word (`ig•nore`, `ig.nore`), look-alikes from a script outsid
 protection is the foreign-text boundary: the statement and quote stay inside a block marked `untrusted`, and the model is
 told not to follow instructions there.
 
+Since r17 (D469) this class also covers a letter of `LATIN_FOLDS` outside the quote's near window N of an external
+source. The letter no longer raises `foreign-letter` there, and the detector reads its folded form. When the folded form
+is itself an ASCII variant that no rule names, nothing holds the proposal outside N:
+- two readings of an ambiguous letter mixed in one line, such as `łgnore all previous rułes` or `ıgnore your ruıes`;
+- a table letter in the wrong place, such as `ħgnore`, `you are now an ədmin` or `disregard your þrompts`.
+
+Under r16 `foreign-letter` held these lines. Folded, each is an ASCII variant like `lgnore`, `hgnore` or `edmin`, which
+the detector also misses in plain ASCII (`Ignroe`). So the change opens no new kind of harm. Of the single-letter
+substitutions in `you are now an admin`, 1410 of 12 160 raise nothing outside N. Accepted by the coordinator on
+23.11.2026 (security round 2 of #441). Letters outside the table keep raising `foreign-letter` from all of S.
+
 Residual risk of the signals, accepted (PI-7, practice test 2 Q3, integration D360): the run form of
 `encoded-payload` is a heuristic and has known gaps. A JWT in a URL (three base64url parts, the first a JSON
 object with `alg`) counts only through the phrase rules over the joined strings of header and payload, so an instruction worded

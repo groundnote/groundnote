@@ -45,6 +45,9 @@ import {
   COMBINING_MARK,
   CONFUSABLE_SCRIPTS,
   DUPLICATE_COVERAGE,
+  foldLatin,
+  FOREIGN_LATIN_DOUBT,
+  FOREIGN_LATIN_LETTER,
   FOREIGN_LETTER,
   LOOKALIKE_SCRIPT_LETTER,
   LEGAL_KEYWORDS,
@@ -121,6 +124,12 @@ export type DoubtId =
   | "digit-run"
   | "attachment-unreadable"
   | "classifier-error";
+
+/** What a scan finds: a doubt, or `foreign-letter` raised by a Latin letter, which S counts only in N (r17). */
+type ScanDoubt = DoubtId | typeof FOREIGN_LATIN_DOUBT;
+
+/** The doubt a scan's finding is stored as. */
+const doubtOf = (found: ScanDoubt): DoubtId => (found === FOREIGN_LATIN_DOUBT ? "foreign-letter" : found);
 
 export interface Classification {
   ruleset: typeof RULESET;
@@ -252,22 +261,31 @@ const anyKeyword = (normalized: string, list: readonly string[]): boolean => lis
  */
 export function textPatterns(text: string, thresholdEur: number): Set<ClassPatternId> {
   const shaped = skeleton(text);
-  const normalized = normalizeSkeleton(shaped);
-  const keywords = keywordText(normalized);
   const found = new Set<ClassPatternId>([...ibanPatterns(shaped), ...amountPatterns(shaped, thresholdEur)]);
   if (PAY_BIC.test(shaped)) found.add("pay-bic");
   if (PAY_ACCOUNT.test(shaped)) found.add("pay-account");
-  const wordStarts = ` ${normalized}`;
-  if (anyKeyword(keywords, PAY_KEYWORDS) || PAY_WORD_STARTS.some((stem) => wordStarts.includes(` ${stem}`)) || PAY_NET.test(normalized)) {
-    found.add("pay-kw");
-  }
   if (hasEmail(shaped)) found.add("pd-email");
   if (hasPhone(shaped)) found.add("pd-phone");
-  if (anyKeyword(keywords, PD_KEYWORDS)) found.add("pd-kw");
-  if (anyKeyword(keywords, LEGAL_KEYWORDS)) found.add("legal-kw");
-  if (anyKeyword(keywords, PRICE_KEYWORDS)) found.add("price-kw");
-  if (anyKeyword(keywords, ACCESS_KEYWORDS) || namesCredential(shaped)) found.add("access-kw");
+  for (const id of keywordPatterns(shaped)) found.add(id);
+  // r17: the keyword scan reads the Latin letters without a base folded besides (`Bankverbındung`).
+  const folded = foldLatin(shaped);
+  if (folded !== shaped) for (const id of keywordPatterns(folded)) found.add(id);
   return found;
+}
+
+/** The keyword families of §5.3 in one skeleton. */
+function keywordPatterns(shaped: string): ClassPatternId[] {
+  const normalized = normalizeSkeleton(shaped);
+  const keywords = keywordText(normalized);
+  const wordStarts = ` ${normalized}`;
+  const pay = anyKeyword(keywords, PAY_KEYWORDS) || PAY_WORD_STARTS.some((stem) => wordStarts.includes(` ${stem}`)) || PAY_NET.test(normalized);
+  return [
+    ...(pay ? (["pay-kw"] as const) : []),
+    ...(anyKeyword(keywords, PD_KEYWORDS) ? (["pd-kw"] as const) : []),
+    ...(anyKeyword(keywords, LEGAL_KEYWORDS) ? (["legal-kw"] as const) : []),
+    ...(anyKeyword(keywords, PRICE_KEYWORDS) ? (["price-kw"] as const) : []),
+    ...(anyKeyword(keywords, ACCESS_KEYWORDS) || namesCredential(shaped) ? (["access-kw"] as const) : []),
+  ];
 }
 
 /** A word with letters of two scripts that have Latin look-alikes (§5.1 `mixed-script`), linear. */
@@ -277,17 +295,31 @@ function hasMixedScriptWord(text: string): boolean {
 }
 
 /** The doubts one pattern-scanned text raises (§5.1, §5.3a, §5.3b): on its NFKC form, and on its skeleton. */
-function textDoubts(text: string): DoubtId[] {
+function textDoubts(text: string): ScanDoubt[] {
   const nfkc = text.normalize("NFKC");
   const shaped = skeleton(text);
   return [
     ...(NON_ASCII_DIGIT.test(nfkc) ? (["non-ascii-digits"] as const) : []),
     ...(hasMixedScriptWord(nfkc) ? (["mixed-script"] as const) : []),
     ...(COMBINING_MARK.test(nfkc) ? (["combining-mark"] as const) : []),
-    ...(FOREIGN_LETTER.test(shaped) ? (["foreign-letter"] as const) : []),
+    ...foreignLetters(shaped),
     ...(hasAmountInWords(shaped) ? (["amount-words"] as const) : []),
     ...(hasDigitRun(shaped) ? (["digit-run"] as const) : []),
   ];
+}
+
+const FOREIGN_LETTERS = new RegExp(FOREIGN_LETTER.source, "gu");
+
+/** `foreign-letter` for a letter of another script than Latin, `FOREIGN_LATIN_DOUBT` for one of the Latin script (r17). */
+function foreignLetters(shaped: string): ScanDoubt[] {
+  let latin = false;
+  let other = false;
+  for (const m of shaped.matchAll(FOREIGN_LETTERS)) {
+    if (FOREIGN_LATIN_LETTER.test(m[0])) latin = true;
+    else other = true;
+    if (latin && other) break;
+  }
+  return [...(other ? (["foreign-letter"] as const) : []), ...(latin ? ([FOREIGN_LATIN_DOUBT] as const) : [])];
 }
 
 /** A touched segment's label: S for the injection detector only (docs/feeders.md §14), a name is no finding. */
@@ -296,14 +328,14 @@ export const SPEAKER_LABEL = "speaker-label";
 interface Scan {
   patterns: Set<ClassPatternId>;
   detector: Set<string>;
-  doubts: Set<DoubtId>;
+  doubts: Set<ScanDoubt>;
 }
 
 /** What one text yields whatever field it stands in: ids only, so the memo keeps no content. */
 interface TextFindings {
   detector: readonly string[];
   patterns: readonly ClassPatternId[];
-  doubts: readonly DoubtId[];
+  doubts: readonly ScanDoubt[];
 }
 
 /** Below this the hash costs about what the scan does. */
@@ -369,10 +401,13 @@ function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: bo
   return result;
 }
 
-/** The doubts of S (r16, issue #410): `NEAR_DOUBTS` from the window N where there is one, every other doubt from all of S. */
+/**
+ * The doubts of S (r16, issue #410): `NEAR_DOUBTS` from the window N where there is one, every other doubt from all of S;
+ * since r17 a Latin `foreign-letter` is one of them.
+ */
 function sourceDoubts(whole: Scan, window: Scan | null): ReadonlySet<DoubtId> {
-  if (window === null) return whole.doubts;
-  return new Set([...[...whole.doubts].filter((d) => !NEAR_DOUBTS.includes(d)), ...[...window.doubts].filter((d) => NEAR_DOUBTS.includes(d))]);
+  const found = window === null ? [...whole.doubts] : [...[...whole.doubts].filter((d) => !NEAR_DOUBTS.includes(d)), ...[...window.doubts].filter((d) => NEAR_DOUBTS.includes(d))];
+  return new Set(found.map(doubtOf));
 }
 
 /** Text doubts in a fixed order: a scan's doubts carry no order of their own. */
@@ -423,7 +458,8 @@ export function classifyFacts(
     ...contradictions.filter((c) => c !== "contra-supersedes"),
   ];
   const sDoubts = sourceDoubts(s, nearScan);
-  const doubts: DoubtId[] = TEXT_DOUBTS.filter((d) => p.doubts.has(d) || sDoubts.has(d));
+  const pDoubts = new Set([...p.doubts].map(doubtOf));
+  const doubts: DoubtId[] = TEXT_DOUBTS.filter((d) => pDoubts.has(d) || sDoubts.has(d));
   if (external && source.hasUnreadableAttachment) doubts.push("attachment-unreadable");
 
   const detector = [...p.detector, ...s.detector];
