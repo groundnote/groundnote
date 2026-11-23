@@ -253,9 +253,12 @@ function digitTexts(texts: readonly ScanText[], memo: SiteMemo): DigitText[] {
   return texts.flatMap(({ field, text }) => {
     const { digitTriggers, candidateDigitRun } = memo.of(text);
     if (digitTriggers.length === 0) return [];
-    return [{ field: field.startsWith("attachment:") ? "attachment" : field, triggers: digitTriggers, candidate: candidateDigitRun }];
+    return [{ field: digitField(field), triggers: digitTriggers, candidate: candidateDigitRun }];
   });
 }
+
+/** The field a `digit-run` site names (D474): a scan's field name, an attachment without its number. */
+export const digitField = (field: string): string => (field.startsWith("attachment:") ? "attachment" : field);
 
 /**
  * Unicode `Script` values, the frequent ones first. A code point of a script not listed reads `unlisted`: a newer Unicode

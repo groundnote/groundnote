@@ -298,8 +298,8 @@ upload carries it, and an emptied batch sends nothing. Residual risk, accepted (
 external runner after the server's last check. Its prompts of every window leave the server with the claim, so the server
 cannot stop the first send; it checks at delivery, where an erased source ends the job unread, and a source or a rule of
 the packs erased before the delivery's check gives no retry: the source ends the job `skipped(source-redacted)`, the rule
-releases the claim for one built without it. A rule erased after a delivery granted the retry (`holdForRetry`) is not
-stopped: the external runner sends the same packs again. The runner contract stays unchanged.
+releases the claim for one built without it. A source or rule erased after a delivery granted the retry (`holdForRetry`)
+is not stopped: the external runner sends the same packs again, and a retry prompt carries the source's segments too. The runner contract stays unchanged.
 
 ## Out of scope
 
