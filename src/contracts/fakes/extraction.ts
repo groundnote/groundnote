@@ -63,6 +63,8 @@ export class FakeRelationJudge implements RelationJudgePort {
   constructor(private readonly verdict: RelationVerdict = { relation: "agrees", confidence: 0.9 }) {}
 
   judge(request: RelationRequest): Promise<RelationVerdict> {
+    // As the port promises (D472): asked right before the one request this fake stands for.
+    if (!request.stillSendable()) return Promise.resolve({ relation: "not-judged", reason: "failed" });
     this.requests.push(request);
     return Promise.resolve(this.verdict);
   }
@@ -123,6 +125,8 @@ export class FakeQuoteSupportPort implements QuoteSupportPort {
   judge(request: QuoteSupportRequest): Promise<QuoteSupportVerdict> {
     if (request.from === "attachment") return Promise.resolve({ support: "not-judged", reason: "attachment" });
     if (!this.on.has(request.scope)) return Promise.resolve({ support: "not-judged", reason: "off" });
+    // As the port promises (D471): asked right before the one request this fake stands for.
+    if (!request.stillSendable()) return Promise.resolve({ support: "not-judged", reason: "failed" });
     this.requests.push(request);
     return Promise.resolve(this.verdict);
   }

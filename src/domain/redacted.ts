@@ -12,7 +12,16 @@ export const RULE_NOT_REDACTED = "NOT EXISTS (SELECT 1 FROM redaction x WHERE x.
  * the call waited stops text that was built before it.
  */
 export function windowSendable(db: Db, ruleId: string, sourceId: string): boolean {
-  return db.prepare("SELECT 1 FROM redaction WHERE target IN (?, ?)").get(`rule/${ruleId}`, `source/${sourceId}`) === undefined;
+  return targetsSendable(db, [`rule/${ruleId}`, `source/${sourceId}`]);
+}
+
+/**
+ * Whether text read from `targets` (tombstone targets such as `rule/<id>`, `source/<id>`) may still leave the server
+ * (D472): none of them has a tombstone. The check every external judge's caller hands to the port as `stillSendable`.
+ */
+export function targetsSendable(db: Db, targets: readonly string[]): boolean {
+  if (targets.length === 0) return true;
+  return db.prepare("SELECT 1 FROM redaction WHERE target IN (SELECT value FROM json_each(?)) LIMIT 1").get(JSON.stringify(targets)) === undefined;
 }
 
 /** One tombstone as a read path sees it. Read only: tombstones are written by `src/redaction/**` alone. */

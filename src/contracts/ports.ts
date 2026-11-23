@@ -273,6 +273,11 @@ export interface RelationRequest {
   link_type: RelationJudgedLink;
   from: { ref: string; statement: string };
   to: { ref: string; statement: string };
+  /**
+   * Whether the two texts may still leave, asked by the port right before every request it sends (after the wait for a
+   * place, before a retry); false sends nothing more and answers `not-judged/failed` (D472).
+   */
+  stillSendable: () => boolean;
 }
 
 /**

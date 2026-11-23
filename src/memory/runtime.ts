@@ -27,7 +27,7 @@ import { RULESET } from "../decision/policy/ruleset.js";
 import { parseRuleRef, ruleRef } from "../domain/ids.js";
 import { KindsProposalPort } from "../domain/kinds/proposal-port.js";
 import { KindsEntryReadPort } from "../domain/kinds/read-port.js";
-import { JevRelationJudge, type JevAsk as RelationAsk } from "../domain/kinds/relation-judge.js";
+import { JevRelationJudge, type JevAsk as RelationAsk, type JevAskFailure } from "../domain/kinds/relation-judge.js";
 import { kindRenderers } from "../domain/kinds/render.js";
 import { KindsEntryStatePort } from "../domain/kinds/state-port.js";
 import { searchSettings } from "../domain/rules.js";
@@ -48,6 +48,7 @@ import { errorClass } from "../extraction/jobs.js";
 import { ModelRunner } from "../extraction/runner.js";
 import { batchClient as batchClientOf, internalModel } from "./models.js";
 import { duplicateCandidates } from "../search/duplicates.js";
+import type { JevFailure } from "../search/rerank/jev-client.js";
 import type { RerankStage } from "../search/rerank/stage-c.js";
 import { searchOutputOf, type SearchOutput } from "../search/search.js";
 import { askHeld, RelationSettler } from "../structure/policy/relation.js";
@@ -162,6 +163,11 @@ function supportAsk(rerank: RerankStage | null, log: Logger): SupportAsk {
   };
 }
 
+function relationFailure(reason: JevFailure): JevAskFailure {
+  if (reason === "timeout" || reason === "withdrawn") return reason;
+  return "http";
+}
+
 /** The relation judge's `ask` names no scope, so it is bound to one per request. */
 function relationAsk(rerank: RerankStage | null, scope: string): RelationAsk {
   return {
@@ -174,9 +180,10 @@ function relationAsk(rerank: RerankStage | null, scope: string): RelationAsk {
         items: input.items.map((type) => ({ link_type: type })),
         deadline: input.deadline,
         signal: input.signal,
+        stillSendable: input.stillSendable,
       });
       if (metered.state === "stopped") return { ok: false, reason: metered.outcome.state === "budget" ? "budget" : "network" };
-      if (!metered.result.ok) return { ok: false, reason: metered.result.reason === "timeout" ? "timeout" : "http" };
+      if (!metered.result.ok) return { ok: false, reason: relationFailure(metered.result.reason) };
       return { ok: true, scores: metered.result.scores };
     },
   };

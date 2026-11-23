@@ -1138,6 +1138,13 @@ export function quoteSupportPortContract(make: Make<QuoteSupportSubject>): void 
       expect(port.requests).toEqual([request]);
     });
 
+    it("answers not-judged/failed and sends nothing where stillSendable says no (D471)", async () => {
+      const port = await make();
+      port.switchOn(SCOPE);
+      expect(await port.judge({ ...question, stillSendable: () => false })).toEqual({ support: "not-judged", reason: "failed" });
+      expect(port.requests).toEqual([]);
+    });
+
     it("answers not-judged/attachment for an attachment, and no window goes along", async () => {
       const port = await make();
       port.switchOn(SCOPE);
@@ -1235,15 +1242,27 @@ export function handoffPortContract(make: (target: HandoffConnector | null) => H
   });
 }
 
-export function relationJudgeContract(make: (verdict: RelationVerdict) => RelationJudgePort | Promise<RelationJudgePort>): void {
+/** The relation judge, and what left the server to be judged. */
+export interface RelationJudgeSubject extends RelationJudgePort {
+  readonly requests: readonly unknown[];
+}
+
+export function relationJudgeContract(make: (verdict: RelationVerdict) => RelationJudgeSubject | Promise<RelationJudgeSubject>): void {
   const request: RelationRequest = {
     scope: SCOPE,
     link_type: "fulfils",
     from: { ref: "rule/acme-0003@1", statement: "Bernd hat die Preisliste an den Einkauf geschickt." },
     to: { ref: COMMITMENT, statement: QUOTE },
+    stillSendable: () => true,
   };
 
   describe("RelationJudgePort contract", () => {
+    it("answers not-judged/failed and sends nothing where stillSendable says no (D472)", async () => {
+      const judge = await make({ relation: "agrees", confidence: 0.9 });
+      expect(await judge.judge({ ...request, stillSendable: () => false })).toEqual({ relation: "not-judged", reason: "failed" });
+      expect(judge.requests).toEqual([]);
+    });
+
     it.each(fixtures("extraction/relation-verdict").valid.map((f) => f.name))("answers the verdict %s in its shape", async (name) => {
       const verdict = validFixture("extraction/relation-verdict", name, RelationVerdict);
       const answer = RelationVerdict.parse(await (await make(verdict)).judge(request));

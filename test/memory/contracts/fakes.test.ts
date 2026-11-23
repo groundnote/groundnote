@@ -499,6 +499,7 @@ describe("FakeRelationJudge", () => {
     link_type: "answers",
     from: { ref: "rule/acme-0003@1", statement: "Die Lieferzeit beträgt zwei Wochen." },
     to: { ref: "rule/acme-0002@1", statement: "Wie lang ist die Lieferzeit?" },
+    stillSendable: () => true,
   };
 
   it("agrees unless a test says otherwise, and keeps every request", async () => {

@@ -18,6 +18,7 @@ import type { GrantKind } from "../../src/db/ops-store.js";
 import { FakeNotion, TOKEN } from "../memory/sources/fake-notion.js";
 import { annotateForeign, resultUnits } from "../../src/security/model-output.js";
 import { insert, NOW } from "../support/db.js";
+import { tombstone } from "../support/redaction.js";
 import { API_KEY, answerWith, FakeJev } from "./rerank/fake-jev.js";
 import { addRule, CALLER, run, searchScopes, SETTINGS } from "./support.js";
 import { CHECKED_AT, EDITED, fakeCheck, fourPages, log, loggedCheck, PAGE, PAGES, passageHeads, storePage, withCheck } from "./passage-fixtures.js";
@@ -132,6 +133,22 @@ describe("passages in stage c (D405)", () => {
       ["rule", 0.7],
     ]);
   });
+  it("a passage whose page was erased between the 429 and the retry sends no retry: c fails, a+b stays (D472)", async () => {
+    const w = world();
+    const jev = new FakeJev([
+      () => {
+        tombstone(w.acme, `source/${PAGE}`);
+        return { kind: "text", status: 429, body: "", headers: { "Retry-After": "0" } };
+      },
+      answerWith(() => 0.9),
+    ]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const stages: SearchStages = { b: null, c: new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log }) };
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, stages);
+    expect(r.stages.c).toMatchObject({ state: "failed", reason: "withdrawn before sending" });
+    expect(jev.calls).toHaveLength(1);
+  });
+
   it("a passage with a secret never goes to the judge: it stays behind the scored heads unscored, and the log counts it (D406)", async () => {
     const w = world();
     const vault = SourceRequest.parse({
