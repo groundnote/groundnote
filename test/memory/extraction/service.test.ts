@@ -6,6 +6,7 @@ import { backfill, health, jobById, measureOpen, reservationOf, sweep, transient
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { EXTRACTION_SOURCE_KINDS, reservationsUsd, type ExtractionSourceKind } from "../../../src/config/memory/index.js";
 import { insert, jamieSource } from "../../support/db.js";
+import { tombstone } from "../../support/redaction.js";
 import { BERND, commitment, MODEL, result, seedMeeting, settingsWith, SOURCE, USAGE, world, type World } from "./setup.js";
 
 const worlds: World[] = [];
@@ -123,6 +124,44 @@ describe("deliver", () => {
     expect(second).toMatchObject({ ok: true, response: { outcome: { state: "rejected_output" }, retry: null } });
     expect(jobState(w).state).toBe("rejected_output");
     expect(w.proposals.proposals).toEqual([]);
+  });
+
+  it("gives no retry once a rule of the claim's packs was erased since the claim: the claim is released and the next one comes without it (D473, S1)", async () => {
+    const w = world();
+    worlds.push(w);
+    const candidate = { ref: "rule/acme-0042@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zur Preisliste.", said_at: "2026-03-01T10:00:00Z" };
+    w.entries.candidateList = [candidate];
+    seedMeeting(w.db);
+    new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
+    const job = await claimOne(w);
+    expect(job.windows[0]?.prompt.user).toContain(candidate.statement);
+    // the external runner's claim is out; the rule is erased before it delivers an invalid output
+    tombstone(w.db, "rule/acme-0042");
+    const wrong = result([commitment({ quote: "das hat so niemand gesagt in diesem Meeting" })]);
+    expect(await deliver(w, job, wrong)).toEqual({ ok: false, error: "lease-expired", withdrawn: "rule-redacted" });
+    const logged = w.logs.filter((l) => l.includes("extraction-deliver-withdrawn")).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(logged).toEqual([expect.objectContaining({ level: "info", scope: "acme", job: job.job, reason: "rule-redacted" })]);
+    expect(logged.some((l) => JSON.stringify(l).includes(candidate.statement))).toBe(false);
+    expect(w.db.prepare("SELECT state, attempts, invalid_attempts, remedy FROM extraction_job").get()).toEqual({ state: "queued", attempts: 0, invalid_attempts: 0, remedy: null });
+    expect(w.db.prepare("SELECT count(*) FROM extraction_claim").pluck().get()).toBe(0);
+    expect(w.db.prepare("SELECT coalesce(sum(input_tokens), 0) FROM extraction_usage").pluck().get()).toBe(USAGE.input_tokens);
+    const again = await claimOne(w);
+    expect(again.windows.flatMap((x) => x.pack.candidates)).toEqual([]);
+    expect(again.windows.some((x) => x.prompt.user.includes(candidate.statement))).toBe(false);
+  });
+
+  it("gives no retry once the source was erased after the delivery read it: an intake refusal then ends the job skipped (D473, security S1)", async () => {
+    const w = setup();
+    const job = await claimOne(w);
+    w.proposals.refuseWith("quote-not-found", "Quote the segment word for word.");
+    const propose = w.proposals.propose.bind(w.proposals);
+    // the erasure commits while the proposal port works, after the delivery's own check of the source
+    w.proposals.propose = (proposal) => {
+      tombstone(w.db, `source/${SOURCE}`);
+      return propose(proposal);
+    };
+    expect(await deliver(w, job, result())).toEqual({ ok: true, response: { outcome: { state: "skipped", reason: "source-redacted" }, retry: null } });
+    expect(w.db.prepare("SELECT state, invalid_attempts FROM extraction_job").get()).toEqual({ state: "skipped", invalid_attempts: 0 });
   });
 
   it("refuses refs that were not in the pack and entities that no participant holds", async () => {

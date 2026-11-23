@@ -37,6 +37,7 @@ import {
   jobById,
   leaseHash,
   releaseClaim,
+  releaseDelivery,
   leaseSecondsFor,
   leaseMatches,
   mayExtract,
@@ -82,7 +83,11 @@ export interface ExtractionServiceDeps {
   now: () => Date;
 }
 
-export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError };
+/**
+ * `withdrawn` stays in the server: set when the delivery released the claim for an erased rule (D473), so the batch can
+ * tell it from a lost lease; the route answers only `error`, the runner contract is unchanged.
+ */
+export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError; withdrawn?: "rule-redacted" };
 
 /** Why a job was taken back before a window or the batch upload (D473); `lease-lost`: it is no longer this claim's, nothing changed. */
 export type Withdrawal = "source-redacted" | "rule-redacted" | "lease-lost";
@@ -482,12 +487,27 @@ export class ExtractionService {
     const list = issues.slice(0, 50).map((i) => i.slice(0, 500));
     const outcome: ExtractionOutcome = { state: "rejected_output", issues: list };
     if (d.row.invalid_attempts < INVALID_OUTPUT_RETRIES) {
+      // A retry sends the source and the packs again, also from the external runner (D473): a source erased since the
+      // delivery read it ends the job as at the claim; a rule the packs name erased since the claim releases it instead,
+      // no attempt counted, and the next claim builds the packs without it.
+      if (!targetsSendable(d.db, [`source/${d.row.source_id}`])) return this.ended(d, { state: "skipped", reason: "source-redacted" });
+      if (!targetsSendable(d.db, this.claimedRules(d.db, d.row.id))) {
+        if (!releaseDelivery(d.db, d.row.id, d.mark, d.now)) return { ok: false, error: "lease-expired" };
+        this.deps.log.info("extraction-deliver-withdrawn", { scope: scopeOfJob(d.row.id), job: d.row.id, reason: "rule-redacted" });
+        return { ok: false, error: "lease-expired", withdrawn: "rule-redacted" };
+      }
       const remedy = remedyOf(list);
       const again = windows ?? this.windowsOf(d.db, d.row.id);
       const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, leaseSecondsFor(this.leaseSeconds, again.length), d.now);
       return { ok: true, response: { outcome, retry: { remedy, lease_until: until, windows: [...again] } } };
     }
     return this.ended(d, outcome, false, this.rejection(code));
+  }
+
+  /** `rule/<id>` of every pack the claim's prompts name, the version cut (`extraction_claim.refs`). */
+  private claimedRules(db: Db, job: string): string[] {
+    const refs = db.prepare("SELECT refs FROM extraction_claim WHERE job_id = ?").pluck().all(job) as string[];
+    return refs.flatMap((r) => JSON.parse(r) as string[]).map((ref) => ref.replace(/@\d+$/u, ""));
   }
 
   private windowsOf(db: Db, job: string): number[] {

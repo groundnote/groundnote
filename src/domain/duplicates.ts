@@ -8,7 +8,7 @@ import type { SearchSettings } from "../search/search.js";
 import { isStopword } from "../search/stopwords.js";
 import { tokenize } from "../search/terms.js";
 import { ruleRef } from "./ids.js";
-import { redactedIds } from "./redacted.js";
+import { redactedIds, RULE_NOT_REDACTED } from "./redacted.js";
 import { normalizeQuote } from "./quote-check.js";
 import type { ProposalRequest } from "./proposal-schemas.js";
 import { RuleRef } from "./schemas.js";
@@ -64,12 +64,16 @@ export interface DuplicateContext {
   search: SearchSettings;
 }
 
-/** Other rules of the same source: stage a may rank them out, and they are the likeliest repeat. */
+/**
+ * Other rules of the same source: stage a may rank them out, and they are the likeliest repeat. An erased rule keeps its
+ * `source_id`, so it is left out before the limit, where it would take the place of a real duplicate (D473).
+ */
 function sameSourceRows(db: Db, sourceId: string, exclude: string): VersionRow[] {
   return db
     .prepare(
       `SELECT ${VERSION_COLUMNS} FROM rule r JOIN current_version c ON c.rule_id = r.id
-       WHERE c.source_id = ? AND r.id <> ? ORDER BY r.seq DESC LIMIT ?`,
+       WHERE c.source_id = ? AND r.id <> ? AND ${RULE_NOT_REDACTED}
+       ORDER BY r.seq DESC LIMIT ?`,
     )
     .all(sourceId, exclude, SAME_SOURCE_CANDIDATES) as VersionRow[];
 }
