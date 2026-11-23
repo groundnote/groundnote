@@ -290,6 +290,14 @@ quote-support window, a relation verdict's two statements, a rerank or coverage 
 but still waiting in the port (for a place, or for the retry after a 429/529) is not sent: the port asks before every
 request whether a rule or source it was read from is erased by now (D471, D472, A6; `docs/redaction.md` section 2).
 
+Residual risk, accepted for now (D472, review of #447, S1): this holds for the judges, not for the extraction path to
+Anthropic. Its prompts are read from the source when the job is claimed and nothing asks again before they are sent:
+window 2 and later of a job (`src/extraction/runner.ts`, the loop over `prompts`), the second job of a runner tick (the
+loop over the claimed `jobs`) and a batch between `claimBatch` and its POST (`src/extraction/batch.ts`, `submit`) can still
+carry source text erased meanwhile to the extraction model once. With the external runner the prompts of every window
+have left the server already with the claim, so a check in the server could not stop them there. A fix of its own
+follows, as it may touch the runner contract.
+
 ## Out of scope
 
 - The security of the AI client and its other tools.

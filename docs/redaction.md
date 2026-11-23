@@ -1114,7 +1114,7 @@ callers of every external judge hand to its port as `stillSendable` (D471, D472)
 |---|---|---|---|
 | `src/db/redaction-columns.ts` | `REDACTION_COLUMNS`, generator, marker constants | types only | `src/db/fts.ts`, tests |
 | `src/db/copy-schema.ts` | schema check of a copy (section 7) | `src/db/**` | `src/backup/inspect.ts`, `src/backup/restore.ts`, `src/redaction/replay.ts` |
-| `src/domain/redacted.ts` | `tombstoneOf`, `redactedIds`, `targetsSendable`, `windowSendable` (read only; D471, D472) | db | domain, graph, search, approval, structure, export, decision (`quote-rejudge.ts`) |
+| `src/domain/redacted.ts` | `tombstoneOf`, `redactedIds`, `targetsSendable`, `windowSendable` (read only; D471, D472) | db | domain, decision, graph, search, approval, structure, export, handoff, identity, knowledge, redaction, trust |
 | `src/redaction/schemas.ts` | request and result shapes | domain/schemas | redaction, http, approval |
 | `src/redaction/targets.ts` | resolve a target, dependents, counts, stamp (read only) | db, domain, graph (read) | redaction |
 | `src/redaction/preview.ts` | sign and verify the preview token | `node:crypto`, config | redaction |
