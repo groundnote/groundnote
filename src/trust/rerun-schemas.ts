@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef, ScopeName } from "../domain/schemas.js";
 
 /** The answer of the trust follow-up (architecture.md §17.5, `POST /ops/trust/:scope/rerun`, `groundnote trust rerun`). */
@@ -62,6 +63,54 @@ export const ApprovalRerunAnswer = z
   })
   .strict();
 export type ApprovalRerunAnswer = z.infer<typeof ApprovalRerunAnswer>;
+
+/** The body of `POST /ops/approval/:scope/rejudge` (D470): where to start, in `rule.seq`, and whether to call the judge at all. */
+export const ApprovalRejudgeRequest = z.object({ after: z.number().int().nonnegative().default(0), dry_run: z.boolean().default(false) }).strict();
+
+/** Why a rejudge stopped before the end of its page (D470); a halt is never silent. */
+export const RejudgeHalted = z.enum(REJUDGE_HALTS);
+
+/** Per answer a proposal keeps `quote-support` with: the judge's verdict, an attachment (D414) or a source version that changed meanwhile. */
+export const RejudgeHeld = z.enum(["partial", "unsupported", "attachment", "failed", "budget", "version-changed"]);
+
+/** The answer of the approval rejudge (`POST /ops/approval/:scope/rejudge`, `groundnote approval rejudge`, D470). */
+export const ApprovalRejudgeAnswer = z
+  .object({
+    scope: ScopeName,
+    /** The `quote_rejudge_run` row of the run; null for a dry run, which calls no judge and stores nothing. */
+    run: z.number().int().positive().nullable(),
+    dry_run: z.boolean(),
+    /** Open proposals of the extraction with the kept `quote-support` and no final answer for their current versions the page read. */
+    examined: z.number().int().nonnegative(),
+    /**
+     * Open proposals of the scope held for `quote-support` that another grant than the extraction proposed (an agent): the
+     * live judge read the source for them where the agent could, the rejudge never asks for them, a person decides (S1).
+     */
+    skipped_not_extraction: z.number().int().nonnegative(),
+    /** Proposals of the page that a decision, an erasure, a wait or a new version took out of the selection before their call. */
+    left_selection: z.number().int().nonnegative(),
+    /** Judge calls of this run (0 in a dry run). */
+    judged: z.number().int().nonnegative(),
+    /** Refs whose `quote-support` the new `supported` lifts; a later `approval rerun` may adopt them, the rejudge adopts nothing. */
+    supported: z.array(RuleRef),
+    held: z.partialRecord(RejudgeHeld, z.number().int().positive()),
+    /** The window each examined proposal gets (a dry run counts what a real run would send): context, the quote alone, an attachment. */
+    windows: z.object({ context: z.number().int().nonnegative(), quote: z.number().int().nonnegative(), attachment: z.number().int().nonnegative() }).strict(),
+    /** Input tokens of the asks (`estimatedInputTokens` of each body) and their price at the judge model's rate: what a dry run expects, what a real run sent. */
+    estimate: z.object({ calls: z.number().int().nonnegative(), input_tokens: z.number().int().nonnegative(), usd: z.number().nonnegative() }).strict(),
+    /** Judge calls of the rejudge in this scope today (UTC), this run's included, against `daily_limit`. */
+    judged_today: z.number().int().nonnegative(),
+    daily_limit: z.number().int().positive(),
+    /** What the grant `service:quote-support` spent of its monthly cap; the rejudge halts at one half, the rest is the live judge's. */
+    budget_share: z.number().nonnegative(),
+    halted: RejudgeHalted.nullable(),
+    /** Proposals of the page left unread because of the halt. */
+    skipped: z.number().int().nonnegative(),
+    /** The `--after` of the next run, else null: after a halt the last proposal read (null when none was), after a full page its last. */
+    next_after: z.number().int().positive().nullable(),
+  })
+  .strict();
+export type ApprovalRejudgeAnswer = z.infer<typeof ApprovalRejudgeAnswer>;
 
 /** The body of `POST /ops/approval/:scope/brake/release` (D458): an active person grant with `decide` and the reason. */
 export const BrakeReleaseRequest = z.object({ as: z.email(), reason: z.string().trim().min(1).max(1000) }).strict();

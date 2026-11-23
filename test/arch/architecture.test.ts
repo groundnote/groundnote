@@ -146,6 +146,21 @@ describe("architecture", () => {
     expect(files.filter((file) => (graph.get(file) ?? []).includes(sample))).toEqual(["src/main.ts"]);
   });
 
+  it("AT2c, D470: the approval rejudge is reached from the ops wiring in src/main.ts alone and writes only its own journal", () => {
+    const rejudge = "src/decision/policy/quote-rejudge.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(rejudge);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(rejudge);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(rejudge))).toEqual(["src/main.ts"]);
+    for (const table of ["quote_rejudge", "quote_rejudge_run"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual(["src/domain/quote-rejudge.ts"]);
+    }
+    // S6 (D467): the rejudge lifts an exception and is no trust ground, so it writes neither `quote_supported` nor a decision.
+    for (const table of ["quote_supported", "decision", "rule_version", "classification"]) {
+      expect(filesContaining(writerOf(table)), table).not.toContain(rejudge);
+      expect(filesContaining(writerOf(table)), table).not.toContain("src/domain/quote-rejudge.ts");
+    }
+  });
+
   it("AT2c, D465: the discard policy is applied from the ops wiring in src/main.ts alone; a person attests it there or on the approval page, never on MCP", () => {
     const apply = "src/decision/discard-apply.ts";
     const attest = "src/decision/discard-attest.ts";

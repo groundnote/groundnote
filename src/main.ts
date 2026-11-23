@@ -13,11 +13,14 @@ import type { Db } from "./db/connection.js";
 import type { ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
+import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
+import { supportAskCost } from "./extraction/support.js";
+import { spentByGrantThisMonthUsd } from "./search/rerank/budget.js";
 import { drawSample, releaseBrake } from "./decision/policy/sample.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
 import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
 import { personStillDecides } from "./auth/scope-check.js";
-import type { DiscardOps } from "./ops/app.js";
+import type { DiscardOps, OpsDeps } from "./ops/app.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
@@ -56,7 +59,7 @@ import { channelHolderOf, hostFacts, openKeyholderChannel } from "./http/keyhold
 import { readChannelTls } from "./keys/channel-tls.js";
 import { StartupError } from "./config/errors.js";
 import { verifyBackups } from "./backup/verify.js";
-import { memoryRuntime, type MemoryRuntime } from "./memory/runtime.js";
+import { EXTRACTION_GRANT, memoryRuntime, SUPPORT_GRANT, type MemoryRuntime } from "./memory/runtime.js";
 import { probeModel } from "./memory/models.js";
 import { memoryOps } from "./memory/ops.js";
 import { removeWorkLeftovers, replayIntoLive, retryPendingPurges, type ReplayDeps } from "./redaction/replay.js";
@@ -197,6 +200,29 @@ export function discardOps(wiring: DiscardWiring): DiscardOps {
     revoke: (db, person, id) => revokeDiscardPolicy(db, person, id, wiring.follow().now),
     apply: (db, scope, request) => applyDiscardPolicies(db, scope, discardContext(wiring, scope), { ...request, startedBy: "ops" }),
   };
+}
+
+/**
+ * The approval rejudge behind its ops route (D470): it asks the live judge's port, books on its grant and halts at half
+ * the grant's monthly cap, read from the booked usage in ops.sqlite; a cap of 0 counts as spent. Without stage c
+ * nothing is asked.
+ */
+export function rejudgeOps(config: Config, memory: Pick<MemoryRuntime, "supportJudge" | "supportOn">, ops: OpsStore, now: () => Date): OpsDeps["trust"]["approvalRejudge"] {
+  const stageC = config.search.reranker.enabled ? config.search.reranker : null;
+  const deps: RejudgeDeps = {
+    approval: config.approval,
+    judge: memory.supportJudge,
+    supportOn: (scope) => stageC !== null && memory.supportOn(scope),
+    budgetShare: () => {
+      if (stageC === null) return 0;
+      const cap = stageC.monthly_cap_usd_per_grant;
+      return cap === 0 ? 1 : spentByGrantThisMonthUsd(ops, now(), config.zone, SUPPORT_GRANT) / cap;
+    },
+    askCost: stageC === null ? null : (window, statement) => supportAskCost(stageC.model, window, statement),
+    extractionGrant: EXTRACTION_GRANT,
+    now,
+  };
+  return (db, scope, request) => rejudgeQuotes(db, scope, deps, request);
 }
 
 /** What the tick keeps between passes: the place per scope and policy, and the policies whose halt was logged. */
@@ -416,6 +442,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)),
         rerun: (db, scope, after) => rerunTrust(db, scope, followContext(), after),
         approvalRerun: (db, scope, request) => rerunApproval(db, scope, followContext(), { ...request, startedBy: "ops" }),
+        approvalRejudge: rejudgeOps(config, memory, ops, now),
         releaseBrake,
         agentEmails: agentEmailsOf(config),
         discard: discardOps(discardWiring),

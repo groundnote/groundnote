@@ -137,7 +137,8 @@ copy with reason `policy-rerun:reclassify` by `policy@<ruleset>` (one classifica
 keeps its classification and stays in its queue. Mandatory exceptions that no later classification can compute again
 are kept from every earlier classification of the rule (`withKeptExceptions`, `src/decision/policy/classify.ts`):
 `quote-support`, raised once when the quote judge's verdict was settled, and `quality-gate`, raised while the gate held
-adoptions. The trust follow-up and step 3b of the source refresh read through the same function. Every row of the table holds: mandatory exceptions, an open conflict,
+adoptions. `quote-support` falls away only while the newest answer of the approval rejudge (D470, below) for the rule's
+and its source's current versions is `supported`. The trust follow-up and step 3b of the source refresh read through the same function. Every row of the table holds: mandatory exceptions, an open conflict,
 a held class, a commitment with a due date and the daily limit, which the rerun shares with intake and the trust
 follow-up (§12). `dry_run: true` reads the same page in one transaction and rolls it back, the process log silent; the
 answer has the same shape (`run: null`), so it names what the real run of the page adopts, including a proposal that an
@@ -177,6 +178,27 @@ all of it; a quote only in an attachment has the window of the attachment's line
 a manual source, whose S raises no doubt). Every key counts once per held proposal. Where the sites cannot be read, each
 raised doubt counts as `<doubt>|<source kind>|unread` and the page goes on. Code points, script names, places and
 counts, never text, no neighbouring character, no proposal id.
+
+**The approval rejudge (D470, #434 part B).** The kept `quote-support` of a proposal that the quote judge held before
+the window of D467 is asked anew by `rejudgeQuotes` (`src/decision/policy/quote-rejudge.ts`, `POST
+/ops/approval/:scope/rejudge`, ops socket only, `groundnote approval rejudge <scope> [--dry-run] [--after <seq>]
+[--json]`). It reads the follow-up's selection (`FOLLOWED`) in pages of 200, the extraction's proposals with
+`quote-support` in a stored classification and no final answer for their current versions, and asks the quote-support
+judge with the window `settle` would build now from the stored source. An agent's proposal is never asked: the live judge
+read the source for it where the agent could, which is not stored, so the answer counts it (`skipped_not_extraction`)
+and a person decides. Each proposal is read again right before its call; one a person decided, an erasure, a wait or a
+new version took out meanwhile is not sent (`left_selection`). A quote from an attachment is never asked (D414) and
+stays held. Each answer is kept per rule version and source version in `quote_rejudge` (append-only); one answer other
+than `failed` is final for its pair, so the judge is drawn once per pair and only a `failed` is asked again. Each run is
+kept in `quote_rejudge_run`; `supported` for the current versions lifts `quote-support` in every later classification,
+a new source or rule version ends that. The rejudge adopts nothing and writes no `quote_supported`, so it
+never carries a ground (S6, D467); a later `approval rerun` adopts by mode or class where nothing else holds. The live
+judge goes first: the run halts while a proposal of the scope waits for it (`judge-pending`), after 500 calls of the
+scope in the UTC day (`daily-limit`) and once the grant `service:quote-support` has spent half its
+`monthly_cap_usd_per_grant` (`budget-half`); a refused call (`budget`) and a use switched off (`support-off`) halt too.
+The answer names the halt (`halted`, `next_after`, exit 5 of the CLI), the run row keeps it and doctor's
+`approval-rejudge` warns with the fix. `--dry-run` calls no judge and stores nothing: it counts the windows and the input
+tokens of the asks the day still allows at 42 nUSD each, and names `daily-limit` where the page holds more.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
@@ -522,7 +544,9 @@ judge, and every later classification keeps it (`withKeptExceptions`, §2). Sinc
 mail's own text in the whole mail's window, also in a scope with a trust ground; a `supported` there frees the proposal
 from `quote-support`, so in `autonomous` or `classified` a statement of a quoted customer that the judge finds supported
 from its context is adopted by mode where nothing else holds it (residual R7, architecture.md §17.3). It never carries a
-trust ground (`quote_supported` only for a window of the own text alone).
+trust ground (`quote_supported` only for a window of the own text alone). A proposal held before D467 is asked anew by
+the approval rejudge (D470, §2): its `supported` for the current versions lifts the kept exception the same way and
+carries no ground either.
 
 `external-sensitive` and `attachment-unreadable` read the sender of §4, so for a meeting they rest on the basis ids of its speakers table
 (`sender-jamie`, `sender-jamie-no-participants`, `sender-jamie-quote-unlocated`, `sender-jamie-speaker-missing`, `-unmatched`, `-ambiguous`,
@@ -719,6 +743,7 @@ fails is logged (`expiry-tick-failed`) and the other scopes still run.
 | `rule_version` `proposed` with reason `trust-refresh:reclassify` by `policy@…`, then `adopt()` (architecture.md §17.5, V7c) | `src/decision/policy/trust-refresh.ts`; the `decision` row by `adopt.ts` | `'proposed', ?` with `CopyReason` |
 | `auto_sample`, `auto_sample_item`, `sample_brake_release` (D458) | `src/decision/policy/sample.ts`: `drawSample` from the hourly tick in `src/main.ts`, `releaseBrake` from `POST /ops/approval/:scope/brake/release`; no `decision` row | `INSERT INTO auto_sample`, `INSERT INTO sample_brake_release` |
 | `rule_version` `proposed` with reason `policy-rerun:reclassify` (§2, third exception, D455), `approval_rerun`, `approval_rerun_adoption` | `src/decision/policy/approval-rerun.ts` names the reason (the copy is written by the shared `adoptOn` of `trust-refresh.ts`) and writes both tables; the `decision` row by `adopt.ts` | `RERUN_REASON`, `INSERT INTO approval_rerun` |
+| `quote_rejudge`, `quote_rejudge_run` (D470) | `src/domain/quote-rejudge.ts` (`recordRejudge`, `recordRejudgeRun`), called only by `src/decision/policy/quote-rejudge.ts` for `POST /ops/approval/:scope/rejudge`; no `rule_version`, `decision`, `classification` or `quote_supported` row | `INSERT INTO quote_rejudge`, `INSERT INTO quote_rejudge_run` |
 | every other `rule_version`/`decision` row | as today (`proposals.ts`, `decide.ts`) | as today |
 
 **`adopt(db, ruleId, classification, context)`**: the next version = copy of the current `proposed` version (at intake
@@ -878,6 +903,7 @@ of a short PIN could be brute-forced.
 | `src/decision/policy/source-refresh.ts` | slice F, feeders.md §13: `storeAndRefresh`, writer of `feeder-refresh@` versions | the above, `domain/sources.ts`, `domain/quote-check.ts`, `graph/links.ts`, `graph/resolve.ts`, `db/passages.ts` (D403), security (injection signals) |
 | `src/decision/policy/trust-refresh.ts` | the trust follow-up (architecture.md §17.5, V7c): `rerunTrust`, writer of `trust-refresh:reclassify` versions | the above, `domain/kinds/stored-request.ts`, `src/trust/supported.ts` (the judge's kept `supported`), `src/trust/rerun-schemas.ts`, `source_sighting` (read: `sentSightedSince`); called by `src/main.ts` for `POST /ops/trust/:scope/rerun` and by `src/domain/kinds/proposal-port.ts` (`followSentSightings`, in every pass of the memory runtime, V7c-2) |
 | `src/decision/policy/approval-rerun.ts` | the approval rerun (§2, third exception, D455): `rerunApproval`, writer of `approval_rerun` and `approval_rerun_adoption`, names `policy-rerun:reclassify` | `trust-refresh.ts` (`openProposals`, `rerunOne`, `adoptOn`), `intake.ts` (`resolveWithLimit`), `src/trust/grounds.ts` (`dismissedByPerson`), `src/trust/rerun-schemas.ts`, `src/trust/sample.ts` (the brake, read once a page); called only by `src/main.ts` for `POST /ops/approval/:scope/rerun` |
+| `src/decision/policy/quote-rejudge.ts` | the approval rejudge (§2, D470): `rejudgeQuotes`, asks the quote-support judge again for the extraction's proposals held for `quote-support`, one draw per rule and source version | `trust-refresh.ts` (`FOLLOWED`, `TRUST_RERUN_LIMIT`), `domain/quote-rejudge.ts` (the writer, `QUOTE_REJUDGE_FINAL`, `REJUDGE_DAILY_LIMIT`), `domain/kinds/support-window.ts`, `domain/quote-check.ts`, `domain/source-read.ts`, `src/trust/rerun-schemas.ts`; called only by `src/main.ts` (`rejudgeOps`) for `POST /ops/approval/:scope/rejudge` |
 | `src/decision/policy/sample.ts` | the weekly sample (D458): `drawSample`, `releaseBrake`, writer of `auto_sample`, `auto_sample_item`, `sample_brake_release` | `src/trust/sample.ts`, `secrets.ts`, `domain/time.ts`, `domain/redacted.ts`; called only by `src/main.ts` (hourly tick, ops route) |
 | `src/trust/sample.ts` | the read side of the sample (D458): verdicts (`sampledSince`), the brake (`brakeOf`, `SAMPLE_BRAKE`), the facts of `doctor` | `db/connection.ts`, `domain/ids.ts`, `domain/redacted.ts`; read by `intake.ts` (`resolveWithLimit`, row 4b), `source-refresh.ts` (step 3b), `src/trust/weekly.ts`, `src/ops/app.ts` |
 | `src/http/routes/retract.ts` | `POST /v1/rules/:id/retract` | auth, decision/policy |

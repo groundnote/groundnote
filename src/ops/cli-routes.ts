@@ -48,6 +48,7 @@ export const CLI_ROUTES = {
   trustWeekly: { method: "GET", path: "/ops/trust/weekly", channel: "ops" },
   trustRerun: { method: "POST", path: "/ops/trust/:scope/rerun", channel: "ops" },
   approvalRerun: { method: "POST", path: "/ops/approval/:scope/rerun", channel: "ops" },
+  approvalRejudge: { method: "POST", path: "/ops/approval/:scope/rejudge", channel: "ops" },
   approvalBrakeRelease: { method: "POST", path: "/ops/approval/:scope/brake/release", channel: "ops" },
   discardDraft: { method: "POST", path: "/ops/approval/:scope/discard-policies", channel: "ops" },
   discardList: { method: "GET", path: "/ops/approval/:scope/discard-policies", channel: "ops" },
