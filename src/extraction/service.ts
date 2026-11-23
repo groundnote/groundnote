@@ -37,6 +37,7 @@ import {
   jobById,
   leaseHash,
   releaseClaim,
+  releaseDelivery,
   leaseSecondsFor,
   leaseMatches,
   mayExtract,
@@ -482,12 +483,24 @@ export class ExtractionService {
     const list = issues.slice(0, 50).map((i) => i.slice(0, 500));
     const outcome: ExtractionOutcome = { state: "rejected_output", issues: list };
     if (d.row.invalid_attempts < INVALID_OUTPUT_RETRIES) {
+      // A retry sends the packs again, also from the external runner: once a rule they name was erased since the claim,
+      // the claim is released instead, no attempt counted, and the next claim builds the packs without it (D473).
+      if (!targetsSendable(d.db, this.claimedRules(d.db, d.row.id))) {
+        releaseDelivery(d.db, d.row.id, d.mark, d.now);
+        return { ok: false, error: "lease-expired" };
+      }
       const remedy = remedyOf(list);
       const again = windows ?? this.windowsOf(d.db, d.row.id);
       const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, leaseSecondsFor(this.leaseSeconds, again.length), d.now);
       return { ok: true, response: { outcome, retry: { remedy, lease_until: until, windows: [...again] } } };
     }
     return this.ended(d, outcome, false, this.rejection(code));
+  }
+
+  /** `rule/<id>` of every pack the claim's prompts name, the version cut (`extraction_claim.refs`). */
+  private claimedRules(db: Db, job: string): string[] {
+    const refs = db.prepare("SELECT refs FROM extraction_claim WHERE job_id = ?").pluck().all(job) as string[];
+    return refs.flatMap((r) => JSON.parse(r) as string[]).map((ref) => ref.replace(/@\d+$/u, ""));
   }
 
   private windowsOf(db: Db, job: string): number[] {

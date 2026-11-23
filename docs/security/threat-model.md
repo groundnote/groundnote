@@ -294,9 +294,10 @@ The extraction path in the server checks the same way (D473). A job's prompts ca
 of the rules its packs name (candidates, previous entries); the internal runner asks before every window of a job and the
 batch between `claimBatch` and its POST whether any of them was erased since the claim. An erased source ends the job, an
 erased rule releases it for a claim built without that rule; neither a later window nor the next job of a tick nor a batch
-upload carries it, and an emptied batch sends nothing. Residual risk, accepted (D473): the external runner's prompts of
-every window leave the server with the claim, so the server cannot stop them; it checks at delivery, where an erased
-source ends the job unread. The runner contract stays unchanged.
+upload carries it, and an emptied batch sends nothing. Residual risk, accepted (D473): the external runner's first send.
+Its prompts of every window leave the server with the claim, so the server cannot stop that send; it checks at delivery,
+where an erased source ends the job unread, and an erased rule of the packs gives no retry with the same packs: the claim
+is released and the next one is built without it. The runner contract stays unchanged.
 
 ## Out of scope
 
