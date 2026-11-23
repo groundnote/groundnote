@@ -3,7 +3,7 @@
  * It reads the texts `classifyFacts` read, in the same forms, and decides nothing: for the doubts of script, marks and
  * digit forms the code point the rule read (only for Latin, Common, Inherited and the look-alike scripts; any other
  * script by its name alone) and whether it stands in P, in the window N or in S outside N; for `digit-run` only the place
- * and the window, and since D473 the fields, the rules of §5.3b that fire and whether the r18 candidate would still raise
+ * and the window, and since D474 the fields, the rules of §5.3b that fire and whether the r18 candidate would still raise
  * it. Code points, script names, places, field names and counts only, never text.
  */
 
@@ -54,7 +54,7 @@ export interface ScriptSite {
 }
 
 /**
- * A text that raises `digit-run` (D473): its field (`attachment:<n>` as `attachment`), the rules of §5.3b that fire on it,
+ * A text that raises `digit-run` (D474): its field (`attachment:<n>` as `attachment`), the rules of §5.3b that fire on it,
  * and whether it still raises `digit-run` under the r18 candidate, which is measured and never applied.
  */
 export interface DigitText {
@@ -89,9 +89,9 @@ const MARK_AFTER = /[\p{L}\p{N}](\p{M})/gu;
  */
 interface TextSites {
   codePoints: ReadonlyMap<string, number>;
-  /** The rules of §5.3b that fire on the text, empty where it raises no `digit-run` (D473). */
+  /** The rules of §5.3b that fire on the text, empty where it raises no `digit-run` (D474). */
   digitTriggers: readonly DigitRunTrigger[];
-  /** Whether it still raises `digit-run` under the r18 candidate of D473; read only where `r17` raises it. */
+  /** Whether it still raises `digit-run` under the r18 candidate of D474; read only where `r17` raises it. */
   candidateDigitRun: boolean;
 }
 

@@ -349,7 +349,7 @@ window around the quote, `S` the source beyond it), e.g. `foreign-letter|U+0142|
 page and the rest as `<doubt>|other|<source kind>|<place>`; a character of a script other than Latin, Common, Inherited
 and the look-alike scripts by its script alone, e.g. `foreign-letter|Han|mail|S`; `digit-run` per source kind, place and
 window, e.g. `digit-run|mail|S|no-window`; sites that cannot be read as `<doubt>|<source kind>|unread`. Code points,
-script names and counts only, never text. Three counters measure `digit-run` before a ruleset `r18` (D473):
+script names and counts only, never text. Three counters measure `digit-run` before a ruleset `r18` (D474):
 `held_exception_sets` counts each held proposal once under the sorted set of its exceptions joined by `+`, e.g.
 `uncertain` or `external-sensitive+uncertain`, so `uncertain` alone says how many only a doubt holds;
 `held_digit_runs` counts the proposals with `digit-run` per rule (`by_trigger`: `run10` ten digits in a row, `window16`

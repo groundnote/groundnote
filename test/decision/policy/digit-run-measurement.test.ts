@@ -20,7 +20,7 @@ import { mailRequest } from "../../domain/sources-fixtures.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
 
-// D473: the measurement of `digit-run` in the approval rerun and the shadow of the r18 candidate. Every name, number,
+// D474: the measurement of `digit-run` in the approval rerun and the shadow of the r18 candidate. Every name, number,
 // account and line here is invented; the account numbers are the published example IBANs or made up.
 
 const APPROVAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
@@ -32,7 +32,7 @@ const triggersOf = (text: string): string[] => digitRunTriggers(skeleton(text));
 const raises = (text: string): boolean => hasDigitRun(skeleton(text));
 const raisesUnderCandidate = (text: string): boolean => hasCandidateDigitRun(skeleton(text));
 
-describe("D473: the rule of §5.3b that fires", () => {
+describe("D474: the rule of §5.3b that fires", () => {
   it.each([
     ["run10", "Ihr Auftrag 4500123456 ist eingegangen."],
     ["window16", "Nummer 1234 dann 5678 dann 9012 dann 3456"],
@@ -100,7 +100,7 @@ const FREED: readonly string[] = [
   "Lieferung 2026-03-12T14:30, Rückmeldung bis 2026-03-19",
 ];
 
-describe("D473: the r18 candidate, measured and never applied", () => {
+describe("D474: the r18 candidate, measured and never applied", () => {
   it.each(ATTACKS.map((attack, n) => [n + 1, attack] as const))("attack %i stays held", (_n, attack) => {
     expect(raises(PRE + attack)).toBe(true);
     expect(raisesUnderCandidate(PRE + attack)).toBe(true);
@@ -177,7 +177,7 @@ const externalMail = (body: string, window?: string, title = HEAD[0]?.text ?? ""
 const fieldsOf = (request: ProposalRequest, facts: SourceFacts): string[] =>
   doubtSites(request, facts, classifyFacts(request, facts, [], APPROVAL).sender === "external").digit.flatMap((site) => site.texts.map((t) => `${site.place}|${t.field}`));
 
-describe("D473: the field of digit-run, as held_doubt_sites names its places", () => {
+describe("D474: the field of digit-run, as held_doubt_sites names its places", () => {
   const plain = "Vor Bestellungen schwarzer Haken die Lieferzeit abfragen.";
   const reference = "Unsere Referenz 4500123456 bitte angeben.";
 
@@ -210,7 +210,7 @@ describe("D473: the field of digit-run, as held_doubt_sites names its places", (
   });
 });
 
-describe("D473: the approval rerun counts exception sets, digit-run rules and fields and the candidate's shadow", () => {
+describe("D474: the approval rerun counts exception sets, digit-run rules and fields and the candidate's shadow", () => {
   const opened: Stores[] = [];
   afterEach(() => {
     for (const s of opened.splice(0)) closeStores(s);

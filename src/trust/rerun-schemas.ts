@@ -25,7 +25,7 @@ export const TrustRerunRequest = z.object({ after: z.number().int().nonnegative(
 /** The body of `POST /ops/approval/:scope/rerun` (approval-modes.md §2, third exception, D455). */
 export const ApprovalRerunRequest = z.object({ after: z.number().int().nonnegative().default(0), dry_run: z.boolean().default(false) }).strict();
 
-/** The rule of §5.3b that makes a text raise `digit-run` (D473), as `DIGIT_RUN_TRIGGERS` of src/decision/policy/digits.ts names it. */
+/** The rule of §5.3b that makes a text raise `digit-run` (D474), as `DIGIT_RUN_TRIGGERS` of src/decision/policy/digits.ts names it. */
 export const DigitRunTrigger = z.enum(["run10", "window16", "country", "words"]);
 
 /** The answer of the approval rerun (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`). */
@@ -62,13 +62,13 @@ export const ApprovalRerunAnswer = z
      */
     held_doubt_sites: z.record(z.string(), z.number().int().positive()),
     /**
-     * Per combination of mandatory exceptions, the held proposals whose current classification raises exactly it (D473):
+     * Per combination of mandatory exceptions, the held proposals whose current classification raises exactly it (D474):
      * the ids sorted and joined by `+` (`external-sensitive+uncertain`, `uncertain`); one key a proposal, none without an
      * exception (`held_without_exception`).
      */
     held_exception_sets: z.record(z.string(), z.number().int().positive()),
     /**
-     * Per rule of §5.3b and per field, the held proposals with `digit-run` whose texts raise it there (D473): `by_trigger`
+     * Per rule of §5.3b and per field, the held proposals with `digit-run` whose texts raise it there (D474): `by_trigger`
      * per rule, `by_field` per `<P|N|S>|<field>` (`P|quote`, `N|near`, `N|title`, `S|attachment` …); each key once a
      * proposal, so one proposal may count under several. Field names and counts only, never text.
      */
@@ -79,7 +79,7 @@ export const ApprovalRerunAnswer = z
       })
       .strict(),
     /**
-     * The r18 candidate of D473, measured and never applied: of the held proposals with `digit-run` whose sites were read,
+     * The r18 candidate of D474, measured and never applied: of the held proposals with `digit-run` whose sites were read,
      * `would_free` those whose texts would raise it no more, and of these `would_hold_nothing` those left without any
      * mandatory exception (`uncertain` only for `digit-run`).
      */

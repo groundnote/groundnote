@@ -40,7 +40,7 @@ const isDigit = (code: number): boolean => code >= 48 && code <= 57;
 const isLetter = (code: number): boolean => code >= 97 && code <= 122;
 
 /**
- * The rule of §5.3b that makes a text raise `digit-run` (D473): `run10` ten digits in a row, `window16` sixteen digits in
+ * The rule of §5.3b that makes a text raise `digit-run` (D474): `run10` ten digits in a row, `window16` sixteen digits in
  * 120 characters, `country` a country code with two digits and twelve digits in its window, `words` six digit words.
  * Names of the rerun's counter, not of the ruleset.
  */
@@ -49,7 +49,7 @@ export type DigitRunTrigger = (typeof DIGIT_RUN_TRIGGERS)[number];
 
 /**
  * How a text is read: `first` stops at the first trigger (the classification asks only whether one fires), `candidate`
- * reads it under the r18 candidate of D473, which is measured and never applied.
+ * reads it under the r18 candidate of D474, which is measured and never applied.
  */
 interface DigitReading {
   first: boolean;
@@ -57,7 +57,7 @@ interface DigitReading {
 }
 
 /**
- * The r18 candidate's first part (D473), masked before the stream is built: a valid calendar date `TT.MM.(19|20)JJ` or
+ * The r18 candidate's first part (D474), masked before the stream is built: a valid calendar date `TT.MM.(19|20)JJ` or
  * `JJJJ-MM-TT`, each with an optional time `hh:mm` right after it, or a time `hh:mm` alone; day 1–31, month 1–12, hour
  * 0–23, minute 0–59. Not part of `r17` and not hashed: nothing in the classification reads it.
  */
@@ -166,13 +166,13 @@ export function hasDigitRun(shaped: string): boolean {
   return digitRunReading(shaped, { first: true, candidate: false }).length > 0;
 }
 
-/** Every trigger that makes a skeleton text raise `digit-run` under `r17` (D473); empty exactly where `hasDigitRun` is false. */
+/** Every trigger that makes a skeleton text raise `digit-run` under `r17` (D474); empty exactly where `hasDigitRun` is false. */
 export function digitRunTriggers(shaped: string): DigitRunTrigger[] {
   return digitRunReading(shaped, { first: false, candidate: false });
 }
 
 /**
- * Whether a skeleton text would still raise `digit-run` under the r18 candidate of D473: valid dates and times masked
+ * Whether a skeleton text would still raise `digit-run` under the r18 candidate of D474: valid dates and times masked
  * before the stream, a lower-case country code found in the stream only as a whole word of two letters. Measured by the
  * approval rerun, never applied: the classification reads `hasDigitRun`.
  */

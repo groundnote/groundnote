@@ -195,7 +195,7 @@ const heldOnlyByDigitRun = (classification: Classification): boolean =>
   classification.exceptions.every((exception) => exception === "uncertain") && !classification.patterns.some((pattern) => OTHER_DOUBTS.has(pattern));
 
 /**
- * The measurement of `digit-run` (D473) on the sites `countDoubtSites` read: per rule of §5.3b and per field each key once
+ * The measurement of `digit-run` (D474) on the sites `countDoubtSites` read: per rule of §5.3b and per field each key once
  * a proposal, and the r18 candidate as a shadow that decides nothing. A proposal counts as freed only where every text
  * that raises `digit-run` under `r17` would raise it no more.
  */

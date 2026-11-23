@@ -38,7 +38,7 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     for (const [set, count] of Object.entries(answer.held_exception_sets)) io.stdout(`now held ${String(count)}: exceptions ${visible(set)}\n`);
     for (const [trigger, count] of Object.entries(answer.held_digit_runs.by_trigger)) io.stdout(`now held ${String(count)}: digit-run rule ${trigger}\n`);
     for (const [field, count] of Object.entries(answer.held_digit_runs.by_field)) io.stdout(`now held ${String(count)}: digit-run field ${visible(field)}\n`);
-    // A measured candidate (D473), never applied: the classification above is r17's.
+    // A measured candidate (D474), never applied: the classification above is r17's.
     const shadow = answer.digit_run_shadow;
     if (Object.keys(answer.held_digit_runs.by_trigger).length > 0) {
       io.stdout(`r18 candidate (measured, not applied): ${String(shadow.would_free)} would lose digit-run, ${String(shadow.would_hold_nothing)} of them no exception left\n`);

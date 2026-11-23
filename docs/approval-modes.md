@@ -178,14 +178,14 @@ all of it; a quote only in an attachment has the window of the attachment's line
 a manual source, whose S raises no doubt). Every key counts once per held proposal. Where the sites cannot be read, each
 raised doubt counts as `<doubt>|<source kind>|unread` and the page goes on. Code points, script names, places and
 counts, never text, no neighbouring character, no proposal id.
-Three further counters measure `digit-run` before a ruleset `r18` (D473), on the same sites, again counts only:
+Three further counters measure `digit-run` before a ruleset `r18` (D474), on the same sites, again counts only:
 `held_exception_sets` counts each held proposal once under the sorted set of its mandatory exceptions
 (`external-sensitive+uncertain`, `uncertain` alone …; none without an exception). For a held proposal whose
 classification raises `digit-run` and whose sites were read, `held_digit_runs.by_trigger` counts the rules of §5.3b that
 fire on its texts (`run10` ten digits in a row, `window16` sixteen in 120 characters, `country` a country code with
 twelve digits in its window, `words` six digit words) and `held_digit_runs.by_field` the fields as `<place>|<field>`
 (`P|statement`, `P|quote`, `N|near`, `N|title`, `S|excerpt`, `S|attachment` …), each key once a proposal.
-`digit_run_shadow` reads the same texts under the r18 candidate of D473 (valid dates `TT.MM.(19|20)JJ` and
+`digit_run_shadow` reads the same texts under the r18 candidate of D474 (valid dates `TT.MM.(19|20)JJ` and
 `JJJJ-MM-TT` and times `hh:mm` masked before the digit stream, a lower-case country code only as a whole word of two
 letters): `would_free` counts the proposals none of whose texts would raise `digit-run`, `would_hold_nothing` those of
 them left without any mandatory exception. The candidate is measured only; the classification stays `r17`.
