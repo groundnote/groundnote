@@ -3,7 +3,8 @@
  * It reads the texts `classifyFacts` read, in the same forms, and decides nothing: for the doubts of script, marks and
  * digit forms the code point the rule read (only for Latin, Common, Inherited and the look-alike scripts; any other
  * script by its name alone) and whether it stands in P, in the window N or in S outside N; for `digit-run` only the place
- * and the window. Code points, script names, places and counts only, never text.
+ * and the window, and since D474 the fields, the rules of §5.3b that fire and whether the r18 candidate would still raise
+ * it. Code points, script names, places, field names and counts only, never text.
  */
 
 import { createHash } from "node:crypto";
@@ -11,7 +12,7 @@ import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { proposalTexts, type ScanText } from "../../domain/kinds/proposal-texts.js";
 import { boundCombining } from "../../security/combining.js";
 import { SPEAKER_LABEL, type SourceFacts } from "./classify.js";
-import { hasDigitRun } from "./digits.js";
+import { digitRunTriggers, hasCandidateDigitRun, type DigitRunTrigger } from "./digits.js";
 import {
   CONFUSABLE_SCRIPTS,
   FOREIGN_LATIN_DOUBT,
@@ -52,9 +53,20 @@ export interface ScriptSite {
   place: DoubtPlace;
 }
 
+/**
+ * A text that raises `digit-run` (D474): its field (`attachment:<n>` as `attachment`), the rules of §5.3b that fire on it,
+ * and whether it still raises `digit-run` under the r18 candidate, which is measured and never applied.
+ */
+export interface DigitText {
+  field: string;
+  triggers: readonly DigitRunTrigger[];
+  candidate: boolean;
+}
+
 export interface DigitSite {
   place: DoubtPlace;
   window: SourceWindow;
+  texts: DigitText[];
 }
 
 export interface DoubtSites {
@@ -77,7 +89,10 @@ const MARK_AFTER = /[\p{L}\p{N}](\p{M})/gu;
  */
 interface TextSites {
   codePoints: ReadonlyMap<string, number>;
-  digitRun: boolean;
+  /** The rules of §5.3b that fire on the text, empty where it raises no `digit-run` (D474). */
+  digitTriggers: readonly DigitRunTrigger[];
+  /** Whether it still raises `digit-run` under the r18 candidate of D474; read only where `r17` raises it. */
+  candidateDigitRun: boolean;
 }
 
 /** Counts the characters of one text by what a site names of them, the named code points bounded. */
@@ -115,7 +130,8 @@ function textSites(text: string): TextSites {
   }
   for (const m of nfkc.matchAll(MARK_AFTER)) counter.add("combining-mark", m[1] ?? "");
   for (const m of shaped.matchAll(FOREIGN_LETTERS)) counter.add(FOREIGN_LATIN_LETTER.test(m[0]) ? FOREIGN_LATIN_DOUBT : "foreign-letter", m[0]);
-  return { codePoints: counter.counts, digitRun: hasDigitRun(shaped) };
+  const digitTriggers = digitRunTriggers(shaped);
+  return { codePoints: counter.counts, digitTriggers, candidateDigitRun: digitTriggers.length > 0 && hasCandidateDigitRun(shaped) };
 }
 
 /**
@@ -221,12 +237,24 @@ export function doubtSites(request: ProposalRequest, source: SourceFacts, extern
   const script = [...codePointCounts(pTexts, memo, skipped).keys()].map((key) => siteOf(key, "P"));
   if (external) script.push(...sourceScriptSites(sTexts, source.near, memo));
   const window = windowOf(source, external);
-  const digitRun = (t: ScanText): boolean => memo.of(t.text).digitRun;
   const digit: DigitSite[] = [];
-  if (pTexts.some((t) => !skipped(t.field).includes("digit-run") && digitRun(t))) digit.push({ place: "P", window });
-  if (external && source.near?.some(digitRun) === true) digit.push({ place: "N", window });
-  if (external && source.near === undefined && sTexts.some(digitRun)) digit.push({ place: "S", window });
+  const add = (place: DoubtPlace, texts: readonly ScanText[]): void => {
+    const raising = digitTexts(texts, memo);
+    if (raising.length > 0) digit.push({ place, window, texts: raising });
+  };
+  add("P", pTexts.filter((t) => !skipped(t.field).includes("digit-run")));
+  if (external && source.near !== undefined) add("N", source.near);
+  if (external && source.near === undefined) add("S", sTexts);
   return { script, digit };
+}
+
+/** The texts that raise `digit-run`, each with its field; an attachment's number is left out, the field is enough. */
+function digitTexts(texts: readonly ScanText[], memo: SiteMemo): DigitText[] {
+  return texts.flatMap(({ field, text }) => {
+    const { digitTriggers, candidateDigitRun } = memo.of(text);
+    if (digitTriggers.length === 0) return [];
+    return [{ field: field.startsWith("attachment:") ? "attachment" : field, triggers: digitTriggers, candidate: candidateDigitRun }];
+  });
 }
 
 /**
