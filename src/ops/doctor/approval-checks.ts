@@ -85,6 +85,29 @@ export function checkSampleBrake(status: OpsStatus | undefined): Finding {
   );
 }
 
+/** What to do after each halt of the approval rejudge (D470). */
+const REJUDGE_FIX: Readonly<Record<string, string>> = {
+  "daily-limit": "the scope used its 500 judge calls of the day (UTC): run groundnote approval rejudge again tomorrow with the --after it named",
+  "budget-half": "the grant service:quote-support spent half its monthly cap, the rest is kept for new proposals: run it again next month, or raise search.reranker.monthly_cap_usd_per_grant",
+  budget: "stage c refused the call for a monthly cap (see stage-c-budget): run it again once the cap allows",
+  "judge-pending": "proposals were waiting for the live judge, which goes first: run it again after the next memory pass",
+  "support-off": "quote support is off for the scope (memory.scopes.<scope>.jev_uses): switch it on, or leave the held proposals to a person",
+};
+
+/**
+ * `approval-rejudge` (D470): the newest run of the approval rejudge per open scope; warns while the newest run of a scope
+ * halted, with what to do, so a halt is never silent. Never fails: a halted rejudge holds proposals for a person, as before.
+ */
+export function checkRejudge(status: OpsStatus | undefined): Finding {
+  if (status === undefined) return skip("approval-rejudge", "the service did not answer (see ops-listener)");
+  const runs = status.scopes.flatMap((s) => (s.rejudge === undefined || s.rejudge === null ? [] : [{ scope: s.scope, ...s.rejudge }]));
+  if (runs.length === 0) return skip("approval-rejudge", "no approval rejudge has run");
+  const message = runs.map((r) => `${r.scope}: ${String(r.supported)} of ${String(r.judged)} judged supported at ${r.finished_at}${r.halted === null ? "" : `, halted (${r.halted})`}`).join("; ");
+  const halted = runs.filter((r) => r.halted !== null);
+  if (halted.length === 0) return ok("approval-rejudge", message);
+  return warn("approval-rejudge", message, halted.map((r) => `${r.scope}: ${REJUDGE_FIX[r.halted ?? ""] ?? "run it again"}`).join("; "));
+}
+
 /**
  * `approval-discard` (D465): per attested discard policy of an open scope, how many proposals it rejected; warns while
  * an active policy halts because its attesting grant no longer decides (#432 R8), never fails.

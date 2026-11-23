@@ -11,7 +11,8 @@ import { z } from "zod";
 import { grantExpired, logAccess, personStillDecides, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
 import { weeklyList } from "../trust/weekly.js";
-import { ApprovalRerunRequest, BrakeReleaseRequest, TrustRerunRequest, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
+import { ApprovalRejudgeRequest, ApprovalRerunRequest, BrakeReleaseRequest, TrustRerunRequest, type ApprovalRejudgeAnswer, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
+import { lastRejudgeRun } from "../domain/quote-rejudge.js";
 import { sampleFacts, type BrakeReleaser, type ReleaseOutcome } from "../trust/sample.js";
 import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
 import { discardPolicies } from "../trust/discard.js";
@@ -131,6 +132,8 @@ export interface OpsDeps {
     rerun: (db: Db, scope: string, after: number) => TrustRerunAnswer;
     /** The approval rerun of one open scope (approval-modes.md §2, third exception, `POST /ops/approval/:scope/rerun`). */
     approvalRerun: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => ApprovalRerunAnswer;
+    /** The approval rejudge of one open scope (D470, `POST /ops/approval/:scope/rejudge`): the quote judge asked again. */
+    approvalRejudge: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => Promise<ApprovalRejudgeAnswer>;
     /** A person's release of the sample brake of one open scope (D458, `POST /ops/approval/:scope/brake/release`). */
     releaseBrake: (db: Db, releaser: BrakeReleaser, request: { reason: string; now: Date }) => ReleaseOutcome;
     /** `access.agent_emails` of the file (`agentEmailsOf`): their decisions are no verdict on the weekly sample (D458). */
@@ -308,6 +311,12 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
     return created && reason === null ? redactionFacts(deps.ops, scope, deps.scopes.open(scope), deps.facts.backup) : undefined;
   }
 
+  /** The newest finished rejudge run of an open scope (D470), for doctor's `approval-rejudge`; null before the first. */
+  function rejudgeFacts(db: Db): Exclude<OpsStatus["scopes"][number]["rejudge"], undefined> {
+    const run = lastRejudgeRun(db);
+    return run === null ? null : { finished_at: run.finishedAt, examined: run.examined, judged: run.judged, supported: run.supported, halted: run.halted };
+  }
+
   function status(): OpsStatus {
     const { backup } = deps.facts;
     const scopes = deps.configured.map((scope) => {
@@ -333,6 +342,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         ...(deps.expiring === undefined || !created || reason !== null ? {} : { proposals_expiring: deps.expiring(deps.scopes.open(scope)) }),
         ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now(), deps.trust.agentEmails) }),
         ...(!created || reason !== null ? {} : { discard_policies: discardFacts(deps, scope) }),
+        ...(!created || reason !== null ? {} : { rejudge: rejudgeFacts(deps.scopes.open(scope)) }),
       };
     });
     return {
@@ -743,6 +753,9 @@ function attestingGrant(deps: OpsDeps, email: string, scope: string): { ok: true
 }
 
 function registerTrust(app: Hono, deps: OpsDeps): void {
+  /** Scopes whose approval rejudge runs now (D470): a second call for one of them is `409 rejudge-running`. */
+  const rejudging = new Set<string>();
+
   app.post("/ops/rules/:scope/:id/attest", async (c) => {
     const scope = ScopeName.safeParse(c.req.param("scope"));
     if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
@@ -845,6 +858,37 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
     deps.scopes.recordWrite(scope.data);
     deps.log.info("approval-rerun", { scope: scope.data, run: answer.run, after: request.data.after, examined: answer.examined, adopted: answer.adopted.length, next_after: answer.next_after });
     return c.json(answer, 200);
+  });
+
+  // The approval rejudge of one scope (D470, #434 part B): the quote judge asked again for open proposals that carry the
+  // kept `quote-support`. One run per scope at a time, since a page awaits the judge and the daily limit counts its calls.
+  // A dry run calls no judge and stores nothing; a halt is named in the answer and the log, and doctor shows it.
+  app.post("/ops/approval/:scope/rejudge", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const body = await readJson(c);
+    const request = body.ok ? ApprovalRejudgeRequest.safeParse(body.value) : undefined;
+    if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
+    if (rejudging.has(scope.data)) return fail(409, "rejudge-running");
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    rejudging.add(scope.data);
+    try {
+      const answer = await deps.trust.approvalRejudge(db, scope.data, { after: request.data.after, dryRun: request.data.dry_run });
+      if (answer.dry_run) return c.json(answer, 200);
+      deps.scopes.recordWrite(scope.data);
+      const line = { scope: scope.data, run: answer.run, after: request.data.after, examined: answer.examined, judged: answer.judged, supported: answer.supported.length, halted: answer.halted, next_after: answer.next_after };
+      if (answer.halted === null) deps.log.info("approval-rejudge", line);
+      else deps.log.warn("approval-rejudge-halted", line);
+      return c.json(answer, 200);
+    } finally {
+      rejudging.delete(scope.data);
+    }
   });
 
   // A person's release of the engaged sample brake (D458): `as` names an active person grant with `decide` and the scope,

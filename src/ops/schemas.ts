@@ -81,6 +81,18 @@ export const OpsStatus = z.object({
       discard_policies: z
         .array(z.object({ id: z.number().int().positive(), state: z.enum(["draft", "withdrawn", "active", "revoked"]), applied: z.number().int().min(0), attester_active: z.boolean().nullable() }).strict())
         .optional(),
+      /** The newest finished approval rejudge run (D470), null before the first; absent from a service before it or for a locked scope. */
+      rejudge: z
+        .object({
+          finished_at: Instant,
+          examined: z.number().int().min(0),
+          judged: z.number().int().min(0),
+          supported: z.number().int().min(0),
+          halted: z.enum(["daily-limit", "budget-half", "budget", "judge-pending", "support-off"]).nullable(),
+        })
+        .strict()
+        .nullable()
+        .optional(),
     }),
   ),
   /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
@@ -200,6 +212,7 @@ export const CHECK_IDS = [
   "approval-sample",
   "approval-brake",
   "approval-discard",
+  "approval-rejudge",
   "memory-runners",
   "extraction-overdue",
   "extraction-failed",

@@ -137,7 +137,8 @@ copy with reason `policy-rerun:reclassify` by `policy@<ruleset>` (one classifica
 keeps its classification and stays in its queue. Mandatory exceptions that no later classification can compute again
 are kept from every earlier classification of the rule (`withKeptExceptions`, `src/decision/policy/classify.ts`):
 `quote-support`, raised once when the quote judge's verdict was settled, and `quality-gate`, raised while the gate held
-adoptions. The trust follow-up and step 3b of the source refresh read through the same function. Every row of the table holds: mandatory exceptions, an open conflict,
+adoptions. `quote-support` falls away only while the newest answer of the approval rejudge (D470, below) for the rule's
+and its source's current versions is `supported`. The trust follow-up and step 3b of the source refresh read through the same function. Every row of the table holds: mandatory exceptions, an open conflict,
 a held class, a commitment with a due date and the daily limit, which the rerun shares with intake and the trust
 follow-up (§12). `dry_run: true` reads the same page in one transaction and rolls it back, the process log silent; the
 answer has the same shape (`run: null`), so it names what the real run of the page adopts, including a proposal that an
@@ -177,6 +178,23 @@ all of it; a quote only in an attachment has the window of the attachment's line
 a manual source, whose S raises no doubt). Every key counts once per held proposal. Where the sites cannot be read, each
 raised doubt counts as `<doubt>|<source kind>|unread` and the page goes on. Code points, script names, places and
 counts, never text, no neighbouring character, no proposal id.
+
+**The approval rejudge (D470, #434 part B).** The kept `quote-support` of a proposal that the quote judge held before
+the window of D467 is asked anew by `rejudgeQuotes` (`src/decision/policy/quote-rejudge.ts`, `POST
+/ops/approval/:scope/rejudge`, ops socket only, `groundnote approval rejudge <scope> [--dry-run] [--after <seq>]
+[--json]`). It reads the follow-up's selection (`FOLLOWED`) in pages of 200, those with `quote-support` in a stored
+classification and no lifting answer, and asks the quote-support judge with the window `settle` would build now; only a
+proposal of the extraction grant reads the stored source, an agent's gets the quote alone. A quote from an attachment
+is never asked (D414) and stays held. Each answer is kept per rule version and source version in `quote_rejudge`
+(append-only), each run in `quote_rejudge_run`; `supported` for the current versions lifts `quote-support` in every later
+classification, a new source or rule version ends that. The rejudge adopts nothing and writes no `quote_supported`, so it
+never carries a ground (S6, D467); a later `approval rerun` adopts by mode or class where nothing else holds. The live
+judge goes first: the run halts while a proposal of the scope waits for it (`judge-pending`), after 500 calls of the
+scope in the UTC day (`daily-limit`) and once the grant `service:quote-support` has spent half its
+`monthly_cap_usd_per_grant` (`budget-half`); a refused call (`budget`) and a use switched off (`support-off`) halt too.
+The answer names the halt (`halted`, `next_after`, exit 5 of the CLI), the run row keeps it and doctor's
+`approval-rejudge` warns with the fix. `--dry-run` calls no judge and stores nothing: it counts the windows and the input
+tokens of their asks at 42 nUSD each.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
@@ -522,7 +540,9 @@ judge, and every later classification keeps it (`withKeptExceptions`, §2). Sinc
 mail's own text in the whole mail's window, also in a scope with a trust ground; a `supported` there frees the proposal
 from `quote-support`, so in `autonomous` or `classified` a statement of a quoted customer that the judge finds supported
 from its context is adopted by mode where nothing else holds it (residual R7, architecture.md §17.3). It never carries a
-trust ground (`quote_supported` only for a window of the own text alone).
+trust ground (`quote_supported` only for a window of the own text alone). A proposal held before D467 is asked anew by
+the approval rejudge (D470, §2): its `supported` for the current versions lifts the kept exception the same way and
+carries no ground either.
 
 `external-sensitive` and `attachment-unreadable` read the sender of §4, so for a meeting they rest on the basis ids of its speakers table
 (`sender-jamie`, `sender-jamie-no-participants`, `sender-jamie-quote-unlocated`, `sender-jamie-speaker-missing`, `-unmatched`, `-ambiguous`,

@@ -19,7 +19,7 @@ import { quoteRefusal } from "../proposals.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
 import { isOpenWhereStated, statementKey } from "./same-statement.js";
 import { requestOf, sourceKindOf, type StoredRow } from "./stored-request.js";
-import { supportWindow, type BuiltWindow, type WindowQuery } from "./support-window.js";
+import { rationaleQuote, supportWindow, type BuiltWindow, type WindowQuery } from "./support-window.js";
 
 /**
  * `ProposalPort` on `intake()` (docs/memory.md §2, "Quote support"). `propose` runs intake and never a
@@ -81,13 +81,6 @@ export function reportedException(exceptions: readonly string[]): string | null 
 function storedException(db: Db, ruleId: string, version: number): string | null {
   const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version = ?").pluck().get(ruleId, version) as string | undefined;
   return stored === undefined ? null : reportedException(JSON.parse(stored) as string[]);
-}
-
-/** A resolution's `rationale_quote`, checked like its quote (docs/memory.md §3); null for any other kind. */
-function rationaleQuote(kind: string, details: unknown): string | null {
-  if (kind !== "resolution") return null;
-  const quote = (details as { rationale_quote?: unknown } | null | undefined)?.rationale_quote;
-  return typeof quote === "string" ? quote : null;
 }
 
 /** The quote or a resolution's `rationale_quote` stands in a mail attachment: the proposal goes to a person (D414). */

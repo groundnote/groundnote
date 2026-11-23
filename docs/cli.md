@@ -87,6 +87,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `trust weekly` | `GET /ops/trust/weekly?scope=` | ops token | ops |
 | `trust rerun` | `POST /ops/trust/:scope/rerun` | ops token | ops |
 | `approval rerun` | `POST /ops/approval/:scope/rerun` | ops token | ops |
+| `approval rejudge` | `POST /ops/approval/:scope/rejudge` | ops token | ops |
 | `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
 | `approval discard-policy draft\|withdraw\|list\|attest\|revoke\|apply` | `/ops/approval/:scope/discard-policies…` (D465) | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
@@ -351,6 +352,25 @@ script names and counts only, never text. Without `--json` these are the lines `
 <n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>` and `now held <n>: doubt site <key>`.
 The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
 expire before the rerun reads it.
+
+### `approval rejudge`
+
+```
+groundnote approval rejudge <scope> [--dry-run] [--after <seq>] [--json]
+```
+
+Asks the quote-support judge again for the open proposals of one scope that it held for `quote-support` (approval-modes.md
+§2, D470), through `POST /ops/approval/:scope/rejudge`, with the window the judge gets today (D467). A `supported` for
+the current versions of the rule and its source lifts the kept exception; the rejudge adopts nothing and gives no trust
+ground, so run `approval rerun` afterwards (`--dry-run` first) to let the mode or a class adopt them. A quote from an
+attachment is never judged and stays with you. At most 200 proposals a run; when more remain, `next_after` is the
+`--after` of the next run. The live judge goes first, so a run halts while a proposal of the scope waits for it, after
+500 judge calls of the scope in the UTC day, and once the grant `service:quote-support` has spent half its
+`search.reranker.monthly_cap_usd_per_grant`. A halted run names its reason (`halted`: `judge-pending`, `daily-limit`,
+`budget-half`, `budget`, `support-off`) and where to go on, exits 5, and doctor's `approval-rejudge` shows it until a run
+ends without a halt. `--dry-run` calls no judge and stores nothing: it counts the windows (with context, quote alone,
+attachment) and what their asks would cost (input tokens × 42 nUSD). The answer also counts the day's calls, the share of
+the grant's monthly cap spent, the supported refs and per reason the proposals still held.
 
 ### `approval brake release`
 

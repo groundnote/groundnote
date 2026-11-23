@@ -10684,7 +10684,12 @@ alone and stays closed. Graph's `text_form` follows
 included, whose title of a reply is the customer's subject); the ground then adopts it, as the daily limit allows. Since
 D467 the quoted customer is context again for a quote outside the own text: the judge may find a statement of the
 customer supported from it, and in mode `autonomous` or `classified` such a proposal then loses the hold `quote-support`
-and is adopted by mode where no other exception or hold stands; no ground adopts it.
+and is adopted by mode where no other exception or hold stands; no ground adopts it. The approval rejudge (D470,
+approval-modes.md §2, `groundnote approval rejudge`) asks the judge again for a proposal held for `quote-support` with
+the window `settle` would build now and keeps each answer per rule version and source version in `quote_rejudge`
+(append-only); a `supported` for the current versions lifts the kept exception and is never written to
+`quote_supported`, so it carries no ground and S6 holds. It runs only from the ops socket, at most 500 calls per scope
+and UTC day, and halts at half the grant's monthly cap and while a proposal waits for the live judge.
 Residual R8: an attribution line a client wraps onto three or more lines leaves its first lines in the own text.
 Residual R9: the judge reads only the statement; the `details` of a fact or commitment (key, value, due date) are adopted
 with it unchecked against the quote.
