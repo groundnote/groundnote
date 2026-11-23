@@ -44,6 +44,8 @@ class Ask implements JevAsk {
   readonly asked: JevAskInput[] = [];
   constructor(private readonly answer: JevAskResult) {}
   ask(input: JevAskInput): Promise<JevAskResult> {
+    // as the JEV client: asked before the request, a no sends nothing (D472)
+    if (!input.stillSendable()) return Promise.resolve({ ok: false, reason: "withdrawn" });
     this.asked.push(input);
     return Promise.resolve(this.answer);
   }
@@ -65,10 +67,11 @@ function answerFor(verdict: RelationVerdict): { answer: JevAskResult; on: boolea
 describe("JevRelationJudge", () => {
   relationJudgeContract((verdict) => {
     const { answer, on } = answerFor(verdict);
-    return judgeWith(answer, on).judge;
+    const { judge, ask } = judgeWith(answer, on);
+    return { judge: (request) => judge.judge(request), requests: ask.asked };
   });
 
-  const request = { scope: "acme", link_type: "fulfils", from: { ref: "source/mail:<a@b>", statement: "Die Preisliste ist angekommen." }, to: { ref: "rule/acme-0001@1", statement: "Bernd schickt die Preisliste." } } as const;
+  const request = { scope: "acme", link_type: "fulfils", from: { ref: "source/mail:<a@b>", statement: "Die Preisliste ist angekommen." }, to: { ref: "rule/acme-0001@1", statement: "Bernd schickt die Preisliste." }, stillSendable: () => true } as const;
 
   it("asks nothing where the scope has not switched relation on", async () => {
     const { judge, ask } = judgeWith({ ok: true, scores: [1] }, false);

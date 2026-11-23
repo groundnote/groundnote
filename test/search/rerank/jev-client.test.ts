@@ -20,6 +20,7 @@ async function score(script: readonly (Reply | ((body: string) => Reply))[], tim
     statements: ["Black hooks are out of stock until May.", "Parking is behind the hall."],
     deadline: clock() + timeoutMs,
     signal: new AbortController().signal,
+    stillSendable: () => true,
   });
   return { result, jev };
 }
@@ -171,7 +172,7 @@ describe("jevClient (stages-b-c.md §4, §7)", () => {
     const jev = new FakeJev([OK]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now });
     const query = `${"a".repeat(MAX_REQUEST_CHARS - 1)}😀${"b".repeat(100)}`;
-    await client.score({ query, statements: ["x"], deadline: now() + 1000, signal: new AbortController().signal });
+    await client.score({ query, statements: ["x"], deadline: now() + 1000, signal: new AbortController().signal, stillSendable: () => true });
     const sent = (JSON.parse(jev.calls[0]?.body ?? "") as { state: { request: string } }).state.request;
     expect(Array.from(sent)).toHaveLength(MAX_REQUEST_CHARS);
     expect(sent.endsWith("😀")).toBe(true);
@@ -188,7 +189,7 @@ describe("jevClient (stages-b-c.md §4, §7)", () => {
     });
     const endless = (): Promise<Response> => Promise.resolve(new Response(stream, { status: 200 }));
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: endless, now });
-    const result = await client.score({ query: "q", statements: ["x"], deadline: now() + 5000, signal: new AbortController().signal });
+    const result = await client.score({ query: "q", statements: ["x"], deadline: now() + 5000, signal: new AbortController().signal, stillSendable: () => true });
     expect(result).toMatchObject({ ok: false, reason: "invalid", status: 200 });
   });
 });

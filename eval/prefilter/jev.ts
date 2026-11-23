@@ -24,6 +24,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const MODEL = "jev-1.14.0";
 const REFUSED = new Set(["privat"]);
 const TIMEOUT_MS = 20_000;
+/**
+ * No production path (nothing in src/ imports eval/): the items come from a file (`--input <jsonl>`, which may hold real
+ * labels of extraction jobs), not from a scope file, so no tombstone reaches them while a call waits (D472).
+ */
+const FROM_FILE = (): boolean => true;
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -69,7 +74,7 @@ async function main(): Promise<void> {
       break;
     }
     const t0 = performance.now();
-    const result = await client.ask({ ...ask, deadline: performance.now() + TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const result = await client.ask({ ...ask, deadline: performance.now() + TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS), stillSendable: FROM_FILE });
     times.push(performance.now() - t0);
     // unmetered requests are already booked with their estimate by the client
     spentTokens += result.usage.inputTokens;

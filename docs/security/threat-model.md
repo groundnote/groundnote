@@ -193,6 +193,7 @@ cannot write, approve or call tools, so the damage is a hidden or a promoted rul
 | One search, one answer: c runs only when every scope of the search may run it, else `skipped` and no request, so a query about a forbidden scope does not leave because of an allowed one. Per request: the same text in a search of the allowed scope alone does go out | `src/search/search.ts` (`runStageC`) | built |
 | Proposals (unconfirmed text) never go to c; in the default view (architecture.md §17.2: `injection`, `secret`, a lost quote, a suspect speaker, a replaced or unclassified proposal only with `include_proposals: true`; every other mandatory exception shown with `trust.exceptions` and the warning in its marker line, E-008) they stand behind the reranked heads in a+b order with `rank.reranker: null` | `src/search/search.ts` | built |
 | The query sent is cut to 4000 characters; the response body is capped at 1 MiB | `jev-client.ts` | built |
+| An erasure while a request waits stops it (D472): the rerank, the coverage verdict and the relation judge read their texts before the wait for a place and the retry after a 429/529; right before every request the client asks the caller's `stillSendable` whether a head, a passage's page or an end of the link has a tombstone by now. One erased item withdraws the whole request (stage c `failed`, the search keeps a+b, coverage gives no verdict, the link waits as after a failed call); nothing erased goes out. A request already on the wire is not recalled | `src/search/rerank/stage-c.ts`, `src/structure/policy/relation.ts`, `src/domain/redacted.ts` (`targetsSendable`), `jev-client.ts`; `test/search/rerank/stage-c.test.ts`, `test/trust/quote-support-erasure.test.ts`, `test/structure/relation.test.ts` | built |
 | Quote support (`jev_uses: support`, off by default) sends the statement and a window from the stored source: sender, title, date, speaker names, the quote and up to two segments or paragraphs on each side, at most 4000 characters, never attachment text and nothing for an agent without `read`; the secret scan runs over the whole window and a hit sends the quote alone. The approval rejudge (D470, `groundnote approval rejudge`, ops socket only) sends the same window again only for a proposal of the extraction that the judge held for `quote-support`, never for an agent's, and draws the judge once per rule version and source version (only `failed` is asked again), re-reading each proposal right before its call so a decided or erased one is not sent. Between the window's build and the request the port waits for a place and, after a 429/529, for its one retry (up to 10 s together); right before every request it asks the caller's `stillSendable` whether the rule or the source has a tombstone by now, and if so sends nothing more and answers `not-judged/failed`, for the live judge and the rejudge alike (D471). A request already on the wire is not recalled | `src/domain/kinds/support-window.ts`, `src/extraction/support.ts`, `src/decision/policy/quote-rejudge.ts`, `src/domain/kinds/proposal-port.ts`, `src/search/rerank/jev-client.ts` (`stillSendable`), `test/trust/quote-support-erasure.test.ts` | built |
 | Monthly cap (`monthly_cap_usd`, `monthly_cap_usd_per_grant` so one grant cannot spend the instance's budget, and `monthly_cap_usd_agents` so agent grants together cannot either, D435) in `ai_usage`; reached → `stages.c: budget`, no call; failed calls without `usage` are booked with an estimate; a usage write that fails is kept in memory, counts against the caps until it is written, and is written once more at shutdown; lost on a crash (stages-b-c.md §6.2) | `src/search/rerank/budget.ts`, `stage-c.ts` | built |
 | `TYPESAFE_API_KEY` from the environment only, distinct from other secrets, never logged | startup | built |
@@ -284,9 +285,18 @@ default (a separate, audited erase path replaces the personal text with a tombst
 hash); crypto-shredding per source is the option for operators whose backups outlive the
 erasure deadline.
 
-What already left cannot be erased: a quote-support window whose request was on the wire before the tombstone. A window
-built before it but still waiting in the judge's port (for a place, or for the retry after a 429/529) is not sent: the port
-asks before every request whether the rule or the source is erased by now (D471, A6; `docs/redaction.md` section 2).
+What already left cannot be erased: text of an external judge's request that was on the wire before the tombstone (a
+quote-support window, a relation verdict's two statements, a rerank or coverage request of stage c). Text read before it
+but still waiting in the port (for a place, or for the retry after a 429/529) is not sent: the port asks before every
+request whether a rule or source it was read from is erased by now (D471, D472, A6; `docs/redaction.md` section 2).
+
+Residual risk, accepted for now (D472, review of #447, S1): this holds for the judges, not for the extraction path to
+Anthropic. Its prompts are read from the source when the job is claimed and nothing asks again before they are sent:
+window 2 and later of a job (`src/extraction/runner.ts`, the loop over `prompts`), the second job of a runner tick (the
+loop over the claimed `jobs`) and a batch between `claimBatch` and its POST (`src/extraction/batch.ts`, `submit`) can still
+carry source text erased meanwhile to the extraction model once. With the external runner the prompts of every window
+have left the server already with the claim, so a check in the server could not stop them there. A fix of its own
+follows, as it may touch the runner contract.
 
 ## Out of scope
 
