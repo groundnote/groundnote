@@ -205,7 +205,7 @@ export function proposalPortContract(make: (judge: QuoteSupportPort) => Proposal
       const judge = await judged((port, id) => {
         port.storeSegments(id, SEGMENTS);
       }, proposal);
-      expect(judge.requests).toEqual([{ from: "segments", window: SEGMENTS, scope: SCOPE, statement: proposal.body.statement }]);
+      expect(judge.requests).toEqual([{ from: "segments", window: SEGMENTS, scope: SCOPE, statement: proposal.body.statement, stillSendable: expect.any(Function) as unknown }]);
     });
 
     it("sends the quote alone for a source without segments", async () => {
@@ -262,7 +262,7 @@ export function proposalPortContract(make: (judge: QuoteSupportPort) => Proposal
       const judge = await judged((port, id) => {
         port.storeAttachment(id);
       }, proposal);
-      expect(judge.requests).toEqual([{ from: "attachment", scope: SCOPE, statement: proposal.body.statement }]);
+      expect(judge.requests).toEqual([{ from: "attachment", scope: SCOPE, statement: proposal.body.statement, stillSendable: expect.any(Function) as unknown }]);
     });
 
     it("a secret in the statement or the quote leaves no waiting row and never reaches the judge", async () => {
@@ -305,7 +305,7 @@ export function proposalPortContract(make: (judge: QuoteSupportPort) => Proposal
       await port.settle(ref, 1);
       const [first, second] = judge.requests;
       expect(judge.requests).toHaveLength(2);
-      expect(second).toEqual(first);
+      expect(second).toEqual({ ...first, stillSendable: expect.any(Function) as unknown });
     });
 
     it.each(UNANSWERED)("keeps waiting while the judge says %s just under the window, and goes to a person at its end", async (name) => {
@@ -1108,8 +1108,9 @@ export function quoteSupportPortContract(make: Make<QuoteSupportSubject>): void 
     from: "segments",
     window: "Bernd: Die Preisliste schicke ich bis Freitag an den Einkauf.",
     statement: "Bernd schickt die Preisliste bis Freitag an den Einkauf.",
+    stillSendable: () => true,
   };
-  const attachment: QuoteSupportRequest = { scope: SCOPE, from: "attachment", statement: question.statement };
+  const attachment: QuoteSupportRequest = { scope: SCOPE, from: "attachment", statement: question.statement, stillSendable: question.stillSendable };
 
   describe("QuoteSupportPort contract", () => {
     it("is off until a scope is switched on: nothing is judged", async () => {
@@ -1132,7 +1133,7 @@ export function quoteSupportPortContract(make: Make<QuoteSupportSubject>): void 
     it("judges a window of the quote alone", async () => {
       const port = await make();
       port.switchOn(SCOPE);
-      const request: QuoteSupportRequest = { scope: SCOPE, from: "quote", window: QUOTE, statement: question.statement };
+      const request: QuoteSupportRequest = { scope: SCOPE, from: "quote", window: QUOTE, statement: question.statement, stillSendable: question.stillSendable };
       expect(QuoteSupportVerdict.parse(await port.judge(request)).support).not.toBe("not-judged");
       expect(port.requests).toEqual([request]);
     });

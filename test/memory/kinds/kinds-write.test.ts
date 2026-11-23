@@ -293,7 +293,7 @@ describe("the proposal port on a real source", () => {
     const settled = await port.settle(waiting.ref, 0);
     expect(settled).toMatchObject({ outcome: "created", status: "confirmed", exception: null });
     const window = `From: einkauf@example.org | Title: Lieferzeit Haken | Date: 2026-03-12T09:00:00Z\n${QUOTE_MARK}${QUOTE}`;
-    expect(judge.asked).toEqual([{ from: "excerpt", window, scope: "acme", statement: body("commitment").statement }]);
+    expect(judge.asked).toEqual([{ from: "excerpt", window, scope: "acme", statement: body("commitment").statement, stillSendable: expect.any(Function) as unknown }]);
   });
 
   it("holds a supported commitment with a due date for a person in mode autonomous (#404, row 4a)", async () => {

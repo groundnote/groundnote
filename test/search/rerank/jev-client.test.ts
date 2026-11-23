@@ -80,6 +80,27 @@ describe("jevClient (stages-b-c.md §4, §7)", () => {
     expect(now() - started).toBeGreaterThanOrEqual(190);
   });
 
+  it("asks stillSendable before each request: a no after the 429 sends no retry, a no before the first sends nothing (D471)", async () => {
+    let sendable = true;
+    const jev = new FakeJev([
+      () => {
+        // the erasure commits while the provider answers 429, so before the retry
+        sendable = false;
+        return { kind: "text", status: 429, body: "", headers: { "Retry-After": "0" } };
+      },
+      OK,
+    ]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now });
+    const ask = { question: "q", criteria: { true: "yes", false: "no" }, state: { source: "Erfundener Text." }, items: [{ statement: "s" }], deadline: now() + 1000, signal: new AbortController().signal };
+    const retried = await client.ask({ ...ask, stillSendable: () => sendable });
+    expect(retried).toEqual({ ok: false, reason: "withdrawn", status: null, usage: unmetered(jev, 1) });
+    expect(jev.calls).toHaveLength(1);
+    const none = new FakeJev([OK]);
+    const never = await jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: none.fetch, now }).ask({ ...ask, stillSendable: () => false });
+    expect(never).toEqual({ ok: false, reason: "withdrawn", status: null, usage: { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 } });
+    expect(none.calls).toHaveLength(0);
+  });
+
   it("fails after a second 429 (one retry only)", async () => {
     const busy: Reply = { kind: "text", status: 429, body: "", headers: { "Retry-After": "0" } };
     const { result, jev } = await score([busy, busy, OK]);

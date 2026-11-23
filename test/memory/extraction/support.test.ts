@@ -26,7 +26,7 @@ function judge(ask: SupportAsk, memory = ON): QuoteSupportJudge {
   return new QuoteSupportJudge({ memory, ask, log: jsonLogger((l) => logs.push(l), () => new Date(0)), now: () => 0 });
 }
 
-const REQUEST = { scope: "acme", statement: "Bernd schickt die Preisliste bis Freitag.", from: "segments" as const, window: "Bernd: die Preisliste geht bis Freitag raus." };
+const REQUEST = { scope: "acme", statement: "Bernd schickt die Preisliste bis Freitag.", from: "segments" as const, window: "Bernd: die Preisliste geht bis Freitag raus.", stillSendable: () => true };
 
 describe("QuoteSupportJudge", () => {
   it("answers not-judged/off and sends nothing where the scope's jev_uses lacks support (the default)", async () => {
@@ -37,7 +37,7 @@ describe("QuoteSupportJudge", () => {
 
   it("never sends attachment text", async () => {
     const ask = new RecordingAsk();
-    expect(await judge(ask).judge({ scope: "acme", statement: REQUEST.statement, from: "attachment" })).toEqual({ support: "not-judged", reason: "attachment" });
+    expect(await judge(ask).judge({ scope: "acme", statement: REQUEST.statement, from: "attachment", stillSendable: REQUEST.stillSendable })).toEqual({ support: "not-judged", reason: "attachment" });
     expect(ask.calls).toEqual([]);
   });
 
@@ -45,6 +45,13 @@ describe("QuoteSupportJudge", () => {
     const ask = new RecordingAsk();
     expect(await judge(ask).judge(REQUEST)).toMatchObject({ support: "supported" });
     expect(ask.calls[0]).toMatchObject({ scope: "acme", question: SUPPORT_QUESTION.question, state: REQUEST.window, item: REQUEST.statement });
+  });
+
+  it("hands the caller's stillSendable to the ask, which asks it before each request (D471)", async () => {
+    const ask = new RecordingAsk();
+    const stillSendable = (): boolean => false;
+    await judge(ask).judge({ ...REQUEST, stillSendable });
+    expect(ask.calls[0]?.stillSendable).toBe(stillSendable);
   });
 
   it("clips a long window to 4000 code points", async () => {

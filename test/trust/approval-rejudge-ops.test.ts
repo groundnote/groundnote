@@ -12,8 +12,9 @@ import { rejudgeOps } from "../../src/main.js";
 import { SUPPORT_GRANT } from "../../src/memory/runtime.js";
 import { usageRow, writeUsage } from "../../src/search/rerank/budget.js";
 import { validConfig } from "../support/config.js";
-import { closeStores, openStores, tempDir, type Stores } from "../support/db.js";
+import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { FIXTURE_NOW, opsFixture, type OpsFixture } from "../support/ops.js";
+import { score, supportWiring } from "./support-wiring.js";
 
 // D470: `POST /ops/approval/:scope/rejudge`, `groundnote approval rejudge` and doctor's `approval-rejudge`. The rejudge
 // itself is tested in test/decision/policy/quote-rejudge.test.ts; here the route, the CLI and the doctor line. Invented refs only.
@@ -182,6 +183,15 @@ describe("rejudgeOps: the wiring of src/main.ts (D470, R4)", () => {
     expect(half.budget_share).toBeCloseTo(0.525, 12);
     expect(half.halted).toBe("budget-half");
     expect(await rejudgeOps(stageC(0), memory, stores.ops, () => FIXTURE_NOW)(db, "acme", { after: 0, dryRun: true })).toMatchObject({ budget_share: 1, halted: "budget-half" });
+  });
+
+  it("selects a proposal of the extraction the live judge held for quote-support: examined 1, none skipped as an agent's (R10)", async () => {
+    const w = supportWiring(opened);
+    w.replies.push(score(0.1));
+    expect(await w.memory.proposals.settle(await w.propose(), 0)).toMatchObject({ outcome: "created", status: "proposed", exception: "quote-support" });
+    const answer = await rejudgeOps(w.config, w.memory, w.stores.ops, () => NOW)(w.db, "acme", { after: 0, dryRun: true });
+    expect(answer).toMatchObject({ examined: 1, skipped_not_extraction: 0, halted: null, windows: { context: 1, quote: 0, attachment: 0 }, estimate: { calls: 1 } });
+    expect(w.sent).toHaveLength(1);
   });
 
   it("without stage c the rejudge asks nothing: support-off, no share, no cost", async () => {
