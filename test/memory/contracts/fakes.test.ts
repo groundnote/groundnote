@@ -528,7 +528,7 @@ describe("FakeRedactionTargets", () => {
 });
 
 describe("FakeQuoteSupportPort", () => {
-  const request = { scope: "acme", from: "segments" as const, window: "Bernd: Mache ich bis Freitag.", statement: "Bernd schickt die Preisliste.", reading: validFixture("reading", "with-condition", Reading) };
+  const request = { scope: "acme", from: "segments" as const, window: "Bernd: Mache ich bis Freitag.", statement: "Bernd schickt die Preisliste.", reading: validFixture("reading", "with-condition", Reading), stillSendable: () => true };
 
   it("sends nothing out while off: no request is kept", async () => {
     const port = new FakeQuoteSupportPort();

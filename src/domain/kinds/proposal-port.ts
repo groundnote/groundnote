@@ -10,7 +10,7 @@ import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from ".
 import { endLink, endLinksFrom, linkCorroboration } from "../../graph/links.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
-import { RULE_NOT_REDACTED } from "../redacted.js";
+import { RULE_NOT_REDACTED, windowSendable } from "../redacted.js";
 import { hasNewerOwnVersion, latestSourceVersion } from "../source-read.js";
 import { recordSupported } from "../../trust/supported.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
@@ -404,7 +404,10 @@ export class KindsProposalPort implements ProposalPort {
       rationale !== null && quoteFromAttachment(db, row.source_id, rationale)
         ? { window: { from: "attachment" }, ownText: false }
         : (this.deps.window ?? supportWindow)(db, { sourceId: row.source_id, quote: row.quote, canRead: row.can_read === 1, ownTextOnly });
-    const verdict = await this.deps.judge.judge({ ...built.window, scope: parsed.scope, statement: row.statement });
+    // The window is built now, sent after the port's waits for a place and a retry: an erasure of the rule or its source
+    // committed meanwhile stops it there (D471).
+    const stillSendable = (): boolean => windowSendable(db, parsed.id, row.source_id);
+    const verdict = await this.deps.judge.judge({ ...built.window, scope: parsed.scope, statement: row.statement, stillSendable });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };
     // A version that came in while the judge ran was not what it saw (V7c security review, S4). Only a window of the own

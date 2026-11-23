@@ -4,6 +4,7 @@ import type { Db } from "../../db/connection.js";
 import { ruleRef } from "../../domain/ids.js";
 import { rationaleQuote, supportWindow, type BuiltWindow } from "../../domain/kinds/support-window.js";
 import { quoteFromAttachment } from "../../domain/quote-check.js";
+import { windowSendable } from "../../domain/redacted.js";
 import {
   QUOTE_REJUDGE_FINAL,
   quoteSupportLifted,
@@ -181,7 +182,8 @@ export async function rejudgeQuotes(db: Db, scope: string, deps: RejudgeDeps, re
 /** One proposal; a halt reason when the page stops before it, else null once it is counted. */
 async function rejudgeOne(db: Db, scope: string, deps: RejudgeDeps, listed: Candidate, answer: ApprovalRejudgeAnswer): Promise<RejudgeHalt | null> {
   // The page was read before the earlier calls' awaits: a person's decision, an erasure, a wait or a new version since
-  // then takes the proposal out (R1). From here to the call nothing awaits, so statement and window are read as they stand.
+  // then takes the proposal out (R1). From here to `judge` nothing awaits, so statement and window are read as they stand;
+  // inside it the port waits for a place and maybe for a retry, and asks `stillSendable` before each request (D471).
   const row = reread(db, listed, deps.extractionGrant);
   if (row === undefined) {
     answer.left_selection += 1;
@@ -202,7 +204,7 @@ async function rejudgeOne(db: Db, scope: string, deps: RejudgeDeps, listed: Cand
   const halted = haltBefore(db, deps, answer.judged_today);
   if (halted !== null) return halted;
   const { window } = built;
-  const verdict = await deps.judge.judge({ ...window, scope, statement: row.statement });
+  const verdict = await deps.judge.judge({ ...window, scope, statement: row.statement, stillSendable: () => windowSendable(db, row.rule_id, row.source_id) });
   if (verdict.support === "not-judged" && verdict.reason !== "failed") {
     // `budget`: stage c refused the call for a cap; `off`: the use went off meanwhile. Nothing was judged, the page stops here.
     if (verdict.reason === "budget") hold(answer, "budget");

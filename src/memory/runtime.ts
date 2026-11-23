@@ -149,6 +149,7 @@ function supportAsk(rerank: RerankStage | null, log: Logger): SupportAsk {
         items: [{ statement: input.item }],
         deadline: input.deadline,
         signal: input.signal,
+        stillSendable: input.stillSendable,
       });
       if (metered.state === "stopped") return { ok: false, reason: metered.outcome.state === "budget" ? "budget" : "failed" };
       if (!metered.result.ok) {
