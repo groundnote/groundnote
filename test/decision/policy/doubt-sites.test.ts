@@ -23,6 +23,8 @@ const APPROVAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["exam
 const QUOTE = "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen.";
 const BODY = ["Hallo Herr Beispiel,", "", QUOTE, "Aktuell rechnen wir mit drei Wochen.", "", "Mit freundlichen Grüßen", "Anna Muster"].join("\n");
 const SIGNATURE = ["", "", "Muster Beschläge GmbH", "Einkauf: Paweł Nowak", "Industriestraße 12, Musterstadt"].join("\n");
+/** A signature with a Cyrillic letter, which still raises foreign-letter from all of S (r17 reads only Latin letters in N). */
+const SIGNATURE_CYRILLIC = ["", "", "Muster Beschläge GmbH", "Hausmarke Ж", "Industriestraße 12, Musterstadt"].join("\n");
 const HEAD = [
   { field: "title", text: "AW: Lieferzeit schwarze Haken" },
   { field: "sender", text: "Anna Muster <anna.muster@vendor.example>" },
@@ -59,16 +61,21 @@ const keysOf = (request: ProposalRequest, facts: SourceFacts, named = new Set<nu
 };
 
 describe("D466: the sites of the text doubts", () => {
-  it("counts a ł in the signature outside N as U+0142, Latin, S", () => {
-    const facts = externalMail(BODY + SIGNATURE, QUOTE);
+  it("counts a Cyrillic letter in the signature outside N as U+0416, Cyrillic, S; a ł there raises nothing since r17", () => {
+    const facts = externalMail(BODY + SIGNATURE_CYRILLIC, QUOTE);
     expect(classifyFacts(proposal(), facts, [], APPROVAL).patterns).toContain("foreign-letter");
-    expect(keysOf(proposal(), facts)).toEqual(["foreign-letter|U+0142|Latin|mail|S"]);
+    expect(keysOf(proposal(), facts)).toEqual(["foreign-letter|U+0416|Cyrillic|mail|S"]);
+    expect(keysOf(proposal(), externalMail(BODY + SIGNATURE, QUOTE))).toEqual([]);
   });
 
-  it("counts a letter inside N as N, and as S as well where it also stands beyond N", () => {
-    const window = `${QUOTE}\nAnsprechpartner Paweł Nowak.`;
-    expect(keysOf(proposal(), externalMail(`${BODY}\n${window}`, window))).toEqual(["foreign-letter|U+0142|Latin|mail|N"]);
-    expect(keysOf(proposal(), externalMail(`${BODY}\n${window}${SIGNATURE}`, window))).toEqual(["foreign-letter|U+0142|Latin|mail|N", "foreign-letter|U+0142|Latin|mail|S"]);
+  it("counts a letter inside N as N, and as S as well where it also stands beyond N; a Latin one only inside N (r17)", () => {
+    const window = `${QUOTE}\nAnsprechpartner Paweł Nowak, Hausmarke Ж.`;
+    expect(keysOf(proposal(), externalMail(`${BODY}\n${window}`, window))).toEqual(["foreign-letter|U+0142|Latin|mail|N", "foreign-letter|U+0416|Cyrillic|mail|N"]);
+    expect(keysOf(proposal(), externalMail(`${BODY}\n${window}${SIGNATURE}${SIGNATURE_CYRILLIC}`, window))).toEqual([
+      "foreign-letter|U+0142|Latin|mail|N",
+      "foreign-letter|U+0416|Cyrillic|mail|N",
+      "foreign-letter|U+0416|Cyrillic|mail|S",
+    ]);
   });
 
   it("counts a homoglyph in the quote as P: a dotless i, and a Cyrillic a in a Latin word", () => {
@@ -110,9 +117,10 @@ describe("D466: the sites of the text doubts", () => {
 
   it(`names at most ${String(MAX_SITE_CODE_POINTS)} code points a page, the rest as other`, () => {
     const letters: string[] = [];
-    for (let cp = 0x100; letters.length < 250; cp += 1) {
+    // Greek and Cyrillic: a Latin letter outside N raises nothing since r17.
+    for (let cp = 0x370; letters.length < 250; cp += 1) {
       const ch = String.fromCodePoint(cp);
-      if (FOREIGN_LETTER.test(skeleton(ch)) && /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(ch)) letters.push(ch);
+      if (FOREIGN_LETTER.test(skeleton(ch)) && /[\p{Script=Greek}\p{Script=Cyrillic}]/u.test(ch)) letters.push(ch);
     }
     const keys = keysOf(proposal(), externalMail(`${BODY}\n\n${letters.join(" ")}`, QUOTE));
     expect(keys.filter((k) => k.includes("|U+"))).toHaveLength(MAX_SITE_CODE_POINTS);
@@ -121,28 +129,32 @@ describe("D466: the sites of the text doubts", () => {
   });
 
   it("bounds the memo and what it holds per text, and counts right (#436 S4/R7)", () => {
-    const latin: string[] = [];
-    for (let cp = 0x100; latin.length < 250; cp += 1) {
+    const named: string[] = [];
+    for (let cp = 0x370; named.length < 250; cp += 1) {
       const ch = String.fromCodePoint(cp);
-      if (FOREIGN_LETTER.test(skeleton(ch)) && /\p{Script=Latin}/u.test(ch)) latin.push(ch);
+      if (FOREIGN_LETTER.test(skeleton(ch)) && /[\p{Script=Greek}\p{Script=Cyrillic}]/u.test(ch)) named.push(ch);
     }
     const han = Array.from({ length: 3000 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("");
-    const text = (i: number): string => `${han} ${latin.join(" ")} ${han} Nr. ${String(i)}`;
+    const text = (i: number): string => `${han} ${named.join(" ")} ${han} Nr. ${String(i)}`;
     const memo = new SiteMemo();
     for (let i = 0; i < SITE_MEMO_ENTRIES + 100; i += 1) {
       const held = memo.of(text(i)).codePoints;
-      // 200 code points of Latin, one count for all of Han, one for the Latin letters beyond 200.
+      // 200 code points of Greek and Cyrillic, one count for all of Han, one for the named letters beyond 200.
       expect(held.size).toBe(MAX_SITE_CODE_POINTS + 2);
       expect(memo.size).toBeLessThanOrEqual(SITE_MEMO_ENTRIES);
     }
     expect(memo.size).toBe(SITE_MEMO_ENTRIES);
     const held = memo.of(text(0)).codePoints;
     expect(held.get("foreign-letter Han")).toBe(6000);
-    // Some of the letters share their skeleton: the code points the rule reads are those of the skeleton.
-    const distinct = new Set(Array.from(skeleton(latin.join(" ")).matchAll(new RegExp(FOREIGN_LETTER.source, "gu")), (m) => m[0]));
-    expect(distinct.size).toBeGreaterThan(MAX_SITE_CODE_POINTS);
-    expect(held.get("foreign-letter other")).toBe(distinct.size - MAX_SITE_CODE_POINTS);
-    expect(held.get(`foreign-letter ${String(latin[0]?.codePointAt(0))}`)).toBe(1);
+    // Some of the letters share their skeleton (`ά` and `α`): the code points the rule reads are those of the skeleton, the
+    // first 200 of them named, every occurrence of a further one counted as other.
+    const read = Array.from(skeleton(named.join(" ")).matchAll(new RegExp(FOREIGN_LETTER.source, "gu")), (m) => m[0]);
+    const first = new Set<string>();
+    for (const ch of read) if (first.size < MAX_SITE_CODE_POINTS) first.add(ch);
+    expect(new Set(read).size).toBeGreaterThan(MAX_SITE_CODE_POINTS);
+    expect(held.get("foreign-letter other")).toBe(read.filter((ch) => !first.has(ch)).length);
+    const [one = ""] = read;
+    expect(held.get(`foreign-letter ${String(one.codePointAt(0))}`)).toBe(read.filter((ch) => ch === one).length);
     // The sites through the page's memo: the same keys as a fresh read.
     const facts = externalMail(`${BODY}\n\n${text(0)}`, QUOTE);
     const classification = classifyFacts(proposal(), facts, [], APPROVAL);
@@ -247,12 +259,13 @@ describe("D466: the approval rerun counts the sites of its held proposals", () =
     );
 
   it("names the code point, its script, the source kind and the place, never a text; the real run counts the same", () => {
-    const stores = stored();
+    const stores = stored(BODY + SIGNATURE + SIGNATURE_CYRILLIC);
     const dry = rerun(stores, true);
     expect(dry.held_patterns["foreign-letter"]).toBe(1);
-    expect(dry.held_doubt_sites).toEqual({ "foreign-letter|U+0142|Latin|mail|S": 1 });
+    // The ł of the signature stands outside N and raises nothing since r17; the Cyrillic letter does, from all of S.
+    expect(dry.held_doubt_sites).toEqual({ "foreign-letter|U+0416|Cyrillic|mail|S": 1 });
     const answer = JSON.stringify(dry);
-    for (const word of ["Paweł", "Nowak", "Haken", "Beschläge", "Musterstadt", "vendor", "ł"]) expect(answer).not.toContain(word);
+    for (const word of ["Paweł", "Nowak", "Haken", "Beschläge", "Musterstadt", "Hausmarke", "vendor", "ł", "Ж"]) expect(answer).not.toContain(word);
     for (const key of Object.keys(dry.held_doubt_sites)) expect(key).toMatch(KEY);
     const real = rerun(stores, false);
     expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
