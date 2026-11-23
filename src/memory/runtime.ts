@@ -4,7 +4,7 @@ import { agentEmailsOf, type Config } from "../config/file.js";
 import type { HandoffConnectorConfig, IngestConnectorConfig } from "../config/memory/connectors.js";
 import type { IngestConnector, LinkConnector } from "../contracts/connector.js";
 import type { RelationVerdict } from "../contracts/extraction.js";
-import type { EntryProposal, EntryReadPort, HandoffPort, KindRenderers, KnowledgeReadPort, QualityGatePort, RelationJudgePort, RelationRequest } from "../contracts/ports.js";
+import type { EntryProposal, EntryReadPort, HandoffPort, KindRenderers, KnowledgeReadPort, QualityGatePort, QuoteSupportPort, RelationJudgePort, RelationRequest } from "../contracts/ports.js";
 import { paperlessClient, withPaperlessText } from "../attachments/paperless.js";
 import type { FeederSecrets } from "../config/feeders.js";
 import { clickupHandoff } from "../connectors/clickup/handoff.js";
@@ -122,6 +122,8 @@ export interface MemoryRuntime {
   extractionSettings: ExtractionSettings;
   /** `jev_uses` of the scope holds `support`: a proposal waits for the judge before the policy decides. */
   supportOn(scope: string): boolean;
+  /** The quote-support judge `settle` asks; the approval rejudge asks the same one again (D470). */
+  supportJudge: QuoteSupportPort;
   /** `releaseLinksAt` for an adoption without a person (intake, source refresh, settle), D309. */
   release: ReleaseLinks;
   /** The intake context of an agent surface, with the gate and `release`; `hold` comes from {@link MemoryRuntime.supportOn}. */
@@ -505,6 +507,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     tick,
     extractionSettings,
     supportOn,
+    supportJudge: judge,
     gated: <C extends object>(intake: C): C & { gate: QualityGatePort; release: ReleaseLinks } => ({ ...intake, gate, release }),
     release,
   };

@@ -54,6 +54,8 @@ export interface OpsFixtureOptions {
   rerun?: OpsDeps["trust"]["rerun"];
   /** The approval rerun behind `POST /ops/approval/:scope/rerun`; by default a manual scope with nothing open. */
   approvalRerun?: OpsDeps["trust"]["approvalRerun"];
+  /** The approval rejudge behind `POST /ops/approval/:scope/rejudge`; by default nothing held, no judge. */
+  approvalRejudge?: OpsDeps["trust"]["approvalRejudge"];
   /** The release of the sample brake behind `POST /ops/approval/:scope/brake/release`; by default the real writer. */
   releaseBrake?: OpsDeps["trust"]["releaseBrake"];
   /** The discard policy behind `/ops/approval/:scope/discard-policies`; by default the real writers without an approval block. */
@@ -105,6 +107,28 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
       approvalRerun:
         options.approvalRerun ??
         ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, held_doubt_sites: {}, next_after: null })),
+      approvalRejudge:
+        options.approvalRejudge ??
+        ((_, scope, request) =>
+          Promise.resolve({
+            scope,
+            run: request.dryRun ? null : 1,
+            dry_run: request.dryRun,
+            examined: 0,
+            skipped_not_extraction: 0,
+            left_selection: 0,
+            judged: 0,
+            supported: [],
+            held: {},
+            windows: { context: 0, quote: 0, attachment: 0 },
+            estimate: { calls: 0, input_tokens: 0, usd: 0 },
+            judged_today: 0,
+            daily_limit: 500,
+            budget_share: 0,
+            halted: null,
+            skipped: 0,
+            next_after: null,
+          })),
       releaseBrake: options.releaseBrake ?? releaseBrake,
       agentEmails: options.agentApplicationEmails ?? new Set(),
       discard:

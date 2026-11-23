@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { ScopeName } from "../domain/schemas.js";
-import { ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest } from "../trust/rerun-schemas.js";
+import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest } from "../trust/rerun-schemas.js";
 import { DiscardApplyAnswer, DiscardFilter, DiscardPolicyList, DiscardPolicyPreview, DiscardPolicyState, DiscardRevokeRequest } from "../trust/discard-schemas.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
@@ -37,6 +37,42 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     for (const [site, count] of Object.entries(answer.held_doubt_sites)) io.stdout(`now held ${String(count)}: doubt site ${visible(site)}\n`);
   });
   return EXIT.ok;
+};
+
+/** Exit 5: the rejudge halted before the end of its page (daily limit, half the grant's cap, the live judge first …). */
+export const EXIT_REJUDGE_HALTED = 5;
+
+/**
+ * `groundnote approval rejudge <scope> [--dry-run] [--after <seq>] [--json]` (D470, #434 part B): the quote-support
+ * judge asked again, through the ops route, for the open proposals that carry the kept `quote-support`. `--dry-run`
+ * calls no judge and stores nothing: it counts the windows of the page and what their asks would cost. A halted run
+ * names its reason and exits 5; the rejudge adopts nothing, a later `approval rerun` may.
+ */
+const approvalRejudge: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, after: { type: "string" }, "dry-run": { type: "boolean" } } });
+  const scope = ScopeName.safeParse(one(positionals, "<scope>"));
+  if (!scope.success) throw new CommandUsageError("a valid scope name is required");
+  if (values.after !== undefined && !/^\d{1,15}$/.test(values.after)) throw new CommandUsageError("--after takes the next_after of the previous run");
+  const after = values.after === undefined ? 0 : Number(values.after);
+  const dryRun = values["dry-run"] === true;
+  const answer = ApprovalRejudgeAnswer.parse(await callOps(ops, "approvalRejudge", { params: { scope: scope.data }, body: { after, dry_run: dryRun } }));
+  emit(io, values.json, answer, () => {
+    const run = answer.run === null ? "dry run, no judge called, nothing stored" : `run ${String(answer.run)}`;
+    const verb = answer.dry_run ? "would ask the judge for" : "asked the judge for";
+    const calls = answer.dry_run ? answer.estimate.calls : answer.judged;
+    io.stderr(`${run}: ${String(answer.examined)} held proposals read, ${verb} ${String(calls)}, ${String(answer.supported.length)} now supported\n`);
+    io.stdout(`windows: ${String(answer.windows.context)} with context, ${String(answer.windows.quote)} quote alone, ${String(answer.windows.attachment)} attachment (never judged)\n`);
+    io.stdout(`cost: ${String(answer.estimate.input_tokens)} input tokens, ${answer.estimate.usd.toFixed(6)} USD${answer.dry_run ? " expected" : ""}\n`);
+    io.stdout(`today (UTC): ${String(answer.judged_today)} of ${String(answer.daily_limit)} judge calls; grant spent ${(answer.budget_share * 100).toFixed(1)} % of its monthly cap\n`);
+    if (answer.skipped_not_extraction > 0) io.stdout(`not asked ${String(answer.skipped_not_extraction)}: proposed by an agent, a person decides\n`);
+    if (answer.left_selection > 0) io.stdout(`left the selection ${String(answer.left_selection)}: decided, erased, waiting or a new version before their call\n`);
+    for (const ref of answer.supported) io.stdout(`supported ${visible(ref)}\n`);
+    for (const [reason, count] of Object.entries(answer.held)) io.stdout(`still held ${String(count)}: ${visible(reason)}\n`);
+    const where = answer.next_after === null ? "from the start" : `with --after ${String(answer.next_after)}`;
+    if (answer.halted !== null) io.stderr(`${answer.dry_run ? "a real run would halt" : "halted"}: ${answer.halted}${answer.dry_run ? "" : `, ${String(answer.skipped)} left unread; run it again ${where}`} (see doctor approval-rejudge)\n`);
+    else if (answer.next_after !== null) io.stderr(`more remain: run it again with --after ${String(answer.next_after)}\n`);
+  });
+  return answer.halted !== null && !answer.dry_run ? EXIT_REJUDGE_HALTED : EXIT.ok;
 };
 
 /**
@@ -243,6 +279,7 @@ const discardPolicy: OpsHandler = (args, io, ops) => {
 
 export const APPROVAL_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "approval rerun": approvalRerun,
+  "approval rejudge": approvalRejudge,
   "approval brake": brakeRelease,
   "approval discard-policy": discardPolicy,
 };

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
+import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef } from "../domain/schemas.js";
 import { SOURCE_CHANGES } from "../domain/source-schemas.js";
 
@@ -80,6 +81,18 @@ export const OpsStatus = z.object({
       /** The discard policies (D465): state and rejections so far; absent from a service before them or for a locked scope. */
       discard_policies: z
         .array(z.object({ id: z.number().int().positive(), state: z.enum(["draft", "withdrawn", "active", "revoked"]), applied: z.number().int().min(0), attester_active: z.boolean().nullable() }).strict())
+        .optional(),
+      /** The newest finished approval rejudge run (D470), null before the first; absent from a service before it or for a locked scope. */
+      rejudge: z
+        .object({
+          finished_at: Instant,
+          examined: z.number().int().min(0),
+          judged: z.number().int().min(0),
+          supported: z.number().int().min(0),
+          halted: z.enum(REJUDGE_HALTS).nullable(),
+        })
+        .strict()
+        .nullable()
         .optional(),
     }),
   ),
@@ -200,6 +213,7 @@ export const CHECK_IDS = [
   "approval-sample",
   "approval-brake",
   "approval-discard",
+  "approval-rejudge",
   "memory-runners",
   "extraction-overdue",
   "extraction-failed",

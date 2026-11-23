@@ -35,6 +35,13 @@ export interface WindowQuery {
   ownTextOnly: boolean;
 }
 
+/** A resolution's `rationale_quote`, checked like its quote (docs/memory.md §3); null for any other kind. */
+export function rationaleQuote(kind: string, details: unknown): string | null {
+  if (kind !== "resolution") return null;
+  const quote = (details as { rationale_quote?: unknown } | null | undefined)?.rationale_quote;
+  return typeof quote === "string" ? quote : null;
+}
+
 /**
  * The window and whether it is a window of the own text alone (`ownText`): paragraphs of a mail's own text in a scope
  * with a ground, and nothing else, not the quote alone, a segment window or an attachment. Only then may a `supported`

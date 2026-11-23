@@ -33,8 +33,9 @@ that confirms, rejects, revokes, reviews, archives, reverts or redacts**, and th
 | 2 | usage: the invocation is wrong | `usage` (unknown command or flag, invalid flag value, missing choice such as `--speaker`/`--no-speaker`), `validation-failed` (client-side schema check), `flag-conflicts-with-body`, `body-invalid` (`--body` unreadable, not JSON or not an object), `body-too-large`, `url-invalid` (`config init --url`), `renamed` (`groundnote grant …`) |
 | 3 | a check failed | `backup verify`, `backup probe`, the probe part of `backup nightly`, `restore` checks, `doctor` with any `fail`, `sealed chain pin` · `verify` · `sealed create` with an alarm · `sealed dates` with an alarm · `sealed manifest verify` · `sign` · `submit` with an alarm · `sealed setup-check` with a refusal |
 | 4 | unbound: the days are stated by the host (architecture.md §16.14 4e-4; D434 widens D98) | `sealed dates` only: `sealed-dates-unbound` |
+| 5 | halted: the approval rejudge stopped before the end of its page (approval-modes.md §2; D470 widens D98) | `approval rejudge` only: `halted` names `judge-pending`, `daily-limit`, `budget-half`, `budget` or `support-off`; a dry run exits 0 |
 
-No further codes (decision in [abweichungen.md](abweichungen.md) D98; 4 of `sealed dates` proposed in D434): the stable `error` code on
+No further codes (decision in [abweichungen.md](abweichungen.md) D98; 4 of `sealed dates` proposed in D434, 5 of `approval rejudge` in D470): the stable `error` code on
 stderr, and in `--json` on stdout, already tells `unauthorized` from `api-unreachable`; a timer
 only needs "ok / failed / check failed", and `doctor` names the cause.
 
@@ -87,6 +88,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `trust weekly` | `GET /ops/trust/weekly?scope=` | ops token | ops |
 | `trust rerun` | `POST /ops/trust/:scope/rerun` | ops token | ops |
 | `approval rerun` | `POST /ops/approval/:scope/rerun` | ops token | ops |
+| `approval rejudge` | `POST /ops/approval/:scope/rejudge` | ops token | ops |
 | `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
 | `approval discard-policy draft\|withdraw\|list\|attest\|revoke\|apply` | `/ops/approval/:scope/discard-policies…` (D465) | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
@@ -328,7 +330,7 @@ never decided (the selection of `trust rerun`) is classified again under the sco
 asked first, then the mode; a proposal whose outcome is now `auto` is adopted and reads as `policy` when the mode adopted
 it, as `operator_self` or `two_sources` when a ground did, never as yours.
 Mandatory exceptions (payment data among them, and `quote-support` and `quality-gate` as raised when the proposal came
-in), an open conflict, a commitment with a due date, a class set to `review`, an ask you dismissed (for good, also after
+in; `quote-support` falls away once `approval rejudge` found the quote supported for the current versions, D470), an open conflict, a commitment with a due date, a class set to `review`, an ask you dismissed (for good, also after
 its source changed) and the daily limit hold a proposal; the answer counts per basis why (`held`) and per basis what was
 adopted (`adopted_by`). Adoptions count against `max_auto_per_day` like those at intake. At most 200 proposals a run;
 when more remain, `next_after` is the `--after` of the next run. A run that held proposals for the daily limit
@@ -351,6 +353,28 @@ script names and counts only, never text. Without `--json` these are the lines `
 <n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>` and `now held <n>: doubt site <key>`.
 The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
 expire before the rerun reads it.
+
+### `approval rejudge`
+
+```
+groundnote approval rejudge <scope> [--dry-run] [--after <seq>] [--json]
+```
+
+Asks the quote-support judge again for the open proposals of the extraction in one scope that it held for
+`quote-support` (approval-modes.md §2, D470), through `POST /ops/approval/:scope/rejudge`, with the window the judge gets
+today (D467). An agent's proposals are never asked again, only counted (`skipped_not_extraction`): you decide them. The
+judge is asked once per version of the rule and its source; only an answer `failed` is asked again, so a second run does
+not draw again for a proposal it already answered. Each proposal is read again right before its call, so one you decided
+or erased while the run was going is not sent (`left_selection`). A `supported` for the current versions of the rule
+and its source lifts the kept exception; the rejudge adopts nothing and gives no trust ground, so run `approval rerun`
+afterwards (`--dry-run` first) to let the mode or a class adopt them. A quote from an attachment is never judged and
+stays with you. At most 200 proposals a run; when more remain, `next_after` is the `--after` of the next run. The live judge goes first, so a run halts while a proposal of the scope waits for it, after
+500 judge calls of the scope in the UTC day, and once the grant `service:quote-support` has spent half its
+`search.reranker.monthly_cap_usd_per_grant`. A halted run names its reason (`halted`: `judge-pending`, `daily-limit`,
+`budget-half`, `budget`, `support-off`) and where to go on, exits 5 (exit codes, D470), and doctor's `approval-rejudge` shows it until a run
+ends without a halt. `--dry-run` calls no judge and stores nothing: it counts the windows (with context, quote alone,
+attachment) and what the asks the day still allows would cost (input tokens × 42 nUSD), and names `daily-limit` where the page holds more. The answer also counts the day's calls, the share of
+the grant's monthly cap spent, the supported refs and per reason the proposals still held.
 
 ### `approval brake release`
 

@@ -11,6 +11,7 @@ import {
 import type { Db } from "../../db/connection.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
+import { quoteSupportLifted } from "../../domain/quote-rejudge.js";
 import {
   allSegments,
   ensureReadings,
@@ -842,18 +843,22 @@ export function classifyRead(db: Db, request: ProposalRequest, context: Classify
 /**
  * Mandatory exceptions a later classification cannot compute again (approval-modes.md §5.4): the quote judge's verdict,
  * raised once when the proposal was settled (`quote-support`), and a red quality gate at that time (`quality-gate`).
- * A proposal held for either stays with a person (#404 part a), whatever a re-classification finds.
+ * A proposal held for either stays with a person (#404 part a), whatever a re-classification finds; `quote-support` only
+ * until the judge, asked again by `approval rejudge`, answers `supported` for the rule's and its source's current version
+ * (D470).
  */
 const KEPT_EXCEPTIONS: readonly MandatoryException[] = ["quality-gate", "quote-support"];
 
 /**
  * `classification` with the kept exceptions of every earlier classification of the rule added, in the order of
  * `MANDATORY_EXCEPTIONS`. Every re-classification of an open proposal reads through it: the trust follow-up, the approval
- * rerun (D455) and step 3b of the source refresh.
+ * rerun (D455) and step 3b of the source refresh. A newer answer of the rejudge lifts `quote-support` (D470); it carries
+ * no trust ground, which reads only `quote_supported`.
  */
 export function withKeptExceptions(db: Db, ruleId: string, classification: Classification): Classification {
   const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ?").pluck().all(ruleId) as string[];
   const kept = new Set(stored.flatMap((row) => (JSON.parse(row) as string[]).filter((e): e is MandatoryException => (KEPT_EXCEPTIONS as readonly string[]).includes(e))));
+  if (kept.has("quote-support") && quoteSupportLifted(db, ruleId)) kept.delete("quote-support");
   if (kept.size === 0) return classification;
   const raised = new Set<MandatoryException>([...classification.exceptions, ...kept]);
   return { ...classification, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)) };
