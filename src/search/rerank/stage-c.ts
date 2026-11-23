@@ -59,6 +59,8 @@ function failedReason(result: Extract<JevResult, { ok: false }>, timeoutMs: numb
       return "network error";
     case "invalid":
       return "invalid answer";
+    case "withdrawn":
+      return "withdrawn before sending";
   }
 }
 

@@ -19,6 +19,11 @@ const AT = "2026-03-12T09:00:00Z";
 
 /** A scope file with two persons and one organisation, as the contract fixtures name them. */
 export function kindsScope(opened: Stores[]): Db {
+  return kindsStores(opened).db;
+}
+
+/** {@link kindsScope} with its stores, for a test that wires the memory runtime over them. */
+export function kindsStores(opened: Stores[]): { stores: Stores; db: Db } {
   const stores = openStores(tempDir());
   opened.push(stores);
   stores.scopes.create("acme");
@@ -38,7 +43,7 @@ export function kindsScope(opened: Stores[]): Db {
     });
     insert(db, "entity_closure", { ancestor_id: id, descendant_id: id, depth: 0 });
   }
-  return db;
+  return { stores, db };
 }
 
 export function closeAll(opened: Stores[]): void {

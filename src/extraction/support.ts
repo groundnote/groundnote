@@ -41,6 +41,8 @@ export interface SupportAsk {
     item: string;
     deadline: number;
     signal: AbortSignal;
+    /** Asked right before every request; false sends nothing more (D471). */
+    stillSendable: () => boolean;
   }): Promise<{ ok: true; score: number } | { ok: false; reason: AskFailure }>;
 }
 
@@ -99,6 +101,7 @@ export class QuoteSupportJudge implements QuoteSupportPort {
         item: request.statement,
         deadline: this.deps.now() + SUPPORT_TIMEOUT_MS,
         signal: controller.signal,
+        stillSendable: request.stillSendable,
       });
       if (!answer.ok) return { support: "not-judged", reason: answer.reason };
       if (!Number.isFinite(answer.score)) return { support: "not-judged", reason: "failed" };

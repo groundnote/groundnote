@@ -594,6 +594,34 @@ describe("stage c under parallel searches (D267)", () => {
     expect(results.every((r) => ["ran", "budget"].includes(r.stages.c.state))).toBe(true);
   });
 
+  it("an ask whose text was erased while it waited for a place sends nothing once it gets one (D471)", async () => {
+    const w = world();
+    const held: ((response: Response) => void)[] = [];
+    const sent: string[] = [];
+    const fetch = (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> => {
+      sent.push(typeof init?.body === "string" ? init.body : "");
+      return new Promise((resolve) => held.push(resolve));
+    };
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch, now: () => performance.now() });
+    const c = new RerankStage({ reranker: ON, scopes: SCOPES, client, asker: client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) });
+    const ask = (source: string, stillSendable: () => boolean) =>
+      c.ask("acme", SUPPORT_GRANT, { question: "q", criteria: { true: "yes", false: "no" }, state: { source }, items: [{ statement: "s" }], deadline: performance.now() + 5_000, signal: new AbortController().signal, stillSendable });
+    const holders = [ask("Erster Text.", () => true), ask("Zweiter Text.", () => true)];
+    let sendable = true;
+    const waiter = ask("Geschwärzter Text.", () => sendable);
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(RERANK_CALLS_PER_GRANT);
+    });
+    // the erasure commits while the third ask waits for one of the grant's two places
+    sendable = false;
+    const answer = { answers: { "0": { noul: 0.9 } }, usage: { input_tokens: 10, output_tokens: 1 } };
+    for (const release of held) release(new Response(JSON.stringify(answer), { status: 200 }));
+    expect((await Promise.all(holders)).map((m) => m.state)).toEqual(["called", "called"]);
+    expect(await waiter).toEqual({ state: "called", result: { ok: false, reason: "withdrawn", status: null, usage: { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 } } });
+    expect(sent).toHaveLength(2);
+    expect(sent.join("")).not.toContain("Geschwärzter Text.");
+  });
+
   it("a search that finds no free place before its deadline fails with a+b and no call", async () => {
     const w = world();
     // the two calls hold their places, past their deadline, until the test lets them fail

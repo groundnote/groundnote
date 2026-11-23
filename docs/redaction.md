@@ -119,7 +119,10 @@ makes the POST `409 preview-outdated` (D233). At most 49 dependents are offered;
   directory the operator chose and no redaction reaches it: delete it by hand (`doctor` `stale-temp` names one in the data dir).
 - What already left Groundnote: exports downloaded by a person, plaintext copies inside an operator's
   restic history from before slice R5, text that stage c sent to its provider while the rule was
-  still searchable.
+  still searchable, and a quote-support window whose request was already on the wire when the tombstone was committed.
+  The window itself is built before the judge's port waits for a place and, after a 429/529, for its one retry (together
+  up to 10 s): the port asks the caller right before every request whether the rule or the source has a tombstone by
+  now, and sends nothing more if so (D471). That holds for the live judge (`settle`) and the approval rejudge alike.
 - A restore in which `ops.sqlite` predates the redaction: the journal does not know it (section 7).
 - The `eingang` buffer of the contract does not exist before Phase 4; when it lands it gets a hook.
 
@@ -1082,8 +1085,9 @@ as `quote`, `timestamp`, `link` = `null`) and gains `redacted: {at, category}`; 
 `source` group entry are `Redacted` itself. A place that shows a path as one line of text (`Candidate.path`,
 `parent_path`, a group title, "Structure changes") holds the column's marker for a redacted node.
 
-`src/domain/redacted.ts` (read only, no writers) holds `tombstoneOf(db, target)` and
-`redactedIds(db, kind)`. Paths that read these rows and must use it:
+`src/domain/redacted.ts` (read only, no writers) holds `tombstoneOf(db, target)`,
+`redactedIds(db, kind)` and `windowSendable(db, ruleId, sourceId)`, the check the quote-support judge's callers hand
+to its port as `stillSendable` (D471). Paths that read these rows and must use it:
 
 | Module | Behaviour for a redacted row |
 |---|---|
