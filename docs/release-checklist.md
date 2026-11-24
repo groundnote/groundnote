@@ -247,7 +247,7 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   On 2026-11-24: the fix is merged (#429, 2026-11-21), and #424 is still there (closed); deleting or transferring it
   is the step right before the repository goes public. No other issue of the 17 the repository holds is about a
   security finding.
-- [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
+- [x] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
   maintainers have looked at `eval/` and `test/` for real data. Scanned on 2026-11-18 with gitleaks
@@ -258,7 +258,10 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   person's look at every finding (residual risk accepted). Again on 2026-11-24 over the whole tree, all refs and the
   identities of the history: test data and documents carry no real person's data, but commits outside `main`, the
   first commit of `main` and the heads of the pull requests carry the maintainer's private mail address (last
-  section of the report). Open until the maintainer decides whether it may go public.
+  section of the report). The maintainer accepted that on 2026-11-24 (E-041): rewriting the history would need a
+  force push, and the heads of the pull requests would keep the address anyway. `.mailmap` shows them, and those
+  under the project address, under the GitHub noreply address that new commits carry (E-042); it changes the display
+  of `git log` and `git shortlog`, not the commits.
 
 ## 5. GitHub, CI and the release workflow
 

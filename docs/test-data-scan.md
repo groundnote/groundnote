@@ -207,5 +207,7 @@ Restrisiko angenommen).
   `Signed-off-by`): neben der Projektadresse, `users.noreply.github.com`, Dependabot und `noreply@anthropic.com`
   steht die private Adresse des Maintainers, auf `main` im ersten Commit (`3192cfd3`) und in einer Commit-Nachricht
   (`2a22c710`), auf den übrigen Branches in rund 2040 Commits. GitHub hält außerdem die Köpfe aller Pull Requests
-  (441 `refs/pull/*/head`), die sich nicht selbst löschen lassen. Daten Dritter sind das nicht; ob die Adresse so
-  öffentlich werden darf, entscheidet der Betreiber.
+  (441 `refs/pull/*/head`), die sich nicht selbst löschen lassen. Daten Dritter sind das nicht. Der Betreiber hat am
+  2026-11-24 entschieden, das anzunehmen (E-041): Ein Umschreiben bräuchte einen Force-Push, und die Köpfe der Pull
+  Requests behielten die Adresse trotzdem. `.mailmap` zeigt sie und die der Projektadresse unter der
+  noreply-Adresse von GitHub an, die neue Commits tragen (E-042); die Commits selbst ändert sie nicht.
