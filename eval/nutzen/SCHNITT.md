@@ -107,8 +107,10 @@ The match lives in `src/quality/nutzen/match.ts` and gets its own unit tests.
 | `quote_fidelity` | top-5 heads of all cases whose source is `jamie`/`mail`/`chat` and not redacted (`head.source.redacted` absent) | `checkQuote(copy, …) === "found"` (`src/domain/quote-check.ts:940`); `jamie` takes `timestamp_s` from the stored row through the entry read port, never parsed from the formatted offset |
 | `false_hits` | negative cases | the search in mode `message` returns at least one entry head |
 
-Reported beside them, no alarm: `top1`/`top5` split by `art`; `recall_at_5` (expected statements found /
-expected statements); `wrong_top1_message` (positive `mail` cases with a rank-1 head that hits nothing:
+Reported beside them, no alarm: `top1`/`top5` split by `art`; `reachable` (positive cases where a current version of
+the scope that is neither rejected nor redacted hits at least one expected statement by §2.1, visibility not asked:
+the ceiling of `top1` and `top5`; a case below it is missing from the memory, not missed by the search; kept beside
+`reported` and not in the history, D475); `recall_at_5` (expected statements found / expected statements); `wrong_top1_message` (positive `mail` cases with a rank-1 head that hits nothing:
 what the agent would cite wrongly); `fidelity_source_unknown` (heads where `checkQuote` says
 `source-unknown`, counted as not faithful in `quote_fidelity`); `stage_b_ran` (searches where stage b
 ran); `vectors_missing` (current versions without a vector of the model after the catch-up).
@@ -297,7 +299,7 @@ export const EvalUseAnswer = z.object({
     cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
     metrics: z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict(),
     by_art: z.object({ question: z.object({ top1: Fraction, top5: Fraction }).strict(), mail: z.object({ top1: Fraction, top5: Fraction }).strict() }).strict(),
-    reported: z.object({ recall_at_5: Fraction, default_top5: Fraction, default_top1: Fraction, default_confirmed_share: Fraction, unconfirmed_off_target: Fraction, wrong_top1_message: Fraction, fidelity_source_unknown: Int, stage_b_ran: Int, vectors_missing: Int, duration_ms: Int }).strict(),
+    reported: z.object({ reachable: Fraction, recall_at_5: Fraction, default_top5: Fraction, default_top1: Fraction, default_confirmed_share: Fraction, unconfirmed_off_target: Fraction, wrong_top1_message: Fraction, fidelity_source_unknown: Int, stage_b_ran: Int, vectors_missing: Int, duration_ms: Int }).strict(),
   }).strict()),
 }).strict();
 ```
@@ -309,11 +311,11 @@ hq (separate change there): `lesen.js` gets the verb `nutzen <bereich>`, which c
 prints `nutzen.<key>=<zahl>`; any other key or a non-number ends with 65. Keys:
 `nutzen.faelle.{frage,mail,negativ}`, `nutzen.{top1,top5,zitattreue,falsch}.{zaehler,nenner}`,
 `nutzen.frage.{top1,top5}.{zaehler,nenner}`, `nutzen.mail.{top1,top5}.{zaehler,nenner}`,
-`nutzen.recall5.{zaehler,nenner}`, `nutzen.standard_top5.{zaehler,nenner}` (`default_top5`),
+`nutzen.erreichbar.{zaehler,nenner}` (`reachable`, D475), `nutzen.recall5.{zaehler,nenner}`, `nutzen.standard_top5.{zaehler,nenner}` (`default_top5`),
 `nutzen.standard_top1.{zaehler,nenner}` (`default_top1`), `nutzen.standard_bestaetigt.{zaehler,nenner}`
 (`default_confirmed_share`), `nutzen.unbestaetigt_daneben.{zaehler,nenner}` (`unconfirmed_off_target`),
 `nutzen.falsch_top1_mail.{zaehler,nenner}`, `nutzen.quelle_unbekannt`, `nutzen.stufe_b_lief`,
-`nutzen.vektoren_fehlen`, `nutzen.dauer_ms`, `nutzen.fehler.<code>=1`: 35 lines per scope (29 before V5). Reader and
+`nutzen.vektoren_fehlen`, `nutzen.dauer_ms`, `nutzen.fehler.<code>=1`: 37 lines per scope (35 before D475, 29 before V5). Reader and
 server change together: an answer with a key the reader does not admit, or without one it expects, ends with 65, so
 hq's deploy bundle installs the reader of its own state (G1) in the same run as the image. All match the
 wrapper's line gate (`^[a-z][a-z0-9_.:-]{0,120}=…`). Codes of a scope (`error` in the answer):

@@ -5,7 +5,7 @@ import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { jsonLogger } from "../../../src/log.js";
 import { measureUse } from "../../../src/quality/nutzen/measure.js";
-import { useQuotePort, useSearchPort } from "../../../src/quality/nutzen/probe.js";
+import { useQuotePort, useRecordPort, useSearchPort } from "../../../src/quality/nutzen/probe.js";
 import { catchUpVectors } from "../../../src/search/semantic/indexer.js";
 import { SemanticStage } from "../../../src/search/semantic/stage-b.js";
 import { validConfig } from "../../support/config.js";
@@ -61,7 +61,7 @@ async function ports() {
   const handle = fakeHandle(new FakeEmbedder(FAKE_SPEC));
   await handle.ready;
   const b = new SemanticStage({ handle, allowed: () => true, monotonic: () => 0, log: silent });
-  return { search: useSearchPort(db, { config: parseConfig(validConfig()), b, log: silent }), quotes: useQuotePort(db), vectorsMissing: () => 0 };
+  return { search: useSearchPort(db, { config: parseConfig(validConfig()), b, log: silent }), quotes: useQuotePort(db), record: useRecordPort(db), vectorsMissing: () => 0 };
 }
 
 const logged = (): { purpose: string | null; at: string; grant: string; channel: string }[] =>
@@ -133,6 +133,17 @@ describe("the probe of the use watch over the real search (SCHNITT §2.3)", () =
     expect(result.numbers.metrics.top5).toEqual({ numerator: 1, denominator: 1 });
     expect(result.numbers.metrics.default_top5).toEqual({ numerator: 0, denominator: 1 });
     expect(result.numbers.unconfirmed_refs).toEqual([]);
+  });
+
+  it("holds a statement of a current version that is not rejected, by source and quote (§2.1)", () => {
+    const record = useRecordPort(db);
+    const rejectedQuote = "Die alten Haken werden nicht mehr nachbestellt, nur noch die neuen";
+    addRule(db, { status: "rejected", statement: "Old hooks are not reordered.", sourceId: MAIL, quote: rejectedQuote, timestampS: null });
+    expect(record.holds({ quote: "schwarzen Haken bitte immer erst die Lieferzeit abfragen", source: { id: MAIL } })).toBe(true);
+    expect(record.holds({ quote: JAMIE_QUOTE, source: { id: JAMIE } })).toBe(true);
+    expect(record.holds({ quote: rejectedQuote, source: { id: MAIL } })).toBe(false);
+    expect(record.holds({ quote: MAIL_QUOTE, source: { id: "mail:<gu-fixture-other@example.org>" } })).toBe(false);
+    expect(record.holds({ quote: "Ganz etwas anderes steht hier in keiner Mail", source: { id: MAIL } })).toBe(false);
   });
 
   it("reads a jamie head's second from its row: a quote outside its window is not faithful", () => {
