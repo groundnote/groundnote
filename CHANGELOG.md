@@ -6,8 +6,206 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+The first release. Groundnote is early: the API may still change.
+
+### Breaking
+
+- The key-holder channel's tasks carry the required field `maps`: the answer of `GET /keyholder/v1/verify` and of
+  `GET /keyholder/v1/requests` lists the stored `SealedResealMap`s of the version verbatim, from generation 1 to the
+  served blob, empty for generation 1 (architecture.md §16.19 4j-2, j8, decided by the coordinator, 2026-11-18).
+  Update the host and every always-on holder together: a holder refuses the tasks of a host of the other version (its
+  verification round fails with `sealed-holder-channel-failed`, a release request is logged as `holder-release-poll`
+  and never decided), so nothing is verified or released until both run the same release. The holder
+  checks each map with the `signing_key` of the always-on holder of a pinned standard epoch that signed it: a
+  confirmation of an earlier blob carries over to a re-sealed one only through the chain, the hash pin follows it in
+  the release's commit, and the date pin takes the statement's hash through it; a broken chain is
+  `sealed-release-hash-pin` on release and `sealed-dates-mismatch` on verify. The host counts a signer's confirmation
+  of an earlier blob for the current one when the stored chain links them, so a re-sealed version is no longer
+  `pending`. On the holder `sealed-release-hash-pin` now goes out once per operation and code, as the other alarms a
+  host can raise without a signature (j2), and a journaled denial of a decision always has its outcome (j1).
+
+- The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `release` (`on` or `off`,
+  whether the holder made its wiring of release), and the host refuses a hello without it (architecture.md §16.18
+  4i-6c, k3, decided by the coordinator, 2026-11-18). Update the host and every always-on holder together: a holder
+  of an earlier version gets `400 validation-failed` on its hello from this host, and a holder of this version gets
+  the same from an earlier host, so its polls fail with `sealed-holder-channel-failed` until both run the same release.
+
+- Key-holder channel: the hello (`POST /keyholder/v1/hello`), the poll (`GET /keyholder/v1/requests`) and the signed
+  `SealedReleaseOutcome` carry the head of the holder's journal (`journal_lines`, `journal_sha256`, `journal_prev`,
+  with `state_id`), required (architecture.md §16.18 4i-4a, decided by the coordinator, 2026-11-18). Update host and
+  holder together: a holder of an earlier version gets `400 validation-failed` on its hello from this host, and a holder
+  of this version gets the same from an earlier host. Ops migration 0045 keeps two heads per holder and `state_id`,
+  the greatest of its outcomes and the greatest of its hellos and polls: an outcome from the spool below a later poll's
+  head is taken, a hello or poll is checked against the greater of both. A head that steps back, and a head of a
+  `state_id` the holder had before another, is logged as `sealed-holder-journal-behind`, refuses the holder's outcomes
+  with `409 sealed-outcome-journal-behind` and its polls with `409 sealed-holder-journal-behind` under that `state_id`
+  for good, and every change of a holder's `state_id` is logged as `sealed-holder-state-changed`.
+
+- Stage b offers only IBM's granite-embedding r2 (Apache-2.0); `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) are
+  removed without transition (models of Chinese origin, D443). The default of `search.semantic.model` is now
+  `granite-embedding-311m-multilingual-r2`; `granite-embedding-97m-multilingual-r2` stays an option. A configuration
+  that names a removed model fails at start with `search.semantic.model: "bge-m3" is no longer supported (model of
+  Chinese origin); use "granite-embedding-311m-multilingual-r2"`, and `groundnote model fetch --model bge-m3` is a usage
+  error. Before the update, set `search.semantic.model` to the new model (or remove `model`) and fetch it with
+  `groundnote model fetch --model granite-embedding-311m-multilingual-r2`; at the first start the stored
+  1024-dimension vectors of every scope are re-embedded in the background (768 dimensions), and until then stage b
+  finds only the rules already re-embedded. Last-token pooling, used only by Qwen, is gone.
+- The container image runs on Debian 13 (`debian:trixie-slim`, glibc) instead of Alpine (musl), so the local
+  embedding model of stage b loads in it: `onnxruntime-node` ships only glibc builds, and on Alpine
+  `@huggingface/transformers` failed to load. The image still runs as uid 10001 with `/data`, `/backups` and `/keys`
+  at 0700; its system packages are `libstdc++6`, `sqlite3`, `age`, `openssh-client` and `ca-certificates`, and no
+  file in it keeps a setuid or setgid bit. The model is not in the image: fetch it into the data volume once with
+  `docker exec <container> groundnote model fetch`. A derived image that ran `apk` must use `apt-get`.
+- A PDF attachment is parsed in a short-lived process of its own instead of a worker thread of the service, started
+  with an empty environment and Node's permission model (it may read only the pdf.js package). It keeps its time and
+  memory bounds itself and exits at its first answer. Under glibc the service kept the memory of stopped parses (about
+  0.45 GB after two PDF bombs); now it keeps nothing, and the parsing process takes up to about 0.35 GB while it reads.
+  Node.js 22.13 or newer is required (`engines.node` `>=22.13`), the first 22.x with `--permission`.
+- The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
+  the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
+  with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).
+
+- A mail is a valid source with text or with at least one attachment with readable text, and its subject is optional
+  (`source.title` may be `null` for a mail; D412). A mail with neither is refused by `POST /v1/sources` with
+  `422 mail-no-text` (was `400 validation-failed` for a missing `text`), and so is a mail whose `text` holds only
+  spaces and whose attachments hold no readable text (was stored). The route judges the text after Paperless filled
+  the attachments. Feeders store a mail whose body is blank but whose PDF has a text layer (Graph, Gmail, IMAP);
+  `sources import` reads no attachment text and still refuses such a mail. Scope migration 0035 lets
+  `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction reads
+  an attachment with wording (`text-layer`, `ocr`), and a quote from it passes the quote check (D414); an image
+  `description` is never read, so a mail whose only readable attachment is one is stored and its job ends `empty`.
+
+- Part of prompt `p3`: a mail's attachments are extracted (D414, lifts D313). The paragraphs of each attachment
+  with wording (`text-layer`, `ocr`; never a `description`) follow the mail text as segments without speaker, up to
+  40,000 characters per mail; what lies beyond is named in the prompt (`ATTACHMENTS NOT READ IN FULL`), the log line
+  `extraction-attachments-cut` and the job outcome (`attachments_not_read`). The system prompt explains both frame
+  lines: the segments under `ATTACHMENT <n>` have no speaker, so neither sender nor participant said them, and are
+  quoted like any other; about an attachment named under `ATTACHMENTS NOT READ IN FULL` nothing is claimed. A quote
+  that stands whole in one such attachment passes the quote check, also from an agent, and always goes to a person,
+  whether quote support is on or off and in every mode (also `autonomous`), and so does a resolution whose
+  `rationale_quote` stands in one; a quote over the seam of mail text and attachment does not. This state is released
+  only together with #61: both carry `p3` and its `profile_hash`. Attachment
+  text, OCR of scanned documents included (for example an identity card in an attachment), now goes to the extraction
+  provider, bounded only by `providers_allowed` per scope until the vault (sealed vault, detection at intake) exists. Contract: `ContextPack.segments[]` gains the optional `attachment`,
+  `ContextPack` the optional `attachments_not_read`, `ExtractionOutcome` `done`/`empty` the optional
+  `attachments_not_read`. An external runner with an older strict schema refuses such a claim: update it with `p3`.
+- Extraction prompt `p3` (D413): `profile_hash` changes, so every scope with extraction on extracts its sources
+  again under the new profile; open jobs of `p2` end as `failed(profile-replaced)`. The frame names a sender who
+  speaks every segment of a window once (`SPEAKER of every segment:`), marks the extracted source's blocks
+  `source=src` instead of its message id, and folds a run of three or more equal hidden characters into one
+  `[U+XXXX×n]` (`[U+XXXX×n spaced]` when whitespace stands between them), which a quote may carry and which
+  reads back as the stored text, up to whitespace the quote checks collapse anyway. The system prompt asks to answer
+  again every entry of PREVIOUS ENTRIES that the new version still carries. Other prompts (judges, MCP) are
+  unchanged. On 24 real mails the user prompt shrinks from 154k to 85k characters (−45 %), the cost per mail over the
+  API by 48 %. The system prompt and the details guide state each coupling of the details fields (a
+  fact or trait value only with a trait key, else both null), and a refused refinement names its fixed message in
+  the remedy (`schema-custom (key and value are set together)`); under `p2`, 13 of 24 mails needed a retry, 25 of
+  26 issues a value without a key.
+- Notion connectors no longer feed the extractor by default (D407): `connectors[].extract` takes `"all"` or `"off"`,
+  default `"off"`, read from the connector that fed a page. A boolean is refused at start with a message naming the new
+  value. Migration: replace `extract: true` by `"all"` and `extract: false` by `"off"`, or drop the key to stop
+  extraction from Notion; jobs already queued for Notion pages end as `skipped(connector-extract-off)` at their claim.
+  Switching to `"all"` later extracts every new version, but not the versions skipped meanwhile; the backfill does not
+  revive `skipped` jobs. Open proposals from Notion pages stay in the queue until a person decides them.
+- Search answers show passages of Notion pages (D404): a bundle's `head` is either an entry head as before or a
+  passage head with `kind: "passage"`, `ref` `source/notion:<page>@<version>#<passage>`, page `title`,
+  `heading_path`, `text`, `freshness` (`state: "unchecked"`, `edited_at`, `checked_at`, `reason`), page link and
+  ranks; one passage per page heads, further hits of the page are the group `passage`, entries resting on the page
+  the group `source`. The compact form has `CompactPassageHead`, and its size cap cuts a passage's `text` like a
+  quote. `kinds` takes `passage`; no passages with `relation`, `entity`, `as_of`, kinds without `passage`, or a
+  search that serves a message. Feedback on a passage names its scope: `{ref, scope, verdict}`. Stage c scores
+  passage heads in the same call as entries (D405). Migration: a client that reads `head.status`, `head.source.quote`
+  or other entry fields checks `head.kind !== "passage"` first; nothing to do on the server.
+- A passage head's `freshness` is a union by `state` (D408): `checked` and `stale` with `checked_at`, `failed` with a
+  `reason` code (`timeout`, `budget`, `rate-limited`, `unreachable`, `auth-failed`, `token-missing`, `gone`, `untracked`,
+  `no-connector`, `invalid`, `internal`, `http-<status>`), `unchecked` with `reason` `off`, `beyond-limit`, `proactive`
+  or `settling` (Notion names no newer edit, but the stored read came within two minutes of the edit; the page is read
+  again);
+  the bundle `line` names the state. `stages` has a fourth member `check`. Migration: `reason: "not-checked"` is gone,
+  read `unchecked` with `off` or `beyond-limit` instead; a client that parses `stages` strictly accepts `check`; treat a
+  passage as confirmed current only when `freshness.state` is `checked`.
+- Notion segments keep their heading path (D402): scope migration 0031 adds `heading_path` to `source_segment` and
+  `source_version_segment`, the export format becomes `groundnote-export/2`, and `changes` of a source version knows
+  `headings`. Migration: nothing to do; after the update every Notion connector reads each page once more, and a page
+  with headings gets one new version with `changes: ["headings"]`, which starts no extraction and no refresh. A
+  reader of exports or of `changes` that checks for known values must accept the new ones.
+- A Notion token (`token_env`), webhook secret or root belongs to one connector (D401). A config that names one in two
+  connectors, in any scope, or `workspace` beside other roots is refused at start (`connector-token-shared`,
+  `connector-webhook-secret-shared`, `connector-root-shared`, `connector-root-duplicate`, `connector-workspace-not-alone`),
+  as are two variables holding the same token value. Migration: create one internal connection per scope in your own
+  Notion workspace, give each connector its own `token_env`, and share with each connection only its scope's roots.
+- An enabled extraction whose model has neither `memory.extraction.price` nor a list price (older Claude ids, a
+  `local` or `openai` model) is refused at start (`extraction-needs-price`). Set `price`; a local model that costs
+  nothing takes `{"input_usd_per_mtok": 0, "output_usd_per_mtok": 0}`.
+
+- `at_rest: {"kind": "volume"}` is required in `groundnote.json`; without it the service does not start
+  and `sqlcipher` is refused. Put the data directory on an encrypted volume first.
+- `backup.retention_days` is required: approval pages name it as the erasure deadline.
+- Copies are encrypted (`*.sqlite.age`, `ops.sqlite.age`); a plaintext copy is refused on fetch
+  (`copy-not-encrypted`). The next `groundnote backup run` writes the `.age` copy and names the
+  plaintext one, which you delete by hand. An operator's own `sqlite3 .backup` no longer counts as a
+  copy.
+- Exports and nightly archives are `*.tar.gz.age`, encrypted to the scope key only, and answer
+  `application/octet-stream`; a person who holds no identity cannot read one. Old plaintext `.tar.gz`
+  fail `groundnote doctor` (`backup-encrypted`) until you delete them.
+- Without `GROUNDNOTE_KEY_DIR` and keys (`groundnote key create`), backup runs, probes, verifies and
+  exports fail with `key-missing` and no dead-man ping is sent. Reads keep working.
+- The container image sets `GROUNDNOTE_REQUIRE_MOUNTED_DIRS=1`: `/backups` and `/keys` need volumes, or
+  the start and the backup run are refused.
+- `groundnote restore` applies the newest journal and refuses without one (`journal-not-newer`);
+  `--accept-lost-tombstones` restores with a warning.
+- Read answers gain a `Redacted` shape (`{ref, redacted: {at, category}}`), writes to a redacted target
+  answer `409 redacted`, and redacted columns hold a marker instead of their text.
+- A new right `redact`, for persons only: no existing grant holds it, and nobody can erase until a person
+  gets it (`groundnote grants add`).
+- A copy needs its `.mac` next to it as proof that a holder of the key wrote it. A copy without one is refused
+  on restore, probe and verify (`copy-unauthenticated`). Move the `.mac` along with its copy, and run `groundnote backup run` once after the
+  upgrade so every copy has one.
+- A copy whose schema differs from what the migrations of its version produce is refused (`schema-unexpected`)
+  before anything of it runs.
+- A copy that is not the one `groundnote backup run` recorded fails the check `copy-current` with
+  `copy-replaced`. Replacing a copy by hand therefore fails the next probe until the next `backup run`.
+- `groundnote backup run` now fails with `key-missing` and leaves the copy in place when the identity of the current
+  key cannot be read or does not fit its recipient.
+
 ### Added
 
+- Discard policy the person attests once (#412, D465): `groundnote approval discard-policy draft|withdraw|list|attest|revoke|apply`
+  and `/approval/discard-policies?scope=<scope>`. A policy rejects held proposals whose first mandatory exception is
+  `volume` under the current ruleset (filter: source ids, source kind, kind, proposed before a day; no free text), never
+  adopts. Only a person attests or revokes it, at their own terminal with the scope typed or on the approval page with
+  CSRF and `decide`; the attestation stores the person, the policy hash, the dry-run count and the set they saw, and
+  another count (`409 dry-run-mismatch`) or set (`409 match-changed`) is refused. It rejects only that set (#432). Its
+  reason `discard-policy:<id>` is reserved; a draft can be withdrawn; the rule page and the export name the policy. The hourly tick or
+  `apply` rejects one page of 200 per policy, each a decision in the attesting person's name (`discard-policy:<id>`), at
+  most 1000 per scope and zone day; `--dry-run` stores and logs nothing. The weekly list and `doctor`
+  (`approval-discard`, a warning while a policy halts) show what each policy rejected. Scope migration 0068 (append-only, exported). AGENTS.md forbids
+  agents to attest or revoke a discard policy.
+- Autonomous approval, stage 3, part 2 (#404, D455): `groundnote approval rerun <scope> [--dry-run] [--after <seq>]
+  [--json]` through `POST /ops/approval/:scope/rerun` classifies the open, never-decided proposals of a scope again under
+  its current approval settings and adopts those whose outcome is now `auto`, a trust ground first, then the mode. This is
+  the third exception to "a proposal that went to review is never adopted later" (approval-modes.md §2). Mandatory
+  exceptions, an open conflict, a commitment with a due date, a class set to `review`, a person's dismissed ask and the
+  daily limit hold a proposal; adoptions count against `max_auto_per_day`. `--dry-run` stores and logs nothing and names
+  what the run would adopt. At most 200 proposals a run, `next_after` names the next start. Scope migration 0066 adds the
+  journal `approval_rerun` and `approval_rerun_adoption` (append-only, exported) and admits the copy reason
+  `policy-rerun:reclassify`. Set `approval.proposal_ttl_days` to `null` before switching a scope's mode, so the backlog
+  does not expire before the rerun reads it.
+- `groundnote approval rerun <scope> --dry-run` counts the held proposals' reasons under the current ruleset (#404 way B,
+  D464): `held_exceptions` per mandatory exception (every exception of a proposal, not only the first),
+  `held_without_exception` and `held_patterns` per pattern id, ids and counts only, in the JSON answer, in the text
+  output (`now held <n>: …`) and in the real run, which writes nothing more for them. Held proposals keep their stored
+  classification; the approval page and the stored reasons show the old reasons until the proposal is stored again; the
+  current reasons are counted by `--dry-run`. No schema change.
+- The always-on holder's key generator (architecture.md §16.5, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift`
+  makes a Secure Enclave key usable after the first unlock without Touch ID, writes it in `age-plugin-se`'s identity
+  encoding to a new file of mode 0600 and prints the holder's `age1tag1…` recipient. The stock `age-plugin-se` decrypts
+  with it while the screen is locked, which a key of `age-plugin-se keygen` cannot (`OSStatus -25308`). Existing
+  instances: an always-on holder enrolled with an `age-plugin-se keygen` key stops decrypting whenever its machine
+  locks the screen. Enroll a new holder (new holder id, new `auth_key`, the generator's recipient; a key is accepted
+  only once), name it in the next standard epoch of each scope, then `keyholder disable` the old one; values sealed in
+  earlier epochs stay readable only for the recipients of their own epoch, since the new holder cannot re-seal them
+  (docs/guide/keyholder-channel.md).
 - The same statement from another source corroborates its head instead of filing a proposal of its own (E-008 V8,
   D452, architecture.md §17.4): the extraction's proposal answers `corroborated`, a code-written link
   `source/<new> corroborates rule/<head>` counts at once in the head's `evidence.sources`, and a second run of the same
@@ -49,8 +247,11 @@ All notable changes to this project are documented here. The format follows
   always-on holder, the signer tool and the direct path for revocations, for test instances only. It ships
   without the interactive holder: its window and local socket, `lock` and `delete`, intake and the DMS, `display` and
   `restore` follow in a later release. Until then no software answers for an interactive holder, so
-  `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The `sealed`
-  block stays out of a production `groundnote.json` until the store is complete.
+  `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The always-on
+  holder pins a new epoch signed by an online signer only after an interactive holder's confirmation, which no
+  software gives yet, so such an epoch stays unpinned and the holder keeps the one before; sign a new epoch of this
+  release with the recovery signer, which the holder pins at once (§16.14 P4). The `sealed` block stays out of a
+  production `groundnote.json` until the store is complete.
 - MCP release tools of the sealed store (architecture.md §16.15 5e, D440): `sealed_release` `{ref, operation, sink,
   version?}` and `sealed_release_status` `{ref, release_id, wait?}` ask and read a release as
   `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid` do, through the same functions. A value
@@ -275,97 +476,6 @@ All notable changes to this project are documented here. The format follows
   by default, checks the two against its own pins and stops itself at a deviation; `groundnote doctor` shows the
   holder's switch as `sealed-holder-integrity`.
 
-### Breaking
-
-- The key-holder channel's tasks carry the required field `maps`: the answer of `GET /keyholder/v1/verify` and of
-  `GET /keyholder/v1/requests` lists the stored `SealedResealMap`s of the version verbatim, from generation 1 to the
-  served blob, empty for generation 1 (architecture.md §16.19 4j-2, j8, decided by the coordinator, 2026-11-18).
-  Update the host and every always-on holder together: a holder refuses the tasks of a host of the other version (its
-  verification round fails with `sealed-holder-channel-failed`, a release request is logged as `holder-release-poll`
-  and never decided), so nothing is verified or released until both run the same release. The holder
-  checks each map with the `signing_key` of the always-on holder of a pinned standard epoch that signed it: a
-  confirmation of an earlier blob carries over to a re-sealed one only through the chain, the hash pin follows it in
-  the release's commit, and the date pin takes the statement's hash through it; a broken chain is
-  `sealed-release-hash-pin` on release and `sealed-dates-mismatch` on verify. The host counts a signer's confirmation
-  of an earlier blob for the current one when the stored chain links them, so a re-sealed version is no longer
-  `pending`. On the holder `sealed-release-hash-pin` now goes out once per operation and code, as the other alarms a
-  host can raise without a signature (j2), and a journaled denial of a decision always has its outcome (j1).
-
-- The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `release` (`on` or `off`,
-  whether the holder made its wiring of release), and the host refuses a hello without it (architecture.md §16.18
-  4i-6c, k3, decided by the coordinator, 2026-11-18). Update the host and every always-on holder together: a holder
-  of an earlier version gets `400 validation-failed` on its hello from this host, and a holder of this version gets
-  the same from an earlier host, so its polls fail with `sealed-holder-channel-failed` until both run the same release.
-
-- Key-holder channel: the hello (`POST /keyholder/v1/hello`), the poll (`GET /keyholder/v1/requests`) and the signed
-  `SealedReleaseOutcome` carry the head of the holder's journal (`journal_lines`, `journal_sha256`, `journal_prev`,
-  with `state_id`), required (architecture.md §16.18 4i-4a, decided by the coordinator, 2026-11-18). Update host and
-  holder together: a holder of an earlier version gets `400 validation-failed` on its hello from this host, and a holder
-  of this version gets the same from an earlier host. Ops migration 0045 keeps two heads per holder and `state_id`,
-  the greatest of its outcomes and the greatest of its hellos and polls: an outcome from the spool below a later poll's
-  head is taken, a hello or poll is checked against the greater of both. A head that steps back, and a head of a
-  `state_id` the holder had before another, is logged as `sealed-holder-journal-behind`, refuses the holder's outcomes
-  with `409 sealed-outcome-journal-behind` and its polls with `409 sealed-holder-journal-behind` under that `state_id`
-  for good, and every change of a holder's `state_id` is logged as `sealed-holder-state-changed`.
-
-- Stage b offers only IBM's granite-embedding r2 (Apache-2.0); `bge-m3` (BAAI) and `qwen3-embedding-0.6b` (Alibaba) are
-  removed without transition (models of Chinese origin, D443). The default of `search.semantic.model` is now
-  `granite-embedding-311m-multilingual-r2`; `granite-embedding-97m-multilingual-r2` stays an option. A configuration
-  that names a removed model fails at start with `search.semantic.model: "bge-m3" is no longer supported (model of
-  Chinese origin); use "granite-embedding-311m-multilingual-r2"`, and `groundnote model fetch --model bge-m3` is a usage
-  error. Before the update, set `search.semantic.model` to the new model (or remove `model`) and fetch it with
-  `groundnote model fetch --model granite-embedding-311m-multilingual-r2`; at the first start the stored
-  1024-dimension vectors of every scope are re-embedded in the background (768 dimensions), and until then stage b
-  finds only the rules already re-embedded. Last-token pooling, used only by Qwen, is gone.
-- The container image runs on Debian 13 (`debian:trixie-slim`, glibc) instead of Alpine (musl), so the local
-  embedding model of stage b loads in it: `onnxruntime-node` ships only glibc builds, and on Alpine
-  `@huggingface/transformers` failed to load. The image still runs as uid 10001 with `/data`, `/backups` and `/keys`
-  at 0700; its system packages are `libstdc++6`, `sqlite3`, `age`, `openssh-client` and `ca-certificates`, and no
-  file in it keeps a setuid or setgid bit. The model is not in the image: fetch it into the data volume once with
-  `docker exec <container> groundnote model fetch`. A derived image that ran `apk` must use `apt-get`.
-- A PDF attachment is parsed in a short-lived process of its own instead of a worker thread of the service, started
-  with an empty environment and Node's permission model (it may read only the pdf.js package). It keeps its time and
-  memory bounds itself and exits at its first answer. Under glibc the service kept the memory of stopped parses (about
-  0.45 GB after two PDF bombs); now it keeps nothing, and the parsing process takes up to about 0.35 GB while it reads.
-  Node.js 22.13 or newer is required (`engines.node` `>=22.13`), the first 22.x with `--permission`.
-- The always-on holder's hello (`POST /keyholder/v1/hello`) carries the required field `integrity` (`on` or `off`), and
-  the host refuses a hello without it: update the host and every always-on holder together, or the holder's polls fail
-  with `sealed-holder-channel-failed` until both run the same release (architecture.md §16.16 4f-1e-2b-2).
-
-### Fixed
-
-- Small mails on the subscription runner no longer end as `token-limit` (D449–D451). A usage counts against a job's
-  grant and `max_tokens_per_job` as charged, cache reads and writes at their price over the input price
-  (`extraction_usage.charged_tokens`, scope migration 0056). The input of `runner: external` is estimated by the factor
-  2.4 on the live lane, the batch lane keeps 1; scope migration 0057 measures the open jobs again. A job granted its
-  whole estimated need that ran out of it below the limit ends as `failed(token-estimate-exhausted:<mark>)`; one that
-  reached the limit, or whose grant the rest of the limit cut (the claim keeps its grant, scope migration 0058), still
-  as `token-limit:<limit>`. Scope migration 0059 renames a `token-limit:<n>` job whose last pass booked less than `<n>`
-  to `token-estimate-exhausted:0`. `extraction status` answers `estimate_mark` and
-  `source_kinds.<kind>.estimate_exhausted`, `extraction backfill --cut` the counts `cut.estimate_exhausted` and
-  `cut.estimate_exhausted_held` and queues such a job again once the estimate in force gives another mark, and `doctor`
-  has the new line `extraction-estimate-exhausted`.
-  **Breaking for an external runner:** `ClaimedJob` gains the required `charge` (`cache_read`, `cache_write`,
-  `input_factor`), by which the runner counts its usage against `max_tokens`; a runner and a server of different
-  versions refuse each other's claim in the strict parse. Update the server and the runner together; the routes keep
-  their paths.
-- The draft of an operation (`POST /v1/sealed/operations`, MCP `sealed_operation_propose`) resolves a ref without `@n`
-  to the last confirmed version of its entry (architecture.md §16.6, §16.17 4g-1) instead of the newest one, so a newer
-  pending version and its label no longer enter an operation; an entry without a confirmed version answers `409
-  sealed-pending` (`404 sealed-unknown` without `read`).
-- A further quote of the same statement (D437) is checked against its source before it counts: an invented quote is
-  refused as `quote-not-found` and no longer raises the number of further quotes on the approval page.
-- `sealed chain show` names for a standard epoch the signers before it as those of its predecessor's strict epoch, and a
-  start that fails on `ssh-keygen` no longer leaves an `ops.sqlite` behind (D424).
-- `sealed chain pin --remote` binds the remote to the instance before the first epoch, so a run that pins and then
-  raises an alarm leaves it bound. `verify` without `--expect` reports the unchecked bootstrap in its own field
-  `unchecked` and no longer stops the standard chain like a declined `ja`. `--json` prints one complete report after a
-  stop as well, with `stopped: {code, message, tier, epoch}`; the field `declined` is gone (D424).
-- `doctor` `sealed-recipients` names the service log, not the CLI version, for a chain answer without an error body;
-  an answer it cannot read has its own code `chain-answer-unknown` (D426).
-
-### Added
-
 - Rebase of a sealed recipient chain (architecture.md §16.5, D423): an epoch with `supersedes` builds on an earlier
   epoch and voids the stored epochs after it, so a refused epoch no longer blocks its chain. The host stores a rebase
   only while no voided epoch is taken by a holder (a blob, pin evidence, or a confirmation by a holder of an earlier
@@ -409,81 +519,6 @@ All notable changes to this project are documented here. The format follows
   `lost` and its jobs go back to `queued` on the batch lane); a batch whose submit never answered keeps searching
   instead. Logs of a database error name its `code` (such as
   `SQLITE_CONSTRAINT_CHECK`).
-
-### Changed
-
-- Every mail is extracted whole (D436, lifts the attachment cut of D414): attachments are never cut, windows are cut
-  per part (mail text, each attachment) with an overlap of at most 2 000 characters, and an attachment window carries
-  `mail_context` (sender and the start of the mail text, not to be cited). The server measures a job before its first
-  call; a job over `max_tokens_per_job` of its kind or over 200 windows waits in `budget` as `job-limit` without a call
-  (`doctor` line `extraction-job-limit`, scope migration 0045 adds `need_tokens` and `windows`). A claim grants the
-  measured need and reserves exactly that; the runner spends no more over all windows and the retry, a larger need
-  measured at the claim that no longer fits the cap sends the job back to `budget`, and a job that passes its grant
-  anyway ends `failed(token-limit:<limit>)`. After an invalid output only the refused windows run again
-  (`retry.windows`); the batch correction run still repeats the whole job. `max_tokens_per_job.mail` defaults to
-  1 000 000. Prompt `p4` supersedes `p3` without re-extracting the store; it is live with the update. A green quality run of `p4`
-  (`eval check`, with an eval set) is an operating check, not enforced by the code.
-  **Breaking for an external runner:** the claim (`ContextPack.mail_context`) and the result answer (`retry.windows`)
-  fail the strict parse of an older runner; update the runner together with the server, the route keeps its path.
-- The export format is now `groundnote-export/4`: `history.jsonl` carries the six sealed tables, `sealed_blob` without its
-  `blob` column (the ciphertext never leaves through an export). A consumer of `/3` must accept the new tables.
-
-- `doctor` no longer fails `extraction-overdue` right after a profile change: the re-extraction of the stored versions
-  warns with its open and done counts and fails only once no job of the current profile has ended for two days.
-
-- `extraction_job` gains a lane (`live` | `batch`) and the state `batched`, and the scope gains the table
-  `extraction_batch`, as the state of the coming Message Batches lane for backfill and re-extraction (D415). Nothing
-  writes `batch` yet and the single claim behaves as before; `extraction status` may name the state `batched`.
-  **Migration:** scope migration 0037 rebuilds `extraction_job` and puts every stored job on the `live` lane.
-- The links of a proposal (`corroborates`, `answers`, `motivated_by`, `fulfils` of `EntryProposal`) are filed with it
-  (D416): with `confidence` null, reason and evidence the quote (cut to 1,000 characters at a space with `…`), released
-  to the relation judge once the rule is adopted. A refused link falls away alone and is logged (`proposal-links`, numbers
-  only) and counted in `ProposalResult.links_dropped` and the job's `outcome.links_dropped`. A replaced or expired
-  proposal ends its links; a redaction of the rule or of a source it quotes always takes the links holding its quote (`required` in the preview,
-  never cut by the dependents limit).
-  The approval pages show a link without confidence as "follows the proposal" instead of 0 %. **Migration:** scope
-  migration 0038 rebuilds `link` with the new column `follows_proposal` (0 or 1, stored links get 0) and the CHECKs that
-  bind it to `confidence` null; the export carries the new column (additive). 0038 needs 0037 (D415) first.
-- **Breaking:** the ruleset of the classification is no longer part of the extraction profile (D411). A new ruleset
-  creates no extraction job; the first claim of a scope after the start and `extraction backfill` queue again only the
-  jobs of the current profile whose output the secret scan of another or an unknown ruleset rejected. `extraction_job`
-  gains `rejected_code` (`secret-detected` | `intake-refused` | `identity-held` | `over-hard-limit` | `invalid-output`)
-  and `rejected_ruleset`; the contract `ExtractionProfile` loses `ruleset_version`, `ExtractionJob` gains both fields.
-  The quality fingerprint keeps its value. **Migration:** scope migration 0034 rebuilds `extraction_job`, derives the
-  code of every stored rejection from its issues and leaves its ruleset unknown. The first open of each scope file after
-  the deploy rewrites the stored `profile_hash` of the current prompt, model and kinds to the new formula (log line
-  `extraction-profile-rehash`) and stamps a rewritten rejection with the ruleset its old hash was built from, so a
-  stored `secret-detected` rejection runs again only once the active ruleset differs from that one (with `r13`);
-  while extraction is off this waits for an open with a model. Deploy this before any change of `RULESET`.
-- The capture cases of the quality suite read a model quote back with `unframedQuote` before scoring it, as `propose`
-  receives it: a quote across a line break (`⏎`) or a hidden character (`[U+XXXX]`, folded runs) no longer counts as a
-  quote rejection. `quote_rejection_rate`, `capture_recall_*` and `capture_precision` of runs before and after this
-  change are not comparable; compare only runs of the same side.
-- A claim of an extraction job reserves the tokens it grants the job, its measured need with one retry and at most
-  `max_tokens_per_job`, at the dearest rate of the price (D436), until its lease ends, and is refused while booked cost, the open reservations of the scope and its own
-  would pass the monthly cap: jobs leased at the same time could pass the cap together, since their cost was booked
-  only at the delivery. A `batched` job holds no reservation of the claim; the batch lane, not built yet, is to reserve
-  its own (D415). A job no longer leaves `budget` before the booked cost leaves room for the smallest open job of its
-  kind. A job not measured yet reserves its whole limit; raise the cap or lower `max_tokens_per_job.<kind>` when
-  `doctor` names one. Claims are taken in
-  their order: a job whose reservation does not fit beside the reservations of the jobs running now holds the jobs
-  behind it until it starts, also those of another kind. Booked cost alone holds only the kinds it leaves no room for
-  (`budget`). `extraction status` gains `reserve_usd_job`, and the new `doctor` line `extraction-cap` fails while one
-  job's reservation is above a scope's cap other than 0. **Deploy:** CLI and service must be the same version, and the
-  service is restarted after the update: both check the status answer strictly, its new fields are required, so
-  `extraction status` and `doctor` against a service of another version end with `unexpected-response`.
-- `memory.extraction.max_tokens_per_job` holds per kind of source (`jamie`, `mail`, `chat`, `notion`, the kinds of
-  `source.kind`): a number still holds for every kind, an object sets some and leaves the rest at their default.
-  Defaults: `jamie` 400 000 (practice test 3, Q14: 100 000 ended 13 of 22 meetings), `mail` 1 000 000 (D436:
-  attachments are read whole, completeness before the limit), `chat` and `notion` 400 000 as before. A config that sets a number keeps it for mails too. The claim, the
-  delivery, the reservation and the quality probe take the limit of the job's kind, and a meeting that no longer fits
-  the cap this month waits in `budget` without holding mails. `extraction status` keeps every field: `max_tokens_per_job`
-  and `reserve_usd_job` are the largest over the kinds, the biggest job possible, and the new `source_kinds.<kind>`
-  holds the limit, the reservation, the open jobs and the jobs ended per token limit. The `doctor` lines
-  `extraction-token-limit` and `extraction-cap` judge per kind, so a meeting ended at 100 000 under the old limit no
-  longer warns, a mail ended there does.
-
-### Added
 
 - A client for the Message Batches API (`src/extraction/anthropic-batch.ts`), the transport of the coming batch lane for
   backfill and re-extraction (D415): it submits windows under a `custom_id`, reads the state, and collects the results
@@ -541,95 +576,6 @@ All notable changes to this project are documented here. The format follows
   more, is passed over by a source refresh, links its successor on `/approval/expired` and can neither be restored nor
   decided (`409 proposed-again`). MCP `open_items` no longer lists expired proposals.
 
-### Changed
-
-- Classification ruleset `r13`: `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) is a weak
-  credential keyword, a secret only with a value-like token after it in its segment or, after a label, in the next,
-  so a product name beside an invoice number no longer rejects an extraction job as `rejected_output`. `Pass`, `PW`,
-  `PIN`, `TAN`, `OTP` as a word, `pass` at the start or end of a compound (`Pass-Code`, `WLAN-Pass`, `Router-Pass`)
-  and in the middle before a credential ending (`WLAN-Pass-Schlüssel`, `Router-Pass-Daten`, `Admin-Pass-Hash`, `-Key`) stay
-  strong, without a value `access` as before (D409). Fixed in the same ruleset: a glued arrow operator (`->`) starts
-  only at the first dash of a run, so a long dash run inside a credential token scans in linear time (200 000
-  characters: from several tens of seconds to a few milliseconds). Stored r12 classifications stay valid.
-  Since D411 the ruleset is not part of `profile_hash`: switching to r13 creates no new extraction job and only
-  requeues the jobs rejected as `secret-detected` under another or an unknown ruleset.
-- Extraction books cache tokens at cache rates: `usage` of `POST /v1/extraction/jobs/:id/result` takes the optional
-  `cache_read_input_tokens` and `cache_creation_input_tokens`, both part of `input_tokens` (a split above it answers
-  400). Both runners report them; the list cost books reads and 5-minute writes at the new rates of
-  `src/config/memory/prices.ts` (Opus 5.5 0.20/5, Sonnet 5.5 0.20/2.50, Fable 5.1 0.25/12.50 USD per million tokens),
-  so a subscription's cache reads no longer count at the full input price against `extraction_usd_month`.
-  `memory.extraction.price` takes `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok`; left out, the model's list
-  rates apply; a model without them books reads at the input price and writes at twice it, never below list cost.
-  The internal runner caches the system prompt (`cache_control: ephemeral`);
-  the prompt bytes and `PROMPT_VERSION` stay the same. **Update the server before an external runner**: a server
-  without the fields refuses a result that carries them.
-- `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
-  practice test 3). A job at the limit ends as `failed(token-limit:<limit>)`; `extraction status` names the limit in
-  force, and `doctor` warns on the new line `extraction-token-limit` while jobs of the current profile ended at a
-  limit no lower than it.
-- A result with `cost_usd: null` (the subscription runner) is booked at `memory.extraction.price`, else at the list
-  price of the model (`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`), so the monthly cap holds for every
-  runner. All input, cached included, counts at the input price.
-- `encoded-payload` no longer fires on the two ids Teams encodes into a chat link, the meeting GUID and the
-  `hostedContents` image id, each only in exactly that form.
-- A refusal of `details` (HTTP and `propose_rule`) names the missing or wrong field, the value it takes and a valid
-  example of the kind; details sent as JSON text are named as such.
-- MCP `open_proposals` stays within 30 000 characters: it lists the head of the queue that fits, with `total` and
-  `truncated.omitted` for the rest (`GET /v1/proposals` keeps the whole list).
-- Open proposals come in order of value wherever a person or an agent reads the queue (exceptions page inside each
-  group, "Other open proposals", `/approval`, `GET /v1/proposals`, `open_proposals`): commitments with a due date
-  (soonest first), contradictions, rules and resolutions, facts, questions and commitments without a due date, then
-  notes, traits and events; oldest first inside each.
-- `search.reranker.monthly_cap_usd_per_grant` (default 1): a grant over it falls back to a+b, others go on. An
-  instance with one grant now spends at most 1 USD a month instead of 5 unless you raise it. `ai_usage` books per
-  grant (ops migration 0007), `GET /ops/status` lists spending per grant, `stage-c-budget` warns at 80 % of either cap.
-- At most 2 reranker calls run at once per grant and 8 per instance, and each reserves its estimated cost until it is
-  booked, so parallel searches overshoot a cap by at most one call (by at most the eight calls in flight if the
-  provider reports more tokens than the estimate). A search over more than two scopes of one grant runs their calls
-  two at a time. A search that finds no free place before its
-  deadline answers with a+b and `stages.c: failed` (`no free reranker place within <ms> ms`).
-- Stage c runs only when every scope of a search allows it. Otherwise nothing goes to TypeSafe and `stages.c` is
-  the new state `skipped`; a client with an exhaustive switch needs it.
-- A Jamie participant's address counts only when the calendar invitation carries it and was not declined. A meeting
-  without a calendar entry therefore has no internal speaker.
-- `/mcp` counts requests per grant (`limits.grant_requests_per_minute`, 600) instead of per session; handshake and
-  list messages have a bucket of their own. `POST /v1/proposals` and `propose_rule` share one bucket per grant, each
-  message of a batch counted; a POST holds at most 100 messages and 10 `propose_rule`.
-- A grant without `read` can test quotes only against sources it stored itself; any other id answers `source-unknown`.
-  Failed quote checks take from a bucket of `limits.requests_per_minute` per grant, and one probe compares at most
-  16 MiB of characters.
-- `limits.source_max_bytes` also counts the characters of text, segments and attachments after NFKC
-  (`422 source-too-large`).
-- A source holds at most 100 open proposals (`422 source-rule-limit`).
-- Classification ruleset `r9`: the skeleton decomposes before the look-alike table, so `ӐKIA…` and Greek `Ά` no longer
-  pass the secret scan; the fold order is part of `RULESET_SHA256`.
-- Classification ruleset `r12`: `external-sensitive` reads the sensitive patterns of the window around the quote for
-  every source kind, a meeting included (the segments the quote touches plus one on each side; for a mail its lines
-  plus two, in the text and every readable attachment). A quote that stands more than once reads the windows of all
-  its places; title and sender count only for a mail; the whole source counts only where the quote stands nowhere or
-  the search ran out of budget. The approval channel stores the deciding patterns as `<id>@N` beside `@S`. Stored r11
-  classifications stay valid.
-- `POST /v1/rules/bulk-decision` also rejects: `decision: "reject"` with `hold: "exception:<e>"` (the stored basis,
-  any mandatory exception except `secret` and `large-subtree`) and a required `reason` rejects the whole group, each
-  rule with its own decision. A commitment with a due date answers `409 commitment-due` (new code), a basis other
-  than `hold` `409 hold-mismatch`; any refusal rolls the call back. Without `decision` the body confirms as before.
-  The exceptions page groups the mandatory exceptions by their stored basis, with one reject form per group.
-- The redaction preview of an entity offers every entity of its merge group, preselected; `dependents[].kind` can be
-  `entity`. A merge confirmed after the preview makes it `409 preview-outdated`.
-- Classification ruleset `r8`: the sentence end of the secret scan is linear, a link holds at most 2048 characters;
-  no finding changes.
-- Names are compared by a case-closed look-alike skeleton: `Асmе` (Cyrillic) is a duplicate of `Acme`, and an equal
-  skeleton under one parent is refused even with `force` (`Müller`/`Mueller`). A name with a letter outside the Latin
-  script, a character the skeleton keeps outside ASCII or an unusual mark goes to a person in modes A and B.
-- Every update of a top-level entity, aliases included, is a `scope-question`, which a bulk form never preselects.
-- `approval.max_auto_structure_per_grant_per_day` (default 50) bounds adoption per grant in a scope and day, beside
-  the limit per scope.
-- Labels (`title`, `sender`, speaker, participant name, attachment file name) refuse bidi, zero-width and other
-  format characters with `422 source-control-char`; entity names and aliases refuse them with
-  `400 validation-failed`. Feeders and `sources import` remove them from labels and count them in `replaced`.
-
-### Added
-
 - The rule page opened from a group of the exceptions page (`?group=exception:<e>`) has "Confirm, next" and
   "Reject, next": after the decision it opens the next open proposal of that group in the same scope, in the order by
   value, and after the last one the group on the exceptions page. "Next open proposal" follows the order by value.
@@ -639,119 +585,6 @@ All notable changes to this project are documented here. The format follows
 - Reranker usage that could not be written is written once more when the service stops.
 - Scope migration 0010: `source_reading` keeps the normalized forms of a source's current version for the quote
   check. It is derived, deleted with the source and not exported.
-
-### Breaking
-
-- A mail is a valid source with text or with at least one attachment with readable text, and its subject is optional
-  (`source.title` may be `null` for a mail; D412). A mail with neither is refused by `POST /v1/sources` with
-  `422 mail-no-text` (was `400 validation-failed` for a missing `text`), and so is a mail whose `text` holds only
-  spaces and whose attachments hold no readable text (was stored). The route judges the text after Paperless filled
-  the attachments. Feeders store a mail whose body is blank but whose PDF has a text layer (Graph, Gmail, IMAP);
-  `sources import` reads no attachment text and still refuses such a mail. Scope migration 0035 lets
-  `source.title` and `source_version.title` be NULL for a mail; a tombstone keeps a NULL title NULL. Extraction reads
-  an attachment with wording (`text-layer`, `ocr`), and a quote from it passes the quote check (D414); an image
-  `description` is never read, so a mail whose only readable attachment is one is stored and its job ends `empty`.
-
-- Part of prompt `p3`: a mail's attachments are extracted (D414, lifts D313). The paragraphs of each attachment
-  with wording (`text-layer`, `ocr`; never a `description`) follow the mail text as segments without speaker, up to
-  40,000 characters per mail; what lies beyond is named in the prompt (`ATTACHMENTS NOT READ IN FULL`), the log line
-  `extraction-attachments-cut` and the job outcome (`attachments_not_read`). The system prompt explains both frame
-  lines: the segments under `ATTACHMENT <n>` have no speaker, so neither sender nor participant said them, and are
-  quoted like any other; about an attachment named under `ATTACHMENTS NOT READ IN FULL` nothing is claimed. A quote
-  that stands whole in one such attachment passes the quote check, also from an agent, and always goes to a person,
-  whether quote support is on or off and in every mode (also `autonomous`), and so does a resolution whose
-  `rationale_quote` stands in one; a quote over the seam of mail text and attachment does not. This state is released
-  only together with #61: both carry `p3` and its `profile_hash`. Attachment
-  text, OCR of scanned documents included (for example an identity card in an attachment), now goes to the extraction
-  provider, bounded only by `providers_allowed` per scope until the vault (sealed vault, detection at intake) exists. Contract: `ContextPack.segments[]` gains the optional `attachment`,
-  `ContextPack` the optional `attachments_not_read`, `ExtractionOutcome` `done`/`empty` the optional
-  `attachments_not_read`. An external runner with an older strict schema refuses such a claim: update it with `p3`.
-- Extraction prompt `p3` (D413): `profile_hash` changes, so every scope with extraction on extracts its sources
-  again under the new profile; open jobs of `p2` end as `failed(profile-replaced)`. The frame names a sender who
-  speaks every segment of a window once (`SPEAKER of every segment:`), marks the extracted source's blocks
-  `source=src` instead of its message id, and folds a run of three or more equal hidden characters into one
-  `[U+XXXX×n]` (`[U+XXXX×n spaced]` when whitespace stands between them), which a quote may carry and which
-  reads back as the stored text, up to whitespace the quote checks collapse anyway. The system prompt asks to answer
-  again every entry of PREVIOUS ENTRIES that the new version still carries. Other prompts (judges, MCP) are
-  unchanged. On 24 real mails the user prompt shrinks from 154k to 85k characters (−45 %), the cost per mail over the
-  API by 48 %. The system prompt and the details guide state each coupling of the details fields (a
-  fact or trait value only with a trait key, else both null), and a refused refinement names its fixed message in
-  the remedy (`schema-custom (key and value are set together)`); under `p2`, 13 of 24 mails needed a retry, 25 of
-  26 issues a value without a key.
-- Notion connectors no longer feed the extractor by default (D407): `connectors[].extract` takes `"all"` or `"off"`,
-  default `"off"`, read from the connector that fed a page. A boolean is refused at start with a message naming the new
-  value. Migration: replace `extract: true` by `"all"` and `extract: false` by `"off"`, or drop the key to stop
-  extraction from Notion; jobs already queued for Notion pages end as `skipped(connector-extract-off)` at their claim.
-  Switching to `"all"` later extracts every new version, but not the versions skipped meanwhile; the backfill does not
-  revive `skipped` jobs. Open proposals from Notion pages stay in the queue until a person decides them.
-- Search answers show passages of Notion pages (D404): a bundle's `head` is either an entry head as before or a
-  passage head with `kind: "passage"`, `ref` `source/notion:<page>@<version>#<passage>`, page `title`,
-  `heading_path`, `text`, `freshness` (`state: "unchecked"`, `edited_at`, `checked_at`, `reason`), page link and
-  ranks; one passage per page heads, further hits of the page are the group `passage`, entries resting on the page
-  the group `source`. The compact form has `CompactPassageHead`, and its size cap cuts a passage's `text` like a
-  quote. `kinds` takes `passage`; no passages with `relation`, `entity`, `as_of`, kinds without `passage`, or a
-  search that serves a message. Feedback on a passage names its scope: `{ref, scope, verdict}`. Stage c scores
-  passage heads in the same call as entries (D405). Migration: a client that reads `head.status`, `head.source.quote`
-  or other entry fields checks `head.kind !== "passage"` first; nothing to do on the server.
-- A passage head's `freshness` is a union by `state` (D408): `checked` and `stale` with `checked_at`, `failed` with a
-  `reason` code (`timeout`, `budget`, `rate-limited`, `unreachable`, `auth-failed`, `token-missing`, `gone`, `untracked`,
-  `no-connector`, `invalid`, `internal`, `http-<status>`), `unchecked` with `reason` `off`, `beyond-limit`, `proactive`
-  or `settling` (Notion names no newer edit, but the stored read came within two minutes of the edit; the page is read
-  again);
-  the bundle `line` names the state. `stages` has a fourth member `check`. Migration: `reason: "not-checked"` is gone,
-  read `unchecked` with `off` or `beyond-limit` instead; a client that parses `stages` strictly accepts `check`; treat a
-  passage as confirmed current only when `freshness.state` is `checked`.
-- Notion segments keep their heading path (D402): scope migration 0031 adds `heading_path` to `source_segment` and
-  `source_version_segment`, the export format becomes `groundnote-export/2`, and `changes` of a source version knows
-  `headings`. Migration: nothing to do; after the update every Notion connector reads each page once more, and a page
-  with headings gets one new version with `changes: ["headings"]`, which starts no extraction and no refresh. A
-  reader of exports or of `changes` that checks for known values must accept the new ones.
-- A Notion token (`token_env`), webhook secret or root belongs to one connector (D401). A config that names one in two
-  connectors, in any scope, or `workspace` beside other roots is refused at start (`connector-token-shared`,
-  `connector-webhook-secret-shared`, `connector-root-shared`, `connector-root-duplicate`, `connector-workspace-not-alone`),
-  as are two variables holding the same token value. Migration: create one internal connection per scope in your own
-  Notion workspace, give each connector its own `token_env`, and share with each connection only its scope's roots.
-- An enabled extraction whose model has neither `memory.extraction.price` nor a list price (older Claude ids, a
-  `local` or `openai` model) is refused at start (`extraction-needs-price`). Set `price`; a local model that costs
-  nothing takes `{"input_usd_per_mtok": 0, "output_usd_per_mtok": 0}`.
-
-## [0.1.0] - Unreleased
-
-The first release. Groundnote is early: the API may still change.
-
-### Breaking
-
-- `at_rest: {"kind": "volume"}` is required in `groundnote.json`; without it the service does not start
-  and `sqlcipher` is refused. Put the data directory on an encrypted volume first.
-- `backup.retention_days` is required: approval pages name it as the erasure deadline.
-- Copies are encrypted (`*.sqlite.age`, `ops.sqlite.age`); a plaintext copy is refused on fetch
-  (`copy-not-encrypted`). The next `groundnote backup run` writes the `.age` copy and names the
-  plaintext one, which you delete by hand. An operator's own `sqlite3 .backup` no longer counts as a
-  copy.
-- Exports and nightly archives are `*.tar.gz.age`, encrypted to the scope key only, and answer
-  `application/octet-stream`; a person who holds no identity cannot read one. Old plaintext `.tar.gz`
-  fail `groundnote doctor` (`backup-encrypted`) until you delete them.
-- Without `GROUNDNOTE_KEY_DIR` and keys (`groundnote key create`), backup runs, probes, verifies and
-  exports fail with `key-missing` and no dead-man ping is sent. Reads keep working.
-- The container image sets `GROUNDNOTE_REQUIRE_MOUNTED_DIRS=1`: `/backups` and `/keys` need volumes, or
-  the start and the backup run are refused.
-- `groundnote restore` applies the newest journal and refuses without one (`journal-not-newer`);
-  `--accept-lost-tombstones` restores with a warning.
-- Read answers gain a `Redacted` shape (`{ref, redacted: {at, category}}`), writes to a redacted target
-  answer `409 redacted`, and redacted columns hold a marker instead of their text.
-- A new right `redact`, for persons only: no existing grant holds it, and nobody can erase until a person
-  gets it (`groundnote grants add`).
-- A copy needs its `.mac` next to it as proof that a holder of the key wrote it. A copy without one is refused
-  on restore, probe and verify (`copy-unauthenticated`). Move the `.mac` along with its copy, and run `groundnote backup run` once after the
-  upgrade so every copy has one.
-- A copy whose schema differs from what the migrations of its version produce is refused (`schema-unexpected`)
-  before anything of it runs.
-- A copy that is not the one `groundnote backup run` recorded fails the check `copy-current` with
-  `copy-replaced`. Replacing a copy by hand therefore fails the next probe until the next `backup run`.
-- `groundnote backup run` now fails with `key-missing` and leaves the copy in place when the identity of the current
-  key cannot be read or does not fit its recipient.
-
-### Added
 
 - Redaction ("Endgültig löschen", `docs/redaction.md`): content goes, the row and a tombstone with a
   category stay. Only a person with the separate right `redact` can do it, on the approval page, with a
@@ -847,20 +680,289 @@ The first release. Groundnote is early: the API may still change.
 
 ### Changed
 
+- Ruleset `r17` (D469): the injection detector and every keyword family also read the text with the Latin letters
+  that have no base letter folded (`ı`→`i`, `ł`→`l`, `ø`→`o`, `æ`→`ae`, small capitals and more, `LATIN_FOLDS`), so
+  `ıgnore`, `øverride` or `Bankverbındung` are found; the detector also reads the letters with two readings the other
+  way (`łgnore`, `ruıes`). A letter of that table, such as `ł`, `ı` or `ø` in a name or a broken encoding elsewhere in
+  an external mail, raises `foreign-letter` only in the window around the quote; a Latin letter the table does not fold
+  (`ɨ`, `ǝ`) and a letter of another script (Cyrillic, Greek, CJK) still hold from the whole source, and the statement
+  itself still raises every foreign letter. `groundnote approval rerun <scope>` adopts what r17 no longer holds.
+- Ruleset `r16` (D459, issue #410): the doubts behind `uncertain` no longer read `digit-run` in the stored source link
+  of a proposal, nor `digit-run` and `amount-words` in an external source outside the window around the quote, so a
+  Notion page id, a meeting UUID, a mail signature, a reply header or an invoice elsewhere in the mail no longer hold
+  almost every proposal. A link the caller sets raises every doubt; look-alike letters, marks, non-ASCII digits and
+  foreign letters still read the whole source. Where the quote stands nowhere, the whole source counts; a mail
+  without line breaks is one line, so its window is the whole mail. The keyword lists no longer hit `eingerichtet`,
+  `ausgerichtet`, `Ankündigung`, `Benutzerkonto`, `Arbeitszeitkonto` or `festgehalten`; compounds such
+  as `Mietkündigung`, `Anzahlung` or `Bankkonto` still match. `groundnote approval rerun <scope>` adopts what r16 no
+  longer holds; a proposal it still holds keeps its earlier classification. `--dry-run` counts both.
+- Autonomous approval, stage 3, part 1 (#404): the hint limit `TRUST_LIMIT` is keyed on `trust.basis`. Only a
+  statement a person confirmed (`person`, `operator_on_use`) carries money, a deadline or an action with effect
+  outside; one adopted by the mode or a trust ground (`policy`, `operator_self`, `two_sources`) is marked in the model
+  text with `trust: confirmed without a person (<basis>) — …`, gets `TRUST_LIMIT` on top of the answer and comes after
+  the statements a person confirmed. Adoption by mode or class holds a proposal with an open conflict (basis
+  `open-conflict`, reason `contradiction`) and a commitment with a due date (basis `mode-hold:due`, reason `mode`,
+  pattern `due@P`); a trust ground still adopts the operator's own deadline. A confirmed version no decision led to
+  (`trust.basis` null) counts as confirmed without a person: it is marked, and `rule_ask_operator` and `rule attest`
+  accept it. The source refresh classifies with the stored `details`, so the deadline hold holds there too, and the
+  exceptions page shows a proposal held by `open-conflict` beside what it disagrees with. No migration.
+- Every mail is extracted whole (D436, lifts the attachment cut of D414): attachments are never cut, windows are cut
+  per part (mail text, each attachment) with an overlap of at most 2 000 characters, and an attachment window carries
+  `mail_context` (sender and the start of the mail text, not to be cited). The server measures a job before its first
+  call; a job over `max_tokens_per_job` of its kind or over 200 windows waits in `budget` as `job-limit` without a call
+  (`doctor` line `extraction-job-limit`, scope migration 0045 adds `need_tokens` and `windows`). A claim grants the
+  measured need and reserves exactly that; the runner spends no more over all windows and the retry, a larger need
+  measured at the claim that no longer fits the cap sends the job back to `budget`, and a job that passes its grant
+  anyway ends `failed(token-limit:<limit>)`. After an invalid output only the refused windows run again
+  (`retry.windows`); the batch correction run still repeats the whole job. `max_tokens_per_job.mail` defaults to
+  1 000 000. Prompt `p4` supersedes `p3` without re-extracting the store; it is live with the update. A green quality run of `p4`
+  (`eval check`, with an eval set) is an operating check, not enforced by the code.
+  **Breaking for an external runner:** the claim (`ContextPack.mail_context`) and the result answer (`retry.windows`)
+  fail the strict parse of an older runner; update the runner together with the server, the route keeps its path.
+- The export format is now `groundnote-export/4`: `history.jsonl` carries the six sealed tables, `sealed_blob` without its
+  `blob` column (the ciphertext never leaves through an export). A consumer of `/3` must accept the new tables.
+
+- `doctor` no longer fails `extraction-overdue` right after a profile change: the re-extraction of the stored versions
+  warns with its open and done counts and fails only once no job of the current profile has ended for two days.
+
+- `extraction_job` gains a lane (`live` | `batch`) and the state `batched`, and the scope gains the table
+  `extraction_batch`, as the state of the coming Message Batches lane for backfill and re-extraction (D415). Nothing
+  writes `batch` yet and the single claim behaves as before; `extraction status` may name the state `batched`.
+  **Migration:** scope migration 0037 rebuilds `extraction_job` and puts every stored job on the `live` lane.
+- The links of a proposal (`corroborates`, `answers`, `motivated_by`, `fulfils` of `EntryProposal`) are filed with it
+  (D416): with `confidence` null, reason and evidence the quote (cut to 1,000 characters at a space with `…`), released
+  to the relation judge once the rule is adopted. A refused link falls away alone and is logged (`proposal-links`, numbers
+  only) and counted in `ProposalResult.links_dropped` and the job's `outcome.links_dropped`. A replaced or expired
+  proposal ends its links; a redaction of the rule or of a source it quotes always takes the links holding its quote (`required` in the preview,
+  never cut by the dependents limit).
+  The approval pages show a link without confidence as "follows the proposal" instead of 0 %. **Migration:** scope
+  migration 0038 rebuilds `link` with the new column `follows_proposal` (0 or 1, stored links get 0) and the CHECKs that
+  bind it to `confidence` null; the export carries the new column (additive). 0038 needs 0037 (D415) first.
+- **Breaking:** the ruleset of the classification is no longer part of the extraction profile (D411). A new ruleset
+  creates no extraction job; the first claim of a scope after the start and `extraction backfill` queue again only the
+  jobs of the current profile whose output the secret scan of another or an unknown ruleset rejected. `extraction_job`
+  gains `rejected_code` (`secret-detected` | `intake-refused` | `identity-held` | `over-hard-limit` | `invalid-output`)
+  and `rejected_ruleset`; the contract `ExtractionProfile` loses `ruleset_version`, `ExtractionJob` gains both fields.
+  The quality fingerprint keeps its value. **Migration:** scope migration 0034 rebuilds `extraction_job`, derives the
+  code of every stored rejection from its issues and leaves its ruleset unknown. The first open of each scope file after
+  the deploy rewrites the stored `profile_hash` of the current prompt, model and kinds to the new formula (log line
+  `extraction-profile-rehash`) and stamps a rewritten rejection with the ruleset its old hash was built from, so a
+  stored `secret-detected` rejection runs again only once the active ruleset differs from that one (with `r13`);
+  while extraction is off this waits for an open with a model. Deploy this before any change of `RULESET`.
+- The capture cases of the quality suite read a model quote back with `unframedQuote` before scoring it, as `propose`
+  receives it: a quote across a line break (`⏎`) or a hidden character (`[U+XXXX]`, folded runs) no longer counts as a
+  quote rejection. `quote_rejection_rate`, `capture_recall_*` and `capture_precision` of runs before and after this
+  change are not comparable; compare only runs of the same side.
+- A claim of an extraction job reserves the tokens it grants the job, its measured need with one retry and at most
+  `max_tokens_per_job`, at the dearest rate of the price (D436), until its lease ends, and is refused while booked cost, the open reservations of the scope and its own
+  would pass the monthly cap: jobs leased at the same time could pass the cap together, since their cost was booked
+  only at the delivery. A `batched` job holds no reservation of the claim; the batch lane, not built yet, is to reserve
+  its own (D415). A job no longer leaves `budget` before the booked cost leaves room for the smallest open job of its
+  kind. A job not measured yet reserves its whole limit; raise the cap or lower `max_tokens_per_job.<kind>` when
+  `doctor` names one. Claims are taken in
+  their order: a job whose reservation does not fit beside the reservations of the jobs running now holds the jobs
+  behind it until it starts, also those of another kind. Booked cost alone holds only the kinds it leaves no room for
+  (`budget`). `extraction status` gains `reserve_usd_job`, and the new `doctor` line `extraction-cap` fails while one
+  job's reservation is above a scope's cap other than 0. **Deploy:** CLI and service must be the same version, and the
+  service is restarted after the update: both check the status answer strictly, its new fields are required, so
+  `extraction status` and `doctor` against a service of another version end with `unexpected-response`.
+- `memory.extraction.max_tokens_per_job` holds per kind of source (`jamie`, `mail`, `chat`, `notion`, the kinds of
+  `source.kind`): a number still holds for every kind, an object sets some and leaves the rest at their default.
+  Defaults: `jamie` 400 000 (practice test 3, Q14: 100 000 ended 13 of 22 meetings), `mail` 1 000 000 (D436:
+  attachments are read whole, completeness before the limit), `chat` and `notion` 400 000 as before. A config that sets a number keeps it for mails too. The claim, the
+  delivery, the reservation and the quality probe take the limit of the job's kind, and a meeting that no longer fits
+  the cap this month waits in `budget` without holding mails. `extraction status` keeps every field: `max_tokens_per_job`
+  and `reserve_usd_job` are the largest over the kinds, the biggest job possible, and the new `source_kinds.<kind>`
+  holds the limit, the reservation, the open jobs and the jobs ended per token limit. The `doctor` lines
+  `extraction-token-limit` and `extraction-cap` judge per kind, so a meeting ended at 100 000 under the old limit no
+  longer warns, a mail ended there does.
+
+- Classification ruleset `r13`: `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) is a weak
+  credential keyword, a secret only with a value-like token after it in its segment or, after a label, in the next,
+  so a product name beside an invoice number no longer rejects an extraction job as `rejected_output`. `Pass`, `PW`,
+  `PIN`, `TAN`, `OTP` as a word, `pass` at the start or end of a compound (`Pass-Code`, `WLAN-Pass`, `Router-Pass`)
+  and in the middle before a credential ending (`WLAN-Pass-Schlüssel`, `Router-Pass-Daten`, `Admin-Pass-Hash`, `-Key`) stay
+  strong, without a value `access` as before (D409). Fixed in the same ruleset: a glued arrow operator (`->`) starts
+  only at the first dash of a run, so a long dash run inside a credential token scans in linear time (200 000
+  characters: from several tens of seconds to a few milliseconds). Stored r12 classifications stay valid.
+  Since D411 the ruleset is not part of `profile_hash`: switching to r13 creates no new extraction job and only
+  requeues the jobs rejected as `secret-detected` under another or an unknown ruleset.
+- Extraction books cache tokens at cache rates: `usage` of `POST /v1/extraction/jobs/:id/result` takes the optional
+  `cache_read_input_tokens` and `cache_creation_input_tokens`, both part of `input_tokens` (a split above it answers
+  400). Both runners report them; the list cost books reads and 5-minute writes at the new rates of
+  `src/config/memory/prices.ts` (Opus 5.5 0.20/5, Sonnet 5.5 0.20/2.50, Fable 5.1 0.25/12.50 USD per million tokens),
+  so a subscription's cache reads no longer count at the full input price against `extraction_usd_month`.
+  `memory.extraction.price` takes `cache_read_usd_per_mtok` and `cache_write_usd_per_mtok`; left out, the model's list
+  rates apply; a model without them books reads at the input price and writes at twice it, never below list cost.
+  The internal runner caches the system prompt (`cache_control: ephemeral`);
+  the prompt bytes and `PROMPT_VERSION` stay the same. **Update the server before an external runner**: a server
+  without the fields refuses a result that carries them.
+- `memory.extraction.max_tokens_per_job` defaults to 400 000 (was 100 000, which ended 13 of 22 meeting jobs in
+  practice test 3). A job at the limit ends as `failed(token-limit:<limit>)`; `extraction status` names the limit in
+  force, and `doctor` warns on the new line `extraction-token-limit` while jobs of the current profile ended at a
+  limit no lower than it.
+- A result with `cost_usd: null` (the subscription runner) is booked at `memory.extraction.price`, else at the list
+  price of the model (`claude-fable-5-1`, `claude-opus-5-5`, `claude-sonnet-5-5`), so the monthly cap holds for every
+  runner. All input, cached included, counts at the input price.
+- `encoded-payload` no longer fires on the two ids Teams encodes into a chat link, the meeting GUID and the
+  `hostedContents` image id, each only in exactly that form.
+- A refusal of `details` (HTTP and `propose_rule`) names the missing or wrong field, the value it takes and a valid
+  example of the kind; details sent as JSON text are named as such.
+- MCP `open_proposals` stays within 30 000 characters: it lists the head of the queue that fits, with `total` and
+  `truncated.omitted` for the rest (`GET /v1/proposals` keeps the whole list).
+- Open proposals come in order of value wherever a person or an agent reads the queue (exceptions page inside each
+  group, "Other open proposals", `/approval`, `GET /v1/proposals`, `open_proposals`): commitments with a due date
+  (soonest first), contradictions, rules and resolutions, facts, questions and commitments without a due date, then
+  notes, traits and events; oldest first inside each.
+- `search.reranker.monthly_cap_usd_per_grant` (default 1): a grant over it falls back to a+b, others go on. An
+  instance with one grant now spends at most 1 USD a month instead of 5 unless you raise it. `ai_usage` books per
+  grant (ops migration 0007), `GET /ops/status` lists spending per grant, `stage-c-budget` warns at 80 % of either cap.
+- At most 2 reranker calls run at once per grant and 8 per instance, and each reserves its estimated cost until it is
+  booked, so parallel searches overshoot a cap by at most one call (by at most the eight calls in flight if the
+  provider reports more tokens than the estimate). A search over more than two scopes of one grant runs their calls
+  two at a time. A search that finds no free place before its
+  deadline answers with a+b and `stages.c: failed` (`no free reranker place within <ms> ms`).
+- Stage c runs only when every scope of a search allows it. Otherwise nothing goes to TypeSafe and `stages.c` is
+  the new state `skipped`; a client with an exhaustive switch needs it.
+- A Jamie participant's address counts only when the calendar invitation carries it and was not declined. A meeting
+  without a calendar entry therefore has no internal speaker.
+- `/mcp` counts requests per grant (`limits.grant_requests_per_minute`, 600) instead of per session; handshake and
+  list messages have a bucket of their own. `POST /v1/proposals` and `propose_rule` share one bucket per grant, each
+  message of a batch counted; a POST holds at most 100 messages and 10 `propose_rule`.
+- A grant without `read` can test quotes only against sources it stored itself; any other id answers `source-unknown`.
+  Failed quote checks take from a bucket of `limits.requests_per_minute` per grant, and one probe compares at most
+  16 MiB of characters.
+- `limits.source_max_bytes` also counts the characters of text, segments and attachments after NFKC
+  (`422 source-too-large`).
+- A source holds at most 100 open proposals (`422 source-rule-limit`).
+- Classification ruleset `r9`: the skeleton decomposes before the look-alike table, so `ӐKIA…` and Greek `Ά` no longer
+  pass the secret scan; the fold order is part of `RULESET_SHA256`.
+- Classification ruleset `r12`: `external-sensitive` reads the sensitive patterns of the window around the quote for
+  every source kind, a meeting included (the segments the quote touches plus one on each side; for a mail its lines
+  plus two, in the text and every readable attachment). A quote that stands more than once reads the windows of all
+  its places; title and sender count only for a mail; the whole source counts only where the quote stands nowhere or
+  the search ran out of budget. The approval channel stores the deciding patterns as `<id>@N` beside `@S`. Stored r11
+  classifications stay valid.
+- `POST /v1/rules/bulk-decision` also rejects: `decision: "reject"` with `hold: "exception:<e>"` (the stored basis,
+  any mandatory exception except `secret` and `large-subtree`) and a required `reason` rejects the whole group, each
+  rule with its own decision. A commitment with a due date answers `409 commitment-due` (new code), a basis other
+  than `hold` `409 hold-mismatch`; any refusal rolls the call back. Without `decision` the body confirms as before.
+  The exceptions page groups the mandatory exceptions by their stored basis, with one reject form per group.
+- The redaction preview of an entity offers every entity of its merge group, preselected; `dependents[].kind` can be
+  `entity`. A merge confirmed after the preview makes it `409 preview-outdated`.
+- Classification ruleset `r8`: the sentence end of the secret scan is linear, a link holds at most 2048 characters;
+  no finding changes.
+- Names are compared by a case-closed look-alike skeleton: `Асmе` (Cyrillic) is a duplicate of `Acme`, and an equal
+  skeleton under one parent is refused even with `force` (`Müller`/`Mueller`). A name with a letter outside the Latin
+  script, a character the skeleton keeps outside ASCII or an unusual mark goes to a person in modes A and B.
+- Every update of a top-level entity, aliases included, is a `scope-question`, which a bulk form never preselects.
+- `approval.max_auto_structure_per_grant_per_day` (default 50) bounds adoption per grant in a scope and day, beside
+  the limit per scope.
+- Labels (`title`, `sender`, speaker, participant name, attachment file name) refuse bidi, zero-width and other
+  format characters with `422 source-control-char`; entity names and aliases refuse them with
+  `400 validation-failed`. Feeders and `sources import` remove them from labels and count them in `replaced`.
+
 - Vulnerabilities can be reported to `security@groundnote.dev`, Code of Conduct reports go to
   `conduct@groundnote.dev`.
 
+### Removed
+
+- `GROUNDNOTE_OPS_PORT`: setting it refuses the start.
+
 ### Fixed
+
+- The always-on holder with `integrity_gate` now re-seals after a new standard epoch without a restart (D468). It pins
+  the epoch first and the manifest naming it can only be signed after that, so the run of that pin met a waiting
+  integrity check and did not start, and nothing re-sealed the scope until the service started again. A run the
+  check did not let start is now asked again at the end of each poll round until the check answers `ok` or a stop
+  ends it; a run the check cut mid-way still waits for the next pin or start.
+- A sender on the key-holder channel's network that knows the instance name, an active key holder's id and its
+  public `auth_key` can no longer make that holder's requests busy (#424, D463). The host took the holder's place for
+  the signature check before the signature held, so wrongly signed messages naming the holder kept its own requests at
+  `503 keyholder-busy`, and an always-on holder could fail its integrity checks, have releases refused and stop itself
+  after 2 hours. A message from another address than the one the holder last authenticated from now checks its
+  signature in a small pool of its own, counted per address and per IPv6 /64, and takes the holder's place only once
+  the signature holds; such refusals no longer count in the holder's `busy` of `keyholder list`. Give each holder an
+  address of its own: a sender behind the holder's address still reaches its place.
+- The always-on holder no longer stops itself with a false `sealed-manifest-mismatch` alarm when its integrity check
+  meets `503 keyholder-busy` because another request of the same holder holds its channel place: that answer, with
+  exactly that body, counts as a failed check like a transport error, the release of that moment is refused and the
+  next poll checks again; every other `503` stays a mismatch (#414, D460).
+- The always-on holder no longer loses the delivery report of an `endpoint` release when the host answers
+  `503 keyholder-busy` because another request of the same holder (relay, verify, integrity) holds its one channel
+  place (issue #411). The signed report goes into `state_dir/spool/reports.jsonl` and is sent again with the same bytes
+  after the outcome spool until the host stores it. A final refusal is dropped and sent as
+  `sealed-release-report-refused` with the host's reason; a report older than 7 days, the oldest beyond 256 spooled
+  reports and a broken line are dropped and sent as `sealed-release-unreported` with the holder's own code, one event
+  per code and pass with a count. The new doctor check `sealed-holder-release-unreported` warns on the host for every
+  release into an endpoint without a delivery report after an hour, for 30 days, and for every sealed scope it cannot
+  read. **Deploy:** the CLI and the service must run the same version: `GET /ops/keyholders` and
+  `keyholder list --json` carry the required field `unreported` per holder, which an older CLI refuses and a newer CLI
+  misses from an older service (architecture.md §16.18 "Report spool", D461).
+- A spool line of the always-on holder cut by a crash before its newline no longer merges with the next line appended
+  to that spool (events, outcomes, reports), which lost both.
+- The always-on holder no longer collides with itself on the key-holder channel (#417, D462). The host checks one
+  message of a holder at a time and answered a second one `503 keyholder-busy`; the holder sent its round's requests,
+  the re-seal's and the integrity check of a release beside the queue of hello, outcome and report, so about every
+  second release of a release proof was denied `sealed-integrity-gate`. The holder now sends its requests one at a
+  time; only the long poll for requests, which holds no place on the host while it waits, goes beside them, and a
+  round's request or a re-seal request that starts during the host's check of that poll can still be answered busy
+  (taken as it is for this release). The re-seal then waits and sends again for every request of a run, not only for
+  its uploads; the round is asked again at the next poll. A re-seal whose integrity check or skip met busy waits
+  outside the release decisions, so it no longer holds up releases and hellos for a minute; an upload answered busy
+  still waits inside them, as before. The host counts busy refusals per holder within 24 hours, apart by kind:
+  `keyholder list` shows `busy` as the refusals the long poll's window can cause, those in hours of a re-seal, and
+  those of a second open long poll. The new doctor check `sealed-holder-busy` warns from 3 second polls (likely a
+  second process with the same holder file) and from 100 window refusals outside a re-seal (about 2 a day are normal
+  at rest); refusals during a re-seal never warn. A request of the holder now always ends at its deadline or the run's
+  end: a host answering `101 Switching Protocols` left it waiting for ever, and with it every later request and
+  SIGTERM. A release is denied when its operation's `not_after` or the request's `expires_at` passed while it waited,
+  read again at the journal line. **Deploy:** update host, CLI and holder together: `GET /ops/keyholders` and
+  `keyholder list --json` carry the required object `busy` (`window`, `reseal`, `second_poll`) per holder, which an
+  older CLI refuses and a newer CLI misses from an older service.
+- `backup run`, `backup verify`, `backup probe` and the restore no longer fail the check `sample-query` of a scope
+  where more than 1000 rules share the first word of the newest rule's statement (`<rule> not found`): the check took
+  a window of 1000 hits in rowid order, so the newest rule fell outside it, and every backup of that scope was
+  refused. The check now asks whether the rule's own row matches its word.
+- The host integrity report of a container started from the image is valid: the image's `ENTRYPOINT` is the
+  absolute `/usr/local/bin/groundnote`, so the report's `start.path` is absolute as its schema requires; before, every
+  report said `groundnote` and the service refused it as `unreadable`. The report's `repo_digest` takes a registry with
+  a port (`host:5000/groundnote@sha256:…`). Rebuild or pull the image and start the container again.
+- Small mails on the subscription runner no longer end as `token-limit` (D449–D451). A usage counts against a job's
+  grant and `max_tokens_per_job` as charged, cache reads and writes at their price over the input price
+  (`extraction_usage.charged_tokens`, scope migration 0056). The input of `runner: external` is estimated by the factor
+  2.4 on the live lane, the batch lane keeps 1; scope migration 0057 measures the open jobs again. A job granted its
+  whole estimated need that ran out of it below the limit ends as `failed(token-estimate-exhausted:<mark>)`; one that
+  reached the limit, or whose grant the rest of the limit cut (the claim keeps its grant, scope migration 0058), still
+  as `token-limit:<limit>`. Scope migration 0059 renames a `token-limit:<n>` job whose last pass booked less than `<n>`
+  to `token-estimate-exhausted:0`. `extraction status` answers `estimate_mark` and
+  `source_kinds.<kind>.estimate_exhausted`, `extraction backfill --cut` the counts `cut.estimate_exhausted` and
+  `cut.estimate_exhausted_held` and queues such a job again once the estimate in force gives another mark, and `doctor`
+  has the new line `extraction-estimate-exhausted`.
+  **Breaking for an external runner:** `ClaimedJob` gains the required `charge` (`cache_read`, `cache_write`,
+  `input_factor`), by which the runner counts its usage against `max_tokens`; a runner and a server of different
+  versions refuse each other's claim in the strict parse. Update the server and the runner together; the routes keep
+  their paths.
+- The draft of an operation (`POST /v1/sealed/operations`, MCP `sealed_operation_propose`) resolves a ref without `@n`
+  to the last confirmed version of its entry (architecture.md §16.6, §16.17 4g-1) instead of the newest one, so a newer
+  pending version and its label no longer enter an operation; an entry without a confirmed version answers `409
+  sealed-pending` (`404 sealed-unknown` without `read`).
+- A further quote of the same statement (D437) is checked against its source before it counts: an invented quote is
+  refused as `quote-not-found` and no longer raises the number of further quotes on the approval page.
+- `sealed chain show` names for a standard epoch the signers before it as those of its predecessor's strict epoch, and a
+  start that fails on `ssh-keygen` no longer leaves an `ops.sqlite` behind (D424).
+- `sealed chain pin --remote` binds the remote to the instance before the first epoch, so a run that pins and then
+  raises an alarm leaves it bound. `verify` without `--expect` reports the unchecked bootstrap in its own field
+  `unchecked` and no longer stops the standard chain like a declined `ja`. `--json` prints one complete report after a
+  stop as well, with `stopped: {code, message, tier, epoch}`; the field `declined` is gone (D424).
+- `doctor` `sealed-recipients` names the service log, not the CLI version, for a chain answer without an error body;
+  an answer it cannot read has its own code `chain-answer-unknown` (D426).
 
 - A purge that stays open for days no longer rewrites the scope file every minute: the retry stops before
   its `VACUUM` while a reader holds the checkpoint, and repeats none for tombstones already compacted.
 - `groundnote doctor` `redaction-purge` names an export folder that is missing or not mounted.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
-
-### Removed
-
-- `GROUNDNOTE_OPS_PORT`: setting it refuses the start.
 
 [Unreleased]: https://github.com/groundnote/groundnote/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/groundnote/groundnote/releases/tag/v0.1.0

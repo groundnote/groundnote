@@ -71,7 +71,10 @@ interface only, and the holder trusts the host by the pin of the channel's key, 
 
 The channel holds at most 4 sockets per peer address, 16 per IPv6 /64 and 256 in all, and cuts a socket that
 sends no request within 10 s; a holder needs two. Give each holder an address of its own: holders behind one
-address share its 4.
+address share its 4. The host checks a message from the address its holder last authenticated from in that holder's
+own place and every other message in a small pool of its own (one per address and per IPv6 /64, two in all): a sender
+behind a holder's address reaches the holder's place as the holder does, and a holder whose address changed, or every
+holder after a restart of the service, waits in that pool until its first success.
 
 ## Expected output
 
@@ -93,7 +96,7 @@ docker port groundnote
   (run step 1), `sealed-channel-tls-unreadable` (mode 0700 and 0600 of the service user), `sealed-channel-tls-expired`
   (step 1 with `--force` and a new pin on every holder).
 - `docker port groundnote` shows `8443/tcp -> 10.0.0.2:8443`, never `0.0.0.0:8443` or `[::]:8443`.
-- `sealed-holder-same-machine` and `sealed-holder-duplicate` warn once a holder has connected
+- `sealed-holder-same-machine`, `sealed-holder-duplicate` and `sealed-holder-busy` warn once a holder has connected
   (`groundnote keyholder list` shows what the channel saw of each holder).
 - `sealed-integrity-report` fails while the channel is open and the host's integrity report is not set up; set it up
   with [host-integrity.md](host-integrity.md).
@@ -140,6 +143,44 @@ its state, watches its stop, sends events and a heartbeat, and verifies every `s
 
    `identity` is the holder's `age-plugin-se` identity file (0600, owned by the holder user; readable by group or
    others it is refused), `age` the absolute paths of `age` and `age-plugin-se`.
+   Make the identity once, before the enrollment, as the holder user on this machine, from a checkout of the release you
+   install (the npm package does not carry it, and a file from `main` is not a release); `swift` comes with the Xcode
+   command line tools:
+
+   ```sh
+   swift deploy/holder-keygen/groundnote-holder-keygen.swift /Users/holder/.groundnote/age-identity.txt > recipient.txt
+   ```
+
+   It writes a new file of mode 0600 and prints the holder's recipient `age1tag1…`, which its enrollment names. Exit 0
+   means written; 1 means nothing usable was written (an existing file is never replaced, and a run cut off between
+   creating and writing the file leaves it empty: delete that empty file and run again); 2 means a wrong call (the path
+   must be absolute). Check that the plugin of `age.plugin` (installed as below) reads the same recipient from the file
+   and that the mode is 0600:
+
+   ```sh
+   /usr/local/libexec/groundnote/age-plugin-se recipients --recipient-type tag -i /Users/holder/.groundnote/age-identity.txt; echo
+   cat recipient.txt
+   stat -f %Lp /Users/holder/.groundnote/age-identity.txt
+   ```
+
+   Both lines show the same `age1tag1…`, and `stat` prints `600`. The way back before the enrollment: delete the file
+   and run again. After the enrollment never delete or replace it: the holder's recipient names this key.
+
+   A holder enrolled with a key from `age-plugin-se keygen` stops decrypting whenever its machine locks the screen. To
+   move to a generator key, enroll a new holder: a new holder id, a new `auth_key` and the new recipient, since a key
+   is accepted only once over all holders, revoked ones included ([architecture.md §16.9](../architecture.md)). Name it
+   in the next standard epoch of each scope as the always-on holder, then `groundnote keyholder disable <old h-id>`. The
+   new holder re-seals only what it can open with its own key: values sealed in earlier epochs stay readable only for
+   the recipients of their own epoch (its interactive holders, the recovery holder, and the old holder while its screen is unlocked)
+   ([Release on the holder, re-seal](holder-release.md#re-seal)).
+
+   The key lives in this Mac's Secure Enclave, usable after the first unlock without Touch ID, so the holder keeps
+   decrypting while the screen is locked, and the file is useless on another machine. Do not use
+   `age-plugin-se keygen` for this holder: its keys work only while the screen is unlocked (`OSStatus -25308`
+   otherwise). Decryption stays with the stock `age-plugin-se`. What stays: after the first unlock every process of
+   the holder user, and root acting as that user, can decrypt every `standard` blob with this key, without a person.
+   So the holder user is its own account that runs nothing else, and the host runs on another machine
+   ([architecture.md §16.8](../architecture.md), [Security for operators](security.md)).
    The holder checks all three like `ssh_keygen`: resolved through symlinks, the file and every directory above it
    owned by root or the holder user and writable by neither group nor others, and the plugin's resolved name must be
    `age-plugin-se` (`sealed-age-missing`, `sealed-age-untrusted`). Homebrew's copies belong to the admin user and

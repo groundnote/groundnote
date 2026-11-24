@@ -44,6 +44,8 @@ describe("work over a long run", () => {
     ["one Teams image path before a long run", `https://x.example/hostedContents/${fill("a")}`],
     ["Teams meeting starts", `https://x.example/${fill("meeting_")}`],
     ["Teams meeting ids without a thread", `https://x.example/${fill(`meeting_${"a".repeat(48)}`)}`],
+    ["Latin letters that fold to two (þ, æ)", fill("þæ")],
+    ["Latin letters with two readings (ł, ı) and ones that fold to two", fill("łıþæ ")],
   ])("%s stays linear", (_name, text) => {
     const started = threadCpuMs();
     expect(detectInjectionSignals(text).filter((s) => s.id === "hidden-characters")).toEqual([]);

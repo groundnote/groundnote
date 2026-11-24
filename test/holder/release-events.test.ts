@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { holderEvent, type EventInput } from "../../src/holder/event-schema.js";
-import { BoundedOnce, heldEvents, OTHER_CODE, refusedEvents, releaseEvents, spoolBrokenEvents, UNSIGNED_ALARMS, type ReleaseAnswer } from "../../src/holder/events.js";
+import { BoundedOnce, heldEvents, OTHER_CODE, refusedEvents, releaseEvents, spoolBrokenEvents, unreportedEvents, UNSIGNED_ALARMS, type ReleaseAnswer } from "../../src/holder/events.js";
 import type { Denied } from "../../src/holder/release.js";
 import { outcomePorts } from "../../src/holder/run.js";
 import { jsonLogger } from "../../src/log.js";
@@ -47,7 +47,7 @@ const PLACE = { scope: "acme", op: OP, ref: "groundnote:sealed/acme/s0001@1" };
 describe("the events of a release (w11, w9, w15, w16, w24)", () => {
   it("a release says sealed-release once per entry and requester in the process, also for another version (a6)", () => {
     const once = new BoundedOnce();
-    const delivered: ReleaseAnswer = { sink: "endpoint", result: { verdict: "released", delivery: { delivered: true, at: "2026-11-01T12:00:01Z" }, reported: true } };
+    const delivered: ReleaseAnswer = { sink: "endpoint", result: { verdict: "released", delivery: { delivered: true, at: "2026-11-01T12:00:01Z" }, report: "stored" } };
     expect(releaseEvents(task(), delivered, once)).toEqual([{ code: "sealed-release", ...PLACE }]);
     expect(releaseEvents(task(), delivered, once)).toEqual([]);
     expect(releaseEvents(task({ ref: "groundnote:sealed/acme/s0001@2", n: 2 }), delivered, once)).toEqual([]);
@@ -55,11 +55,13 @@ describe("the events of a release (w11, w9, w15, w16, w24)", () => {
     expect(releaseEvents(task({ ref: "groundnote:sealed/acme/s0002@1" }), delivered, once)).toEqual([{ code: "sealed-release", ...PLACE, ref: "groundnote:sealed/acme/s0002@1" }]);
   });
 
-  it("an endpoint that failed, a delivery not reported and a caller value not taken each give their event with the sink's code (w15, w16)", () => {
+  it("an endpoint that failed, a report lost before the spool and a caller value not taken each give their event with the sink's code (w15, w16)", () => {
     const once = new BoundedOnce();
     once.first("release groundnote:sealed/acme/s0001 person:1");
-    expect(releaseEvents(task(), { sink: "endpoint", result: { verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-timeout" }, reported: false } }, once)).toEqual([{ code: "sealed-endpoint-failed", ...PLACE, reason: "sealed-endpoint-timeout" }]);
-    expect(releaseEvents(task(), { sink: "endpoint", result: { verdict: "released", delivery: { delivered: true, at: "2026-11-01T12:00:01Z" }, reported: false } }, once)).toEqual([{ code: "sealed-release-unreported", ...PLACE }]);
+    expect(releaseEvents(task(), { sink: "endpoint", result: { verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-timeout" }, report: "none" } }, once)).toEqual([{ code: "sealed-endpoint-failed", ...PLACE, reason: "sealed-endpoint-timeout" }]);
+    expect(releaseEvents(task(), { sink: "endpoint", result: { verdict: "released", delivery: { delivered: true, at: "2026-11-01T12:00:01Z" }, report: "lost" } }, once)).toEqual([{ code: "sealed-release-unreported", ...PLACE }]);
+    // A report in the spool is not lost; one the spool drops is heard by the port `unreported` (issue #411).
+    for (const report of ["spooled", "dropped"] as const) expect(releaseEvents(task(), { sink: "endpoint", result: { verdict: "released", delivery: { delivered: true, at: "2026-11-01T12:00:01Z" }, report } }, once)).toEqual([]);
     expect(releaseEvents(task({ sink: "caller" }), { sink: "caller", result: { verdict: "released", delivery: { delivered: false, code: "sealed-caller-store-full" } } }, once)).toEqual([{ code: "sealed-caller-undelivered", ...PLACE, reason: "sealed-caller-store-full" }]);
     expect(releaseEvents(task({ sink: "caller" }), { sink: "caller", result: { verdict: "released", delivery: { delivered: true } } }, once)).toEqual([]);
   });
@@ -125,6 +127,18 @@ describe("the events of the outcome's spool (w12, w13, w14; S1 of the 4i-6a secu
     expect(heldEvents({ release_id: "rel-abcdefabcde3", status: 413, code: "y".repeat(65) }, once)).toEqual([{ code: "sealed-holder-outcome-held", reason: OTHER_CODE }]);
   });
 
+  it("a pass's dropped reports: the host's refusal under its own code, one event per code and reason, a count for several (#411 S1, V2)", () => {
+    const one = { scope: "acme", op: OP };
+    expect(unreportedEvents([{ ...one, by: "host", reason: "sealed-holder-report-expired" }])).toEqual([{ code: "sealed-release-report-refused", ...one, reason: "sealed-holder-report-expired" }]);
+    expect(unreportedEvents([{ ...one, by: "holder", reason: "sealed-holder-report-expired" }])).toEqual([{ code: "sealed-release-unreported", ...one, reason: "sealed-holder-report-expired" }]);
+    const many = Array.from({ length: 256 }, () => ({ ...one, by: "holder" as const, reason: "sealed-holder-report-expired" }));
+    expect(unreportedEvents([...many, { scope: null, op: null, by: "holder", reason: "sealed-holder-report-spool-broken" }, { ...one, by: "host", reason: "Not An Event Code" }])).toEqual([
+      { code: "sealed-release-unreported", reason: "sealed-holder-report-expired", count: 256 },
+      { code: "sealed-release-unreported", reason: "sealed-holder-report-spool-broken" },
+      { code: "sealed-release-report-refused", ...one, reason: OTHER_CODE },
+    ]);
+  });
+
   it("a broken spool gives one event per release id with the release's place (w12)", () => {
     const once = new BoundedOnce();
     expect(spoolBrokenEvents(task(), once)).toEqual([{ code: "sealed-holder-outcome-spool-broken", ...PLACE }]);
@@ -146,7 +160,10 @@ describe("the events of the outcome's spool (w12, w13, w14; S1 of the 4i-6a secu
     expect(() => {
       ports.held({ release_id: "rel-abcdefabcdef", status: 400, code: null });
     }).not.toThrow();
-    expect(logged.map((line) => (JSON.parse(line) as { event: string; name: string }).name)).toEqual(["TypeError", "TypeError"]);
+    expect(() => {
+      ports.unreported([{ scope: "acme", op: OP, by: "host", reason: "sealed-report-exists" }]);
+    }).not.toThrow();
+    expect(logged.map((line) => (JSON.parse(line) as { event: string; name: string }).name)).toEqual(["TypeError", "TypeError", "TypeError"]);
     expect(logged.join("")).not.toContain("invented failure");
   });
 });
@@ -155,8 +172,8 @@ describe("no value, label or subject in any release event (a6)", () => {
   it("every event of every answer is a valid event and holds none of them, raw, base64, base64url or hex", () => {
     const once = new BoundedOnce();
     const answers: ReleaseAnswer[] = [
-      { sink: "endpoint", result: { verdict: "released", delivery: { delivered: true, at: "2026-11-01T12:00:01Z" }, reported: false } },
-      { sink: "endpoint", result: { verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-key-mismatch" }, reported: false } },
+      { sink: "endpoint", result: { verdict: "released", delivery: { delivered: true, at: "2026-11-01T12:00:01Z" }, report: "lost" } },
+      { sink: "endpoint", result: { verdict: "released", delivery: { delivered: false, code: "sealed-endpoint-key-mismatch" }, report: "none" } },
       { sink: "caller", result: { verdict: "released", delivery: { delivered: false, code: "sealed-caller-unsent" } } },
       denied("sealed-blob-structure", "sealed-blob-structure"),
       denied("sealed-release-label"),
@@ -167,6 +184,8 @@ describe("no value, label or subject in any release event (a6)", () => {
       ...spoolBrokenEvents(task(), once),
       ...refusedEvents({ release_id: "rel-abcdefabcdef", outcome: "released", code: VALUE }),
       ...heldEvents({ release_id: "rel-abcdefabcdef", status: 400, code: LABEL }, once),
+      ...unreportedEvents([{ scope: "acme", op: OP, by: "host", reason: VALUE }]),
+      ...unreportedEvents([{ scope: null, op: null, by: "holder", reason: "sealed-holder-report-spool-broken" }]),
     ];
     expect(events.length).toBeGreaterThan(8);
     const text = events.map((event) => JSON.stringify(holderEvent(event, { instance: "inst-a", holder: "h-0000abcd", at: new Date("2026-11-01T12:00:02Z") }))).join("\n");

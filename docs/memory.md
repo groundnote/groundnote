@@ -352,7 +352,7 @@ matching, not the kind `resolution`. The operator confirmed the targets on 2026-
 
 Below a target, in code and with no switch to turn it off:
 1. `/v1/status` and `doctor` report the metric red, and the daily overview names it.
-2. The mandatory exception `quality-gate` stops auto-adoption of that kind in that scope until a run is green again.
+2. The mandatory exception `quality-gate` stops auto-adoption of that kind in that scope until a run is green again. A green run lifts it only for proposals classified after it: a proposal that once carried `quality-gate` keeps it on every re-classification (D455) and goes to a person.
 3. If it concerns hit rate or false alarms, the scope's proactive hints pause.
 4. A change to extractor, prompt, model, ruleset or search goes live only with a green run.
 5. If it is a hard limit (`HARD_QUALITY_METRICS`), `QualityGatePort.adoptionPaused` is true: the scope falls back to approval by a
@@ -476,7 +476,11 @@ person (D414). `propose` only runs
 server before the secret scan. `settle` builds the window from the stored source, so a caller cannot name what is judged: a header with
 sender, title and date, then the quote marked with `>> ` inside its context, two segments on each side with each segment's speaker,
 or for a source without segments the two paragraphs on each side of the one that holds the quote; in a scope that trusts
-`operator-self` only the paragraphs of the mail's own text, before the first reply or forward marker (architecture.md §17.3). The window holds at most
+a ground (`operator-self` or `two-sources`), for a quote in the mail's own text (before the first reply or forward marker,
+architecture.md §17.3) only the paragraphs of the own text and no title, and for a quote outside it the whole mail's window
+as in a scope without a ground, whose `supported` frees the proposal from `quote-support` but never carries a ground (D467).
+The paragraphs are read as `checkQuote` reads (`readings`: without mail markers, a hyphen at a line end joined; a paragraph of
+markers alone is empty) and the quote found by its linear search on its budget (`endOfMatch`). The window holds at most
 `SUPPORT_WINDOW_CHARS` (4000); context gives way from the outside in, and when the quote's own segment or paragraph does not fit,
 the window is the header and the quote alone. Every line carries its mark, so a `>` from a quoted mail never passes for the quote.
 The paragraph way needs the whole quote in the mail text; a quote that stands whole in one attachment with wording

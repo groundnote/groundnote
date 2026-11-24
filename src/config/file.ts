@@ -368,3 +368,11 @@ export function loadConfigFile(path: string): Config {
   }
   return parseConfig(json);
 }
+
+/**
+ * `access.agent_emails` as a set (D431): an e-mail of an agent application never decides, so its decision is no person's
+ * verdict on the weekly sample (D458). Read from the file, whatever the auth mode, so the sample never counts one.
+ */
+export function agentEmailsOf(config: Pick<Config, "access">): ReadonlySet<string> {
+  return new Set(config.access?.agent_emails ?? []);
+}

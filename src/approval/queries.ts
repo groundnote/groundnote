@@ -73,6 +73,8 @@ export interface DecisionView {
   mode: "autonomous" | "classified" | "manual" | null;
   decidedAt: string;
   reason: string | null;
+  /** The discard policy that wrote this rejection under its attestation (D465), from its journal row; null for every other. */
+  discardPolicy: number | null;
 }
 
 export interface SourceView {
@@ -266,7 +268,7 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
     .all(id) as { version: number; status: VersionRow["status"]; statement: string; reason: string; changed_at: string }[];
   const decisions = db
     .prepare(
-      `SELECT kind, version, decided_by, decided_by_identity, origin, mode, decided_at, reason FROM decision WHERE rule_id = ? ORDER BY id`,
+      `SELECT kind, version, decided_by, decided_by_identity, origin, mode, decided_at, reason, (SELECT r.policy_id FROM discard_policy_rejection j JOIN discard_policy_run r ON r.id = j.run_id WHERE j.decision_id = decision.id) AS discard_policy FROM decision WHERE rule_id = ? ORDER BY id`,
     )
     .all(id) as {
     kind: DecisionView["kind"];
@@ -277,6 +279,7 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
     mode: DecisionView["mode"];
     decided_at: string;
     reason: string | null;
+    discard_policy: number | null;
   }[];
   return {
     scope,
@@ -316,6 +319,7 @@ export function rulePage(db: Db, scope: string, id: string, settings: SearchSett
       mode: d.mode,
       decidedAt: d.decided_at,
       reason: d.reason,
+      discardPolicy: d.discard_policy,
     })),
     classification: classificationOf(db, id),
   };

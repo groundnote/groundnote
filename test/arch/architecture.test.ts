@@ -132,6 +132,52 @@ describe("architecture", () => {
     expect(reached.filter(inDir("src/keys"))).toEqual([]);
   });
 
+  it("AT2c, D455: the approval rerun is reached from the ops wiring in src/main.ts alone, never from src/mcp/** or src/http/**", () => {
+    const approvalRerun = "src/decision/policy/approval-rerun.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(approvalRerun);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(approvalRerun);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(approvalRerun))).toEqual(["src/main.ts"]);
+  });
+
+  it("AT2c, D458: the draw and the release of the sample are reached from the ops wiring in src/main.ts alone, never from src/mcp/** or src/http/**", () => {
+    const sample = "src/decision/policy/sample.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(sample);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(sample);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(sample))).toEqual(["src/main.ts"]);
+  });
+
+  it("AT2c, D470: the approval rejudge is reached from the ops wiring in src/main.ts alone and writes only its own journal", () => {
+    const rejudge = "src/decision/policy/quote-rejudge.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(rejudge);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(rejudge);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(rejudge))).toEqual(["src/main.ts"]);
+    for (const table of ["quote_rejudge", "quote_rejudge_run"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual(["src/domain/quote-rejudge.ts"]);
+    }
+    // S6 (D467): the rejudge lifts an exception and is no trust ground, so it writes neither `quote_supported` nor a decision.
+    for (const table of ["quote_supported", "decision", "rule_version", "classification"]) {
+      expect(filesContaining(writerOf(table)), table).not.toContain(rejudge);
+      expect(filesContaining(writerOf(table)), table).not.toContain("src/domain/quote-rejudge.ts");
+    }
+  });
+
+  it("AT2c, D465: the discard policy is applied from the ops wiring in src/main.ts alone; a person attests it there or on the approval page, never on MCP", () => {
+    const apply = "src/decision/discard-apply.ts";
+    const attest = "src/decision/discard-attest.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(apply);
+    expect(closure(graph, files.filter(isMcp))).not.toContain(attest);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(apply);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(apply))).toEqual(["src/main.ts"]);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(attest)).sort()).toEqual(["src/approval/discard-routes.ts", "src/main.ts"]);
+    // The apply rejects through decide() as the attesting person; it never adopts (invariant 12).
+    expect(graph.get(apply) ?? []).toContain("src/decision/decide.ts");
+    expect(filesContaining(/\badopt\(/).filter((file) => file === apply || file === attest || file === "src/decision/policy/discard-match.ts")).toEqual([]);
+    // #432 R1: the reserved reason is a literal of decide.ts alone (and the migration's trigger); the apply takes it from
+    // there. retract.ts names it only to refuse it (R9), as it does `attest:`, since AT1b keeps it away from decide.ts.
+    expect(filesContaining(/(?<!startsWith\()["'`]discard-policy:["'`]/).filter((file) => !isMigration(file))).toEqual(["src/decision/decide.ts"]);
+    expect(filesContaining(/startsWith\("discard-policy:"\)/).filter((file) => !isMigration(file))).toEqual(["src/decision/policy/retract.ts"]);
+  });
+
   it("AT1, D393: the expiry is reached from the tick in src/main.ts, never from src/mcp/**; the approval page only restores", () => {
     const expire = "src/decision/policy/expire.ts";
     expect(closure(graph, files.filter(isMcp))).not.toContain(expire);
@@ -233,7 +279,7 @@ describe("architecture", () => {
     expect(reached.filter(forbidden)).toEqual([]);
   });
 
-  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/** and, for attest.ts alone, the ops app and rule_attest", () => {
+  it("AT2: src/decision/** outside policy/ is imported only by the decision route, the state port, src/approval/**, for attest.ts alone the ops app and rule_attest, and for the discard policy src/main.ts", () => {
     const importers = files.filter((file) => !isDecision(file) && (graph.get(file) ?? []).some(isPersonPath));
     // docs/memory.md §3: a state changes only on the decision path, through EntryStatePort. Its writer
     // changes only the owner fields of `details` and writes no decision, so it confirms nothing
@@ -241,7 +287,9 @@ describe("architecture", () => {
     // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
     // §17.6 V3c: so does rule_attest, after the person's own answer in the client (AT1).
     const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
-    expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file))).toEqual([]);
+    // D465: the composition root wires the discard policy (its attestation and its apply) and nothing else of the person path.
+    expect((graph.get("src/main.ts") ?? []).filter(isPersonPath).sort()).toEqual(["src/decision/discard-apply.ts", "src/decision/discard-attest.ts"]);
+    expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file) && file !== "src/main.ts")).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
     for (const attester of ["src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]) {
       expect((graph.get(attester) ?? []).filter(isPersonPath), attester).toEqual(["src/decision/attest.ts"]);
@@ -274,8 +322,14 @@ describe("architecture", () => {
       "src/memory/runtime.ts",
       // D393: the composition root runs the expiry tick, the only caller of expireProposals.
       "src/main.ts",
+      // D465: the discard policy's attestation and apply read its matching, a reader of the classification.
+      "src/decision/discard-attest.ts",
+      "src/decision/discard-apply.ts",
     ]);
     const importers = files.filter((file) => !isPolicy(file) && (graph.get(file) ?? []).some(isPolicy));
+    for (const discard of ["src/decision/discard-attest.ts", "src/decision/discard-apply.ts"]) {
+      expect((graph.get(discard) ?? []).filter(isPolicy), discard).toEqual(["src/decision/policy/discard-match.ts"]);
+    }
     // Structure's classifier reuses the pure secret scan only (AT1c); D434 (16.8 "note scanned"): the note of a sealed
     // operation passes the same scan, so `src/sealed/operations.ts` may reach `secrets.ts` and its ruleset, nothing else.
     const sealedOperations = "src/sealed/operations.ts";
@@ -408,8 +462,39 @@ describe("architecture", () => {
     expect(flatText(retract)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'superseded'/);
     expect(versionWriters).toContain(refresh);
     expect(filesContaining(writerOf("decision"))).not.toContain(refresh);
-    expect(flatText(trustRefresh)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'proposed', 'trust-refresh:reclassify'/);
+    // The copy names its reason as a parameter typed to the two marks of 0062 and 0066 (`CopyReason`).
+    expect(flatText(trustRefresh)).toMatch(/INSERT INTO rule_version \([^)]*\) SELECT [^;`]*'proposed', \?/);
+    expect(flatText(trustRefresh)).toMatch(/type CopyReason = "trust-refresh:reclassify" \| "policy-rerun:reclassify";/);
     expect(filesContaining(writerOf("decision"))).not.toContain(trustRefresh);
+    // approval-modes.md §2, third exception (D455): only the approval rerun asks for its mark and writes its journal.
+    const approvalRerun = "src/decision/policy/approval-rerun.ts";
+    expect(filesContaining(/policy-rerun:reclassify/).filter((file) => !isMigration(file))).toEqual([approvalRerun, trustRefresh]);
+    expect(flatText(approvalRerun)).toMatch(/const RERUN_REASON = "policy-rerun:reclassify";/);
+    for (const table of ["approval_rerun", "approval_rerun_adoption"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([approvalRerun]);
+    }
+    expect(filesContaining(writerOf("rule_version"))).not.toContain(approvalRerun);
+    expect(filesContaining(writerOf("decision"))).not.toContain(approvalRerun);
+    // D458: only the sample writes its draws and the releases of the brake, and it writes no decision.
+    const sampleWriter = "src/decision/policy/sample.ts";
+    for (const table of ["auto_sample", "auto_sample_item", "sample_brake_release"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([sampleWriter]);
+    }
+    expect(filesContaining(writerOf("decision"))).not.toContain(sampleWriter);
+    // D465: the person's writer of the policy, its attestation and revocation; the apply's journal; neither writes a
+    // decision or a version itself (the apply rejects through decide()).
+    const discardAttest = "src/decision/discard-attest.ts";
+    const discardApply = "src/decision/discard-apply.ts";
+    for (const table of ["discard_policy", "discard_policy_withdrawal", "discard_policy_attestation", "discard_policy_member", "discard_policy_revocation"]) {
+      expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([discardAttest]);
+    }
+    for (const table of ["discard_policy_run", "discard_policy_rejection"]) {
+      expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([discardApply]);
+    }
+    for (const writer of [discardAttest, discardApply, "src/decision/policy/discard-match.ts"]) {
+      expect(filesContaining(writerOf("decision")), writer).not.toContain(writer);
+      expect(filesContaining(writerOf("rule_version")), writer).not.toContain(writer);
+    }
 
     const decisionAllowed = new Set(["src/decision/decide.ts", adopt, retract]);
     expect(filesContaining(writerOf("decision")).filter((file) => !decisionAllowed.has(file) && !isMigration(file))).toEqual([]);
@@ -607,6 +692,8 @@ describe("architecture", () => {
         classifyMay(target) ||
         target === "src/log.ts" ||
         target === "src/trust/grounds.ts" ||
+        // D458: row 4b reads the sample brake, a reader of the trust layer.
+        target === "src/trust/sample.ts" ||
         target === "src/config/feeders.ts" ||
         [policy("classify"), policy("resolve"), policy("adopt"), policy("secrets")].includes(target),
       [policy("source-refresh")]: (target: string): boolean =>
@@ -615,6 +702,7 @@ describe("architecture", () => {
         target === "src/db/fts.ts" ||
         target === "src/db/passages.ts" ||
         target === "src/graph/links.ts" ||
+        target === "src/trust/sample.ts" ||
         [policy("classify"), policy("resolve"), policy("adopt"), policy("intake"), policy("secrets")].includes(target),
     };
     for (const [file, allowed] of Object.entries(cut)) {

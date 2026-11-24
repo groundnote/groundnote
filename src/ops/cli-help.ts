@@ -60,6 +60,36 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "Reads the open proposals of the scope again and adopts those a trust ground now carries (operator-self: your own text of a mail sighted in your Sent folder, which the quote-support judge found supported). Nothing else changes; the counts per reason say why the rest stays. At most 200 a run; when more remain, run it again with the --after it names.",
     examples: ["groundnote trust rerun acme", "groundnote trust rerun acme --after 812"],
   },
+  "approval rerun": {
+    usage: ["groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]"],
+    about:
+      "Classifies the open, never-decided proposals of the scope again under its current approval settings and adopts those whose outcome is now auto: a trust ground first, then the mode. Mandatory exceptions (also quote-support and quality-gate as raised at filing, quote-support until approval rejudge found the quote supported), open conflicts, commitments with a due date, classes set to review, a person's dismissed ask (for good) and the daily limit hold a proposal; the counts per basis say why. --dry-run stores nothing and names what the run would adopt. For the held proposals it also counts their reasons under the current ruleset (each exception and pattern, and those without an exception): a held proposal keeps its stored classification, so the approval page shows the old reasons until it is stored again. At most 200 a run; when more remain, run it again with the --after it names. After held daily-limit, run it again the next day from the start, without --after.",
+    examples: ["groundnote approval rerun acme --dry-run", "groundnote approval rerun acme --after 812 --json"],
+  },
+  "approval rejudge": {
+    usage: ["groundnote approval rejudge <scope> [--dry-run] [--after <seq>] [--json]"],
+    about:
+      "Asks the quote-support judge again for the open, never-decided proposals of the scope that carry the mandatory exception quote-support, with the window of today and the source's current version. A new supported lifts quote-support for that version; the run adopts nothing, a later approval rerun may. A quote from an attachment is never judged and stays held. At most 500 judge calls per scope and UTC day; the run halts while proposals wait for the live judge and once the grant service:quote-support spent half its monthly cap. A halt is named, exits 5 and shows in doctor (approval-rejudge). --dry-run calls no judge and stores nothing: it counts the windows (with context, quote alone, attachment) and the expected input tokens and USD. At most 200 a run; run it again with the --after it names.",
+    examples: ["groundnote approval rejudge acme --dry-run", "groundnote approval rejudge acme --after 812 --json"],
+  },
+  "approval brake": {
+    usage: ["groundnote approval brake release <scope> --as <email> --reason <text> [--json]"],
+    about:
+      "Releases the engaged sample brake of the scope: adoptions by mode or class start again until the next wrong verdict engages it. The brake engages when more than 20 % of at least 5 judged sample items of the last 28 days were wrong. --as names your own person grant with decide; an agent application's e-mail is refused. Refused while the brake is not engaged.",
+    examples: ['groundnote approval brake release acme --as anna@example.org --reason "checked the wrong ones, settings fixed"'],
+  },
+  "approval discard-policy": {
+    usage: [
+      "groundnote approval discard-policy draft <scope> [--source <id>]... [--source-kind <kind>] [--kind <kind>] [--extracted-before <YYYY-MM-DD>] [--json]",
+      "groundnote approval discard-policy list <scope> [--json]",
+      "groundnote approval discard-policy attest <scope> <id> --as <email> [--json]",
+      "groundnote approval discard-policy revoke <scope> <id> --as <email> [--json]",
+      "groundnote approval discard-policy apply <scope> [--dry-run] [--after <seq>] [--json]",
+    ],
+    about:
+      "A discard policy rejects held proposals whose first exception is volume under the current ruleset, never adopts. A draft rejects nothing; only the person attests it, in person at their own terminal (the scope typed) or on the approval page, after reading its dry run; the count they saw is checked again. It matches only proposals that existed at the attestation. The instance applies it on the hourly tick or with apply, in pages, under a daily limit; each rejection is a decision in the attesting person's name. revoke stops it.",
+    examples: ["groundnote approval discard-policy draft acme --source mail:<x@example.org>", "groundnote approval discard-policy attest acme 1 --as anna@example.org", "groundnote approval discard-policy apply acme --dry-run"],
+  },
   "entity resolve": { usage: ["groundnote entity resolve --scope <s> <name> [--type <t>] [--json]"], about: "Finds entities by name or alias. Resolve before create.", examples: ['groundnote entity resolve --scope acme "Sales North"'] },
   "entity list": { usage: ["groundnote entity list --scope <s> [--page <n>] [--json]"], about: "Lists the top-level entities of a scope.", examples: ["groundnote entity list --scope acme --page 2"] },
   "entity tree": { usage: ["groundnote entity tree <entity-id> [--depth <1-3>] [--page <n>] [--json]"], about: "Shows an entity with its children.", examples: ["groundnote entity tree acme-e0002 --depth 2"] },

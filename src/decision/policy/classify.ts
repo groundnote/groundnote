@@ -11,6 +11,7 @@ import {
 import type { Db } from "../../db/connection.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
+import { quoteSupportLifted } from "../../domain/quote-rejudge.js";
 import {
   allSegments,
   ensureReadings,
@@ -45,6 +46,9 @@ import {
   COMBINING_MARK,
   CONFUSABLE_SCRIPTS,
   DUPLICATE_COVERAGE,
+  foldLatin,
+  FOREIGN_LATIN_DOUBT,
+  FOREIGN_LATIN_LETTER,
   FOREIGN_LETTER,
   LOOKALIKE_SCRIPT_LETTER,
   LEGAL_KEYWORDS,
@@ -62,6 +66,8 @@ import {
   PD_PHONE_MIN_DIGITS,
   PD_PHONE_WORD,
   PD_PHONE_WORD_WINDOW,
+  NEAR_DOUBTS,
+  SOURCE_LINK_SKIPPED_DOUBTS,
   EXTERNAL_NEAR_HEAD_KINDS,
   EXTERNAL_NEAR_MAIL_LINES,
   EXTERNAL_NEAR_SEGMENTS,
@@ -72,6 +78,7 @@ import {
   SENDER_IGNORED_PATTERNS,
   SENSITIVE_IGNORED_PATTERNS,
   keywordIn,
+  keywordText,
   matchesOf,
   namesCredential,
   normalize,
@@ -91,6 +98,18 @@ import { oneOffAnchor } from "./one-off.js";
  * `source_auth`, the scope reads of §5.4 and the config. Returns ids only, never matched text.
  */
 
+/**
+ * The pattern id of a `commitment` whose `details.due` is a date, not `"none"` (#404): `resolve()` holds it for a person
+ * (row 4a), the exceptions page shows it. No mandatory exception, so a trust ground may still adopt it.
+ */
+export const DUE_PATTERN = "due@P";
+
+function hasDueDate(request: ProposalRequest): boolean {
+  if (request.kind !== "commitment") return false;
+  const due = (request.details as { due?: unknown } | null | undefined)?.due;
+  return typeof due === "string" && due !== "none";
+}
+
 /** Classes stored in `classification.classes`: the mandatory `payment` and the sensitive classes. */
 export type TouchedClass = "payment" | SensitiveClass;
 
@@ -107,6 +126,12 @@ export type DoubtId =
   | "attachment-unreadable"
   | "classifier-error";
 
+/** What a scan finds: a doubt, or `foreign-letter` raised by a Latin letter, which S counts only in N (r17). */
+type ScanDoubt = DoubtId | typeof FOREIGN_LATIN_DOUBT;
+
+/** The doubt a scan's finding is stored as. */
+const doubtOf = (found: ScanDoubt): DoubtId => (found === FOREIGN_LATIN_DOUBT ? "foreign-letter" : found);
+
 export interface Classification {
   ruleset: typeof RULESET;
   /** P only, in the order `payment`, then `SENSITIVE_CLASSES`. */
@@ -115,7 +140,8 @@ export interface Classification {
   exceptions: MandatoryException[];
   /**
    * Text pattern ids as `<id>@P` / `<id>@S`, then as `<id>@N` those of the window around the quote that decide
-   * `external-sensitive` (r12; none where the source counted whole), then the bare contradiction and doubt ids.
+   * `external-sensitive` (r12; none where the source counted whole), then the bare contradiction and doubt ids, then
+   * `one-off:<anchor>@P` and `DUE_PATTERN`.
    */
   patterns: string[];
   /** `<signal-id>@<field>` of the injection detector. */
@@ -133,11 +159,13 @@ export interface SourceFacts {
   texts: ScanText[];
   hasUnreadableAttachment: boolean;
   /**
-   * The source around every place of the quote (r12, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`;
-   * the injection scan and the doubts still read `texts`. Absent where the quote was located nowhere, or the search
-   * did not complete: then all of `texts` counts.
+   * The source around every place of the quote (r12, `EXTERNAL_NEAR_*`), which alone decides `external-sensitive`
+   * and, since r16, the `NEAR_DOUBTS` of S; the injection scan and the other doubts still read `texts`. Absent where
+   * the quote was located nowhere, or the search did not complete: then all of `texts` counts.
    */
   near?: ScanText[];
+  /** The stored link of the source (r16): a P `link` equal to it raises no `SOURCE_LINK_SKIPPED_DOUBTS`. */
+  link?: string | null;
 }
 
 export interface ClassifyContext {
@@ -234,21 +262,31 @@ const anyKeyword = (normalized: string, list: readonly string[]): boolean => lis
  */
 export function textPatterns(text: string, thresholdEur: number): Set<ClassPatternId> {
   const shaped = skeleton(text);
-  const normalized = normalizeSkeleton(shaped);
   const found = new Set<ClassPatternId>([...ibanPatterns(shaped), ...amountPatterns(shaped, thresholdEur)]);
   if (PAY_BIC.test(shaped)) found.add("pay-bic");
   if (PAY_ACCOUNT.test(shaped)) found.add("pay-account");
-  const wordStarts = ` ${normalized}`;
-  if (anyKeyword(normalized, PAY_KEYWORDS) || PAY_WORD_STARTS.some((stem) => wordStarts.includes(` ${stem}`)) || PAY_NET.test(normalized)) {
-    found.add("pay-kw");
-  }
   if (hasEmail(shaped)) found.add("pd-email");
   if (hasPhone(shaped)) found.add("pd-phone");
-  if (anyKeyword(normalized, PD_KEYWORDS)) found.add("pd-kw");
-  if (anyKeyword(normalized, LEGAL_KEYWORDS)) found.add("legal-kw");
-  if (anyKeyword(normalized, PRICE_KEYWORDS)) found.add("price-kw");
-  if (anyKeyword(normalized, ACCESS_KEYWORDS) || namesCredential(shaped)) found.add("access-kw");
+  for (const id of keywordPatterns(shaped)) found.add(id);
+  // r17: the keyword scan reads the Latin letters without a base folded besides (`Bankverbındung`).
+  const folded = foldLatin(shaped);
+  if (folded !== shaped) for (const id of keywordPatterns(folded)) found.add(id);
   return found;
+}
+
+/** The keyword families of §5.3 in one skeleton. */
+function keywordPatterns(shaped: string): ClassPatternId[] {
+  const normalized = normalizeSkeleton(shaped);
+  const keywords = keywordText(normalized);
+  const wordStarts = ` ${normalized}`;
+  const pay = anyKeyword(keywords, PAY_KEYWORDS) || PAY_WORD_STARTS.some((stem) => wordStarts.includes(` ${stem}`)) || PAY_NET.test(normalized);
+  return [
+    ...(pay ? (["pay-kw"] as const) : []),
+    ...(anyKeyword(keywords, PD_KEYWORDS) ? (["pd-kw"] as const) : []),
+    ...(anyKeyword(keywords, LEGAL_KEYWORDS) ? (["legal-kw"] as const) : []),
+    ...(anyKeyword(keywords, PRICE_KEYWORDS) ? (["price-kw"] as const) : []),
+    ...(anyKeyword(keywords, ACCESS_KEYWORDS) || namesCredential(shaped) ? (["access-kw"] as const) : []),
+  ];
 }
 
 /** A word with letters of two scripts that have Latin look-alikes (§5.1 `mixed-script`), linear. */
@@ -258,33 +296,47 @@ function hasMixedScriptWord(text: string): boolean {
 }
 
 /** The doubts one pattern-scanned text raises (§5.1, §5.3a, §5.3b): on its NFKC form, and on its skeleton. */
-function textDoubts(text: string): DoubtId[] {
+function textDoubts(text: string): ScanDoubt[] {
   const nfkc = text.normalize("NFKC");
   const shaped = skeleton(text);
   return [
     ...(NON_ASCII_DIGIT.test(nfkc) ? (["non-ascii-digits"] as const) : []),
     ...(hasMixedScriptWord(nfkc) ? (["mixed-script"] as const) : []),
     ...(COMBINING_MARK.test(nfkc) ? (["combining-mark"] as const) : []),
-    ...(FOREIGN_LETTER.test(shaped) ? (["foreign-letter"] as const) : []),
+    ...foreignLetters(shaped),
     ...(hasAmountInWords(shaped) ? (["amount-words"] as const) : []),
     ...(hasDigitRun(shaped) ? (["digit-run"] as const) : []),
   ];
 }
 
+const FOREIGN_LETTERS = new RegExp(FOREIGN_LETTER.source, "gu");
+
+/** `foreign-letter` for a letter of another script than Latin, `FOREIGN_LATIN_DOUBT` for one of the Latin script (r17). */
+function foreignLetters(shaped: string): ScanDoubt[] {
+  let latin = false;
+  let other = false;
+  for (const m of shaped.matchAll(FOREIGN_LETTERS)) {
+    if (FOREIGN_LATIN_LETTER.test(m[0])) latin = true;
+    else other = true;
+    if (latin && other) break;
+  }
+  return [...(other ? (["foreign-letter"] as const) : []), ...(latin ? ([FOREIGN_LATIN_DOUBT] as const) : [])];
+}
+
 /** A touched segment's label: S for the injection detector only (docs/feeders.md §14), a name is no finding. */
-const SPEAKER_LABEL = "speaker-label";
+export const SPEAKER_LABEL = "speaker-label";
 
 interface Scan {
   patterns: Set<ClassPatternId>;
   detector: Set<string>;
-  doubts: Set<DoubtId>;
+  doubts: Set<ScanDoubt>;
 }
 
 /** What one text yields whatever field it stands in: ids only, so the memo keeps no content. */
 interface TextFindings {
   detector: readonly string[];
   patterns: readonly ClassPatternId[];
-  doubts: readonly DoubtId[];
+  doubts: readonly ScanDoubt[];
 }
 
 /** Below this the hash costs about what the scan does. */
@@ -335,7 +387,7 @@ function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolea
   return found;
 }
 
-function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean): Scan {
+function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean, skippedDoubts?: (field: string) => readonly string[]): Scan {
   const result: Scan = { patterns: new Set(), detector: new Set(), doubts: new Set() };
   for (const entry of texts) {
     const { field, text } = entry;
@@ -344,9 +396,19 @@ function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: bo
     for (const id of found.detector) result.detector.add(`${id}@${field}`);
     const ignored: readonly ClassPatternId[] = field === "sender" ? SENDER_IGNORED_PATTERNS : [];
     for (const id of found.patterns) if (!ignored.includes(id)) result.patterns.add(id);
-    for (const doubt of found.doubts) result.doubts.add(doubt);
+    const skipped = skippedDoubts?.(field) ?? [];
+    for (const doubt of found.doubts) if (!skipped.includes(doubt)) result.doubts.add(doubt);
   }
   return result;
+}
+
+/**
+ * The doubts of S (r16, issue #410): `NEAR_DOUBTS` from the window N where there is one, every other doubt from all of S;
+ * since r17 a Latin `foreign-letter` is one of them.
+ */
+function sourceDoubts(whole: Scan, window: Scan | null): ReadonlySet<DoubtId> {
+  const found = window === null ? [...whole.doubts] : [...[...whole.doubts].filter((d) => !NEAR_DOUBTS.includes(d)), ...[...window.doubts].filter((d) => NEAR_DOUBTS.includes(d))];
+  return new Set(found.map(doubtOf));
 }
 
 /** Text doubts in a fixed order: a scan's doubts carry no order of their own. */
@@ -379,12 +441,14 @@ export function classifyFacts(
   const config = approval ?? DEFAULTS;
   const sender = classifySender(source.sender, senderConfig(config, request.scope));
   const external = sender.sender === "external";
-  const p = scan(proposalTexts(request), config.amount_threshold_eur, true);
+  const storedLink = request.source.link !== null && request.source.link === source.link;
+  const p = scan(proposalTexts(request), config.amount_threshold_eur, true, (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []));
   const s = scan(source.texts, config.amount_threshold_eur, external);
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);
-  const windowPatterns = source.near === undefined ? [] : ordered(scan(source.near, config.amount_threshold_eur, external).patterns);
+  const nearScan = source.near === undefined ? null : scan(source.near, config.amount_threshold_eur, external);
+  const windowPatterns = nearScan === null ? [] : ordered(nearScan.patterns);
   const nearPatterns = source.near === undefined ? sPatterns : windowPatterns;
   const touched = new Set(pPatterns.map(classOf));
   const classes = (["payment", ...SENSITIVE_CLASSES] as const).filter((c) => touched.has(c));
@@ -394,7 +458,9 @@ export function classifyFacts(
     ...(request.supersedes === null ? [] : (["contra-supersedes"] as const)),
     ...contradictions.filter((c) => c !== "contra-supersedes"),
   ];
-  const doubts: DoubtId[] = TEXT_DOUBTS.filter((d) => p.doubts.has(d) || s.doubts.has(d));
+  const sDoubts = sourceDoubts(s, nearScan);
+  const pDoubts = new Set([...p.doubts].map(doubtOf));
+  const doubts: DoubtId[] = TEXT_DOUBTS.filter((d) => pDoubts.has(d) || sDoubts.has(d));
   if (external && source.hasUnreadableAttachment) doubts.push("attachment-unreadable");
 
   const detector = [...p.detector, ...s.detector];
@@ -423,6 +489,7 @@ export function classifyFacts(
       ...contra,
       ...doubts,
       ...(oneOff === null ? [] : [`one-off:${oneOff}@P`]),
+      ...(hasDueDate(request) ? [DUE_PATTERN] : []),
     ],
     detector,
     sender: sender.sender,
@@ -438,6 +505,7 @@ interface SourceRow {
   title: string | null;
   sender: string | null;
   excerpt: string | null;
+  link: string | null;
 }
 
 type LabelledSegment = WindowSegment & { speaker: string | null };
@@ -490,7 +558,7 @@ export class SourceReads {
 
   stored(): NonNullable<SourceReads["held"]> {
     if (this.held !== undefined) return this.held;
-    const row = this.db.prepare("SELECT kind, feeder, version, title, sender, excerpt FROM current_source WHERE id = ?").get(this.id) as SourceRow | undefined;
+    const row = this.db.prepare("SELECT kind, feeder, version, title, sender, excerpt, link FROM current_source WHERE id = ?").get(this.id) as SourceRow | undefined;
     if (row === undefined) throw new Error("source-missing");
     const texts: ScanText[] = [];
     if (row.title !== null) texts.push({ field: "title", text: row.title });
@@ -577,6 +645,7 @@ export function readSourceFacts(db: Db, request: ProposalRequest, given?: Source
     sender: senderFactsOf(db, row, source.id, speakers),
     texts: [...texts, ...spoken, ...attachments],
     hasUnreadableAttachment: unreadable,
+    link: row.link,
     ...(near === undefined ? {} : { near: [...nearHead(row.kind, texts), ...near] }),
   };
 }
@@ -751,9 +820,48 @@ function guarded(evaluate: () => Classification): Classification {
 
 /** §5 for a proposal already stored as `context.ruleId` (inside the intake transaction). */
 export function classify(db: Db, request: ProposalRequest, context: ClassifyContext): Classification {
-  return guarded(() =>
-    classifyFacts(request, readSourceFacts(db, request, context.reads), readContradictions(db, request, context), context.approval, readMemoryFacts(db, request, context)),
-  );
+  return classifyRead(db, request, context).classification;
+}
+
+/** A classification with the request and the source facts it read; `facts` null where reading them threw. */
+export interface ClassifiedRead {
+  classification: Classification;
+  request: ProposalRequest;
+  facts: SourceFacts | null;
+}
+
+/** `classify`, handing out what it read: the approval rerun counts the sites of the doubts on it (D466) without reading the source again. */
+export function classifyRead(db: Db, request: ProposalRequest, context: ClassifyContext): ClassifiedRead {
+  const read: { facts: SourceFacts | null } = { facts: null };
+  const classification = guarded(() => {
+    read.facts = readSourceFacts(db, request, context.reads);
+    return classifyFacts(request, read.facts, readContradictions(db, request, context), context.approval, readMemoryFacts(db, request, context));
+  });
+  return { classification, request, facts: read.facts };
+}
+
+/**
+ * Mandatory exceptions a later classification cannot compute again (approval-modes.md §5.4): the quote judge's verdict,
+ * raised once when the proposal was settled (`quote-support`), and a red quality gate at that time (`quality-gate`).
+ * A proposal held for either stays with a person (#404 part a), whatever a re-classification finds; `quote-support` only
+ * until the judge, asked again by `approval rejudge`, answers `supported` for the rule's and its source's current version
+ * (D470).
+ */
+const KEPT_EXCEPTIONS: readonly MandatoryException[] = ["quality-gate", "quote-support"];
+
+/**
+ * `classification` with the kept exceptions of every earlier classification of the rule added, in the order of
+ * `MANDATORY_EXCEPTIONS`. Every re-classification of an open proposal reads through it: the trust follow-up, the approval
+ * rerun (D455) and step 3b of the source refresh. A newer answer of the rejudge lifts `quote-support` (D470); it carries
+ * no trust ground, which reads only `quote_supported`.
+ */
+export function withKeptExceptions(db: Db, ruleId: string, classification: Classification): Classification {
+  const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ?").pluck().all(ruleId) as string[];
+  const kept = new Set(stored.flatMap((row) => (JSON.parse(row) as string[]).filter((e): e is MandatoryException => (KEPT_EXCEPTIONS as readonly string[]).includes(e))));
+  if (kept.has("quote-support") && quoteSupportLifted(db, ruleId)) kept.delete("quote-support");
+  if (kept.size === 0) return classification;
+  const raised = new Set<MandatoryException>([...classification.exceptions, ...kept]);
+  return { ...classification, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)) };
 }
 
 /**

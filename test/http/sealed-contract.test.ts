@@ -15,7 +15,7 @@ import { parseAgeHeader, type AgeStanza } from "../../src/sealed/age-header.js";
 import { CALLER_PART_MAX_BYTES, CallerStore } from "../../src/sealed/caller-store.js";
 import { canonicalJson, encryptionRecipients, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs, sealingHead } from "../../src/sealed/chain-store.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, RESEAL_BLOB_PATH, RESEAL_END, RESEAL_END_PATH, RESEAL_MAP, RESEAL_START, RESEAL_START_PATH, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, ReleaseTask, RESEAL_BLOB_PATH, RESEAL_END, RESEAL_END_PATH, RESEAL_MAP, RESEAL_START, RESEAL_START_PATH, sha256Hex, SpawnBudget, StrangerChecks, type ChannelGate } from "../../src/sealed/channel.js";
 import type { RecipientSet } from "../../src/sealed/statements.js";
 import { sealEnvelope } from "../../src/sealed/envelope.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
@@ -338,7 +338,7 @@ function channel(w: World, options: { locked?: readonly string[] } = {}): Channe
       const key = known.get(id);
       return key === undefined ? undefined : { auth_key: key, revoked: false };
     },
-    nonces: new NonceWindow(), budget: new SpawnBudget(), verify: verifySshSignature, now: () => w.clock.now, startedAt: new Date(NOW.getTime() - 60 * 60_000), chainKeys: () => new Set(),
+    nonces: new NonceWindow(), strangers: new StrangerChecks(), budget: new SpawnBudget(), verify: verifySshSignature, now: () => w.clock.now, startedAt: new Date(NOW.getTime() - 60 * 60_000), chainKeys: () => new Set(),
   };
   const opened = (scope: string): ReturnType<World["stores"]["scopes"]["open"]> => {
     if (options.locked?.includes(scope) === true) throw new ScopeLockedError(scope, "quick-check-failed");

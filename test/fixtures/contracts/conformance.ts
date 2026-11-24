@@ -205,7 +205,7 @@ export function proposalPortContract(make: (judge: QuoteSupportPort) => Proposal
       const judge = await judged((port, id) => {
         port.storeSegments(id, SEGMENTS);
       }, proposal);
-      expect(judge.requests).toEqual([{ from: "segments", window: SEGMENTS, scope: SCOPE, statement: proposal.body.statement }]);
+      expect(judge.requests).toEqual([{ from: "segments", window: SEGMENTS, scope: SCOPE, statement: proposal.body.statement, stillSendable: expect.any(Function) as unknown }]);
     });
 
     it("sends the quote alone for a source without segments", async () => {
@@ -262,7 +262,7 @@ export function proposalPortContract(make: (judge: QuoteSupportPort) => Proposal
       const judge = await judged((port, id) => {
         port.storeAttachment(id);
       }, proposal);
-      expect(judge.requests).toEqual([{ from: "attachment", scope: SCOPE, statement: proposal.body.statement }]);
+      expect(judge.requests).toEqual([{ from: "attachment", scope: SCOPE, statement: proposal.body.statement, stillSendable: expect.any(Function) as unknown }]);
     });
 
     it("a secret in the statement or the quote leaves no waiting row and never reaches the judge", async () => {
@@ -305,7 +305,7 @@ export function proposalPortContract(make: (judge: QuoteSupportPort) => Proposal
       await port.settle(ref, 1);
       const [first, second] = judge.requests;
       expect(judge.requests).toHaveLength(2);
-      expect(second).toEqual(first);
+      expect(second).toEqual({ ...first, stillSendable: expect.any(Function) as unknown });
     });
 
     it.each(UNANSWERED)("keeps waiting while the judge says %s just under the window, and goes to a person at its end", async (name) => {
@@ -1108,8 +1108,9 @@ export function quoteSupportPortContract(make: Make<QuoteSupportSubject>): void 
     from: "segments",
     window: "Bernd: Die Preisliste schicke ich bis Freitag an den Einkauf.",
     statement: "Bernd schickt die Preisliste bis Freitag an den Einkauf.",
+    stillSendable: () => true,
   };
-  const attachment: QuoteSupportRequest = { scope: SCOPE, from: "attachment", statement: question.statement };
+  const attachment: QuoteSupportRequest = { scope: SCOPE, from: "attachment", statement: question.statement, stillSendable: question.stillSendable };
 
   describe("QuoteSupportPort contract", () => {
     it("is off until a scope is switched on: nothing is judged", async () => {
@@ -1132,9 +1133,16 @@ export function quoteSupportPortContract(make: Make<QuoteSupportSubject>): void 
     it("judges a window of the quote alone", async () => {
       const port = await make();
       port.switchOn(SCOPE);
-      const request: QuoteSupportRequest = { scope: SCOPE, from: "quote", window: QUOTE, statement: question.statement };
+      const request: QuoteSupportRequest = { scope: SCOPE, from: "quote", window: QUOTE, statement: question.statement, stillSendable: question.stillSendable };
       expect(QuoteSupportVerdict.parse(await port.judge(request)).support).not.toBe("not-judged");
       expect(port.requests).toEqual([request]);
+    });
+
+    it("answers not-judged/failed and sends nothing where stillSendable says no (D471)", async () => {
+      const port = await make();
+      port.switchOn(SCOPE);
+      expect(await port.judge({ ...question, stillSendable: () => false })).toEqual({ support: "not-judged", reason: "failed" });
+      expect(port.requests).toEqual([]);
     });
 
     it("answers not-judged/attachment for an attachment, and no window goes along", async () => {
@@ -1234,15 +1242,27 @@ export function handoffPortContract(make: (target: HandoffConnector | null) => H
   });
 }
 
-export function relationJudgeContract(make: (verdict: RelationVerdict) => RelationJudgePort | Promise<RelationJudgePort>): void {
+/** The relation judge, and what left the server to be judged. */
+export interface RelationJudgeSubject extends RelationJudgePort {
+  readonly requests: readonly unknown[];
+}
+
+export function relationJudgeContract(make: (verdict: RelationVerdict) => RelationJudgeSubject | Promise<RelationJudgeSubject>): void {
   const request: RelationRequest = {
     scope: SCOPE,
     link_type: "fulfils",
     from: { ref: "rule/acme-0003@1", statement: "Bernd hat die Preisliste an den Einkauf geschickt." },
     to: { ref: COMMITMENT, statement: QUOTE },
+    stillSendable: () => true,
   };
 
   describe("RelationJudgePort contract", () => {
+    it("answers not-judged/failed and sends nothing where stillSendable says no (D472)", async () => {
+      const judge = await make({ relation: "agrees", confidence: 0.9 });
+      expect(await judge.judge({ ...request, stillSendable: () => false })).toEqual({ relation: "not-judged", reason: "failed" });
+      expect(judge.requests).toEqual([]);
+    });
+
     it.each(fixtures("extraction/relation-verdict").valid.map((f) => f.name))("answers the verdict %s in its shape", async (name) => {
       const verdict = validFixture("extraction/relation-verdict", name, RelationVerdict);
       const answer = RelationVerdict.parse(await (await make(verdict)).judge(request));

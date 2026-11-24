@@ -93,7 +93,8 @@ export class FakeProposalPort implements ProposalPort {
   }
 
   private async apply(ref: EntryRef, proposal: EntryProposal, waitedHours: number): Promise<ProposalResult> {
-    const verdict = await this.judge.judge({ ...this.windowOf(proposal), scope: proposal.scope, statement: proposal.body.statement });
+    // The fake keeps no tombstones: nothing it holds can be erased while the judge waits.
+    const verdict = await this.judge.judge({ ...this.windowOf(proposal), scope: proposal.scope, statement: proposal.body.statement, stillSendable: () => true });
     const effect = quoteSupportEffect(verdict, waitedHours);
     if (effect === "wait") {
       this.waiting.set(ref, proposal);

@@ -1,10 +1,10 @@
 import { performance } from "node:perf_hooks";
 import { jevAllowed } from "../config/memory/index.js";
-import type { Config } from "../config/file.js";
+import { agentEmailsOf, type Config } from "../config/file.js";
 import type { HandoffConnectorConfig, IngestConnectorConfig } from "../config/memory/connectors.js";
 import type { IngestConnector, LinkConnector } from "../contracts/connector.js";
 import type { RelationVerdict } from "../contracts/extraction.js";
-import type { EntryProposal, EntryReadPort, HandoffPort, KindRenderers, KnowledgeReadPort, QualityGatePort, RelationJudgePort, RelationRequest } from "../contracts/ports.js";
+import type { EntryProposal, EntryReadPort, HandoffPort, KindRenderers, KnowledgeReadPort, QualityGatePort, QuoteSupportPort, RelationJudgePort, RelationRequest } from "../contracts/ports.js";
 import { paperlessClient, withPaperlessText } from "../attachments/paperless.js";
 import type { FeederSecrets } from "../config/feeders.js";
 import { clickupHandoff } from "../connectors/clickup/handoff.js";
@@ -27,7 +27,7 @@ import { RULESET } from "../decision/policy/ruleset.js";
 import { parseRuleRef, ruleRef } from "../domain/ids.js";
 import { KindsProposalPort } from "../domain/kinds/proposal-port.js";
 import { KindsEntryReadPort } from "../domain/kinds/read-port.js";
-import { JevRelationJudge, type JevAsk as RelationAsk } from "../domain/kinds/relation-judge.js";
+import { JevRelationJudge, type JevAsk as RelationAsk, type JevAskFailure } from "../domain/kinds/relation-judge.js";
 import { kindRenderers } from "../domain/kinds/render.js";
 import { KindsEntryStatePort } from "../domain/kinds/state-port.js";
 import { searchSettings } from "../domain/rules.js";
@@ -48,6 +48,7 @@ import { errorClass } from "../extraction/jobs.js";
 import { ModelRunner } from "../extraction/runner.js";
 import { batchClient as batchClientOf, internalModel } from "./models.js";
 import { duplicateCandidates } from "../search/duplicates.js";
+import type { JevFailure } from "../search/rerank/jev-client.js";
 import type { RerankStage } from "../search/rerank/stage-c.js";
 import { searchOutputOf, type SearchOutput } from "../search/search.js";
 import { askHeld, RelationSettler } from "../structure/policy/relation.js";
@@ -122,6 +123,8 @@ export interface MemoryRuntime {
   extractionSettings: ExtractionSettings;
   /** `jev_uses` of the scope holds `support`: a proposal waits for the judge before the policy decides. */
   supportOn(scope: string): boolean;
+  /** The quote-support judge `settle` asks; the approval rejudge asks the same one again (D470). */
+  supportJudge: QuoteSupportPort;
   /** `releaseLinksAt` for an adoption without a person (intake, source refresh, settle), D309. */
   release: ReleaseLinks;
   /** The intake context of an agent surface, with the gate and `release`; `hold` comes from {@link MemoryRuntime.supportOn}. */
@@ -147,6 +150,7 @@ function supportAsk(rerank: RerankStage | null, log: Logger): SupportAsk {
         items: [{ statement: input.item }],
         deadline: input.deadline,
         signal: input.signal,
+        stillSendable: input.stillSendable,
       });
       if (metered.state === "stopped") return { ok: false, reason: metered.outcome.state === "budget" ? "budget" : "failed" };
       if (!metered.result.ok) {
@@ -157,6 +161,11 @@ function supportAsk(rerank: RerankStage | null, log: Logger): SupportAsk {
       return score === undefined ? { ok: false, reason: "failed" } : { ok: true, score };
     },
   };
+}
+
+function relationFailure(reason: JevFailure): JevAskFailure {
+  if (reason === "timeout" || reason === "withdrawn") return reason;
+  return "http";
 }
 
 /** The relation judge's `ask` names no scope, so it is bound to one per request. */
@@ -171,9 +180,10 @@ function relationAsk(rerank: RerankStage | null, scope: string): RelationAsk {
         items: input.items.map((type) => ({ link_type: type })),
         deadline: input.deadline,
         signal: input.signal,
+        stillSendable: input.stillSendable,
       });
       if (metered.state === "stopped") return { ok: false, reason: metered.outcome.state === "budget" ? "budget" : "network" };
-      if (!metered.result.ok) return { ok: false, reason: metered.result.reason === "timeout" ? "timeout" : "http" };
+      if (!metered.result.ok) return { ok: false, reason: relationFailure(metered.result.reason) };
       return { ok: true, scores: metered.result.scores };
     },
   };
@@ -381,9 +391,9 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const search = searchSettings(config);
   const supportOn = (scope: string): boolean => jevAllowed(config.memory, scope, "support");
   const judge = new QuoteSupportJudge({ memory: config.memory, ask: supportAsk(deps.rerank, log), log, now: () => performance.now() });
-  const release: ReleaseLinks = (db, ref, at) => {
+  const release: ReleaseLinks = (db, ref, at, quiet) => {
     const scope = parseRuleRef(ref)?.scope;
-    if (scope !== undefined) releaseLinksAt(db, { approval: config.approval, scope, now: at, zone: config.zone, log }, ref);
+    if (scope !== undefined) releaseLinksAt(db, { approval: config.approval, scope, now: at, zone: config.zone, log: quiet ?? log }, ref);
   };
   const context = (grantId: string, canRead: boolean): IntakeContext => ({
     channel: "mcp",
@@ -396,6 +406,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     feeders: config.feeders,
     log,
     release,
+    agentEmails: agentEmailsOf(config),
   });
   const proposals = new KindsProposalPort({
     open,
@@ -504,6 +515,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     tick,
     extractionSettings,
     supportOn,
+    supportJudge: judge,
     gated: <C extends object>(intake: C): C & { gate: QualityGatePort; release: ReleaseLinks } => ({ ...intake, gate, release }),
     release,
   };

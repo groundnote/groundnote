@@ -47,25 +47,29 @@ function proposal(kind: EntryKind): EntryProposal {
 }
 
 /** One scope per kind, so no fixture contradicts another; mode autonomous, quote support on. */
-async function measure(verdict: QuoteSupportVerdict): Promise<AutonomyMeasure> {
-  let adopted = 0;
+async function measure(verdict: QuoteSupportVerdict): Promise<{ measured: AutonomyMeasure; held: EntryKind[] }> {
+  const held: EntryKind[] = [];
   for (const kind of ENTRY_KINDS as readonly EntryKind[]) {
     const port = kindsPort({ db: scopeWithMail(), judge: { judge: () => Promise.resolve(verdict) } });
     const waiting = await port.propose(proposal(kind));
     if (waiting.outcome !== "waiting") throw new Error(`${kind}: ${waiting.outcome}`);
     const settled = await port.settle(waiting.ref, 0);
-    if (settled.outcome === "created" && settled.status === "confirmed") adopted += 1;
+    if (settled.outcome !== "created" || settled.status !== "confirmed") held.push(kind);
   }
   const proposals = ENTRY_KINDS.length;
-  return AutonomyMeasure.parse({ package: "kinds", proposals, adopted_without_person: adopted, rate: adopted / proposals, precision: null, measured_at: NOW.toISOString() });
+  const adopted = proposals - held.length;
+  return { measured: AutonomyMeasure.parse({ package: "kinds", proposals, adopted_without_person: adopted, rate: adopted / proposals, precision: null, measured_at: NOW.toISOString() }), held };
 }
 
 describe("autonomy rate of package kinds (AutonomyMeasure)", () => {
-  it("adopts every kind without a person when the deterministic checks and quote support pass", async () => {
-    expect(await measure({ support: "supported", confidence: 0.9 })).toMatchObject({ proposals: 8, adopted_without_person: 8, rate: 1 });
+  it("adopts every kind without a person when the deterministic checks and quote support pass, but a commitment with a due date (#404)", async () => {
+    // The contract's commitment has a due date: a deadline needs a person (row 4a of resolve()).
+    const { measured, held } = await measure({ support: "supported", confidence: 0.9 });
+    expect(held).toEqual(["commitment"]);
+    expect(measured).toMatchObject({ proposals: 8, adopted_without_person: 7, rate: 0.875 });
   });
 
   it("adopts nothing the judge only partly supports", async () => {
-    expect(await measure({ support: "partial", confidence: 0.6 })).toMatchObject({ proposals: 8, adopted_without_person: 0, rate: 0 });
+    expect((await measure({ support: "partial", confidence: 0.6 })).measured).toMatchObject({ proposals: 8, adopted_without_person: 0, rate: 0 });
   });
 });

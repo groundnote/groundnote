@@ -21,11 +21,21 @@ itself. The mode can be set globally (`approval.mode`) and per scope (`approval.
 Classification runs in every mode, so the logs and the exceptions page are complete. The first matching rule wins:
 
 1. A secret in the proposal (API key, password and similar): refused with `422 secret-detected`. Nothing is stored.
-2. A **mandatory exception**: held for a person, in every mode.
-3. Mode `manual`: held.
-4. A touched sensitive class set to `review`: held.
-5. The scope reached `max_auto_per_day` today: held, reason `daily-limit`.
-6. Otherwise: adopted automatically and marked as auto-adopted in every answer.
+2. A **mandatory exception**: held for a person, in every mode. A trust ground you switched on for the scope comes
+   next and may adopt.
+3. An **open conflict**: another statement of the scope disagrees (a `contradicts` link, another value for the same
+   key). Held, reason `contradiction`, basis `open-conflict`.
+4. Mode `manual`: held.
+5. A touched sensitive class set to `review`: held.
+6. A **commitment with a due date**: held, reason `mode`, basis `mode-hold:due`. A deadline needs a person; this is
+   fixed and cannot be configured.
+7. The scope reached `max_auto_per_day` today: held, reason `daily-limit`.
+8. Otherwise: adopted automatically and marked as auto-adopted in every answer.
+
+An agent reads every statement adopted without a person (by the mode or a trust ground) as `confirmed` with the basis
+`policy`, `operator_self` or `two_sources`, after the ones a person confirmed, with the line `trust: confirmed without a
+person (<basis>)` before it. Only a statement a person confirmed is the basis for money, a deadline or an action with
+effect outside.
 
 **Sensitive classes** you can set per scope: `personal-data`, `legal`, `pricing`.
 In `classified` and `manual` they default to `review`. In `autonomous` they default to `auto`.
@@ -40,8 +50,34 @@ The class `access` is a mandatory exception, so it cannot be set.
 (too many entries from one source), `quality-gate`, `quote-support` and `one-off` (a rule that names a near date).
 The full list and triggers: [Approval modes](../approval-modes.md) section 5.4.
 
-A proposal that was held is never adopted later by the program, not the next day and not after a config change.
-Only a person decides it.
+A proposal that was held is not adopted later by the program on its own, not the next day and not after a config
+change. Three things read it again: a new version of its source, the trust follow-up (`groundnote trust rerun`) and,
+after you switched a scope from `manual` to `autonomous` or `classified`, the approval rerun on your call
+(`groundnote approval rerun <scope>`, [D455](../abweichungen.md)). The rerun adopts what the scope's current settings now
+adopt, under every hold above: a mandatory exception, also one the quote judge or the quality gate raised when the
+proposal came in, an open conflict, a commitment with a due date, a class set to `review`, a request you dismissed (for
+good, also after the source changed) and the daily limit. Run it with `--dry-run` first; it stores nothing and names
+what a run would adopt. Set `proposal_ttl_days` to `null` before you switch the mode, so the backlog does not expire
+first. When a run stops at the daily limit, run it again from the start the next day, without `--after`.
+
+A proposal of the extraction that the quote judge held for `quote-support` before its window showed a forwarded or
+quoted mail in context can be asked again: `groundnote approval rejudge <scope> --dry-run` names how many would be asked
+and what that costs, without asking; the same without `--dry-run` asks ([D470](../abweichungen.md)). Each proposal is
+asked once per version of it and its source. A `supported` answer lifts only that exception, adopts nothing and gives
+no trust ground: run `groundnote approval rerun <scope> --dry-run` afterwards. A quote from an attachment and a proposal
+an agent made stay with you; the answer counts the latter as `skipped_not_extraction`. The rejudge stops at 500 judge calls per scope and day, at half the monthly cap of
+the grant `service:quote-support`, and while new proposals wait for the judge; it then exits 5, names the reason and
+where to go on, and `groundnote doctor` shows the line `approval-rejudge` in yellow until a run ends without a stop.
+
+Every Monday the program draws up to `approval.auto_sample.size` (default 10) statements per scope that it adopted
+without you in the week before ([D458](../abweichungen.md)). They appear under "Auto-adopted sample" on the requests
+page (`/approval/asks?scope=<scope>`): "Right" keeps a statement, "Wrong" revokes it with a reason. Only your own
+decision counts as a verdict, also a spoken yes that ends in a confirmation by your person grant; an agent cannot judge.
+When more than 20 % of at least 5 judged statements of the last 28 days were wrong, the brake engages: nothing is
+adopted by mode or class until you, the operator, in person at your own terminal, release it with
+`groundnote approval brake release <scope> --as <your email> --reason <text>`; it asks you to type the scope. The brake
+does not run out when the wrong statements are older than 28 days; it holds until you release it. Your own mails and two independent sources still adopt. `groundnote doctor` shows `approval-brake` in
+red while the brake holds and `approval-sample` in yellow while a statement waits longer than 14 days for your verdict.
 
 ## Settings
 

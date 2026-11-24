@@ -9,6 +9,7 @@ import { HolderError, type ReleaseBlock } from "../../src/holder/config.js";
 import type { EventInput } from "../../src/holder/event-schema.js";
 import { BoundedOnce } from "../../src/holder/events.js";
 import { OUTCOME_SPOOL, OUTCOMES_PATH } from "../../src/holder/outcomes.js";
+import { REPORT_SPOOL } from "../../src/holder/reports.js";
 import { HeldRevocations } from "../../src/holder/revocations.js";
 import { endRun, POLL_MS, releaseWiring, requestLoop, runEnd, type ReleaseWiring } from "../../src/holder/run.js";
 import { readSpool, SerialWriter, type OpenedState } from "../../src/holder/state.js";
@@ -331,7 +332,7 @@ describe("the end of a run (w25, S3 of the 4i-6a security review)", () => {
     expect(own.signal.reason).toMatchObject({ code: "sealed-holder-run-ended" });
   });
 
-  it("a report cut by the run's end leaves the delivery and its event: reported false, sealed-release-unreported", async () => {
+  it("a report cut by the run's end leaves the delivery and keeps the report in its spool for the next run, without an event (issue #411)", async () => {
     const e = await endpoint();
     const f = await host();
     let reporting!: () => void;
@@ -358,8 +359,9 @@ describe("the end of a run (w25, S3 of the 4i-6a security review)", () => {
     await reported;
     // A bare abort, as SIGTERM gives it to `run`.
     outer.abort();
-    expect(await releasing).toEqual({ verdict: "released", delivery: { delivered: true, at: expect.any(String) as string }, reported: false });
-    expect(l.events.map((event) => event.code)).toEqual(["sealed-release", "sealed-release-unreported"]);
+    expect(await releasing).toEqual({ verdict: "released", delivery: { delivered: true, at: expect.any(String) as string }, report: "spooled" });
+    expect(l.events.map((event) => event.code)).toEqual(["sealed-release"]);
+    expect(readSpool(l.state.dir, REPORT_SPOOL)).toHaveLength(1);
   });
 
   it("the run's end while a frame is sent: the loop ends before the lock goes, and the outcome stays in the spool", async () => {

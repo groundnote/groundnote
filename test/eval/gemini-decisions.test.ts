@@ -67,7 +67,7 @@ async function run(script: readonly Reply[], opts: { timeoutMs?: number; judge?:
   const statuses: number[] = [];
   const now = (): number => performance.now();
   const client = geminiClient({ apiKey: KEY, judge: opts.judge ?? "relevance", fetch: gemini.fetch, now, onRequest: (t) => requests.push(t), onStatus: (s) => statuses.push(s) });
-  const result: JevResult = await client.score({ query: QUERY, statements: RULES, deadline: now() + (opts.timeoutMs ?? 5000), signal: new AbortController().signal });
+  const result: JevResult = await client.score({ query: QUERY, statements: RULES, deadline: now() + (opts.timeoutMs ?? 5000), signal: new AbortController().signal, stillSendable: () => true });
   return { result, calls: gemini.calls, requests, statuses };
 }
 
@@ -150,7 +150,7 @@ describe("geminiClient", () => {
     const client = geminiClient({ apiKey: KEY, judge: "relevance", fetch: gemini.fetch, now: () => performance.now() });
     const controller = new AbortController();
     controller.abort();
-    const result = await client.score({ query: QUERY, statements: RULES, deadline: performance.now() + 5000, signal: controller.signal });
+    const result = await client.score({ query: QUERY, statements: RULES, deadline: performance.now() + 5000, signal: controller.signal, stillSendable: () => true });
     expect(result).toMatchObject({ ok: false, reason: "timeout" });
     expect(gemini.calls).toHaveLength(0);
   });

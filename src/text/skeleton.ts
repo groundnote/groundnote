@@ -105,6 +105,40 @@ export function foldLookalikes(text: string): string {
 }
 
 /**
+ * Ruleset `r17`: Latin letters that no decomposition gives a base letter, mapped to the base letter they read as (the
+ * Latin part of the UTS #39 confusables: `ı ł ø đ ħ ŧ ĸ ŋ ɑ ɡ`, the small capitals `ᴀ ʙ ᴄ …`) or to their usual
+ * transliteration (`æ→ae`, `œ→oe`, `ð→d`, `þ→th`). The skeleton keeps them, so `foreign-letter` still sees them; only the
+ * injection detector and the keyword scan read them folded besides (`ıgnore`, `Bankverbındung`).
+ */
+export const LATIN_FOLDS: Readonly<Record<string, string>> = {
+  ı: "i", ȷ: "j", ł: "l", Ł: "L", ø: "o", Ø: "O", đ: "d", Đ: "D", ð: "d", Ð: "D", þ: "th", Þ: "Th", æ: "ae", Æ: "Ae", œ: "oe", Œ: "Oe",
+  ħ: "h", Ħ: "H", ŧ: "t", Ŧ: "T", ĸ: "k", ŋ: "n", Ŋ: "N", ɑ: "a", Ɑ: "A", ɡ: "g", Ɡ: "G", ɩ: "i", Ɩ: "I", ƒ: "f", Ƒ: "F",
+  ə: "e", Ə: "E", ɛ: "e", Ɛ: "E", ɔ: "o", Ɔ: "O",
+  // Small capitals, and the capital of the small capital I
+  "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "Ɪ": "I",
+  "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ꞯ": "q", "ʀ": "r",
+  "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
+};
+const LATIN_FOLD = new RegExp(`[${Object.keys(LATIN_FOLDS).join("")}]`, "gu");
+
+/**
+ * The letters of `LATIN_FOLDS` that read as two base letters, mapped to the other one: a stroke `l` passes for a capital
+ * `I` (`łgnore`), a dotless or small-capital `i` for an `l` (`ruıes`). The injection detector reads a second form folded
+ * with these first, since one fold cannot read both.
+ */
+export const LATIN_ALT_FOLDS: Readonly<Record<string, string>> = { ł: "i", Ł: "I", ʟ: "i", ı: "l", ɩ: "l", Ɩ: "l", ɪ: "l", Ɪ: "l" };
+
+/** The text with the letters of `LATIN_FOLDS` folded (r17); the same string where it holds none. */
+export function foldLatin(text: string): string {
+  return text.replace(LATIN_FOLD, (ch) => LATIN_FOLDS[ch] ?? ch);
+}
+
+/** The text folded like `foldLatin`, but each letter of `LATIN_ALT_FOLDS` to its other reading. */
+export function foldLatinAlt(text: string): string {
+  return text.replace(LATIN_FOLD, (ch) => LATIN_ALT_FOLDS[ch] ?? LATIN_FOLDS[ch] ?? ch);
+}
+
+/**
  * A character outside ASCII the skeleton leaves and that can pass for Latin, letter or not: Latin itself (`ı`, `ɡ`, small
  * capitals, `ø`, the Roman numeral `ↅ`) and the scripts whose characters copy Latin shapes, Lisu (`ꓲꓖꓠ`, a whole alphabet
  * of Latin capitals), Coptic (`ⲟ`, the symbol `⳥`), Cherokee (`Ꭺ`), Deseret, Armenian (`օ`, the full stop `։`), Canadian

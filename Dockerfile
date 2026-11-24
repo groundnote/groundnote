@@ -128,5 +128,7 @@ EXPOSE 8794
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.GROUNDNOTE_PORT || '8794') + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
-ENTRYPOINT ["groundnote"]
+# Absolute, not "groundnote" through PATH: the integrity reporter writes the container's start path as Docker
+# reports it, and the report's schema takes only an absolute path (architecture.md §16.16).
+ENTRYPOINT ["/usr/local/bin/groundnote"]
 CMD ["serve"]

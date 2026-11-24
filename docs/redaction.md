@@ -118,8 +118,27 @@ makes the POST `409 preview-outdated` (D233). At most 49 dependents are offered;
   decrypted copy in plaintext, `0700`. `SIGINT` and `SIGTERM` remove it, a `SIGKILL` cannot be caught. It lies in the
   directory the operator chose and no redaction reaches it: delete it by hand (`doctor` `stale-temp` names one in the data dir).
 - What already left Groundnote: exports downloaded by a person, plaintext copies inside an operator's
-  restic history from before slice R5, text that stage c sent to its provider while the rule was
-  still searchable.
+  restic history from before slice R5, and text that an external judge's request carried when it was already on the
+  wire as the tombstone was committed: a rerank or coverage request of stage c, a quote-support window, a relation
+  verdict's two statements. Text read but not yet sent does not go: each of these builds its text before the port waits
+  for a place and, after a 429/529, for its one retry (the quote judge up to 10 s together), and the port asks its
+  caller right before every request whether a target the text was read from has a tombstone by now
+  (`targetsSendable`, `windowSendable`), and sends nothing more if so. The quote judge (live `settle` and the approval
+  rejudge) does so since D471; the relation judge (both ends), the rerank (every head and passage; one erased item
+  withdraws the whole request, the search keeps a+b) and the coverage verdict since D472.
+- The extraction path checks the same way since D473. A job's prompts carry the text of its source and the statements of
+  the rules its packs name (up to 20 candidates and up to 200 previous entries per window); the internal runner asks the
+  service before every window, and the batch before a job joins its upload, whether any of them was erased since the
+  claim. An erased source ends the job `skipped(source-redacted)`; an erased rule alone releases the claim, so a later
+  claim builds the packs without it: the candidate search drops an erased head (no fall-back to the rule it superseded),
+  and the claim drops any erased rule before it renders, so a release does not repeat. Neither sends more, what was sent is booked once, the attempt's outputs are dropped,
+  and a batch left empty sends nothing.
+  **Remaining limit (D473):** the external runner's prompts leave the server with the claim, every window at once; the
+  server can only check at delivery, where an erased source ends the job unread; an erased candidate's statement was out
+  with the claim already. A retry would send the source and the same packs again: the delivery that would grant it
+  checks first, and a source erased before that check ends the job `skipped(source-redacted)`, a rule erased before it
+  releases the claim instead. What remains is every send of the external runner after the server's last check: the first
+  send, and a retry granted before the erasure, which the runner sends with the same packs. Its contract stays unchanged.
 - A restore in which `ops.sqlite` predates the redaction: the journal does not know it (section 7).
 - The `eingang` buffer of the contract does not exist before Phase 4; when it lands it gets a hook.
 
@@ -523,6 +542,10 @@ the registry.
 | | `secret_finding` (`source_id`, `ruleset`, `patterns`, `grant_id`, `channel`, `found_at`) | ids, no text (D78) |
 | | `source_sighting` (`source_id`, `source_version`, `feeder`, `mailbox`, `folder`, `first_seen_at`, scope 0055; `proof`, scope 0060; `text_form`, scope 0061; architecture.md §17.3) | ids, the feeder's own mailbox, a folder, a time, the proof and the text form as enums; no text of the source |
 | | `quote_supported` (`rule_id`, `rule_version`, `source_version`, `judged_at`, scope 0062; architecture.md §17.5) | ids and a time: the quote judge's kept `supported`, no text of the rule |
+| | `quote_rejudge` (`rule_id`, `rule_version`, `source_version`, `window_from`, `verdict`, `judged_at`), `quote_rejudge_run` (`finished_at`, `after_seq`, `examined`, `judged`, `supported`, `halted`), scope 0069; D470 | ids, enums, counts and times: the rejudge's answers per rule and source version and its runs, no text of the rule or the window; append-only, so a rule's or a source's tombstone leaves them, like `quote_supported` |
+| | `approval_rerun` (`started_at`, `started_by`, `mode`, `ruleset`), `approval_rerun_adoption` (`rule_id`), scope 0066; approval-modes.md §2, D455 | ids, enums, a ruleset id and a time: the approval reruns and the adoptions each wrote, no text of the rule |
+| | `auto_sample` (`week`, `drawn_at`), `auto_sample_item` (`rule_id`), `sample_brake_release` (`released_at`, `released_by`, `released_by_identity`, `reason`), scope 0067; approval-modes.md §2 row 4b, D458 | ids, counts and times: the weekly samples and the adoptions drawn, no text of the rule; a release keeps the person and the operator's own secret-scanned reason, like a `decision` |
+| | `discard_policy` (`drafted_at`, `exception`, `source_ids`, `source_kind`, `proposal_kind`, `extracted_before`, `action`, `policy_sha256`), `discard_policy_withdrawal` (`withdrawn_at`, `withdrawn_by`), `discard_policy_attestation` (`attested_at`, `attested_by`, `attested_by_identity`, `via`, `policy_sha256`, `match_sha256`), `discard_policy_member` (`rule_id`), `discard_policy_revocation` (`revoked_at`, `revoked_by`, `revoked_by_identity`, `via`), `discard_policy_run` (`started_at`, `started_by`), `discard_policy_rejection` (`rule_id`), scope 0068; approval-modes.md §17, D465 | ids, enums, hashes, counts and times: the discard policies (source ids, never source text), their withdrawal, the person's attestation with the set it binds and revocation (their grant and e-mail, like a `decision`), the runs and the rejections each wrote, no text of a rule |
 | | `redaction` (`id`, `target`, `category`, `decided_by`, `decided_by_identity`, `redacted_at`), `redaction_seal` | the tombstone itself |
 | | `feedback` (`search_id`, `ref`, `verdict`, `given_by`, `given_at`) | refs only |
 | | sealed entries until PR 8 (scope 0040, D419, architecture.md §16.4): `sealed_recipient_set` (`tier`, `statement`, `signature`, `signer_fingerprint`, `received_at`), `sealed_entry` (`id`, `kind`, `form`, `origin`, `created_at`, `created_by`), `sealed_version` (`entry_id`, `valid_until`, `document_date`, `media_type`, `created_at`, `created_by`), `sealed_blob` (`entry_id`, `tier`, `blob`, `blob_sha256`), `sealed_blob_check` (`entry_id`, `blob_sha256`, `verify_kind`, `holder_id`, `statement`, `signature`, `checked_at`) | ids, enums, times, signed statements about ciphertext and the age file; never a value or a hash over one (S2); plain `_no_update` and `_no_delete` |
@@ -1079,8 +1102,9 @@ as `quote`, `timestamp`, `link` = `null`) and gains `redacted: {at, category}`; 
 `source` group entry are `Redacted` itself. A place that shows a path as one line of text (`Candidate.path`,
 `parent_path`, a group title, "Structure changes") holds the column's marker for a redacted node.
 
-`src/domain/redacted.ts` (read only, no writers) holds `tombstoneOf(db, target)` and
-`redactedIds(db, kind)`. Paths that read these rows and must use it:
+`src/domain/redacted.ts` (read only, no writers) holds `tombstoneOf(db, target)`,
+`redactedIds(db, kind)`, `targetsSendable(db, targets)` and `windowSendable(db, ruleId, sourceId)`, the checks the
+callers of every external judge hand to its port as `stillSendable` (D471, D472). Paths that read these rows and must use it:
 
 | Module | Behaviour for a redacted row |
 |---|---|
@@ -1099,7 +1123,7 @@ as `quote`, `timestamp`, `link` = `null`) and gains `redacted: {at, category}`; 
 |---|---|---|---|
 | `src/db/redaction-columns.ts` | `REDACTION_COLUMNS`, generator, marker constants | types only | `src/db/fts.ts`, tests |
 | `src/db/copy-schema.ts` | schema check of a copy (section 7) | `src/db/**` | `src/backup/inspect.ts`, `src/backup/restore.ts`, `src/redaction/replay.ts` |
-| `src/domain/redacted.ts` | `tombstoneOf`, `redactedIds` (read only) | db | domain, graph, search, approval, structure, export |
+| `src/domain/redacted.ts` | `tombstoneOf`, `redactedIds`, `targetsSendable`, `windowSendable` (read only; D471, D472) | db | domain, decision, graph, search, approval, structure, export, handoff, identity, knowledge, redaction, trust |
 | `src/redaction/schemas.ts` | request and result shapes | domain/schemas | redaction, http, approval |
 | `src/redaction/targets.ts` | resolve a target, dependents, counts, stamp (read only) | db, domain, graph (read) | redaction |
 | `src/redaction/preview.ts` | sign and verify the preview token | `node:crypto`, config | redaction |

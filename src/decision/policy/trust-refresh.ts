@@ -9,10 +9,10 @@ import { dismissedByPerson } from "../../trust/grounds.js";
 import type { TrustRerunAnswer } from "../../trust/rerun-schemas.js";
 import { supportedAt } from "../../trust/supported.js";
 import { adopt } from "./adopt.js";
-import { classify, type Classification } from "./classify.js";
+import { classifyRead, withKeptExceptions, type Classification, type ClassifiedRead } from "./classify.js";
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
-import { groundOf, insertClassification, resolveWithLimit, type IntakeContext } from "./intake.js";
-import type { Resolution } from "./resolve.js";
+import { groundOf, insertClassification, resolveWithLimit, type IntakeContext, type ResolveNotes } from "./intake.js";
+import type { GroundAnswer, Resolution } from "./resolve.js";
 
 /** Proposals one rerun reads at most; `next_after` names where the next run starts. */
 export const TRUST_RERUN_LIMIT = 200;
@@ -23,7 +23,7 @@ export const TRUST_RERUN_LIMIT = 200;
  */
 export type AbsorbCorroborating = (db: Db, scope: string, other: { ruleId: string; version: number; sourceId: string }, headId: string, at: Date) => void;
 
-export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate"> & { absorb: AbsorbCorroborating };
+export type TrustRerunContext = Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "release" | "log" | "gate" | "agentEmails"> & { absorb: AbsorbCorroborating };
 
 /** What reading the ground `two-sources` needs, without the writers of an adoption: the asks page reads it too (V9b). */
 export type PairReading = Pick<TrustRerunContext, "now" | "search" | "approval" | "feeders" | "log" | "gate">;
@@ -33,14 +33,17 @@ export type PairReading = Pick<TrustRerunContext, "now" | "search" | "approval" 
  * not replaced, not expired, D393), never decided, never anything but proposed, not waiting for the judge, not replacing
  * another rule, not erased. Shared by `openProposals` and `followable`.
  */
-const FOLLOWED = `c.supersedes IS NULL
+export const FOLLOWED = `c.supersedes IS NULL
           AND NOT EXISTS (SELECT 1 FROM rule_version o WHERE o.rule_id = r.id AND o.status <> 'proposed')
           AND NOT EXISTS (SELECT 1 FROM decision d WHERE d.rule_id = r.id)
           AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = r.id)
           AND ${RULE_NOT_REDACTED}`;
 
-/** The proposals of `FOLLOWED` after `after` in `rule.seq`, of `sources` where given. */
-function openProposals(db: Db, after: number, sources: readonly string[] | null): (StoredRow & { seq: number })[] {
+/**
+ * The proposals of `FOLLOWED` after `after` in `rule.seq`, of `sources` where given; one more than a page, so the caller
+ * sees whether more remain. Shared with the approval rerun (`approval-rerun.ts`, D455).
+ */
+export function openProposals(db: Db, after: number, sources: readonly string[] | null): (StoredRow & { seq: number })[] {
   const only = sources === null ? null : JSON.stringify(sources);
   return db
     .prepare(
@@ -73,12 +76,16 @@ export function rerunTrust(db: Db, scope: string, context: TrustRerunContext, af
   if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
   // A held proposal writes no `daily-limit` row, so `limitLoggedToday` never sees one: one line per run instead.
   const limit: { count: number | null } = { count: null };
-  const onLimit = (count: number): void => {
-    limit.count = count;
+  // The follow-up adopts by a ground only, which the brake never holds (row 4b sits after row 2a).
+  const notes: ResolveNotes = {
+    onLimit: (count) => {
+      limit.count = count;
+    },
+    onBrake: () => undefined,
   };
   for (const row of read) {
     answer.examined += 1;
-    const adopted = db.transaction(() => rerunOne(db, scope, row.rule_id, context, onLimit))();
+    const adopted = db.transaction(() => rerunOne(db, scope, row.rule_id, context, notes))();
     if (adopted.ref !== null) answer.adopted.push(adopted.ref);
     else for (const reason of adopted.reasons) answer.held[reason] = (answer.held[reason] ?? 0) + 1;
   }
@@ -132,7 +139,36 @@ export function followSentSightings(db: Db, scope: string, context: TrustRerunCo
   return { mark: next, examined: answer.examined, adopted: answer.adopted };
 }
 
-type RerunOutcome = { ref: string; reasons?: never } | { ref: null; reasons: string[] };
+/** An adoption of a step: the ref of the confirmed version, the rule, the proposed copy the decision confirmed and its basis. */
+export interface StepAdoption {
+  ref: string;
+  ruleId: string;
+  decided: number;
+  basis: string;
+}
+
+/**
+ * `classified`: the classification under the current ruleset that decided the hold, as this step computed it and never
+ * stored (way B of #404, D464), with the request and the source facts it read (D466): the proposal's own, or the pair's
+ * with the partner excluded where `two-sources` held, which may be the partner's; absent where the proposal was no longer open.
+ */
+export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never; classified?: never } | { ref: null; reasons: string[]; classified?: ClassifiedRead };
+
+/** Reason of the proposed copy a later classification writes: the trust follow-up's (0062) or the approval rerun's (0066). */
+export type CopyReason = "trust-refresh:reclassify" | "policy-rerun:reclassify";
+
+/**
+ * What one step does beside the grounds. `reason` marks its copies; `otherwise` decides a proposal no ground carries:
+ * `ground` is the first failing answer of the grounds asked, null where none was, `held` the ids the trust follow-up
+ * reports for it.
+ */
+export interface FollowStep {
+  reason: CopyReason;
+  otherwise: (row: StoredRow & { seq: number }, classification: Classification, ground: GroundAnswer | null, held: string[]) => RerunOutcome;
+}
+
+/** The trust follow-up's step: only a ground adopts; a proposal it does not carry stays as it is. */
+const TRUST_STEP: FollowStep = { reason: "trust-refresh:reclassify", otherwise: (_row, _classification, _ground, held) => ({ ref: null, reasons: held }) };
 
 /** The current rule version as the follow-up reads it, or undefined once it is no longer followable (adopted, absorbed). */
 function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | undefined {
@@ -141,8 +177,14 @@ function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | un
     | undefined;
 }
 
-function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): Classification {
-  const classification = classify(db, requestOf(scope, row), {
+/** The classification of `row` under the current ruleset with the kept exceptions (D455), never stored; shared with the discard policy (D465). */
+export function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): Classification {
+  return classifyRowRead(db, scope, row, context, replaces).classification;
+}
+
+/** `classifyRow` with the request and the source facts the classification read (D466). */
+function classifyRowRead(db: Db, scope: string, row: StoredRow, context: PairReading, replaces: readonly string[]): ClassifiedRead {
+  const read = classifyRead(db, requestOf(scope, row), {
     ruleId: row.rule_id,
     replaces,
     now: context.now,
@@ -150,8 +192,8 @@ function classifyRow(db: Db, scope: string, row: StoredRow, context: PairReading
     approval: context.approval,
     ...(context.gate === undefined ? {} : { gate: context.gate }),
   });
-  if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
-  return classification;
+  if (read.classification.error !== null) context.log.error("classify-error", { name: read.classification.error });
+  return { ...read, classification: withKeptExceptions(db, row.rule_id, read.classification) };
 }
 
 /** Condition 7 of §17.3 and the pair rule of §17.4: the judge's `supported` for the source's current version. */
@@ -188,7 +230,7 @@ const PAIR_CHECKS = 5;
 /** The first failing id of `two-sources` (§17.4): its own, a person's dismissal, or a failing condition of independence. */
 export type TwoSourcesBasis = "two-off" | "two-no-second-source" | "two-not-supported" | "ask-dismissed" | "two-partner-dismissed" | Exclude<IndependenceBasis, "indep-ok">;
 
-type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classification: Classification } | { holds: false; basis: TwoSourcesBasis };
+type PairVerdict = { holds: true; confirm: StoredRow; absorb: StoredRow; classified: ClassifiedRead } | { holds: false; basis: TwoSourcesBasis };
 
 /**
  * The ground `two-sources` for `row` (architecture.md §17.4, decision A of the coordinator 2026-11-19): a followable
@@ -220,67 +262,82 @@ function twoSources(db: Db, scope: string, row: StoredRow & { seq: number }, row
     if (checks === PAIR_CHECKS) break;
     checks += 1;
     const [a, b] = other.seq < row.seq ? [other, row] : [row, other];
-    let read: [Classification, Classification] | undefined;
+    let read: [ClassifiedRead, ClassifiedRead] | undefined;
     // Read once, and only after conditions 1, 2, 4–6 and 3 hold (security review V9, S3).
-    const classified = (): [Classification, Classification] => (read ??= [classifyRow(db, scope, a, context, [b.rule_id]), classifyRow(db, scope, b, context, [a.rule_id])]);
+    const both = (): [ClassifiedRead, ClassifiedRead] => (read ??= [classifyRowRead(db, scope, a, context, [b.rule_id]), classifyRowRead(db, scope, b, context, [a.rule_id])]);
+    const classified = (): [Classification, Classification] => [both()[0].classification, both()[1].classification];
     const check = independence(db, scope, a, b, classified, settings);
     if (check.verdict === "dependent") {
       first ??= check.basis;
       continue;
     }
-    const [classA, classB] = classified();
-    return check.confirm === "a" ? { holds: true, confirm: a, absorb: b, classification: classA } : { holds: true, confirm: b, absorb: a, classification: classB };
+    const [readA, readB] = both();
+    return check.confirm === "a" ? { holds: true, confirm: a, absorb: b, classified: readA } : { holds: true, confirm: b, absorb: a, classified: readB };
   }
   return { holds: false, basis: first ?? "two-no-second-source" };
 }
 
-/** One classification per version: the ground's verdict gets a version of its own, a proposed copy (scope 0062). */
-function reclassifiedCopy(db: Db, row: StoredRow, ruleset: string, now: Date): number {
+/** One classification per version: a later verdict gets a version of its own, a proposed copy (scope 0062, 0066). */
+function reclassifiedCopy(db: Db, row: StoredRow, ruleset: string, now: Date, reason: CopyReason): number {
   const version = row.version + 1;
   db.prepare(
     `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link,
        said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason,
        changed_by, changed_at, details, reading)
      SELECT rule_id, ?, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations,
-       keywords, valid_from, NULL, expires_on, supersedes, NULL, 'proposed', 'trust-refresh:reclassify', ?, ?, details, reading
+       keywords, valid_from, NULL, expires_on, supersedes, NULL, 'proposed', ?, ?, ?, details, reading
      FROM rule_version WHERE rule_id = ? AND version = ?`,
-  ).run(version, `policy@${ruleset}`, now.toISOString(), row.rule_id, row.version);
+  ).run(version, reason, `policy@${ruleset}`, now.toISOString(), row.rule_id, row.version);
   return version;
 }
 
-/** Writes the ground's copy, its classification and the adoption; the copy's version is the one the decision confirmed. */
-function adoptOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, context: TrustRerunContext): { ref: string; decided: number } {
-  const version = reclassifiedCopy(db, row, classification.ruleset, context.now);
+/**
+ * Writes the copy, its classification and the adoption; the copy's version is the one the decision confirmed. Shared with
+ * the approval rerun, whose copies carry its own reason.
+ */
+export function adoptOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, context: TrustRerunContext, reason: CopyReason): StepAdoption {
+  const version = reclassifiedCopy(db, row, classification.ruleset, context.now, reason);
   const classificationId = insertClassification(db, row.rule_id, version, classification, resolution, context.now);
-  return { ref: adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release }), decided: version };
+  const ref = adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release });
+  return { ref, ruleId: row.rule_id, decided: version, basis: resolution.basis };
 }
 
 /**
  * The follow-up of one proposal: `operator-self` on it, then `two-sources` on a pair it belongs to, which may confirm its
- * partner instead. `reasons`: the first failing id of each ground asked (review R7).
+ * partner instead; where neither holds, the step's `otherwise`. `reasons`: the first failing id of each ground asked
+ * (review R7). Shared with the approval rerun, which asks the grounds first exactly so (D455).
  */
-function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunContext, onLimit: (count: number) => void): RerunOutcome {
+export function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunContext, notes: ResolveNotes, step: FollowStep = TRUST_STEP): RerunOutcome {
   const row = followedRow(db, ruleId);
   // Adopted or absorbed by a pair earlier in the same run.
   if (row === undefined) return { ref: null, reasons: ["not-open"] };
   const request = requestOf(scope, row);
   const supported = supportedNow(db, row);
-  const plain = classifyRow(db, scope, row, context, []);
+  const plainRead = classifyRowRead(db, scope, row, context, []);
+  const plain = plainRead.classification;
   const self = groundOf(db, request, row.rule_id, plain, { approval: context.approval, feeders: context.feeders, supported });
-  const limits = { approval: context.approval, zone: context.search.zone, now: context.now, onLimit };
+  const limits = { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes };
   if (self?.holds === true) {
-    const resolution = resolveWithLimit(db, plain, scope, { ...limits, ground: self });
-    if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
-    return { ref: adoptOn(db, row, plain, resolution, context).ref };
+    const resolution = resolveWithLimit(db, plain, scope, row.rule_id, { ...limits, ground: self });
+    if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classified: plainRead };
+    const adoption = adoptOn(db, row, plain, resolution, context, step.reason);
+    return { ref: adoption.ref, adoption };
   }
   const pair = twoSources(db, scope, row, supported, context);
-  if (!pair.holds) return { ref: null, reasons: self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis] };
-  const resolution = resolveWithLimit(db, pair.classification, scope, { ...limits, ground: { holds: true, ground: "two-sources" } });
-  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis] };
-  const { ref, decided } = adoptOn(db, pair.confirm, pair.classification, resolution, context);
-  recordIndependence(db, pair.confirm.rule_id, decided, pair.absorb.source_id, context.now);
+  if (!pair.holds) {
+    const held = self === null ? [pair.basis] : pair.basis === "two-off" ? [self.basis] : [self.basis, pair.basis];
+    const failed: GroundAnswer | null = self ?? (pair.basis === "two-off" ? null : { holds: false, basis: pair.basis });
+    const outcome = step.otherwise(row, plain, failed, held);
+    return outcome.ref === null ? { ...outcome, classified: plainRead } : outcome;
+  }
+  const { classification } = pair.classified;
+  const resolution = resolveWithLimit(db, classification, scope, pair.confirm.rule_id, { ...limits, ground: { holds: true, ground: "two-sources" } });
+  // The pair's classification, the partner excluded, is what the resolution read: `plain` meets the partner as a duplicate.
+  if (resolution.outcome !== "auto" || resolution.trust === undefined) return { ref: null, reasons: [resolution.basis], classified: pair.classified };
+  const adoption = adoptOn(db, pair.confirm, classification, resolution, context, step.reason);
+  recordIndependence(db, pair.confirm.rule_id, adoption.decided, pair.absorb.source_id, context.now);
   context.absorb(db, scope, { ruleId: pair.absorb.rule_id, version: pair.absorb.version, sourceId: pair.absorb.source_id }, pair.confirm.rule_id, context.now);
-  return { ref };
+  return { ref: adoption.ref, adoption };
 }
 
 /**
@@ -289,8 +346,11 @@ function rerunOne(db: Db, scope: string, ruleId: string, context: TrustRerunCont
  */
 export function followPair(db: Db, scope: string, ruleId: string, context: TrustRerunContext): string[] {
   if (!trustGroundsOf(context.approval, scope).includes("two-sources")) return [];
-  const outcome = rerunOne(db, scope, ruleId, context, (count) => {
-    context.log.info("approval-daily-limit", { scope, count });
+  const outcome = rerunOne(db, scope, ruleId, context, {
+    onLimit: (count) => {
+      context.log.info("approval-daily-limit", { scope, count });
+    },
+    onBrake: () => undefined,
   });
   return outcome.ref === null ? [] : [outcome.ref];
 }

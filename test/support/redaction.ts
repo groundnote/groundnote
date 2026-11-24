@@ -197,9 +197,67 @@ export function redactionScope(): Db {
   insert(db, "source_sighting", { source_id: MAIL, source_version: 1, feeder: "feeder:mail", mailbox: "anna@example.org", folder: "sent", first_seen_at: AT, proof: "graph-delta", text_form: "graph-text" });
   // The judge's kept `supported` of scope 0062 (architecture.md §17.5) for the first version of the confirmed rule.
   insert(db, "quote_supported", { rule_id: "acme-0001", rule_version: 1, source_version: 1, judged_at: AT });
+  // An answer of the approval rejudge of scope 0069 (D470) for the same versions, and its run.
+  insert(db, "quote_rejudge", { rule_id: "acme-0001", rule_version: 1, source_version: 1, window_from: "excerpt", verdict: "partial", judged_at: AT });
+  insert(db, "quote_rejudge_run", { finished_at: AT, after_seq: 0, examined: 1, judged: 1, supported: 0, halted: "daily-limit" });
   // The independence verdict of scope 0065 (architecture.md §17.4) that carried the confirmed rule, from the mail.
   insert(db, "corroboration_check", { rule_id: "acme-0001", version: 1, source_id: MAIL, verdict: "independent", basis: "indep-ok", checked_at: AT });
+  seedApprovalRerun(db);
   return db;
+}
+
+/**
+ * An approval rerun of scope 0066 (D455) that adopted `acme-0005` of the mail by mode: the proposed copy
+ * `policy-rerun:reclassify`, its `auto` classification, the confirmed version and decision `adopt()` writes, the run and
+ * its adoption row; the weekly sample that drew it and a release of the brake.
+ */
+function seedApprovalRerun(db: Db): void {
+  insert(db, "rule", ruleRow(5));
+  const mail = { rule_id: "acme-0005", source_id: MAIL, timestamp_s: null, source_link: "https://mail.example.org/1" };
+  insert(db, "rule_version", version(mail));
+  insert(db, "rule_version", version({ ...mail, version: 2, reason: "policy-rerun:reclassify", changed_by: "policy@r15" }));
+  const classification = insert(db, "classification", {
+    rule_id: "acme-0005", version: 2, ruleset: "r15", mode: "autonomous", classes: "[]", exceptions: "[]", patterns: "[]", detector: "[]", sender: "internal",
+    sender_basis: "domain", model: null, outcome: "auto", reasons: "[]", basis: "mode-autonomous", classified_at: AT, trust: null, trust_bases: "[]",
+  });
+  insert(db, "rule_version", version({ ...mail, version: 3, status: "confirmed", reason: "auto-adopted by policy@r15 (autonomous)", changed_by: "policy@r15" }));
+  const decision = insert(db, "decision", {
+    rule_id: "acme-0005", version: 2, kind: "confirm", origin: "auto", decided_by: "policy@r15", decided_by_identity: null, decided_at: AT, reason: null, new_version: 3,
+    mode: "autonomous", classification_id: Number(classification.lastInsertRowid),
+  });
+  const run = insert(db, "approval_rerun", { started_at: AT, started_by: "ops", after_seq: 0, mode: "autonomous", ruleset: "r15" });
+  insert(db, "approval_rerun_adoption", { run_id: Number(run.lastInsertRowid), rule_id: "acme-0005", version: 3, decision_id: Number(decision.lastInsertRowid) });
+  // The weekly sample of scope 0067 (D458) drew that adoption; a person released a brake.
+  const sample = insert(db, "auto_sample", { week: "2026-W45", drawn_at: AT, population: 1, size: 10 });
+  insert(db, "auto_sample_item", { sample_id: Number(sample.lastInsertRowid), rule_id: "acme-0005", version: 3, decision_id: Number(decision.lastInsertRowid) });
+  insert(db, "sample_brake_release", { released_at: AT, released_by: "person:1", released_by_identity: "anna@example.org", reason: "settings checked" });
+  seedDiscardPolicy(db);
+}
+
+/**
+ * A discard policy of scope 0068 (D465) that rejected `acme-0006` of the mail: the draft, the person's attestation with
+ * its one member, a run, the rejected version and the person's `reject` with the policy's reason, its journal row; a
+ * revoked second policy and a withdrawn third draft.
+ */
+function seedDiscardPolicy(db: Db): void {
+  insert(db, "rule", ruleRow(6));
+  const mail = { rule_id: "acme-0006", source_id: MAIL, timestamp_s: null, source_link: "https://mail.example.org/1" };
+  insert(db, "rule_version", version(mail));
+  insert(db, "rule_version", version({ ...mail, version: 2, status: "rejected", reason: "discard-policy:1", changed_by: "person:1" }));
+  const policy = { drafted_at: AT, exception: "volume", source_ids: JSON.stringify([MAIL]), source_kind: "mail", proposal_kind: "rule", extracted_before: "2026-11-01", action: "reject", policy_sha256: "a".repeat(64) };
+  insert(db, "discard_policy", policy);
+  insert(db, "discard_policy_attestation", { policy_id: 1, attested_at: AT, attested_by: "person:1", attested_by_identity: "anna@example.org", via: "cli", policy_sha256: "a".repeat(64), dry_run_count: 1, match_sha256: "c".repeat(64), cutoff_seq: 6 });
+  insert(db, "discard_policy_member", { policy_id: 1, rule_id: "acme-0006", version: 1 });
+  const run = insert(db, "discard_policy_run", { policy_id: 1, started_at: AT, started_by: "tick", after_seq: 0 });
+  const decision = insert(db, "decision", {
+    rule_id: "acme-0006", version: 1, kind: "reject", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: "discard-policy:1", new_version: 2,
+  });
+  insert(db, "discard_policy_rejection", { decision_id: Number(decision.lastInsertRowid), run_id: Number(run.lastInsertRowid), rule_id: "acme-0006", version: 2 });
+  insert(db, "discard_policy", { ...policy, source_ids: null, policy_sha256: "b".repeat(64) });
+  insert(db, "discard_policy_attestation", { policy_id: 2, attested_at: AT, attested_by: "person:1", attested_by_identity: "anna@example.org", via: "approval", policy_sha256: "b".repeat(64), dry_run_count: 0, match_sha256: "d".repeat(64), cutoff_seq: 6 });
+  insert(db, "discard_policy_revocation", { policy_id: 2, revoked_at: AT, revoked_by: "person:1", revoked_by_identity: "anna@example.org", via: "voice" });
+  insert(db, "discard_policy", { ...policy, source_kind: null, policy_sha256: "e".repeat(64) });
+  insert(db, "discard_policy_withdrawal", { policy_id: 3, withdrawn_at: AT, withdrawn_by: "ops" });
 }
 
 export function tombstone(db: Db, target: string, category = "erasure-request"): void {

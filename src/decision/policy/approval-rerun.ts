@@ -1,0 +1,246 @@
+import type { Db } from "../../db/connection.js";
+import { effectivePolicy } from "../../config/approval.js";
+import type { Logger } from "../../log.js";
+import { sourceKindOf } from "../../domain/kinds/stored-request.js";
+import { everDismissedByPerson } from "../../trust/grounds.js";
+import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
+import type { Classification, ClassifiedRead, DoubtId } from "./classify.js";
+import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys, type DoubtSites } from "./doubt-sites.js";
+import { resolveWithLimit, type ResolveNotes } from "./intake.js";
+import { RULESET } from "./ruleset.js";
+import { brakeOf, type BrakeReading } from "../../trust/sample.js";
+import { adoptOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
+
+/** The reason of the rerun's proposed copies (scope 0066); only this file names it outside the migrations. */
+const RERUN_REASON = "policy-rerun:reclassify";
+
+export interface ApprovalRerunRequest {
+  after: number;
+  dryRun: boolean;
+  startedBy: "ops" | "tick";
+}
+
+const SILENT: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+/** Carries the answer of a dry run out of the transaction it rolls back. */
+class DryRunDone extends Error {
+  constructor(readonly answer: ApprovalRerunAnswer) {
+    super("dry run");
+  }
+}
+
+/**
+ * The approval rerun (docs/approval-modes.md §2, third exception, D455): every open proposal of the page that was never
+ * decided is classified again at its current version under the scope's current settings. The trust grounds are asked
+ * first, exactly as the trust follow-up does (`rerunOne`); where none holds, the rows of `resolve()` decide, a person's
+ * dismissed ask included. Only an outcome `auto` writes: the proposed copy `policy-rerun:reclassify`, its classification,
+ * `adopt()` and the run's `approval_rerun_adoption` row. A dry run reads the same page in one transaction and rolls it
+ * back, the process log silent, so its answer is what the real run of the page would adopt.
+ */
+export function rerunApproval(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
+  if (!request.dryRun) return page(db, scope, context, request);
+  try {
+    db.transaction(() => {
+      // Silent: the process log, and the log the release of waiting links writes to (security review S2).
+      const release = context.release;
+      const silentRelease = release === undefined ? undefined : (on: Db, ref: string, at: Date): void => {
+              release(on, ref, at, SILENT);
+            };
+      throw new DryRunDone(page(db, scope, { ...context, log: SILENT, release: silentRelease }, request));
+    })();
+  } catch (error) {
+    if (error instanceof DryRunDone) return error.answer;
+    throw error;
+  }
+  throw new Error("dry run ended without an answer");
+}
+
+function page(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
+  const { mode } = effectivePolicy({ approval: context.approval }, scope);
+  const run = request.dryRun ? null : startRun(db, request, mode, context.now);
+  const answer: ApprovalRerunAnswer = {
+    scope,
+    mode,
+    run,
+    dry_run: request.dryRun,
+    examined: 0,
+    adopted: [],
+    adopted_by: {},
+    held: {},
+    held_exceptions: {},
+    held_without_exception: 0,
+    held_patterns: {},
+    held_doubt_sites: {},
+    held_exception_sets: {},
+    held_digit_runs: { by_trigger: {}, by_field: {} },
+    digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 },
+    next_after: null,
+  };
+  const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
+  const rows = openProposals(db, request.after, null);
+  const read = rows.slice(0, TRUST_RERUN_LIMIT);
+  // A held proposal stays open and would come first again: the next run starts after the last one read.
+  if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
+  // A held proposal writes no classification here, so the limit and the brake are logged once per run.
+  const limit: { count: number | null } = { count: null };
+  const braked: { brake: { judged: number; wrong: number } | null } = { brake: null };
+  // The brake is read once a page (#409 R8): it depends only on the sample items, the decisions on them and the
+  // releases. A page adopts open proposals that were never decided, which no sample holds, and writes no person's
+  // decision and no release, so nothing it writes can change the brake. A person's verdict or release given while the
+  // page runs takes effect from the next page.
+  let brake: BrakeReading | undefined;
+  const notes: ResolveNotes = {
+    onLimit: (count) => {
+      limit.count = count;
+    },
+    onBrake: (held) => {
+      braked.brake = held;
+    },
+    readBrake: () => (brake ??= brakeOf(db, context.now, context.agentEmails)),
+  };
+  const step = byMode(db, scope, context, notes);
+  for (const row of read) {
+    answer.examined += 1;
+    const outcome = db.transaction(() => {
+      const done = rerunOne(db, scope, row.rule_id, context, notes, step);
+      if (done.ref !== null && run !== null) recordAdoption(db, run, done.adoption);
+      return done;
+    })();
+    if (outcome.ref === null) {
+      // One id each: the resolution's basis, a person's dismissal, or `not-open` for a proposal adopted earlier in the page.
+      const [reason] = outcome.reasons;
+      if (reason === undefined) throw new Error(`${row.rule_id} held without a reason`);
+      answer.held[reason] = (answer.held[reason] ?? 0) + 1;
+      if (outcome.classified !== undefined) {
+        countCurrent(answer, outcome.classified.classification);
+        countDoubtSites(outcome.classified, answer, sites);
+      }
+      continue;
+    }
+    answer.adopted.push(outcome.ref);
+    answer.adopted_by[outcome.adoption.basis] = (answer.adopted_by[outcome.adoption.basis] ?? 0) + 1;
+  }
+  if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
+  if (braked.brake !== null) context.log.info("approval-brake", { scope, ...braked.brake });
+  return answer;
+}
+
+/**
+ * The held proposal's reasons under the current ruleset (D464): every exception and pattern id of the classification this
+ * page computed, which a held proposal never stores, so its stored classification and the approval page keep the reasons
+ * of the version's own classification. Ids and counts only, never text.
+ */
+function countCurrent(answer: ApprovalRerunAnswer, classification: Classification): void {
+  if (classification.exceptions.length === 0) answer.held_without_exception += 1;
+  else {
+    const set = [...classification.exceptions].sort().join("+");
+    answer.held_exception_sets[set] = (answer.held_exception_sets[set] ?? 0) + 1;
+  }
+  for (const exception of classification.exceptions) answer.held_exceptions[exception] = (answer.held_exceptions[exception] ?? 0) + 1;
+  for (const pattern of new Set(classification.patterns)) answer.held_patterns[pattern] = (answer.held_patterns[pattern] ?? 0) + 1;
+}
+
+const SITED_DOUBTS: readonly string[] = [...SCRIPT_DOUBTS, "digit-run"];
+
+/** What the sites of one page share: the code points it names (any further one counts as `other`) and the texts it read. */
+interface SitePage {
+  named: Set<number>;
+  memo: SiteMemo;
+  log: Logger;
+}
+
+/**
+ * Where the held proposal's text doubts stand (D466), on the request and the source facts the counted classification
+ * read (for a pair of `two-sources`, the pair's, which may be the partner's), only for the doubts it raises. A
+ * measurement that decides nothing: where the sites cannot be read, each such doubt counts as `<doubt>|<kind>|unread`
+ * and the page goes on, the classification untouched.
+ */
+function countDoubtSites(classified: ClassifiedRead, answer: ApprovalRerunAnswer, page: SitePage): void {
+  const { classification, request, facts } = classified;
+  const raised = new Set(classification.patterns);
+  const doubts = SITED_DOUBTS.filter((doubt) => raised.has(doubt));
+  if (doubts.length === 0) return;
+  const kind = request.source.kind;
+  const sites = facts === null ? null : readSites(classified, facts, page);
+  const keys = sites === null ? doubts.map((doubt) => `${doubt}|${kind}|unread`) : siteKeys(sites, kind, raised, page.named);
+  for (const key of keys) answer.held_doubt_sites[key] = (answer.held_doubt_sites[key] ?? 0) + 1;
+  if (sites !== null && raised.has("digit-run")) countDigitRuns(sites, classification, answer);
+}
+
+function readSites({ classification, request }: ClassifiedRead, facts: NonNullable<ClassifiedRead["facts"]>, page: SitePage): DoubtSites | null {
+  try {
+    return doubtSites(request, facts, classification.sender === "external", page.memo);
+  } catch (error) {
+    page.log.error("doubt-sites-error", { name: error instanceof Error ? error.name : "unknown" });
+    return null;
+  }
+}
+
+/** Every doubt id, so that a new one cannot be missed by `heldOnlyByDigitRun`. */
+const DOUBT_IDS: Record<DoubtId, true> = {
+  "scan-truncated": true,
+  "non-ascii-digits": true,
+  "mixed-script": true,
+  "combining-mark": true,
+  "foreign-letter": true,
+  "amount-words": true,
+  "digit-run": true,
+  "attachment-unreadable": true,
+  "classifier-error": true,
+};
+const OTHER_DOUBTS: ReadonlySet<string> = new Set(Object.keys(DOUBT_IDS).filter((doubt) => doubt !== "digit-run"));
+
+/** Whether the classification would raise no mandatory exception without `digit-run`: `uncertain` alone, and for it no other doubt. */
+const heldOnlyByDigitRun = (classification: Classification): boolean =>
+  classification.exceptions.every((exception) => exception === "uncertain") && !classification.patterns.some((pattern) => OTHER_DOUBTS.has(pattern));
+
+/**
+ * The measurement of `digit-run` (D474) on the sites `countDoubtSites` read: per rule of §5.3b and per field each key once
+ * a proposal, and the r18 candidate as a shadow that decides nothing. A proposal counts as freed only where every text
+ * that raises `digit-run` under `r17` would raise it no more.
+ */
+function countDigitRuns(sites: DoubtSites, classification: Classification, answer: ApprovalRerunAnswer): void {
+  const { by_trigger: byTrigger, by_field: byField } = answer.held_digit_runs;
+  const texts = sites.digit.flatMap((site) => site.texts.map((text) => ({ ...text, place: site.place })));
+  for (const trigger of new Set(texts.flatMap((text) => text.triggers))) byTrigger[trigger] = (byTrigger[trigger] ?? 0) + 1;
+  for (const field of new Set(texts.map((text) => `${text.place}|${text.field}`))) byField[field] = (byField[field] ?? 0) + 1;
+  if (texts.length === 0 || texts.some((text) => text.candidate)) return;
+  answer.digit_run_shadow.would_free += 1;
+  if (heldOnlyByDigitRun(classification)) answer.digit_run_shadow.would_leave_no_exception += 1;
+}
+
+/**
+ * The rows of `resolve()` after the grounds (2b to 6): an open conflict, mode `manual`, a held class, a deadline, the
+ * engaged sample brake and the daily limit hold the proposal; a person's dismissed ask of any version stops it for good,
+ * also after a newer source version, which lifts it for the grounds only (§17.3 1a).
+ */
+function byMode(db: Db, scope: string, context: TrustRerunContext, notes: ResolveNotes): FollowStep {
+  return {
+    reason: RERUN_REASON,
+    otherwise: (row, classification, ground): RerunOutcome => {
+      if (everDismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
+      const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes, ground });
+      if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis] };
+      // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.
+      if (resolution.mode === "manual" || (sourceKindOf(row.source_id) ?? "manual") === "manual") throw new Error("auto outcome without a mode or a source");
+      const adoption = adoptOn(db, row, classification, resolution, context, RERUN_REASON);
+      return { ref: adoption.ref, adoption };
+    },
+  };
+}
+
+function startRun(db: Db, request: ApprovalRerunRequest, mode: string, now: Date): number {
+  const result = db
+    .prepare("INSERT INTO approval_rerun (started_at, started_by, after_seq, mode, ruleset) VALUES (?, ?, ?, ?, ?)")
+    .run(now.toISOString(), request.startedBy, request.after, mode, RULESET);
+  return Number(result.lastInsertRowid);
+}
+
+/** The confirmed version `adopt()` wrote on the copy and its decision. */
+function recordAdoption(db: Db, run: number, adoption: StepAdoption): void {
+  const decision = db.prepare("SELECT id, new_version FROM decision WHERE rule_id = ? AND version = ? AND origin = 'auto' AND kind = 'confirm'").get(adoption.ruleId, adoption.decided) as
+    | { id: number; new_version: number }
+    | undefined;
+  if (decision === undefined) throw new Error(`adoption of ${adoption.ruleId}@${String(adoption.decided)} has no decision`);
+  db.prepare("INSERT INTO approval_rerun_adoption (run_id, rule_id, version, decision_id) VALUES (?, ?, ?, ?)").run(run, adoption.ruleId, decision.new_version, decision.id);
+}

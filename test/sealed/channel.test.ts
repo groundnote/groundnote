@@ -14,7 +14,7 @@ import {
   NonceWindow,
   sameMachineSignal,
   sha256Hex,
-  SpawnBudget,
+  SpawnBudget, StrangerChecks,
   type ChannelGate,
   type ChannelHolder,
   type HolderPresence,
@@ -77,6 +77,7 @@ function harness(verifyGate?: Promise<void>, startedAt: Date = new Date(NOW.getT
     [REVOKED, { auth_key: keyA.publicKey, revoked: true }],
   ]);
   const clock = { now: NOW };
+  const from: { peer: string | null } = { peer: "10.0.0.7" };
   const gate: ChannelGate = {
     instance: "inst-a",
     keygen: KEYGEN,
@@ -85,6 +86,7 @@ function harness(verifyGate?: Promise<void>, startedAt: Date = new Date(NOW.getT
       return holders.get(id);
     },
     nonces: new NonceWindow(),
+    strangers: new StrangerChecks(),
     budget: new SpawnBudget(),
     verify: async (input) => {
       spawns.push(input.signers);
@@ -108,8 +110,8 @@ function harness(verifyGate?: Promise<void>, startedAt: Date = new Date(NOW.getT
   const channelIntegrity = { report: () => { integrity.reads += 1; return integrity.read; }, manifest: () => { integrity.reads += 1; return integrity.manifest; } };
   const journalDb = opsInMemory();
   const log = jsonLogger((line) => logs.push(line));
-  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, scopeDb: () => undefined, peer: () => "10.0.0.7", callers: new CallerStore(30_000), journals: testJournals(log, journalDb), integrity: channelIntegrity, log });
-  return { app, asked, spawns, presence, clock, logs, chainReads, integrity, journalDb };
+  const app = createKeyholderChannelApp({ gate, presence, scopes: ["acme", "other"], epochs, scopeDb: () => undefined, peer: () => from.peer, callers: new CallerStore(30_000), journals: testJournals(log, journalDb), integrity: channelIntegrity, log });
+  return { app, gate, asked, spawns, presence, clock, from, logs, chainReads, integrity, journalDb };
 }
 
 interface Signed {
@@ -284,7 +286,7 @@ describe("key-holder channel (16.14 4d-1)", () => {
     expect(h.spawns).toHaveLength(1);
   });
 
-  it("gives one check per holder at a time and a fixed number per instance; a message without a place gets 503", async () => {
+  it("gives one check per key at a time and a fixed number per instance; a message without a place gets 503", async () => {
     const budget = new SpawnBudget(2);
     const releaseA = budget.acquire(A);
     expect(releaseA).not.toBeNull();
@@ -302,6 +304,115 @@ describe("key-holder channel (16.14 4d-1)", () => {
     expect(await second.json()).toEqual({ error: "keyholder-busy" });
     open();
     expect((await first).status).toBe(200);
+  });
+
+  describe("no place of a holder for a message from another address before its signature holds (#424)", () => {
+    const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it("a wrongly signed message naming an active holder holds no place of it: the holder's own request is not busy", async () => {
+      let open = (): void => undefined;
+      const h = harness(new Promise((resolve) => (open = resolve)));
+      h.presence.contact(A, "10.0.0.7", h.clock.now);
+      h.from.peer = "10.0.0.9";
+      const forged = h.app.request("/keyholder/v1/chains", { headers: signed(keyB, { holder: A }).headers });
+      await tick();
+      h.from.peer = "10.0.0.7";
+      const own = h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+      await tick();
+      open();
+      expect((await own).status).toBe(200);
+      expect((await forged).status).toBe(401);
+      expect(h.presence.busyCount(A, h.clock.now)).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+    });
+
+    it("strangers at many addresses of one /64 and at other addresses take two checks at most, never the holders' (S1)", async () => {
+      let open = (): void => undefined;
+      const h = harness(new Promise((resolve) => (open = resolve)));
+      h.presence.contact(A, "10.0.0.7", h.clock.now);
+      h.presence.contact(B, "10.0.0.8", h.clock.now);
+      const held: (Response | Promise<Response>)[] = [];
+      for (const peer of ["fd00:1:2:3::a1", "fd00:1:2:3::a2", "10.0.0.9", "10.0.0.10"]) {
+        h.from.peer = peer;
+        held.push(h.app.request("/keyholder/v1/chains", { headers: signed(keyC, { holder: A }).headers }));
+        await tick();
+      }
+      expect((await held[1])?.status).toBe(503);
+      expect((await held[3])?.status).toBe(503);
+      h.from.peer = "10.0.0.7";
+      const ownA = h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+      await tick();
+      h.from.peer = "10.0.0.8";
+      const ownB = h.app.request("/keyholder/v1/chains", { headers: signed(keyB, { holder: B }).headers });
+      await tick();
+      open();
+      expect([(await ownA).status, (await ownB).status]).toEqual([200, 200]);
+      expect([(await held[0])?.status, (await held[2])?.status]).toEqual([401, 401]);
+      expect(h.presence.busyCount(A, h.clock.now).window).toBe(0);
+    });
+
+    it("a signed message from another address meets the holder's place only after its signature, and counts", async () => {
+      const h = harness();
+      h.presence.contact(A, "10.0.0.7", h.clock.now);
+      // As an outcome of the holder keeps its place for its own body (4g-3).
+      const kept = h.gate.budget.acquire(A);
+      h.from.peer = "10.0.0.9";
+      expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyB, { holder: A }).headers })).status).toBe(401);
+      expect(h.presence.busyCount(A, h.clock.now).window).toBe(0);
+      expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers })).status).toBe(503);
+      expect(h.presence.busyCount(A, h.clock.now).window).toBe(1);
+      kept?.();
+    });
+
+    it("a stranger without a place of its own is refused busy and counted for no holder; from the holder's address it is", async () => {
+      let open = (): void => undefined;
+      const h = harness(new Promise((resolve) => (open = resolve)));
+      h.from.peer = "10.0.0.9";
+      const held = h.app.request("/keyholder/v1/chains", { headers: signed(keyB, { holder: A }).headers });
+      await tick();
+      const refused = await h.app.request("/keyholder/v1/chains", { headers: signed(keyB, { holder: A }).headers });
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toEqual({ error: "keyholder-busy" });
+      expect(h.presence.busyCount(A, h.clock.now).window).toBe(0);
+      open();
+      expect((await held).status).toBe(401);
+
+      // The holder last authenticated from 10.0.0.7; a second request of its own address meets the first one's check.
+      let again = (): void => undefined;
+      const k = harness(new Promise((resolve) => (again = resolve)));
+      k.presence.contact(A, "10.0.0.7", k.clock.now);
+      const first = k.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+      await tick();
+      expect((await k.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers })).status).toBe(503);
+      expect(k.presence.busyCount(A, k.clock.now).window).toBe(1);
+      again();
+      expect((await first).status).toBe(200);
+    });
+
+    it("counts an IPv4 address mapped into IPv6 as the address itself, for the place and for the holder's address", async () => {
+      let open = (): void => undefined;
+      const h = harness(new Promise((resolve) => (open = resolve)));
+      h.presence.contact(A, "10.0.0.7", h.clock.now);
+      const first = h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers });
+      await tick();
+      h.from.peer = "::ffff:10.0.0.7";
+      expect((await h.app.request("/keyholder/v1/chains", { headers: signed(keyA, { holder: A }).headers })).status).toBe(503);
+      expect(h.presence.busyCount(A, h.clock.now).window).toBe(1);
+      open();
+      expect((await first).status).toBe(200);
+    });
+
+    it("takes the nonce once when the same signed message is checked from two addresses at once", async () => {
+      let open = (): void => undefined;
+      const h = harness(new Promise((resolve) => (open = resolve)));
+      const message = signed(keyA, { holder: A });
+      const first = h.app.request("/keyholder/v1/chains", { headers: message.headers });
+      await tick();
+      h.from.peer = "10.0.0.9";
+      const copy = h.app.request("/keyholder/v1/chains", { headers: message.headers });
+      await tick();
+      open();
+      expect([(await first).status, (await copy).status].sort()).toEqual([200, 401]);
+    });
   });
 
   it("records the hello of an authenticated holder: last contact, peer, machine, process and state_id", async () => {
@@ -429,6 +540,38 @@ describe("doctor signals of the channel (16.14 4d-1)", () => {
     presence.hello(B, hello("2"), null, at(20));
     presence.hello(B, hello("3"), null, at(40));
     expect(presence.duplicate(B, at(40))).toBe(false);
+  });
+
+  it("counts the busy refusals of a holder by kind in hourly buckets over 24 hours, apart from every other holder (#417)", () => {
+    const presence = new ChannelPresence();
+    presence.busy(A, at(0), "window");
+    presence.busy(A, at(60), "window");
+    presence.busy(A, at(61), "second-poll");
+    expect(presence.busyCount(A, at(61))).toEqual({ window: 2, reseal: 0, second_poll: 1 });
+    expect(presence.busyCount(B, at(61))).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+    // The bucket of the first hour expires 24 hours after it began, the second one an hour later.
+    expect(presence.busyCount(A, at(24 * 60 - 1))).toEqual({ window: 2, reseal: 0, second_poll: 1 });
+    expect(presence.busyCount(A, at(24 * 60))).toEqual({ window: 1, reseal: 0, second_poll: 1 });
+    expect(presence.busyCount(A, at(25 * 60))).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+  });
+
+  it("moves an hour's window refusals to the re-seal when the holder sent a re-seal request in that hour (#417)", () => {
+    const presence = new ChannelPresence();
+    presence.busy(A, at(0), "window");
+    presence.busy(A, at(70), "window");
+    presence.busy(A, at(75), "second-poll");
+    presence.resealing(A, at(119));
+    expect(presence.busyCount(A, at(120))).toEqual({ window: 1, reseal: 1, second_poll: 1 });
+    expect(presence.busyCount(B, at(120))).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+  });
+
+  it("keeps at most 24 buckets per holder however long it is refused (#417, R4)", () => {
+    const presence = new ChannelPresence();
+    for (let hour = 0; hour < 24 * 30; hour += 1) {
+      for (let i = 0; i < 10; i += 1) presence.busy(A, at(hour * 60 + i), "window");
+    }
+    expect(presence.busyCount(A, at(24 * 30 * 60 - 1))).toEqual({ window: 240, reseal: 0, second_poll: 0 });
+    expect(presence.busyBuckets()).toBe(24);
   });
 });
 

@@ -18,6 +18,7 @@ import type { NewEntity } from "../contracts/identity.js";
 import type { IdentityPort, ProposalPort } from "../contracts/ports.js";
 import { BATCH_PRICE_FACTOR, extractionBatchOn, extractionBudgetUsd, listCostUsd, priceOf, reservationsUsd, traitKeysOf } from "../config/memory/index.js";
 import type { Db } from "../db/connection.js";
+import { redactedIds, targetsSendable } from "../domain/redacted.js";
 import { hasNewerOwnVersion, hasTombstone, readSourceVersion, type SourceVersion } from "../domain/source-read.js";
 import type { Logger } from "../log.js";
 import { chargeOf } from "./usage.js";
@@ -34,6 +35,9 @@ import {
   holdOverJobLimit,
   holdForRetry,
   jobById,
+  leaseHash,
+  releaseClaim,
+  releaseDelivery,
   leaseSecondsFor,
   leaseMatches,
   mayExtract,
@@ -79,7 +83,14 @@ export interface ExtractionServiceDeps {
   now: () => Date;
 }
 
-export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError };
+/**
+ * `withdrawn` stays in the server: set when the delivery released the claim for an erased rule (D473), so the batch can
+ * tell it from a lost lease; the route answers only `error`, the runner contract is unchanged.
+ */
+export type DeliverAnswer = { ok: true; response: ResultResponse } | { ok: false; error: ExtractionError; withdrawn?: "rule-redacted" };
+
+/** Why a job was taken back before a window or the batch upload (D473); `lease-lost`: it is no longer this claim's, nothing changed. */
+export type Withdrawal = "source-redacted" | "rule-redacted" | "lease-lost";
 
 /** The scope is the prefix of a job id (`<scope>-j0001`), so a result names its scope without asking. */
 export function scopeOfJob(id: string): string {
@@ -227,7 +238,15 @@ export class ExtractionService {
       if (finish(db, row.id, { state: "empty" }, this.deps.now(), false, lease)) this.retire(scope, row);
       return null;
     }
-    const rendered = built.windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
+    // The read port leaves erased rules out; one erased while the packs were awaited is left out here, so no claim carries
+    // it and a job `withdrawnBeforeSend` released for it is never built with it again (D473).
+    const erased = redactedIds(db, "rule");
+    const kept = (entry: { ref: string }): boolean => !erased.has(entry.ref.replace(/^rule\//u, "").replace(/@\d+$/u, ""));
+    const windows = built.windows.map((w) => ({
+      ...w,
+      pack: { ...w.pack, candidates: w.pack.candidates.filter(kept), previous: w.pack.previous === null ? null : { ...w.pack.previous, entries: w.pack.previous.entries.filter(kept) } },
+    }));
+    const rendered = windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
     const schema = outputSchema();
     const need = promptNeed(
       rendered.map((w) => w.prompt),
@@ -259,7 +278,7 @@ export class ExtractionService {
       if (until === null) return null;
       db.prepare("UPDATE extraction_job SET granted_tokens = ? WHERE id = ?").run(maxTokens, row.id);
       db.prepare("DELETE FROM extraction_claim WHERE job_id = ?").run(row.id);
-      for (const { pack, bounds } of built.windows) {
+      for (const { pack, bounds } of windows) {
         const refs = [...pack.candidates.map((c) => c.ref), ...(pack.previous?.entries.map((e) => e.ref) ?? [])];
         insert.run(row.id, row.source_id, bounds.index, bounds.count, bounds.first, bounds.last, JSON.stringify(refs), JSON.stringify(pack.participants.map((p) => ({ n: p.n, entity: p.entity }))));
       }
@@ -285,6 +304,32 @@ export class ExtractionService {
   private readable(db: Db, row: Pick<JobRow, "source_id" | "source_version">): SourceVersion | undefined {
     if (hasTombstone(db, `source/${row.source_id}`)) return undefined;
     return readSourceVersion(db, row.source_id, row.source_version);
+  }
+
+  /**
+   * Takes a claimed job back before a window or the batch upload once anything its prompts carry was erased since the
+   * claim (D473); null while all of it may still go. The prompts carry the text of the job's source (segments, an
+   * attachment's mail context, the participants' names) and the statements of the rules its packs name as candidates and
+   * previous entries (`rule/<id>@<v>`, read from the packs the prompts were rendered from). `usage` is what this attempt sent so far:
+   * it is booked once here, as a delivery books it, and the attempt's outputs are dropped. An erased source ends the job
+   * `skipped(source-redacted)`, as claim and delivery end it; an erased rule alone releases the claim without counting an
+   * attempt, so a later claim builds the packs anew, without that rule. Only the holder of the lease does either. The
+   * internal runner asks this before every window and the batch before its POST; the external runner's prompts left with
+   * the claim, so for it `deliver` checks, as it does for every runner.
+   */
+  withdrawnBeforeSend(job: ClaimedJob, usage: Usage): Withdrawal | null {
+    const db = this.deps.scopes.open(scopeOfJob(job.job));
+    const row = jobById(db, job.job);
+    if (row?.state !== "claimed" || !leaseMatches(row, job.lease)) return "lease-lost";
+    const rules = job.windows.flatMap(({ pack }) => [...pack.candidates, ...(pack.previous?.entries ?? [])]).map((entry) => entry.ref.replace(/@\d+$/u, ""));
+    const sourceGone = this.readable(db, row) === undefined;
+    if (!sourceGone && targetsSendable(db, rules)) return null;
+    const now = this.deps.now();
+    return db.transaction((): Withdrawal => {
+      if (usage.input_tokens + usage.output_tokens > 0) recordJobUsage(db, job.job, this.costed(usage), this.deps.settings, now);
+      if (sourceGone) return finish(db, job.job, { state: "skipped", reason: "source-redacted" }, now, false, leaseHash(job.lease)) ? "source-redacted" : "lease-lost";
+      return releaseClaim(db, job.job, job.lease, now) ? "rule-redacted" : "lease-lost";
+    })();
   }
 
   async deliver(jobId: string, request: ResultRequest): Promise<DeliverAnswer> {
@@ -442,12 +487,27 @@ export class ExtractionService {
     const list = issues.slice(0, 50).map((i) => i.slice(0, 500));
     const outcome: ExtractionOutcome = { state: "rejected_output", issues: list };
     if (d.row.invalid_attempts < INVALID_OUTPUT_RETRIES) {
+      // A retry sends the source and the packs again, also from the external runner (D473): a source erased since the
+      // delivery read it ends the job as at the claim; a rule the packs name erased since the claim releases it instead,
+      // no attempt counted, and the next claim builds the packs without it.
+      if (!targetsSendable(d.db, [`source/${d.row.source_id}`])) return this.ended(d, { state: "skipped", reason: "source-redacted" });
+      if (!targetsSendable(d.db, this.claimedRules(d.db, d.row.id))) {
+        if (!releaseDelivery(d.db, d.row.id, d.mark, d.now)) return { ok: false, error: "lease-expired" };
+        this.deps.log.info("extraction-deliver-withdrawn", { scope: scopeOfJob(d.row.id), job: d.row.id, reason: "rule-redacted" });
+        return { ok: false, error: "lease-expired", withdrawn: "rule-redacted" };
+      }
       const remedy = remedyOf(list);
       const again = windows ?? this.windowsOf(d.db, d.row.id);
       const until = holdForRetry(d.db, d.row.id, d.mark, d.token, remedy, leaseSecondsFor(this.leaseSeconds, again.length), d.now);
       return { ok: true, response: { outcome, retry: { remedy, lease_until: until, windows: [...again] } } };
     }
     return this.ended(d, outcome, false, this.rejection(code));
+  }
+
+  /** `rule/<id>` of every pack the claim's prompts name, the version cut (`extraction_claim.refs`). */
+  private claimedRules(db: Db, job: string): string[] {
+    const refs = db.prepare("SELECT refs FROM extraction_claim WHERE job_id = ?").pluck().all(job) as string[];
+    return refs.flatMap((r) => JSON.parse(r) as string[]).map((ref) => ref.replace(/@\d+$/u, ""));
   }
 
   private windowsOf(db: Db, job: string): number[] {

@@ -16,7 +16,7 @@ import { generateChannelTls, type ChannelTls } from "../../src/keys/channel-tls.
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs } from "../../src/sealed/chain-store.js";
-import { ChannelPresence, NonceWindow, ReleaseTask, SpawnBudget } from "../../src/sealed/channel.js";
+import { ChannelPresence, NonceWindow, ReleaseTask, SpawnBudget, StrangerChecks } from "../../src/sealed/channel.js";
 import { CallerStore } from "../../src/sealed/caller-store.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { readOperation } from "../../src/sealed/operations.js";
@@ -161,17 +161,19 @@ export async function request(f: Host, sink = SINK): Promise<string> {
 
 /**
  * The host's channel listener, a new one standing for a host after its restart: it has handed nothing yet (4g-3).
- * `observeBody` sees every request body the listener read; `budget` takes the place of the host's spawn places.
+ * `observeBody` sees every request body the listener read; `budget` takes the place of the host's spawn places;
+ * `verify` that of `ssh-keygen -Y verify`, so a test can hold a check while it holds the place.
  */
-export async function listener(f: Host, observeBody?: (body: Uint8Array) => void, budget: SpawnBudget = new SpawnBudget()): Promise<{ port: number; listener: Listener }> {
+export async function listener(f: Host, observeBody?: (body: Uint8Array) => void, budget: SpawnBudget = new SpawnBudget(), verify: typeof verifySshSignature = verifySshSignature): Promise<{ port: number; listener: Listener }> {
   const deps: KeyholderChannelDeps = {
     gate: {
       instance: "inst-a",
       keygen: KEYGEN,
       holder: (id) => (id === alwaysOn.id ? { auth_key: alwaysOn.auth.publicKey, revoked: false } : undefined),
       nonces: new NonceWindow(),
+      strangers: new StrangerChecks(),
       budget,
-      verify: verifySshSignature,
+      verify,
       now: () => f.clock.now,
       startedAt: new Date(NOW.getTime() - 60 * 60_000),
       chainKeys: () => new Set(),
@@ -305,6 +307,7 @@ export function holder(f: Host, state: OpenedState, channel: Pick<HolderClient, 
       refused.push(heard);
     },
     held: () => undefined,
+    unreported: () => undefined,
   });
   const fresh: Holder = { state, decisions, outcomes, decrypt: port, refused };
   made.set(state, { holder: fresh, route });

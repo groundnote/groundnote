@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ScopeName } from "../config/file.js";
+import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef } from "../domain/schemas.js";
 import { SOURCE_CHANGES } from "../domain/source-schemas.js";
 
@@ -69,6 +70,30 @@ export const OpsStatus = z.object({
       redaction: RedactionFacts.optional(),
       /** Proposals the next expiry tick would expire (D393), `null` when nothing expires; absent from a service before P3 or for a locked scope. */
       proposals_expiring: z.number().int().min(0).nullable().optional(),
+      /** The weekly sample (D458): items open longer than 14 days and the brake; absent from a service before it or for a locked scope. */
+      auto_sample: z
+        .object({
+          open_overdue: z.number().int().min(0),
+          brake: z.object({ engaged: z.boolean(), judged: z.number().int().min(0), wrong: z.number().int().min(0) }).strict(),
+        })
+        .strict()
+        .optional(),
+      /** The discard policies (D465): state and rejections so far; absent from a service before them or for a locked scope. */
+      discard_policies: z
+        .array(z.object({ id: z.number().int().positive(), state: z.enum(["draft", "withdrawn", "active", "revoked"]), applied: z.number().int().min(0), attester_active: z.boolean().nullable() }).strict())
+        .optional(),
+      /** The newest finished approval rejudge run (D470), null before the first; absent from a service before it or for a locked scope. */
+      rejudge: z
+        .object({
+          finished_at: Instant,
+          examined: z.number().int().min(0),
+          judged: z.number().int().min(0),
+          supported: z.number().int().min(0),
+          halted: z.enum(REJUDGE_HALTS).nullable(),
+        })
+        .strict()
+        .nullable()
+        .optional(),
     }),
   ),
   /** Stage c spending this calendar month in the instance zone (`spentThisMonthUsd`); absent from a service before stage c. */
@@ -185,6 +210,10 @@ export const CHECK_IDS = [
   "approval-participants",
   "operator-mailboxes",
   "approval-expiry",
+  "approval-sample",
+  "approval-brake",
+  "approval-discard",
+  "approval-rejudge",
   "memory-runners",
   "extraction-overdue",
   "extraction-failed",
@@ -202,6 +231,8 @@ export const CHECK_IDS = [
   "sealed-holder-verify-off",
   "sealed-holder-integrity",
   "sealed-holder-release",
+  "sealed-holder-release-unreported",
+  "sealed-holder-busy",
   "sealed-unverified",
   "sealed-verify-failed",
   "sealed-blob-partly-readable",

@@ -101,6 +101,24 @@ export function dismissedByPerson(db: Db, ruleId: string): boolean {
 }
 
 /**
+ * A person dismissed an ask of any version of the rule, whenever: what holds an adoption by mode in the approval rerun
+ * (D455). Unlike `dismissedByPerson` a newer source version does not lift it, since whoever can edit a chat or a page
+ * could otherwise undo the person's no (security review of #404 PR 2).
+ */
+export function everDismissedByPerson(db: Db, ruleId: string): boolean {
+  return db.prepare("SELECT 1 FROM trust_ask WHERE rule_id = ? AND outcome = 'dismissed'").get(ruleId) !== undefined;
+}
+
+/**
+ * Whether a head has an open conflict (§17.2 c1–c3) in view `all`, `more` included (fail closed): what stops the ground
+ * `operator-self` (§17.3) and holds an adoption by mode or class (row 2b of `resolve()`, #404).
+ */
+export function hasOpenConflict(db: Db, ruleId: string, keyed?: KeyedReader): boolean {
+  const conflicts = keyed === undefined ? conflictsOf(db, ruleId, "all") : conflictsOf(db, ruleId, "all", keyed);
+  return conflicts.refs.length > 0 || conflicts.held > 0 || conflicts.more;
+}
+
+/**
  * The ground `operator-self` (architecture.md §17.3): all conditions in order, the first that fails named. Reads only;
  * the sighting is the signal, the `From` a cross-check against send-as delegates. `keyed`: the keyed statements a page
  * read once for all its heads (V2 S1); a single question reads its own.
@@ -122,7 +140,6 @@ export function operatorSelf(db: Db, question: GroundQuestion, settings: TrustSe
   if (!question.supported) return { holds: false, basis: "self-not-supported" };
   const exception = question.exceptions[0];
   if (exception !== undefined) return { holds: false, basis: exception };
-  const conflicts = keyed === undefined ? conflictsOf(db, question.ruleId, "all") : conflictsOf(db, question.ruleId, "all", keyed);
-  if (conflicts.refs.length > 0 || conflicts.held > 0 || conflicts.more) return { holds: false, basis: "self-conflict" };
+  if (hasOpenConflict(db, question.ruleId, keyed)) return { holds: false, basis: "self-conflict" };
   return { holds: true, ground: "operator-self" };
 }

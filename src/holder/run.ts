@@ -12,7 +12,7 @@ import { ageDecrypter, trustedAge, type DecryptPort } from "./decrypt.js";
 import { signingKeyPort, startDirect, type DirectListener } from "./direct.js";
 import { ageEncrypter, type EncryptPort } from "./encrypt.js";
 import type { EventInput } from "./event-schema.js";
-import { alarmEvents, BoundedOnce, heldEvents, Notifier, OTHER_CODE, refusedEvents, releaseEvents, resealEvents, resealFailedEvents, spoolBrokenEvents, type ReleaseAnswer } from "./events.js";
+import { alarmEvents, BoundedOnce, heldEvents, Notifier, OTHER_CODE, refusedEvents, releaseEvents, resealEvents, resealFailedEvents, spoolBrokenEvents, unreportedEvents, type ReleaseAnswer } from "./events.js";
 import { HEARTBEAT_INTERVAL_MS, hostOnThisMachine, startHeartbeat } from "./heartbeat.js";
 import { IntegrityGate, integrityGate, INTEGRITY_PATH } from "./integrity-gate.js";
 import { holderHost, readMachineId } from "./lock.js";
@@ -44,7 +44,15 @@ export const POLL_MS = 60_000;
 export const STOP_CHECK_MS = 1_000;
 /**
  * The heartbeat goes out only while a poll round ended within this span (and the stop timer ran within
- * `STOP_ALIVE_MS`): a round is at most two requests of `REQUEST_DEADLINE_MS`, the pins and `POLL_MS` of rest.
+ * `STOP_ALIVE_MS`). A round is `POLL_MS` of rest, the pins, and its requests (hello, chains, the relay, the integrity
+ * check when due, each up to `REQUEST_DEADLINE_MS`, and the verification within `VERIFY_ROUND_MS`); each request may
+ * first wait for the holder's one place, behind at most one request each of the request loop, the re-seal and a
+ * release's gate (#417, D462). Usually that is milliseconds: a re-seal holds the place for one request at a time, never
+ * while it waits after busy. The hello reads its head in the decisions' turn, so it also waits for a re-seal item in
+ * progress, and an upload answered busy waits in that turn (Option X of 4j-4): `BUSY_WAIT_MS` each time, as often as the
+ * host answers busy, until the run's end or a stop. So a host that holds every request to its deadline (about 7.5
+ * minutes a round), or one that answers the uploads busy at once, makes a round longer than this span, and then the
+ * dead-man check rightly goes silent (taken as it is, decided by the coordinator for 0.1.0).
  */
 export const ROUND_ALIVE_MS = HEARTBEAT_INTERVAL_MS;
 export const STOP_ALIVE_MS = 30 * STOP_CHECK_MS;
@@ -179,7 +187,7 @@ export interface ReleaseWiringInput {
   /** The own unwrap of 4e-2. */
   decrypt: DecryptPort;
   /** `integrityGate()` of 16.16 with the run's gate. */
-  gate: () => Promise<"ok" | "off" | "refused">;
+  gate: () => Promise<"ok" | "off" | "refused" | "busy">;
   now: () => Date;
   /** The run's end, for the wait of `caller` (w25). */
   signal: AbortSignal;
@@ -191,11 +199,11 @@ export interface ReleaseWiringInput {
 }
 
 /**
- * The ports `refused` and `held` of `ReleaseOutcomes`: each maps what it hears to events and sends them without waiting.
- * Neither throws, whatever the mapping or the send does (S2 of the 4i-6a security review): `refused` runs before the
- * outcome is dropped, and a throw there would keep it in the spool.
+ * The ports `refused`, `held` and `unreported` of `ReleaseOutcomes`: each maps what it hears to events and sends them
+ * without waiting. None throws, whatever the mapping or the send does (S2 of the 4i-6a security review): `refused` and
+ * `unreported` run before their line is dropped, and a throw there would keep it in the spool.
  */
-export function outcomePorts(input: Pick<ReleaseWiringInput, "send" | "once" | "log">): Pick<OutcomeDeps, "refused" | "held"> {
+export function outcomePorts(input: Pick<ReleaseWiringInput, "send" | "once" | "log">): Pick<OutcomeDeps, "refused" | "held" | "unreported"> {
   const emit = (events: () => EventInput[]): void => {
     try {
       void input.send(events());
@@ -209,6 +217,9 @@ export function outcomePorts(input: Pick<ReleaseWiringInput, "send" | "once" | "
     },
     held: (held) => {
       emit(() => heldEvents(held, input.once));
+    },
+    unreported: (dropped) => {
+      emit(() => unreportedEvents(dropped));
     },
   };
 }
@@ -256,7 +267,7 @@ export function releaseWiring(input: ReleaseWiringInput): ReleaseWiring | null {
   });
   const signing = { keygen, signingKey: config.signing_key, signEnv: input.signEnv };
   const outcomes = new ReleaseOutcomes({ instance: config.instance, holder: config.holder, state, sign: outcomeSigner(signing), client: channel, now, ...outcomePorts(input) });
-  const endpoint = new EndpointSink({ instance: config.instance, holder: config.holder, endpoints: release.endpoints, sign: deliverySigner(signing), client: channel, now });
+  const endpoint = new EndpointSink({ instance: config.instance, holder: config.holder, endpoints: release.endpoints, sign: deliverySigner(signing), now });
   const caller = new CallerSink({ client: channel, outcomes, now, signal: input.signal });
   return {
     decisions,
@@ -357,14 +368,26 @@ export interface ResealLoopInput {
 }
 
 /**
+ * A run the integrity gate did not let start (`off` with the reason `integrity`). A run it cut (`halted`) is not asked
+ * again: that run sent its events, and a host that answers `ok` and then fails each item's check could repeat them every
+ * round (S1 of the D468 security review); the next pin or start takes it.
+ */
+function heldByGate(report: ResealReport): boolean {
+  return report.verdict === "off" && report.reason === "integrity";
+}
+
+/**
  * The re-seal under `run` (16.19 4j-4, j6): a run of each served scope at the start and one after each pin of a standard
  * epoch, one run at a time, beside the poll loop so a run never holds the round the heartbeat reads. The runs due start
  * once a poll round ended, the first one included: the host verifies one message of a holder at a time and answers
  * another `503 keyholder-busy`, and the round's requests go through the plain client too. A run cut by a stop, a failure
- * or the run's end is not resumed; the next pin, or the next start, takes what is left. `resealScope` decides per scope
- * whether anything is due (the own head, the block, stop, `fresh` and the gate). An error it throws that is a
- * `HolderError` ends that run with `sealed-reseal-halted` and its code, the loop goes on; any other ends the loop and the
- * run, as in the request loop.
+ * or the run's end is not resumed; the next pin, or the next start, takes what is left. With `integrity_gate`, a run the
+ * gate did not let start is due again at the end of the next round, until the gate answers `ok` or a stop ends it (D468):
+ * the manifest that names a new standard epoch can only be signed after that epoch, so the holder pins it first and the
+ * gate waits until the manifest comes. Without the gate `integrityGate` answers `off` and never `ok`, so nothing is due again.
+ * `resealScope` decides per scope whether anything is due (the own head, the block, stop, `fresh` and the gate, asked
+ * anew each time). An error it throws that is a `HolderError` ends that run with `sealed-reseal-halted` and its code,
+ * the loop goes on; any other ends the loop and the run, as in the request loop.
  */
 export class ResealRuns {
   private readonly due = new Set<string>();
@@ -430,6 +453,8 @@ export class ResealRuns {
       await send(resealFailedEvents(scope, error.code));
       return;
     }
+    // Added after the round's runs were taken, so it runs at the end of the next round, not again in this one.
+    if (deps.config.integrity_gate === true && heldByGate(report)) this.due.add(scope);
     if (report.verdict === "refused") log.warn("holder-reseal-refused", { status: report.status });
     if (report.verdict === "ended" || report.verdict === "halted") {
       log.info("holder-reseal", { verdict: report.verdict, resealed: report.resealed, skipped: report.skipped.length, ...(report.verdict === "halted" ? { reason: report.reason } : {}) });
@@ -653,7 +678,7 @@ export async function runHolder(runtime: HolderRuntime, signal: AbortSignal): Pr
       : null;
   const held = new HeldRevocations(state);
   const channel = new ChannelQueue({ client, signal: ending });
-  const gate = (): Promise<"ok" | "off" | "refused"> => integrityGate(integrity, ending);
+  const gate = (): Promise<"ok" | "off" | "refused" | "busy"> => integrityGate(integrity, ending);
   const release = releaseOf({ runtime, state, held, channel, decrypt, keygen: ctx.keygen, gate, signal: ending, send: sendTo, once: alarmed });
   const reseal = resealOf({ runtime, release, decrypt, keygen: ctx.keygen, state, gate, channel: client, signal: ending, served: () => state.servedScopes(), send: sendTo, once: alarmed });
   const loop: Loop = { runtime, state, notifier, ctx, machine, verify, integrity, process: randomBytes(16).toString("hex"), alarmed, client, held, relay: { since: null }, channel, release, reseal };

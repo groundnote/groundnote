@@ -284,10 +284,13 @@ export class IntegrityGate {
 /**
  * The gate for 4i: a check anew before each release that passes only `ok`; `off` where the holder's file leaves the
  * switch unset, so a holder without it behaves as before 4f-1e-2 and 4i decides what `off` means for a release.
+ * `busy` is a refusal named apart (#417, D462): the check's request met `503 keyholder-busy` (#414), so the re-seal
+ * waits and asks again as for its uploads, while a release is refused as for `refused`.
  */
-export async function integrityGate(gate: IntegrityGate | null, signal: AbortSignal): Promise<"ok" | "off" | "refused"> {
+export async function integrityGate(gate: IntegrityGate | null, signal: AbortSignal): Promise<"ok" | "off" | "refused" | "busy"> {
   if (gate === null) return "off";
   await gate.prepare();
   const outcome = await gate.checkNow(signal);
-  return outcome.result === "ok" ? "ok" : "refused";
+  if (outcome.result === "ok") return "ok";
+  return outcome.result === "failed" && outcome.cause === "busy" ? "busy" : "refused";
 }

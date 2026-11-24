@@ -8,7 +8,7 @@ import { TLS_BOUNDS } from "../../src/http/listen.js";
 import { generateChannelTls, spkiSha256 } from "../../src/keys/channel-tls.js";
 import { PeerSlots, peerKeys } from "../../src/sealed/peer-limits.js";
 import { canonicalJson } from "../../src/sealed/chain.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, sha256Hex, SpawnBudget } from "../../src/sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, NonceWindow, sha256Hex, SpawnBudget, StrangerChecks } from "../../src/sealed/channel.js";
 import { SEALED_CHANNEL_NAMESPACE, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { holderId, KEYGEN, sshKey, sshSign } from "../helpers/sealed-keys.js";
 import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
@@ -33,6 +33,7 @@ function input(listen: OpenChannelInput["listen"], tls: () => ChannelTlsLoad, pr
           return key === undefined ? undefined : { auth_key: key, revoked: false };
         },
         nonces: new NonceWindow(),
+        strangers: new StrangerChecks(),
         budget: new SpawnBudget(),
         verify: verifySshSignature,
         now: () => new Date(),

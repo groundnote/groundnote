@@ -96,7 +96,8 @@ function decisionKind(db: Db, input: AttestInput, row: CurrentRow): AttestResult
   let kind: "confirm" | "review" = "confirm";
   if (row.status === "confirmed") {
     const basis = basisOf(db, { rule_id: input.ruleId, version: row.version, status: row.status });
-    if (basis === null || basis === "person" || basis === "operator_on_use") return refuse({ status: 409, code: "already-confirmed", current });
+    // A version no decision led to (`basis` null) counts as confirmed without a person: `TRUST_LIMIT` holds it a hint (#404).
+    if (basis === "person" || basis === "operator_on_use") return refuse({ status: 409, code: "already-confirmed", current });
     kind = "review";
   }
   if (tombstoneOf(db, ruleRef(input.ruleId)) !== undefined || tombstoneOf(db, sourceRef(row.source_id)) !== undefined) {

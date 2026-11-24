@@ -2,6 +2,7 @@ import { jevAllowed, type MemoryConfig } from "../config/memory/index.js";
 import type { QuoteSupportVerdict } from "../contracts/extraction.js";
 import type { QuoteSupportPort, QuoteSupportRequest } from "../contracts/ports.js";
 import type { Logger } from "../log.js";
+import { estimatedInputTokens, JEV_MODELS, jevAskBody, type JevModel } from "../search/rerank/jev-client.js";
 
 /**
  * Quote support (docs/memory.md, "Quote support"; Bewertung Maßnahme 3): does the window carry the
@@ -40,6 +41,8 @@ export interface SupportAsk {
     item: string;
     deadline: number;
     signal: AbortSignal;
+    /** Asked right before every request; false sends nothing more (D471). */
+    stillSendable: () => boolean;
   }): Promise<{ ok: true; score: number } | { ok: false; reason: AskFailure }>;
 }
 
@@ -54,6 +57,16 @@ export interface QuoteSupportDeps {
 function clip(text: string): string {
   const chars = Array.from(text);
   return chars.length <= MAX_WINDOW_CHARS ? text : chars.slice(0, MAX_WINDOW_CHARS).join("");
+}
+
+/**
+ * What one ask of this judge over `window` and `statement` costs at most, without a retry: the input tokens stage c books
+ * for its body (`estimatedInputTokens`) at the model's price; the answer is free. The rejudge's dry run and its answer
+ * name it (D470).
+ */
+export function supportAskCost(model: JevModel, window: string, statement: string): { tokens: number; nanoUsd: number } {
+  const tokens = estimatedInputTokens(jevAskBody(model, { ...SUPPORT_QUESTION, state: { source: clip(window) }, items: [{ statement }] }));
+  return { tokens, nanoUsd: tokens * JEV_MODELS[model].nanoUsdPerInputToken };
 }
 
 /** The confidence is how far the score is from the next boundary, scaled to the width of its band. */
@@ -88,6 +101,7 @@ export class QuoteSupportJudge implements QuoteSupportPort {
         item: request.statement,
         deadline: this.deps.now() + SUPPORT_TIMEOUT_MS,
         signal: controller.signal,
+        stillSendable: request.stillSendable,
       });
       if (!answer.ok) return { support: "not-judged", reason: answer.reason };
       if (!Number.isFinite(answer.score)) return { support: "not-judged", reason: "failed" };

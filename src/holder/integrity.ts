@@ -26,6 +26,8 @@ const IntegrityAnswer = z
   })
   .strict();
 const MissingAnswer = z.object({ error: z.literal("sealed-manifest-report-missing"), reason: z.enum(MISSING_REASONS) }).strict();
+/** Another request of the same holder held its place of the channel's spawn budget (#414): no verdict on the manifest. */
+const BusyAnswer = z.object({ error: z.literal("keyholder-busy") }).strict();
 
 /** What the request gave: a transport error (no connection, no TLS, the deadline of 4d-2) or a status with its JSON body. */
 export type IntegrityFetch = { kind: "transport" } | { kind: "answer"; status: number; body: unknown };
@@ -61,8 +63,8 @@ export type IntegrityOutcome =
    * was checked before the deviation; a `seq` or `values` deviation of an unverified manifest stops all the same.
    */
   | { result: "deviation"; code: IntegrityCode; reason: IntegrityReason; fields: IntegrityField[]; verified: boolean }
-  /** No verdict: a transport error, or `timeout` where `ssh-keygen` was killed before it answered (4f-1e-2b-1 point 8). */
-  | { result: "failed"; cause?: "timeout" };
+  /** No verdict: a transport error, a `503` whose body is exactly `{error: "keyholder-busy"}` (#414), or `timeout` where `ssh-keygen` was killed before it answered (4f-1e-2b-1 point 8). */
+  | { result: "failed"; cause?: "timeout" | "busy" };
 
 /** The strict tier decides stop or wait at the signature; a standard tier `behind` or `ahead` only adds a wait (R1). */
 interface ScopeState {
@@ -93,6 +95,7 @@ function readAnswer(input: IntegrityInput): IntegrityOutcome | { report: Integri
   const { fetched, ctx } = input;
   if (fetched.kind === "transport") return { result: "failed" };
   if (fetched.status === 503) {
+    if (BusyAnswer.safeParse(fetched.body).success) return { result: "failed", cause: "busy" };
     const missing = MissingAnswer.safeParse(fetched.body);
     return missing.success ? deviation(missing.data.error, missing.data.reason) : deviation("sealed-manifest-mismatch", "answer");
   }

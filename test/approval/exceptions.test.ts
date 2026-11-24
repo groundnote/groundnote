@@ -7,8 +7,13 @@ import type { GraphWriteDeps } from "../../src/graph/deps.js";
 import { buildExport } from "../../src/export/export.js";
 import { createEntity, moveEntity } from "../../src/graph/entities.js";
 import { accessApp, AUD, body, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
-import { postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
+import { JAMIE_QUOTE, postProposal, proposalBody, serviceBearer, storeSources } from "../http/proposal-fixtures.js";
 import { NOW } from "../support/db.js";
+import { addRule } from "../search/support.js";
+import { ApprovalConfig } from "../../src/config/approval.js";
+import type { Classification } from "../../src/decision/policy/classify.js";
+import { insertClassification, resolveWithLimit } from "../../src/decision/policy/intake.js";
+import { RULESET } from "../../src/decision/policy/ruleset.js";
 
 const ANNA = "anna@example.org";
 const SECRET_VALUE = "Hund1234!";
@@ -239,6 +244,43 @@ describe("GET /approval/exceptions", () => {
     expect(page.slice(page.indexOf('id="mandatory"'), page.indexOf('id="secrets"'))).toContain("No open proposal has a mandatory exception.");
   });
 
+  it("lists a commitment with a due date held by mode-hold:due among the other proposals, without a confirm form (#404)", async () => {
+    const s = await setup();
+    const agent = s.f.person("agent@example.org", ["acme"], ["read", "propose"]);
+    const graph = GraphConfig.parse({ entity_types: [...DEFAULT_ENTITY_TYPES] });
+    const deps: GraphWriteDeps = { db: s.db, scope: "acme", allowedScopes: new Set(["acme"]), graph, zone: "Europe/Berlin", publicUrl: PUBLIC_URL, now: NOW, actor: { grantId: agent.id, channel: "mcp", canRead: true } };
+    const debtor = `entity/${createEntity(deps, { type: "department", name: "Lager", parent_id: null }).entity.id}`;
+    const held = await s.propose({ ...neutral("Das Lager räumt die Halle Nord bis Ende November.", "halle"), kind: "commitment", details: { debtor, creditor: null, due: "2026-11-30", due_basis: "stated" } });
+    expect(held.adoption).toBe("review");
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const others = page.slice(page.indexOf('id="others"'));
+    expect(others).toContain(`/approval/rules/${held.id}"`);
+    expect(others).toContain("Waits because: mode (<code>mode-hold:due</code>)</p>");
+    expect(others).not.toContain('value="mode-hold:due"');
+  });
+
+  it("shows a proposal held by open-conflict beside the statement it disagrees with, without a confirm form (#404, row 2b)", async () => {
+    const s = await setup();
+    const adopted = await s.propose();
+    expect(adopted.adoption).toBe("auto");
+    const next = addRule(s.db, { status: "proposed", statement: "Store black hooks in the cold hall only.", keywords: ["halle"], sourceId: "jamie:m-42", quote: JAMIE_QUOTE });
+    s.db.prepare(
+      `INSERT INTO link (seq, id, from_ref, to_ref, type, origin, confidence, reason, valid_from, created_at, created_by, follows_proposal)
+       VALUES (1, 'acme-l0001', ?, ?, 'contradicts', 'proposed', 0.4, 'the storage differs', '2026-03-12T10:00:00Z', '2026-03-12T10:00:00Z', 'agent:1', 0)`,
+    ).run(`rule/${next}`, `rule/${adopted.id}`);
+    const neutral: Classification = { ruleset: RULESET, classes: [], exceptions: [], patterns: [], detector: [], sender: "internal", senderBasis: "sender-internal", error: null };
+    const context = { approval: ApprovalConfig.parse({ mode: "autonomous", max_auto_per_day: 20 }), zone: "Europe/Berlin", now: NOW, onLimit: () => undefined, onBrake: () => undefined, ground: null, agentEmails: new Set<string>() };
+    const resolution = resolveWithLimit(s.db, neutral, "acme", next, context);
+    expect(resolution).toMatchObject({ outcome: "review", reasons: ["contradiction"], basis: "open-conflict" });
+    insertClassification(s.db, next, 1, neutral, resolution, NOW);
+    const page = await s.page("/approval/exceptions?scope=acme");
+    const others = page.slice(page.indexOf('id="others"'));
+    const item = others.slice(others.indexOf(`/approval/rules/${next}"`));
+    expect(item).toContain("Waits because: contradiction (<code>open-conflict</code>)</p>");
+    expect(item).toContain(`<h3>Disagrees <a href="/approval/rules/${adopted.id}">${adopted.id}</a></h3>`);
+    expect(others).not.toContain('value="open-conflict"');
+  });
+
   it("shows no banner below the limit and in mode manual", async () => {
     for (const approval of [{ mode: "autonomous" }, { mode: "manual", max_auto_per_day: 0 }]) {
       const s = await setup(approval);
@@ -347,7 +389,7 @@ describe("GET /approval/auto", () => {
     expect(order.every((p) => p >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(page).toContain('data-state="auto"');
-    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r15</code>");
+    expect(page).toContain("basis <code>mode-autonomous</code>, ruleset <code>r17</code>");
     expect(page).toContain(`<form method="post" action="/v1/rules/${first.id}/decision"><input type="hidden" name="decision" value="revoke"><input type="hidden" name="version" value="2"><input type="hidden" name="csrf" value="${s.csrf}">`);
     expect(page).toContain(`name="valid_until" value="2026-11-05"`);
     expect(page).toContain("since <time datetime=\"2026-10-29\">");
@@ -459,10 +501,10 @@ describe("mode, counts and classification on the existing pages", () => {
     const adopted = await s.propose();
     const page = await s.page(`/approval/rules/${adopted.id}`);
     const classification = page.slice(page.indexOf('id="classification"'), page.indexOf('id="history"'));
-    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r15</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
+    for (const fact of ["<code>mode-autonomous</code>", "A, autonomous", "<code>r17</code>", "Adopted by the policy", "<dt>Model</dt><dd>none</dd>"]) {
       expect(classification).toContain(fact);
     }
-    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r15<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
+    expect(page).toMatch(/<tr data-origin="auto"><td>Confirmed<\/td><td class="num">1<\/td><td>policy@r17<\/td><td>The policy, without a person<\/td><td>autonomous<\/td>/);
   });
 
   it("shows a service token's retract in the rule's audit: a new superseded version and a decision by that grant (§16 decision 6)", async () => {

@@ -64,7 +64,8 @@ as before, whatever `integrity_gate` says.
 ## Expected output
 
 - On the host, `groundnote keyholder list` shows `release on` in the holder's channel line, and `groundnote doctor`
-  warns `sealed-holder-release` while it lasts.
+  warns `sealed-holder-release` while it lasts. `sealed-holder-release-unreported` stays `ok`: every release into an
+  endpoint has its delivery report within the hour.
 - The holder's log has no line with the value; its notifier gets `sealed-release` once per entry and requester, and
   `sealed-release-denied` with the denial's code as `reason` for each refusal.
 - The release audit (`GET /v1/sealed/releases?scope=<scope>&from=<instant>&to=<instant>`, both ends required, in UTC
@@ -106,7 +107,10 @@ answers `ok`; it reads all three again before every value and halts when one cha
   stays as it was.
 - **Stopped runs.** A stop, a fresh state, an integrity check other than `ok`, a failure or the end of the service
   halts a run before its next value. A halted run is not continued: the next pin of a standard epoch, or the next
-  start of the service, starts a new run that takes what is left. What a halted run re-sealed stands.
+  start of the service, starts a new run that takes what is left. What a halted run re-sealed stands. A run the
+  integrity check did not let start (`integrity_gate`, for example after a new standard epoch until the manifest naming
+  it is signed) is asked again at the end of each poll round, so it follows by itself once the host serves that
+  manifest; no restart is needed. Without an `ok` the overdue stop after 2 hours ends the wait.
 - **Events.** The notifier gets `sealed-reseal-started`, `sealed-reseal-skipped` once per code with the code as
   `reason` and the number of values as `count`, then `sealed-reseal-ended` with the number of re-sealed values as
   `count` or `sealed-reseal-halted` with its reason (`stopped`, `fresh`, `integrity`, `host`, `ended` and others). A
@@ -144,7 +148,11 @@ After the proof, and whenever release is not meant to run:
    `ok` after its next hello.
 
 Outcomes the host has not taken yet stay in the holder's `spool/outcomes.jsonl` and go out with the next run that has
-the block; without it they wait there. A `caller` value is never kept on disk: one that was not handed over before the
+the block; without it they wait there. The same holds for delivery reports in `spool/reports.jsonl`: without the block
+nothing sends them, and on the host doctor's `sealed-holder-release-unreported` warns for each such release an hour after
+it, for 30 days. To bring them in, start the holder once more with the block until that warning is gone, then remove
+the block again. A report older than 7 days is dropped at the next run with the block, with the event
+`sealed-release-unreported`. A `caller` value is never kept on disk: one that was not handed over before the
 run ended lets its request expire. Without the block the holder re-seals nothing more; what it re-sealed stays on the
 host with its maps, and its hash pins stay moved.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
-import { checkInternalParticipants, checkOperatorMailboxes, checkProposalExpiry } from "../../src/ops/doctor/approval-checks.js";
+import { checkAutoSample, checkInternalParticipants, checkOperatorMailboxes, checkProposalExpiry, checkSampleBrake } from "../../src/ops/doctor/approval-checks.js";
 import type { OpsStatus } from "../../src/ops/schemas.js";
 
 const ADDRESS = "chef@example.org";
@@ -85,5 +85,27 @@ describe("doctor: approval-expiry (D393)", () => {
   it("skips without expiry and without an answer of the service", () => {
     expect(checkProposalExpiry(status([{ scope: "acme", proposals_expiring: null }, { scope: "beta" }])).status).toBe("skip");
     expect(checkProposalExpiry(undefined).status).toBe("skip");
+  });
+});
+
+describe("approval-sample and approval-brake (D458)", () => {
+  const status = (scopes: { scope: string; auto_sample?: { open_overdue: number; brake: { engaged: boolean; judged: number; wrong: number } } }[]) => ({ scopes }) as unknown as OpsStatus;
+  const quiet = { open_overdue: 0, brake: { engaged: false, judged: 4, wrong: 1 } };
+
+  it("warns while an item is open longer than 14 days, never fails for silence", () => {
+    expect(checkAutoSample(status([{ scope: "acme", auto_sample: quiet }]))).toMatchObject({ id: "approval-sample", status: "ok" });
+    const found = checkAutoSample(status([{ scope: "acme", auto_sample: { ...quiet, open_overdue: 3 } }, { scope: "beta", auto_sample: quiet }]));
+    expect(found).toMatchObject({ id: "approval-sample", status: "warn" });
+    expect(found.message).toBe("sample items open longer than 14 days: acme 3");
+    expect(checkAutoSample(status([{ scope: "acme" }]))).toMatchObject({ status: "skip" });
+    expect(checkAutoSample(undefined)).toMatchObject({ status: "skip" });
+  });
+
+  it("fails while a brake is engaged and names the release", () => {
+    expect(checkSampleBrake(status([{ scope: "acme", auto_sample: quiet }]))).toMatchObject({ id: "approval-brake", status: "ok" });
+    const found = checkSampleBrake(status([{ scope: "acme", auto_sample: { open_overdue: 0, brake: { engaged: true, judged: 5, wrong: 2 } } }]));
+    expect(found).toMatchObject({ id: "approval-brake", status: "fail" });
+    expect(found.message).toContain("acme (2 of 5 wrong)");
+    expect(found.remedy).toContain("groundnote approval brake release");
   });
 });

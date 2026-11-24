@@ -251,7 +251,11 @@ export interface ExtractionProbe {
   extract(pack: ContextPack): Promise<{ outcome: ExtractionOutcome; entries: readonly ExtractedEntry[] }>;
 }
 
-export type QuoteSupportRequest = SupportWindow & { scope: string; statement: string };
+/**
+ * `stillSendable`: whether the window may still leave, asked by the port right before every request it sends (after the
+ * wait for a place, before a retry); false sends nothing more and answers `not-judged/failed` (D471).
+ */
+export type QuoteSupportRequest = SupportWindow & { scope: string; statement: string; stillSendable: () => boolean };
 
 /**
  * Package 3 implements it and `ProposalPort.settle` of package 1 calls it, for every proposal. Answers
@@ -269,6 +273,11 @@ export interface RelationRequest {
   link_type: RelationJudgedLink;
   from: { ref: string; statement: string };
   to: { ref: string; statement: string };
+  /**
+   * Whether the two texts may still leave, asked by the port right before every request it sends (after the wait for a
+   * place, before a retry); false sends nothing more and answers `not-judged/failed` (D472).
+   */
+  stillSendable: () => boolean;
 }
 
 /**

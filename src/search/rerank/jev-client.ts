@@ -56,7 +56,8 @@ export const MAX_ANSWER_BYTES = 1024 * 1024;
  */
 export const CHARS_PER_ESTIMATED_TOKEN = 4;
 
-export type JevFailure = "timeout" | "network" | "http" | "invalid";
+/** `withdrawn`: the caller's `stillSendable` said no before a request, so nothing more was sent (D471). */
+export type JevFailure = "timeout" | "network" | "http" | "invalid" | "withdrawn";
 
 /**
  * What one `score` call costs: every HTTP request sent (a retry after 429/529 is a second one).
@@ -80,6 +81,8 @@ export interface JevInput {
   /** Monotonic ms (same clock as `now`); nothing is sent or awaited past it. */
   deadline: number;
   signal: AbortSignal;
+  /** As {@link JevAsk.stillSendable}: asked right before every request (D472). */
+  stillSendable: () => boolean;
 }
 
 export interface JevClient {
@@ -99,6 +102,11 @@ export interface JevAsk {
   items: readonly Readonly<Record<string, string>>[];
   deadline: number;
   signal: AbortSignal;
+  /**
+   * Asked right before every request, the first and a retry: false sends nothing more and answers `withdrawn` (D471). The
+   * body was built before the waits for a place and for a retry; an erasure committed meanwhile must stop it.
+   */
+  stillSendable: () => boolean;
 }
 
 /** The general form beside `score`; one score per item, in their order. */
@@ -304,13 +312,14 @@ export function jevClient(deps: JevClientDeps): JevClient & JevAsker {
   }
 
   /** One request with a single retry on 429/529; `count` scores are expected in the answer. */
-  async function send(body: string, count: number, input: Pick<JevInput, "deadline" | "signal">): Promise<JevResult> {
+  async function send(body: string, count: number, input: Pick<JevAsk, "deadline" | "signal" | "stillSendable">): Promise<JevResult> {
     const { signal, clear } = deadlineSignal(input.signal, input.deadline, deps.now);
     const usage: JevUsage = { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 };
     const failure = (reason: JevFailure, status: number | null): JevResult => ({ ok: false, reason, status, usage });
     try {
       for (let attempts = 1; ; attempts += 1) {
         if (signal.aborted) return failure("timeout", null);
+        if (!input.stillSendable()) return failure("withdrawn", null);
         const result = await attempt(body, signal);
         if (result.kind === "answer") {
           const { scores, reported } = parseAnswer(result.text, count);

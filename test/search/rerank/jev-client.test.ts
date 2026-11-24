@@ -20,6 +20,7 @@ async function score(script: readonly (Reply | ((body: string) => Reply))[], tim
     statements: ["Black hooks are out of stock until May.", "Parking is behind the hall."],
     deadline: clock() + timeoutMs,
     signal: new AbortController().signal,
+    stillSendable: () => true,
   });
   return { result, jev };
 }
@@ -78,6 +79,27 @@ describe("jevClient (stages-b-c.md §4, §7)", () => {
     expect(result).toMatchObject({ ok: true, usage: { calls: 2, unmeteredCalls: 1 } });
     expect(jev.calls).toHaveLength(2);
     expect(now() - started).toBeGreaterThanOrEqual(190);
+  });
+
+  it("asks stillSendable before each request: a no after the 429 sends no retry, a no before the first sends nothing (D471)", async () => {
+    let sendable = true;
+    const jev = new FakeJev([
+      () => {
+        // the erasure commits while the provider answers 429, so before the retry
+        sendable = false;
+        return { kind: "text", status: 429, body: "", headers: { "Retry-After": "0" } };
+      },
+      OK,
+    ]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now });
+    const ask = { question: "q", criteria: { true: "yes", false: "no" }, state: { source: "Erfundener Text." }, items: [{ statement: "s" }], deadline: now() + 1000, signal: new AbortController().signal };
+    const retried = await client.ask({ ...ask, stillSendable: () => sendable });
+    expect(retried).toEqual({ ok: false, reason: "withdrawn", status: null, usage: unmetered(jev, 1) });
+    expect(jev.calls).toHaveLength(1);
+    const none = new FakeJev([OK]);
+    const never = await jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: none.fetch, now }).ask({ ...ask, stillSendable: () => false });
+    expect(never).toEqual({ ok: false, reason: "withdrawn", status: null, usage: { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 } });
+    expect(none.calls).toHaveLength(0);
   });
 
   it("fails after a second 429 (one retry only)", async () => {
@@ -150,7 +172,7 @@ describe("jevClient (stages-b-c.md §4, §7)", () => {
     const jev = new FakeJev([OK]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now });
     const query = `${"a".repeat(MAX_REQUEST_CHARS - 1)}😀${"b".repeat(100)}`;
-    await client.score({ query, statements: ["x"], deadline: now() + 1000, signal: new AbortController().signal });
+    await client.score({ query, statements: ["x"], deadline: now() + 1000, signal: new AbortController().signal, stillSendable: () => true });
     const sent = (JSON.parse(jev.calls[0]?.body ?? "") as { state: { request: string } }).state.request;
     expect(Array.from(sent)).toHaveLength(MAX_REQUEST_CHARS);
     expect(sent.endsWith("😀")).toBe(true);
@@ -167,7 +189,7 @@ describe("jevClient (stages-b-c.md §4, §7)", () => {
     });
     const endless = (): Promise<Response> => Promise.resolve(new Response(stream, { status: 200 }));
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: endless, now });
-    const result = await client.score({ query: "q", statements: ["x"], deadline: now() + 5000, signal: new AbortController().signal });
+    const result = await client.score({ query: "q", statements: ["x"], deadline: now() + 5000, signal: new AbortController().signal, stillSendable: () => true });
     expect(result).toMatchObject({ ok: false, reason: "invalid", status: 200 });
   });
 });

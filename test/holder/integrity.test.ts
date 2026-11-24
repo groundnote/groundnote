@@ -162,12 +162,19 @@ describe("checkIntegrity (16.16 4f-1e-1)", () => {
     ["a stale report", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "stale" } }, { code: "sealed-manifest-report-missing", reason: "stale" }],
     ["an unreadable report", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "unreadable" } }, { code: "sealed-manifest-report-missing", reason: "unreadable" }],
     ["a writable report", { kind: "answer", status: 503, body: { error: "sealed-manifest-report-missing", reason: "writable" } }, { code: "sealed-manifest-report-missing", reason: "writable" }],
+    ["a 503 of another code", { kind: "answer", status: 503, body: { error: "scope-locked" } }, { code: "sealed-manifest-mismatch", reason: "answer" }],
+    ["a 503 keyholder-busy with a further field", { kind: "answer", status: 503, body: { error: "keyholder-busy", reason: "absent" } }, { code: "sealed-manifest-mismatch", reason: "answer" }],
+    ["a 503 without a body", { kind: "answer", status: 503, body: null }, { code: "sealed-manifest-mismatch", reason: "answer" }],
+    ["a 500 keyholder-busy", { kind: "answer", status: 500, body: { error: "keyholder-busy" } }, { code: "sealed-manifest-mismatch", reason: "answer" }],
+    ["a 200 keyholder-busy", { kind: "answer", status: 200, body: { error: "keyholder-busy" } }, { code: "sealed-manifest-mismatch", reason: "answer" }],
   ])("refuses %s (S4)", async (_name, fetched, expected) => {
     expect(await run(await world(), fetched)).toMatchObject({ result: "deviation", ...(expected as object) });
   });
 
-  it("is quiet only for a transport error", async () => {
+  it("is quiet only for a transport error and a 503 of exactly keyholder-busy (#414)", async () => {
     expect(await run(await world(), { kind: "transport" })).toEqual({ result: "failed" });
+    expect(await run(await world(), { kind: "answer", status: 503, body: { error: "keyholder-busy" } })).toEqual({ result: "failed", cause: "busy" });
+    expect(await run(await world(), { kind: "answer", status: 503, body: { error: "keyholder-busy" } }, { served: [] })).toEqual({ result: "failed", cause: "busy" });
   });
 
   it("refuses no manifest, no report, a manifest of another instance and a stale or early report", async () => {

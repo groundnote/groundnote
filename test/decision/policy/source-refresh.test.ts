@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { csrfToken } from "../../../src/auth/csrf.js";
 import { decide } from "../../../src/decision/decide.js";
+import { adopt } from "../../../src/decision/policy/adopt.js";
 import { retract } from "../../../src/decision/policy/retract.js";
 import { storeAndRefresh } from "../../../src/decision/policy/source-refresh.js";
 import { adoptionOf } from "../../../src/domain/adoption.js";
@@ -262,7 +263,7 @@ describe("a proposed link after a feeder's correction, on the approval page", ()
     f.person(ANNA.address, ["acme"], ["read", "decide"]);
     const jwt = await f.sign({ email: ANNA.address }, { aud: AUD.approval });
     const db = f.stores.scopes.open("acme");
-    const context = { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, release: undefined, log: jsonLogger(() => undefined, () => NOW) };
+    const context = { feeder: FEEDER, now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW) };
     expect(storeAndRefresh(db, jamieSource(meeting(BOB.name)), context).ok).toBe(true);
     const { token } = serviceBearer(f);
     const proposed = await postProposal(f, token, proposalBody({ speaker: BOB.name, source: { kind: "jamie", id: SOURCE_ID, quote: QUOTE, timestamp_s: 120, link: null } }));
@@ -393,7 +394,7 @@ describe("§13.1 step 3b: an open proposal", () => {
     ]);
     expect(r.versions(id).slice(-2)).toMatchObject([
       { version: 2, status: "proposed", reason: "source-refresh:speaker", speaker: ANNA.name },
-      { version: 3, status: "confirmed", changed_by: "policy@r15" },
+      { version: 3, status: "confirmed", changed_by: "policy@r17" },
     ]);
     expect(lastClassification(r, id)).toMatchObject({ version: 2, outcome: "auto", sender_basis: "sender-jamie-internal" });
     expect(r.db.prepare("SELECT version, new_version, origin, mode FROM decision WHERE rule_id = ?").all(id)).toEqual([{ version: 2, new_version: 3, origin: "auto", mode: "autonomous" }]);
@@ -736,5 +737,60 @@ describe("confirmed → proposed only through the follow-up, over the real write
     expect(rule.indexOf('id="quote-lost"')).toBeLessThan(rule.indexOf('name="decision" value="confirm"'));
     const auto = await page("/approval/auto?scope=acme");
     expect(auto).toContain('data-state="moved-to-review"');
+  });
+});
+
+describe("§13.1 step 3b: a commitment with a due date stays with a person (#404, row 4a)", () => {
+  it.each(["autonomous", "classified"])("holds it in mode %s when its source changes, reading the stored details", (mode) => {
+    const r = refresher(approval(mode));
+    const debtor = `entity/${seedEntity(r.db, { name: "Einkauf", type: "department" })}`;
+    const id = r.propose({
+      kind: "commitment",
+      statement: "Der Einkauf schickt die Lieferzeiten für schwarze Haken.",
+      details: { debtor, creditor: null, due: "2026-12-01", due_basis: "stated" },
+    });
+    expect(r.status(id)).toBe("proposed");
+    expect(r.classifications(id)[0]).toMatchObject({ outcome: "review", basis: "mode-hold:due" });
+    // An unrelated change of the source: only the title.
+    const result = r.store(jamieSource(meeting("Bob Gast"), [ANNA, BOB], "Weekly 2"));
+    if (!result.ok) throw new Error("store failed");
+    expect(r.status(id)).toBe("proposed");
+    expect(r.db.prepare("SELECT count(*) FROM decision WHERE rule_id = ?").pluck().get(id)).toBe(0);
+    expect(r.classifications(id).every((c) => c.basis === "mode-hold:due")).toBe(true);
+  });
+});
+
+describe("§13.1 step 3a: an adopted commitment with a due date goes back to a person (#404, row 4a, review of PR 1)", () => {
+  it("re-classifies the stored details when its source changes and moves it to review with mode-hold:due", () => {
+    const r = refresher(approval("autonomous"), jamieSource(meeting(ANNA.name)));
+    const debtor = `entity/${seedEntity(r.db, { name: "Einkauf", type: "department" })}`;
+    const id = r.propose({
+      kind: "commitment",
+      statement: "Der Einkauf schickt die Lieferzeiten für schwarze Haken.",
+      speaker: ANNA.name,
+      details: { debtor, creditor: null, due: "2026-12-01", due_basis: "stated" },
+    });
+    expect(lastClassification(r, id)?.basis).toBe("mode-hold:due");
+    // A trust ground may adopt the operator's own deadline (row 2a before 4a): its copy, classification and adoption,
+    // written as the trust follow-up writes them.
+    const at = NOW.toISOString();
+    r.db.prepare(
+      `INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations,
+         keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading)
+       SELECT rule_id, 2, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, NULL,
+         expires_on, supersedes, NULL, 'proposed', 'trust-refresh:reclassify', 'policy@r15', ?, details, reading FROM rule_version WHERE rule_id = ? AND version = 1`,
+    ).run(at, id);
+    const classification = Number(
+      insert(r.db, "classification", {
+        rule_id: id, version: 2, ruleset: "r15", mode: "autonomous", classes: "[]", exceptions: "[]", patterns: '["due@P"]', detector: "[]", sender: "internal",
+        sender_basis: "jamie-speaker", model: null, outcome: "auto", reasons: "[]", basis: "trust-operator-self", classified_at: at, trust: "operator-self", trust_bases: "[]",
+      }).lastInsertRowid,
+    );
+    adopt(r.db, id, { id: classification, ruleset: "r15", mode: "autonomous" }, { now: NOW, lexical: SETTINGS.lexical, release: undefined });
+    expect(r.status(id)).toBe("confirmed");
+
+    expect(actions(r, jamieSource(meeting(ANNA.name), [ANNA, BOB], "Weekly 2"))).toEqual([{ ref: `rule/${id}@4`, action: "moved-to-review" }]);
+    expect(r.status(id)).toBe("proposed");
+    expect(lastClassification(r, id)).toMatchObject({ outcome: "review", basis: "mode-hold:due" });
   });
 });

@@ -33,8 +33,9 @@ that confirms, rejects, revokes, reviews, archives, reverts or redacts**, and th
 | 2 | usage: the invocation is wrong | `usage` (unknown command or flag, invalid flag value, missing choice such as `--speaker`/`--no-speaker`), `validation-failed` (client-side schema check), `flag-conflicts-with-body`, `body-invalid` (`--body` unreadable, not JSON or not an object), `body-too-large`, `url-invalid` (`config init --url`), `renamed` (`groundnote grant …`) |
 | 3 | a check failed | `backup verify`, `backup probe`, the probe part of `backup nightly`, `restore` checks, `doctor` with any `fail`, `sealed chain pin` · `verify` · `sealed create` with an alarm · `sealed dates` with an alarm · `sealed manifest verify` · `sign` · `submit` with an alarm · `sealed setup-check` with a refusal |
 | 4 | unbound: the days are stated by the host (architecture.md §16.14 4e-4; D434 widens D98) | `sealed dates` only: `sealed-dates-unbound` |
+| 5 | halted: the approval rejudge stopped before the end of its page (approval-modes.md §2; D470 widens D98) | `approval rejudge` only: `halted` names `judge-pending`, `daily-limit`, `budget-half`, `budget` or `support-off`; a dry run exits 0 |
 
-No further codes (decision in [abweichungen.md](abweichungen.md) D98; 4 of `sealed dates` proposed in D434): the stable `error` code on
+No further codes (decision in [abweichungen.md](abweichungen.md) D98; 4 of `sealed dates` proposed in D434, 5 of `approval rejudge` in D470): the stable `error` code on
 stderr, and in `--json` on stdout, already tells `unauthorized` from `api-unreachable`; a timer
 only needs "ok / failed / check failed", and `doctor` names the cause.
 
@@ -86,6 +87,10 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `rule attest` | `GET /v1/rules/:id`, then `POST /ops/rules/:scope/:id/attest` | api, then ops token | read; the named person grant needs `decide` |
 | `trust weekly` | `GET /ops/trust/weekly?scope=` | ops token | ops |
 | `trust rerun` | `POST /ops/trust/:scope/rerun` | ops token | ops |
+| `approval rerun` | `POST /ops/approval/:scope/rerun` | ops token | ops |
+| `approval rejudge` | `POST /ops/approval/:scope/rejudge` | ops token | ops |
+| `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
+| `approval discard-policy draft\|withdraw\|list\|attest\|revoke\|apply` | `/ops/approval/:scope/discard-policies…` (D465) | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -312,6 +317,123 @@ run, and when more remain `next_after` is the `--after` of the next run. A scope
 service runs the same follow-up on its own for mails newly sighted in your Sent folder (V7c-2); run it by hand after a
 restart gap, a clock change or when you want an answer now. A proposal whose ask you dismissed stays for you until its
 source changes.
+
+### `approval rerun`
+
+```
+groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]
+```
+
+The approval rerun of one scope (approval-modes.md §2, third exception, D455) through `POST /ops/approval/:scope/rerun`,
+for the backlog after you switched a scope from `manual` to `autonomous` or `classified`: every open proposal that was
+never decided (the selection of `trust rerun`) is classified again under the scope's current settings. A trust ground is
+asked first, then the mode; a proposal whose outcome is now `auto` is adopted and reads as `policy` when the mode adopted
+it, as `operator_self` or `two_sources` when a ground did, never as yours.
+Mandatory exceptions (payment data among them, and `quote-support` and `quality-gate` as raised when the proposal came
+in; `quote-support` falls away once `approval rejudge` found the quote supported for the current versions, D470), an open conflict, a commitment with a due date, a class set to `review`, an ask you dismissed (for good, also after
+its source changed) and the daily limit hold a proposal; the answer counts per basis why (`held`) and per basis what was
+adopted (`adopted_by`). Adoptions count against `max_auto_per_day` like those at intake. At most 200 proposals a run;
+when more remain, `next_after` is the `--after` of the next run. A run that held proposals for the daily limit
+(`held.daily-limit`) is run again from the start the next day, without `--after`, since the held proposals lie before
+`next_after`. `--dry-run` reads the same page, stores nothing and
+logs nothing, and names what the real run would adopt: run it first. In mode `manual` only a trust ground adopts, and
+the answer says so.
+Held proposals keep their stored classification; the approval page and the stored reasons show the old reasons until
+the proposal is stored again; the current reasons are counted by `--dry-run` (D464). For the held proposals of the page
+the answer counts their reasons under the current ruleset: `held_exceptions` per mandatory exception (each exception of
+a proposal counts, so one proposal may count under several), `held_without_exception`, and `held_patterns` per pattern
+id; ids and counts only. `held_doubt_sites` counts where their text doubts stand (D466, approval-modes.md §2): the
+doubts of script, marks and digit forms per code point, Unicode script, source kind and place (`P` the proposal, `N` the
+window around the quote, `S` the source beyond it), e.g. `foreign-letter|U+0142|Latin|mail|N` (since r17 a letter of
+`LATIN_FOLDS` such as `ł` counts only in N) or `foreign-letter|U+0416|Cyrillic|mail|S`, at most 200 code points a
+page and the rest as `<doubt>|other|<source kind>|<place>`; a character of a script other than Latin, Common, Inherited
+and the look-alike scripts by its script alone, e.g. `foreign-letter|Han|mail|S`; `digit-run` per source kind, place and
+window, e.g. `digit-run|mail|S|no-window`; sites that cannot be read as `<doubt>|<source kind>|unread`. Code points,
+script names and counts only, never text. Three counters measure `digit-run` before a ruleset `r18` (D474):
+`held_exception_sets` counts each held proposal once under the sorted set of its exceptions joined by `+`, e.g.
+`uncertain` or `external-sensitive+uncertain`, so `uncertain` alone says how many only a doubt holds;
+`held_digit_runs` counts the proposals with `digit-run` per rule (`by_trigger`: `run10` ten digits in a row, `window16`
+sixteen digits in 120 characters, `country` a country code with twelve digits in its window, `words` six digit words)
+and per field (`by_field`: `<P|N|S>|<field>`, e.g. `P|quote`, `N|near`, `N|title`, `S|attachment`); `digit_run_shadow`
+counts what a candidate for `r18` would change (`would_free`: no text would raise `digit-run` once dates
+`TT.MM.(19|20)JJ`, `JJJJ-MM-TT` with day 1–31 and month 1–12 and times `hh:mm` are masked and a lower-case country code counts only as a whole word of
+two letters; `would_leave_no_exception`: of these, those left without any exception). The candidate is measured, never
+applied: the classification stays `r17`. Field names and counts only. Without `--json` these are the lines `now held
+<n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>`, `now held <n>: doubt site <key>`,
+`now held <n>: exceptions <set>`, `now held <n>: digit-run rule <rule>`, `now held <n>: digit-run field <field>` and
+`r18 candidate (measured, not applied): <n> would lose digit-run, <m> of them no exception left`.
+The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
+expire before the rerun reads it.
+
+### `approval rejudge`
+
+```
+groundnote approval rejudge <scope> [--dry-run] [--after <seq>] [--json]
+```
+
+Asks the quote-support judge again for the open proposals of the extraction in one scope that it held for
+`quote-support` (approval-modes.md §2, D470), through `POST /ops/approval/:scope/rejudge`, with the window the judge gets
+today (D467). An agent's proposals are never asked again, only counted (`skipped_not_extraction`): you decide them. The
+judge is asked once per version of the rule and its source; only an answer `failed` is asked again, so a second run does
+not draw again for a proposal it already answered. Each proposal is read again right before its call, so one you decided
+or erased while the run was going is not sent (`left_selection`). A `supported` for the current versions of the rule
+and its source lifts the kept exception; the rejudge adopts nothing and gives no trust ground, so run `approval rerun`
+afterwards (`--dry-run` first) to let the mode or a class adopt them. A quote from an attachment is never judged and
+stays with you. At most 200 proposals a run; when more remain, `next_after` is the `--after` of the next run. The live judge goes first, so a run halts while a proposal of the scope waits for it, after
+500 judge calls of the scope in the UTC day, and once the grant `service:quote-support` has spent half its
+`search.reranker.monthly_cap_usd_per_grant`. A halted run names its reason (`halted`: `judge-pending`, `daily-limit`,
+`budget-half`, `budget`, `support-off`) and where to go on, exits 5 (exit codes, D470), and doctor's `approval-rejudge` shows it until a run
+ends without a halt. `--dry-run` calls no judge and stores nothing: it counts the windows (with context, quote alone,
+attachment) and what the asks the day still allows would cost (input tokens × 42 nUSD), and names `daily-limit` where the page holds more. The answer also counts the day's calls, the share of
+the grant's monthly cap spent, the supported refs and per reason the proposals still held.
+
+### `approval brake release`
+
+```
+groundnote approval brake release <scope> --as <email> --reason <text> [--json]
+```
+
+Releases the sample brake of one scope (approval-modes.md §2 row 4b, D458) through
+`POST /ops/approval/:scope/brake/release`. The brake engages when more than 20 % of at least 5 judged items of the
+weekly samples of the last 28 days were wrong, and then holds every adoption by mode or class (`sample-brake`); trust
+grounds and every other hold stay as they are. `--as` names your own person grant with `decide` on the scope; an agent
+application's e-mail is refused. The reason is secret-scanned and stored with the release, never logged. Only the
+operator runs it, in person at their own terminal: stdin, stdout and stderr must be a terminal and the scope is typed
+back, also with `--json` (exit 64 `release-needs-terminal`); like `rule attest` this is a hurdle against an agent in your
+shell, not a boundary. The brake holds until a release, also after the wrong statements are older than 28 days; after a
+release it engages again at the next verdict that trips it. While no brake is engaged the release is refused with
+`brake-not-engaged`. Judge the
+sample on `/approval/asks?scope=<scope>` ("Right" or "Wrong"); `doctor` warns on `approval-sample` while an item is open
+longer than 14 days and fails on `approval-brake` while a brake is engaged.
+
+### `approval discard-policy`
+
+```
+groundnote approval discard-policy draft <scope> [--source <id>]... [--source-kind <kind>] [--kind <kind>] [--extracted-before <YYYY-MM-DD>] [--json]
+groundnote approval discard-policy withdraw <scope> <id> [--json]
+groundnote approval discard-policy list <scope> [--json]
+groundnote approval discard-policy attest <scope> <id> --as <email> [--json]
+groundnote approval discard-policy revoke <scope> <id> --as <email> [--json]
+groundnote approval discard-policy apply <scope> [--dry-run] [--policy <id> [--after <seq>]] [--json]
+```
+
+The discard policy a person attests once (approval-modes.md §17, D465) through `/ops/approval/:scope/discard-policies`.
+It rejects held proposals whose first mandatory exception is `volume` under the current ruleset, never adopts. `draft`
+stores a filter (`--source` repeatable, up to 200 source ids; `--source-kind`; `--kind`; `--extracted-before` a zone day);
+it rejects nothing; at most 20 open drafts per scope. `withdraw` takes back a draft nobody attested. `attest` shows the
+policy, what it leaves alone, its dry-run count now and the hash of that set, asks you to type the scope, and sends back
+the hashes and the count you saw: a count that moved since is refused with `dry-run-mismatch`, another set of the same
+count with `match-changed`. The policy then rejects only that set, never another proposal. Only the
+operator runs `attest` and `revoke`, in person at their own terminal: stdin, stdout and stderr must be a terminal, also
+with `--json` (exit 64 `attest-needs-terminal`, `revoke-needs-terminal`); `--as` names your own person grant with
+`decide`, an agent application's e-mail is refused. The approval page `/approval/discard-policies?scope=<scope>` offers
+the same attestation, revocation and withdrawal; it computes a draft's dry run when you open that draft.
+`apply` reads one page of 200 per active policy (`--policy <id> --after <seq>` continues one policy at the `next_after`
+of the previous run; `--after` alone is refused, since `next_after` is a place of one policy) and rejects each match
+as a decision in the attesting person's name with the reason `discard-policy:<id>`; at most 1000 per scope and zone day.
+The hourly tick runs it too. `--dry-run` stores and logs nothing. `revoke` stops a policy; what it rejected stays.
+`trust weekly` and `doctor` (`approval-discard`) show what each policy rejected; `doctor` warns while a policy halts
+because the person who attested it no longer holds a person grant with `decide` in its scope.
 
 ### `entity …`
 
@@ -700,8 +822,10 @@ would tell a `read` grant that something was erased. An identity never enters a 
 | `sealed-channel` | the key-holder channel listens (address, SPKI pin, end of validity of its certificate) | — | `sealed.channel` is set and the channel is closed: `sealed-channel-tls-missing` (fix: `keyholder channel init`, restart), `sealed-channel-tls-unreadable` (fix: mode 0700 and 0600 of the service user, or `init --force` and a new pin on every holder), `sealed-channel-tls-expired` (fix: `init --force`, new pin, restart), or the service runs without it (fix: restart) (D439) | no host, no readable config, no `sealed` block or no `sealed.channel`, or the service did not answer |
 | `sealed-holder-same-machine` | no holder the channel saw looks like the host's machine | a holder's peer address is loopback or one of the host's addresses, or its `machine` equals the host's machine id; the signal is named; a warning only, blind behind a VM, a bridge or Docker's gateway (F3) | — | as `sealed-channel` |
 | `sealed-holder-duplicate` | no holder id used by two processes | the `process` values of one holder alternate within 15 minutes, so two processes with a `state_dir` each run as one holder; a restart does not warn (R17) | — | as `sealed-channel` |
+| `sealed-holder-busy` | within 24 hours no key holder had 3 second long polls refused busy, and none 100 busy refusals of the long poll's window outside the hours of its re-seal (about 2 a day are normal at rest, a re-seal meets the window at nearly every poll start and never warns) | a second long poll: probably a second process or machine with the same holder file (see `sealed-holder-duplicate`); 100 window refusals at rest: two processes, a sender behind the holder's own address naming it (one elsewhere is not counted, #424), or a slow channel; `keyholder list` shows `busy` per holder as `window`, `reseal`, `second_poll` (architecture.md §16.18 "The holder's one place", D462) | — | as `sealed-channel` |
 | `sealed-holder-verify-off` | no key holder runs without verification | – | a holder's last hello said `verify: off`: its `identity` or `age` failed the check, it attests nothing (architecture.md §16.14 4e-2); remedy: fix the holder's file, restart `keyholder run` | as `sealed-holder-duplicate` |
 | `sealed-holder-integrity` | every key holder's `integrity` in hello matches `sealed.integrity` of groundnote.json; without `sealed.integrity` also before a hello | with `sealed.integrity`: a holder says `integrity: off` (the report no holder checks), a holder seen has not said `integrity` in a hello yet, or no holder was seen since the service started; remedy: `integrity_gate: true` in the holder's file, restart `keyholder run` | a holder says `integrity: on` while groundnote.json has no `sealed.integrity`, so it stops at its first check (`503 absent`); remedy: set up the reporter and `sealed.integrity` (guide host-integrity.md) or turn the holder's gate off (architecture.md §16.16 4f-1e-2b-2; the holder's word, no proof) | as `sealed-holder-duplicate` |
+| `sealed-holder-release-unreported` | no release into an `endpoint` sink, `released` and requested (host time) between 30 days and an hour ago, lacks the holder's delivery report on the host, and every sealed scope is readable | a sealed scope the host cannot open (its reports unknown), or the count per holder and the oldest ten as `<scope>/<release id>`: a report still in the holder's spool (host answers 5xx or 401, holder not running), one it dropped (refused, older than 7 days, beyond 256, a broken line) or an endpoint that failed; remedy: read the holder's events (architecture.md §16.18 "Report spool", issue #411) | — | as `sealed-holder-duplicate` |
 | `sealed-holder-release` | no key holder's last hello said `release: on` | a holder says `release: on`: it asks for release requests and hands values to its sinks; the `release` block stands on the always-on holder only for the operator proof (c1 of 4i); remedy: remove the block, restart `keyholder run` (architecture.md §16.18 4i-6c; the holder's word, no proof) | — | as `sealed-holder-duplicate` |
 | `sealed-unverified` | no current `standard` blob has waited 24 hours for a `full` attestation with `ok` (`GET /ops/sealed/:scope/verification`, counted from `sealed_version.created_at`; `strict` blobs count from PR 6) | a blob waits 24 hours or more; also when the service gave no report for a scope (its code shown) | a blob waits 7 days or more; the first five refs named, the rest counted; remedy: the always-on holder runs and reaches the channel (`keyholder run`, `keyholder list`) | no host, no readable config, no `sealed` block, or the service did not answer |
 | `sealed-verify-failed` | no attestation without `ok` for the current generation of a blob (`GET /ops/sealed/:scope/verification`) | the service gave no report for a scope (its code shown) | a holder attested a failed verification (16.6): its ref, kind, holder and time; remedy: treat as an alarm, read the holder's events, scrub no original, seal again from the source | as `sealed-unverified` |

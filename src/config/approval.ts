@@ -154,6 +154,15 @@ export const ApprovalConfig = z
     proposal_ttl_days: z.number().int().min(1).max(365).nullable().default(14).meta({
       description: "Days an untouched proposal stays in the queues before it expires (D393); `null`: never.",
     }),
+    auto_sample: z
+      .object({
+        size: z.number().int().min(1).max(50).default(10).meta({
+          description: "Adoptions without a person drawn per scope and zone week for a person to judge (D458); the brake thresholds are fixed in code.",
+        }),
+      })
+      .strict()
+      .default({ size: 10 })
+      .meta({ description: "The weekly sample of adoptions without a person (docs/approval-modes.md §2 row 4b, D458)." }),
   })
   .strict();
 export type ApprovalConfig = z.infer<typeof ApprovalConfig>;

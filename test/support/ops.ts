@@ -16,6 +16,12 @@ import type { SealedOps } from "../../src/ops/sealed-app.js";
 import type { KeyholderChannelView } from "../../src/sealed/channel.js";
 import { openStores, tempDir, type Stores } from "./db.js";
 import { randomSecret } from "./secrets.js";
+import { releaseBrake } from "../../src/decision/policy/sample.js";
+import { parseConfig } from "../../src/config/file.js";
+import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
+import { searchSettings } from "../../src/domain/rules.js";
+import { discardOps } from "../../src/main.js";
+import { validConfig } from "./config.js";
 
 export interface OpsFixture {
   app: Hono;
@@ -46,6 +52,14 @@ export interface OpsFixtureOptions {
   agentApplicationEmails?: ReadonlySet<string>;
   /** The trust follow-up behind `POST /ops/trust/:scope/rerun`; by default a scope without a ground. */
   rerun?: OpsDeps["trust"]["rerun"];
+  /** The approval rerun behind `POST /ops/approval/:scope/rerun`; by default a manual scope with nothing open. */
+  approvalRerun?: OpsDeps["trust"]["approvalRerun"];
+  /** The approval rejudge behind `POST /ops/approval/:scope/rejudge`; by default nothing held, no judge. */
+  approvalRejudge?: OpsDeps["trust"]["approvalRejudge"];
+  /** The release of the sample brake behind `POST /ops/approval/:scope/brake/release`; by default the real writer. */
+  releaseBrake?: OpsDeps["trust"]["releaseBrake"];
+  /** The discard policy behind `/ops/approval/:scope/discard-policies`; by default the real writers without an approval block. */
+  discard?: OpsDeps["trust"]["discard"];
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -90,6 +104,42 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
       publicUrl: "https://groundnote.example.org",
       agentApplicationEmails: options.agentApplicationEmails ?? new Set(),
       rerun: options.rerun ?? ((_, scope) => ({ scope, grounds: [], examined: 0, adopted: [], held: {}, next_after: null })),
+      approvalRerun:
+        options.approvalRerun ??
+        ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, held_doubt_sites: {}, held_exception_sets: {}, held_digit_runs: { by_trigger: {}, by_field: {} }, digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 }, next_after: null })),
+      approvalRejudge:
+        options.approvalRejudge ??
+        ((_, scope, request) =>
+          Promise.resolve({
+            scope,
+            run: request.dryRun ? null : 1,
+            dry_run: request.dryRun,
+            examined: 0,
+            skipped_not_extraction: 0,
+            left_selection: 0,
+            judged: 0,
+            supported: [],
+            held: {},
+            windows: { context: 0, quote: 0, attachment: 0 },
+            estimate: { calls: 0, input_tokens: 0, usd: 0 },
+            judged_today: 0,
+            daily_limit: 500,
+            budget_share: 0,
+            halted: null,
+            skipped: 0,
+            next_after: null,
+          })),
+      releaseBrake: options.releaseBrake ?? releaseBrake,
+      agentEmails: options.agentApplicationEmails ?? new Set(),
+      discard:
+        options.discard ??
+        discardOps({
+          follow: () => ({ now: now(), search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger((line) => logs.push(line)), absorb: absorbCorroborating, agentEmails: new Set() }),
+          lexical: DEFAULT_OPTIONS,
+          approval: undefined,
+          ops: stores.ops,
+          agentEmails: options.agentApplicationEmails ?? new Set(),
+        }),
     },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),

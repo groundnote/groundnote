@@ -52,7 +52,7 @@ function scope(supportOn: boolean, judge: QuoteSupportPort = SILENT) {
       fulfils: [],
     } satisfies EntryProposal);
   const refresh = (text: string): void => {
-    const result = storeAndRefresh(db, mail(text), { feeder: "service:0", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log: silentLog });
+    const result = storeAndRefresh(db, mail(text), { feeder: "service:0", now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log: silentLog });
     if (!result.ok) throw new Error("expected a new version");
   };
   const job = (version: number): string => {

@@ -9,7 +9,8 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, QuoteSupportPort, QuoteSupportRequest } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake } from "../../src/decision/policy/intake.js";
-import { FIRST_MARK, followPair, followSentSightings, rerunTrust, twoSourcesNow, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
+import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
+import { FIRST_MARK, followPair, followSentSightings, rerunOne, rerunTrust, twoSourcesNow, type TrustRerunContext } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -134,7 +135,7 @@ function file(db: Db, c: Config, mail: MailSpec, quote: string, supported = true
     search: searchSettings(c),
     approval: c.approval,
     feeders: c.feeders,
-    release: undefined,
+    release: undefined, agentEmails: new Set<string>(),
     log: jsonLogger(() => undefined, () => NOW),
   });
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
@@ -157,7 +158,7 @@ const context = (c: Config): TrustRerunContext => ({
   search: searchSettings(c),
   approval: c.approval,
   feeders: c.feeders,
-  release: undefined,
+  release: undefined, agentEmails: new Set<string>(),
   log: jsonLogger(() => undefined, () => NOW),
   absorb: absorbCorroborating,
 });
@@ -179,7 +180,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     // Review R2: the ask on the absorbed proposal names the new cause and the confirmed statement.
     const asks = openAsks(db, "acme", NOW, "Europe/Berlin", { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) });
     expect(asks.map((ask) => ask.undecidable)).toEqual([{ cause: "corroborated", by: own, sourceVersion: null }]);
-    const page = String(await asksPage(VIEWER, "acme", asks, { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const page = String(await asksPage(VIEWER, "acme", asks, { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     expect(page).toContain("Another source said the same independently, so it confirmed");
     const confirmed = db.prepare("SELECT rule_id, version, status FROM current_version WHERE rule_id = ?").get(own) as { rule_id: string; version: number; status: string };
     expect(basisOf(db, confirmed)).toBe("two_sources");
@@ -198,6 +199,19 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     // Review R9: a person's decision on the absorbed proposal names why, and the confirmed statement.
     const decided = decide(db, other, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: ANNA, now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });
     expect(decided).toMatchObject({ ok: false, error: { status: 409, code: "corroborated", current: `rule/${own}@3` } });
+  });
+
+  it("D455: the approval rerun confirms through the pair and counts the absorbed partner as not-open", () => {
+    const c = config();
+    const db = scope();
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    file(db, c, KUNDE_MAIL, QUOTE_B);
+    const answer = rerunApproval(db, "acme", context(c), { after: 0, dryRun: false, startedBy: "ops" });
+    expect(answer).toMatchObject({ examined: 2, adopted: [`rule/${own}@3`], adopted_by: { "trust-two-sources": 1 }, held: { "not-open": 1 } });
+    // D464: the absorbed partner was read by no classification, so it counts in none of the current reasons.
+    expect([answer.held_exceptions, answer.held_without_exception, answer.held_patterns]).toEqual([{}, 0, {}]);
+    expect(db.prepare("SELECT reason FROM rule_version WHERE rule_id = ? AND version = 2").pluck().get(own)).toBe("policy-rerun:reclassify");
+    expect(db.prepare("SELECT rule_id, version FROM approval_rerun_adoption").all()).toEqual([{ rule_id: own, version: 3 }]);
   });
 
   it("indep-conflict: an open contradicts link to the operator's statement stops the pair (§17.10: a conflict wins)", () => {
@@ -292,7 +306,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
     const shown = () => openAsks(db, "acme", NOW, "Europe/Berlin", reading).map((ask) => ({ bases: ask.bases, holds: ask.holds, confirms: ask.confirms }));
-    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const page = async (): Promise<string> => String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     expect(shown()).toEqual([{ bases: ["two-no-second-source"], holds: false, confirms: null }]);
     expect(await page()).toContain("No trust ground carries it: no other source says the same.");
     const own = file(db, c, ANNA_MAIL, QUOTE_A);
@@ -358,7 +372,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
     const page = async (trust: typeof reading & { gate?: QualityGatePort }): Promise<string> =>
-      String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+      String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", trust), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
     // The pair confirms the asked statement itself: the line says a ground carries it, naming no other statement.
     expect(await page(reading)).toContain("A trust ground carries it now:");
@@ -412,7 +426,7 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     const asked = openAsk(db, { ruleId: customer, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Verpackungsregel für das Angebot", now: NOW, zone: "Europe/Berlin" });
     if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
     const reading = { approval: c.approval, feeders: c.feeders, search: searchSettings(c), log: jsonLogger(() => undefined, () => NOW) };
-    const html = String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [] }));
+    const html = String(await asksPage(VIEWER, "acme", openAsks(db, "acme", NOW, "Europe/Berlin", reading), { since: NOW.toISOString(), until: NOW.toISOString(), scopes: ["acme"], items: [], sample: [], brakes: [] }));
     expect(html).toContain("No trust ground carries it: neither comes from the operator.");
   });
 
@@ -435,6 +449,30 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     const answer = rerunTrust(db, "acme", context(c));
     expect(answer.adopted).toEqual([]);
     expect(answer.held["daily-limit"]).toBe(2);
+  });
+
+  it("D464 review R1: a pair held by the daily limit counts the classification the resolution read, not the partner as a duplicate", () => {
+    const c = config(["two-sources"], { mode: "autonomous", max_auto_per_day: 0 });
+    const db = scope();
+    file(db, c, ANNA_MAIL, QUOTE_A);
+    file(db, c, KUNDE_MAIL, QUOTE_B);
+    const answer = rerunApproval(db, "acme", context(c), { after: 0, dryRun: true, startedBy: "ops" });
+    expect(answer).toMatchObject({ examined: 2, adopted: [], held: { "daily-limit": 2 }, held_without_exception: 2 });
+    expect(answer.held_exceptions).toEqual({});
+  });
+
+  it("D466 #436 R2: a held pair hands out the classification it counts with the request and source facts it read, the partner's", () => {
+    const c = config(["two-sources"], { mode: "autonomous", max_auto_per_day: 0 });
+    const db = scope();
+    file(db, c, ANNA_MAIL, QUOTE_A);
+    const customer = file(db, c, KUNDE_MAIL, QUOTE_B);
+    // The customer's proposal is held by the pair, which confirms the operator's side: the doubt sites read that side.
+    const outcome = rerunOne(db, "acme", customer, context(c), { onLimit: () => undefined, onBrake: () => undefined });
+    expect(outcome).toMatchObject({ ref: null, reasons: ["daily-limit"] });
+    expect(outcome.classified?.request.source).toMatchObject({ kind: "mail", id: MAIL_A, quote: QUOTE_A });
+    expect(outcome.classified?.facts?.texts.find((t) => t.field === "excerpt")?.text).toBe(ANNA_MAIL.text);
+    // A pair whose classification raises an exception is no pair (`indep-exception-*`), so a held pair raises no text doubt.
+    expect(rerunApproval(db, "acme", context(c), { after: 0, dryRun: true, startedBy: "ops" }).held_doubt_sites).toEqual({});
   });
 
   it("trigger (b): the judge's supported for the second statement completes the pair, whichever settles last", () => {

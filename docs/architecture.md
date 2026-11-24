@@ -26,7 +26,8 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
    `POST /ops/rules/:scope/:id/attest` in `src/ops/app.ts` (a person's confirmation on use, §17.6, V3b) and from
    `rule_attest` in `src/mcp/tools/rule-attest.ts`, a person grant only, after the person's own answer in the client
    (MCP elicitation, §17.6, V3c). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
-   inside `intake()` or the source follow-up, after `classify()`, and knows only `proposed → confirmed` for a checked quote,
+   inside `intake()`, the source follow-up, the trust follow-up or the approval rerun (approval-modes.md §2, D455; ops
+   socket only), after `classify()`, and knows only `proposed → confirmed` for a checked quote,
    without `supersedes`, without a mandatory exception and under the daily limit; `retract()` only
    `confirmed → superseded` while the newest `confirm`/`review` decision is the policy's. Triggers
    enforce both (approval-modes.md §7). `src/mcp/**` reaches `src/decision/policy/**` (propose,
@@ -62,7 +63,9 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
     auto-adopted statement stays framed and is marked `auto-adopted` (section 9, approval-modes.md §9).
 12. **Guardrails are code, not configuration.** The mandatory exceptions of approval-modes.md §5.4
     apply in every mode; no config key turns one off, the validator refuses a config that names
-    one, and a secret in a proposal is refused (`422 secret-detected`) before anything is stored.
+    one, and a secret in a proposal is refused (`422 secret-detected`) before anything is stored. A held
+    proposal leaves a mandatory exception only by a person: one by one, by a bulk reject (approval-modes.md
+    §10), or by a discard policy the person attested (approval-modes.md §17, D465), which only rejects.
 13. **A source changes only by a new version from its own feeder.** Version 1 stays in `source`; later
     versions are appended, the old ones stay readable and provenance names the version. A foreign grant works
     on its own lane, which has no effect on knowledge and answers like an unknown id (feeders.md §6, R3).
@@ -105,8 +108,10 @@ so tests run in-process (local RSA key + `createLocalJWKSet`).
 - AT1 the transitive relative-import closure of `src/mcp/**` contains no file in `src/decision/**`
   outside `src/decision/policy/**` (slice A; AT1b keeps `policy/**` itself away from `decide.ts`).
 - AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts`,
-  `src/domain/kinds/state-port.ts`, `src/approval/**` and `src/ops/app.ts`, the last of the person path only
-  `src/decision/attest.ts` (§17.6, V3b); AT2c/AT2d bound the importers of `policy/**` and of `propose()`.
+  `src/domain/kinds/state-port.ts`, `src/approval/**`, `src/ops/app.ts` and `src/mcp/tools/rule-attest.ts`, the last
+  two of the person path only `src/decision/attest.ts` (§17.6, V3b, V3c), and by `src/main.ts`, of the person path only
+  `src/decision/discard-apply.ts` and `src/decision/discard-attest.ts` (D465); AT2c/AT2d bound the importers of
+  `policy/**` and of `propose()`, AT2c with D465 those of the discard policy (`discard-apply.ts` by `src/main.ts` alone).
 - AT3 the strings `INSERT INTO rule_version` occur only in `src/domain/proposals.ts` (with the
   literal `'proposed'`), `src/decision/decide.ts` and `src/decision/policy/{adopt,retract,source-refresh}.ts`;
   `INSERT INTO decision` only there and in `src/db/migrations/**`; `rejected_fts` only in
@@ -489,7 +494,15 @@ transaction, `DELETE FROM rule_fts WHERE rowid = seq`, then — unless the curre
 **Approval tables** (`migrations/scope/0004-approval.ts`, approval-modes.md §7): `classification`,
 `source_auth`, `secret_finding`; `decision` is rebuilt with `origin` (`grant`·`auto`), `mode`,
 `classification_id` and kind `retract`; `search_log`/`feedback` are rebuilt for the operations
-`retract`, `list_exceptions`, `list_auto`.
+`retract`, `list_exceptions`, `list_auto`. Scope 0067 (D458) adds the weekly sample of adoptions without a person
+(`auto_sample`, `auto_sample_item`) and a person's release of its brake (`sample_brake_release`), approval-modes.md §7.
+Scope 0068 (D465) adds the discard policy a person attests once (`discard_policy`, `discard_policy_withdrawal`,
+`discard_policy_attestation` with the set it binds, `discard_policy_member`, and `discard_policy_revocation`) and its
+journal (`discard_policy_run`, `discard_policy_rejection`), approval-modes.md §17.
+Scope 0069 (D470) adds the approval rejudge: `quote_rejudge` (each answer of the quote-support judge asked again, per
+rule version and source version, one answer other than `failed` final per pair by the unique index
+`quote_rejudge_final`) and `quote_rejudge_run` (one row per finished run with its counts and halt), both append-only by
+trigger, ids, enums, counts and times only, approval-modes.md §2.
 
 **Source versions** (`migrations/scope/0008-feeders.ts`, feeders.md §5; 0006 redaction and 0007 structure adoption
 run before it, 0009 agent UX after it): `source` is rebuilt for kind `chat` from its stored DDL, keeping every trigger
@@ -649,7 +662,7 @@ is **never read back** by the service.
 |---|---|
 | `INDEX.md` | Section "Rules" (id, kind, status, statement cut at 80 characters, last change) and its own section "Rejected" |
 | `<id>.md` | Frontmatter of the current version as JSON-valued YAML (UTC instants): `id, version, kind, status, valid_from, valid_until, supersedes, superseded_by, said_at, speaker, relations, keywords, source {kind, id, timestamp, link}, confirmed_by, confirmed_at, last_reviewed, changed_by, changed_at`; body `## Statement`, `## Quote` (foreign text as block quotes, so it cannot open a heading), `## History` (every version with status, reason and grant; every decision with grant and email), times in `config.zone` with zone abbreviation (`2026-03-14 17:02 CET`) |
-| `history.jsonl` | Every row of every **allowlisted** table (`EXPORTED_TABLES`: `meta`, `rule`, `source`, `source_segment`, `source_attachment`, `rule_version`, `decision`, `entity`, `entity_version`, `link`, `review`, and the tombstones `redaction`, `redaction_seal`; redacted values appear as stored), one `{"table", "row"}` per line, tables in creation order, rows by rowid (`WITHOUT ROWID`: by primary key). Deliberately left out (`NOT_EXPORTED_TABLES`): `search_log`, `feedback`, and the derived `entity_closure`, `lex_meta`, `lex_doc`; FTS tables are never listed. A test fails when a migration adds a table that is in neither list |
+| `history.jsonl` | Every row of every **allowlisted** table (`EXPORTED_TABLES`: `meta`, `rule`, `source`, `source_segment`, `source_attachment`, `rule_version`, `decision`, `entity`, `entity_version`, `link`, `review`, and the tombstones `redaction`, `redaction_seal`; later migrations add their append-only tables, the approval reruns `approval_rerun` and `approval_rerun_adoption` of scope 0066 (D455) and the weekly samples `auto_sample`, `auto_sample_item` and the brake releases `sample_brake_release` of scope 0067 (D458) and the discard policies `discard_policy`, `discard_policy_withdrawal`, `discard_policy_attestation`, `discard_policy_member`, `discard_policy_revocation`, `discard_policy_run`, `discard_policy_rejection` of scope 0068 (D465) and `quote_rejudge`, `quote_rejudge_run` of scope 0069 (D470) among them; redacted values appear as stored), one `{"table", "row"}` per line, tables in creation order, rows by rowid (`WITHOUT ROWID`: by primary key). Deliberately left out (`NOT_EXPORTED_TABLES`): `search_log`, `feedback`, and the derived `entity_closure`, `lex_meta`, `lex_doc`; FTS tables are never listed. A test fails when a migration adds a table that is in neither list |
 | `manifest.json` | `format: "groundnote-export/4"` (`/2` since segments carry `heading_path`, D402; `/3` since `proposal_replaced` carries `cause` and `source_version` and its `by_rule_id` may be NULL, D410; `/4` since `history.jsonl` carries the sealed tables, `sealed_blob` without `blob`, D419), scope, `exported_at`, zone, `schema_version`, row count per exported table, `{name, bytes, sha256}` per file |
 
 The export contains rejected rules and the e-mail of every deciding person: it is the complete
@@ -1198,6 +1211,22 @@ latest `decided_at` of its `confirm`/`review` decisions (the policy's included),
 decision, `auto` for the policy, `decided_by = policy@<ruleset>`); `DecisionOut` gains `origin` and
 `mode`.
 
+**Decision origin `policy`: the attested discard policy** (approval-modes.md §17, D465). A rejection by a discard policy
+is a `grant` decision of the person who attested the policy: `kind = reject`, `decided_by` = their `person:N`,
+`decided_by_identity` = their e-mail, `reason = discard-policy:<id>`. Its origin `policy` is the row of
+`discard_policy_rejection` that names the decision, the run and through it the policy and its attestation
+(`attested_by person:N`, the policy hash, the dry-run count and the hash of the set the person saw); a trigger binds the
+row to exactly such a decision of a member of that set. The reason is reserved (#432 R1): the decision schema of the
+API, the approval page, the bulk call and the retract (HTTP and MCP `rule_retract`, R9) refuse it, and a trigger on `decision` admits it only for a reject of a member
+of an active policy by its attester at or after the attestation. `decision.origin` keeps its two values: widening its
+CHECK would rebuild `decision`, which other tables' foreign keys and triggers name (D465). The rule page, `DecisionOut`
+(`discard_policy`) and the export name such a rejection "discard policy N, attested by …", not as the person's own
+decision; the use verdicts (`src/quality/nutzen/verdicts.ts`) leave it out. **Attestation of a policy**: only a
+person, through `attestDiscardPolicy` (`src/decision/discard-attest.ts`) from the ops route (CLI at a terminal, scope
+typed), the approval page (CSRF, `decide`) or later a spoken yes (E-029); the set is computed again, another count is
+`409 dry-run-mismatch`, another set `409 match-changed`, and the matched set is stored as `discard_policy_member` in the
+same transaction: the policy never rejects another proposal (#432 S1).
+
 ### 6.5 Search request and response
 
 ```ts
@@ -1330,7 +1359,8 @@ query.
 
 `RuleVersionOut` mirrors `rule_version` (relations/keywords as arrays, source as
 `{kind, id, quote, timestamp_s, link}`). `DecisionOut` = `{kind, version, decided_by, decided_at,
-reason, new_version}` (the identity email is shown only in the approval UI). `Provenance` =
+reason, new_version, discard_policy}` (the identity email is shown only in the approval UI; `discard_policy` is the id
+of the discard policy whose journal names the rejection, D465, else null). `Provenance` =
 `{ref, source: {id, kind, title, occurred_at, sender, thread, link, fulltext_sha256, fetched_at},
 quote, timestamp_s, excerpt, segments, thread: Entry[], attachments: [{ref, filename, media_type,
 size, external, text_origin, text}]}`; `excerpt` is the mail text or the jamie window
@@ -1623,6 +1653,17 @@ owns the data directory can connect, and the public listener has no ops routes.
 | `POST /ops/grants` | `{kind: "person", email, scopes, rights, label?}` · `{kind: "service", auth: "bearer", scopes, rights, label?}` · `{kind: "service", auth: "access-service", common_name, scopes, rights, label?}` · `{kind: "agent", auth: "agent-bearer", scopes, expires_in_days, label?}` · `{kind: "agent", auth: "access-agent", common_name, scopes, expires_in_days, label?}` (5.4) → 201 `{id, token?}`, for an agent `{id, token?, expires_at}`; bearer plaintext (`gn_`, for an agent `gna_`, + 32 random bytes base64url) is returned once, only its SHA-256 is stored; `decide` for service, `rights` for an agent, or `expires_in_days` not an integer from 1 to 90 → 400 `validation-failed`; `agent-bearer` in `cloudflare-access` mode → 400 `agent-bearer-needs-dev-token`; a scope without file → 400 `scope-unknown`; the same auth + identity with an active grant → 409 `grant-exists` |
 | `POST /ops/grants/:id/disable` | → 200; unknown → 404. Grants are never re-enabled |
 | `POST /ops/rules/:scope/:id/attest` | `{version, quote, as}` → 200 `{ref, trust, decided_at, ask_id}` (17.6, V3b): `as` names no active person grant with `decide` → 403 `channel-not-allowed`, one without the scope → 403 `scope-not-allowed`; then checks 3–8 of 17.6 with their codes (`approval_url` for `mandatory-exception` and `conflict`, `retry_after_s` for 429 `attest-limit`); a scope without file → 400 `scope-unknown`, a locked one → 503 `scope-locked`. One `search_log` row (operation `attest`, channel `approval`, the named grant) and the process-log line `attest` (or `attest-refused`) with grant id and ref, never the e-mail |
+| `POST /ops/approval/:scope/rerun` | `{after?, dry_run?}` → 200 `ApprovalRerunAnswer` `{scope, mode, run, dry_run, examined, adopted, adopted_by, held, held_exceptions, held_without_exception, held_patterns, held_doubt_sites, held_exception_sets, held_digit_runs, digit_run_shadow, next_after}` (approval-modes.md §2, third exception, D455): the open, never-decided proposals of the scope are classified again under its current settings and adopted where the outcome is `auto`, a trust ground first; at most 200 a run; `dry_run` rolls the page back, `run` null; `held_exceptions`, `held_without_exception` and `held_patterns` count the held proposals' reasons under the current ruleset, ids and counts only, never stored (D464); `held_doubt_sites` counts where their text doubts stand, code point (only for Latin, Common, Inherited and the look-alike scripts, any other script by name), script, source kind and place P/N/S, `digit-run` with its window, at most 200 code points a page, sites that cannot be read as `unread`, never text (D466); `held_exception_sets` counts the held proposals per sorted set of their exceptions, `held_digit_runs` those with `digit-run` per rule of §5.3b and per `<place>|<field>`, `digit_run_shadow` what an `r18` candidate would free, measured and never applied, counts only (D474); unknown scope → 400 `scope-unknown`, a loose body → 400 `validation-failed`, a locked scope → 503 `scope-locked`. CLI `groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]` |
+| `POST /ops/approval/:scope/rejudge` | `{after?, dry_run?}` strict → 200 `ApprovalRejudgeAnswer` `{scope, run, dry_run, examined, skipped_not_extraction, left_selection, judged, supported, held, windows, estimate, judged_today, daily_limit, budget_share, halted, skipped, next_after}` (approval-modes.md §2, D470): the quote-support judge asked again for the extraction's open proposals held for `quote-support` without a final answer for their current versions, each read again right before its call; an agent's proposals are only counted; at most 200 a run, 500 calls per scope and UTC day, a halt at half the monthly cap of `service:quote-support` and while a proposal waits for the live judge (`halted`, CLI exit 5); `dry_run` calls no judge and rolls back, `run` null; unknown scope → 400 `scope-unknown`, a loose body → 400 `validation-failed`, a run of the same scope already running → 409 `rejudge-running`, a locked scope → 503 `scope-locked`. CLI `groundnote approval rejudge <scope> [--dry-run] [--after <seq>] [--json]` |
+| `POST /ops/approval/:scope/brake/release` | `{as, reason}` strict → 200 `BrakeReleaseAnswer` `{scope, released_at, judged, wrong}` (approval-modes.md §2 row 4b, D458): `as` names an active person grant with `decide` and the scope, never an agent application's e-mail (as for an attest; else 403 `channel-not-allowed` or `scope-not-allowed`); a secret in `reason` → 422 `secret-detected`; no brake engaged → 409 `brake-not-engaged`; one `sample_brake_release` row through `releaseBrake` (`src/decision/policy/sample.ts`), the one function every person channel calls (a grant that is no person's, or an e-mail of `access.agent_emails` → 403 `not-a-person`; a spoken yes of the voice path, E-029, shall call it too, built with gn-sprache); the process-log line `approval-brake-release` without the reason. The brake holds until such a release, also after the wrong items left the 28 days (#409 R2). The ops status names per open scope `auto_sample` (`open_overdue`, `brake`) for the `doctor` lines `approval-sample` (warn) and `approval-brake` (fail). CLI `groundnote approval brake release <scope> --as <email> --reason <text> [--json]`, run by the operator in person at their own terminal: stdin, stdout and stderr a terminal and the scope typed, also with `--json` (exit 64 `release-needs-terminal`); a hurdle like `rule attest`, no boundary, and AGENTS.md forbids it to agents |
+| `POST /ops/approval/:scope/discard-policies` | `DiscardFilter` strict (`exception` `volume`, optional `source_ids`, `source_kind`, `proposal_kind`, `extracted_before`, `action` `reject`) → 201 `DiscardPolicyState` (approval-modes.md §17, D465): a draft, which rejects nothing; 20 open drafts per scope at most (409 `too-many-drafts`); process-log line `discard-policy-drafted`. CLI `groundnote approval discard-policy draft` |
+| `POST /ops/approval/:scope/discard-policies/:id/withdraw` | → 200 `DiscardPolicyState` (#432 R3): a draft nobody attested is withdrawn (`discard_policy_withdrawal`, by `ops`), append-only; withdrawn → 409 `withdrawn`, attested → 409 `already-attested`, unknown → 404. CLI `… withdraw <scope> <id>` |
+| `GET /ops/approval/:scope/discard-policies` | → 200 `DiscardPolicyList` `{scope, policies}`: per policy its state (`draft`·`withdrawn`·`active`·`revoked`), filter, hash, withdrawal, attestation with the hash of its set, revocation and rejections so far. CLI `… list` |
+| `GET /ops/approval/:scope/discard-policies/:id` | → 200 `DiscardPolicyPreview` `{scope, policy, dry_run_count, skipped, match_sha256}`: the dry run now under the current ruleset (D464) and the hash of the matched set (`<rule>@<version>`, sorted, with the scope), stores and logs nothing; for an attested policy what it would still reject of its set; unknown id → 404, withdrawn → 409 `withdrawn`; more than 5000 candidates → 422 `too-many-candidates` |
+| `POST /ops/approval/:scope/discard-policies/:id/attest` | `{as, policy_sha256, dry_run_count, match_sha256}` strict → 200 `DiscardPolicyState`: `as` names an active person grant with `decide` and the scope, never an agent application's e-mail (else 403 `channel-not-allowed`·`scope-not-allowed`); through `attestDiscardPolicy` (a grant that is no person's → 403 `not-a-person`); not a draft → 409 `already-attested`; another hash → 409 `policy-changed`; the count computed again differs → 409 `dry-run-mismatch` with `dry_run_count`, the set differs → 409 `match-changed`, withdrawn → 409 `withdrawn`; the matched set is stored as `discard_policy_member` with the attestation. CLI `groundnote approval discard-policy attest <scope> <id> --as <email>` at a terminal with the scope typed (exit 64 `attest-needs-terminal`); AGENTS.md forbids it to agents |
+| `POST /ops/approval/:scope/discard-policies/:id/revoke` | `{as}` strict → 200 `DiscardPolicyState`: as for attest; a draft → 409 `not-attested`, revoked → 409 `already-revoked`. CLI `… revoke <scope> <id> --as <email>` at a terminal; forbidden to agents |
+| `POST /ops/approval/:scope/discard-policies/apply` | `{after, dry_run, policy?}` strict (`after` ≠ 0 needs `policy`) → 200 `DiscardApplyAnswer` `{scope, dry_run, policies: [{policy, run, examined, rejected, skipped, stopped, next_after}]}`: one page per active policy (or the one named) over its attested set alone, narrowed by the classification now and the skips; each match a person's `reject` through `decide()` and a `discard_policy_rejection` row; daily limit 1000 per scope file; `stopped` `attester-inactive` while the attester no longer decides; `dry_run` rolls back and logs nothing. CLI `… apply <scope> [--dry-run] [--policy <id> [--after <seq>]]`; the hourly tick runs the same with a cursor per policy and logs a halt once (`discard-policy-halted`) |
+| `GET /approval/discard-policies?scope=<s>`, `GET /approval/discard-policies/:id?scope=<s>`, `POST /approval/discard-policies/:id/attest\|revoke\|withdraw` | approval channel (D465): the list computes no dry run; one draft's page computes its dry run on request (#432 R3), both counted by `requests_per_minute`; attest (form fields `scope`, `policy_sha256`, `dry_run_count`, `match_sha256`), revoke and withdraw need CSRF, origin and the right `decide`, counted by `decisions_per_minute`; 303 back to the list; the refusals of the ops rows |
 | `POST /ops/vector-index/:scope/rebuild` | → 202 `{scope, model, queued}`; scope without file → 400 `scope-unknown`; stage b unavailable → 409 `semantic-unavailable`. Re-embeds every current version in place |
 | `GET /ops/vector-index` | → 200 `[{scope, model, total, embedded, other_model, running, last_error}]` |
 | `POST /ops/backup/verify` | `{scope?}` → 200 `{ok, scopes: [{scope, ok, checked_at, sources: [{source, ok, checks: [{check, ok, detail?}], counts}], exceptions}]}`; a named scope without file → 400 `scope-unknown`; no scope → every created scope |
@@ -1661,7 +1702,9 @@ const OpsStatus = z.object({
     probed_at: Instant.nullable(), probe_ok: z.boolean().nullable(),
     exported_at: Instant.nullable(), export_sha256: z.string().nullable(),
     newest_redaction_at: Instant.nullable().optional(), proven_key_id: z.string().nullable().optional(),
-    redaction: RedactionFacts.optional() })),   // config order; RedactionFacts: redaction.md section 11, only for a created, unlocked scope
+    redaction: RedactionFacts.optional(),   // config order; RedactionFacts: redaction.md section 11, only for a created, unlocked scope
+    rejudge: z.object({ finished_at: Instant, examined: z.number().int(), judged: z.number().int(), supported: z.number().int(),
+      halted: z.enum(REJUDGE_HALTS).nullable() }).nullable().optional() })),   // newest approval rejudge run (D470), null before the first; doctor approval-rejudge
   usage: z.object({ reranker_month_usd: z.number(), reranker_month_usd_by_grant: z.array(z.object({ grant_id: z.string(), usd: z.number() })) }).optional(),   // spending of the month in the instance zone; read by doctor (cli.md §6)
   storage: z.object({ handles: z.array(z.object({ file: z.string(), secure_delete: z.number().int(), temp_store: z.number().int() })) }).optional(),
   keys: z.array(z.object({ scope: z.string(), key_id: z.string(), recipient: z.string(), created_at: Instant,
@@ -1876,6 +1919,10 @@ and logged in `classification` + `decision`. **Changes** invariants 1, 2, 11 and
 as in approval-modes.md §14. **Not built:** digest, model classifier (D81, D82). Structure adoption in A and B is built
 (D83 is replaced; [structure-adoption.md](structure-adoption.md), D141–D150).
 The operator decided the open questions on 2026-11-06 (approval-modes.md §16).
+**Accepted residual of r16 (D459, coordinator decision 2026-11-20, review S3 of PR #415):** for an external sender
+`digit-run` reads S only in the window around the quote, so an IBAN that stands only in a mail's signature no longer
+raises `uncertain`. Accepted because the IBAN never stands in the adopted statement and `payment` still holds as soon
+as a payment word or an IBAN stands in P; the operator may object at any time.
 
 ### 15.2 Redaction and encryption (docs/redaction.md, slices R1–R7)
 
@@ -1961,7 +2008,8 @@ matched_on, matched_terms, same_source, same_batch}`, at most 3, best first. `sc
 similarity of the stemmed statement terms, 0–1. `matched_on` ⊆ `same-quote`, `same-source`,
 `same-batch`, `similar-statement`, `shared-keywords`, `shared-relation`. Reported only with an equal
 quote, or `score ≥ 0.6`, or `score ≥ 0.35` plus a shared keyword, relation or source. Candidates are
-stage a's and every other rule of the same source. `same_batch`: the caller's own grant filed it in
+stage a's and every other rule of the same source; a candidate whose head is erased is none, also when the hit or the
+same-source rule is the one that head superseded (D473). `same_batch`: the caller's own grant filed it in
 the last 6 hours. Statements stay foreign text; without `read` the list stays empty.
 
 **Order (overrides 6.3).** `supersedes` is checked before the quote: a refusal after a found quote would
@@ -2374,9 +2422,9 @@ restore, onto `sealed_revocation`, a content-free event to the DMS side).
 
 ### 16.5 Keys, signed statements and recipient chains (PR 2)
 
-| Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`, not a fixed choice) | Recipient |
+| Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`; a fixed choice only where a row says so: `always-on` by D454) | Recipient |
 |---|---|---|
-| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked always-on holder's machine (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Reboot probe open. Operator decision 2026-11-11 (D427): the always-on holder's machine keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
+| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked always-on holder's machine (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Built 2026-11-19 (E-019, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift` writes the identity in the plugin's encoding (0600, never replacing a file) and prints the `age1tag1…` recipient; decryption stays `src/holder/decrypt.ts` with the stock plugin, enrollment unchanged; proof in 16.12. Reboot probe open. Operator decision 2026-11-11 (D427): the always-on holder's machine keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
 | `interactive` | operator decision 2026-11-10: the stock `age-plugin-se` with a `current-biometry` key under a dedicated holder user, no own app (PR 6). Measured (S2b 12:26 UTC, S5 12:37 UTC): the prompt is the plugin's generic text; one prompt per file, no reuse window (0.04–0.08 s without Touch ID, ≥ 0.58 s with); two immediate failures without prompt, fail-closed, cause open. S2b from another macOS user open; if it fails, plan B is the companion of proposal §4.2 | `age1tag1…` |
 | `recovery` | X25519 identity generated offline, printed | `age1…` |
 
@@ -3069,8 +3117,22 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5); S7 document round trip and MCP blobs measured on 2026-11-17
 (`eval/s7-documents-mcp/`), decided as no document through MCP (16.15 5g); S6 plaintext lifetime in Node measured
-on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S8 Secretive signing
+on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S3 with a dedicated holder user
+that never logs in at the console (D454), S8 Secretive signing
 from the signed bytes (16.5).
+
+**Spike S3 repeated, and the always-on holder's key generator** (E-019, D454; on the Mac mini over SSH, macOS 27.2.1,
+age v1.3.2, age-plugin-se v0.2.1, Groundnote `main` at `4466a181`; as the user logged in at the console, not a dedicated
+holder user). The screen was locked by `pmset displaysleepnow` and
+the lock delay of 300 s; the lock is shown by the control, not assumed. 2026-11-19 14:33 UTC, `s3-after-first-unlock.swift`
+and `s3-keygen.swift` of the spike branch: "when unlocked" fails with `-25308` (`AKSError=-536870174`), "after first
+unlock" creates, agrees and reloads; the stock `keygen --access-control=none` exits 255; the stock plugin decrypts a file
+from `age -R` with the generated key, equal bytes. 14:40 UTC, `deploy/holder-keygen/groundnote-holder-keygen.swift` of
+this change (changed since only in two error messages, of a failed access control and a failed `fchmod`): the stock
+`keygen` exits 255 again; the tool exits 0, writes mode 0600 and prints an `age1tag1…` recipient
+equal to `age-plugin-se recipients --recipient-type tag` over its file and decoded by `decodeAgeRecipient` as `p256tag`
+of 33 bytes; the stock plugin decrypts a file sealed to it, equal bytes; a second run on the same file exits 1 (`File
+exists`), a symlink path exits 1 without creating its target, a relative path exits 2.
 
 **Spike S6, plaintext lifetime in Node** (2026-11-18, MacBook, Node 24.21.0; `src` as on `main` at `c0900e6f`, repeated after 4i-5 at `3cfa9840`). The
 test "S6: finds no reachable string holding a sealed or a delivered value" in `test/http/keyholder-releases.test.ts`,
@@ -4011,7 +4073,8 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
 
 **4d-1 Key-holder channel on the host** (R4). **Built** (2026-11-12, D439): the message form and its pre-checks
 (`src/sealed/channel.ts`: `ChannelMessage`, `authenticateChannel`, `NonceWindow`, `SpawnBudget` with one check per holder and
-four per instance, `ChannelPresence` with `duplicate`, `sameMachineSignal`), the namespace `SEALED_CHANNEL_NAMESPACE` beside
+four per instance, `StrangerChecks` for a message from another address than its holder's last (#424, D463),
+`ChannelPresence` with `duplicate`, `sameMachineSignal`), the namespace `SEALED_CHANNEL_NAMESPACE` beside
 the enroll namespace, the routes and the listener in `src/http/keyholder-channel.ts` (TLS 1.3 only), the TLS key in
 `src/keys/channel-tls.ts`, the wiring in `src/main.ts`, `keyholder list` with the channel and doctor. Confirmed by the
 coordinator (2026-11-12): `POST /keyholder/v1/hello` with `{machine, process, state_id, verify, integrity}` (strict; `process` 32 hex
@@ -4054,11 +4117,15 @@ everything but `body_sha256`; the body is read bounded by its own limit and its 
     `body_sha256` with the SHA-256 of the body it read, `holder` with the row it checks against.
   - **Before any `ssh-keygen` is spawned** (S6) the host checks, in this order and without a process: the body within
     its limit; the canonical form; `instance`, `method`, `path` and `body_sha256` as above; the holder id names a row
-    of `key_holder` that is not revoked; `at` within 5 minutes; the nonce not yet seen in that window; a free place in
-    the spawn budget (one check per holder at a time, a fixed number per instance); the holder's `auth_key` is no key a
+    of `key_holder` that is not revoked; `at` within 5 minutes; the nonce not yet seen in that window; a free place for
+    the check (#424, D463): from the address the holder last authenticated from the holder's place of the spawn budget
+    (one per holder at a time, a fixed number per instance), from any other address a place of the strangers' checks
+    (one per address and per IPv6 /64, two per instance), never the holder's; the holder's `auth_key` is no key a
     stored chain shows (review of 4d-1, last since it reads every chain). Only then `verifySshSignature`
-    against that holder's `auth_key`, never a lookup by the key (D425 S3); the nonce is taken once the signature holds.
-    An unknown, revoked or wrongly signed holder gets the same `401 keyholder-auth`; no place: `503 keyholder-busy`.
+    against that holder's `auth_key`, never a lookup by the key (D425 S3). A message from another address takes the
+    holder's place only once the signature holds; the nonce is read again and taken once the signature holds and the
+    holder's place is held. An unknown, revoked or wrongly signed holder gets the same `401 keyholder-auth`; no place,
+    before or after the signature: `503 keyholder-busy`.
   - Sub-path `GET /keyholder/v1/chains?since=`: the stored sets and pin confirmations of the scopes whose chains name
     the holder; nothing for a holder no epoch names (16.5).
   - Per holder in memory: last contact, peer address, and the `machine` value and a random `process` value of its
@@ -6047,7 +6114,7 @@ const Device = z.object({ host: AbsPath, container: AbsPath, permissions: z.stri
 const Port = z.object({ container: z.string().regex(/^\d{1,5}\/(tcp|udp)$/), host_ip: z.string().max(45),
   host_port: z.string().regex(/^\d{1,5}$/) }).strict();
 const Digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
-const RepoDigest = z.string().regex(/^[a-z0-9][a-z0-9./_-]{0,254}@sha256:[0-9a-f]{64}$/);
+const RepoDigest = z.string().regex(/^(?=[^@]{1,255}@)[a-z0-9][a-z0-9._-]*(?::[0-9]{1,5}(?=\/))?[a-z0-9./_-]*@sha256:[0-9a-f]{64}$/);   // D453
 const FileRefusal = z.enum(["not-regular", "unsafe-path", "too-large", "timeout", "unreadable", "unparsed"]);   // 4f-1b, below
 const KeyFile = z.object({ path: AbsPath, owner: Account.nullable(), mode: Mode.nullable(),
   keys: z.array(SshFingerprint).max(64), refused: FileRefusal.optional() }).strict();
@@ -7334,9 +7401,13 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   lower bound and raises no `after-fresh`.
 - **What fails and what is unclear** (S4, security review condition, decided by the orchestrator, 2026-11-15): only a
   transport error (no connection, no TLS, the deadline of 4d-2) counts as failed; it sets no stop, the check is
-  repeated at the next poll, and the gate refuses meanwhile. Every answer other than a valid `200` and `503
-  sealed-manifest-report-missing` is unclear (`sealed-manifest-mismatch`, `reason` `answer`): another status, another
-  form, another instance. A deviation, an unclear answer, a report the host answers as missing or a stale `at`, and no
+  repeated at the next poll, and the gate refuses meanwhile. A `503` whose body is exactly `{error: "keyholder-busy"}`
+  counts as failed the same way, logged `holder-integrity-failed` with `cause: busy` (D460, #414): the check runs over
+  the parallel client, so another request of the same holder may hold its place of the channel's spawn budget (4g-3),
+  and that says nothing about the manifest. Every answer other than a valid `200`, `503
+  sealed-manifest-report-missing` and that `503 keyholder-busy` is unclear (`sealed-manifest-mismatch`, `reason`
+  `answer`): another status, another form, another instance, `keyholder-busy` under another status or with a further
+  field. A deviation, an unclear answer, a report the host answers as missing or a stale `at`, and no
   manifest at all, each add a stop with `addStop` (`by: "holder"`, `reason` `integrity <code> <reason>`) and raise the
   alarm with code, `reason` and `fields` (never a value), once per process for each code and reason. After 2 hours
   without a successful check, which is one that ended in `ok` (b8, decided by the coordinator, 2026-11-15), transport
@@ -7391,7 +7462,9 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `manifest.json`, the lower bound and the events unchanged (no `after-fresh`), and a correct manifest after it is
   accepted; a `500`, a `404`, a `200` of another form and a report `at` older than 45 minutes each add a stop, a
   transport error adds none and the gate refuses, and 2 hours of transport errors add the stop with `overdue` (S4,
-  S10); after a fresh state the newest stored manifest is accepted at `ok` with the event `after-fresh` and its `seq` and
+  S10); a `503 keyholder-busy` while an outcome of the same holder keeps its place, over the real channel app, refuses
+  the release without a stop or an event, while a `503` of another code or with a further field stays unclear (D460,
+  #414); after a fresh state the newest stored manifest is accepted at `ok` with the event `after-fresh` and its `seq` and
   `at`, and a lower one refused, `resume` showing its `seq` and `at` (b2, S8, S15); the stop stays after the deviation
   is gone until `keyholder resume`;
   `manifest.json` written before the accept counts, kept over a restart; the layout raised; no value in an event;
@@ -9039,7 +9112,8 @@ for the review:
   `ReleaseOutcomes.release` returned, so its spool, which holds the `released` outcome, was sent first; `reported` is
   true at 201 or 200. A signature that fails throws `sealed-holder-delivery-unsigned` (proposed). Residual and
   condition for 4i-6 (decided by the orchestrator, 2026-11-18): the report has no spool, so when the host did not take the outcome first (away, or the outcome still in the spool)
-  the host refuses the report (`sealed-report-not-released`) and it is not sent again.
+  the host refuses the report (`sealed-report-not-released`) and it is not sent again. Lifted by the report spool
+  (issue #411, below "Report spool").
 - Residual (spike S6): the socket's and TLS buffers hold copies of the body until they are collected or overwritten.
 - Conditions for 4i-6 from the review and the security review of 4i-4c (decided by the orchestrator, 2026-11-18; the
   code of 4i-4c stays as it is): a value delivered but not reported (`delivery.delivered` with `reported` false) is
@@ -9189,7 +9263,7 @@ deploy file, service definition or example holder file sets the block (lock (4) 
 | w14 | an outcome answered 400 holds up the spool; for every lost `caller` value for good | residual of 4i-4b (coordinator); residual of 4i-5 | `SETTLED` is 200, 201 and 409; `submitOutcome` checks the part before the stored outcome and the grace |
 | w15 | the alarm of an endpoint that failed (c1 of 4i-4) and the events of the codes `sealed-endpoint-*` and `sealed-caller-*` | c1 of 4i-4; 4i-4c, 4i-5 as built | – |
 | w16 | a value delivered and not reported made visible, as a holder event at least, also when the report throws | reviews of 4i-4c | `releaseToEndpoint` passes a throw of `report` on and loses `delivered` |
-| w17 | the report has no spool; one the host refused is not sent again | residual of 4i-4c | covered by the event of w16 only |
+| w17 | the report has no spool; one the host refused is not sent again | residual of 4i-4c | covered by the event of w16 only; lifted by the report spool (issue #411, 2026-11-20) |
 | w18 | `DecisionDeps.endpoints` and `EndpointSinkDeps.endpoints` from the one `config.release.endpoints` | reviews of 4i-4c | no wiring |
 | w19 | `observeBody` never set outside the tests | reviews of 4i-4c | an optional field of both sinks' deps |
 | w20 | a bound for the `expires_at` the host names, or releases not awaited one after another | security review of 4i-5 | the resends of `CallerSink` end only at `expires_at` plus the grace |
@@ -9227,7 +9301,7 @@ Three parts, in this order, each needing the one before it:
   the grace an outcome without its part stays 400. Every other 400 still holds the spool (the contract keeps an outcome
   until 201, 200 or 409); 4i-6b makes it visible.
 - w16: `releaseToEndpoint` catches a `HolderError` of `report` (`sealed-holder-delivery-unsigned`) and
-  answers `reported: false` beside `delivered`.
+  answers `reported: false` beside `delivered` (since #411: `report: "lost"`).
 - w20 (k2, option A): `CallerSink` ends its resends at the earlier of `expires_at` and the hand-over plus
   `REQUEST_TTL_MS` and `FUTURE_SKEW_MS`, plus the grace. b3 of 4g bounds an honest `expires_at` by the request plus
   `REQUEST_TTL_MS`, so no honest request is cut; releases are then awaited one after another.
@@ -9237,7 +9311,7 @@ Three parts, in this order, each needing the one before it:
   date step and the line's turn (red without the comparison); a broken last spool line gives the code (red with the raw
   parse); a dropped `released` outcome reaches the port with 409 and its code; a2 of 4i-5 again: 400 before the grace,
   409 at it, the spool empty, the request `expired` (red with the old order); a report whose signature fails answers
-  `reported: false`, nothing posted; an `expires_at` a day ahead ends the resends at the bound with fake timers (red
+  `reported: false`, nothing posted (since #411: `report: "lost"`); an `expires_at` a day ahead ends the resends at the bound with fake timers (red
   without it); an aborted signal sends no second frame. About 200 lines of code and 450 of tests.
 
 **As built, 4i-6a** (2026-11-18). `src/holder/release.ts`, `src/holder/outcomes.ts`, `src/holder/sinks.ts`,
@@ -9264,7 +9338,8 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   `expired`) come before the part; every check before them (instance, scope, holder, known request, hand-over,
   operation, version, blob and sink) stays where it was. A frame with a part whose bytes were stored before is 200, its
   part dropped by the channel as before.
-- w16: `releaseToEndpoint` turns a `HolderError` thrown by `report` into `reported: false`; any other throw goes on.
+- w16: `releaseToEndpoint` turns a `HolderError` thrown by `report` into `reported: false`; any other throw goes on
+  (since #411: `signReport`, and `report: "lost"`).
 - w20: the bound is computed when `handOver(task)` is called, at the start of `releaseToCaller`, with the sink's own
   clock.
 - w25: `CallerSinkDeps.signal` is required; with it aborted no pass starts, a frame not yet built is not sent
@@ -9324,7 +9399,9 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   always goes through it; `headed(head, build)` reads the head in the queue's turn and builds the request from it, for
   the hello now and the poll of 4i-6c. Each request gets the run's signal, combined with its own. `chains`, the relay,
   `verify`, `integrity` (the gate's request runs inside a decision's turn, which a queued hello waits for) and the
-  attestations stay on the plain client.
+  attestations stay on the plain client. Since #417 (D462) the plain client holds the holder's one place on the host
+  for each of its requests, so these, the re-seal's and the queue's requests go to the host one at a time, beside the
+  long poll only (see "The holder's one place" after this list).
 - w5: `helloHead(state, release)` reads `ReleaseDecisions.head()` with the wiring, and the state's head without it.
 - w7, w18, w19, S4: `releaseWiring(input)` returns null without the block, before anything is made. Its input carries the
   run's `HeldRevocations`, the opened state itself, the queue, the own unwrap, the gate as a port
@@ -9340,7 +9417,8 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   `sealed-dates-mismatch` once per operation and code (`UNSIGNED_ALARMS`, the run's `BoundedOnce`, at most
   `MAX_ALARM_KEYS` keys); `sealed-endpoint-failed` and
   `sealed-caller-undelivered` with the sink's code as `reason`; `sealed-release-unreported` for a delivery whose report
-  the host did not take or whose signature failed. `toEndpoint` and `toCaller` send the events after the release.
+  the host did not take or whose signature failed (since the report spool of issue #411: whose signature failed or
+  which could not be spooled; a report the spool drops later is the port `unreported`'s). `toEndpoint` and `toCaller` send the events after the release.
 - w13, S1, S2: `refusedEvents` gives `sealed-holder-journal-behind` for `sealed-outcome-journal-behind`, and
   `sealed-release-outcome-refused` for a dropped `released` outcome with the host's code only from `REFUSED_CODES`
   (`sealed-outcome-exists`), else `other`. `outcomePorts` sends without waiting and
@@ -9375,6 +9453,141 @@ outside the tests, so release stays off. Choices beyond the cut, proposed for th
   `HeldRevocations`, other endpoints for the sink, the seam set in `run`, a copy of the state, a wiring without the
   block, the ports' catch removed, the host's code passed on, the throttle removed, the reason instead of the code, the
   entry keyed by version, the event of a broken spool removed, the once of `held` removed, the port `held` never called.
+
+**The holder's one place (#417, D462, review of #422).** The host gives each holder one place of its `SpawnBudget` and
+answers a second request whose check needs one at that moment `503 keyholder-busy`. Since #424 (D463) the channel check
+(`authenticateChannel`) takes that place for the signature only for a message from the address the holder last
+authenticated from (`ChannelPresence.atKnownPeer`), as before. A message from any other address checks its signature in
+a place of `StrangerChecks` (one per address and per IPv6 /64, `STRANGER_CHECK_LIMIT` = 2 per instance, an IPv4 address
+mapped into IPv6 counted as itself) and takes the holder's place only once the signature holds: a sender elsewhere never
+holds it, and senders at however many addresses never take the holders' places. The holder's place is given back at
+once, or kept for an outcome, a report and the re-seal paths through their own `ssh-keygen` (`keepsPlace`); the
+attestation takes a second place inside the handler. After the signature nothing awaits until the nonce is taken, so an
+equal message checked beside it from another address is refused `keyholder-auth`. At most `CHANNEL_SPAWN_LIMIT +
+STRANGER_CHECK_LIMIT` = 6 `ssh-keygen` of the channel run at once. What stays: a holder whose address changed, and every
+holder after a restart of the service (the addresses live in memory), checks in the strangers' places until its first
+success, which strangers can hold; senders that share the holder's address (one machine, NAT, a gateway such as
+Docker's port publishing, a loopback forward) reach its place as before #424, so each holder gets an address of its own
+on the holders' network. The long poll of
+`GET /keyholder/v1/requests` holds it only for its check, not while it waits. The holder's own requests met there:
+the gate's request of a release, made on the plain client inside the decision's turn, beside the round's hello,
+`chains`, relay, `verify` and attestations and the re-seal's requests (#411, #414; about every second release of a
+release proof was refused as `sealed-integrity-gate`).
+- `HolderClient` keeps one `SerialWriter` as the holder's counterpart of that place: every request and frame of the
+  client holds it from its signature to the last byte of its answer, the deadline counted from when it holds it. One
+  client per run, so the queue's requests (hello, outcome, frame, report), the round's (`chains`, relay, `verify`,
+  attestations, `integrity`), the gate's request of a release and the re-seal's go to the host one at a time.
+- A request settles always, so the place is never held past the deadline: until it settles, the deadline and the run's
+  end reject it whatever the socket does; a close of the connection without an answer and a switch of protocols
+  (`101`) fail it at once (S1 of the review of #422: a `101` destroyed the socket without `response` or `error`, and
+  the request, the place and with it every request of the holder stood still, SIGTERM included). A request whose run
+  ended while it waited for the place is neither signed nor sent.
+- The long poll (a `GET` of that path) alone holds no place: the host holds none while it waits, and holding it for up
+  to 30 s would hold up the round, whose heartbeat counts. It waits until the place is free and then goes. That leaves
+  a window, and it is systematic, not chance: a poll that waited for the place starts in the same tick as the next
+  request waiting there, and the host checks both at once; any request that starts during the poll's check meets it
+  too. Hello, outcome, frame and report never meet it, since they wait in the same turn of `ChannelQueue` as the poll.
+  The release's own gate never does either, since the request loop decides a request only after its poll answered.
+- That window is taken as it is for 0.1.0 (decided by the coordinator; the channel's contract stays): closing it needs
+  the host to tell the holder when its check of the poll is done, before the poll's answer, and the final head cannot go
+  early, since the status (`200` with a task, `204`) is known only after the wait; an interim `102` or a status sent
+  first would change the contract. What follows when it is met:
+  - The round's request fails; the round is asked again at the next poll, the integrity round counts as failed (#414).
+  - The re-seal waits `BUSY_WAIT_MS` and sends again, until the run's end, for every request of a run: `start`, an
+    upload, a skip and `end`, and the gate's request before the run and before each item (`integrityGate` names that
+    `busy` apart from `refused`; a release is refused for both). Before each further attempt stop, `fresh` and the gate
+    are read anew, as 4j-4 decided for the uploads. A request answered busy was refused by the host's channel check
+    before any handler ran, so the host took nothing of it; the same statement goes again under a channel message
+    signed anew with a fresh nonce, and the host stores one start, one skip and one end.
+  - The re-seal never waits inside the decisions' turn for the gate (V2/S1 of the last review round of #422): an item
+    asks the gate once in its turn; on `busy` it leaves the turn, waits `BUSY_WAIT_MS` outside it, reads the run's end
+    and asks the gate again (with the same wait after busy, before any turn), then takes the same item in a new turn.
+    A skip answered busy goes again outside the turn too, after the same wait; `start` and `end` were outside it
+    already. So a hello's head, the long poll behind it and a release's decision wait at most for one request of an
+    item, not for a minute. Only the upload still waits inside the item's turn, as 4j-4 built it (Option X): its
+    `BUSY_WAIT_MS` after busy, and the gate's request read anew before each further attempt, which waits there after
+    busy as well; that wait was decided with 4j-4 and is not rebuilt here.
+  - Visibility (E-033, A of the last review round of #422): the host counts each `503 keyholder-busy` per holder by
+    kind, in memory since the service started (`ChannelPresence`). `window` are the refusals of the channel check
+    (`SpawnBudget` had no place, `authenticateChannel`) and of the attestation's second place, which the window can
+    cause; the check refuses busy only after its checks without a process, so only a holder the host knows and that is
+    not revoked is counted. A refusal counts when the holder's place was held: before the signature only for a message
+    from the address the holder last authenticated from, after it always; a refusal for want of a place of
+    `StrangerChecks` counts for no holder, so a stranger who copies the holder's id at another address adds nothing to
+    it (#424, D463).
+    `second-poll` is the refusal of a second open long poll (`polling`): it comes only after the channel check, so only
+    from the authenticated holder, and one holder runs one poll at a time, so no window causes it, only a second process
+    or machine with the same holder file (or, rarely, a poll the holder gave up while the host still held it). An
+    authenticated re-seal request (`start`, an upload or a skip, `end`) marks its hour for the holder. The counts live in
+    24 hourly buckets per holder and kind, O(1) per refusal and bounded per holder, the window being the current hour
+    and the 23 before it. `GET /ops/keyholders` and `keyholder list` show `busy: {window, reseal, second_poll}`:
+    `window` the window refusals in hours without a re-seal request of the holder, `reseal` those in hours with one.
+  - Doctor `sealed-holder-busy` warns from 3 `second_poll` within 24 hours (`BUSY_SECOND_POLL_WARN`), naming a second
+    process as the likely cause and `sealed-holder-duplicate`, and from 100 `window` (`BUSY_WINDOW_WARN`); `reseal`
+    never warns. The host knows a re-seal from its requests, not from an open run in `sealed_reseal_run`: a run halted
+    on the holder (stop, `fresh`, a crash) has no end and would stay open for ever, and the refusals of a run that ended
+    stay in the 24 hours after it. The threshold of 100 is derived from a measurement:
+    `test/holder/busy-rate.timed.test.ts` (run only with `GROUNDNOTE_MEASURE_BUSY` set to its output file) drives one
+    holder over the real listener with one place, a long poll without pause (`wait=0`) beside 600 rounds of `chains`,
+    relay, `verify` and `integrity` without rest. Measured 2026-11-21: 1469 poll starts, 583 polls and 933 of 2400
+    round requests answered busy in 25.2 s (42 ms a round), so about one, 1.03, busy answers per poll start that meets
+    a round in flight, poll and round requests together. At rest a holder starts a poll about every
+    `REQUEST_WAIT_CEILING_S` (30 s; 2880 a day, one more at once after each release or request answered, run.ts
+    `askOnce`) and a round of about 42 ms after each `POLL_MS`, so a poll start meets a round with a chance of about
+    42 ms / 60 s: 2880 × 1.03 × 0.0007 ≈ 2 a day (the 1.03 holds the round requests already). 100 a day is what a round
+    of about 2 s gives, some 50 times the measured one: the margin for a WAN and a slow host. More at rest means two
+    processes, a sender behind the holder's address, a slow channel, or requests that no longer go one at a time;
+    before the signature the count trusts the holder's address (#424), so it is a hint, never a verdict. The holder's own log and events name each halt
+    (`holder-channel`, `sealed-reseal-halted`).
+  - During a re-seal nearly every poll start meets the window (the measurement's case): each costs the item
+    `BUSY_WAIT_MS`, and a poll answered busy waits `POLL_MS` before the next ask, so releases may start up to a minute
+    late while a re-seal runs. That is the price of the window for 0.1.0; the change of the host's contract named
+    above removes it.
+- The integrity request does not go into the turn of `ChannelQueue`, against the first plan of the issue: a decision
+  holds the decisions' turn while it asks the gate, and a hello or poll in the channel's turn waits for that turn to read
+  its head (w5), so the gate's request there would wait for itself; the re-seal asks the gate inside an item's turn too.
+  `chains`, relay and `verify` stay out of that turn as well, so each does not wait behind a long poll. Nothing that
+  holds the place waits for another queue, so the place adds no cycle.
+- A request may wait for the place before its check, so the journal line's turn reads the operation's `not_after` and
+  the request's `expires_at` again at its own clock (`lateDenial`, S2 of the review of #422): no release passes after
+  either, as SECURITY.md says. Both denials are journaled in the host's pot (`HOST_CAUSED`, `DENIED_LINES_PER_OP` per
+  code, `POT_LINES_PER_OP` per pot), not among the reserved codes of the other late denials: the host sets `expires_at`
+  and chooses when it hands a request, and it chooses when it sends an operation past its signed `not_after`
+  (`sealed-operation-expired` was host-caused already before the operation's checks). The bound of 306 lines per
+  operation and day stays, since the pot is bounded as a whole.
+- The round waits for the place too: behind at most one request each of the request loop, the re-seal and a release's
+  gate. Usually that is milliseconds. A host that holds every request to its deadline makes a round longer than
+  `ROUND_ALIVE_MS` (5 minutes; about 7.5 minutes then, against about 4.5 before #417). The hello also reads its head in
+  the decisions' turn, and a re-seal upload waits there after busy (Option X of 4j-4): `BUSY_WAIT_MS` each time, as
+  often as the host answers busy, until the run's end or a stop. So a host that answers the uploads busy at once,
+  without holding anything, keeps the hello and with it the round waiting as long as it does so. Then the dead-man
+  check goes silent, which for such a host is right (taken as it is for 0.1.0, decided by the coordinator).
+- Apart from the re-seal above, no request is sent again because of `keyholder-busy`.
+- Tests: `test/holder/release-wiring.test.ts`, "the holder's one place on the host (#417)": over the real channel
+  listener with one place per holder, whose check of the held paths waits, a release while the relay and the `verify`
+  of a round are in flight, and one while the outcome of the release before it is in flight, are released and none of
+  them is answered busy (red before #417: denied `sealed-integrity-gate`); the long poll holds no place while the host
+  holds it, so the relay and the `verify` of a round are answered before it (red with `placeless` removed), and it waits
+  for a place another request holds. "The expiry read again": a request past `expires_at` and an operation past
+  `not_after` while the gate waited are denied (red before). `test/holder/client.timed.test.ts`: a `101` fails at once
+  and the next request is answered; a `102` followed by silence on an open socket is cut at the deadline and the next
+  request is answered (the `101` red before: the test timed out); a request whose run ended while it waited for the
+  place is never signed (`signed` called once, for the stalled one; red without the check). `test/holder/reseal.test.ts`,
+  "start, a skip, end and the gate answered 503 keyholder-busy": each is sent again after `BUSY_WAIT_MS` with the same
+  statement, and the host stores one start, skip and end; the gate is asked again before the run and before an item;
+  the run's end during that wait halts with `ended` (all red before); an item whose gate met busy waits outside the
+  decisions' turn, so a hello's head is read and a release decided meanwhile (red before: the head waited the whole
+  `BUSY_WAIT_MS`); the item's new turn asks the gate again, so `ok`, `busy`, `ok`, `refused` halts with `integrity`,
+  and a skip answered busy waits outside the turn too (both red before the out-of-turn wait).
+  `test/holder/release-order.test.ts`: a gate answering `busy` denies the release `pre-check` `sealed-integrity-gate`.
+  `test/holder/release-content.test.ts`: a request past `expires_at` at its journal line is journaled in the host's
+  pot, `DENIED_LINES_PER_OP` lines, one summary line, then none. `test/sealed/channel.test.ts`: the count by kind, a
+  bucket expiring 24 hours after its hour began, the hours with a re-seal request apart, at most 24 buckets per holder
+  after 30 days of refusals. `test/http/keyholder-releases.test.ts`: two window refusals counted, an answered request
+  not; two second polls counted as `second_poll`; a re-seal request moving its hour's window refusals to `reseal`.
+  `test/ops/doctor-channel.test.ts`: `sealed-holder-busy` ok below 3 second polls and below 100 window refusals, a
+  warning from each naming the holder, never for `reseal` (all red before). `test/holder/busy-rate.timed.test.ts`: the
+  measurement above.
 
 **4i-6c The request loop, status, guide, proof description.** Release asks for requests only with the block.
 - w1, w2: a loop of its own beside the poll loop, as the stop timer is, so a release never holds the round the heartbeat
@@ -9446,7 +9659,7 @@ unwrap. Choices beyond the cut, proposed for the review:
   `SealedDates`, each with its code and its `ssh-keygen` starts (1, 3 and 3); `POLL_MS` after `409`, `503`, a channel
   failure and a `200` without a request; an early `204` and one after the wait; a throw that is no `HolderError`
   ending the loop; the reason of the run's end; a report cut by the run's end gives `reported: false` and
-  `sealed-release-unreported`; the run's end while a frame is sent ends the loop before the lock goes and keeps the
+  `sealed-release-unreported` (since issue #411: `report: "spooled"`, no event, the report kept for the next run); the run's end while a frame is sent ends the loop before the lock goes and keeps the
   outcome), `test/holder/client.test.ts` (`runHolder` against a counting host: no request poll and `release: off`
   without the block and with the block but without the own unwrap, a poll and `release: on` with both; a throw of the
   loop that is no `HolderError` rejects `runHolder` with it and frees the lock), `test/sealed/channel.test.ts` (a hello
@@ -9487,7 +9700,8 @@ Decided by the coordinator, 2026-11-18:
   beside each other (C).
 - k3 (w21): the hello's field `release` is required, as `integrity` is; host and holder change in the same PR (4i-6b or
   4i-6c), and the change is named as breaking in the CHANGELOG.
-- k4 (w17): no spool for reports, the event of w16 only.
+- k4 (w17): no spool for reports, the event of w16 only. Lifted by the report spool (decided by the coordinator,
+  2026-11-20, issue #411, option A′; below "Report spool").
 - The guide `docs/guide/holder-release.md` of w22 stays in the repository for now and does not go to the website.
 - The residuals of k1 and k2 are written into the contract (below) instead of hardening further; no hardening beyond
   the contract.
@@ -9569,6 +9783,68 @@ log (step 3). In this order, each step ending the run with the step's name when 
    line `holder-reseal`.
 4. The operation of the proof allows two releases: with one, the reason `stopped` in step 4 would not be unambiguous,
    and 4j-5 needs the second release for generation 2 (16.19, 4j-5).
+
+**Report spool** (issue #411, decided by the coordinator, 2026-11-20, option A′; lifts w17 and k4). The host gives one
+spawn place per holder (`SpawnBudget`), and the chains, the relay, `verify` and `integrity` run on the plain client
+beside the channel's queue, so in the operator proof 4i-7 the report sent once was answered `503 keyholder-busy` about
+every second release, and the release kept `report: null`.
+- The signed `SealedDelivery` of a reached endpoint goes into `state_dir/spool/reports.jsonl` (`src/holder/reports.ts`)
+  through the state's writer. It holds the signed statement only (holder, release id, op, sink, `delivered_at`), never a
+  value: the strict schema has no field for one.
+- The one `ReleaseOutcomes` sends it in its sending queue right after the outcome spool: in the pass after the release
+  (`ReleaseOutcomes.report`) and at every `flush`, which the request loop runs before each ask. No wait or retry loop of
+  its own: the pace is the request loop's.
+- One pass goes in the spool's order. A report whose release id the outcome spool still holds is not sent, since the
+  host answers it `sealed-report-not-released`; it holds the pass. `201` and `200` settle a report (the same bytes
+  again answer `200 stored:false`, `src/sealed/releases.ts`); `503` (`keyholder-busy`, `scope-locked`), any other 5xx,
+  `401` and a failed request hold it with every report after it, sent again with the same signed bytes next pass. Every
+  other 4xx is final: the report leaves the spool. The port `unreported` hears every report a pass dropped once, at the
+  pass's end, before the lines go.
+- Bounds: at most `REPORT_SPOOL_LINES` (256) reports, the oldest beyond it dropped unsent with the reason
+  `sealed-holder-report-spool-full`; a report whose `delivered_at` lies more than `REPORT_MAX_AGE_MS` (7 days) before the
+  holder's clock is dropped unsent with `sealed-holder-report-expired`; a line that is no signed report (cut by a crash)
+  is dropped with `sealed-holder-report-spool-broken`, unlike the outcome spool (w12), since a report holds up no journal
+  order. Bounds, broken line and refusal each have their event and the doctor check below (decided by the coordinator,
+  2026-11-20: nothing drops out silently).
+- A cut last line (R1/S2 of the #411 review, R7 of the #413 review): every append to a spool of the holder
+  (`appendSpool` in the writer's turn, and the events a fresh state and a cleared lock spool while the state is opened)
+  first ends a last line that a crash cut before its newline, so the next line never merges with it. This holds for
+  every spool of the holder (`events.jsonl`, `outcomes.jsonl`, `reports.jsonl`): in the report spool the cut line is dropped as broken and the new
+  report is kept; in the outcome spool the cut line still stops every pass with `sealed-holder-outcome-spool-broken`
+  (w12, unchanged), but the outcome appended after it stays whole for the repair.
+- Events, at most one per code and reason and pass (V2 of the #411 review: an expiry drops up to 256 reports at once,
+  and the notifier's spool has no bound of its own): a final refusal of the host is `sealed-release-report-refused` with
+  the host's `reason` or `error` as `reason`; a drop of the holder's own (bound, age, broken line) is
+  `sealed-release-unreported` with its code, so a host cannot name a reason that reads as the holder's own (S1 of the
+  #411 security review). A reason outside the form of an event code is `other`. One report gives its scope and op, more
+  give `count` instead. A report in the spool raises no event. `EndpointRelease` answers `report`: `stored`, `spooled`,
+  `dropped`, `lost` (signature failed or not spooled, `sealed-release-unreported` without a reason, w16 as before) or
+  `none` (nothing delivered).
+- Doctor `sealed-holder-release-unreported` (decided by the coordinator, 2026-11-20; S3 of the #411 security review):
+  `GET /ops/keyholders` carries per holder `unreported` (`count` and the oldest ten as `<scope>/<release id>`): its
+  releases into an `endpoint` sink, `released`, requested between 30 days (`UNREPORTED_WINDOW_MS`) and an hour
+  (`UNREPORTED_AFTER_MS`) ago, without a report on the host. Any count above 0 warns, naming the events that tell why.
+  The window reads `requested_at`, the host's own time, not the outcome's `decided_at` from the holder's signature, so
+  a holder whose clock runs far behind is seen too; the host writes it as `toISOString()` only, so the text comparison
+  is exact and takes the index `sealed_release_requested` (no migration). A scope of `sealed.scopes` the host cannot
+  open (locked: `file-missing`, `quick-check-failed`, `not-configured`; or `not-created`) is named in `unreported.
+  unreadable` with its reason, and the check warns that its reports are unknown, instead of the list failing with
+  `500 internal` (R6 of the #413 review). The host's own view, read from its database, so it sees what no holder event can
+  say: a report still in a spool after an hour (a host that answers 5xx or 401 for good, a holder that does not run),
+  besides every report dropped and every endpoint that failed (c1 sends none). An hour is some 40 passes of the request
+  loop (`POLL_MS` plus the long poll); a collision with the holder's own requests met about every second pass in the
+  proof, so 40 in a row is a lasting cause. 30 days lies past the spool's 7, after which no report can come any more,
+  so a lost report stays in sight for weeks without warning for ever. There is no doctor on the holder's machine;
+  `keyholder run` reports through its events only.
+- Tests: `test/holder/report-spool.test.ts`. Against the fake host over the real channel listener: the holder's own
+  place taken while its report goes gives `503 keyholder-busy`, and the next `flush` stores the report (red on
+  `51e3d264`, without the spool); the spool survives a restart; no report goes while its outcome is spooled; a final
+  refusal drops it with its event; an expired report is dropped unsent; the host's view of an unreported release after
+  an hour, and none once the report landed. With a stubbed channel: the answers that settle, hold and drop (once per
+  pass), the bound of lines and a broken line; a cut last line kept apart from the next report and outcome; `report()`
+  answers `lost` when the writer refuses and `spooled` when the pass fails. `test/holder/release-events.test.ts`: the
+  host's refusal under its own code, grouped per code and reason with a count. `test/ops/doctor-channel.test.ts`: the
+  doctor check.
 
 **Order.** 4i-1 → 4i-2 → 4i-3 → 4i-4 → (4g-4 merged) → 4i-5 → 4i-6 → 4i-7; writing sub-PRs one at a time, since all of
 them touch `src/holder/release.ts`.
@@ -9852,7 +10128,9 @@ way of `resend` needs the running holder.
 - j5 The holder takes every chain from the host and checks each map with the signer's `signing_key`, its own among
   them; `state_dir` keeps its layout.
 - j6 A run starts at the holder's start and after each pin of a standard epoch while the scope has current `standard`
-  blobs below the pinned head; a run cut by a stop or a crash is not resumed, the next run takes what is left.
+  blobs below the pinned head; a run cut by a stop or a crash is not resumed, the next run takes what is left. With
+  `integrity_gate`, a run the gate did not let start is due again at the end of each later poll round until the gate
+  answers `ok` or a stop ends it (b8, a mismatch); a run the gate cut waits for the next pin or start (D468).
 - j7 `sealed_reseal_run` and `sealed_reseal_run_end` keep `statement` and `signature` beside the columns of 16.4, as
   scope 0051 does, so the signed bytes stay checkable.
 
@@ -10011,7 +10289,8 @@ No holder code and no caller; nothing switches on.
   no `-o`, no input file, the environment exactly `PATH`; any failure is `sealed-reseal-encrypt`. The test adapter
   (typage) lies under `test/holder/`, as for the decryption (AT-S3).
 - The requests go through the plain client, never the channel's queue: a hello in that queue waits for a turn of the
-  decisions' queue, which an item holds. `HolderClient.postFrame` takes an answer bound as `request` does.
+  decisions' queue, which an item holds. Since #417 they hold the client's one place as every request does (16.18,
+  "The holder's one place"). `HolderClient.postFrame` takes an answer bound as `request` does.
 - Decided by the orchestrator, 2026-11-18, as built (proposed in 4j-3, together with the plain client above): (1) the open point of 4j-1 on the answer: `start` and `blob` read their answers
   with `RESEAL_ANSWER`, the bound of `verify` derived from the ceiling of `max_document_bytes` (an item carries a blob
   as a `verify` task, with fewer fields), as 4j-1 derived the upload's body limit; `end` keeps `CHANNEL_ANSWER`; (2)
@@ -10066,7 +10345,10 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
 - Runs (j6): each scope the state serves is due at the start, and a scope again after each pin of a standard epoch
   (`PinReport.pinned`, a strict pin starts nothing); the runs due start one after another once a poll round ended
   (after the integrity round), and a scope due twice runs once. A halted or refused run is not continued; the next pin
-  or start takes what is left. `endRun` waits for the loop before the notifier, the writer and the lock (w25), so a
+  or start takes what is left. With `integrity_gate` set, a run the gate did not let start (`off` with the reason
+  `integrity`) makes its scope due again for the end of the next round, so the run follows by itself once the manifest
+  naming the new epoch is accepted; the gate is asked anew before each run, and a stop ends the repetition. A run the
+  gate cut (`halted`) sent its events and is not asked again (D468). `endRun` waits for the loop before the notifier, the writer and the lock (w25), so a
   blob in flight leaves `hash-pins.json` whole, its pin synced before the upload, and the host map and generation 2
   together or neither.
 - Errors of `resealScope` (the note of 4j-3): a `HolderError` (a write of the state, `sealed-hash-pin-conflict`) halts
@@ -10108,7 +10390,9 @@ always-on holder's machine"), `docs/guide/security.md`, SECURITY.md, `docs/relea
   (a stop, `fresh`, the gate or the run's end; R8 of the review, S6 of the security review, round 3): the pin followed
   before the first attempt, so it stays on a hash never uploaded and the version is denied with
   `sealed-release-hash-pin` until a new `state_dir`; the gate fetches the manifest over the same channel, and a `503`
-  there ends the run with `integrity` the same way, so under lasting load S4 partly comes back; a host that answers `503 keyholder-busy`
+  there ended the run with `integrity` the same way, so under lasting load S4 partly came back (since #417 a gate
+  answered `503 keyholder-busy` waits `BUSY_WAIT_MS` and asks again, outside the item's turn, "The holder's one place"
+  in 16.18; another `503` of the gate still halts with `integrity`); a host that answers `503 keyholder-busy`
   for good holds the holder until the run's end or a stop: the item's turn of the decisions' queue stays taken, so
   releases, the poll round (its hello reads the journal's head in a turn), pins, the relay and the integrity round
   rest meanwhile, and after `ROUND_ALIVE_MS` the dead-man heartbeat falls silent and its check raises the alarm;
@@ -10165,14 +10449,17 @@ statement is `proposed`, so an agent's default search (`include_proposals: false
    `operator-self` (17.3) or `two-sources` (17.4), each switched on per scope in `groundnote.json` (approval-modes.md
    M2, M3: an upgrade adopts nothing by itself). A mandatory exception (approval-modes.md §5.4, `contradiction`
    included), a conflict (17.2) and the daily limit always win. Adoption by mode (`autonomous`, `classified`) stays
-   as it is and reads as basis `policy`.
+   as it is and reads as basis `policy`, at intake and by the approval rerun of the backlog alike (approval-modes.md
+   §2, third exception, D455).
 4. **Doubt stays proposed.** Every condition of 17.3 and 17.4 fails closed: a missing, unparsable or ambiguous signal
    leaves the proposal as it is, and the first failing basis id is stored and shown on the approval page.
 5. **Foreign text never raises trust.** No quote, excerpt, subject, speaker label, `From` header of a received mail or
    ask reason is a trust signal. Signals are feeder facts (the folder of the operator's own mailbox), the authenticated
    headers of approval-modes.md §4 and exact statement keys. Foreign text can only lower trust (a `contradicts` link).
-6. **The hint limit is in the tool text.** Every MCP tool that returns statements carries `TRUST_LIMIT` (17.6)
-   verbatim in its description.
+6. **The hint limit is in the tool text, and it is keyed on the basis.** Every MCP tool that returns statements carries
+   `TRUST_LIMIT` (17.6) verbatim in its description. Only a person's confirmation (`trust.basis` `person` or
+   `operator_on_use`) carries money, a deadline or an action with effect outside; a statement adopted without a person
+   (`policy`, `operator_self`, `two_sources`) reads `confirmed` and is still a hint for those (#404, D456).
 
 ### 17.2 Levels, basis, conflicts, answer form
 
@@ -10271,7 +10558,8 @@ A proposal is shown only as a head, where it carries `trust` and its marker line
 decided rules only, whatever `include_proposals` says.
 
 **Order.** The stages, `limit`, `min_coverage`, the reranker threshold and `weak` stay as they are; the bundles the
-limit kept are then partitioned stably: `confirmed`, `unconfirmed`, `conflict`, inside each in the order of the stages;
+limit kept are then partitioned stably: `confirmed` by a person (`person`, `operator_on_use`), `confirmed` without one
+(`policy`, `operator_self`, `two_sources`, null; #404), `unconfirmed`, `conflict`, inside each in the order of the stages;
 a passage head (D404, page text, no `trust`) keeps the place its score gave it (D405), the statement heads are ordered
 among the other places.
 The limit chooses by relevance and trust orders, so a weak confirmed hit never pushes a relevant unconfirmed one out.
@@ -10279,8 +10567,11 @@ The limit chooses by relevance and trust orders, so a weak confirmed hit never p
 
 **Marking.** `trust.level`, `trust.basis` and the refs in `trust.conflicts` are server fields (`SERVER_FIELDS`,
 `src/security/model-output.ts:105`). The model text puts the server line `trust: unconfirmed, hint only` or
-`trust: conflict with <refs>, hint only` before every such bundle, and `TRUST_LIMIT` once at the top of an answer that
-has one. With `trust.exceptions` (a server field too, only `MANDATORY_EXCEPTIONS` names) the line goes on
+`trust: conflict with <refs>, hint only` before every such bundle, the line `trust: confirmed without a person
+(<basis>) — never on its own the basis for money, a deadline or an action with effect outside` before every bundle
+whose level is `confirmed` and whose basis is not `person` or `operator_on_use` (`policy`, `operator_self`,
+`two_sources`, or null, named `none`: no decision led to the version, which fails closed like a level other than
+`confirmed`; #404, D456), and `TRUST_LIMIT` once at the top of an answer that has one of these lines. With `trust.exceptions` (a server field too, only `MANDATORY_EXCEPTIONS` names) the line goes on
 `; exceptions: <names> — never on its own the basis for money, a deadline or an action with effect outside`
 (`EXCEPTION_WARNING`, `src/trust/schemas.ts`); a contradiction stays visible as `conflict with <refs>` before it. Invariant 11 is unchanged: `operator_on_use` is a person's confirmation and renders `human-confirmed`;
 `operator_self` and `two_sources` render like an auto-adopted statement (framed, marked `auto-adopted`). `Head.status`
@@ -10388,13 +10679,28 @@ statement with a greeting of own text; condition 8 reads `conflictsOf(…, "all"
 The ground holds only when the quote judge settles a held proposal with `supported` (`KindsProposalPort.decide`): intake
 alone reads it with `supported` false, and `trust-operator-without-support` makes every proposal of such a scope wait for
 the judge; never in a source refresh. It needs the configured feeders, which every intake context names
-(`IntakeContext.feeders`). In a scope with `operator-self` the judge's window is cut from `ownText` of the mail text
-(`WindowQuery.ownTextOnly`, `src/domain/kinds/support-window.ts`), so the quoted customer below never stands in the
-context a statement could follow from (V7b security review S6, decided by the coordinator 2026-11-19, option B); a quote
-outside the own text shows the judge the quote alone. Graph's `text_form` follows `body.contentType` of its answer:
-`graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers `supported` for a statement the quote
-does not carry (its own error or an injection in the window, the window's header included, whose title of a reply is the
-customer's subject); the ground then adopts it, as the daily limit allows.
+(`IntakeContext.feeders`). In a scope with any ground (`operator-self` or `two-sources`) the judge's window for a quote in
+the own text is cut from `ownText` of the mail text (`WindowQuery.ownTextOnly`, `src/domain/kinds/support-window.ts`), so
+the quoted customer below never stands in the context a statement could follow from (V7b security review S6, decided by
+the coordinator 2026-11-19, option B). A quote outside the own text gets the whole mail's window, as in a scope without a
+ground (D467): its verdict decides only `quote-support`. `settle` hands a `supported` to the grounds and keeps it in
+`quote_supported` only for a window of the own text alone (`BuiltWindow.ownText`: paragraphs of the own text, never the
+quote alone, a segment window or an attachment), so S6 does not rest on the ground's own check of the quote's place
+alone and stays closed. Graph's `text_form` follows
+`body.contentType` of its answer: `graph-text` only for `text`, otherwise `html` (S7). Residual R7: the judge answers
+`supported` for a statement the quote does not carry (its own error or an injection in the window, the window's header
+included, whose title of a reply is the customer's subject); the ground then adopts it, as the daily limit allows. Since
+D467 the quoted customer is context again for a quote outside the own text: the judge may find a statement of the
+customer supported from it, and in mode `autonomous` or `classified` such a proposal then loses the hold `quote-support`
+and is adopted by mode where no other exception or hold stands; no ground adopts it. The approval rejudge (D470,
+approval-modes.md §2, `groundnote approval rejudge`) asks the judge again for a proposal of the extraction held for
+`quote-support` with the window `settle` would build now from the stored source, never for an agent's (the live judge
+read the source for it where the agent could, which is not stored), and keeps each answer per rule version and source
+version in `quote_rejudge` (append-only); one answer other than `failed` is final for its pair, so a held proposal is
+drawn once per pair and not until the judge says `supported`. Each proposal is read again right before its call. A
+`supported` for the current versions lifts the kept exception and is never written to `quote_supported`, so it carries
+no ground and S6 holds. It runs only from the ops socket, at most 500 calls per scope and UTC day, and halts at half the
+grant's monthly cap and while a proposal waits for the live judge.
 Residual R8: an attribution line a client wraps onto three or more lines leaves its first lines in the own text.
 Residual R9: the judge reads only the statement; the `details` of a fact or commitment (key, value, due date) are adopted
 with it unchecked against the quote.
@@ -10462,8 +10768,8 @@ S1), so no link ever points at a proposal; `two-sources` reads pairs of open pro
 older or newer, with the same `statementKey` (candidates from `duplicateCandidates`, at most 20, of which at most 5 are
 checked for independence per run, partners without `supported` or with a dismissed ask not counted; the same kind, a commitment or question only while open, neither rule nor source redacted);
 both found `supported` by the quote-support judge for their sources' current versions (`two-sources` needs `support`
-in the scope's `jev_uses`, `trust-two-sources-without-support`, and in a scope with any ground the judge sees the own
-text alone); no dismissed ask on either; and conditions 1–8, read in `src/decision/policy/independence.ts` rather than
+in the scope's `jev_uses`, `trust-two-sources-without-support`, and in a scope with any ground only a `supported` on a
+window of the own text alone counts, D467); no dismissed ask on either; and conditions 1–8, read in `src/decision/policy/independence.ts` rather than
 `src/trust/`, since they read the sender rules of approval-modes.md §4, which 17.9 S1 keeps out of `src/trust/**`.
 Each side is classified with the other alone excluded (`replaces`): their `contra-duplicate` is what the pair absorbs,
 while a third open proposal of the statement holds both for a person (`indep-exception-contradiction`, review R1).
@@ -10529,13 +10835,22 @@ of its own: a `proposed` copy with reason `trust-refresh:reclassify` by `policy@
 `rule_version_transition` and `rule_version_trust_refresh` checks column by column; `adopt()` confirms it. Condition 7
 reads the judge's `supported` from `quote_supported` (scope 0062, `src/trust/supported.ts`): `KindsProposalPort.settle`
 keeps it for the source version whose window the judge saw, and only when that window showed the own text alone
-(`ownTextOnly`, its header then without the title, a reply's title being the customer's subject), so a verdict on the
-whole mail never carries the ground after a later switch to `operator-self` (S6); a version that came in while the judge
+(`BuiltWindow.ownText`, its header then without the title, a reply's title being the customer's subject), so a verdict on
+the whole mail, also the whole mail's window of a quote outside the own text in a scope with a ground (D467), never
+carries the ground, neither now nor after a later switch to `operator-self` (S6); a version that came in while the judge
 ran makes the verdict count as not supported, in `decide` too, and a newer source version needs the judge again. A
 dismissed ask (17.6) writes no decision, but it is a person's no: condition 1a stops every ground for that version
 until a source version is fetched after the dismissal (decided by the coordinator 2026-11-19, V7c-2). A proposal filed
 through intake alone never met the judge and is never adopted. A rule a ground adopted that a source refresh sends back
 to review was confirmed once and needs a person.
+
+**Approval rerun** (`src/decision/policy/approval-rerun.ts`, #404 PR 2, D455): beside the trust follow-up, on the
+operator's call only (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`), the same selection and the same
+step per proposal (`openProposals`, `rerunOne` of `trust-refresh.ts`): the grounds first; where none holds, rows 2b to 6
+of approval-modes.md §2 decide, so an `auto` by mode or class is written too, and a person's dismissed ask stops it as
+it stops the grounds. Its copy carries the reason `policy-rerun:reclassify` (scope 0066, `rule_version_policy_rerun`),
+each run a row in `approval_rerun` and each adoption one in `approval_rerun_adoption`; a dry run rolls the page back.
+It shares the daily limit with intake and the trust follow-up.
 
 As built (V7c-2, 2026-11-19): trigger (a) runs in every pass of the memory runtime (`kick`, after a commit and on the
 timer), after the waiting proposals are settled: `KindsProposalPort.followSentSightings` reads the sources with a proven
@@ -10643,7 +10958,7 @@ after the MCP rate limiter (6.6, `rate-limited`):
 | 1 | MCP: a person grant with `decide` and the scope (steps 1–4); CLI: `--as <email>` names an active person grant with `decide` and the scope | `channel-not-allowed`, `scope-not-allowed` |
 | 2 | the person's own answer: MCP elicitation (below) answered `accept` with `attest: true`; CLI: a terminal on stdin and stdout and the rule id typed back | `human-confirmation-unavailable` (409), `not-attested` (409) · CLI exit 64 `attest-needs-terminal` |
 | 3 | `@n` is the current version | `version-outdated` (409) |
-| 4 | status `proposed`, or confirmed by `policy`, `operator_self`, `two_sources` (then a person's `review` without change, as the page writes it); not rejected | `already-confirmed` (409), `not-found` (404) |
+| 4 | status `proposed`, or confirmed by `policy`, `operator_self`, `two_sources` or with `basis` null, no decision led to the version (#404, D456) (then a person's `review` without change, as the page writes it); not rejected | `already-confirmed` (409), `not-found` (404) |
 | 5 | `quote` equals the stored quote of `@n` (normalised), and `checkQuote` still finds it in the current source version | `quote-mismatch` (409), `quote-not-found` (422) |
 | 6 | no mandatory exception in the newest classification up to `@n` (`needsApprovalPage`: what `heldFromDefaultView` holds and every other mandatory exception) and no open conflict: those need the page with its full context, as bulk confirm refuses them | `mandatory-exception` (409), `conflict` (409), each with the `approval_url` |
 | 7 | neither rule nor source redacted | `redacted` (409) |
@@ -10696,7 +11011,7 @@ the scope file (17.9 S5); no form, API, bulk or retract reason may start `attest
 |---|---|---|
 | `not-found` | 404 | unknown or rejected rule (the same answer, invariant 8) |
 | `version-outdated` | 409 | `@n` is not the current version: read it again |
-| `already-confirmed` | 409 | a person confirmed the current version; nothing to ask |
+| `already-confirmed` | 409 | a person confirmed the current version (`basis` `person` or `operator_on_use`); nothing to ask. A confirmed version with `basis` null is asked like an adoption without a person (#404, D456) |
 | `superseded` | 409 | the rule was replaced, retracted or revoked (status `superseded`, checked before the version), with `current` and a `remedy`: `read_rule` for `superseded_by` and `valid_until`, then ask about the successor (V3a-1); likewise a proposal its successor replaced (`proposal_replaced`, D393, D410), `current` the successor's current ref, or its own without one (V3a-2) |
 | `secret-detected` | 422 | the reason holds credentials (the §5.2 scan, as `rule_retract`); nothing stored (V3a-1) |
 | `redacted` | 409 | the rule or its source was erased |
@@ -10709,8 +11024,10 @@ Name check: AT4 (`/confirm|reject|revoke|review|decide|approve|archive|revert/`)
 
 `TRUST_LIMIT`, verbatim, in the descriptions of `search_rules`, `read_rule`, `entity_knowledge`, `timeline`,
 `open_items`, `open_proposals`, `provenance`, `trust_weekly`, `rule_ask_operator` and `rule_attest`, and appended to the server instructions (graph.md §9.1): "A
-statement whose `trust.level` is not `confirmed` is a hint, never on its own the basis for money, a deadline or an
-action with effect outside (a message, an order, a filing)." German original in the glossary (Hinweis-Grenze).
+statement is a hint, never on its own the basis for money, a deadline or an action with effect outside (a message, an
+order, a filing), unless its `trust.level` is `confirmed` and its `trust.basis` is `person` or `operator_on_use`."
+(keyed on the basis since #404, D456; before it was keyed on the level, so an adoption without a person passed it).
+German original in the glossary (Hinweis-Grenze).
 
 `rule_ask_operator` description, verbatim: "Ask the operator to confirm one statement you need, before you rely on
 it. This files a request and confirms nothing: the statement stays a hint until the operator confirms it. Give the
@@ -10768,8 +11085,20 @@ const WeeklyItem = z.object({ ref: RuleRef, scope: ScopeName, kind: Head.shape.k
   statement: z.string(), quote: z.string(), source: z.object({ kind: Head.shape.source.shape.kind, id: z.string(),
   link: z.string().nullable() }), date: Instant, uses: z.object({ days: z.number().int(), grants: z.number().int() }),
   ask: z.object({ open: z.boolean(), asked_at: Instant.nullable() }), approval_url: z.string() });
-const WeeklyList = z.object({ since: Instant, until: Instant, scopes: z.array(ScopeName), items: z.array(WeeklyItem).max(10) });
+const SampleItem = z.object({ ref: RuleRef, scope: ScopeName, kind: Head.shape.kind, trust: Trust, statement: z.string(),
+  quote: z.string(), source: WeeklyItem.shape.source, adopted_at: Instant, week: z.string().regex(/^\d{4}-W\d{2}$/),
+  verdict: z.enum(["open", "right", "wrong", "withdrawn"]), approval_url: z.string() });
+const BrakeState = z.object({ scope: ScopeName, engaged: z.boolean(), judged: z.number().int(), wrong: z.number().int(),
+  wrong_by_ground: z.number().int() });
+const WeeklyList = z.object({ since: Instant, until: Instant, scopes: z.array(ScopeName), items: z.array(WeeklyItem).max(10),
+  sample: z.array(SampleItem).max(1000), brakes: z.array(BrakeState) });   // D458
 ```
+
+`sample` names the items of the newest weekly sample of each scope file drawn in the last 28 days and every item still
+open, with their verdict read from the decisions after the draw on the adopted statement (approval-modes.md §2 row 4b); `brakes` the brake of each scope file. Only a
+person's decision gives a verdict (`decided_by person:*`): a review or confirm (an attest included) is right, a revoke
+or retract wrong; an e-mail of `access.agent_emails` is no person (D431), and an agent grant never decides. `WeeklyList` stays strict, so a CLI before D458 refuses the answer of a
+newer server; CLI and server ship together.
 
 | Surface | Contract |
 |---|---|

@@ -22,7 +22,7 @@ import {
   ResealAnswer,
   ResealEndAnswer,
   sha256Hex,
-  SpawnBudget,
+  SpawnBudget, StrangerChecks,
   type ChannelGate,
 } from "../../src/sealed/channel.js";
 import { nextResealItem, ResealSkips, submitEnd, submitMap, submitStart, type ResealContext } from "../../src/sealed/reseal.js";
@@ -318,6 +318,7 @@ describe("routes /keyholder/v1/reseal/{start,blob,end} (16.19 4j-1)", () => {
       keygen: KEYGEN,
       holder: (id) => (id === alwaysOn ? { auth_key: authKey.publicKey, revoked: false } : undefined),
       nonces: new NonceWindow(),
+      strangers: new StrangerChecks(),
       budget: new SpawnBudget(),
       verify: verifySshSignature,
       now: () => NOW,

@@ -4,7 +4,7 @@ import { linkRelationEffect, type RelationVerdict } from "../../contracts/extrac
 import { RELATION_EXCEPTION } from "../../contracts/kinds.js";
 import type { LinkSettlePort, LinkSettleResult, QualityGatePort, RelationJudgePort, RelationRequest } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
-import { tombstoneOf } from "../../domain/redacted.js";
+import { targetsSendable, tombstoneOf } from "../../domain/redacted.js";
 import { linkRef, parseEndpoint, scopeOfLinkId } from "../../graph/ids.js";
 import type { Logger } from "../../log.js";
 import { holdLink, isRelationJudged, referToPerson, settle as settleStructure, type PolicyContext, type StructureReason } from "./adopt.js";
@@ -152,8 +152,13 @@ export async function askHeld(scope: string, deps: RelationDeps, judge: Relation
     const waited = (deps.now().getTime() - Date.parse(link.clock_from)) / HOUR_MS;
     const from = tombstoneOf(db, link.from_ref) === undefined ? statementOf(db, link.from_ref) : null;
     const to = tombstoneOf(db, link.to_ref) === undefined ? statementOf(db, link.to_ref) : null;
+    // Both texts are read now and sent after the port's waits for a place and a retry: an erasure of either end committed
+    // meanwhile stops them there (D472). A rule end sends its statement, a source end its title; each is its own target.
+    const stillSendable = (): boolean => targetsSendable(db, [link.from_ref, link.to_ref]);
     const request: RelationRequest | null =
-      from === null || to === null ? null : { scope, link_type: link.type, from: { ref: link.from_ref, statement: from }, to: { ref: link.to_ref, statement: to } };
+      from === null || to === null
+        ? null
+        : { scope, link_type: link.type, from: { ref: link.from_ref, statement: from }, to: { ref: link.to_ref, statement: to }, stillSendable };
     const verdict: RelationVerdict = request === null ? { relation: "not-judged", reason: "off" } : await judge.judge(request);
     asked.push({ link: link.link_id, result: await settler.settle(scope, link.link_id, verdict, waited) });
   }

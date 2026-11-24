@@ -117,8 +117,11 @@ const trustWeekly: OpsHandler = async (args, io, ops) => {
   if (!scope.success) throw new CommandUsageError("a valid scope name is required");
   const list = WeeklyList.parse(await callOps(ops, "trustWeekly", { query: { scope: scope.data } }));
   emit(io, values.json, list, () => {
-    if (list.items.length === 0) io.stderr(`no unconfirmed statement of ${scope.data} was used since ${list.since}\n`);
+    // The sample and an engaged brake are shown with an empty list too (#409 R6): the brake holds every adoption by mode.
+    if (list.items.length === 0 && list.sample.length === 0 && list.brakes.every((b) => !b.engaged)) io.stderr(`no unconfirmed statement of ${scope.data} was used since ${list.since}\n`);
     else renderHuman(io, annotateForeign(list));
+    // D465: what each discard policy rejected, in all and in the window of the list.
+    for (const policy of list.discard_policies ?? []) io.stderr(`discard policy ${String(policy.id)} (${policy.state}): rejected ${String(policy.applied)}, ${String(policy.applied_since)} since ${list.since}\n`);
   });
   return EXIT.ok;
 };

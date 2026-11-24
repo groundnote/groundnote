@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { RerankerConfig } from "../../config/file.js";
 import type { Db } from "../../db/connection.js";
 import type { OpsStore } from "../../db/ops-store.js";
-import { redactedIds } from "../../domain/redacted.js";
+import { redactedIds, targetsSendable } from "../../domain/redacted.js";
 import type { Logger } from "../../log.js";
 import type { StageState } from "../schemas.js";
 import { findSecrets } from "../../decision/policy/secrets.js";
@@ -59,6 +59,8 @@ function failedReason(result: Extract<JevResult, { ok: false }>, timeoutMs: numb
       return "network error";
     case "invalid":
       return "invalid answer";
+    case "withdrawn":
+      return "withdrawn before sending";
   }
 }
 
@@ -238,7 +240,10 @@ export class RerankStage implements SearchStage {
       if (heads.length === 0 && pieces.length === 0) return { state: "ran", reason: "nothing to rerank", candidates: [], ...(passages.length === 0 ? {} : { passages: [] }) };
       // one call for both: passages follow the rules, so a scope without passages sends what it sent before
       const statements = [...heads.map((h) => statementOf(db, h)), ...pieces.map((p) => p.text)];
-      const metered = await this.#metered(scope, input, () => jevRequestBody(reranker.model, query, statements), () => client.score({ query, statements, deadline: input.deadline, signal: input.signal }));
+      // Read now, sent after the waits for a place and a retry: one item erased meanwhile withdraws the whole request (D472).
+      const targets = [...heads.map((h) => `rule/${h.ruleId}`), ...pieces.map((p) => `source/${p.passage.sourceId}`)];
+      const stillSendable = (): boolean => targetsSendable(db, targets);
+      const metered = await this.#metered(scope, input, () => jevRequestBody(reranker.model, query, statements), () => client.score({ query, statements, deadline: input.deadline, signal: input.signal, stillSendable }));
       if (metered.state === "stopped") return metered.outcome;
       const { result } = metered;
       if (!result.ok) {
@@ -282,9 +287,12 @@ export class RerankStage implements SearchStage {
     if (input.candidates.length === 0) return null;
     const query = input.query.text ?? input.query.terms.join(" ");
     const redacted = redactedIds(input.db, "rule");
-    const statements = input.candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, COVERAGE_CANDIDATES).map((h) => statementOf(input.db, h));
-    if (statements.length === 0) return null;
-    const metered = await this.ask(input.scope, input.grantId, { ...coverageAsk(query, statements), deadline: input.deadline, signal: input.signal });
+    const heads = input.candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, COVERAGE_CANDIDATES);
+    if (heads.length === 0) return null;
+    const statements = heads.map((h) => statementOf(input.db, h));
+    const targets = heads.map((h) => `rule/${h.ruleId}`);
+    const stillSendable = (): boolean => targetsSendable(input.db, targets);
+    const metered = await this.ask(input.scope, input.grantId, { ...coverageAsk(query, statements), deadline: input.deadline, signal: input.signal, stillSendable });
     if (metered.state === "stopped") return null;
     if (!metered.result.ok) {
       log.warn("reranker-cover-failed", { scope: input.scope, reason: metered.result.reason, status: metered.result.status });

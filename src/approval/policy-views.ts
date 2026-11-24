@@ -169,10 +169,19 @@ function moveRequestItem(scope: string, r: OpenMoveRequest, viewer: Viewer): Htm
 <p class="meta">Requested ${when(r.requestedAt, viewer.zone)}, not moved yet: ${pathText(r.pathBefore)} → ${pathText(r.pathAfter)}</p></li>`;
 }
 
+/** What a proposal held by `open-conflict` disagrees with, side by side (#404, row 2b). */
+function opposition(p: ExceptionProposal): Html {
+  const o = p.opposed;
+  if (o === null) return html``;
+  const more = o.more ? html`<p class="meta">More statements disagree than were read.</p>` : html``;
+  if (o.rules.length === 0 && !o.more) return html`<p class="meta">The statements it disagreed with no longer do.</p>`;
+  return html`${o.rules.map((rule) => html`<div class="compare">${side("Proposal", p)}${side("Disagrees", rule)}</div>`)}${more}`;
+}
+
 function otherItem(p: ExceptionProposal): Html {
   const why = p.classification === null ? "unclassified" : listed(p.classification.reasons);
   const basis = p.classification === null || p.classification.reasons.includes(p.classification.basis) ? "" : html` (<code>${p.classification.basis}</code>)`;
-  return html`<li><a href="${ruleHref(p.id)}">${p.statement}</a><p class="meta">Waits because: ${why}${basis}</p></li>`;
+  return html`<li><a href="${ruleHref(p.id)}">${p.statement}</a><p class="meta">Waits because: ${why}${basis}</p>${opposition(p)}</li>`;
 }
 
 function limitBanner(data: ExceptionsData, viewer: Viewer): Html {
@@ -323,7 +332,9 @@ function revokeForm(a: AutoAdoption, viewer: Viewer): Html {
 function adoptionItem(a: AutoAdoption, viewer: Viewer): Html {
   return html`<li data-state="${a.state}"><a href="${ruleHref(a.id)}">${a.statement}</a>
 <p class="said" lang="">“${a.quote}”</p>
-<p class="meta"><span class="status">${STATE_LABEL[a.state]}</span>. Adopted as version ${a.version} on ${when(a.decidedAt, viewer.zone)}, source ${a.sourceId}, mode ${MODE_LABEL[a.mode]}, basis <code>${a.basis}</code>, ruleset <code>${a.ruleset}</code>.</p>
+<p class="meta"><span class="status">${STATE_LABEL[a.state]}</span>. Adopted as version ${a.version} on ${when(a.decidedAt, viewer.zone)}, source ${a.sourceId}, mode ${MODE_LABEL[a.mode]}, basis <code>${a.basis}</code>, ruleset <code>${a.ruleset}</code>.${
+    a.sampled ? html` <strong class="sampled">Drawn for the weekly sample</strong>, judge it on the requests page.` : html``
+  }</p>
 ${revokeForm(a, viewer)}</li>`;
 }
 

@@ -1,12 +1,12 @@
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import type { FeederConfig } from "../../../src/config/feeders.js";
 import { parseConfig } from "../../../src/config/file.js";
-import type { EntryProposal, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../../src/contracts/ports.js";
+import type { EntryProposal, QualityGatePort, QuoteSupportPort } from "../../../src/contracts/ports.js";
 import type { Db } from "../../../src/db/connection.js";
 import type { IntakeContext } from "../../../src/decision/policy/intake.js";
 import { KindsProposalPort } from "../../../src/domain/kinds/proposal-port.js";
 import type { FileProposalLink } from "../../../src/domain/kinds/proposal-links.js";
-import type { WindowQuery } from "../../../src/domain/kinds/support-window.js";
+import type { BuiltWindow, WindowQuery } from "../../../src/domain/kinds/support-window.js";
 import { searchSettings } from "../../../src/domain/rules.js";
 import { jsonLogger } from "../../../src/log.js";
 import { proposalLinks } from "../../../src/memory/runtime.js";
@@ -19,6 +19,11 @@ const AT = "2026-03-12T09:00:00Z";
 
 /** A scope file with two persons and one organisation, as the contract fixtures name them. */
 export function kindsScope(opened: Stores[]): Db {
+  return kindsStores(opened).db;
+}
+
+/** {@link kindsScope} with its stores, for a test that wires the memory runtime over them. */
+export function kindsStores(opened: Stores[]): { stores: Stores; db: Db } {
   const stores = openStores(tempDir());
   opened.push(stores);
   stores.scopes.create("acme");
@@ -38,7 +43,7 @@ export function kindsScope(opened: Stores[]): Db {
     });
     insert(db, "entity_closure", { ancestor_id: id, descendant_id: id, depth: 0 });
   }
-  return db;
+  return { stores, db };
 }
 
 export function closeAll(opened: Stores[]): void {
@@ -55,7 +60,7 @@ export function intakeContext(grant: string, canRead: boolean, approval: Approva
     search: SETTINGS,
     approval,
     feeders,
-    release: undefined, log: jsonLogger((line) => logs.push(line), () => NOW),
+    release: undefined, agentEmails: new Set<string>(), log: jsonLogger((line) => logs.push(line), () => NOW),
   };
 }
 
@@ -65,7 +70,7 @@ export interface PortOptions {
   approval?: ApprovalConfig;
   supportOn?: boolean;
   gate?: QualityGatePort;
-  window?: (db: Db, query: WindowQuery) => SupportWindow;
+  window?: (db: Db, query: WindowQuery) => BuiltWindow;
   /** The clock of `settle`, for a retry that comes later than the proposal. */
   settleNow?: () => Date;
   /** Where the log lines of propose and of the link filing go. */

@@ -1,6 +1,6 @@
 import { quoteSupportEffect } from "../../contracts/extraction.js";
 import type { EntryRef } from "../../contracts/kinds.js";
-import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort, SupportWindow } from "../../contracts/ports.js";
+import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
 import { FIRST_MARK, followPair, followSentSightings, type SightingMark, type TrustRerunContext } from "../../decision/policy/trust-refresh.js";
@@ -10,7 +10,7 @@ import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from ".
 import { endLink, endLinksFrom, linkCorroboration } from "../../graph/links.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
-import { RULE_NOT_REDACTED } from "../redacted.js";
+import { RULE_NOT_REDACTED, windowSendable } from "../redacted.js";
 import { hasNewerOwnVersion, latestSourceVersion } from "../source-read.js";
 import { recordSupported } from "../../trust/supported.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
@@ -19,7 +19,7 @@ import { quoteRefusal } from "../proposals.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
 import { isOpenWhereStated, statementKey } from "./same-statement.js";
 import { requestOf, sourceKindOf, type StoredRow } from "./stored-request.js";
-import { supportWindow, type WindowQuery } from "./support-window.js";
+import { rationaleQuote, supportWindow, type BuiltWindow, type WindowQuery } from "./support-window.js";
 
 /**
  * `ProposalPort` on `intake()` (docs/memory.md §2, "Quote support"). `propose` runs intake and never a
@@ -43,7 +43,7 @@ export interface KindsProposalDeps {
   /** Files the links a proposal names (D416); required, so a fixture without it cannot drop them unseen. */
   links: FileProposalLink;
   /** The window of the stored source; a test may stand in for the source tables. */
-  window?: (db: Db, query: WindowQuery) => SupportWindow;
+  window?: (db: Db, query: WindowQuery) => BuiltWindow;
 }
 
 function inputOf(proposal: EntryProposal): ProposalInput | null {
@@ -81,13 +81,6 @@ export function reportedException(exceptions: readonly string[]): string | null 
 function storedException(db: Db, ruleId: string, version: number): string | null {
   const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version = ?").pluck().get(ruleId, version) as string | undefined;
   return stored === undefined ? null : reportedException(JSON.parse(stored) as string[]);
-}
-
-/** A resolution's `rationale_quote`, checked like its quote (docs/memory.md §3); null for any other kind. */
-function rationaleQuote(kind: string, details: unknown): string | null {
-  if (kind !== "resolution") return null;
-  const quote = (details as { rationale_quote?: unknown } | null | undefined)?.rationale_quote;
-  return typeof quote === "string" ? quote : null;
 }
 
 /** The quote or a resolution's `rationale_quote` stands in a mail attachment: the proposal goes to a person (D414). */
@@ -407,20 +400,23 @@ export class KindsProposalPort implements ProposalPort {
     const ownTextOnly = trustGroundsOf(this.deps.settleContext(parsed.scope).approval, parsed.scope).length > 0;
     // Read with the window, which shows the latest version: the verdict holds for that version only (§17.5, V7c).
     const judgedVersion = latestSourceVersion(db, row.source_id);
-    const window: SupportWindow =
+    const built: BuiltWindow =
       rationale !== null && quoteFromAttachment(db, row.source_id, rationale)
-        ? { from: "attachment" }
+        ? { window: { from: "attachment" }, ownText: false }
         : (this.deps.window ?? supportWindow)(db, { sourceId: row.source_id, quote: row.quote, canRead: row.can_read === 1, ownTextOnly });
-    const verdict = await this.deps.judge.judge({ ...window, scope: parsed.scope, statement: row.statement });
+    // The window is built now, sent after the port's waits for a place and a retry: an erasure of the rule or its source
+    // committed meanwhile stops it there (D471).
+    const stillSendable = (): boolean => windowSendable(db, parsed.id, row.source_id);
+    const verdict = await this.deps.judge.judge({ ...built.window, scope: parsed.scope, statement: row.statement, stillSendable });
     const effect = quoteSupportEffect(verdict, waited_hours);
     if (effect === "wait") return { outcome: "waiting", ref: ruleRef(parsed.id, 1) };
-    // A version that came in while the judge ran was not what it saw (V7c security review, S4).
-    const supported = verdict.support === "supported" && latestSourceVersion(db, row.source_id) === judgedVersion;
+    // A version that came in while the judge ran was not what it saw (V7c security review, S4). Only a window of the own
+    // text alone binds the statement to the operator's words: a `supported` on any other window frees the proposal from
+    // `quote-support` through `effect` but reaches no ground, now or after a later switch (V7b security review, S6; D467).
+    const supported = verdict.support === "supported" && built.ownText && latestSourceVersion(db, row.source_id) === judgedVersion;
     return db.transaction(() => {
       const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
-      // Kept for the trust follow-up only when the judge saw the own text alone, or S6 would come back through a later
-      // switch of the scope to a ground (V7b security review).
-      if (result.outcome !== "created" || !supported || !ownTextOnly || judgedVersion === undefined) return result;
+      if (result.outcome !== "created" || !supported || judgedVersion === undefined) return result;
       const context = this.followContext(parsed.scope);
       recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: context.now });
       // Trigger (b) of §17.5 under decision A, in a savepoint of its own: its failure keeps the judge's paid verdict and
@@ -505,7 +501,9 @@ export class KindsProposalPort implements ProposalPort {
     const classification = { ...found, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)) };
     // `effect` none also follows a judge that is off; only `supported` binds the statement to the quote (option A).
     const ground = groundOf(db, request, ruleId, classification, { approval: context.approval, feeders: context.feeders, supported });
-    const resolution = resolveWithLimit(db, classification, scope, { approval: context.approval, zone: context.search.zone, now: context.now, onLimit: () => undefined, ground });
+    const resolution = resolveWithLimit(db, classification, scope, ruleId, { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, onLimit: () => undefined, onBrake: (brake) => {
+      context.log.info("approval-brake", { scope, ...brake });
+    }, ground });
     const classificationId = insertClassification(db, ruleId, 1, classification, resolution, context.now);
     const exception = reportedException(classification.exceptions);
     if (resolution.outcome === "review" || (resolution.mode === "manual" && resolution.trust === undefined)) return { outcome: "created", ref: ruleRef(ruleId, 1), status: "proposed", exception };

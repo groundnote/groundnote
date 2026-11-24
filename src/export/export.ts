@@ -8,7 +8,7 @@ import { tarGz } from "./tar.js";
 
 /**
  * Tables whose every row goes to history.jsonl: the append-only source of truth of the scope (0001),
- * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421; the operations of 0046, D434; the signed days of 0048, 16.14 4e-1b; the releases and events of 0051, D442; the asks of 0052, D445, whose reason leaves with the rule it names; the sightings of 0055, §17.3, ids, a version, the feeder's mailbox, a folder and a time; the judge's kept `supported` of 0062, §17.5, ids, two versions and a time; the re-seal runs and maps of 0054, 16.19 4j-1, with every column, their statements holding ids, refs, hashes and times, never a label or a value). An allowlist, so a new table is exported
+ * of the graph (0002), of the approval policy (0004), the tombstones (0006) and the sealed entries (0040, D419; 0041, D421; the operations of 0046, D434; the signed days of 0048, 16.14 4e-1b; the releases and events of 0051, D442; the asks of 0052, D445, whose reason leaves with the rule it names; the sightings of 0055, §17.3, ids, a version, the feeder's mailbox, a folder and a time; the judge's kept `supported` of 0062, §17.5, ids, two versions and a time; the approval reruns of 0066 and their adoptions, D455, ids, an enum, a seq and a time; the weekly samples of 0067, their items and the brake releases, D458, ids, counts, times and the operator's own secret-scanned reason; the re-seal runs and maps of 0054, 16.19 4j-1, with every column, their statements holding ids, refs, hashes and times, never a label or a value). An allowlist, so a new table is exported
  * only after someone decided it belongs there; derived tables (indexes, closure) are rebuilt from these rows and stay out.
  */
 export const EXPORTED_TABLES: readonly string[] = [
@@ -20,7 +20,9 @@ export const EXPORTED_TABLES: readonly string[] = [
   "sealed_operation", "sealed_operation_signature", "sealed_operation_revoke", "sealed_version_dates",
   "sealed_release", "sealed_release_outcome", "sealed_release_delivery", "sealed_event",
   "sealed_reseal_run", "sealed_reseal_run_end", "sealed_reseal_map",
-  "trust_ask", "source_sighting", "quote_supported", "corroboration_check",
+  "trust_ask", "source_sighting", "quote_supported", "corroboration_check", "approval_rerun", "approval_rerun_adoption",
+  "auto_sample", "auto_sample_item", "sample_brake_release", "discard_policy", "discard_policy_withdrawal", "discard_policy_attestation",
+  "discard_policy_member", "discard_policy_revocation", "discard_policy_run", "discard_policy_rejection", "quote_rejudge", "quote_rejudge_run",
 ];
 
 /**
@@ -112,6 +114,8 @@ interface DecisionRow {
   decided_at: string;
   reason: string | null;
   new_version: number | null;
+  /** The discard policy whose journal row names this rejection (D465), else NULL. */
+  discard_policy: number | null;
 }
 
 export function sha256Hex(content: Buffer): string {
@@ -192,10 +196,11 @@ function sourceOf(v: VersionRow): Record<string, unknown> {
   };
 }
 
-/** `policy@<ruleset> (<mode>)`, `person:<n> (<email>)` or a service grant without identity. */
+/** `policy@<ruleset> (<mode>)`, `person:<n> (<email>)`, `discard policy <n>, attested by person:<n> (<email>)` or a service grant without identity. */
 function decider(d: DecisionRow): string {
   if (d.origin === "auto") return `${d.decided_by} (${d.mode ?? ""})`;
-  return d.decided_by_identity === null ? d.decided_by : `${d.decided_by} (${inlineCell(d.decided_by_identity)})`;
+  const grant = d.decided_by_identity === null ? d.decided_by : `${d.decided_by} (${inlineCell(d.decided_by_identity)})`;
+  return d.discard_policy === null ? grant : `discard policy ${String(d.discard_policy)}, attested by ${grant}`;
 }
 
 /** A redacted rule keeps its id, version and status and nothing of its content (docs/redaction.md section 8). */
@@ -297,7 +302,11 @@ export function buildExport(db: Db, options: { zone: string; now: Date }): Scope
       | undefined;
     if (meta === undefined) throw new Error("scope file without meta");
     const versions = db.prepare("SELECT v.* FROM rule_version v JOIN rule r ON r.id = v.rule_id ORDER BY r.seq, v.version").all() as VersionRow[];
-    const decisions = db.prepare("SELECT * FROM decision ORDER BY id").all() as DecisionRow[];
+    const decisions = db
+      .prepare(
+        "SELECT decision.*, (SELECT r.policy_id FROM discard_policy_rejection j JOIN discard_policy_run r ON r.id = j.run_id WHERE j.decision_id = decision.id) AS discard_policy FROM decision ORDER BY id",
+      )
+      .all() as DecisionRow[];
     const byRule = new Map<string, VersionRow[]>();
     for (const v of versions) byRule.set(v.rule_id, [...(byRule.get(v.rule_id) ?? []), v]);
 

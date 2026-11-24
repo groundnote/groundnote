@@ -34,6 +34,10 @@ import { findSecrets } from "../../../src/decision/policy/secrets.js";
 import { jamieRequest, mailRequest } from "../../domain/sources-fixtures.js";
 import { closeStores, insert, NOW, openStores, seededScope, tempDir, version, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
+import { jsonLogger } from "../../../src/log.js";
+import { redact } from "../../../src/redaction/redact.js";
+import { resolveOptions } from "../../../src/search/lexical/options.js";
+import { addRule, searchScopes, supersede } from "../../search/support.js";
 
 const SETTINGS = searchSettings(parseConfig(validConfig()));
 const APPROVAL = ApprovalConfig.parse({ mode: "autonomous", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
@@ -67,9 +71,9 @@ const EXTERNAL: SourceFacts = { ...INTERNAL, sender: { kind: "mail", feeder: "se
 const facts = (statement: string, source: SourceFacts = INTERNAL) => classifyFacts(proposal({ statement }), source, [], APPROVAL);
 const patternsOf = (statement: string): string[] => facts(statement).patterns;
 
-describe("ruleset r15", () => {
+describe("ruleset r17", () => {
   it("RULESET_SHA256 is the hash of the canonical tables (bump the ruleset on any change)", () => {
-    expect(RULESET).toBe("r15");
+    expect(RULESET).toBe("r17");
     expect(createHash("sha256").update(rulesetCanonicalJson(), "utf8").digest("hex")).toBe(RULESET_SHA256);
   });
 
@@ -1015,6 +1019,22 @@ describe("classify over the scope", () => {
     expect(readContradictions(db, proposal({ statement: "Gelbe Schrauben immer paarweise lagern." }), context())).toEqual([]);
   });
 
+  it("finds no contra-duplicate through a hit on A once A's successor B was erased: an erased head no longer contradicts (D473)", async () => {
+    const { stores, acme: db } = searchScopes();
+    opened.push(stores);
+    const a = addRule(db, { status: "confirmed", statement: "Schwarze Haken immer erst nach Rückfrage der Lieferzeit bestellen.", keywords: ["haken", "lieferzeit"], validFrom: "2026-01-05" });
+    const b = addRule(db, { status: "confirmed", statement: "Schwarze Haken nur nach Rückfrage der Lieferzeit bestellen.", keywords: ["haken", "lieferzeit"], validFrom: "2026-03-02", supersedes: a });
+    supersede(db, a, b, "2026-03-01");
+    const repeat = proposal({ statement: "Schwarze Haken nur nach Rückfrage der Lieferzeit bestellen." });
+    const ctx = context({ ruleId: "acme-0009" });
+    expect(readContradictions(db, repeat, ctx)).toEqual(["contra-duplicate"]);
+    await redact(
+      { ops: stores.ops, scopes: stores.scopes, lexical: resolveOptions({}), backup: parseConfig(validConfig()).backup, log: jsonLogger(() => undefined), now: () => NOW },
+      { scope: "acme", targets: [`rule/${b}`], category: "erasure-request", rotateKey: false, decidedBy: "person:1", decidedByIdentity: "anna@example.org", channel: "approval", audit: () => undefined },
+    );
+    expect(readContradictions(db, repeat, ctx)).toEqual([]);
+  });
+
   it("reads sender, excerpt and attachments of a stored mail", () => {
     const stores = openStores(tempDir());
     opened.push(stores);
@@ -1066,7 +1086,7 @@ describe("classify over the scope", () => {
   it("turns any error inside classify into classifier-error (uncertain)", () => {
     const broken = { prepare: () => { throw new TypeError("boom"); } } as unknown as Db;
     expect(classify(broken, proposal(), context())).toEqual({
-      ruleset: "r15",
+      ruleset: "r17",
       classes: [],
       exceptions: ["uncertain"],
       patterns: ["classifier-error"],

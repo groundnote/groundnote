@@ -1,28 +1,68 @@
 /**
- * Ruleset `r15` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
+ * Ruleset `r17` of the approval policy (docs/approval-modes.md §5): every pattern and keyword list
  * the classification uses, the keyword normalizer and the version hash. A change to any table
  * changes `rulesetCanonicalJson()`; the hash test then fails until `RULESET` is bumped and
  * `RULESET_SHA256` updated. Imports only the folding tables of src/text/skeleton.ts, which it
  * re-exports and hashes (§14).
  */
 
-import { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LETTER, MARK, skeleton, SKELETON_STEPS, UMLAUTS } from "../../text/skeleton.js";
+import {
+  CONFUSABLES,
+  CONFUSABLE_SCRIPTS,
+  DEFAULT_IGNORABLE,
+  foldLatin,
+  foldLatinAlt,
+  LATIN_ALT_FOLDS,
+  LATIN_FOLDS,
+  LOOKALIKE_SCRIPT_LETTER,
+  MARK,
+  skeleton,
+  SKELETON_STEPS,
+  UMLAUTS,
+} from "../../text/skeleton.js";
 
-export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, LOOKALIKE_SCRIPT_LETTER, MARK, skeleton, SKELETON_STEPS, UMLAUTS };
+export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, foldLatin, foldLatinAlt, LATIN_ALT_FOLDS, LATIN_FOLDS, LOOKALIKE_SCRIPT_LETTER, MARK, skeleton, SKELETON_STEPS, UMLAUTS };
 
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
 export const FOREIGN_LETTER = /(?![A-Za-z])\p{L}/u;
 
-export const RULESET = "r15";
+/**
+ * A `FOREIGN_LETTER` of `LATIN_FOLDS` (`ł`, `ı`, `ø`, `Ø`, the `œ` of a mojibake): S raises `foreign-letter` for it only in
+ * the window N (r17), since the injection detector and the keyword scan read exactly these letters folded. The class is
+ * built from the table, so a Latin letter the table does not fold (`ɨ`, `Ɨ`, `ǝ`) is still unread by the detector and
+ * raises it from all of S, as does a letter of any other script; P raises it for every one.
+ */
+export const FOREIGN_LATIN_LETTER = new RegExp(`[${Object.keys(LATIN_FOLDS).join("")}]`, "u");
+
+/** The scan's own id of `foreign-letter` raised by a `FOREIGN_LATIN_LETTER`; stored and shown as `foreign-letter`. */
+export const FOREIGN_LATIN_DOUBT = "foreign-letter:latin";
+
+export const RULESET = "r17";
 
 /** SHA-256 of `rulesetCanonicalJson()`; recomputed by test/decision/policy/classify.test.ts. */
-export const RULESET_SHA256 = "fee38c4d9166c5ee67a5018cc24e58b108a4d7e200a44cb6de1b37eb68409bd0";
+export const RULESET_SHA256 = "0068ed65ae39fb7b0ad9ec8c0e9be709f5932449c64e900a8cca112d7df988cc";
 
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
 
 /** A possible-duplicate head with at least this coverage is `contra-duplicate` (§5.4, D77). */
 export const DUPLICATE_COVERAGE = 0.8;
+
+/**
+ * The doubts a P `link` does not raise when it is the stored link of its source (r16, issue #410): a Notion page id or
+ * a meeting UUID holds about 20 digits. Any other link is set by the caller of `propose()` and raises every doubt, and
+ * the stored one still raises the doubts of script, marks, digit forms and amounts in words.
+ */
+export const SOURCE_LINK_SKIPPED_DOUBTS: readonly string[] = ["digit-run"];
+
+/**
+ * The doubts S raises only in the window N around the quote, where there is one (r16, issue #410): numbers and amounts
+ * elsewhere in a mail (a signature, a reply header, an invoice) say nothing about the quote. Since r17 also
+ * `foreign-letter` for a letter of `LATIN_FOLDS` (`FOREIGN_LATIN_DOUBT`): a name with `ł` or `ø` in a signature says
+ * nothing either, and the detector reads exactly these letters folded. The other doubts of script, marks, digit forms and
+ * `scan-truncated` cover what the injection detector cannot see through and still read all of S.
+ */
+export const NEAR_DOUBTS: readonly string[] = ["digit-run", "amount-words", FOREIGN_LATIN_DOUBT];
 
 /** A word for the script doubts: a run of letters, marks and digits (§5.1). */
 export const SCRIPT_WORD = /[\p{L}\p{M}\p{N}]+/gu;
@@ -47,6 +87,21 @@ export function normalizeSkeleton(shaped: string): string {
 
 /** Keywords of at most this many normalized characters match only as a whole token (§5.1). */
 export const WHOLE_TOKEN_MAX = 4;
+
+/**
+ * r16 (issue #410): words in which the letters of a keyword stand without a compound joint or in another sense, masked
+ * before the keyword match: `eingerichtet`, `ausgerichtet` are no `gericht`, `Ankündigung` no `kuendigung`,
+ * `Benutzerkonto`, `Mailkonto` and `Arbeitszeitkonto` or `Gleitzeitkonto` no `konto`, `festgehalten` no
+ * `gehalt`. A keyword still matches inside a word otherwise, since a German compound carries its sense in its head (`Mietkündigung`, `Anzahlung`, `Pauschalpreis`,
+ * `Wartungsvertrag`): which of two same-shaped compounds holds the keyword (`Anzahlung` and `Ankündigung`, `Bankkonto`
+ * and `Benutzerkonto`) is a matter of the word, not of its form, so the exceptions are words.
+ */
+export const KEYWORD_OTHER_WORDS = ["gerichtet", "ankuendigung", "nutzerkonto", "mailkonto", "zeitkonto", "gehalten"] as const;
+
+/** The normalized text the keyword lists read: every `KEYWORD_OTHER_WORDS` occurrence becomes `#`, which no keyword holds. */
+export function keywordText(normalizedText: string): string {
+  return KEYWORD_OTHER_WORDS.reduce((text, word) => text.replaceAll(word, "#"), normalizedText);
+}
 
 /** Whether a normalized keyword occurs in a normalized text (§5.1). */
 export function keywordIn(normalizedText: string, keyword: string): boolean {
@@ -578,6 +633,9 @@ export function rulesetCanonicalJson(): string {
     combining_mark: sourceOf(COMBINING_MARK),
     umlauts: UMLAUTS,
     foreign_letter: sourceOf(FOREIGN_LETTER),
+    foreign_latin_letter: sourceOf(FOREIGN_LATIN_LETTER),
+    latin_folds: LATIN_FOLDS,
+    latin_alt_folds: LATIN_ALT_FOLDS,
     iban: {
       run: sourceOf(IBAN_RUN),
       head: sourceOf(IBAN_HEAD),
@@ -626,6 +684,9 @@ export function rulesetCanonicalJson(): string {
     },
     amount_words: { stems: NUMBER_WORD_STEMS, words: NUMBER_WORDS, currencies: CURRENCY_WORDS, signs: CURRENCY_SIGNS, gap: AMOUNT_WORDS_GAP },
     whole_token_max: WHOLE_TOKEN_MAX,
+    keyword_other_words: KEYWORD_OTHER_WORDS,
+    source_link_skipped_doubts: SOURCE_LINK_SKIPPED_DOUBTS,
+    near_doubts: NEAR_DOUBTS,
     scan_max_chars: SCAN_MAX_CHARS,
     duplicate_coverage: DUPLICATE_COVERAGE,
     one_off: {

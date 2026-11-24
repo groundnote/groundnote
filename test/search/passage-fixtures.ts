@@ -23,7 +23,7 @@ export function storePage(w: ReturnType<typeof searchScopes>, uuid: string, titl
     segments: [{ start_s: 0, speaker: null, text }],
     attachments: [],
   });
-  const stored = storeAndRefresh(w.acme, request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, log });
+  const stored = storeAndRefresh(w.acme, request, { feeder: "connector:acme-notion", now: NOW, search: SETTINGS, approval: undefined, release: undefined, agentEmails: new Set<string>(), log });
   if (!stored.ok) throw new Error(stored.conflict);
 }
 

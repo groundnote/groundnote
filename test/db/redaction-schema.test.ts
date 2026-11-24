@@ -47,6 +47,26 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   quote_supported: ["rule_id", "judged_at"],
   // §17.4 (E-008 V9): the independence verdict that carried an adoption; ids, an enum and a time, no text.
   corroboration_check: ["rule_id", "source_id", "verdict", "basis", "checked_at"],
+  // approval-modes.md §2, D455: the approval reruns and their adoptions; ids, enums, a ruleset id and a time, no text.
+  approval_rerun: ["started_at", "started_by", "mode", "ruleset"],
+  approval_rerun_adoption: ["rule_id"],
+  // D458: the weekly samples, their items and the releases of the brake; ids, counts, times and the operator's own reason.
+  auto_sample: ["week", "drawn_at"],
+  auto_sample_item: ["rule_id"],
+  sample_brake_release: ["released_at", "released_by", "released_by_identity", "reason"],
+  // D465: the discard policies, their withdrawal, the person's attestation with its set and revocation, the runs and
+  // their rejections; ids, enums, hashes, counts, times and the person's grant and e-mail as in `decision`, no text of a
+  // rule or a source.
+  discard_policy: ["drafted_at", "exception", "source_ids", "source_kind", "proposal_kind", "extracted_before", "action", "policy_sha256"],
+  discard_policy_withdrawal: ["withdrawn_at", "withdrawn_by"],
+  discard_policy_attestation: ["attested_at", "attested_by", "attested_by_identity", "via", "policy_sha256", "match_sha256"],
+  discard_policy_member: ["rule_id"],
+  discard_policy_revocation: ["revoked_at", "revoked_by", "revoked_by_identity", "via"],
+  discard_policy_run: ["started_at", "started_by"],
+  discard_policy_rejection: ["rule_id"],
+  // D470: the rejudge's answers per source version and its runs; a rule id, enums, counts and times, no text.
+  quote_rejudge: ["rule_id", "window_from", "verdict", "judged_at"],
+  quote_rejudge_run: ["finished_at", "halted"],
   secret_finding: ["source_id", "ruleset", "patterns", "grant_id", "channel", "found_at"],
   redaction: ["id", "target", "category", "decided_by", "decided_by_identity", "redacted_at"],
   redaction_seal: [],

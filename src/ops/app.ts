@@ -8,10 +8,15 @@ import Database from "better-sqlite3";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { grantExpired, logAccess, type Caller } from "../auth/scope-check.js";
+import { grantExpired, logAccess, personStillDecides, type Caller } from "../auth/scope-check.js";
 import { attest, type AttestContext } from "../decision/attest.js";
 import { weeklyList } from "../trust/weekly.js";
-import { TrustRerunRequest, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
+import { ApprovalRejudgeRequest, ApprovalRerunRequest, BrakeReleaseRequest, TrustRerunRequest, type ApprovalRejudgeAnswer, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
+import { lastRejudgeRun } from "../domain/quote-rejudge.js";
+import { sampleFacts, type BrakeReleaser, type ReleaseOutcome } from "../trust/sample.js";
+import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
+import { discardPolicies } from "../trust/discard.js";
+import { DiscardApplyRequest, DiscardAttestRequest, DiscardFilter, DiscardRevokeRequest, type DiscardApplyAnswer, type DiscardPolicyState } from "../trust/discard-schemas.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -125,7 +130,29 @@ export interface OpsDeps {
     agentApplicationEmails: ReadonlySet<string>;
     /** The trust follow-up of one open scope (architecture.md §17.5, `POST /ops/trust/:scope/rerun`). */
     rerun: (db: Db, scope: string, after: number) => TrustRerunAnswer;
+    /** The approval rerun of one open scope (approval-modes.md §2, third exception, `POST /ops/approval/:scope/rerun`). */
+    approvalRerun: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => ApprovalRerunAnswer;
+    /** The approval rejudge of one open scope (D470, `POST /ops/approval/:scope/rejudge`): the quote judge asked again. */
+    approvalRejudge: (db: Db, scope: string, request: { after: number; dryRun: boolean }) => Promise<ApprovalRejudgeAnswer>;
+    /** A person's release of the sample brake of one open scope (D458, `POST /ops/approval/:scope/brake/release`). */
+    releaseBrake: (db: Db, releaser: BrakeReleaser, request: { reason: string; now: Date }) => ReleaseOutcome;
+    /** `access.agent_emails` of the file (`agentEmailsOf`): their decisions are no verdict on the weekly sample (D458). */
+    agentEmails: ReadonlySet<string>;
+    /** The discard policy of one open scope (approval-modes.md §17, D465): `src/decision/discard-attest.ts` and `discard-apply.ts`. */
+    discard: DiscardOps;
   };
+}
+
+/** The writers and readers of the discard policy behind `/ops/approval/:scope/discard-policies` (D465). */
+export interface DiscardOps {
+  draft: (db: Db, scope: string, filter: DiscardFilter) => DraftOutcome;
+  /** A draft withdrawn before anyone attested it (#432 R3), by the ops socket. */
+  withdraw: (db: Db, id: number) => PolicyOutcome;
+  preview: (db: Db, scope: string, id: number) => PreviewOutcome;
+  /** The one entry every person channel calls (`attestDiscardPolicy`). */
+  attest: (db: Db, scope: string, person: PolicyPerson, request: { id: number; policySha256: string; dryRunCount: number; matchSha256: string }) => PolicyOutcome;
+  revoke: (db: Db, person: PolicyPerson, id: number) => PolicyOutcome;
+  apply: (db: Db, scope: string, request: { after: number; dryRun: boolean; policy?: number }) => DiscardApplyAnswer;
 }
 
 
@@ -284,6 +311,12 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
     return created && reason === null ? redactionFacts(deps.ops, scope, deps.scopes.open(scope), deps.facts.backup) : undefined;
   }
 
+  /** The newest finished rejudge run of an open scope (D470), for doctor's `approval-rejudge`; null before the first. */
+  function rejudgeFacts(db: Db): Exclude<OpsStatus["scopes"][number]["rejudge"], undefined> {
+    const run = lastRejudgeRun(db);
+    return run === null ? null : { finished_at: run.finishedAt, examined: run.examined, judged: run.judged, supported: run.supported, halted: run.halted };
+  }
+
   function status(): OpsStatus {
     const { backup } = deps.facts;
     const scopes = deps.configured.map((scope) => {
@@ -307,6 +340,9 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         proven_key_id: deps.ops.provenKey(scope)?.keyId ?? null,
         redaction: redactionOf(scope, created, reason),
         ...(deps.expiring === undefined || !created || reason !== null ? {} : { proposals_expiring: deps.expiring(deps.scopes.open(scope)) }),
+        ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now(), deps.trust.agentEmails) }),
+        ...(!created || reason !== null ? {} : { discard_policies: discardFacts(deps, scope) }),
+        ...(!created || reason !== null ? {} : { rejudge: rejudgeFacts(deps.scopes.open(scope)) }),
       };
     });
     return {
@@ -717,6 +753,9 @@ function attestingGrant(deps: OpsDeps, email: string, scope: string): { ok: true
 }
 
 function registerTrust(app: Hono, deps: OpsDeps): void {
+  /** Scopes whose approval rejudge runs now (D470): a second call for one of them is `409 rejudge-running`. */
+  const rejudging = new Set<string>();
+
   app.post("/ops/rules/:scope/:id/attest", async (c) => {
     const scope = ScopeName.safeParse(c.req.param("scope"));
     if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
@@ -776,7 +815,7 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
       if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
       throw error;
     }
-    return c.json(weeklyList([{ scope: scope.data, db }], deps.now(), deps.facts.zone, deps.trust.publicUrl), 200);
+    return c.json(weeklyList([{ scope: scope.data, db }], deps.now(), deps.facts.zone, deps.trust.publicUrl, deps.trust.agentEmails), 200);
   });
 
   // The trust follow-up of one scope (§17.5, V7c): open proposals a ground now carries are adopted, nothing else changes.
@@ -798,6 +837,212 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
     deps.log.info("trust-rerun", { scope: scope.data, after: request.data.after, examined: answer.examined, adopted: answer.adopted.length, next_after: answer.next_after });
     return c.json(answer, 200);
   });
+
+  // The approval rerun of one scope (approval-modes.md §2, third exception, D455): open proposals that were never decided
+  // are classified again and adopted where the scope's current settings say `auto`. A dry run stores and logs nothing.
+  app.post("/ops/approval/:scope/rerun", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const body = await readJson(c);
+    const request = body.ok ? ApprovalRerunRequest.safeParse(body.value) : undefined;
+    if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    const answer = deps.trust.approvalRerun(db, scope.data, { after: request.data.after, dryRun: request.data.dry_run });
+    if (answer.dry_run) return c.json(answer, 200);
+    deps.scopes.recordWrite(scope.data);
+    deps.log.info("approval-rerun", { scope: scope.data, run: answer.run, after: request.data.after, examined: answer.examined, adopted: answer.adopted.length, next_after: answer.next_after });
+    return c.json(answer, 200);
+  });
+
+  // The approval rejudge of one scope (D470, #434 part B): the quote judge asked again for open proposals that carry the
+  // kept `quote-support`. One run per scope at a time, since a page awaits the judge and the daily limit counts its calls.
+  // A dry run calls no judge and stores nothing; a halt is named in the answer and the log, and doctor shows it.
+  app.post("/ops/approval/:scope/rejudge", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const body = await readJson(c);
+    const request = body.ok ? ApprovalRejudgeRequest.safeParse(body.value) : undefined;
+    if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
+    if (rejudging.has(scope.data)) return fail(409, "rejudge-running");
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    rejudging.add(scope.data);
+    try {
+      const answer = await deps.trust.approvalRejudge(db, scope.data, { after: request.data.after, dryRun: request.data.dry_run });
+      if (answer.dry_run) return c.json(answer, 200);
+      deps.scopes.recordWrite(scope.data);
+      const line = { scope: scope.data, run: answer.run, after: request.data.after, examined: answer.examined, judged: answer.judged, supported: answer.supported.length, halted: answer.halted, next_after: answer.next_after };
+      if (answer.halted === null) deps.log.info("approval-rejudge", line);
+      else deps.log.warn("approval-rejudge-halted", line);
+      return c.json(answer, 200);
+    } finally {
+      rejudging.delete(scope.data);
+    }
+  });
+
+  // A person's release of the engaged sample brake (D458): `as` names an active person grant with `decide` and the scope,
+  // never an agent application's e-mail, as for an attest; the brake holds until such a release and engages again at the
+  // next tripping verdict. `releaseBrake` is the one entry every person channel calls (E-029: the voice path later).
+  app.post("/ops/approval/:scope/brake/release", async (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    const body = await readJson(c);
+    const parsed = body.ok ? BrakeReleaseRequest.safeParse(body.value) : undefined;
+    if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+    const named = attestingGrant(deps, parsed.data.as, scope.data);
+    if (!named.ok) {
+      deps.log.warn("approval-brake-release-refused", { scope: scope.data, code: named.code });
+      return fail(named.status, named.code);
+    }
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    const now = deps.now();
+    const releaser = { grantId: named.grant.id, identity: named.grant.identity, agentEmails: new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]) };
+    const outcome = deps.trust.releaseBrake(db, releaser, { reason: parsed.data.reason, now });
+    if (!outcome.ok) {
+      deps.log.info("approval-brake-release-refused", { scope: scope.data, code: outcome.code });
+      return fail(outcome.status, outcome.code);
+    }
+    deps.scopes.recordWrite(scope.data);
+    deps.log.info("approval-brake-release", { scope: scope.data, grant: named.grant.id, judged: outcome.judged, wrong: outcome.wrong });
+    return c.json({ scope: scope.data, released_at: outcome.released_at, judged: outcome.judged, wrong: outcome.wrong }, 200);
+  });
+}
+
+/** Per discard policy of an open scope, for `doctor` (#432 R8): state, rejections, and for an active one whether its attester still decides. */
+function discardFacts(deps: OpsDeps, scope: string): { id: number; state: DiscardPolicyState["state"]; applied: number; attester_active: boolean | null }[] {
+  const agents = new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]);
+  return discardPolicies(deps.scopes.open(scope)).map((p) => ({
+    id: p.id,
+    state: p.state,
+    applied: p.applied,
+    attester_active:
+      p.state !== "active" || p.attested_by === null || p.attested_by_identity === null
+        ? null
+        : personStillDecides(deps.ops.listGrants(), { id: p.attested_by, identity: p.attested_by_identity }, scope, deps.now(), agents),
+  }));
+}
+
+/** The open scope file of a known scope, or the refusal the route answers. */
+function openKnown(deps: OpsDeps, name: string | undefined): { ok: true; scope: string; db: Db } | { ok: false; response: Response } {
+  const scope = ScopeName.safeParse(name);
+  if (!scope.success || !deps.scopes.exists(scope.data)) return { ok: false, response: fail(400, "scope-unknown") };
+  try {
+    return { ok: true, scope: scope.data, db: deps.scopes.open(scope.data) };
+  } catch (error) {
+    if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return { ok: false, response: fail(503, "scope-locked") };
+    throw error;
+  }
+}
+
+const PolicyIdParam = z.string().regex(/^[1-9][0-9]{0,15}$/).transform(Number);
+
+/**
+ * The attestation and the revocation of a discard policy (D465): `as` names a person grant with `decide` in the scope,
+ * never an agent application's e-mail (as for an attest); the CLI asks for them at a terminal with the typed scope.
+ */
+async function discardPersonAction(c: Context, deps: OpsDeps, action: "attest" | "revoke"): Promise<Response> {
+  const id = PolicyIdParam.safeParse(c.req.param("id"));
+  if (!id.success) return fail(400, "validation-failed", { message: "invalid policy id" });
+  const body = await readJson(c);
+  const attest = action === "attest" && body.ok ? DiscardAttestRequest.safeParse(body.value) : undefined;
+  const revoke = action === "revoke" && body.ok ? DiscardRevokeRequest.safeParse(body.value) : undefined;
+  const parsed = attest ?? revoke;
+  if (!parsed?.success) return fail(400, "validation-failed", { issues: parsed?.error.issues ?? [] });
+  const scope = ScopeName.safeParse(c.req.param("scope"));
+  if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+  const named = attestingGrant(deps, parsed.data.as, scope.data);
+  if (!named.ok) {
+    deps.log.warn(`discard-policy-${action}-refused`, { scope: scope.data, policy: id.data, code: named.code });
+    return fail(named.status, named.code);
+  }
+  const opened = openKnown(deps, scope.data);
+  if (!opened.ok) return opened.response;
+  const person: PolicyPerson = { grantId: named.grant.id, identity: named.grant.identity, agentEmails: new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]), via: "cli" };
+  const outcome =
+    attest?.success === true
+      ? deps.trust.discard.attest(opened.db, opened.scope, person, { id: id.data, policySha256: attest.data.policy_sha256, dryRunCount: attest.data.dry_run_count, matchSha256: attest.data.match_sha256 })
+      : deps.trust.discard.revoke(opened.db, person, id.data);
+  if (!outcome.ok) {
+    deps.log.info(`discard-policy-${action}-refused`, { scope: opened.scope, policy: id.data, code: outcome.error.code });
+    const { status, code, ...extra } = outcome.error;
+    return fail(status, code, extra);
+  }
+  deps.scopes.recordWrite(opened.scope);
+  deps.log.info(`discard-policy-${action}`, { scope: opened.scope, policy: id.data, grant: named.grant.id });
+  return c.json(outcome.policy, 200);
+}
+
+/**
+ * The discard policy the person attests once (approval-modes.md §17, D465, #412). A draft, the list, the preview and the
+ * apply need ops access only; a dry run (the preview, `dry_run`) stores and logs nothing.
+ */
+function registerDiscard(app: Hono, deps: OpsDeps): void {
+  const base = "/ops/approval/:scope/discard-policies";
+  app.post(base, async (c) => {
+    const body = await readJson(c);
+    const filter = body.ok ? DiscardFilter.safeParse(body.value) : undefined;
+    if (!filter?.success) return fail(400, "validation-failed", { issues: filter?.error.issues ?? [] });
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    const drafted = deps.trust.discard.draft(opened.db, opened.scope, filter.data);
+    if (!drafted.ok) return fail(drafted.error.status, drafted.error.code);
+    deps.scopes.recordWrite(opened.scope);
+    deps.log.info("discard-policy-drafted", { scope: opened.scope, policy: drafted.policy.id });
+    return c.json(drafted.policy, 201);
+  });
+  app.post(`${base}/:id/withdraw`, (c) => {
+    const id = PolicyIdParam.safeParse(c.req.param("id"));
+    if (!id.success) return fail(400, "validation-failed", { message: "invalid policy id" });
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    const outcome = deps.trust.discard.withdraw(opened.db, id.data);
+    if (!outcome.ok) return fail(outcome.error.status, outcome.error.code);
+    deps.scopes.recordWrite(opened.scope);
+    deps.log.info("discard-policy-withdrawn", { scope: opened.scope, policy: id.data });
+    return c.json(outcome.policy, 200);
+  });
+  app.get(base, (c) => {
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    return c.json({ scope: opened.scope, policies: discardPolicies(opened.db) }, 200);
+  });
+  app.post(`${base}/apply`, async (c) => {
+    const body = await readJson(c);
+    const request = body.ok ? DiscardApplyRequest.safeParse(body.value) : undefined;
+    if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    const answer = deps.trust.discard.apply(opened.db, opened.scope, { after: request.data.after, dryRun: request.data.dry_run, ...(request.data.policy === undefined ? {} : { policy: request.data.policy }) });
+    if (!answer.dry_run && answer.policies.some((p) => p.run !== null)) deps.scopes.recordWrite(opened.scope);
+    return c.json(answer, 200);
+  });
+  app.get(`${base}/:id`, (c) => {
+    const id = PolicyIdParam.safeParse(c.req.param("id"));
+    if (!id.success) return fail(400, "validation-failed", { message: "invalid policy id" });
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    const outcome = deps.trust.discard.preview(opened.db, opened.scope, id.data);
+    return outcome.ok ? c.json(outcome.preview, 200) : fail(outcome.error.status, outcome.error.code);
+  });
+  app.post(`${base}/:id/attest`, (c) => discardPersonAction(c, deps, "attest"));
+  app.post(`${base}/:id/revoke`, (c) => discardPersonAction(c, deps, "revoke"));
 }
 
 export function createOpsApp(deps: OpsDeps): Hono {
@@ -826,6 +1071,7 @@ export function createOpsApp(deps: OpsDeps): Hono {
   registerSealed(app, deps);
   registerKeyholders(app, deps);
   registerTrust(app, deps);
+  registerDiscard(app, deps);
 
   app.notFound(() => fail(404, "not-found"));
   app.onError((error) => {

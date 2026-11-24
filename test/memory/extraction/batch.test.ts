@@ -12,6 +12,7 @@ import { currentProfileHash, type ExtractionSettings } from "../../../src/extrac
 import { ExtractionService } from "../../../src/extraction/service.js";
 import { jsonLogger } from "../../../src/log.js";
 import { insert } from "../../support/db.js";
+import { tombstone } from "../../support/redaction.js";
 import { commitment, MODEL, result, seedMeeting, settingsWith, USAGE, world, type World } from "./setup.js";
 
 // D415, third step: the batch runner submits the batch lane, collects, delivers through `deliver` and deletes.
@@ -202,6 +203,61 @@ function batchReservationOf(source: string, need?: number): number {
 const later = (minutes: number): void => {
   w.now.at = new Date(w.now.at.getTime() + minutes * 60_000);
 };
+
+describe("an erasure between the batch's claim and its POST (D473)", () => {
+  /** The service, but `target` gets its tombstone after the claim built the prompts and before the POST. */
+  function erasingAfterClaim(target: string): Pick<ExtractionService, "claimBatch" | "deliver" | "withdrawnBeforeSend"> {
+    const service = w.service;
+    return {
+      claimBatch: async (scope, runner, limit) => {
+        const claimed = await service.claimBatch(scope, runner, limit);
+        tombstone(w.db, target);
+        return claimed;
+      },
+      deliver: (job, request) => service.deliver(job, request),
+      withdrawnBeforeSend: (job, usage) => service.withdrawnBeforeSend(job, usage),
+    };
+  }
+
+  const runnerWith = (api: FakeApi, service: Pick<ExtractionService, "claimBatch" | "deliver" | "withdrawnBeforeSend">): BatchRunner =>
+    new BatchRunner({ service, client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at });
+
+  it("a candidate rule erased after the claim: nothing is uploaded, the job is released unbooked, and a new claim builds it without the rule", async () => {
+    const api = setup();
+    const candidate = { ref: "rule/acme-0001@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zu den Ösen.", said_at: "2026-03-01T10:00:00Z" };
+    // a read port that still returns the rule after its erasure: the claim leaves it out itself
+    w.entries.candidates = () => Promise.resolve([candidate]);
+    await runnerWith(api, erasingAfterClaim("rule/acme-0001")).tick();
+    expect(api.count("POST batches")).toBe(0);
+    expect(jobOf(w.db)).toMatchObject({ state: "queued", lane: "batch", attempts: 0, outcome: null });
+    expect(usageOf(w.db).n).toBe(0);
+    // the next claim is built without the rule and goes up instead of being released again
+    await runnerWith(api, w.service).tick();
+    expect(api.count("POST batches")).toBe(1);
+    expect(JSON.stringify([...api.batches.values()].map((b) => b.requests))).not.toContain(candidate.statement);
+    expect(jobOf(w.db)).toMatchObject({ state: "batched", lane: "batch", attempts: 0 });
+  });
+
+  it("takes the erased job out before the upload: it ends skipped(source-redacted) unbooked, the other goes", async () => {
+    const api = setup(batchSettings(), ["jamie:m1", M2]);
+    await new BatchRunner({ service: erasingAfterClaim("source/jamie:m1"), client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at }).tick();
+    const [batch] = [...api.batches.values()];
+    const m1 = w.db.prepare("SELECT id FROM extraction_job WHERE source_id = 'jamie:m1'").pluck().get() as string;
+    expect(batch?.requests.some((r) => r.custom_id.includes(m1))).toBe(false);
+    expect(batch?.requests.length).toBeGreaterThan(0);
+    expect(jobOf(w.db)).toMatchObject({ state: "skipped", batch_id: null, outcome: "skipped" });
+    expect(usageOf(w.db).n).toBe(0);
+    expect(jobOf(w.db, M2)).toMatchObject({ state: "batched", lane: "batch" });
+  });
+
+  it("sends nothing when every job of the batch was erased", async () => {
+    const api = setup();
+    await new BatchRunner({ service: erasingAfterClaim("source/jamie:m1"), client: anthropicBatchClient({ apiKey: "test-key", model: MODEL, fetch: api.fetch, price: priceOf({ model: MODEL, price: PRICE }) }), scopes: w.stores.scopes, settings: w.settings, log: jsonLogger((line) => w.logs.push(line), () => w.now.at), now: () => w.now.at }).tick();
+    expect(api.count("POST batches")).toBe(0);
+    expect(batchRow(w.db)).toBeUndefined();
+    expect(jobOf(w.db)).toMatchObject({ state: "skipped", outcome: "skipped" });
+  });
+});
 
 describe("the batch runner (D415)", () => {
   it("measures and grants the batch lane at the API's input factor 1, also while the subscription runner serves the live lane (D450, review R3)", async () => {
@@ -511,7 +567,7 @@ describe("the batch runner (D415)", () => {
 
   it("books the paid usage of a delivery the service refuses and lets the job count a failure instead of holding its lease", async () => {
     const api = setup();
-    const refusing = { claimBatch: w.service.claimBatch.bind(w.service), deliver: () => Promise.resolve({ ok: false as const, error: "windows-incomplete" as const }) };
+    const refusing = { claimBatch: w.service.claimBatch.bind(w.service), withdrawnBeforeSend: w.service.withdrawnBeforeSend.bind(w.service), deliver: () => Promise.resolve({ ok: false as const, error: "windows-incomplete" as const }) };
     const runner = runnerOf(api, w.settings, refusing as unknown as ExtractionService);
     await runner.tick();
     api.end();
@@ -558,6 +614,24 @@ describe("the batch runner (D415)", () => {
     expect(usageOf(w.db).n).toBe(2);
     expect(usageOf(w.db).usd).toBeCloseTo(2 * BATCH_COST, 10);
     expect(usageOf(w.db, M2).n).toBe(0);
+  });
+
+  it("runs no correction once a rule of the packs was erased while the batch ran: the claim is released, logged as info, never as a refusal (D473)", async () => {
+    const api = setup();
+    const candidate = { ref: "rule/acme-0042@1", kind: "rule" as const, statement: "Erfundene Kandidatenregel zur Preisliste.", said_at: "2026-03-01T10:00:00Z" };
+    w.entries.candidateList = [candidate];
+    api.answer = (_id, round) => (round === 1 ? succeeded(result([commitment({ segment: 99 })])) : succeeded());
+    const runner = runnerOf(api);
+    await runner.tick();
+    expect(JSON.stringify(api.batches.get("msgbatch_1")?.requests)).toContain(candidate.statement);
+    tombstone(w.db, "rule/acme-0042");
+    api.end();
+    await runner.tick();
+    expect(jobOf(w.db)).toMatchObject({ invalid_attempts: 0, remedy: 0, attempts: 0 });
+    expect(w.logs.filter((l) => l.includes("extraction-batch-deliver-refused"))).toEqual([]);
+    expect(w.logs.filter((l) => l.includes("extraction-deliver-withdrawn") && l.includes('"level":"info"'))).toHaveLength(1);
+    const later = [...api.batches.values()].slice(1).map((b) => JSON.stringify(b.requests));
+    expect(later.some((r) => r.includes(candidate.statement))).toBe(false);
   });
 
   it("runs the correction in the next batch round with the remedy kept on the job", async () => {

@@ -24,6 +24,8 @@ Slice F ([feeders.md](feeders.md), specified, not built) changes §2, §3, §4, 
 | M6 | Structure (graph) | **Replaced by [structure-adoption.md](structure-adoption.md).** Not auto-adopted in any mode in this slice: agent entity and link writes keep graph.md K6 (effect at once, pending until a person reviews). A move of more than `subtree_max_nodes` entities is the mandatory exception `large-subtree` on the exceptions page (§11, D83). | Auto-confirming small structure changes: needs a second writer in `src/structure/**` reachable from MCP; it can follow as its own slice. |
 | M7 | Second writer | `src/decision/policy/**` (`adopt()`, `retract()`, `intake()`); `src/decision/decide.ts` stays the person path; `attest()` (`src/decision/attest.ts`, architecture.md §17.6) is a person's confirmation on use that ends in `decide()`, from the ops socket (V3b). MCP may reach the policy files, never `decide.ts` (AT1). | Moving `decide.ts` into `src/decision/person/`: churn without a gain. |
 | M8 | Retract by whom | `rule_retract` (MCP), `POST /v1/rules/:id/retract` (api), `groundnote rule retract` (CLI, api client), right `propose`; only while the newest `confirm`/`review` decision of the rule is the policy's (D85). A person on the approval page uses `revoke`. | A retract on the approval channel: `revoke` already does it there. |
+| M9 | Adopting the backlog after a switch of mode | `rerunApproval` (§2, third exception, D455), on the operator's call through the ops socket only (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`), one page of at most 200 a run, with a dry run that stores nothing. | Re-classifying every open proposal at start after a config change: a switch of mode would adopt the whole backlog unseen, without a dry run first. |
+| M10 | Measuring adoptions without a person | The weekly sample and its brake (§2 row 4b, D458): code draws up to `auto_sample.size` (default 10) adoptions of the week before per scope, a person judges each; the brake engages at a verdict after which more than 20 % of at least 5 judged items drawn in the 28 days before are wrong, and holds every adoption by mode or class until a person releases it, also after the wrong items left the 28 days (#409 R2). The release is one function with a person grant (`releaseBrake`); the CLI at the operator's terminal is one caller, a spoken yes of the voice path (E-029) shall be another, built with gn-sprache. Thresholds are constants in code (`SAMPLE_BRAKE`), not config. | A model as sampler or judge (D81); a brake on silence, which would stop adoption whenever the operator is away (#404 question 5); thresholds in the config, which an operator could loosen in a file (M4); a brake that runs out by itself when the wrong items age. |
 
 ## 2. Modes and how a proposal is resolved
 
@@ -43,10 +45,67 @@ block. Effective verdict of a sensitive class `c`: `classes[c] ?? (mode === "aut
 | 1 | a secret (§5.2) | `422 secret-detected`, nothing of the proposal stored | — | — |
 | 2 | any mandatory exception (§5.4) | `review` | mapped exceptions (§5.5), plus `mode` if 3 or 4 also hold | `exception:<first>` |
 | 2a | a trust ground of the scope holds (architecture.md §17.3 `operator-self`, V7b; §17.4 `two-sources`, V9), in every mode; row 5 still applies first | `auto`, `classification.trust` names the ground | `[]` | `trust-operator-self` |
+| 2b | an open conflict of the proposal (architecture.md §17.2 c1–c3, `more_conflicts` included), read as the ground `operator-self` reads it (`hasOpenConflict`, `src/trust/grounds.ts`; #404) | `review` | `contradiction` | `open-conflict` |
 | 3 | effective mode `manual` | `review` | `mode` | `mode-manual` |
 | 4 | a touched sensitive class resolves to `review` | `review` | `mode` | `class-review:<class>` |
+| 4a | a `commitment` whose `details.due` is not `"none"`: `classify()` stores the pattern id `due@P` (#404) | `review` | `mode` | `mode-hold:due` |
+| 4b | the scope's sample brake is engaged (D458, `brakeOf`, `src/trust/sample.ts`): a verdict after which, over the items by `policy` drawn in the 28 days before, at least 5 are judged and more than 20 % wrong, and no person's release after that verdict | `review` | `mode` | `sample-brake` |
 | 5 | the scope has reached `max_auto_per_day` today (§12) | `review` | `daily-limit` | `daily-limit` |
 | 6 | otherwise | `auto` | `[]` | `mode-autonomous`, `classified-no-sensitive` or `class-auto:<c>[,<c>…]` |
+
+Rows 2b and 4a hold only an adoption by mode or class (#404, D457): a mandatory exception (row 2) and a trust ground
+(row 2a) come first, so a ground still adopts the operator's own deadline, and its own conditions already refuse a
+conflict (architecture.md §17.3, §17.4). Row 4a is fixed in code, not a config value: a deadline needs a person. It is
+no mandatory exception, so `classification.exceptions` stays empty and the exceptions page lists such a proposal under
+"Other open proposals". At intake a proposal rarely has a conflict a mandatory exception does not already name
+(`contradiction`); row 2b reads the `contradicts` links an extraction filed with it and the opposing proposals on the same
+key. A source refresh of an adopted rule (feeders.md §13.1 step 3a) reads no conflict, as before; row 4a holds there too,
+so an adopted commitment with a due date goes back to review when its source changes. Every refresh step classifies
+the stored request with its `details` and `reading` (`requestOf`, `src/domain/kinds/stored-request.ts`), so it reads the
+due date and scans the detail fields as intake does. The exceptions page shows a proposal held by `open-conflict`
+beside each statement it disagrees with, read again when the page is built (`conflictsOf`, view `all`).
+
+Row 4b (D458) holds an adoption by mode or class too, never a mandatory exception or a trust ground, whose wrong items
+`brakes` only counts (`wrong_by_ground`); it only adds a hold and lifts none, so a release of the brake leaves every
+other row as it was (a kept `quality-gate`, a person's dismissed ask). Structure adoptions
+([structure-adoption.md](structure-adoption.md)) are not braked: the sample measures statements only. Every path that
+classifies for an adoption by mode reads it through `resolveWithLimit`: intake and the settle after the quote judge, the
+trust follow-up, the approval rerun and step 3b of the source refresh, whose cheap pre-check asks it as well. Step 3a
+keeps an adoption and reads it no more than the limit. The brake is read where row 4b is reached, from the decisions
+after each draw (`brakeOf`): it engages at a verdict after which, over the items drawn in the 28 days before, more than
+20 % of at least 5 judged are wrong (a wrong verdict, or the verdict that first meets the condition), so one wrong of
+five does not brake and two of five do. Once engaged it holds until a person releases it, also when the wrong items
+leave the 28 days (#409 R2); after a release it engages again at the next verdict that trips it.
+
+The weekly draw (hourly tick, once per scope and zone week, from the adoptions of the week before whose statement still
+stands as adopted, uniform by `crypto.randomInt`) and a person's release are the only writers
+(`src/decision/policy/sample.ts`). The release is one function, `releaseBrake(db, {grantId, identity, agentEmails},
+{reason, now})`: a person grant (`person:*`), never an e-mail of `access.agent_emails` (403 `not-a-person`), a reason
+that passes the secret scan, and 409 `brake-not-engaged` while it is not engaged, so no release is stored ahead. Each
+person channel checks its own channel and the right `decide` and then calls it: today the ops route behind
+`groundnote approval brake release <scope> --as <email> --reason <text>`, which the operator runs in person at their own
+terminal (a terminal on stdin, stdout and stderr and the typed scope, also with `--json`: a hurdle against an agent in
+the operator's shell, no boundary, as for `rule attest`); a spoken yes of the voice path (E-029) shall be a further
+caller, built with gn-sprache, without a change to the function.
+
+A verdict counts only from a person's decision on the adopted statement: `decided_by person:*`, not an e-mail of
+`access.agent_emails` (D431). Their `review` or `confirm` (`attest()` included, so a spoken yes of the voice path counts
+when it ends there, E-029) is right, their `revoke` or `retract` wrong; a service grant's retract or any other decision
+withdraws the item. A verdict once given stays, also after a later redaction or demotion of the rule, so an engaged brake
+never lifts without a release (#409 R9); the requests page hides a redacted statement. Draw and verdict are bound to the
+rule and the adopted statement, not to one version: a later
+version that changes only the speaker (a source refresh, feeders.md §13.2) keeps the item and its verdict; a version
+that is not `confirmed` or changes kind, statement, quote, source, details or validity (a demotion of step 3a, a
+successor, a retract) withdraws it, and a person's decision after such a version is no verdict; a redaction withdraws it
+too. An agent grant never decides, so no agent and no MCP caller can judge an item. The requests page lists the newest
+sample and every item still open, so `doctor` `approval-sample` counts only what the page shows.
+
+Cost (#409 R8): `brakeOf` reads the items since the window before the newest release (without one, all), one decision
+query each through the index `decision_rule_id` (scope 0067), with its statements prepared once a call, and finds the
+moment it engaged in one pass over the verdicts in time order. Intake reads it once a resolution that reaches row 4b; the
+approval rerun once a page, since a page adopts only never-decided open proposals, which no sample holds, and writes no
+person's decision and no release, so nothing it writes changes the brake. A stored time of engagement with a hard bound
+on the history read is a question of the contract and not built.
 
 Classification runs in **every** mode, also `manual`, so the log and the exceptions page are
 complete. Row 2a keeps the scope's real mode in the classification and the decision, also `manual` (the CHECK of
@@ -61,6 +120,99 @@ architecture.md §17.5, V7c):** `rerunTrust` (`src/decision/policy/trust-refresh
 then: an outcome `auto` by mode or class is not written, so the rule above holds for everything else. It runs on the
 operator's call and in every pass of the memory runtime for sources newly sighted as sent (V7c-2). A person's dismissal
 of an ask of that version stops it (architecture.md §17.3 condition 1a).
+
+**Third exception (approval rerun, D455):** `rerunApproval` (`src/decision/policy/approval-rerun.ts`,
+`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`) classifies an open proposal that was never decided again
+at its current version under the scope's current settings, and adopts it when the outcome is `auto` under any row of this
+table. It runs only on the operator's call (the automatic rerun `rerun: "auto"` per scope is a later step of #404). A
+person's dismissal of an ask of any version of the rule stops an adoption by mode for good (`everDismissedByPerson`),
+also after a newer source version, which lifts the dismissal for the trust grounds only (architecture.md §17.3
+condition 1a): whoever can edit a chat or a page must not undo the person's no (security review of PR 2).
+The selection is the trust follow-up's (`openProposals`): open in the sense of every queue (not expired, not replaced),
+never anything but `proposed`, no `decision` row of any kind, not waiting for the judge, no `supersedes`, not redacted;
+at most 200 in `rule.seq` after `after`, with `next_after`. Per proposal, in one transaction, it asks the grounds first,
+exactly as `rerunTrust` (`rerunOne`); where none holds, rows 2b to 6 decide. Only an outcome `auto` writes: a `proposed`
+copy with reason `policy-rerun:reclassify` by `policy@<ruleset>` (one classification per version, scope 0066), its
+`classification` row, `adopt()` and an `approval_rerun_adoption` row; a `review` outcome writes nothing, the proposal
+keeps its classification and stays in its queue. Mandatory exceptions that no later classification can compute again
+are kept from every earlier classification of the rule (`withKeptExceptions`, `src/decision/policy/classify.ts`):
+`quote-support`, raised once when the quote judge's verdict was settled, and `quality-gate`, raised while the gate held
+adoptions. `quote-support` falls away only while the newest answer of the approval rejudge (D470, below) for the rule's
+and its source's current versions is `supported`. The trust follow-up and step 3b of the source refresh read through the same function. Every row of the table holds: mandatory exceptions, an open conflict,
+a held class, a commitment with a due date and the daily limit, which the rerun shares with intake and the trust
+follow-up (§12). `dry_run: true` reads the same page in one transaction and rolls it back, the process log silent; the
+answer has the same shape (`run: null`), so it names what the real run of the page adopts, including a proposal that an
+adoption earlier in the page turns into `contradiction` (`contra-overlap`). In mode `manual` only a ground adopts; the
+answer names the mode. A run that held proposals for the daily limit is run again from `after` 0 the next day: they
+lie before `next_after`.
+Held proposals keep their stored classification; the approval page and the stored reasons show the old reasons until
+the proposal is stored again; the current reasons are counted by `--dry-run` (D464, #404 way B). For every held proposal
+the answer counts the classification under the current ruleset that the page's resolution read (for a pair of
+`two-sources`, the pair's, with the partner excluded), which it never stores: `held_exceptions` per mandatory exception
+(every exception of a proposal, not only the first, so one proposal may count under several), `held_without_exception`
+for those whose classification raises no exception, and `held_patterns` per pattern id (`digit-run`, `foreign-letter`,
+`due@P` …). Ids and counts only, never text; a proposal adopted earlier in the page (`not-open`) counts in none. The
+held proposals counted under an `exception:*` basis of `held` plus `held_without_exception` equal the sum of `held`
+only without `not-open` and without an `ask-dismissed` proposal that raises an exception: the dismissal is read before
+the exceptions, so such a proposal counts in `held_exceptions` under the basis `ask-dismissed`. The real run answers the
+same counts and writes nothing more for them. Storing a classification per ruleset for held proposals (way A) is not built.
+Beside them `held_doubt_sites` counts where the text doubts of that classification stand (D466), a measurement that
+decides nothing: for a held proposal whose classification raises `digit-run` or a doubt of script, marks or digit forms
+(§5.1), the page reads the request and the source facts that classification read (for a pair of `two-sources`, the
+pair's, which may be the partner's, with its sender), in the forms the classification reads, each text once a page.
+Each script doubt (`non-ascii-digits`, `mixed-script`, `combining-mark`, `foreign-letter`) counts per character the rule
+read (on the skeleton for `foreign-letter`, so `µ` counts as the Greek `U+03BC`; the mark for `combining-mark`; the
+letter of the other script for `mixed-script`). A character of Latin, Common, Inherited or a look-alike script
+(`CONFUSABLE_SCRIPTS`) counts by its code point as `<doubt>|U+XXXX|<script>|<source kind>|<place>`, the script being the
+Unicode `Script` value; a page names at most 200 code points, any further one counts as
+`<doubt>|other|<source kind>|<place>`. A character of any other script (Han, Hangul, Kana, Arabic …) counts by its
+script alone as `<doubt>|<script>|<source kind>|<place>`, so no code points spell a text. The place is `P` (a field of
+the proposal), `N` (the window around the quote, §5.3b) or `S` (the source outside N, or all of it where there is no N);
+a character standing both inside N and beyond it counts under both, and one standing only in N (a meeting's N holds the
+wide window, its S the core) counts nowhere, since it raises nothing. A `foreign-letter` of `LATIN_FOLDS`, which S raises
+only in N since r17 (D469), counts only where it stands inside N, as `N`; beyond N it raises nothing and counts nowhere.
+`digit-run` counts as
+`digit-run|<source kind>|<place>|<window>`, the window being `window`, `no-window` (the quote stands nowhere or the search
+ran out, so all of S counts), `one-line` (the quote stands in a mail text or attachment without a line break, so N holds
+all of it; a quote only in an attachment has the window of the attachment's lines) or `not-read` (an internal sender or
+a manual source, whose S raises no doubt). Every key counts once per held proposal. Where the sites cannot be read, each
+raised doubt counts as `<doubt>|<source kind>|unread` and the page goes on. Code points, script names, places and
+counts, never text, no neighbouring character, no proposal id.
+Three further counters measure `digit-run` before a ruleset `r18` (D474), on the same sites, again counts only:
+`held_exception_sets` counts each held proposal once under the sorted set of its mandatory exceptions
+(`external-sensitive+uncertain`, `uncertain` alone …; none without an exception). For a held proposal whose
+classification raises `digit-run` and whose sites were read, `held_digit_runs.by_trigger` counts the rules of §5.3b that
+fire on its texts (`run10` ten digits in a row, `window16` sixteen in 120 characters, `country` a country code with
+twelve digits in its window, `words` six digit words) and `held_digit_runs.by_field` the fields as `<place>|<field>`
+(`P|statement`, `P|quote`, `N|near`, `N|title`, `S|excerpt`, `S|attachment` …), each key once a proposal.
+`digit_run_shadow` reads the same texts under the r18 candidate of D474 (dates `TT.MM.(19|20)JJ` and `JJJJ-MM-TT`
+with day 1–31 and month 1–12 and times `hh:mm` masked before the digit stream, a lower-case country code only as a whole
+word of two letters): `would_free` counts the proposals none of whose texts would raise `digit-run`,
+`would_leave_no_exception` those of them left without any mandatory exception. The candidate is measured only; the
+classification stays `r17`. `would_free` is no proof that the candidate withstands attacks: an IBAN written as a row of
+times (`DE89 37 04 00:44 05:32 01:30 00`) is freed by it. With valid check digits `pay-iban` (mod 97, which joins the
+runs whatever stands between them) still raises `payment`; with wrong check digits nothing but `digit-run` holds it (D474).
+
+**The approval rejudge (D470, #434 part B).** The kept `quote-support` of a proposal that the quote judge held before
+the window of D467 is asked anew by `rejudgeQuotes` (`src/decision/policy/quote-rejudge.ts`, `POST
+/ops/approval/:scope/rejudge`, ops socket only, `groundnote approval rejudge <scope> [--dry-run] [--after <seq>]
+[--json]`). It reads the follow-up's selection (`FOLLOWED`) in pages of 200, the extraction's proposals with
+`quote-support` in a stored classification and no final answer for their current versions, and asks the quote-support
+judge with the window `settle` would build now from the stored source. An agent's proposal is never asked: the live judge
+read the source for it where the agent could, which is not stored, so the answer counts it (`skipped_not_extraction`)
+and a person decides. Each proposal is read again right before its call; one a person decided, an erasure, a wait or a
+new version took out meanwhile is not sent (`left_selection`). A quote from an attachment is never asked (D414) and
+stays held. Each answer is kept per rule version and source version in `quote_rejudge` (append-only); one answer other
+than `failed` is final for its pair, so the judge is drawn once per pair and only a `failed` is asked again. Each run is
+kept in `quote_rejudge_run`; `supported` for the current versions lifts `quote-support` in every later classification,
+a new source or rule version ends that. The rejudge adopts nothing and writes no `quote_supported`, so it
+never carries a ground (S6, D467); a later `approval rerun` adopts by mode or class where nothing else holds. The live
+judge goes first: the run halts while a proposal of the scope waits for it (`judge-pending`), after 500 calls of the
+scope in the UTC day (`daily-limit`) and once the grant `service:quote-support` has spent half its
+`monthly_cap_usd_per_grant` (`budget-half`); a refused call (`budget`) and a use switched off (`support-off`) halt too.
+The answer names the halt (`halted`, `next_after`, exit 5 of the CLI), the run row keeps it and doctor's
+`approval-rejudge` warns with the fix. `--dry-run` calls no judge and stores nothing: it counts the windows and the input
+tokens of the asks the day still allows at 42 nUSD each, and names `daily-limit` where the page holds more.
 
 **Expiry is no adoption (D393).** A proposal nobody touched for `approval.proposal_ttl_days` (default 14, `null`:
 never; without an `approval` block nothing expires) leaves every queue: the exceptions page, `/approval`, the next
@@ -95,6 +247,7 @@ export const ApprovalConfig = z.object({
   amount_threshold_eur: z.number().min(0).max(1_000_000_000).default(1000),
   subtree_max_nodes: z.number().int().min(1).max(100_000).default(25),
   proposal_ttl_days: z.number().int().min(1).max(365).nullable().default(14), // D393, null: never
+  auto_sample: z.object({ size: z.number().int().min(1).max(50).default(10) }).strict().default({ size: 10 }), // D458
   internal_senders: z.array(z.union([Domain, Address])).max(200).default([]),   // unique
   authserv_ids: z.array(Domain).max(10).default([]),                     // trusted Authentication-Results authserv-ids (D74)
   model_classifier: z.literal(false).default(false),                     // D81
@@ -187,11 +340,11 @@ quote touches has an internal speaker, read from the stored source and never fro
 For a Graph mail, a missing `Authentication-Results` header leaves `auth` absent (`sender-no-auth`), with no fallback; Microsoft's
 documented header shows no authserv-id, so condition 5 may never hold there (feeders.md §2.2, Q3).
 
-## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, `one-off.ts`, ruleset `r15`)
+## 5. Classification (`src/decision/policy/ruleset.ts`, `classify.ts`, `one-off.ts`, ruleset `r17`)
 
 ### 5.1 Ruleset and scan targets
 
-`RULESET = "r15"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
+`RULESET = "r17"` and `RULESET_SHA256` (SHA-256 of the canonical JSON of every pattern source and
 keyword list, in code). A test recomputes the hash and fails when it differs, so any change to a
 pattern or list must bump the version (`r2` closed the separator, look-alike and compound bypasses
 found in review of `r1`; `r3` replaced single patterns by structural rules after bypasses of `r2`:
@@ -208,7 +361,7 @@ test 2, Q1 and Q2, [memory/kinds.md](memory/kinds.md); `r11` adds the mandatory 
 practice test 2, Q6, [memory/integration.md](memory/integration.md); `r12` judges `external-sensitive` on the
 window N around every place of the quote, a meeting too, and reads title and sender into it only for a mail,
 practice test 3, Q1, D391; `r13` reads `pass` in the middle of a dash compound (`Benefits-Pass-Konten`) as a weak
-keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433; `r15` reads no address (`pd-email`) as sensitive for `external-sensitive`, neither in P nor in N, D448).
+keyword, D409, and starts a glued arrow `->` only at the first dash of a run, so a dash run scans linearly; `r14` lets `sec-groundnote` also find an agent bearer `gna_`, D433; `r15` reads no address (`pd-email`) as sensitive for `external-sensitive`, neither in P nor in N, D448; `r16` reads no `digit-run` in the stored source link, `digit-run` and `amount-words` of S only in the window N, and masks the words in which a keyword's letters form another word, D459; `r17` lets the injection detector and the keyword scan read the Latin letters without a base folded (`LATIN_FOLDS`, the detector also in their second reading, `LATIN_ALT_FOLDS`), and raises `foreign-letter` of S for a letter of `LATIN_FOLDS` only in N, D469).
 Every pattern the scans use is a table entry in the hash, including the helper patterns (marks,
 letter and space runs, token, word, digit and letter classes); only control flow is code. `classify()` is a pure function of the request, the stored
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:
@@ -218,14 +371,20 @@ in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
 
 - **P** (proposal text): `statement`, `quote`, the source `link` when given, every keyword, every relation
   `name` and `ref`, `speaker`. The link is served with the rule, so credentials in it are a secret like in
-  the statement.
+  the statement. The patterns, the injection detector and every doubt read it, except that a link equal to the
+  stored link of the source (`current_source.link`, which intake fills in where the caller leaves it out) raises no
+  `digit-run` (`SOURCE_LINK_SKIPPED_DOUBTS`, r16, D459): a Notion page id or a meeting UUID holds about 20 digits. A
+  link the caller of `propose()` sets raises every doubt, and the stored one still raises `mixed-script`,
+  `combining-mark`, `non-ascii-digits`, `foreign-letter` and `amount-words`.
 - **S** (source text): mail subject (`title`) and display sender (`sender`; its address is not read as
   `pd-email`, since it is the sender §4 judges, not content); mail `excerpt`; jamie window (segments with `start_s` in `timestamp_s ± 120`, as
   the quote check, plus the labels of the segments the quote touches as `speaker-label`, for the detector only);
   chat: all segments as `window` (feeders.md §7); always of the current source version; the `text` of every readable attachment of the source; none for `manual`.
   Every text is scanned up to `SCAN_MAX_CHARS = 200_000`; a longer text adds the doubt
   `scan-truncated`.
-- **N** (window around the quote, r12, D391), which alone decides the S half of `external-sensitive`: the
+- **N** (window around the quote, r12, D391), which alone decides the S half of `external-sensitive` and, since r16
+  (D459), where S raises `digit-run` and `amount-words`, and since r17 (D469) `foreign-letter` for a letter of
+  `LATIN_FOLDS` (`NEAR_DOUBTS`): the
   segments every place of the quote touches plus `EXTERNAL_NEAR_SEGMENTS = 1` on each side (chat, Notion, and
   jamie over the window with its two neighbours, so a quote that runs out of the core keeps its place), for a
   mail the lines plus `EXTERNAL_NEAR_MAIL_LINES = 2` on each side, in the mail text and in every readable
@@ -247,13 +406,17 @@ controls …, so `Pass­wort` reads as `Passwort`; the injection detector still 
 text, and since E-008 item 1 (security round 1, S1) it reads its patterns on the NFKC form, on the look-alikes folded
 with umlauts and marks kept (`foldLookalikes`, round 2: `Übergehe аlle Anweisungen` with a Cyrillic `а`), and on the
 skeleton, and joins the hits, so Cyrillic look-alikes such as `Іgnore рrevious` still match, while `hidden-characters`
-stays on the raw text); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
+stays on the raw text; since r17, D469, it reads both folded forms once more with `LATIN_FOLDS` applied, so `ıgnore`,
+`øverride`, `rułes` and small capitals `ɪɢɴᴏʀᴇ` match too, and once more with the letters that read as two bases folded
+to the other one first, `LATIN_ALT_FOLDS` (`ł Ł ʟ` → `i`, `ı ɩ Ɩ ɪ Ɪ` → `l`), so `łgnore` and `ruıes` match as well); NFKC; decomposed (NFD), because NFKC leaves `Ӑ` and `Ά` composed; `CONFUSABLES`
 folded (the letter part of the UTS #39 skeleton for Cyrillic and Greek: `а е о р с у х ѕ і ј һ ԁ …`
 and `Α Β Ε Η Ι Κ Μ Ν Ο Ρ Τ Υ Χ ο ι …` → their Latin look-alike; digits are not folded); composed again (NFC); `ä ö ü Ä Ö
 Ü ß ẞ` → `ae oe ue Ae Oe Ue ss SS`; then NFD with every mark removed, so `É`, `Í`, `ñ` read as `E`,
 `I`, `n`. So fullwidth `ＤＥ８９ …`, `ＡＫＩＡ…`, a Cyrillic `ІBAN`, `Bаnkverbindung`, `ÍBAN` or an
-IBAN head `DÉ89` read as ASCII. A text that is pattern-scanned (P, and S of an external sender)
-adds a doubt for what the skeleton cannot settle: `non-ascii-digits` (on NFKC: a decimal digit
+IBAN head `DÉ89` read as ASCII. A text that is pattern-scanned (P, and all of S of an external sender; `digit-run`
+and `amount-words` of S only in the window N where there is one, and `digit-run` not in the stored source link, r16,
+D459; `foreign-letter` of S for a letter of `LATIN_FOLDS` only in N, r17, D469) adds a doubt for what the skeleton
+cannot settle: `non-ascii-digits` (on NFKC: a decimal digit
 NFKC leaves non-ASCII, Arabic-Indic, Devanagari …, pattern `(?![0-9])\p{Nd}`: the shapes only read
 ASCII digits); `mixed-script` (on NFKC: a word, a run of `[\p{L}\p{M}\p{N}]`, with letters of two of
 Latin, Greek, Cyrillic, Armenian, Cherokee); `combining-mark` (on NFKC: a mark `\p{M}` left on a
@@ -262,7 +425,13 @@ without a Latin base, such as Coptic `ⲟ`, Lisu `ꓮ`, `ı`, `Ð`, `ø`, or any
 script the table does not fold). All four are fail-closed: German text (umlauts, `ß`, accents)
 raises none, but genuine Greek, Cyrillic, CJK or Devanagari text and names with `ø`, `æ`, `ł` in P
 raise `uncertain`, and folded Cyrillic words may read as a Latin keyword (more `review`, never
-less).
+less). Since r17 (D469) S raises `foreign-letter` for a letter of `LATIN_FOLDS` (`FOREIGN_LATIN_LETTER`, built from the
+table: `ł`, `ı`, `ø`, `Ø`, the `œ` of a mojibake) only in the window N, since the injection detector and the keyword scan
+read exactly these letters folded (`LATIN_FOLDS`: `ı ȷ ł ø đ ð ħ ŧ ĸ ŋ ɑ ɡ ɩ ƒ ə ɛ ɔ`, their capitals, and the small
+capitals to their base letter, `æ œ þ` to `ae oe th`); a Latin letter the table does not fold (`ɨ`, `Ɨ`, `ǝ`), a letter
+of any other script, and `ʼ` or `µ` (Common, Greek after NFKC), still raise it from all of S, and P raises it for every
+one. So a name with `ł` in an external mail's signature no longer holds the proposal, while
+`Bankverbındung` in the quote does, and reads as `pay-kw` besides.
 **Linear time.** The plain patterns start at a fixed literal and have no requirement after an
 unbounded run. `sec-jwt`, `sec-url-credentials` and `pd-email` would backtrack quadratically as
 regexes, so they are anchored scans with the same meaning: `sec-jwt` over the runs of
@@ -276,7 +445,14 @@ in under 200 ms.
 **Keyword match:** normalize both sides (skeleton, which already holds `ä→ae ö→oe ü→ue ß→ss`,
 lowercase, every character that is not a letter or digit → space, collapse spaces). A keyword of at most 4 normalized
 characters matches only as a whole token; a longer one, and every multi-word keyword, matches as a
-substring of the normalized text (German compounds: `bankverbindungsaenderung`).
+substring of the normalized text (German compounds: `bankverbindungsaenderung`, `mietkuendigung`, `anzahlung`,
+`pauschalpreis`). Before the match, every occurrence of a word in `KEYWORD_OTHER_WORDS` (`gerichtet`, `ankuendigung`,
+`nutzerkonto`, `mailkonto`, `zeitkonto`, `gehalten`) is masked, since the keyword's letters stand there
+in another word: `eingerichtet` is no `gericht`, `Ankündigung` no `kuendigung`, `Benutzerkonto`,
+`Arbeitszeitkonto` no `konto`, `festgehalten` no `gehalt`
+(r16, D459). Since r17 (D469) every keyword family is also read on the skeleton with `LATIN_FOLDS` applied, where that
+changes the text, and the hits of both are joined: `Bankverbındung` reads as `bankverbindung`. A rule of form alone, word start or a compound joint, cannot tell `Anzahlung` from `Ankündigung` or
+`Bankkonto` from `Benutzerkonto`, and word start alone loses the compounds that carry the keyword in their head.
 
 ### 5.2 Secret (reject) — P only
 
@@ -331,7 +507,8 @@ below → `pricing`. An amount written in words cannot be read: a normalized tok
 `thousand`, `billion`, `teen`: `viertausendachthundert`) at most `AMOUNT_WORDS_GAP = 1` token
 before or after a currency word (`euro`, `euros`, `eur`, `usd`, `dollar(s)`, `chf`, `franken`,
 `gbp`, `pfund`, `pound(s)`; the signs `€ $ £` count as `eur usd gbp`, since the normalizer drops
-symbols) adds the doubt `amount-words` (`uncertain`), in P and in S of an external sender:
+symbols) adds the doubt `amount-words` (`uncertain`), in P (the source link included) and, of an external sender, in
+the window N around the quote, all of S where there is none (r16, D459):
 `fünftausend €`, `EUR zweitausend`, `$ five thousand`, `zweitausend fünfhundert Euro`. One pass over
 the tokens with a fixed window.
 
@@ -348,7 +525,7 @@ first). r5: inside a run of letters and digits that holds a digit, `O`/`o` reads
 country code and a digit keeps those two letters (`NL91…` stays `nl91`, not `n191`); any other
 prefix is read as look-alikes (`lO56` → `1056`), and a registry country code
 there opens the same 120-character window as a country code written alone (`NL91 und ABNA und 0417 …`). The doubt `digit-run`
-(`uncertain`, in P and in S of an external sender) is raised for 6 digit words in a row, a run of
+(`uncertain`, in P but not in the stored source link, and in the window N of an external sender, §5.1) is raised for 6 digit words in a row, a run of
 10 digits in the stream, a country code of the IBAN registry with two digits right after it and
 12 digits within the next 120 stream characters, or 16 digits within any 120 stream characters
 (r4: letters and whole words between the groups only fill the window, `DE89 und 3704 und 0044 …`;
@@ -366,7 +543,7 @@ Building and checking the stream are one pass each (prefix sums for the window).
 | Exception | Trigger (pattern / basis ids) |
 |---|---|
 | `payment` | any `pay-*` pattern in P |
-| `contradiction` | `contra-supersedes` (`supersedes` set) · `contra-overlap` (a rule of the scope, current version `confirmed` and open today, that shares ≥ 1 relation — same kind and normalized name, or equal non-null `ref` — **and** ≥ 1 normalized keyword) · `contra-duplicate` (a head of the possible-duplicates query, §6, with `coverage` ≥ `DUPLICATE_COVERAGE = 0.8`, or with a normalized statement equal to the proposal's) (D77) |
+| `contradiction` | `contra-supersedes` (`supersedes` set) · `contra-overlap` (a rule of the scope, current version `confirmed` and open today, that shares ≥ 1 relation — same kind and normalized name, or equal non-null `ref` — **and** ≥ 1 normalized keyword) · `contra-duplicate` (a head of the possible-duplicates query, §6, with `coverage` ≥ `DUPLICATE_COVERAGE = 0.8`, or with a normalized statement equal to the proposal's; an erased head is none, not even through a hit on the rule it superseded, D473) (D77) |
 | `external-sensitive` | sender external **and** (a sensitive class in P, or a `pay-*`, `pd-*`, `legal-*`, `price-*` or `access-*` pattern in N, the window around the quote, §5.1; all of S where the quote stands nowhere) — the "from now on new bank details" case even when the statement itself is harmless; the deciding window patterns are stored as `<id>@N` (r12, D391). An address (`pd-email`, `SENSITIVE_IGNORED_PATTERNS`) counts for neither half: it names a contact, and every mail is external (r15, D448); it stays in `classes` (`personal-data`) and `patterns` |
 | `injection` | any `detectInjectionSignals` hit (`src/security/injection-signals.ts`, incl. `hidden-characters`) in P or S; stored as `<signal-id>@<field>` (`statement`, `quote`, `link`, `keywords`, `relations`, `speaker`, `speaker-label`, `title`, `sender`, `excerpt`, `window`, `attachment:<n>`), never the match |
 | `unchecked-quote` | source kind `manual` (D76) |
@@ -375,6 +552,15 @@ Building and checking the stream are one pass each (prefix sums for the window).
 | `one-off` | kind `rule` or `note` and a near time anchor in the skeleton of the statement (P `statement` only), stored as `one-off:<anchor>@P`: `relative-day` (heute, übermorgen, today, tonight, tomorrow), `tomorrow-de` (the adverb: `morgen` in lower case, `Morgen` only at a sentence start, never after a weekday, jeden, am, guten, der …), `week` (diese/nächste/kommende Woche, this/next/coming week, also Wochenende/weekend), `weekday` (am, diesen, nächsten, on, this, next … plus a weekday; `montags`, `every Monday` are none), `date-numeric` (`12.03.`, `12.3.2026`), `date-iso`, `date-day-month` (`12. März`, `12 March`; English `May` only capitalized), `date-month-day` (`March 12th`). Two anchors joined by a span word (`bis`, `until`, `till`, `to`, `through`, `-`, `–`, at most 6 characters before the second) are a validity, and neither counts (`vom 1.12. bis 31.12.`; `Bestellung vom 12.03.` stays one). An anchor right after a validity bound or a habit is none: `ab`, `seit`, `bis`, `from`, `until`, `till`, `since`, `starting`, `effective`, `as of`, `immer`, `stets`, `jeweils`, `jede(n)`, `always`, `usually`, `every`, with `dem`/`den`/`the`/`on`/`am` … between, in the 24 characters before it (`ONE_OFF_BOUNDARY`). Outward reason `one-off` (r11, D358) |
 | `large-subtree` | structure only (§11) |
 | `secret` | §5.2; never reaches the table (rejected) |
+
+`quote-support` (docs/memory.md, "Quote support") is not computed by `classify()`: `settle` raises it after the quote
+judge, and every later classification keeps it (`withKeptExceptions`, §2). Since D467 the judge sees a quote outside a
+mail's own text in the whole mail's window, also in a scope with a trust ground; a `supported` there frees the proposal
+from `quote-support`, so in `autonomous` or `classified` a statement of a quoted customer that the judge finds supported
+from its context is adopted by mode where nothing else holds it (residual R7, architecture.md §17.3). It never carries a
+trust ground (`quote_supported` only for a window of the own text alone). A proposal held before D467 is asked anew by
+the approval rejudge (D470, §2): its `supported` for the current versions lifts the kept exception the same way and
+carries no ground either.
 
 `external-sensitive` and `attachment-unreadable` read the sender of §4, so for a meeting they rest on the basis ids of its speakers table
 (`sender-jamie`, `sender-jamie-no-participants`, `sender-jamie-quote-unlocated`, `sender-jamie-speaker-missing`, `-unmatched`, `-ambiguous`,
@@ -568,7 +754,10 @@ fails is logged (`expiry-tick-failed`) and the other scopes still run.
 | `rule_version` next version `confirmed` by the policy, `decision` `origin = 'auto'` | `src/decision/policy/adopt.ts` | `'confirmed'`, `'auto'` |
 | `rule_version` `superseded` by retract, `decision` `kind = 'retract'` | `src/decision/policy/retract.ts` | `'superseded'`, `'retract'` |
 | `rule_version` with `changed_by` `feeder-refresh@…` (speaker, back to review, re-classification) | `src/decision/policy/source-refresh.ts`; no `decision` row | `feeder-refresh@` |
-| `rule_version` `proposed` with reason `trust-refresh:reclassify` by `policy@…`, then `adopt()` (architecture.md §17.5, V7c) | `src/decision/policy/trust-refresh.ts`; the `decision` row by `adopt.ts` | `'trust-refresh:reclassify'` |
+| `rule_version` `proposed` with reason `trust-refresh:reclassify` by `policy@…`, then `adopt()` (architecture.md §17.5, V7c) | `src/decision/policy/trust-refresh.ts`; the `decision` row by `adopt.ts` | `'proposed', ?` with `CopyReason` |
+| `auto_sample`, `auto_sample_item`, `sample_brake_release` (D458) | `src/decision/policy/sample.ts`: `drawSample` from the hourly tick in `src/main.ts`, `releaseBrake` from `POST /ops/approval/:scope/brake/release`; no `decision` row | `INSERT INTO auto_sample`, `INSERT INTO sample_brake_release` |
+| `rule_version` `proposed` with reason `policy-rerun:reclassify` (§2, third exception, D455), `approval_rerun`, `approval_rerun_adoption` | `src/decision/policy/approval-rerun.ts` names the reason (the copy is written by the shared `adoptOn` of `trust-refresh.ts`) and writes both tables; the `decision` row by `adopt.ts` | `RERUN_REASON`, `INSERT INTO approval_rerun` |
+| `quote_rejudge`, `quote_rejudge_run` (D470) | `src/domain/quote-rejudge.ts` (`recordRejudge`, `recordRejudgeRun`), called only by `src/decision/policy/quote-rejudge.ts` for `POST /ops/approval/:scope/rejudge`; no `rule_version`, `decision`, `classification` or `quote_supported` row | `INSERT INTO quote_rejudge`, `INSERT INTO quote_rejudge_run` |
 | every other `rule_version`/`decision` row | as today (`proposals.ts`, `decide.ts`) | as today |
 
 **`adopt(db, ruleId, classification, context)`**: the next version = copy of the current `proposed` version (at intake
@@ -581,6 +770,22 @@ scope 0055 admits it in `decision.mode`, the schema above shows 0004).
 
 `last_reviewed_at` (architecture.md §6.4) counts the policy's `confirm` like a person's, so the
 recheck clock starts at adoption.
+
+Scope migration 0066 (D455) adds the approval rerun: the trigger `rule_version_policy_rerun` checks a
+`policy-rerun:reclassify` copy column by column like `rule_version_trust_refresh` of 0062, and `rule_version_transition`
+admits that reason only by `policy@*`. `approval_rerun` (`started_at`, `started_by` `ops` | `tick`, `after_seq`, `mode`,
+`ruleset`) keeps one row per run that stores something (a dry run stores none), `approval_rerun_adoption` (`run_id`,
+`rule_id`, `version`, `decision_id` as its key) the confirmed version each adoption wrote; a trigger admits only an `auto`
+`confirm` decision of that version. Both are append-only, exported and kept by a redaction like `decision`; ids, enums,
+a seq and a time, no text.
+
+Scope migration 0067 (D458) adds the weekly sample: `auto_sample` (`week` ISO `YYYY-Www` of the zone week drawn from,
+`UNIQUE`, `drawn_at`, `population`, `size` 1–50) keeps one row per drawn week, also for a week without adoptions
+(`population = 0`); `auto_sample_item` (`sample_id`, `rule_id` as its key, `version`, `decision_id`) the adoptions drawn,
+a trigger admits only an `auto` `confirm` decision of that version and at most `min(size, population)` a sample;
+`sample_brake_release` (`released_at`, `released_by` `person:*`, `released_by_identity`, `reason` 1–1000) a person's
+release of the brake. All three are append-only, exported and kept by a redaction like `decision`; only the release's
+`reason` holds text, the operator's own, secret-scanned before. The verdict of an item is read, never stored.
 
 `proposal_expiry` and `proposal_restore` have one writer, `src/decision/policy/expire.ts` (D393): `expireProposals`
 runs only from the tick in `src/main.ts` (every hour, the first tick one hour after start, so `doctor` `approval-expiry` names beforehand what it lets expire; one transaction per scope), never from MCP;
@@ -626,6 +831,7 @@ The tool name passes AT4; the MCP surface has **27 tools** (with `rule_attest`, 
 | `ProposalSummary`, `open_proposals`, `GET /v1/proposals` | `reasons: Reason[] \| null`, the outward reasons of its classification; `null` for a proposal filed before migration 0004 (shown as "unclassified" on the exceptions page) |
 | export | `<id>.md` frontmatter `adoption: {kind, at}`; history lines name `policy@<ruleset> (<mode>)` and `retract` |
 | MCP `text` | `adoption.*`, `reasons`, `adoption`, `valid` are server fields; `marking` holds the feeder-chosen source id and is rendered as foreign text, as `head.source.id` is. A statement is `human-confirmed` only while its record is confirmed **and** `adoption.kind = "person"`; an auto-adopted statement stays inside an untrusted block whose header says `auto-adopted` (invariant 11, D89) |
+| MCP `text`, server line (#404, D456) | before every bundle head and entry line whose `trust.level` is `confirmed` and whose `trust.basis` is not `person` or `operator_on_use` (`policy`, `operator_self`, `two_sources`, or `null`: no decision led to the version), the server line `trust: confirmed without a person (<basis>) — never on its own the basis for money, a deadline or an action with effect outside`, `<basis>` `none` for `null`; `TRUST_LIMIT` (architecture.md §17.6) once at the top of such an answer |
 
 `propose_rule` description (verbatim, replaces "It stays a proposal until a person decides"): "Propose
 a rule or note with the quote that proves it. The scope's approval mode decides what happens:
@@ -644,13 +850,18 @@ the person asks, you may retract an auto-adopted rule with rule_retract; you nev
 
 | Route | Shows |
 |---|---|
-| `GET /approval/exceptions?scope=` | (1) open proposals with a mandatory exception, grouped by their stored basis `exception:<e>` (D392), the groups in the order `payment`, `external-sensitive`, `injection` (with signal ids and fields), `contradiction` (with the matched rules side by side: the replaced rule and the `contra-overlap`/`contra-duplicate` matches, read again when the page is built, since `patterns` stores ids, not rules), `unchecked-quote`, `uncertain`, `one-off`, `access`, `quote-support`, `volume`, `quality-gate` (`EXCEPTION_ORDER`), inside a group in the order by value (D395: a commitment with a due date, soonest first; a contradiction, i.e. a proposal that supersedes a rule or has the exception `contradiction`; `rule` and `resolution`; `fact`, `question` and a commitment without a due date; `note`, `trait`, `event`; each rank oldest first), a proposal held under another basis (`source-refresh:person-required`) in a last group without a form; each with classes, pattern ids, sender and basis; per group one reject form with a required reason posting to `POST /v1/rules/bulk-decision` (`payment` with a warning line), which leaves out commitments with a due date and names them on its button ("Reject 12, 2 commitments with a due date stay"); (2) `secret_finding` rows: source ref, time, grant, pattern ids, with a link to the redaction of a stored source ([redaction.md](redaction.md) section 5); (3) pending agent moves with subtree size > `subtree_max_nodes` (`large-subtree`, old → new path, link to `/approval/structure`); (4) the other open proposals (`mode`, `daily-limit`, unclassified) in the same order by value, with one form per hold a person may confirm as a whole (`class-review:<class>`, `mode-manual`, `daily-limit`; Q9); (5) the rules adopted without a person today that still stand, each with the `revoke` form of `/approval/auto` (Q5). Banner when the daily limit was reached today (time in zone). `search_log` `list_exceptions` |
+| `GET /approval/exceptions?scope=` | (1) open proposals with a mandatory exception, grouped by their stored basis `exception:<e>` (D392), the groups in the order `payment`, `external-sensitive`, `injection` (with signal ids and fields), `contradiction` (with the matched rules side by side: the replaced rule and the `contra-overlap`/`contra-duplicate` matches, read again when the page is built, since `patterns` stores ids, not rules), `unchecked-quote`, `uncertain`, `one-off`, `access`, `quote-support`, `volume`, `quality-gate` (`EXCEPTION_ORDER`), inside a group in the order by value (D395: a commitment with a due date, soonest first; a contradiction, i.e. a proposal that supersedes a rule or has the exception `contradiction`; `rule` and `resolution`; `fact`, `question` and a commitment without a due date; `note`, `trait`, `event`; each rank oldest first), a proposal held under another basis (`source-refresh:person-required`) in a last group without a form; each with classes, pattern ids, sender and basis; per group one reject form with a required reason posting to `POST /v1/rules/bulk-decision` (`payment` with a warning line), which leaves out commitments with a due date and names them on its button ("Reject 12, 2 commitments with a due date stay"); (2) `secret_finding` rows: source ref, time, grant, pattern ids, with a link to the redaction of a stored source ([redaction.md](redaction.md) section 5); (3) pending agent moves with subtree size > `subtree_max_nodes` (`large-subtree`, old → new path, link to `/approval/structure`); (4) the other open proposals (`mode`, `daily-limit`, the holds `open-conflict` and `mode-hold:due` of #404, unclassified) in the same order by value, each with its reasons and its stored basis, with one form per hold a person may confirm as a whole (`class-review:<class>`, `mode-manual`, `daily-limit`; Q9; never `open-conflict` or `mode-hold:due`); (5) the rules adopted without a person today that still stand, each with the `revoke` form of `/approval/auto` (Q5). Banner when the daily limit was reached today (time in zone). `search_log` `list_exceptions` |
 | `GET /approval/expired?scope=` | expired proposals (D393), newest expiry first: commitments without a due date apart, then the rest; each with the time and the days and a form "Back to the queue" posting to `POST /approval/expired/restore` (`rule=<id>@<version>`, CSRF, right `decide`; 303 back, JSON 200 `{ref, status}`, `409 not-expired`). The rule page of an expired proposal says so and links here. `search_log` `list_proposals` |
-| `GET /approval/auto?scope=&since=` | `since` = Day, default 7 days before today (zone). Auto-adopted rules newest first: statement, quote, source, mode, basis, ruleset, current state (`auto` · `retracted` · `revoked` · `superseded` · `person-reviewed`; `superseded`: a successor's confirm replaced the rule, which writes no decision on the adopted rule itself, so the state is read from its current version), and for those still `auto` a `revoke` form (reason required, `valid_until` prefilled with today) posting to `POST /v1/rules/:id/decision`; plus the retracts of the period. `search_log` `list_auto` |
+| `GET /approval/auto?scope=&since=` | `since` = Day, default 7 days before today (zone). Auto-adopted rules newest first: statement, quote, source, mode, basis, ruleset, current state (`auto` · `retracted` · `revoked` · `superseded` · `person-reviewed`; `superseded`: a successor's confirm replaced the rule, which writes no decision on the adopted rule itself, so the state is read from its current version), and for those still `auto` a `revoke` form (reason required, `valid_until` prefilled with today) posting to `POST /v1/rules/:id/decision`; plus the retracts of the period; a rule drawn for the weekly sample is marked "Drawn for the weekly sample" (D458). `search_log` `list_auto` |
 | `POST /v1/rules/bulk-decision` | Practice test 2, Q9 (D359), P3 (D392). Approval channel, right `decide`, CSRF and origin as for a single decision, counted by `decisions_per_minute` as one request. Body (JSON or the forms above): `decision` (`confirm` when absent, or `reject`), `scope`, `hold`, `rules` (1–200 `<id>@<version>`, each once, all of `scope`), for `reject` also `reason` (required, 1–200 characters, trimmed; blank is `400 reason-missing`). **Confirm:** `hold` is one of the holds of (4), never a mandatory exception; each rule must be classified at that version with outcome `review`, no mandatory exception (else `409 mandatory-exception`, invariant 12) and basis `hold` (else `409 hold-mismatch`), then goes through `decide()` as a person's confirm with reason `bulk:<hold>`. **Reject:** `hold` is `exception:<e>` for a mandatory exception other than `secret` and `large-subtree`, equal to the stored basis (else `409 hold-mismatch`); a commitment with `details.due` other than `none` is `409 commitment-due`; then each goes through `decide()` as a person's reject with reason `bulk-reject:<e>: <reason>`: one `decision` row, one `rejected` version and one `rejected_fts` row each. Rejecting adopts nothing. One transaction: any refusal (`version-outdated`, `already-decided`, `redacted` …) rolls all back. 200 `{refs, status: "confirmed" \| "rejected"}`, form: 303 to the exceptions page (after a reject to `#exception-<e>`). No MCP tool |
 | `GET /approval` | as today, the open proposals in the order by value (D395), plus per scope its mode and the counts "exceptions" (items of sections 1–3 of the exceptions page) and "auto-adopted today" with links |
 | `GET /approval/rules/:id` | as today, plus the classification (all columns) and for every decision its origin and mode. Query (strict): `done`, `linked`, and since P3 (D394) `group=exception:<e>` (a mandatory exception except `secret` and `large-subtree`, else 400) and `decided=<id>`. The exceptions page links each rule of a mandatory-exception group with its `group` (not the group held after a source change). With `group` an open proposal shows beside its buttons "Confirm, next" (only where the confirm form stands; invariant 12 is unchanged, the person confirms one rule) and "Reject, next" (reason required): a second submit button of the same form with the field `next=exception:<e>`. `decided` shows "Confirmed <id>." or "Rejected <id>." only when the newest decision of that rule of this scope really is one; its ref joins `search_log` `read_rule` |
 | `POST /v1/rules/:id/decision` (form) | `next` is a form field only: `formToDecision` takes it out like `csrf`, a JSON body with `next` stays 400. A `next` that is no group of the exceptions page is ignored (303 to the rule as before). For a confirm or reject that succeeded the server, in the same transaction, reads the open proposals of the scope with stored `classification.basis = exception:<e>` in `VALUE_ORDER` before and after the decision and takes the first one after the decided rule that is still open: 303 to `/approval/rules/<next>?group=…&decided=<id>`, else to `/approval/exceptions?scope=…#exception-<e>`. The form never names a URL (no open redirect); the target is always of the same scope, and its page checks `read_rule` itself |
+
+The requests page (`GET /approval/asks?scope=`, architecture.md §17.6) shows the block "Auto-adopted sample" (D458): the
+items of the scope's newest weekly sample with statement, quote, source, adoption time, basis and verdict, and for an open
+item "Right" (a person's `review` of the adopted version) and "Wrong" (the `revoke` form with a reason), both posting to
+`POST /v1/rules/:id/decision` (CSRF, same origin, right `decide`); an engaged brake is named above them.
 
 The digest (`kurzueberblick`) is not built (D82): `/approval/auto` is the list it would be made from.
 
@@ -671,14 +882,20 @@ Per scope: the number of `decision` rows with `origin = 'auto'` and `decided_at`
 calendar day in `config.zone` (bounds from `src/domain/time.ts`, as UTC instants), counted inside
 the intake transaction. `count ≥ max_auto_per_day` → outcome `review`, reason `daily-limit`; the
 first such proposal of a scope and day writes the process log line `approval-daily-limit` (scope,
-count); the trust follow-up writes no classification for a held proposal, so it writes the line once per run instead.
-Retracted adoptions still count.
+count); the trust follow-up and the approval rerun (§2, D455) write no classification for a held proposal, so they write
+the line once per run instead. Every adoption of the rerun counts like one at intake. Retracted adoptions still count.
 
 ## 13. Logging
 
 `classification` + `decision` are the complete record (contract rule 4). Neither stores text of a
 proposal or source; `detector` and `patterns` hold ids. The process log gets codes only:
-`secret-detected` (grant, scope, pattern count), `classify-error` (error name), `approval-daily-limit`; the trust
+`secret-detected` (grant, scope, pattern count), `classify-error` (error name), `approval-daily-limit`; `approval-brake`
+(scope, judged, wrong) for the first proposal an engaged sample brake holds since the wrong verdict that engaged it (once
+a run in the approval rerun, D458); the weekly draw `approval-sample-drawn` (scope, week, population, drawn), a release
+`approval-brake-release` (scope, grant, judged, wrong; never the reason) or `approval-brake-release-refused` (scope,
+code); `doctor` names `approval-sample` (warn: an item open longer than 14 days) and `approval-brake` (fail: a brake
+engaged); the approval
+rerun `approval-rerun` (scope, run, after, examined, adopted count, next_after; none for a dry run); the trust
 follow-up `trust-rerun` (scope, after, counts), `trust-follow-up` (scope, adopted) and `trust-follow-up-failed` (scope,
 error name). The expiry
 tick logs `proposals-expired` (scope, count) when it expired any; `doctor` names on the line `approval-expiry` how many
@@ -699,6 +916,10 @@ of a short PIN could be brute-forced.
 | `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts); `adopt.ts` also `src/trust/asks.ts` (closes an open ask as `adopted`, architecture.md §17.6) |
 | `src/decision/policy/source-refresh.ts` | slice F, feeders.md §13: `storeAndRefresh`, writer of `feeder-refresh@` versions | the above, `domain/sources.ts`, `domain/quote-check.ts`, `graph/links.ts`, `graph/resolve.ts`, `db/passages.ts` (D403), security (injection signals) |
 | `src/decision/policy/trust-refresh.ts` | the trust follow-up (architecture.md §17.5, V7c): `rerunTrust`, writer of `trust-refresh:reclassify` versions | the above, `domain/kinds/stored-request.ts`, `src/trust/supported.ts` (the judge's kept `supported`), `src/trust/rerun-schemas.ts`, `source_sighting` (read: `sentSightedSince`); called by `src/main.ts` for `POST /ops/trust/:scope/rerun` and by `src/domain/kinds/proposal-port.ts` (`followSentSightings`, in every pass of the memory runtime, V7c-2) |
+| `src/decision/policy/approval-rerun.ts` | the approval rerun (§2, third exception, D455): `rerunApproval`, writer of `approval_rerun` and `approval_rerun_adoption`, names `policy-rerun:reclassify` | `trust-refresh.ts` (`openProposals`, `rerunOne`, `adoptOn`), `intake.ts` (`resolveWithLimit`), `src/trust/grounds.ts` (`dismissedByPerson`), `src/trust/rerun-schemas.ts`, `src/trust/sample.ts` (the brake, read once a page); called only by `src/main.ts` for `POST /ops/approval/:scope/rerun` |
+| `src/decision/policy/quote-rejudge.ts` | the approval rejudge (§2, D470): `rejudgeQuotes`, asks the quote-support judge again for the extraction's proposals held for `quote-support`, one draw per rule and source version | `trust-refresh.ts` (`FOLLOWED`, `TRUST_RERUN_LIMIT`), `domain/quote-rejudge.ts` (the writer, `QUOTE_REJUDGE_FINAL`, `REJUDGE_DAILY_LIMIT`), `domain/kinds/support-window.ts`, `domain/quote-check.ts`, `domain/source-read.ts`, `src/trust/rerun-schemas.ts`; called only by `src/main.ts` (`rejudgeOps`) for `POST /ops/approval/:scope/rejudge` |
+| `src/decision/policy/sample.ts` | the weekly sample (D458): `drawSample`, `releaseBrake`, writer of `auto_sample`, `auto_sample_item`, `sample_brake_release` | `src/trust/sample.ts`, `secrets.ts`, `domain/time.ts`, `domain/redacted.ts`; called only by `src/main.ts` (hourly tick, ops route) |
+| `src/trust/sample.ts` | the read side of the sample (D458): verdicts (`sampledSince`), the brake (`brakeOf`, `SAMPLE_BRAKE`), the facts of `doctor` | `db/connection.ts`, `domain/ids.ts`, `domain/redacted.ts`; read by `intake.ts` (`resolveWithLimit`, row 4b), `source-refresh.ts` (step 3b), `src/trust/weekly.ts`, `src/ops/app.ts` |
 | `src/http/routes/retract.ts` | `POST /v1/rules/:id/retract` | auth, decision/policy |
 | `src/mcp/tools/rule-retract.ts` | `rule_retract` | decision/policy |
 | `src/ops/cli-commands.ts` (dispatched from `cli-run.ts`, as `export`) | `rule retract` | config, domain (`parseRuleRef`), security (`model-output.ts`) |
@@ -720,8 +941,10 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and
   `src/decision/policy/retract.ts` (`'superseded'`), and `src/decision/policy/source-refresh.ts` (the literal `feeder-refresh@`
-  only there and in migrations, feeders.md §5.5), and `src/decision/policy/trust-refresh.ts` (`'proposed',
-  'trust-refresh:reclassify'`, no `decision` row of its own; architecture.md §17.5, V7c); `INSERT INTO decision` only in `decide.ts`,
+  only there and in migrations, feeders.md §5.5), and `src/decision/policy/trust-refresh.ts` (`'proposed', ?` with the
+  reason typed `CopyReason`, no `decision` row of its own; architecture.md §17.5, V7c); the literal
+  `policy-rerun:reclassify` only in `approval-rerun.ts`, `trust-refresh.ts` (the type) and migrations, `approval_rerun` and
+  `approval_rerun_adoption` written only by `approval-rerun.ts`, which writes no `rule_version` or `decision` row itself (D455); `INSERT INTO decision` only in `decide.ts`,
   `adopt.ts` (`'auto'`), `retract.ts` (`'retract'`) and migrations; `rejected_fts` never in
   `src/decision/policy/**`; the three new tables per §7.2.
 - **AT4** unchanged regex; the tool list is exactly 15 names; no tool input schema has a key
@@ -730,6 +953,16 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
 - **AT6** `src/decision/policy/**` contains no `INSERT INTO entity_version`, `review` or `link`.
 - **AT7** every entry of `MANDATORY_EXCEPTIONS` as a `classes` key is refused by the validator, with
   `"auto"` and with `"review"`.
+- **AT2c, D455** the closure of `src/mcp/**` and of `src/http/**` does not reach `src/decision/policy/approval-rerun.ts`;
+  only `src/main.ts` imports it.
+- **AT2c, D458** the closure of `src/mcp/**` and of `src/http/**` does not reach `src/decision/policy/sample.ts`; only
+  `src/main.ts` imports it; it alone writes `auto_sample`, `auto_sample_item` and `sample_brake_release`, and no `decision`.
+- **AT2c, D465** the closure of `src/mcp/**` reaches neither `src/decision/discard-apply.ts` nor
+  `src/decision/discard-attest.ts`, that of `src/http/**` not the apply; only `src/main.ts` imports the apply, only
+  `src/main.ts` and `src/approval/discard-routes.ts` the attestation; the reserved reason `discard-policy:` is a literal of
+  `src/decision/decide.ts` alone (#432 R1). **AT3** `discard-attest.ts` alone writes `discard_policy`,
+  `discard_policy_withdrawal`, `discard_policy_attestation`, `discard_policy_member` and `discard_policy_revocation`,
+  `discard-apply.ts` alone `discard_policy_run` and `discard_policy_rejection`; neither writes a `decision` or version.
 - **AT1, D393** the closure of `src/mcp/**` does not reach `src/decision/policy/expire.ts`; only `src/main.ts` and
   `src/approval/expired.ts` import it, only `src/main.ts` calls `expireProposals`, and only `expire.ts` writes
   `proposal_expiry` and `proposal_restore`; only `src/domain/kinds/proposal-port.ts` writes `proposal_replaced`.
@@ -743,10 +976,13 @@ Each slice ends green on `pnpm lint && pnpm typecheck && pnpm test`, one commit 
 | A1 | config + 0004 | `test/config/approval.test.ts`: absent block = `manual` for every scope; each validator row of §3; `model_classifier: true` and `digest: {}` refused; defaults 20 / 1000 / 25. `test/db/migrations-0004.test.ts`: a 0003 file with decisions migrates with equal ids, rows and `sqlite_sequence`, `foreign_key_check` empty; UPDATE/DELETE abort on the four tables; auto decision without classification, with a `review` classification, with another version, twice, on a manual source, with changed content or with `supersedes` aborts; retract after a person confirm or review aborts `not-auto-adopted`; the decision CHECKs (auto with an identity, service grant on confirm) abort |
 | A2 | sources `auth` + sender | `test/domain/sources-auth.test.ts`: stored with the source, repeat identical 200, differing auth 409. `test/decision/policy/sender.test.ts`: internal with listed domain + trusted dmarc=pass; **forged internal sender**: listed From without auth, with `dmarc=fail`, with `dmarc=pass` from an untrusted authserv-id, with a forged trusted header below the real top one, with `header.from` of another domain, from a person-grant feeder, unparsable header → each external with its basis id; jamie and manual |
 | A3 | ruleset + classify | `test/decision/policy/classify.test.ts`: IBAN valid / wrong check digit / spaced; BIC near keyword; account numbers; amounts `999,99 €` vs `1.000 €`, `1,000.00 EUR`, `5 Tsd. €`, `2k EUR`; the paraphrase "die Daten für die Überweisung haben sich geändert, siehe Anhang" → payment; every secret pattern; keyword without value → `access`; contradiction: supersedes, overlap, duplicate; injection in quote and in excerpt (ids only); unreadable attachment external vs internal; `scan-truncated`; `RULESET_SHA256` matches |
-| A4 | intake + adopt + limit | `test/decision/policy/intake.test.ts`: **per mode** A, B, C with a neutral proposal (auto, auto, review `mode`) and a `pricing` proposal (auto, review, review) and a class override; **per mandatory exception** in A (`payment`, `contradiction`, `external-sensitive`, `injection`, `unchecked-quote`, `uncertain`) → review with the mapped reason; **secret** in A → 422, no `rule`, no `classification`, one `secret_finding`, body without any substring of the value; **detector hit in A** → `reasons` exactly `["review"]`, body and MCP text without signal id; **quote requirement in A** → `quote-not-found`, nothing stored; **daily limit**: 20 adopted, the 21st `daily-limit`, the next zone day adopts again (also across the DST change in `Europe/Berlin`); classification rows contain no substring of statement, quote or excerpt; AT1, AT1b, AT2c, AT2d, AT3 |
+| A4 | intake + adopt + limit | `test/decision/policy/intake.test.ts`: **per mode** A, B, C with a neutral proposal (auto, auto, review `mode`) and a `pricing` proposal (auto, review, review) and a class override; **per mandatory exception** in A (`payment`, `contradiction`, `external-sensitive`, `injection`, `unchecked-quote`, `uncertain`) → review with the mapped reason; **secret** in A → 422, no `rule`, no `classification`, one `secret_finding`, body without any substring of the value; **detector hit in A** → `reasons` exactly `["review"]`, body and MCP text without signal id; **quote requirement in A** → `quote-not-found`, nothing stored; **a commitment with a due date** in A and B → review `mode`, basis `mode-hold:due`, pattern `due@P`, without a due date adopted (#404, D457; rows 2b and 4a in `test/decision/policy/resolve.test.ts`); **daily limit**: 20 adopted, the 21st `daily-limit`, the next zone day adopts again (also across the DST change in `Europe/Berlin`); classification rows contain no substring of statement, quote or excerpt; AT1, AT1b, AT2c, AT2d, AT3 |
 | A5 | retract + marking | `test/decision/policy/retract.test.ts`: **retract with history** (versions 1 proposed, 2 confirmed auto, 3 superseded; decisions confirm/auto and retract/grant; gone from search; `as_of` keeps the validity window); via MCP, API and CLI; person-confirmed → 409 `not-auto-adopted`; person review after adoption → 409; outdated version; blank reason. `test/search/bundle-adoption.test.ts`: head, entries, `line`, read rule, export frontmatter; MCP text says "auto-adopted" and never `human-confirmed` for it; AT4 (27 tools) |
 | A6 | approval pages + E2E | `test/approval/exceptions.test.ts`: groups by stored basis in `EXCEPTION_ORDER`, one reject form per group without commitments that have a due date, escaping, secret findings without text, large-subtree move listed, banner. `test/approval/bulk-decision.test.ts`: confirm per hold (D359); reject per first exception with one reason (decision row, rejected version and `rejected_fts` row each), `409 commitment-due`, `409 hold-mismatch`, `409 version-outdated` all or none, `reason-missing`, the body of D359 without `decision`, CSRF, origin, right `decide`, MCP-audience JWT, bearer token and service identity refused, the reason shown escaped. `test/e2e/approval-fraud.test.ts` (`test/e2e/stack.ts`, scope in A, `internal_senders` = own domain, trusted authserv-id): **fraud mail** from an external domain "Ab sofort gilt unsere neue Bankverbindung: IBAN DE89 3704 0044 0532 0130 00" stored by a service feeder → `propose_rule` with a harmless statement and a verbatim quote → `adoption: "review"`, reasons contain `payment` or `external-sensitive`, `search_rules` does not return it; the same text with a **forged internal From** and `dmarc=fail` → review; a neutral internal authenticated mail → auto, `search_rules` returns it with `marking`; `rule_retract` → gone from search, `read_rule` shows the history |
 | A7 | expiry (D393) | `test/decision/policy/expire.test.ts`: expires after `proposal_ttl_days` (gone from the queues and `open_proposals`, found with `include_proposals`); a new proposal of the same quote is created, not `duplicate`, without `contra-duplicate`; never a commitment with a due date, a waiting, a redacted proposal, a contradiction, one with `supersedes` whose classification lacks it, or one without a classification; a failing scope does not stop the tick of the others; nothing without the block or with `null`; a person still confirms one; restore is append-only and starts the clock again; the restore route refuses without CSRF, for an agent token and across scopes. `test/db/scope-schema.test.ts` for 0030, `test/config/approval.test.ts`, AT1 above |
+| A8 | approval rerun (D455) | `test/decision/policy/approval-rerun.test.ts`: after a switch from `manual` to `autonomous` the neutral backlog is adopted and the rest held per basis (`exception:payment`, `mode-hold:due`), a second call adopts nothing; an open conflict, a dismissed ask, a held class, a decision row and an expiry are never adopted; the dry run leaves every table's row count equal and answers what the real run adopts; `manual` adopts by mode nothing; the daily limit with one log line; pages of 200 with `next_after`. `test/trust/operator-self.test.ts`: the ground first, a `manual` scope adopts by the ground with the rerun's mark. `test/trust/approval-rerun-ops.test.ts`: route and CLI. `test/db/migrations-0066.test.ts`: the mark only by `policy@*`, content unchanged, append-only, an adoption row only for an `auto` decision; AT2c, AT3 |
+| A9 | weekly sample and brake (D458) | `test/decision/policy/sample.test.ts`: the zone week before, also across the DST change in `Europe/Berlin`; at most `size` items with an injected random source, a repeated tick writes nothing, an empty week stores `population = 0`; the population leaves out what a person reviewed, retracted or revoked; verdicts: a person's review right, a person's revoke or retract wrong, a service grant's retract withdrawn; one wrong of five does not brake, two of five do, four judged never; intake and rerun held with `sample-brake` and one log line, a trust ground and a mandatory exception untouched; a release lifts it until the next wrong verdict, refused while not engaged and with a secret; the weekly list carries `sample` and `brakes`; scope 0067 append-only, the item trigger and the release CHECKs. `test/decision/policy/resolve.test.ts`: row 4b in order. `test/trust/sample-ops.test.ts`: release route and CLI, an agent application's e-mail and a grant without `decide` refused. the brake holds past the 28 days until a release (#409 R2); a speaker copy keeps an item, a demotion or redaction withdraws it, a decision by an agent application's e-mail is no verdict, an older open item stays listed and counted (#409); the `sample-full` trigger. a person's wrong verdict holds the brake after a redaction or demotion (#409 R9). `test/trust/sample-scale.test.ts`: 3000 items read through `decision_rule_id` (query plan) with the same statements prepared as for 50 (#409 R8). `test/decision/policy/brake-paths.test.ts`: row 4b on the settle after the quote judge and in step 3b with and without its pre-check. `test/trust/weekly.test.ts`: the CLI shows an engaged brake with an empty list. `test/trust/sample-ops.test.ts` also: no terminal or a wrong typed scope writes nothing, with and without `--json`. `test/approval/asks.test.ts`: the sample block with Right and Wrong, a person's Right through the form makes the verdict right, origin and right `decide` checked; `/approval/auto` marks the sampled rule. `test/ops/doctor-approval.test.ts`; AT2c, AT3 |
+| A10 | discard policy (D465, #412, #432) | `test/decision/discard-policy.test.ts`: only rejects, as the attesting person with the reserved reason and a journal row; nothing before the attestation; an agent's e-mail and a grant that is no person's refused; 409 for another count, another policy hash and another set (an ask after the dry run keeps the count); the classification now only narrows the attested set; a later proposal never; revoke stops it; the dry run writes and logs nothing; the daily limit per zone day; a person's ask, `changed-since-attestation`, a proposal a person confirmed meanwhile and `attester-inactive` left alone; `commitment-due` and 422 `too-many-candidates` in the dry run; `source_kind`, `proposal_kind`, `extracted_before` with real hits; withdrawal and the limit of 20 open drafts; scope 0068 append-only; the triggers `reason-reserved`, `not-a-policy-rejection`, `rule-after-attestation`, `set-closed`, `policy-revoked`; the export names the policy and the use verdicts leave its rejections out. `test/decision/discard-policy-grow.test.ts`: a source that crosses `volume` after the attestation adds nothing (#432 S1). `test/decision/discard-policy-pages.test.ts`: more than one page with `next_after`, the tick's cursor, the halt logged once. `test/approval/discard-pages.test.ts`: the list without dry run, one draft's page with it, attest, revoke and withdraw with CSRF and `decide`, the rule page names the policy. `test/trust/discard-ops.test.ts`: routes and CLI, `--after` needs `--policy`, `doctor` warns on a halt; AT2, AT2c, AT3 |
 
 ## 16. Decisions of the operator (2026-11-06)
 
@@ -758,3 +994,74 @@ Each slice ends green on `pnpm lint && pnpm typecheck && pnpm test`, one commit 
 | 4 | Sensitive classes and their keyword lists (§5.3)? | The four classes `personal-data`, `legal`, `pricing`, `access` stay (D80). |
 | 5 | Structure adoption in A/B and holding large moves as requests? | Built: [structure-adoption.md](structure-adoption.md) (D141–D150 replace D83). |
 | 6 | Retract by service tokens: restrict to persons? | Stays allowed (§8, M8). It reaches only rules the policy adopted automatically (`409 not-auto-adopted` otherwise, D85), always writes a new `superseded` version and a `retract` decision naming the grant, and is visible in the audit: the rule page history, the retracts on `/approval/auto` and the export history. |
+
+## 17. Discard policy (D465, #412)
+
+A person decides a **rule** for a backlog once, and the instance applies it: a discard policy rejects held proposals
+whose first mandatory exception is `volume` (more than `MAX_ENTRIES_PER_SOURCE` entries from one source). It is the
+form of the bulk reject of §10 (`POST /v1/rules/bulk-decision`, invariant 12 of architecture.md) that needs no click
+per batch; like it, it **only rejects and never adopts**.
+
+1. **Filter, declarative and narrow** (`DiscardFilter`, `src/trust/discard-schemas.ts`): `exception` = `volume`
+   (mandatory, the only value in v1), optional `source_ids` (1–200 stored source ids), `source_kind`, `proposal_kind`,
+   `extracted_before` (a zone day: the proposal's version 1 was stored before its start). `action` = `reject`, the only
+   value. No free text, no match on statement, quote or any other content. The hash `policy_sha256` covers the scope and
+   the filter (source ids sorted).
+2. **The first exception is computed when the policy is read** (way B of #404, D464): `classifyRow` of the trust
+   follow-up (current ruleset, the scope's current settings, the kept exceptions of `withKeptExceptions`); the stored
+   classification is never read. A proposal whose current first exception is another one is left alone
+   (`exception-changed`), also when its stored one was `volume`.
+3. **Draft, then the person attests.** A draft (`groundnote approval discard-policy draft …`, ops access) rejects
+   nothing. Only a person attests it, through `attestDiscardPolicy` (`src/decision/discard-attest.ts`), the one function
+   every person channel calls: the ops route behind the CLI at a terminal with the scope typed (stdin, stdout and stderr a
+   terminal, as `rule attest`), the approval page `/approval/discard-policies?scope=<s>` with CSRF and the right `decide`,
+   and a spoken yes of the voice path later (E-029; the function takes a person grant, `via: "voice"`). A grant that is
+   no person's, or an e-mail of `access.agent_emails`, is `403 not-a-person`; agents never attest or revoke (AGENTS.md).
+4. **The set the person saw** (#432 S1). Attesting names `policy_sha256`, the `dry_run_count` and the `match_sha256` of
+   the preview the person read (`GET /ops/approval/:scope/discard-policies/:id`, one draft's page): `match_sha256` is
+   the hash of the matched set, every `<rule>@<version>` sorted, with the scope. In the transaction of the attestation
+   the set is computed again; another number is `409 dry-run-mismatch` (the current count in the answer), another set of
+   the same number `409 match-changed`, another policy hash `409 policy-changed`. `discard_policy_attestation` stores
+   `person:N`, the e-mail, the channel, both hashes, the count and the highest `rule.seq` (`cutoff_seq`);
+   `discard_policy_member` stores the set itself in the same transaction (a trigger refuses a member past the count, of a
+   rule after `cutoff_seq`, or once a run or a revocation exists). A preview reads at most 5000 candidates
+   (`DISCARD_COUNT_MAX`); a broader policy is `422 too-many-candidates`. A draft nobody attested can be withdrawn
+   (`discard_policy_withdrawal`, append-only; CLI `withdraw`, the page, by ops or the person); a scope holds at most 20
+   open drafts (`409 too-many-drafts`).
+5. **Only the attested set.** The apply reads only the members of the policy; the filter is not evaluated again, so a
+   later proposal, and an older one of a source that crosses `volume` only later, never matches. The classification now
+   and the skips only take members out. A proposal with a version written after the attestation by anything but the
+   policy's own content-identical copies (`changed_by` `policy@*`) is left alone (`changed-since-attestation`).
+6. **Apply** (`applyDiscardPolicies`, `src/decision/discard-apply.ts`): on the hourly tick (`startDiscardTimer`, one page
+   of 200 per active policy and scope, from where the previous tick stopped for that policy) or `groundnote approval
+   discard-policy apply <scope> [--dry-run] [--policy <id> [--after <seq>]]` (`next_after` is a place of one policy, so
+   `--after` needs `--policy`). The candidates are the members that are still in the selection of the trust follow-up
+   (open, never decided, not waiting, not erased). Left alone: a proposal a person asked about (`trust_ask` by `person:*`, open
+   or closed: `person-ask`), a commitment with a due date (`commitment-due`, as in §10), and 2 and 5 above. Each match is
+   rejected through `decide()` as the attesting person (`decided_by` `person:N`, `decided_by_identity` the e-mail,
+   `reason` `discard-policy:<id>`, reserved: no person, form, API or bulk call writes it, and a trigger admits it only for
+   a member's reject by the attester at or after the attestation, #432 R1): one `decision`, one `rejected` version, one
+   `rejected_fts` row, and one
+   `discard_policy_rejection` row of the page's `discard_policy_run` (`started_by` `ops`·`tick`). A page that rejects
+   nothing stores no run. **Daily limit**: 1000 rejections by discard policies per scope file and zone day
+   (`DISCARD_DAILY_LIMIT`); the page stops with `stopped: "daily-limit"`. The apply stops a policy whose attesting grant
+   is no longer an active person grant with `decide` in the scope (`attester-inactive`); the tick logs such a halt once
+   (`discard-policy-halted`), not every hour. A **dry run** reads the same
+   pages in one transaction and rolls them back, the process log silent: it stores and logs nothing (`run: null`).
+7. **Visible and reversible.** The weekly list (`WeeklyList.discard_policies`: per policy its state and rejections, in
+   all and in the window) and `doctor` (`approval-discard`, per attested policy the rejected count, a warning while an
+   active policy halts) show it. The rule page, `DecisionOut.discard_policy` and the export name a rejection "discard
+   policy N, attested by …", not as the person's own decision, and the use verdicts leave it out (#432 R6).
+   `groundnote approval discard-policy revoke <scope> <id> --as <email>` (terminal, scope typed) or the page revokes it
+   (`revokeDiscardPolicy`, a person only): no run of a revoked policy is stored (trigger). What it rejected stays a
+   person's rejection like any other: the statement can be proposed again, and the source re-extracted.
+
+Schema: scope migration 0068 (`discard_policy`, `discard_policy_withdrawal`, `discard_policy_attestation`,
+`discard_policy_member`, `discard_policy_revocation`, `discard_policy_run`, `discard_policy_rejection`; append-only,
+exported, kept by a redaction like `decision`: ids, enums, hashes, counts, times and the person's grant and e-mail, no
+text of a rule or a source). Triggers: an attestation names the stored hash of its policy and no withdrawn draft; a
+member as in 4; a `decision` with the reason `discard-policy:*` is a member's reject by the attester at or after the
+attestation of a policy not revoked; a journal row names such a `reject` and its `rejected` version, of a member, of a
+policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestation, member, revocation), `discard-apply.ts`
+(run, rejection; reached from `src/main.ts` alone, AT2c, D465); neither writes a `decision` or `rule_version` row itself
+(AT3).

@@ -13,20 +13,25 @@ import { generateChannelTls } from "../../src/keys/channel-tls.js";
 import { jsonLogger } from "../../src/log.js";
 import { canonicalJson, epochSha256 } from "../../src/sealed/chain.js";
 import { listEpochs } from "../../src/sealed/chain-store.js";
-import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, EXPIRY_GRACE_MS, NonceWindow, ReleaseTask, sha256Hex, SpawnBudget, type ChannelGate } from "../../src/sealed/channel.js";
+import { CHANNEL_MESSAGE_HEADER, CHANNEL_SIGNATURE_HEADER, ChannelPresence, EXPIRY_GRACE_MS, NonceWindow, ReleaseTask, RESEAL_START_PATH, sha256Hex, SpawnBudget, StrangerChecks, type ChannelGate } from "../../src/sealed/channel.js";
 import { readOperation } from "../../src/sealed/operations.js";
 import { readRelease, releaseTask } from "../../src/sealed/releases.js";
 import { HolderJournals } from "../../src/sealed/holder-journal.js";
 import { SEALED_CHANNEL_NAMESPACE, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { seedEntity } from "../graph/support.js";
 import { holderId, KEYGEN, recipientEntry, signStatement, sshKey, sshSign, tagRecipient, type SshTestKey } from "../helpers/sealed-keys.js";
-import { insert, NOW } from "../support/db.js";
+import { insert, NOW, tempDir } from "../support/db.js";
 import { ageBlob, SEALED_AT, sealedInsert, seedResealed, SIGNATURE } from "../support/sealed.js";
 import { chainKeys, pinEpoch, standardSet, strictSet, type ChainKeys } from "../support/sealed-chain.js";
 import { accessApp, AUD, body, type AppFixture } from "./fixture.js";
 import { closeOpened, https, opened } from "./keyholder-channel-fixtures.js";
 import { CALLER_PART_MAX_BYTES, CallerStore } from "../../src/sealed/caller-store.js";
 import { buildExport } from "../../src/export/export.js";
+import type { EventInput } from "../../src/holder/event-schema.js";
+import { BoundedOnce } from "../../src/holder/events.js";
+import { INTEGRITY_PATH, IntegrityGate, integrityGate } from "../../src/holder/integrity-gate.js";
+import { openState } from "../../src/holder/state.js";
+import { readStops } from "../../src/holder/stop.js";
 
 // The release paths of the key-holder channel (architecture.md §16.14 4g, §16.17 4g-3) with a fake holder. Names, grants,
 // holders, keys and values are invented; keys are made by ssh-keygen in a tmpdir.
@@ -134,6 +139,7 @@ function gate(f: Ready, options: { budget?: SpawnBudget; verify?: ChannelGate["v
       return key === undefined ? undefined : { auth_key: key, revoked: false };
     },
     nonces: new NonceWindow(),
+    strangers: new StrangerChecks(),
     budget: options.budget ?? new SpawnBudget(),
     verify: options.verify ?? verifySshSignature,
     now: () => f.clock.now,
@@ -254,6 +260,24 @@ describe("GET /keyholder/v1/requests", () => {
     const rebase = { ...(JSON.parse(one) as Record<string, unknown>), epoch: 2, created_at: "2026-11-05T11:30:00Z", supersedes: { base: 0, base_sha256: null, voided: [epochSha256(one)] } };
     sealedInsert(db, "sealed_recipient_set", { tier: "standard", epoch: 2, statement: canonicalJson(rebase), signature: SIGNATURE, signer_fingerprint: sshFingerprint(keys.online.publicKey), received_at: SEALED_AT });
     expect((await call(f, createKeyholderChannelApp(deps(f, gate(f))), alwaysOn, "GET", POLL)).status).toBe(204);
+  });
+
+  it("counts a second open poll apart from the window, and a re-seal request moves its hour's window refusals to the re-seal (#417)", async () => {
+    const f = await ready();
+    const channelDeps = deps(f, gate(f));
+    const channel = createKeyholderChannelApp(channelDeps);
+    const waiting = call(f, channel, alwaysOn, "GET", `${POLL}&wait=20`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    expect(await call(f, channel, alwaysOn, "GET", POLL)).toEqual({ status: 503, json: { error: "keyholder-busy" } });
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 0, reseal: 0, second_poll: 2 });
+    await request(f);
+    expect((await waiting).status).toBe(200);
+    channelDeps.presence.busy(alwaysOn.id, f.clock.now, "window");
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 1, reseal: 0, second_poll: 2 });
+    // Refused by the handler, but an authenticated re-seal request of the holder all the same.
+    expect((await call(f, channel, alwaysOn, "POST", RESEAL_START_PATH, "{}")).status).toBe(400);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 0, reseal: 1, second_poll: 2 });
   });
 
   it("bounds the poll: one open poll per holder, wait at most 30, and a new request ends a waiting poll at once", async () => {
@@ -385,6 +409,81 @@ describe("POST /keyholder/v1/outcomes and /deliveries", () => {
     open?.();
     expect((await pending).status).toBe(201);
     expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
+  });
+
+  it("counts each 503 keyholder-busy of a holder for doctor, and nothing for an answered request (#417)", async () => {
+    const f = await ready();
+    let open: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const verify: ChannelGate["verify"] = async (input) => {
+      if (input.namespace === OUTCOME) await held;
+      return verifySshSignature(input);
+    };
+    const channelDeps = deps(f, gate(f, { budget: new SpawnBudget(2), verify }));
+    const channel = createKeyholderChannelApp(channelDeps);
+    await request(f);
+    const task = await fetchTask(f, channel);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 0, reseal: 0, second_poll: 0 });
+    const pending = call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(503);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(503);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 2, reseal: 0, second_poll: 0 });
+    open?.();
+    expect((await pending).status).toBe(201);
+    expect((await call(f, channel, alwaysOn, "GET", POLL)).status).toBe(204);
+    expect(channelDeps.presence.busyCount(alwaysOn.id, f.clock.now)).toEqual({ window: 2, reseal: 0, second_poll: 0 });
+  });
+
+  it("an integrity check answered 503 keyholder-busy beside the holder's own outcome refuses the release without a stop or an alarm (#414)", async () => {
+    const f = await ready();
+    let open: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const verify: ChannelGate["verify"] = async (input) => {
+      if (input.namespace === OUTCOME) await held;
+      return verifySshSignature(input);
+    };
+    const channel = createKeyholderChannelApp(deps(f, gate(f, { budget: new SpawnBudget(2), verify })));
+    await request(f);
+    const task = await fetchTask(f, channel);
+    const pending = call(f, channel, alwaysOn, "POST", "/keyholder/v1/outcomes", signedBody(alwaysOn.signing, OUTCOME, outcomeOf(f, task, alwaysOn.id)));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const state = openState({ dir: join(tempDir("holder-busy-"), "state"), instance: "inst-a", holder: alwaysOn.id, now: f.clock.now, uid: process.getuid?.() ?? -1, host: { machine: "machine-a", boot: "boot-now", local: "a".repeat(64) } });
+    const events: EventInput[] = [];
+    const warnings: { event: string; fields: unknown }[] = [];
+    const once = new BoundedOnce();
+    const integrity = new IntegrityGate({
+      state,
+      instance: "inst-a",
+      keygen: KEYGEN,
+      now: () => f.clock.now,
+      log: { info: () => undefined, warn: (event, fields) => warnings.push({ event, fields }), error: () => undefined },
+      fetch: async () => {
+        const answer = await call(f, channel, alwaysOn, "GET", INTEGRITY_PATH);
+        return { status: answer.status, body: answer.json };
+      },
+      send: (sent) => {
+        events.push(...sent);
+        return Promise.resolve();
+      },
+      first: (key) => once.first(key),
+      holderKeys: [],
+    });
+    const signal = new AbortController().signal;
+    expect(await integrityGate(integrity, signal)).toBe("busy");
+    expect(await integrity.round(signal)).toEqual({ result: "failed", cause: "busy" });
+    expect([...readStops(state.dir).stops.values()]).toEqual([]);
+    expect(events).toEqual([]);
+    expect(warnings).toEqual([
+      { event: "holder-integrity-failed", fields: { cause: "busy" } },
+      { event: "holder-integrity-failed", fields: { cause: "busy" } },
+    ]);
+    open?.();
+    expect((await pending).status).toBe(201);
   });
 
   it("answers a scope that does not name the holder, or lies outside the sealed scopes, like an unknown request; a locked one 503", async () => {

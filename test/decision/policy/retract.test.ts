@@ -75,11 +75,11 @@ describe("retract (docs/approval-modes.md §8)", () => {
 
     expect(db.prepare("SELECT version, status, valid_until, superseded_by, reason, changed_by FROM rule_version ORDER BY version").all()).toEqual([
       { version: 1, status: "proposed", valid_until: null, superseded_by: null, reason: "proposed via api", changed_by: grant },
-      { version: 2, status: "confirmed", valid_until: null, superseded_by: null, reason: "auto-adopted by policy@r15 (autonomous)", changed_by: "policy@r15" },
+      { version: 2, status: "confirmed", valid_until: null, superseded_by: null, reason: "auto-adopted by policy@r17 (autonomous)", changed_by: "policy@r17" },
       { version: 3, status: "superseded", valid_until: "2026-11-05", superseded_by: null, reason: "The person says this was a joke.", changed_by: grant },
     ]);
     expect(db.prepare("SELECT kind, origin, decided_by, decided_by_identity, version, new_version, mode, reason FROM decision ORDER BY id").all()).toEqual([
-      { kind: "confirm", origin: "auto", decided_by: "policy@r15", decided_by_identity: null, version: 1, new_version: 2, mode: "autonomous", reason: null },
+      { kind: "confirm", origin: "auto", decided_by: "policy@r17", decided_by_identity: null, version: 1, new_version: 2, mode: "autonomous", reason: null },
       { kind: "retract", origin: "grant", decided_by: grant, decided_by_identity: null, version: 2, new_version: 3, mode: null, reason: "The person says this was a joke." },
     ]);
     expect(db.prepare("SELECT operation, outcome, refs FROM search_log WHERE operation = 'retract'").all()).toEqual([
@@ -146,6 +146,22 @@ describe("retract (docs/approval-modes.md §8)", () => {
     const unknown = await postRetract(f, token, "acme-0099", { version: 1, reason: "wrong" });
     expect(unknown.status).toBe(404);
     expect(await body(unknown)).toEqual({ error: "not-found" });
+  });
+
+  it("refuses the reserved reason discard-policy: with 400 validation-failed on the API and on MCP, and stores nothing (#432 R9)", async () => {
+    const { f, token, db } = await adopted();
+    for (const reason of ["discard-policy:1", "  discard-policy:7"]) {
+      const response = await postRetract(f, token, "acme-0001", { version: 2, reason });
+      expect(response.status, reason).toBe(400);
+      expect((await body(response)).error, reason).toBe("validation-failed");
+    }
+    f.person("anna@example.org", ["acme"], ["read", "propose"]);
+    const mcp = await mcpClient(f.app, { "cf-access-jwt-assertion": await f.sign({ email: "anna@example.org" }, { aud: AUD.mcp }) });
+    clients.push(mcp);
+    const result = await callTool(mcp, "rule_retract", { ref: "rule/acme-0001@2", reason: "discard-policy:1" });
+    expect(result.isError).toBe(true);
+    expect(structured(result)).toMatchObject({ error: "validation-failed" });
+    expect(db.prepare("SELECT count(*) AS n FROM decision WHERE kind = 'retract'").get()).toEqual({ n: 0 });
   });
 
   it("refuses a grant without propose", async () => {

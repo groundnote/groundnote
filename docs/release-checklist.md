@@ -6,7 +6,7 @@ file is the gate in front of both for the first one. Every item names its check.
 its check passed and the result (date in UTC, commit, outcome) is written next to it in the pull
 request that ticks it; "built" alone is not done.
 
-State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18. CI has never run on this repository: GitHub
+State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18, issue #82 narrowed 2026-11-19. CI has never run on this repository: GitHub
 Actions is disabled until the release (decided by the operator on 2026-11-12: "nein machen wir erst
 wenn wir alles fertig und abgeschlossen sind"); until then reviewer, security review and full test
 runs of each pull request count.
@@ -45,11 +45,12 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   `unreachable` or `mismatch`), as [Security for operators](guide/security.md) says. Check (each file prints 1, on `0f79475c` 0):
   `rg -c "without the interactive holder" README.md CHANGELOG.md docs/guide/keyholder-channel.md`.
   The site's line "release on the holder in progress" goes when 4i and 4j are merged.
-- [ ] Residual without the interactive holder (§16.14 P4, found by the coordinator, 2026-11-18, no change to the
+- [x] Residual without the interactive holder (§16.14 P4, found by the coordinator, 2026-11-18, no change to the
   code): the always-on holder pins a new epoch only with an interactive holder's `SealedPinConfirm`, which no software
   gives before PR 6, so an epoch signed by an online signer stays unpinned and the holder keeps the one before. A new
   epoch of the first release is signed with the recovery signer, which the holder pins at once. The release notes name
-  this beside "without the interactive holder".
+  this beside "without the interactive holder". Done 2026-11-19: the entry of the changelog that names the sealed store
+  without the interactive holder names it, and so does [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host).
 
 After the release (proposed by the coordinator, 2026-11-17; decided by the operator the same day, E-009):
 
@@ -62,9 +63,11 @@ After the release (proposed by the coordinator, 2026-11-17; decided by the opera
   above. The decision on #239 says 4f-2 is done only after 4f-2b-3; E-009 changes that for the first
   release, so the release names the residual of section 3 (a root session's push not shown by
   `doctor`, not bound by the manifest).
-- [ ] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release
+- [x] Issue #82 (sealed entries) is closed by the last row or narrowed to what follows the release
   (`gh issue view 82 -R groundnote/groundnote --json state` → `CLOSED`, or its text names only
-  PR 6–12).
+  what follows the release: PR 6–12 and 4f-2b-2 and 4f-2b-3 (E-009), and spike S2b, which the interactive holder of
+  PR 6 needs and §2 names as residual). Narrowed 2026-11-19 at 13:48 UTC: its text names exactly these and points to §2
+  for the manual proofs; it stays open.
 
 ## 2. Manual proofs on the real system
 
@@ -90,12 +93,19 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   `rg -n -i "proof[^.]*is open|open manual proof" docs/architecture.md` finds none of these rows
   (on 2026-11-17 it finds 4c with 4e-1b, 4d-2 and 4h). The 4h proof checks the always-on holder's entry of
   `status --json`; interactive holders stay named until PR 6 (§16.14 4h).
-- [ ] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
+  4h passed with a reservation on 2026-11-19 on `33cd4d90`: `sealed revocations status` ends with exit 1 there,
+  as §16.14 4h specifies until PR 6, since the interactive holder has no direct path and so no receipt. That is the
+  residual of 4h for 0.1.0, closed with PR 6, which is not in this release. Its record in §16.14 4h "Proof" is still
+  to follow; until then the check above still finds 4h.
+- [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
   JSON seal path and a caller delivery fetched over HTTP; what it does not cover (unreachable copies, documents,
   the MCP fetch, `restore`, error paths, moved small buffers) is the residual the guide already names (plain text through the host's memory, no swap, no core
-  dumps). S2b and S8 need the MacBook and stay open.
+  dumps). S2b and S8 need the MacBook and stay open. Named as residual 2026-11-19 in
+  [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host): S8 with the manual proof of 4c
+  (§2 above), S2b with the interactive holder of a later release. The S8 sentence there goes when the 4c proof of
+  this section is recorded, since that proof is S8.
 - [ ] After the release, once: the image index digest of the real release checked with
   `gh attestation verify` as in [releasing.md](releasing.md#checking-the-image-digest), and
   `groundnote sealed manifest verify --expect` run against it on the production host.
@@ -159,7 +169,10 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   at load, so the embedder of stages b and c needs it. Fixed in #254: `NOTICE` names it with its
   bundled libraries, their source and the offer of it, and the image carries
   `licenses/LGPL-3.0-or-later.txt`. Check: `rg -n libvips NOTICE` finds that section. Each licence
-  of the list is then one the maintainers accept, recorded in the pull request.
+  of the list is then one the maintainers accept, recorded in the pull request. Again on 2026-11-19 (`main` at
+  `fb627718`, on the MacBook, so the native packages are the `darwin-arm64` builds; the image carries their
+  `linux-*` builds): the same nine licences, 174 packages, LGPL-3.0-or-later still only `@img/sharp-libvips-*`.
+  The maintainers' acceptance of the list is still to do.
 - [x] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
   the image: Debian's base, Node, Litestream, `age`, `sqlite3` and the native libraries of the
   image's own platforms. Checked from the image's SBOM for amd64 and arm64 and fixed in the pull
@@ -190,12 +203,14 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   docker buildx build --platform linux/arm64 --sbom=true --output type=local,dest=<dir> .
   .github/scripts/check-image-licenses.sh <dir>/sbom.spdx.json licenses
   ```
-- [ ] **Open dependency alerts.** Dependabot #9 (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7,
-  high) stays open on purpose (decided by the coordinator, 2026-11-18): no fixed version exists yet,
-  and `picomatch` is a development dependency only (typescript-eslint, vite, vitest; `pnpm why
-  picomatch --prod` is empty), its patterns come from the repository's own configuration. Once
-  4.0.8 is out, merge Dependabot's update. Check: `gh api repos/groundnote/groundnote/dependabot/alerts
+- [x] **Open dependency alerts.** Check: `gh api repos/groundnote/groundnote/dependabot/alerts
   --jq '.[] | select(.state == "open") | .number'` names no alert other than one recorded here.
+  Done 2026-11-19 at 13:50 UTC on `fb627718`: the check names no open alert, and `pnpm audit` finds no known
+  vulnerability, also not among the development dependencies. The one alert recorded before, Dependabot #9
+  (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7, high, a development dependency only), was kept open on purpose
+  (decided by the coordinator, 2026-11-18) while no fixed version existed; GitHub withdrew that advisory on
+  2026-11-18 at 15:38 UTC, and Dependabot then closed #9 as `fixed` with `picomatch` still at 4.0.7, so no update is
+  waiting for it.
 - [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
   (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
   that wording for 0.1.0. The Status section names the sealed store and what of it is not built.
@@ -205,19 +220,35 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 - [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
   older heading `## [0.1.0] - Unreleased` is merged into it, so `release-notes.sh` finds one dated
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
-- [ ] **Versions.** `package.json` and `server.json` (`version`, the tag of
+  Prepared 2026-11-19: the older `## [0.1.0] - Unreleased` is merged into `[Unreleased]`, one subsection per kind
+  (Breaking, Added, Changed, Removed, Fixed), every line kept; the release pull request only dates the heading and
+  opens a new empty `[Unreleased]` above it. With the heading dated in a scratch copy the script exits 0.
+- [x] **Versions.** `package.json` and `server.json` (`version`, the tag of
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
-  `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`.
-- [ ] **SECURITY.md**: the private reporting route works once public: `security@groundnote.dev`
-  receives (send one test mail), and private vulnerability reporting is on
-  (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`).
+  `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked on `fb627718`,
+  2026-11-19), so the release pull request of [releasing.md](releasing.md#steps) step 3 changes no version for 0.1.0.
+- [x] **SECURITY.md, mail**: `security@groundnote.dev` receives. Checked 2026-11-19: a test mail sent at
+  14:30:51 UTC was forwarded by the Email Routing rule `security` (literal match on that address, action forward)
+  and logged as `delivered` at 14:30:53 UTC, SPF, DKIM and DMARC `pass` (Cloudflare Email Routing activity, read
+  with a read-only token).
+- [ ] **SECURITY.md, private vulnerability reporting** is on once public
+  (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`; while the repository
+  is private the endpoint answers 404).
+- [ ] **No security issue goes public with the repository.** While the repository is private, repository security
+  advisories are not available (the endpoint answers 404), so a security finding is tracked in an issue of this
+  repository, which becomes public with it, closed or not. Before the repository goes public: the fix of issue #424
+  is merged, and the issue is deleted or transferred to a private repository; once advisories work, an advisory
+  follows if an operator ran an affected `main`. Check:
+  `gh issue view 424 -R groundnote/groundnote --json state --jq .state` fails with
+  `Could not resolve to an issue or pull request with the number of 424` (any other error is not a pass).
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
   maintainers have looked at `eval/` and `test/` for real data. Scanned on 2026-11-18 with gitleaks
   and `scripts/scan-test-data.mjs` over all refs: [test-data-scan.md](test-data-scan.md) lists the hits
   without their values; the two IBANs and two role addresses it raised are replaced in HEAD, and the
-  history stays as it is (nothing in it belongs to a real person). The maintainers' look is still to do.
+  history stays as it is (nothing in it belongs to a real person). Again on 2026-11-19 over what came since: see the
+  last section of the report. The maintainers' look is still to do.
 
 ## 5. GitHub, CI and the release workflow
 

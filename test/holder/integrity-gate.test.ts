@@ -173,6 +173,22 @@ describe("the gate's outcomes (16.16 4f-1e, S4, b1, b8)", () => {
     h.state.release();
   });
 
+  it("a busy channel adds no stop at once, refuses the gate, and 2 hours of it add the stop overdue (#414, b8)", async () => {
+    const h = harness();
+    h.next({ result: "failed", cause: "busy" });
+    expect((await h.gate.round(signal)).result).toBe("failed");
+    expect(holderStops(h.state.dir)).toEqual([]);
+    h.next({ result: "failed", cause: "busy" });
+    expect(await integrityGate(h.gate, signal)).toBe("busy");
+    expect(holderStops(h.state.dir)).toEqual([]);
+    h.clock.t += INTEGRITY_OVERDUE_MS;
+    h.next({ result: "failed", cause: "busy" });
+    await h.gate.round(signal);
+    expect(holderStops(h.state.dir)).toEqual(["integrity sealed-manifest-report-missing overdue"]);
+    expect(h.events).toEqual([{ code: "sealed-manifest-report-missing", reason: "overdue" }]);
+    h.state.release();
+  });
+
   it("an exception of the check closes the gate without a stop and is asked again at the next round", async () => {
     const h = harness();
     h.next(new Error("invented"));

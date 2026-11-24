@@ -14,6 +14,11 @@ commands, the expected output, a check and a way back for every step.
 - Ask the operator before anything that leaves the machine: a provider, a connector, a public URL.
 - Never run `groundnote rule attest` and never call `/ops/rules/*/attest`: only the operator confirms a statement, in
   person at their own terminal.
+- Never run `groundnote approval brake release` and never call `/ops/approval/*/brake/release`: only the operator
+  releases the sample brake, in person at their own terminal.
+- Never run `groundnote approval discard-policy attest` or `revoke`, never call `/ops/approval/*/discard-policies/*/attest`
+  or `/revoke`, and never submit the attest or revoke form of `/approval/discard-policies`: only the person attests or
+  revokes a discard policy, in person at their own terminal or on the approval page.
 - Never call `/mcp` yourself (curl, a script, a client of your own) and never answer an elicitation of `rule_attest`:
   only the person answers it, in the dialog of their own client. The server cannot tell your answer from theirs.
 - `groundnote doctor` is the check after every change; a red line names its own fix.

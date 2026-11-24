@@ -1,6 +1,6 @@
 import type { EffectivePolicy, MandatoryException, Mode, SensitiveClass, TrustGround } from "../../config/approval.js";
 import { Reason } from "../../domain/proposals.js";
-import type { Classification } from "./classify.js";
+import { DUE_PATTERN, type Classification } from "./classify.js";
 
 /** What a trust ground answered (`src/trust/grounds.ts`): it holds, or the first id that failed. */
 export type GroundAnswer = { holds: true; ground: TrustGround } | { holds: false; basis: string };
@@ -43,17 +43,51 @@ export interface Resolution {
 const ordered = (found: ReadonlySet<Reason>): Reason[] => Reason.options.filter((r) => found.has(r));
 
 /**
- * §2, first match wins: mandatory exception, a trust ground that holds (architecture.md §17.5), mode `manual`, a touched
- * sensitive class set to `review`, the daily limit, else `auto`. The secret (row 1) is refused by intake before. `ground`
- * is null where no ground was asked (the ground is off for the scope, or the caller does not evaluate grounds).
+ * Whether the proposal has an open conflict (architecture.md §17.2 c1–c3, `more_conflicts` included), read only where
+ * row 2b is reached.
  */
-export function resolve(classification: Classification, policy: EffectivePolicy, dailyLimitReached: boolean, ground: GroundAnswer | null): Resolution {
-  const resolved = resolveRows(classification, policy, dailyLimitReached, ground);
+export type ConflictQuestion = () => boolean;
+
+/** For a caller that reads no conflict: a source refresh of an adopted rule (feeders.md §13.1 step 3a) and its pre-check. */
+export const NO_CONFLICT_READ: ConflictQuestion = () => false;
+
+/** Whether the scope's sample brake is engaged (D458), read only where row 4b is reached. */
+export type BrakeQuestion = () => boolean;
+
+/**
+ * For a caller that adopts nothing: a source refresh keeping an adopted rule (feeders.md §13.1 step 3a, which reads no
+ * limit either) or demoting one for an exception it found itself.
+ */
+export const NO_BRAKE_READ: BrakeQuestion = () => false;
+
+/**
+ * §2, first match wins: mandatory exception, a trust ground that holds (architecture.md §17.5), an open conflict, mode
+ * `manual`, a touched sensitive class set to `review`, a commitment with a due date, the engaged sample brake, the daily
+ * limit, else `auto`. The
+ * secret (row 1) is refused by intake before. `ground` is null where no ground was asked (the ground is off for the
+ * scope, or the caller does not evaluate grounds).
+ */
+export function resolve(
+  classification: Classification,
+  policy: EffectivePolicy,
+  dailyLimitReached: boolean,
+  ground: GroundAnswer | null,
+  openConflict: ConflictQuestion,
+  brakeEngaged: BrakeQuestion,
+): Resolution {
+  const resolved = resolveRows(classification, policy, dailyLimitReached, ground, openConflict, brakeEngaged);
   if (ground === null || ground.holds) return resolved;
   return { ...resolved, trustBases: [ground.basis] };
 }
 
-function resolveRows(classification: Classification, policy: EffectivePolicy, dailyLimitReached: boolean, ground: GroundAnswer | null): Resolution {
+function resolveRows(
+  classification: Classification,
+  policy: EffectivePolicy,
+  dailyLimitReached: boolean,
+  ground: GroundAnswer | null,
+  openConflict: ConflictQuestion,
+  brakeEngaged: BrakeQuestion,
+): Resolution {
   const { mode } = policy;
   const sensitive = classification.classes.filter((c): c is SensitiveClass => c !== "payment");
   const reviewed = sensitive.filter((c) => policy.classes[c] === "review");
@@ -75,9 +109,14 @@ function resolveRows(classification: Classification, policy: EffectivePolicy, da
     if (dailyLimitReached) return { outcome: "review", reasons: ["daily-limit"], basis: "daily-limit", mode };
     return { outcome: "auto", reasons: [], basis: `trust-${ground.ground}`, mode, trust: ground.ground };
   }
+  // Contradictions always go to a person (E-008 item 4), also one the classification did not name (#404, row 2b).
+  if (openConflict()) return { outcome: "review", reasons: ["contradiction"], basis: "open-conflict", mode };
   if (mode === "manual") return { outcome: "review", reasons: ["mode"], basis: "mode-manual", mode };
   const firstReviewed = reviewed[0];
   if (firstReviewed !== undefined) return { outcome: "review", reasons: ["mode"], basis: `class-review:${firstReviewed}`, mode };
+  if (classification.patterns.includes(DUE_PATTERN)) return { outcome: "review", reasons: ["mode"], basis: "mode-hold:due", mode };
+  // Row 4b (D458): only an adoption by mode or class is braked; a trust ground answered above, a hold never lifts here.
+  if (brakeEngaged()) return { outcome: "review", reasons: ["mode"], basis: "sample-brake", mode };
   if (dailyLimitReached) return { outcome: "review", reasons: ["daily-limit"], basis: "daily-limit", mode };
   if (mode === "autonomous") return { outcome: "auto", reasons: [], basis: "mode-autonomous", mode };
   return { outcome: "auto", reasons: [], basis: sensitive.length === 0 ? "classified-no-sensitive" : `class-auto:${sensitive.join(",")}`, mode };

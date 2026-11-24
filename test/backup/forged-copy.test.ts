@@ -847,6 +847,10 @@ describe("the schema of a copy (also where no .mac exists: a key holder or a Lit
   function copyAtVersion(version: number, name: string): string {
     const path = join(tempDir(), name);
     const db = new Database(path);
+    // Every migration statement commits, and each commit waited for an fsync: 59 versions took about 69 s of disk
+    // waits. The schema a migration writes does not depend on that (sqlite_master, page size and journal mode are the same).
+    db.pragma("journal_mode = MEMORY");
+    db.pragma("synchronous = OFF");
     for (const migration of scopeMigrations) {
       if (migration.version > version) continue;
       if (migration.build !== undefined) db.exec(migration.build(db));

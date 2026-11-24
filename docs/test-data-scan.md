@@ -148,3 +148,25 @@ Dateiversionen aus 994 Commits aller Refs):
 Die vier ersetzten Werte stehen nur noch in der Historie (`2102d049` und `739e8255`, Klasse „prüfen“, nur
 Historie). Die IBAN „erfunden, nur Historie“ ist das Prüfziffer-Beispiel, das der erste Ersatz kurz
 trug. Die übrigen Funde der Klasse „prüfen“ in HEAD sind die der Sichtung oben.
+
+## Nachtrag: Stand vom 2026-11-19
+
+`main` bei `fb627718`, 34 Commits nach dem Scan oben. Gescannt: `eval/` und `test/`, 3350 Dateiversionen aus 1082
+Commits aller Refs dieses Klons und HEAD.
+
+- **gitleaks** über die neuen Commits (`gitleaks git --log-opts="1f27730c..origin/main" --redact`): keine Treffer.
+- **Durchsuch-Skript** über `eval/` und `test/`, alle Refs (`node scripts/scan-test-data.mjs --json`):
+
+| Art | erfunden (HEAD) | erfunden (nur Historie) | technisch | prüfen (HEAD) | prüfen (nur Historie) |
+|---|---|---|---|---|---|
+| Mailadresse | 732 | 18 | 8 | 6 | 2 |
+| Telefonnummer | 9 | 0 | 0 | 3 | 0 |
+| IBAN | 17 | 1 | 0 | 0 | 2 |
+| Anschrift | 4 | 0 | 0 | 1 | 0 |
+| Name | 111 | 1 | 0 | 17 | 0 |
+
+Die 31 Funde der Klasse „prüfen“ sind dieselben wie oben: Jede ihrer 22 Stellen (Pfad und Commit) steht in
+der Sichtung dieses Berichts. Neu sind nur Funde der Klasse „erfunden“ aus den Tests seit dem 18.11. Dass „erfunden
+(nur Historie)“ um zwei sank, liegt vermutlich an den Refs: Der Scan liest alle Refs dieses Klons, und Branches, die
+seit dem 18.11. nach dem Merge gelöscht wurden, fehlen darin mit den Versionen, die nur sie trugen. Offen bleibt
+der Blick der Maintainer auf `eval/` und `test/`.
