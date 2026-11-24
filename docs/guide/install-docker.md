@@ -248,6 +248,7 @@ new version starts. Details and the way back: [Backup, restore, upgrade](backup-
 
 ```sh
 docker exec groundnote groundnote backup nightly --json
+cp image-digest.txt image-digest-previous.txt
 curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v<version>/image-digest.txt
 docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
 docker stop groundnote && docker rm groundnote

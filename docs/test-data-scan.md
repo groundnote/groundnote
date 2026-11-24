@@ -173,12 +173,12 @@ der Blick der Maintainer auf `eval/` und `test/`.
 
 ## Nachtrag: Stand vom 2026-11-24
 
-`main` bei `1b0967d7`, mit #389 zusammengeführt (`9bbe366b`); alle Refs dieses Klons (106 Remote-Branches) und HEAD.
-Die Sichtung macht die Sitzung; eine menschliche Durchsicht entfällt (Entscheidung des Betreibers vom 2026-11-19,
-Restrisiko angenommen).
+`main` bei `1b0967d7`, mit #389 zusammengeführt; alle Refs dieses Klons (106 Remote-Branches und 440 lokale Branches,
+die mehr Historie tragen als GitHub) und HEAD. Die Sichtung macht die Sitzung; eine menschliche Durchsicht entfällt
+(Entscheidung des Maintainers vom 2026-11-19, Restrisiko angenommen).
 
 - **gitleaks** 8.30.1 über die ganze Historie (`gitleaks git --log-opts=--all --redact`, 1982 Commits): 48 Treffer in
-  27 Commits, alle unter `test/`. Neu gegenüber dem 18.11. sind vier Stellen, alle erfunden:
+  27 Commits, alle unter `test/`. Neu gegenüber dem 18.11. sind Stellen in drei Dateien, alle erfunden:
   `test/trust/support-wiring.ts`:70 (`generic-api-key`, Wert mit `test-key` und Zählfolge),
   `test/decision/policy/sample.test.ts`:259/264 und `test/trust/sample-ops.test.ts`:89/92 (`github-pat`, Präfix mit
   Zählfolge und Alphabet, der Test prüft, dass ein Token im Grund abgelehnt wird). `test/ops/cli-json.test.ts` und
@@ -206,8 +206,9 @@ Restrisiko angenommen).
 - **Identitäten in der Historie** (`git log --all --format='%an <%ae>%n%cn <%ce>'` und die Trailer
   `Signed-off-by`): neben der Projektadresse, `users.noreply.github.com`, Dependabot und `noreply@anthropic.com`
   steht die private Adresse des Maintainers, auf `main` im ersten Commit (`3192cfd3`) und in einer Commit-Nachricht
-  (`2a22c710`), auf den übrigen Branches in rund 2040 Commits. GitHub hält außerdem die Köpfe aller Pull Requests
-  (441 `refs/pull/*/head`), die sich nicht selbst löschen lassen. Daten Dritter sind das nicht. Der Betreiber hat am
+  (`2a22c710`), außerhalb von `main` als Autor, Committer oder im `Signed-off-by` in 35 Commits der übrigen 105
+  Remote-Branches und in 612 der 1526 Commits, die von den Köpfen der Pull Requests aus erreichbar sind, aber nicht
+  von `main` (441 `refs/pull/*/head`, die sich nicht selbst löschen lassen). Daten Dritter sind das nicht. Der Maintainer hat am
   2026-11-24 entschieden, das anzunehmen (E-041): Ein Umschreiben bräuchte einen Force-Push, und die Köpfe der Pull
   Requests behielten die Adresse trotzdem. `.mailmap` zeigt sie und die der Projektadresse unter der
   noreply-Adresse von GitHub an, die neue Commits tragen (E-042); die Commits selbst ändert sie nicht.

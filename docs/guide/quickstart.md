@@ -219,7 +219,7 @@ Remove the test instance completely. This deletes the data, backups and keys of 
 ```sh
 docker rm -f groundnote
 docker volume rm groundnote-data groundnote-backups groundnote-keys
-docker rmi groundnote
+docker rmi ghcr.io/groundnote/groundnote:0.1.0
 rm groundnote.json
 ```
 
