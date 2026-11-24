@@ -106,7 +106,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
       rerun: options.rerun ?? ((_, scope) => ({ scope, grounds: [], examined: 0, adopted: [], held: {}, next_after: null })),
       approvalRerun:
         options.approvalRerun ??
-        ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, held_doubt_sites: {}, held_exception_sets: {}, held_digit_runs: { by_trigger: {}, by_field: {} }, digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 }, next_after: null })),
+        ((_, scope, request) => ({ scope, mode: "manual", run: request.dryRun ? null : 1, dry_run: request.dryRun, examined: 0, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, held_doubt_sites: {}, held_exception_sets: {}, held_digit_runs: { by_trigger: {}, by_field: {} }, digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 }, held_duplicates: { same: { confirmed: 0, open: 0 }, similar: { confirmed: 0, open: 0 }, excluded: {}, truncated: 0, volume: { first: 0, any: 0, excluded: {} }, union: { same_or_volume_first: 0, same_or_volume_any: 0, duplicate_or_volume_first: 0, duplicate_or_volume_any: 0 } }, next_after: null })),
       approvalRejudge:
         options.approvalRejudge ??
         ((_, scope, request) =>

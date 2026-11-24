@@ -192,6 +192,24 @@ word of two letters): `would_free` counts the proposals none of whose texts woul
 classification stays `r17`. `would_free` is no proof that the candidate withstands attacks: an IBAN written as a row of
 times (`DE89 37 04 00:44 05:32 01:30 00`) is freed by it. With valid check digits `pay-iban` (mod 97, which joins the
 runs whatever stands between them) still raises `payment`; with wrong check digits nothing but `digit-run` holds it (D474).
+`held_duplicates` measures what a standing discard policy (E-046) could reach and applies nothing (D481,
+`src/decision/policy/duplicate-measure.ts`; fixed keys and counts, no text, no id; what its reads would cache in `source_reading` is rolled back, and a dry run
+rolls the page back as before). A held proposal whose
+patterns name `contra-duplicate` counts once. An original stands now: a confirmed rule valid today (`valid_from`,
+`valid_until`, `expires_on`) or an open proposal older in `rule.seq`, neither it nor its source erased, no settled commitment or question. `same`
+(`sameStatementKey`: kind, the key of D437, wording, relations, expiry, `applies_when` and every proposed field of the
+details equal), read from one index of the scope, so a group of any size is seen whole; where there is none, `similar`
+(coverage of 0.8 or equal wording in the duplicate search, read to 50 heads instead of its three; a search that had more
+counts in `truncated` beside its verdict). Each by its best original, `confirmed` before `open`, or `excluded` with the first reason:
+`none|conflict-pattern` (`contra-overlap`, `contra-supersedes`, `contra-key` or a set `supersedes`), `none|no-original`,
+`none|unread` (the read failed; a failure that rolls back the transaction of the run ends the run), and after `same|` or `similar|`: `commitment-due`, `person-ask` (a person asked about it
+or dismissed an ask), `open-conflict` (architecture.md §17.2), `foreign-original` (the only original is open and not
+internal, the proposal is internal), `held-original` (the only original is open and another exception than its own
+duplicate holds it). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
+`commitment-due` and `person-ask` (`volume.excluded`). `union` counts each proposal once over both, for `same` alone or
+`same` with `similar` (`duplicate`), and for `volume` first or any. A proposal held with the pair's classification
+(`two-sources`, partner excluded) counts under that one. `similar` is an upper bound: likeness is not transitive, so a
+discard of one proposal may leave another without its original. Sum the pages of a run over `next_after`.
 
 **The approval rejudge (D470, #434 part B).** The kept `quote-support` of a proposal that the quote judge held before
 the window of D467 is asked anew by `rejudgeQuotes` (`src/decision/policy/quote-rejudge.ts`, `POST

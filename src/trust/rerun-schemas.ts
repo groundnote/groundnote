@@ -2,6 +2,31 @@ import { z } from "zod";
 import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef, ScopeName } from "../domain/schemas.js";
 
+const Count = z.number().int().nonnegative();
+const Some = z.number().int().positive();
+
+/** Why a held duplicate is out of the measurement's duplicates (D481): what its head is, and the first reason. */
+export const DUPLICATE_EXCLUSIONS = [
+  "none|conflict-pattern", "none|no-original", "none|unread",
+  "same|commitment-due", "same|person-ask", "same|open-conflict", "same|foreign-original", "same|held-original",
+  "similar|commitment-due", "similar|person-ask", "similar|open-conflict", "similar|foreign-original", "similar|held-original",
+] as const;
+export type DuplicateExclusion = (typeof DUPLICATE_EXCLUSIONS)[number];
+
+/** The counters of `held_duplicates` (D481); numbers under fixed keys only. */
+export const HeldDuplicates = z
+  .object({
+    same: z.object({ confirmed: Count, open: Count }).strict(),
+    similar: z.object({ confirmed: Count, open: Count }).strict(),
+    excluded: z.partialRecord(z.enum(DUPLICATE_EXCLUSIONS), Some),
+    /** Held duplicates without an equal head whose search for a similar one had more heads than it reads; counted above too. */
+    truncated: Count,
+    volume: z.object({ first: Count, any: Count, excluded: z.partialRecord(z.enum(["commitment-due", "person-ask"]), Some) }).strict(),
+    union: z.object({ same_or_volume_first: Count, same_or_volume_any: Count, duplicate_or_volume_first: Count, duplicate_or_volume_any: Count }).strict(),
+  })
+  .strict();
+export type HeldDuplicates = z.infer<typeof HeldDuplicates>;
+
 /** The answer of the trust follow-up (architecture.md §17.5, `POST /ops/trust/:scope/rerun`, `groundnote trust rerun`). */
 export const TrustRerunAnswer = z
   .object({
@@ -90,6 +115,14 @@ export const ApprovalRerunAnswer = z
      * mandatory exception (`uncertain` only for `digit-run`).
      */
     digit_run_shadow: z.object({ would_free: z.number().int().nonnegative(), would_leave_no_exception: z.number().int().nonnegative() }).strict(),
+    /**
+     * The held duplicates and `volume`, measured and never applied (D481). A held proposal whose current patterns name
+     * `contra-duplicate` counts once: under `same` (kind, key, wording, relations, expiry, `applies_when` and details equal) or
+     * `similar`, by what its original is (a confirmed rule, or an older open proposal), or under `excluded` with the first
+     * reason. `volume.first` and `volume.any`: `volume` as the first exception, or among them. `union` counts each
+     * proposal of either once; `duplicate` is `same` or `similar`.
+     */
+    held_duplicates: HeldDuplicates,
     /** More open proposals than one run reads: the `after` of the next run, else null. */
     next_after: z.number().int().positive().nullable(),
   })

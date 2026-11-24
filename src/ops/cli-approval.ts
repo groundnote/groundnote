@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { ScopeName } from "../domain/schemas.js";
-import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest } from "../trust/rerun-schemas.js";
+import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest, type HeldDuplicates } from "../trust/rerun-schemas.js";
 import { DiscardApplyAnswer, DiscardFilter, DiscardPolicyList, DiscardPolicyPreview, DiscardPolicyState, DiscardRevokeRequest } from "../trust/discard-schemas.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
@@ -38,6 +38,8 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     for (const [set, count] of Object.entries(answer.held_exception_sets)) io.stdout(`now held ${String(count)}: exceptions ${visible(set)}\n`);
     for (const [trigger, count] of Object.entries(answer.held_digit_runs.by_trigger)) io.stdout(`now held ${String(count)}: digit-run rule ${trigger}\n`);
     for (const [field, count] of Object.entries(answer.held_digit_runs.by_field)) io.stdout(`now held ${String(count)}: digit-run field ${visible(field)}\n`);
+    // The measured duplicates (D481), never applied: fixed keys and counts.
+    for (const [key, count] of duplicateLines(answer.held_duplicates)) if (count > 0) io.stdout(`measured ${String(count)}: ${key}\n`);
     // A measured candidate (D474), never applied: the classification above is r17's.
     const shadow = answer.digit_run_shadow;
     if (Object.keys(answer.held_digit_runs.by_trigger).length > 0) {
@@ -46,6 +48,20 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
   });
   return EXIT.ok;
 };
+
+/** `held_duplicates` as flat keys, in the order of its schema. */
+function duplicateLines(d: HeldDuplicates): [string, number][] {
+  return [
+    ...Object.entries(d.same).map(([k, n]): [string, number] => [`duplicate same|${k}`, n]),
+    ...Object.entries(d.similar).map(([k, n]): [string, number] => [`duplicate similar|${k}`, n]),
+    ...Object.entries(d.excluded).map(([k, n]): [string, number] => [`duplicate excluded ${k}`, n]),
+    ["duplicate truncated", d.truncated],
+    ["volume first", d.volume.first],
+    ["volume any", d.volume.any],
+    ...Object.entries(d.volume.excluded).map(([k, n]): [string, number] => [`volume excluded ${k}`, n]),
+    ...Object.entries(d.union).map(([k, n]): [string, number] => [`union ${k}`, n]),
+  ];
+}
 
 /** Exit 5: the rejudge halted before the end of its page (daily limit, half the grant's cap, the live judge first …). */
 export const EXIT_REJUDGE_HALTED = 5;

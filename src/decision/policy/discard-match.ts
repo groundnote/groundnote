@@ -89,7 +89,7 @@ function changedSince(db: Db, ruleId: string, attestedAt: string): boolean {
 }
 
 /** A commitment with a due date is never rejected as a group (P3, `bulk.ts`): it would drop a debt someone owes. */
-function dueCommitment(row: StoredRow): boolean {
+export function dueCommitment(row: StoredRow): boolean {
   if (row.kind !== "commitment" || row.details === null) return false;
   const due = (JSON.parse(row.details) as { due?: unknown }).due;
   return typeof due === "string" && due !== "none";
