@@ -154,6 +154,8 @@ describe("the probe of the use watch over the real search (SCHNITT §2.3)", () =
     const { rule_id } = db.prepare("SELECT rule_id FROM current_version WHERE source_id = ?").get(MAIL) as { rule_id: string };
     tombstone(db, `rule/${rule_id}`);
     expect(record.holds({ quote: MAIL_QUOTE, source: { id: MAIL } })).toBe(false);
+    // the erased row stays with this text as its quote: only the filter keeps it out
+    expect(record.holds({ quote: "[redacted, see tombstone]", source: { id: MAIL } })).toBe(false);
   });
 
   it("reads a jamie head's second from its row: a quote outside its window is not faithful", () => {
