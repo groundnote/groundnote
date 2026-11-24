@@ -173,7 +173,7 @@ der Blick der Maintainer auf `eval/` und `test/`.
 
 ## Nachtrag: Stand vom 2026-11-24
 
-`main` bei `1b0967d7`, mit #389 zusammengeführt; alle Refs dieses Klons (106 Remote-Branches und 440 lokale Branches,
+`main` bei `1b0967d7`, mit #389 zusammengeführt; alle Refs dieses Klons (105 Remote-Branches und 440 lokale Branches,
 die mehr Historie tragen als GitHub) und HEAD. Die Sichtung macht die Sitzung; eine menschliche Durchsicht entfällt
 (Entscheidung des Maintainers vom 2026-11-19, Restrisiko angenommen).
 
@@ -206,7 +206,7 @@ die mehr Historie tragen als GitHub) und HEAD. Die Sichtung macht die Sitzung; e
 - **Identitäten in der Historie** (`git log --all --format='%an <%ae>%n%cn <%ce>'` und die Trailer
   `Signed-off-by`): neben der Projektadresse, `users.noreply.github.com`, Dependabot und `noreply@anthropic.com`
   steht die private Adresse des Maintainers, auf `main` im ersten Commit (`3192cfd3`) und in einer Commit-Nachricht
-  (`2a22c710`), außerhalb von `main` als Autor, Committer oder im `Signed-off-by` in 35 Commits der übrigen 105
+  (`2a22c710`), außerhalb von `main` als Autor, Committer oder im `Signed-off-by` in 35 Commits der übrigen 104
   Remote-Branches und in 612 der 1526 Commits, die von den Köpfen der Pull Requests aus erreichbar sind, aber nicht
   von `main` (441 `refs/pull/*/head`, die sich nicht selbst löschen lassen). Daten Dritter sind das nicht. Der Maintainer hat am
   2026-11-24 entschieden, das anzunehmen (E-041): Ein Umschreiben bräuchte einen Force-Push, und die Köpfe der Pull
