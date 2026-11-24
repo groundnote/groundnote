@@ -155,7 +155,7 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 
 ## 4. Repository and legal
 
-- [ ] **License.** `LICENSE` is Apache-2.0 and `package.json` says so; `NOTICE` names the bundled
+- [x] **License.** `LICENSE` is Apache-2.0 and `package.json` says so; `NOTICE` names the bundled
   snowball stemmers. Check the runtime dependencies:
 
   ```sh
@@ -172,7 +172,8 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   of the list is then one the maintainers accept, recorded in the pull request. Again on 2026-11-19 (`main` at
   `fb627718`, on the MacBook, so the native packages are the `darwin-arm64` builds; the image carries their
   `linux-*` builds): the same nine licences, 174 packages, LGPL-3.0-or-later still only `@img/sharp-libvips-*`.
-  The maintainers' acceptance of the list is still to do.
+  The maintainer accepted these nine licences on 2026-11-19. Again on 2026-11-24 (`main` at `1b0967d7`, on the
+  MacBook): the same nine licences, 174 packages, LGPL-3.0-or-later still only `@img/sharp-libvips-*`.
 - [x] **Licenses of the image.** The list above covers npm packages of the machine it runs on, not
   the image: Debian's base, Node, Litestream, `age`, `sqlite3` and the native libraries of the
   image's own platforms. Checked from the image's SBOM for amd64 and arm64 and fixed in the pull
@@ -211,18 +212,20 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   (decided by the coordinator, 2026-11-18) while no fixed version existed; GitHub withdrew that advisory on
   2026-11-18 at 15:38 UTC, and Dependabot then closed #9 as `fixed` with `picomatch` still at 4.0.7, so no update is
   waiting for it.
-- [ ] **README.** The badge and the sections Quickstart and Status still say "early, unreleased"
-  (README.md, README.de.md, `site/src/content/`); [releasing.md](releasing.md#steps) step 3 removes
-  that wording for 0.1.0. The Status section names the sealed store and what of it is not built.
-  Check: `rg -n -i "unreleased|unveröffentlicht|noch nicht veröffentlicht|no published image" README.md README.de.md site/src/content docs/guide llms.txt`
-  finds nothing, and `rg -n -i "sealed" README.md` finds the Status section (it does since 2026-11-18; the wording
-  "early, unreleased" goes in releasing.md step 3).
+- [x] **README.** The badge and the sections Quickstart and Status say "early", no longer "unreleased"
+  (README.md, README.de.md, `site/src/content/`), and the guides and `llms.txt` start from the published image
+  ([releasing.md](releasing.md#steps) step 3, #389). The Status section names the sealed store and what of it is not
+  built. Check: `rg -n -i "unreleased|unveröffentlicht|noch nicht veröffentlicht|no published image" README.md README.de.md site/src/content docs/guide llms.txt`
+  finds nothing, and `rg -n -i "sealed" README.md` finds the Status section. Both hold on 2026-11-24 (#389 with
+  `main` at `1b0967d7` merged in).
 - [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
   older heading `## [0.1.0] - Unreleased` is merged into it, so `release-notes.sh` finds one dated
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
-  Prepared 2026-11-19: the older `## [0.1.0] - Unreleased` is merged into `[Unreleased]`, one subsection per kind
-  (Breaking, Added, Changed, Removed, Fixed), every line kept; the release pull request only dates the heading and
-  opens a new empty `[Unreleased]` above it. With the heading dated in a scratch copy the script exits 0.
+  Moved in #389 (2026-11-24): the entries are under `## [0.1.0] - YYYY-MM-DD`, with the date still literal, and an
+  empty `[Unreleased]` stands above it. The date is the day the repository goes public, so a pull request of that
+  day sets it before the tag and moves in what came under `[Unreleased]` since ([releasing.md](releasing.md#steps)
+  step 3; decided by the coordinator, 2026-11-24). Until then the check exits 1, so no tag of an undated section is
+  released; with the heading dated in a scratch copy it prints the notes and exits 0.
 - [x] **Versions.** `package.json` and `server.json` (`version`, the tag of
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
   `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked on `fb627718`,
@@ -241,6 +244,9 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   follows if an operator ran an affected `main`. Check:
   `gh issue view 424 -R groundnote/groundnote --json state --jq .state` fails with
   `Could not resolve to an issue or pull request with the number of 424` (any other error is not a pass).
+  On 2026-11-24: the fix is merged (#429, 2026-11-21), and #424 is still there (closed); deleting or transferring it
+  is the step right before the repository goes public. No other issue of the 17 the repository holds is about a
+  security finding.
 - [ ] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
@@ -248,7 +254,11 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   and `scripts/scan-test-data.mjs` over all refs: [test-data-scan.md](test-data-scan.md) lists the hits
   without their values; the two IBANs and two role addresses it raised are replaced in HEAD, and the
   history stays as it is (nothing in it belongs to a real person). Again on 2026-11-19 over what came since: see the
-  last section of the report. The maintainers' look is still to do.
+  last section of the report. The maintainer decided on 2026-11-19 that the scan and its review stand in for a
+  person's look at every finding (residual risk accepted). Again on 2026-11-24 over the whole tree, all refs and the
+  identities of the history: test data and documents carry no real person's data, but commits outside `main`, the
+  first commit of `main` and the heads of the pull requests carry the maintainer's private mail address (last
+  section of the report). Open until the maintainer decides whether it may go public.
 
 ## 5. GitHub, CI and the release workflow
 
