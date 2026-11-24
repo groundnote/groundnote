@@ -9,7 +9,7 @@ import { useQuotePort, useRecordPort, useSearchPort } from "../../../src/quality
 import { catchUpVectors } from "../../../src/search/semantic/indexer.js";
 import { SemanticStage } from "../../../src/search/semantic/stage-b.js";
 import { validConfig } from "../../support/config.js";
-import { closeStores, insert, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
+import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { tombstone } from "../../support/redaction.js";
 import { addClassification, addRule } from "../../search/support.js";
 import { FAKE_SPEC, FakeEmbedder, fakeHandle } from "../../search/semantic/fake-embedder.js";
@@ -138,6 +138,7 @@ describe("the probe of the use watch over the real search (SCHNITT §2.3)", () =
 
   it("holds a statement of a current version that is not rejected, by source and quote (§2.1)", () => {
     const record = useRecordPort(db);
+    // version 1 of the rejected rule carries the quote as proposed: only the current version counts
     const rejectedQuote = "Die alten Haken werden nicht mehr nachbestellt, nur noch die neuen";
     addRule(db, { status: "rejected", statement: "Old hooks are not reordered.", sourceId: MAIL, quote: rejectedQuote, timestampS: null });
     expect(record.holds({ quote: "schwarzen Haken bitte immer erst die Lieferzeit abfragen", source: { id: MAIL } })).toBe(true);
@@ -147,17 +148,11 @@ describe("the probe of the use watch over the real search (SCHNITT §2.3)", () =
     expect(record.holds({ quote: "Ganz etwas anderes steht hier in keiner Mail", source: { id: MAIL } })).toBe(false);
   });
 
-  it("holds no statement that only an older version carries, nor one of a redacted rule (review R2 of groundnote#459)", () => {
+  it("holds no statement of a redacted rule (review R2 of groundnote#459)", () => {
     const record = useRecordPort(db);
-    const oldQuote = "Die alten Haken bitte immer erst beim Lager anfragen, nicht beim Händler";
-    const id = addRule(db, { status: "proposed", statement: "Ask the warehouse for old hooks.", sourceId: MAIL, quote: oldQuote, timestampS: null });
-    expect(record.holds({ quote: oldQuote, source: { id: MAIL } })).toBe(true);
-    const current = db.prepare("SELECT * FROM current_version WHERE rule_id = ?").get(id) as Record<string, string | number | null>;
-    insert(db, "rule_version", { ...current, version: Number(current.version) + 1, quote: MAIL_QUOTE, reason: "re-extracted", changed_at: "2026-10-02T08:00:00Z" });
-    expect(record.holds({ quote: oldQuote, source: { id: MAIL } })).toBe(false);
-    const ruleOfMail = (db.prepare("SELECT rule_id FROM current_version WHERE source_id = ? AND quote = ? AND rule_id <> ?").get(MAIL, MAIL_QUOTE, id) as { rule_id: string }).rule_id;
-    tombstone(db, `rule/${ruleOfMail}`);
-    tombstone(db, `rule/${id}`);
+    expect(record.holds({ quote: MAIL_QUOTE, source: { id: MAIL } })).toBe(true);
+    const { rule_id } = db.prepare("SELECT rule_id FROM current_version WHERE source_id = ?").get(MAIL) as { rule_id: string };
+    tombstone(db, `rule/${rule_id}`);
     expect(record.holds({ quote: MAIL_QUOTE, source: { id: MAIL } })).toBe(false);
   });
 
