@@ -8617,7 +8617,7 @@ head checked only after its signature, two heads per holder and `state_id` (deci
 review; 4i-5 built 2026-11-18 ("As built, 4i-5" below), proposed for the review; 4i-6 cut in 4i-6a to 4i-6c (decided
 by the coordinator, 2026-11-18, "Cut of 4i-6" below); 4i-6a built 2026-11-18 ("As built, 4i-6a" below), proposed for
 the review; 4i-6b built 2026-11-18 ("As built, 4i-6b" below), proposed for the review; 4i-6c built 2026-11-18 ("As
-built, 4i-6c" below), proposed for the review; 4i-7 open.** 4i of 16.14 (release on the
+built, 4i-6c" below), proposed for the review; the operator proof 4i-7 passed on 2026-11-23 ("Proof, 4i-7" below).** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -9688,7 +9688,8 @@ unwrap. Choices beyond the cut, proposed for the review:
 **As built, 4i** (2026-11-18): 4i-1 to 4i-6c built, each proposed for its review. With the `release` block, the
 integrity gate and the own unwrap, `keyholder run` asks for release requests one at a time, decides each on its own
 state (the steps of 4i-2 and 4i-3), journals it, spools its signed outcome, hands the value to an `endpoint` of the
-block or to `caller`, and sends its events; without the block it asks for nothing. The operator proof 4i-7 is open.
+block or to `caller`, and sends its events; without the block it asks for nothing. The operator proof 4i-7 passed on
+2026-11-23 ("Proof, 4i-7" below).
 
 Decided by the coordinator, 2026-11-18:
 - The cut in 4i-6a, 4i-6b and 4i-6c as above.
@@ -9783,6 +9784,16 @@ log (step 3). In this order, each step ending the run with the step's name when 
    line `holder-reseal`.
 4. The operation of the proof allows two releases: with one, the reason `stopped` in step 4 would not be unambiguous,
    and 4j-5 needs the second release for generation 2 (16.19, 4j-5).
+
+**Proof, 4i-7.** Run by the operator on 2026-11-23 at 00:12 UTC with `tresor-nachweis.sh --freigabe` (hq) against the
+test instance (the always-on holder on its machine, the host a Linux VM with the integrity report): passed, every
+step, 527 s, one Touch ID; Groundnote `b8269735` on the signer's machine, the holder's machine and the host, unchanged;
+age 1.3.2, age-plugin-se 0.2.1, Secretive 4.0.0, macOS 27.2, Node 24.21.0. The endpoint got the value once, the journal
+has its `release` line, the audit shows `released` with the report, the notifier has `sealed-release`, and no form of
+the value is in `state_dir`, the holder's log or the host's log. After `keyholder stop` the next request is
+`release-denied` with `stopped` and nothing reaches the endpoint; `keyholder resume` while the service runs is refused
+with `sealed-holder-state-busy`. At the end the holder file is byte for byte as before the run, without the `release`
+block, and `release` is `off` after the hello.
 
 **Report spool** (issue #411, decided by the coordinator, 2026-11-20, option A′; lifts w17 and k4). The host gives one
 spawn place per holder (`SpawnBudget`), and the chains, the relay, `verify` and `integrity` run on the plain client
@@ -9917,7 +9928,7 @@ holder file sets `release`; the guide names it for the test instance only.
 
 ### 16.19 Cut of 4j (D444)
 
-**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), 4j-3 built 2026-11-18 ("As built, 4j-3" below), 4j-4 built 2026-11-18 ("As built, 4j-4" below), each proposed for the review; the operator proof 4j-5 is open.** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
+**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), 4j-3 built 2026-11-18 ("As built, 4j-3" below), 4j-4 built 2026-11-18 ("As built, 4j-4" below), each proposed for the review; the operator proof 4j-5 passed with a reservation on 2026-11-24, and the proof of its step 7 is open ("Proof, 4j-5" below).** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
 and the operator proof 4j-5, each sub-PR ending like a sub-PR of 16.13 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its
 docs, a security review before the code review). Read against `b1cd8c02` (the branch of 4j on 4i-6c; 4i-6b and 4i-6c
 not yet on `main`) and `origin/main` with scope migrations up to 0053. Line numbers below are those of this file at
@@ -10104,6 +10115,38 @@ notifier with the log line `holder-reseal`, two releases in the operation for ge
 this order: the service stopped (`reset-state` takes the lock, else `sealed-holder-state-busy`), `reset-state`, the
 service started, `sealed revocations resend`, the service stopped, `keyholder resume`, the service started; the direct
 way of `resend` needs the running holder.
+
+**Proof, 4j-5.** Run by the operator on 2026-11-24 at 02:02 UTC with `tresor-nachweis.sh --neu-versiegeln` (hq) against
+the test instance of 4i-7: passed with a reservation, every step, 986 s; Groundnote `b8269735` on all three machines,
+unchanged, versions as for 4i-7. Steps 1 to 6 and 8 hold as written, except the count of step 4:
+- Generation 2 in standard epoch k + 1 with its map and the hash pin moved. The run took 8 s from start to end for
+  7 values: one of this run and six from earlier runs on the instance, which the run re-seals too. The notifier has
+  `sealed-reseal-started` and `sealed-reseal-ended` with that count, and no form of the value is on either side.
+- Generation 2 verified and released again through the map, with its journal line and the audit `released` with the
+  report.
+- During the stop no run for k + 2; after `resume` and the start both values are in k + 2.
+- At the end the holder file is byte for byte as before the run and `release` is `off`.
+
+Touch ID: the transcript has five Secretive dialogs where four signatures were expected (step 3, step 4, step 6 twice
+for the manifest of k + 2, 11 s apart, and step 7); the second dialog of step 6 is not explained, and the operator
+did not count them. Earlier runs stopped on faults of the script only, fixed in hq:
+- an apostrophe in its SQL;
+- a touch confirmation that timed out with nobody at the machine, which left the holder fresh;
+- an audit read before the report arrived. The report follows the outcome from the holder's report spool, see
+  "Report spool" in 16.18.
+
+**Reservation, step 7.** After `reset-state` both values are without a finding and the first has two maps, but on the
+strength of their `full` rows from before the reset. The run cannot show that the holder in its new state verified
+through the chains the host serves: it had checked both current generations fully before the reset. The host hands a version for checking only while that holder (the same id after
+`reset-state`) has no `full` row for the current generation (`nextVerifyTask`, `src/sealed/attestations.ts`), so after
+the reset neither a check nor a re-seal ran. The tests of 4j-4 cover that path ("also after `reset-state` with the maps
+the host serves").
+
+Assessed by the coordinator, 2026-11-24: the reservation does not close 4j-5, since the path step 7 names never ran on
+the real system. A supplementary run proves it: after step 7, a standard epoch k + 3 is pinned. The holder's run then
+re-seals every standard value of the scope in its new state, the two of step 6 among them, and checks the new
+generation of both fully through the chains the host serves (the first through three maps, the second through two),
+with `sealed_blob_check` rows after the reset. The cost is one more touch confirmation for the manifest of k + 3. Until that run, the check of `docs/release-checklist.md` §2 still finds 4j-5.
 
 **Decided by the coordinator** (2026-11-18):
 
