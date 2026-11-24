@@ -8617,7 +8617,7 @@ head checked only after its signature, two heads per holder and `state_id` (deci
 review; 4i-5 built 2026-11-18 ("As built, 4i-5" below), proposed for the review; 4i-6 cut in 4i-6a to 4i-6c (decided
 by the coordinator, 2026-11-18, "Cut of 4i-6" below); 4i-6a built 2026-11-18 ("As built, 4i-6a" below), proposed for
 the review; 4i-6b built 2026-11-18 ("As built, 4i-6b" below), proposed for the review; 4i-6c built 2026-11-18 ("As
-built, 4i-6c" below), proposed for the review; 4i-7 open.** 4i of 16.14 (release on the
+built, 4i-6c" below), proposed for the review; the operator proof 4i-7 passed on 2026-11-23 ("Proof, 4i-7" below).** 4i of 16.14 (release on the
 always-on holder) is cut into 4i-1 to 4i-6 and the operator proof 4i-7, each sub-PR ending like a sub-PR of 16.13
 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its docs, a security review before the code review). Read against
 `origin/main` `e64e8d94` (4e-2, 4f-1, 4g-1 to 4g-3 and 4h built) and the branch of 4g-4. 4i-1 to 4i-4 may be built
@@ -10118,7 +10118,7 @@ way of `resend` needs the running holder.
 
 **Proof, 4j-5.** Run by the operator on 2026-11-24 at 02:02 UTC with `tresor-nachweis.sh --neu-versiegeln` (hq) against
 the test instance of 4i-7: passed with a reservation, every step, 986 s; Groundnote `b8269735` on all three machines,
-unchanged, versions as for 4i-7. Steps 1 to 6 and 8 hold as written:
+unchanged, versions as for 4i-7. Steps 1 to 6 and 8 hold as written, except the count of step 4:
 - Generation 2 in standard epoch k + 1 with its map and the hash pin moved. The run took 8 s from start to end for
   7 values: one of this run and six from earlier runs on the instance, which the run re-seals too. The notifier has
   `sealed-reseal-started` and `sealed-reseal-ended` with that count, and no form of the value is on either side.
@@ -10127,25 +10127,26 @@ unchanged, versions as for 4i-7. Steps 1 to 6 and 8 hold as written:
 - During the stop no run for k + 2; after `resume` and the start both values are in k + 2.
 - At the end the holder file is byte for byte as before the run and `release` is `off`.
 
-Touch ID: the transcript has five Secretive dialogs where four signatures were expected; the operator did not count
-them. Earlier runs stopped on faults of the script only, fixed in hq:
+Touch ID: the transcript has five Secretive dialogs where four signatures were expected (step 6, step 7, step 9 twice
+for the manifest of k + 2, 11 s apart, and step 10); the second dialog of step 9 is not explained, and the operator
+did not count them. Earlier runs stopped on faults of the script only, fixed in hq:
 - an apostrophe in its SQL;
 - a touch confirmation that timed out with nobody at the machine, which left the holder fresh;
 - an audit read before the report arrived. The report follows the outcome from the holder's report spool, see
   "Report spool" in 16.18.
 
-**Reservation, step 7.** After `reset-state` both values verify and the first has two maps. The run cannot show that
-the holder in its new state took a confirmation through the maps the host serves: it had checked both current
-generations fully before the reset. The host hands a version for checking only while that holder (the same id after
+**Reservation, step 7.** After `reset-state` both values are without a finding and the first has two maps, but on the
+strength of their `full` rows from before the reset. The run cannot show that the holder in its new state verified
+through the chains the host serves: it had checked both current generations fully before the reset. The host hands a version for checking only while that holder (the same id after
 `reset-state`) has no `full` row for the current generation (`nextVerifyTask`, `src/sealed/attestations.ts`), so after
 the reset neither a check nor a re-seal ran. The tests of 4j-4 cover that path ("also after `reset-state` with the maps
 the host serves").
 
-Assessed 2026-11-24 (P-2215): the reservation does not close 4j-5, since the path step 7 names never ran on the real
-system. A supplementary run proves it: after step 7, a standard epoch k + 3 is pinned. The holder's run then re-seals
-both values in its new state, taking each confirmation through the maps the host serves (the first through three), and
-checks both fully, with `sealed_blob_check` rows after the reset. The cost is one more touch confirmation for the
-manifest. Until that run, the check of `docs/release-checklist.md` §2 still finds 4j-5.
+Assessed by the coordinator, 2026-11-24: the reservation does not close 4j-5, since the path step 7 names never ran on
+the real system. A supplementary run proves it: after step 7, a standard epoch k + 3 is pinned. The holder's run then
+re-seals every standard value of the scope in its new state, the two of step 6 among them, and checks the new
+generation of both fully through the chains the host serves (the first through three maps, the second through two),
+with `sealed_blob_check` rows after the reset. The cost is one more touch confirmation for the manifest of k + 3. Until that run, the check of `docs/release-checklist.md` §2 still finds 4j-5.
 
 **Decided by the coordinator** (2026-11-18):
 
