@@ -1,7 +1,7 @@
 import { quoteSupportEffect } from "../../contracts/extraction.js";
 import type { EntryRef } from "../../contracts/kinds.js";
 import type { EntryProposal, ProposalPort, ProposalResult, QualityGatePort, QuoteSupportPort } from "../../contracts/ports.js";
-import type { Db } from "../../db/connection.js";
+import { answerError, type Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
 import { FIRST_MARK, followPair, followSentSightings, type SightingMark, type TrustRerunContext } from "../../decision/policy/trust-refresh.js";
 import { classify } from "../../decision/policy/classify.js";
@@ -420,12 +420,15 @@ export class KindsProposalPort implements ProposalPort {
       const context = this.followContext(parsed.scope);
       recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: context.now });
       // Trigger (b) of §17.5 under decision A, in a savepoint of its own: its failure keeps the judge's paid verdict and
-      // the rest of the pass, as the follow-up of trigger (a) does in the runtime (V9 review R4).
-      try {
-        db.transaction(() => followPair(db, parsed.scope, parsed.id, context))();
-      } catch (error) {
-        context.log.error("trust-follow-up-failed", { scope: parsed.scope, name: error instanceof Error ? error.name : "unknown" });
-      }
+      // the rest of the pass, as the follow-up of trigger (a) does in the runtime (V9 review R4). A failure that cost the
+      // settle its transaction ends it (D482).
+      answerError<unknown>(
+        db,
+        db.transaction(() => followPair(db, parsed.scope, parsed.id, context)),
+        (error) => {
+          context.log.error("trust-follow-up-failed", { scope: parsed.scope, name: error instanceof Error ? error.name : "unknown" });
+        },
+      );
       return this.settledAs(db, parsed.id, result);
     })();
   }

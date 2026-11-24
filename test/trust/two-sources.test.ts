@@ -214,6 +214,33 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     expect(db.prepare("SELECT rule_id, version FROM approval_rerun_adoption").all()).toEqual([{ rule_id: own, version: 3 }]);
   });
 
+  it("D482: a classification that costs the dry run its transaction ends the run; the pair after it is not adopted for real", () => {
+    const c = config();
+    const filler = Array.from({ length: 1500 }, () => "Die Regale im Lager stehen wie immer in zwei langen Reihen.").join("\n");
+    const long = { ...ANNA_MAIL, text: `${QUOTE_A}\nViele Grüße\nAnna\n${filler}` };
+    const first = { ...LIEFERANT_MAIL, text: `Hallo,\n${QUOTE_C}\n${filler}` };
+    const db = scope([first, long, KUNDE_MAIL]);
+    addRule(db, { status: "proposed", statement: "Nägel kommen aus dem Lager Süd.", keywords: [], sourceId: first.id, quote: QUOTE_C, timestampS: null });
+    const own = file(db, c, long, QUOTE_A);
+    const other = file(db, c, KUNDE_MAIL, QUOTE_B);
+    const dry = (): unknown => rerunApproval(db, "acme", context(c), { after: 0, dryRun: true, startedBy: "ops" }).adopted;
+    expect(dry()).toEqual([`rule/${own}@3`]);
+    // Room for the readings of one long mail, not of both: the second write rolls back the dry run and frees the first.
+    const stored = db.pragma("page_count", { simple: true }) as number;
+    db.prepare("DELETE FROM source_reading").run();
+    db.exec("VACUUM");
+    const pages = db.pragma("page_count", { simple: true }) as number;
+    db.pragma(`max_page_count = ${String(pages + Math.floor((stored - pages) * 0.75))}`);
+    let error: unknown;
+    try {
+      dry();
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect([statusOf(db, own), statusOf(db, other), db.prepare("SELECT count(*) FROM decision").pluck().get(), nothingStored(db)]).toEqual(["proposed", "proposed", 0, 0]);
+    expect(error).toMatchObject({ code: "SQLITE_FULL" });
+  });
+
   it("indep-conflict: an open contradicts link to the operator's statement stops the pair (§17.10: a conflict wins)", () => {
     const c = config();
     const db = scope();
@@ -567,5 +594,23 @@ describe("two-sources through the port: the judge's settle is trigger (b) (archi
     expect(db.prepare("SELECT rule_id FROM quote_supported ORDER BY rule_id").pluck().all()).toEqual([own, customer]);
     expect(db.prepare("SELECT count(*) FROM classification WHERE rule_id = ?").pluck().get(customer)).toBe(1);
     expect(nothingStored(db)).toBe(0);
+  });
+
+  it("D482: a follow-up that costs the settle its transaction ends it with its own error, nothing of it stored or logged as a failed follow-up", async () => {
+    const c = config();
+    if (c.approval === undefined) throw new Error("approval missing");
+    const db = scope();
+    const logs: string[] = [];
+    const port = kindsPort({ db, judge: new Supported(), approval: c.approval, feeders: c.feeders, logs });
+    const first = await port.propose(extracted(ANNA_MAIL, QUOTE_A));
+    const second = await port.propose(extracted(KUNDE_MAIL, QUOTE_B));
+    if (first.outcome !== "waiting" || second.outcome !== "waiting") throw new Error("expected both waiting");
+    await port.settle(first.ref, 0);
+    const supported = db.prepare("SELECT count(*) FROM quote_supported").pluck().get();
+    db.exec("CREATE TEMP TRIGGER d482_lose BEFORE INSERT ON corroboration_check BEGIN SELECT RAISE(ROLLBACK, 'forced rollback'); END;");
+    await expect(port.settle(second.ref, 0)).rejects.toThrow("forced rollback");
+    expect(db.prepare("SELECT count(*) FROM quote_supported").pluck().get()).toBe(supported);
+    expect(nothingStored(db)).toBe(0);
+    expect(logs.join("")).not.toContain("trust-follow-up-failed");
   });
 });
