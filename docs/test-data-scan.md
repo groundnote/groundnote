@@ -170,3 +170,45 @@ der Sichtung dieses Berichts. Neu sind nur Funde der Klasse „erfunden“ aus d
 (nur Historie)“ um zwei sank, liegt vermutlich an den Refs: Der Scan liest alle Refs dieses Klons, und Branches, die
 seit dem 18.11. nach dem Merge gelöscht wurden, fehlen darin mit den Versionen, die nur sie trugen. Offen bleibt
 der Blick der Maintainer auf `eval/` und `test/`.
+
+## Nachtrag: Stand vom 2026-11-24
+
+`main` bei `1b0967d7`, mit #389 zusammengeführt; alle Refs dieses Klons (105 Remote-Branches und 440 lokale Branches,
+die mehr Historie tragen als GitHub) und HEAD. Die Sichtung macht die Sitzung; eine menschliche Durchsicht entfällt
+(Entscheidung des Maintainers vom 2026-11-19, Restrisiko angenommen).
+
+- **gitleaks** 8.30.1 über die ganze Historie (`gitleaks git --log-opts=--all --redact`, 1982 Commits): 48 Treffer in
+  27 Commits, alle unter `test/`. Neu gegenüber dem 18.11. sind Stellen in drei Dateien, alle erfunden:
+  `test/trust/support-wiring.ts`:70 (`generic-api-key`, Wert mit `test-key` und Zählfolge),
+  `test/decision/policy/sample.test.ts`:259/264 und `test/trust/sample-ops.test.ts`:89/92 (`github-pat`, Präfix mit
+  Zählfolge und Alphabet, der Test prüft, dass ein Token im Grund abgelehnt wird). `test/ops/cli-json.test.ts` und
+  `test/mcp/sealed-write.test.ts` tauchen nur noch in zwei der drei Commits vom 18.11. auf (Refs gelöscht).
+- **Durchsuch-Skript** über `eval/` und `test/`:
+
+| Art | erfunden (HEAD) | erfunden (nur Historie) | technisch | prüfen (HEAD) | prüfen (nur Historie) |
+|---|---|---|---|---|---|
+| Mailadresse | 795 | 18 | 8 | 6 | 2 |
+| Telefonnummer | 10 | 0 | 0 | 6 | 0 |
+| IBAN | 23 | 1 | 0 | 1 | 2 |
+| Anschrift | 5 | 0 | 0 | 3 | 0 |
+| Name | 118 | 1 | 0 | 17 | 0 |
+
+  Neu in der Klasse „prüfen“ sind sechs Funde an drei Stellen, alle erfunden:
+  `test/decision/policy/digit-run-measurement.test.ts` (`3a8cf682`, Zeilen 68, 86, 88, 91: Angriffsformen aus den
+  Beispiel-IBANs des SWIFT-Registers und der Prüfziffer-Beispiele, zerlegt oder mit Datum vermischt),
+  `test/decision/policy/doubt-scope.test.ts`:39 und `test/decision/policy/doubt-sites.test.ts`:25 (Anschrift einer
+  „Muster Beschläge GmbH“ in Musterstadt). Die übrigen 31 sind die der Sichtung oben.
+- **Durchsuch-Skript über den übrigen Baum** (`--paths` mit `src`, `docs`, `site`, `scripts`, `.github`, `deploy`,
+  `examples`, den Markdown-Dateien im Wurzelordner, `NOTICE`, `licenses`, `assets`), alle Refs: Klasse „prüfen“ sind
+  Fehlalarme (Entscheidungs- und Migrationsnummern wie `D424`, `0006/0007` als Telefonnummer, Beispielnamen in
+  `scripts/scan-test-data.mjs` selbst), die Namen und Adressen der Urheber in Lizenztexten Dritter (`licenses/`,
+  `NOTICE`) und das Impressum der Website in `site/src/legal.json`, das öffentlich sein soll.
+- **Identitäten in der Historie** (`git log --all --format='%an <%ae>%n%cn <%ce>'` und die Trailer
+  `Signed-off-by`): neben der Projektadresse, `users.noreply.github.com`, Dependabot und `noreply@anthropic.com`
+  steht die private Adresse des Maintainers, auf `main` im ersten Commit (`3192cfd3`) und in einer Commit-Nachricht
+  (`2a22c710`), außerhalb von `main` als Autor, Committer oder im `Signed-off-by` in 35 Commits der übrigen 104
+  Remote-Branches und in 612 der 1526 Commits, die von den Köpfen der Pull Requests aus erreichbar sind, aber nicht
+  von `main` (441 `refs/pull/*/head`, die sich nicht selbst löschen lassen). Daten Dritter sind das nicht. Der Maintainer hat am
+  2026-11-24 entschieden, das anzunehmen (E-041): Ein Umschreiben bräuchte einen Force-Push, und die Köpfe der Pull
+  Requests behielten die Adresse trotzdem. `.mailmap` zeigt sie und die der Projektadresse unter der
+  noreply-Adresse von GitHub an, die neue Commits tragen (E-042); die Commits selbst ändert sie nicht.

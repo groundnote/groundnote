@@ -48,13 +48,23 @@ holds the image and the release page until a maintainer approves the run.
 3. In a pull request:
    - set the version in `package.json`, and in `server.json` in the field `version` and in the tag
      of `packages[0].identifier`;
+   - set the image tag and the release tag the quickstarts and install guides name: `README.md` (Quickstart),
+     `site/src/templates.mjs` (`pull`), `docs/guide/quickstart.md` (`:X.Y.Z`, and `"version":"X.Y.Z"` in the
+     `/health` answer of its check) and `docs/guide/install-docker.md` (`vX.Y.Z` in the URL of `image-digest.txt`);
+     `rg -n 'groundnote:[0-9]|download/v[0-9]|"version":"[0-9]' README.md site/src docs/guide` lists them;
    - in `CHANGELOG.md`, move the entries under `[Unreleased]` into a new section
      `## [X.Y.Z] - YYYY-MM-DD` and add its compare link at the bottom. The release notes are read
-     from that section, so the heading has to match the tag;
+     from that section, so the heading has to match the tag. For 0.1.0 the date is the day the
+     repository goes public, which comes after this pull request: the heading stays
+     `## [0.1.0] - YYYY-MM-DD` literally, and on that day a pull request sets the date and moves into
+     the section what was added under `[Unreleased]` since. Until then `release-notes.sh 0.1.0`
+     fails, so the workflow refuses a tag of an undated section;
    - for 0.1.0 only: remove the "unreleased" wording from the badge and the Quickstart and Status
-     sections of `README.md`, from `README.de.md`, and from the Quickstart and Status texts in
-     `site/src/content/`. The Quickstart can then use the published image.
-4. After the merge, tag the merge commit and push the tag. Once the repository is public, only
+     sections of `README.md`, from `README.de.md`, from the Quickstart and Status texts in
+     `site/src/content/`, and "no published image" from `docs/guide/` and `llms.txt`. The quickstarts can then use
+     the published image, and a production install starts it by its digest.
+4. After the merge, tag the merge commit and push the tag (for 0.1.0 the merge commit of the pull
+   request that dates the changelog). Once the repository is public, only
    someone with the admin role on the repository can push a `v*` tag (ruleset
    `release-tag-creation`); for anyone else the push is refused, and nothing is released:
 

@@ -49,8 +49,8 @@ Run `groundnote backup nightly` from a timer; restores are checked by a probe. A
 not count. See [Backup, restore, upgrade](backup-restore-upgrade.md).
 
 **How do I upgrade?**
-Back up first, then replace the image or build and restart. Read the changelog for breaking changes before you do,
-for example changed defaults in `[Unreleased]`. See [Backup, restore, upgrade](backup-restore-upgrade.md).
+Back up first, then pull the new release's image by its digest (bare metal: build) and restart. Read the changelog for breaking changes before you do,
+for example changed defaults in the release's section. See [Backup, restore, upgrade](backup-restore-upgrade.md).
 
 ## Features
 
