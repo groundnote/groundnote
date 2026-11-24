@@ -198,14 +198,17 @@ rolls the page back as before). A held proposal whose
 patterns name `contra-duplicate` counts once. An original stands now: a confirmed rule valid today (`valid_from`,
 `valid_until`, `expires_on`) or an open proposal older in `rule.seq`, neither it nor its source erased, no settled commitment or question. `same`
 (`sameStatementKey`: kind, the key of D437, wording, relations, expiry, `applies_when` and every proposed field of the
-details equal), read from one index of the scope, so a group of any size is seen whole; where there is none, `similar`
+details equal), read from one index of the scope, the confirmed ones first, so a confirmed original is found in a group of
+any size, then the older open ones, at most 50 heads a proposal (`SAME_HEADS`); where there is none, `similar`
 (coverage of 0.8 or equal wording in the duplicate search, read to 50 heads instead of its three; a search that had more
 counts in `truncated` beside its verdict). Each by its best original, `confirmed` before `open`, or `excluded` with the first reason:
 `none|conflict-pattern` (`contra-overlap`, `contra-supersedes`, `contra-key` or a set `supersedes`), `none|no-original`,
 `none|unread` (the read failed; a failure that rolls back the transaction of the run ends the run), and after `same|` or `similar|`: `commitment-due`, `person-ask` (a person asked about it
 or dismissed an ask), `open-conflict` (architecture.md §17.2), `foreign-original` (the only original is open and not
 internal, the proposal is internal), `held-original` (the only original is open and another exception than its own
-duplicate holds it). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
+duplicate holds it), `unchecked` (no head read was fit and a bound left one unread or unclassified, which may be fit:
+`SAME_HEADS`, or the 400 open heads a page classifies at most, `HEAD_CLASSIFICATIONS`, `same` and `similar` together; never
+counted as `same` or `similar`). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
 `commitment-due` and `person-ask` (`volume.excluded`). `union` counts each proposal once over both, for `same` alone or
 `same` with `similar` (`duplicate`), and for `volume` first or any. A proposal held with the pair's classification
 (`two-sources`, partner excluded) counts under that one. `similar` is an upper bound: likeness is not transitive, so a

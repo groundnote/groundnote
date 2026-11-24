@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import type { Db } from "../../../src/db/connection.js";
 import { decide } from "../../../src/decision/decide.js";
 import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
 import type { Classification } from "../../../src/decision/policy/classify.js";
-import { countDuplicates, noDuplicates, SIMILAR_CANDIDATES } from "../../../src/decision/policy/duplicate-measure.js";
+import { countDuplicates, duplicatePage, HEAD_CLASSIFICATIONS, noDuplicates, SAME_HEADS, SIMILAR_CANDIDATES } from "../../../src/decision/policy/duplicate-measure.js";
 import { intake } from "../../../src/decision/policy/intake.js";
+import type * as Refresh from "../../../src/decision/policy/trust-refresh.js";
 import { classifyRow, TRUST_RERUN_LIMIT } from "../../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../../src/domain/kinds/proposal-port.js";
 import { sameStatementKey, statementKey } from "../../../src/domain/kinds/same-statement.js";
@@ -26,6 +27,12 @@ import { closeStores, NOW, openStores, tempDir, type Stores } from "../../suppor
 import { tombstone } from "../../support/redaction.js";
 
 // The measurement of held duplicates and `volume` (D481): counts of the approval rerun, no effect. Invented data.
+
+// The real classification, its calls counted for the bounds.
+vi.mock("../../../src/decision/policy/trust-refresh.js", async (original) => {
+  const actual = await original<typeof Refresh>();
+  return { ...actual, classifyRow: vi.fn(actual.classifyRow) };
+});
 
 const SETTINGS = searchSettings(parseConfig(validConfig()));
 const MAIL = "mail:<abc@example.org>";
@@ -95,7 +102,7 @@ const row = (db: Db, id: string): StoredRow & { seq: number } =>
 function counted(db: Db, id: string, change: Partial<Classification> = {}): HeldDuplicates {
   const counts = noDuplicates();
   const current = row(db, id);
-  countDuplicates(db, current, { ...classifyRow(db, "acme", current, READING, []), ...change }, counts, { scope: "acme", context: READING, heads: new Map() });
+  countDuplicates(db, current, { ...classifyRow(db, "acme", current, READING, []), ...change }, counts, duplicatePage("acme", READING));
   return HeldDuplicates.parse(counts);
 }
 
@@ -156,7 +163,7 @@ describe("held duplicates (D481)", () => {
     const reading = JSON.stringify({ context: null, questions: null, applies_when: { value: "Nur im Dezember und nur im Lager Nord.", origin: "person" } });
     const current = { ...row(db, second), reading };
     const counts = noDuplicates();
-    countDuplicates(db, current, classifyRow(db, "acme", current, READING, []), counts, { scope: "acme", context: READING, heads: new Map() });
+    countDuplicates(db, current, classifyRow(db, "acme", current, READING, []), counts, duplicatePage("acme", READING));
     expect(row(db, first).status).toBe("proposed");
     expect([counts.same.open, counts.similar.open]).toEqual([0, 1]);
   });
@@ -374,10 +381,98 @@ describe("held duplicates (D481)", () => {
     const logs: string[] = [];
     const broken = { ...READING, search: { ...SETTINGS, zone: "No/Zone" }, log: jsonLogger((line) => logs.push(line), () => NOW) };
     const current = row(db, second);
-    countDuplicates(db, current, classifyRow(db, "acme", current, READING, []), counts, { scope: "acme", context: broken, heads: new Map() });
+    countDuplicates(db, current, classifyRow(db, "acme", current, READING, []), counts, duplicatePage("acme", broken));
     expect(counts.excluded).toEqual({ "none|unread": 1 });
     expect(logs.join("")).toContain("duplicate-measure-error");
     expect(logs.join("")).not.toContain("Haken");
+  });
+});
+
+describe("the bounds of the measurement (D481)", () => {
+  const FOREIGN = "mail:<fremd@example.com>";
+  const said = (db: Db, statement: string, sourceId: string, status: "proposed" | "confirmed" = "proposed"): string =>
+    addRule(db, { status, statement, sourceId, quote: LINE, timestampS: null });
+  const crowd = (db: Db, statement: string, size: number): string[] => Array.from({ length: size }, () => said(db, statement, FOREIGN));
+
+  function foreignScope(): Db {
+    const db = scope();
+    store(db, FOREIGN, LINE, false);
+    return db;
+  }
+
+  /** Counts `id` as an internal proposal held as a duplicate and returns the classifications it cost. */
+  function measure(db: Db, id: string, counts: HeldDuplicates, page = duplicatePage("acme", READING)): number {
+    const held = { ...classifyRow(db, "acme", row(db, id), READING, []), exceptions: ["contradiction" as const], patterns: ["contra-duplicate"] };
+    expect(held.sender).toBe("internal");
+    vi.mocked(classifyRow).mockClear();
+    countDuplicates(db, row(db, id), held, counts, page);
+    HeldDuplicates.parse(counts);
+    return vi.mocked(classifyRow).mock.calls.length;
+  }
+
+  it("a confirmed original after more open heads than one proposal reads is found, at no classification", () => {
+    const db = foreignScope();
+    crowd(db, STATEMENT, SAME_HEADS + 10);
+    said(db, STATEMENT, MAIL, "confirmed");
+    const counts = noDuplicates();
+    expect(measure(db, said(db, STATEMENT, MAIL), counts)).toBe(0);
+    expect(counts).toEqual({ ...noDuplicates(), same: { confirmed: 1, open: 0 }, union: UNION });
+  });
+
+  it("an original adopted earlier in the page is read before the open heads, though the index lists it as open", () => {
+    const db = foreignScope();
+    crowd(db, STATEMENT, SAME_HEADS + 10);
+    const adopted = said(db, STATEMENT, MAIL);
+    const last = said(db, STATEMENT, MAIL);
+    const page = duplicatePage("acme", READING);
+    measure(db, last, noDuplicates(), page);
+    expect(decide(db, adopted, { decision: "confirm", version: 1 }, PERSON).ok).toBe(true);
+    page.adopted.add(adopted);
+    const counts = noDuplicates();
+    expect(measure(db, last, counts, page)).toBe(0);
+    expect(counts.same).toEqual({ confirmed: 1, open: 0 });
+  });
+
+  it.each([
+    ["the last head it reads is an original", SAME_HEADS - 1, { same: { confirmed: 0, open: 1 }, excluded: {} }],
+    ["one it does not read is visible as unchecked, not as an original", SAME_HEADS, { same: { confirmed: 0, open: 0 }, excluded: { "same|unchecked": 1 } }],
+  ])("the bound per proposal: %s", (_, before, expected) => {
+    const db = foreignScope();
+    crowd(db, STATEMENT, before);
+    said(db, STATEMENT, MAIL);
+    const counts = noDuplicates();
+    expect(measure(db, said(db, STATEMENT, MAIL), counts)).toBe(SAME_HEADS);
+    expect(counts).toMatchObject({ ...expected, similar: { confirmed: 0, open: 0 } });
+  });
+
+  it("the bound per page: no more classifications, what stays unchecked is counted as such, confirmed and classified heads still decide", () => {
+    const db = foreignScope();
+    const groups = HEAD_CLASSIFICATIONS / SAME_HEADS;
+    const statements = Array.from({ length: groups }, (_, i) => `Regal ${String(i)} im Lager Süd nachfüllen.`);
+    for (const statement of statements) crowd(db, statement, SAME_HEADS);
+    const rows = statements.map((statement) => said(db, statement, MAIL));
+    const open = said(db, STATEMENT, MAIL);
+    const equal = said(db, STATEMENT, MAIL);
+    const similar = said(db, "Vor Bestellungen schwarzer Haken die Lieferzeit nicht abfragen.", MAIL);
+    const confirmed = "Nägel kommen aus dem Lager Nord.";
+    said(db, confirmed, MAIL, "confirmed");
+    const behindConfirmed = said(db, confirmed, MAIL);
+    const page = duplicatePage("acme", READING);
+    const counts = noDuplicates();
+    expect(rows.reduce((sum, id) => sum + measure(db, id, counts, page), 0)).toBe(HEAD_CLASSIFICATIONS);
+    expect(counts.excluded).toEqual({ "same|foreign-original": groups });
+    for (const id of [equal, similar, behindConfirmed, rows[0] ?? ""]) expect(measure(db, id, counts, page), id).toBe(0);
+    expect(counts).toMatchObject({
+      same: { confirmed: 1, open: 0 },
+      similar: { confirmed: 0, open: 0 },
+      excluded: { "same|foreign-original": groups + 1, "same|unchecked": 1, "similar|unchecked": 1 },
+    });
+    expect(row(db, open).status).toBe("proposed");
+    // A page of its own checks them.
+    const fresh = noDuplicates();
+    measure(db, equal, fresh);
+    measure(db, similar, fresh);
+    expect([fresh.same.open, fresh.similar.open]).toEqual([1, 1]);
   });
 });
 
@@ -423,7 +518,7 @@ describe("volume and the union (D481)", () => {
     const classification = classifyRow(db, "acme", row(db, second), READING, []);
     db.prepare("DELETE FROM source_reading WHERE source_id = ?").run(other);
     const counted = noDuplicates();
-    countDuplicates(db, row(db, second), classification, counted, { scope: "acme", context: READING, heads: new Map() });
+    countDuplicates(db, row(db, second), classification, counted, duplicatePage("acme", READING));
     expect(counted.same.open).toBe(1);
     expect(db.prepare("SELECT count(*) FROM source_reading WHERE source_id = ?").pluck().get(other)).toBe(0);
   });

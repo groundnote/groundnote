@@ -5,11 +5,11 @@ import { RuleRef, ScopeName } from "../domain/schemas.js";
 const Count = z.number().int().nonnegative();
 const Some = z.number().int().positive();
 
-/** Why a held duplicate is out of the measurement's duplicates (D481): what its head is, and the first reason. */
+/** Why a held duplicate is out of the measurement's duplicates (D481): what its head is, and the first reason; `unchecked` where a bound left a head unread or unclassified and no other was fit. */
 export const DUPLICATE_EXCLUSIONS = [
   "none|conflict-pattern", "none|no-original", "none|unread",
-  "same|commitment-due", "same|person-ask", "same|open-conflict", "same|foreign-original", "same|held-original",
-  "similar|commitment-due", "similar|person-ask", "similar|open-conflict", "similar|foreign-original", "similar|held-original",
+  "same|commitment-due", "same|person-ask", "same|open-conflict", "same|foreign-original", "same|held-original", "same|unchecked",
+  "similar|commitment-due", "similar|person-ask", "similar|open-conflict", "similar|foreign-original", "similar|held-original", "similar|unchecked",
 ] as const;
 export type DuplicateExclusion = (typeof DUPLICATE_EXCLUSIONS)[number];
 

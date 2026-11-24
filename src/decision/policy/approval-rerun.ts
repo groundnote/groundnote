@@ -5,7 +5,7 @@ import { sourceKindOf } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
 import type { Classification, ClassifiedRead, DoubtId } from "./classify.js";
-import { countDuplicates, noDuplicates, type DuplicatePage } from "./duplicate-measure.js";
+import { countDuplicates, duplicatePage, noDuplicates } from "./duplicate-measure.js";
 import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys, type DoubtSites } from "./doubt-sites.js";
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
@@ -79,7 +79,7 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     next_after: null,
   };
   const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
-  const duplicates: DuplicatePage = { scope, context, heads: new Map() };
+  const duplicates = duplicatePage(scope, context);
   const rows = openProposals(db, request.after, null);
   const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
@@ -122,6 +122,7 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
       continue;
     }
     answer.adopted.push(outcome.ref);
+    duplicates.adopted.add(outcome.adoption.ruleId);
     answer.adopted_by[outcome.adoption.basis] = (answer.adopted_by[outcome.adoption.basis] ?? 0) + 1;
   }
   if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });

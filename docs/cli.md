@@ -360,8 +360,8 @@ counts what a candidate for `r18` would change (`would_free`: no text would rais
 two letters; `would_leave_no_exception`: of these, those left without any exception). The candidate is measured, never
 applied: the classification stays `r17`. Field names and counts only. `held_duplicates` measures duplicates and `volume`
 for a standing discard policy and applies nothing (D481, approval-modes.md §2): `same` and `similar` per original
-(`confirmed`, `open`), `excluded` per reason (`same|person-ask`, `none|no-original` …), `truncated`, `volume` (`first`, `any`,
-`excluded`) and `union`, each proposal once. Without `--json` these are the lines `now held
+(`confirmed`, `open`), `excluded` per reason (`same|person-ask`, `none|no-original` …; `same|unchecked` and `similar|unchecked` where a bound left a
+head unchecked), `truncated`, `volume` (`first`, `any`, `excluded`) and `union`, each proposal once. Without `--json` these are the lines `now held
 <n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>`, `now held <n>: doubt site <key>`,
 `now held <n>: exceptions <set>`, `now held <n>: digit-run rule <rule>`, `now held <n>: digit-run field <field>`,
 `measured <n>: duplicate|volume|union <key>` (only counts above 0) and
