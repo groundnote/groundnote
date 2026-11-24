@@ -67,6 +67,9 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   // D470: the rejudge's answers per source version and its runs; a rule id, enums, counts and times, no text.
   quote_rejudge: ["rule_id", "window_from", "verdict", "judged_at"],
   quote_rejudge_run: ["finished_at", "halted"],
+  // D479: the sample judge's judgements and runs; a rule id, enums, positions, counts and times, never the model's text.
+  auto_sample_judgement: ["rule_id", "verdict", "reason", "evidence_field", "judged_at"],
+  auto_sample_judge_run: ["finished_at", "halted"],
   secret_finding: ["source_id", "ruleset", "patterns", "grant_id", "channel", "found_at"],
   redaction: ["id", "target", "category", "decided_by", "decided_by_identity", "redacted_at"],
   redaction_seal: [],

@@ -503,6 +503,12 @@ Scope 0069 (D470) adds the approval rejudge: `quote_rejudge` (each answer of the
 rule version and source version, one answer other than `failed` final per pair by the unique index
 `quote_rejudge_final`) and `quote_rejudge_run` (one row per finished run with its counts and halt), both append-only by
 trigger, ids, enums, counts and times only, approval-modes.md §2.
+Scope 0070 (D479) adds the sample judge, which only measures: `auto_sample_judgement` (per item of the weekly sample
+its class, fixed reason and, for `advert` and a `wrong` other than `not-stated`, the evidence as a position in the judged
+source version (text, sender, title or date), one
+judgement other than `failed` final per item by `auto_sample_judgement_final`) and `auto_sample_judge_run` (one row
+per finished run with its counts and halt), both append-only by trigger, single writer
+`src/decision/policy/sample-judge.ts`, not wired yet; `brakeOf` reads neither, approval-modes.md M10 and §7.
 
 **Source versions** (`migrations/scope/0008-feeders.ts`, feeders.md §5; 0006 redaction and 0007 structure adoption
 run before it, 0009 agent UX after it): `source` is rebuilt for kind `chat` from its stored DDL, keeping every trigger

@@ -230,6 +230,11 @@ function seedApprovalRerun(db: Db): void {
   // The weekly sample of scope 0067 (D458) drew that adoption; a person released a brake.
   const sample = insert(db, "auto_sample", { week: "2026-W45", drawn_at: AT, population: 1, size: 10 });
   insert(db, "auto_sample_item", { sample_id: Number(sample.lastInsertRowid), rule_id: "acme-0005", version: 3, decision_id: Number(decision.lastInsertRowid) });
+  // The sample judge of scope 0070 (D479) found it an advert, with the evidence as a position in the mail, and its run.
+  insert(db, "auto_sample_judgement", {
+    sample_id: Number(sample.lastInsertRowid), rule_id: "acme-0005", source_version: 1, verdict: "advert", reason: "circular", evidence_field: "text", evidence_segment: null, evidence_start: 0, evidence_end: 24, judged_at: AT,
+  });
+  insert(db, "auto_sample_judge_run", { finished_at: AT, examined: 1, judged: 1, failed: 0, halted: null });
   insert(db, "sample_brake_release", { released_at: AT, released_by: "person:1", released_by_identity: "anna@example.org", reason: "settings checked" });
   seedDiscardPolicy(db);
 }
