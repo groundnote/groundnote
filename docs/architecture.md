@@ -10127,8 +10127,8 @@ unchanged, versions as for 4i-7. Steps 1 to 6 and 8 hold as written, except the 
 - During the stop no run for k + 2; after `resume` and the start both values are in k + 2.
 - At the end the holder file is byte for byte as before the run and `release` is `off`.
 
-Touch ID: the transcript has five Secretive dialogs where four signatures were expected (step 6, step 7, step 9 twice
-for the manifest of k + 2, 11 s apart, and step 10); the second dialog of step 9 is not explained, and the operator
+Touch ID: the transcript has five Secretive dialogs where four signatures were expected (step 3, step 4, step 6 twice
+for the manifest of k + 2, 11 s apart, and step 7); the second dialog of step 6 is not explained, and the operator
 did not count them. Earlier runs stopped on faults of the script only, fixed in hq:
 - an apostrophe in its SQL;
 - a touch confirmation that timed out with nobody at the machine, which left the holder fresh;
