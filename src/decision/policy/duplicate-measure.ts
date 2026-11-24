@@ -25,16 +25,17 @@ import { classifyRow, SOURCE_NOT_REDACTED, TRUST_RERUN_LIMIT, type PairReading }
 export const SIMILAR_CANDIDATES = 50;
 
 /**
- * Heads with the same statement one proposal reads at most. The confirmed ones come first, so the bound only cuts older
- * open ones; the first fit one decides, so it matters only where all read before are unfit. Many equal sources must not
- * make the synchronous page long (security review of D481). What it leaves unread counts as `same|unchecked`.
+ * Heads with the same statement one proposal reads at most. The confirmed ones come first, then the older open ones by
+ * `rule.seq`, so the bound cuts the youngest of these; the first fit one decides, so it matters only where all read before
+ * are unfit. Many equal sources must not make the synchronous page long (security review of D481). What it leaves unread
+ * counts as `same|unchecked`.
  */
 export const SAME_HEADS = 50;
 
 /**
- * Open heads one page classifies at most, for `same` and `similar` together: two per proposal of the page, so the
- * measurement costs at most twice the classifications the page makes itself. A head classified before in the page is free,
- * a confirmed one needs none. What it leaves unclassified is never an original (`same|unchecked`, `similar|unchecked`).
+ * Open heads one page classifies at most, for `same` and `similar` together: two per proposal of a full page, a fixed
+ * number, so a page with fewer proposals may classify more heads than that for each. A head classified before in the page
+ * is free, a confirmed one needs none. What it leaves unclassified is never an original (`same|unchecked`, `similar|unchecked`).
  */
 export const HEAD_CLASSIFICATIONS = 2 * TRUST_RERUN_LIMIT;
 

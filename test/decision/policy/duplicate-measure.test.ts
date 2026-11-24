@@ -433,6 +433,46 @@ describe("the bounds of the measurement (D481)", () => {
     expect(counts.same).toEqual({ confirmed: 1, open: 0 });
   });
 
+  it("more confirmed heads that are not valid today than one proposal reads do not displace a valid one", () => {
+    const db = scope();
+    for (let i = 0; i < SAME_HEADS + 10; i += 1) addRule(db, { status: "confirmed", statement: STATEMENT, sourceId: MAIL, quote: LINE, timestampS: null, validFrom: "2030-01-01" });
+    said(db, STATEMENT, MAIL, "confirmed");
+    const counts = noDuplicates();
+    expect(measure(db, said(db, STATEMENT, MAIL), counts)).toBe(0);
+    expect(counts).toEqual({ ...noDuplicates(), same: { confirmed: 1, open: 0 }, union: UNION });
+  });
+
+  it("more settled commitments than one proposal reads do not displace one that is owed", () => {
+    const db = scope();
+    const debtor = `entity/${seedEntity(db, { name: "Einkauf", type: "department" })}`;
+    const promise = (status: "proposed" | "confirmed", state: "open" | "done"): string =>
+      addRule(db, { status, kind: "commitment", statement: STATEMENT, sourceId: MAIL, quote: LINE, timestampS: null, details: { debtor, creditor: null, due: "none", due_basis: "stated", state } });
+    for (let i = 0; i < SAME_HEADS + 10; i += 1) promise("confirmed", "done");
+    promise("confirmed", "open");
+    const counts = noDuplicates();
+    expect(measure(db, promise("proposed", "open"), counts)).toBe(0);
+    expect(counts).toEqual({ ...noDuplicates(), same: { confirmed: 1, open: 0 }, union: UNION });
+  });
+
+  it("the rerun names what it adopts: a later duplicate finds it behind more open heads than it reads, in the dry run as in the real one", () => {
+    const db = foreignScope();
+    // The crowd is held first and builds the index. The original's rare keywords lead its own duplicate query to three
+    // other rules, each with some of them, so it does not meet the crowd and the run adopts it; the later one has none.
+    crowd(db, STATEMENT, SAME_HEADS + 10);
+    const others = ["Zinkblech, Dachrinne, Fallrohr, Schneefang", "Kehlblech, Traufe, Ziegel, Latten", "Mörtel, Estrich, Kelle, Zement"];
+    const keywords = others.flatMap((words) => words.split(", "));
+    for (const words of others) addRule(db, { status: "confirmed", statement: `${words} liegen bereit.`, keywords: [], sourceId: MAIL, quote: LINE, timestampS: null });
+    const original = filed(db, { keywords });
+    const later = filed(db);
+    const approval = ApprovalConfig.parse({ ...MANUAL, mode: "autonomous" });
+    const dry = run(db, { dryRun: true, approval });
+    expect(dry.adopted).toEqual([`rule/${original}@3`]);
+    expect(dry.held_duplicates.same.confirmed).toBe(1);
+    const real = run(db, { approval });
+    expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
+    expect([row(db, original).status, row(db, later).status]).toEqual(["confirmed", "proposed"]);
+  });
+
   it.each([
     ["the last head it reads is an original", SAME_HEADS - 1, { same: { confirmed: 0, open: 1 }, excluded: {} }],
     ["one it does not read is visible as unchecked, not as an original", SAME_HEADS, { same: { confirmed: 0, open: 0 }, excluded: { "same|unchecked": 1 } }],

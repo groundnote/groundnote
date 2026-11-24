@@ -5,7 +5,11 @@ import { RuleRef, ScopeName } from "../domain/schemas.js";
 const Count = z.number().int().nonnegative();
 const Some = z.number().int().positive();
 
-/** Why a held duplicate is out of the measurement's duplicates (D481): what its head is, and the first reason; `unchecked` where a bound left a head unread or unclassified and no other was fit. */
+/**
+ * Why a held duplicate is out of the measurement's duplicates (D481): what its head is, and the first reason; `unchecked`
+ * where `SAME_HEADS` left a head unread or `HEAD_CLASSIFICATIONS` one unclassified and no other was fit. The bound
+ * `SIMILAR_CANDIDATES` is no reason here, it counts in `truncated`.
+ */
 export const DUPLICATE_EXCLUSIONS = [
   "none|conflict-pattern", "none|no-original", "none|unread",
   "same|commitment-due", "same|person-ask", "same|open-conflict", "same|foreign-original", "same|held-original", "same|unchecked",
