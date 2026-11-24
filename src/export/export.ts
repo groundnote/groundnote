@@ -23,6 +23,7 @@ export const EXPORTED_TABLES: readonly string[] = [
   "trust_ask", "source_sighting", "quote_supported", "corroboration_check", "approval_rerun", "approval_rerun_adoption",
   "auto_sample", "auto_sample_item", "sample_brake_release", "discard_policy", "discard_policy_withdrawal", "discard_policy_attestation",
   "discard_policy_member", "discard_policy_revocation", "discard_policy_run", "discard_policy_rejection", "quote_rejudge", "quote_rejudge_run",
+  "auto_sample_judgement", "auto_sample_judge_run",
 ];
 
 /**
