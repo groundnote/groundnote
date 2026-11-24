@@ -170,9 +170,9 @@ export default {
   },
   quickstart: {
     heading: "Schnellstart",
-    intro: `Vor dem ersten Release gibt es kein veröffentlichtes Image, du baust es also aus dem Repository. Das läuft im Dev-Token-Modus, der nur für deinen eigenen Rechner gedacht ist. Gib den Port in diesem Modus nie auf einer öffentlichen Schnittstelle frei.`,
+    intro: `Das startet das veröffentlichte Image im Dev-Token-Modus, der nur für deinen eigenen Rechner gedacht ist. Gib den Port in diesem Modus nie auf einer öffentlichen Schnittstelle frei.`,
     steps: [
-      { title: "Image bauen", code: "clone" },
+      { title: "Image holen", code: "pull" },
       {
         title: "Starten",
         text: `Lege eine <code>groundnote.json</code> mit einem Bereich an und starte den Container im Dev-Token-Modus, nur auf <code>127.0.0.1</code> freigegeben.`,
@@ -187,7 +187,7 @@ export default {
   },
   status: {
     heading: "Stand",
-    intro: "Groundnote steht am Anfang und ist noch nicht veröffentlicht. Die API kann sich noch ändern.",
+    intro: "Groundnote steht am Anfang. Die API kann sich noch ändern.",
     builtTitle: "Gebaut",
     built: [
       "Suchstufen a, b (lokale Embeddings) und c (JEV-Prüfer mit Monatsdeckel)",

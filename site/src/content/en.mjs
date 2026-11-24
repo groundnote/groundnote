@@ -170,9 +170,9 @@ export default {
   },
   quickstart: {
     heading: "Quickstart",
-    intro: `There is no published image before the first release, so you build it from the repository. This runs in dev-token mode, which is meant for your own machine only. Never publish the port on a public interface in this mode.`,
+    intro: `This runs the published image in dev-token mode, which is meant for your own machine only. Never publish the port on a public interface in this mode.`,
     steps: [
-      { title: "Build the image", code: "clone" },
+      { title: "Pull the image", code: "pull" },
       {
         title: "Start it",
         text: `Write a <code>groundnote.json</code> with one scope and start the container in dev-token mode, published on <code>127.0.0.1</code> only.`,
@@ -187,7 +187,7 @@ export default {
   },
   status: {
     heading: "Status",
-    intro: "Groundnote is early and unreleased, and the API may still change.",
+    intro: "Groundnote is early, and the API may still change.",
     builtTitle: "Built",
     built: [
       "Search stages a, b (local embeddings) and c (JEV reranker with a monthly cap)",
