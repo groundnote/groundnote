@@ -1471,6 +1471,12 @@ switch off reproduces the original single-index contract (D70).
    expired ×0.5, not yet valid ×0.8, proposed ×0.95, small bonus for recent `valid_from`. Top 200
    by fused value, ties by `seq`. **`rank.a` = the fusion value**, rounded to 4 decimals (higher
    is better); it is comparable within one search, not across searches or scopes.
+   **Date of the query** (D483, `search/query-dates.ts`): when `text` names a day (`16. Oktober`,
+   `October 16`, `16.10.`, `2026-10-16`) or, without a day, a month (`im Oktober`, full name only),
+   German or English, a day or month without a year being the latest one not after the target day,
+   the order of the pool (the fusion value, or the RRF value when stage b ran) multiplies a
+   candidate whose `said_at`, as a calendar day in `config.zone`, lies in such a window by 1.25.
+   `rank.a` and `rank.rrf` stay unweighted; without a date in `text` the order is unchanged.
 5. **Filter.** Validity is by dates, not only by status. Target day = `as_of` if given, else today
    (date in `config.zone` from the injected clock). A `confirmed` or `superseded` version passes
    if it is in force on the target day: `valid_from ≤ day < coalesce(valid_until, '9999-12-31')`.
