@@ -202,7 +202,8 @@ so the sessions of this guide come again, each with `"via":"journal"`). Your hea
 within a minute. Right after the restart of journald above, the service may miss its first test line: then your fail
 check also gets `"reason":"canary-missing"`, and the first ping comes with the next test line, after about 5 minutes.
 That is a false alarm of this release, not a lost session. `sudo cat
-/var/lib/groundnote-integrity/root-watch/status.json` shows `"state":"ok"` and `"storage":"persistent"`.
+/var/lib/groundnote-integrity/root-watch/status.json` shows `"state":"ok"` and `"storage":"persistent"`; after a missed
+first test line it shows `"state":"canary-missing"` until the next one comes back.
 
 **Check:** `sudo -k; sudo true` gives a finding with `"via":"hook"` before the prompt and one with `"via":"journal"`
 within seconds. `sudo systemctl stop groundnote-root-watch` is refused. `sudo systemctl kill -s KILL

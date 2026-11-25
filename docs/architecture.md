@@ -5015,8 +5015,9 @@ MacBook with a CA of its own, reachable only from the VM's network. Passed with 
   and the journal service, which ended in `{"state":"ok","storage":"persistent"}`.
 - A root session over SSH with a key, over `sudo` from the account `gn` and at the VM's serial console (getty, PAM
   service `login`): each time the hook's push came before the shell's first output (55 ms, 49 ms and 14 ms before it),
-  and the journal service's push within a second after the hook (294 ms, 383 ms, 339 ms). The SSH push names the key's
-  fingerprint as `ssh-keygen -lf` prints it; the `sudo` push has `from_account` `gn`, the journal's `from_uid` 1000.
+  and the journal service's push within a second after the hook (294 ms, 383 ms, 339 ms). The hook's SSH push names the
+  key's fingerprint as `ssh-keygen -lf` prints it; the `sudo` push has `from_account` `gn`, the journal's `from_uid`
+  1000.
 - The notifier held by `SIGSTOP`: the login took 2.2 s, two findings stayed in the spool, and the retry timer delivered
   both after 105 s without a new root session; the spool was empty after it.
 - No payload holds a command; each way has exactly the fields of the contract. `systemctl stop` of the journal
@@ -5028,15 +5029,15 @@ MacBook with a CA of its own, reachable only from the VM's network. Passed with 
 installation, in its second cycle; the guide said within a minute. The VM's journal holds the canary line without
 `_SYSTEMD_UNIT`: the service sends it through `logger`, which exits at once, and journald, restarted shortly before
 by the guide's step, did not attribute the line to the unit, so the service did not count it (point 4 of the cut of
-4f-2b in 16.16) and reported `canary-missing`. A run earlier the same day showed the same, one second after
-journald's restart.
+4f-2b in 16.16) and reported `canary-missing`. A run earlier the same day showed the same, shortly after
+journald's restart as well.
 
 Assessed by the orchestrator, 2026-11-25: the reservation does not hold back 0.1.0, and the attribution of the canary
 follows the release. The miss errs on the loud side: a finding `canary-missing` at the fail URL and a ping one cycle
 late, so the dead-man check sees the service as late, never as healthy when it is not. It touches nothing a root
 session is reported by: the hook and the session lines in the journal are counted on their own fields, not on the
-canary, and in the run every session arrived both ways. The next canary, five minutes later, came back and cleared
-the state. What is left is a false alarm right after the installation, now named in the guide's step for the service,
+canary, and in the run each of the three test sessions arrived both ways. The next canary, five minutes later, came
+back and cleared the state. What is left is a false alarm right after the installation, now named in the guide's step for the service,
 and the same false alarm wherever journald lags behind a `logger` that has already exited, such as under heavy load;
 it costs an alert, not a session. Not covered by this run: the points of the operator's VM proof for 4f-2b-1 (16.16,
 "As built, 4f-2b-1", point 8), RHEL 9 among them.
