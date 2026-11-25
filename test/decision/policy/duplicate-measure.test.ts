@@ -267,7 +267,7 @@ describe("held duplicates (D481)", () => {
     const pages = db.pragma("page_count", { simple: true }) as number;
     db.pragma(`max_page_count = ${String(pages + 30)}`);
     const decisions = db.prepare("SELECT count(*) FROM decision").pluck().get();
-    expect(() => run(db, { dryRun: true, approval: config, after: row(db, original).seq })).toThrow(/lost the transaction/);
+    expect(() => run(db, { dryRun: true, approval: config, after: row(db, original).seq })).toThrow(expect.objectContaining({ code: "SQLITE_FULL" }));
     expect(row(db, later).status).toBe("proposed");
     expect(db.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(decisions);
   });

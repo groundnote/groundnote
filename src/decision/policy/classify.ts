@@ -8,7 +8,7 @@ import {
   type MandatoryException,
   type SensitiveClass,
 } from "../../config/approval.js";
-import type { Db } from "../../db/connection.js";
+import { answerError, type Db } from "../../db/connection.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
 import { quoteSupportLifted } from "../../domain/quote-rejudge.js";
@@ -808,14 +808,10 @@ const CLASSIFIER_ERROR: Classification = {
 
 /**
  * Any error is the doubt `classifier-error` (`uncertain`), so a broken classification never adopts;
- * the caller logs `classify-error` with `error`.
+ * the caller logs `classify-error` with `error`. An error that cost the caller its transaction is thrown on (D482).
  */
-function guarded(evaluate: () => Classification): Classification {
-  try {
-    return evaluate();
-  } catch (error) {
-    return { ...CLASSIFIER_ERROR, error: error instanceof Error ? error.name : "unknown" };
-  }
+function guarded(db: Db, evaluate: () => Classification): Classification {
+  return answerError(db, evaluate, (error) => ({ ...CLASSIFIER_ERROR, error: error instanceof Error ? error.name : "unknown" }));
 }
 
 /** §5 for a proposal already stored as `context.ruleId` (inside the intake transaction). */
@@ -833,7 +829,7 @@ export interface ClassifiedRead {
 /** `classify`, handing out what it read: the approval rerun counts the sites of the doubts on it (D466) without reading the source again. */
 export function classifyRead(db: Db, request: ProposalRequest, context: ClassifyContext): ClassifiedRead {
   const read: { facts: SourceFacts | null } = { facts: null };
-  const classification = guarded(() => {
+  const classification = guarded(db, () => {
     read.facts = readSourceFacts(db, request, context.reads);
     return classifyFacts(request, read.facts, readContradictions(db, request, context), context.approval, readMemoryFacts(db, request, context));
   });
@@ -869,12 +865,12 @@ export function withKeptExceptions(db: Db, ruleId: string, classification: Class
  * contradiction reads, since the source changed and not the scope.
  */
 export function classifyAfterSourceChange(db: Db, request: ProposalRequest, approval: ApprovalConfig | undefined, reads: SourceReads): Classification {
-  return guarded(() => classifyFacts(request, readSourceFacts(db, request, reads), [], approval));
+  return guarded(db, () => classifyFacts(request, readSourceFacts(db, request, reads), [], approval));
 }
 
 /** Only the sender of the stored source, for a classification row whose outcome is already fixed. */
 export function storedSender(db: Db, request: ProposalRequest, approval: ApprovalConfig | undefined, reads: SourceReads): Pick<Classification, "sender" | "senderBasis"> {
-  const { sender, senderBasis } = guarded(() => {
+  const { sender, senderBasis } = guarded(db, () => {
     const verdict = classifySender(readSourceFacts(db, request, reads).sender, senderConfig(approval ?? DEFAULTS, request.scope));
     return { ...CLASSIFIER_ERROR, sender: verdict.sender, senderBasis: verdict.basis };
   });

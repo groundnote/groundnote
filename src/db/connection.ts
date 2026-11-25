@@ -34,6 +34,21 @@ export function compact(db: Db): { busy: boolean } {
   return { busy: before || after };
 }
 
+/**
+ * `run`, its error answered by `answer` for a caller that goes on without it, except an error that cost the caller its
+ * transaction (D482), which is thrown on: after a full disk, an I/O error or no memory SQLite rolls back all of it, and
+ * what the caller writes next would be stored for good, the adoptions of a dry run too.
+ */
+export function answerError<T>(db: Db, run: () => T, answer: (error: unknown) => T): T {
+  const within = db.inTransaction;
+  try {
+    return run();
+  } catch (error) {
+    if (db.inTransaction !== within) throw error;
+    return answer(error);
+  }
+}
+
 /** SQLite's busy family: better-sqlite3 hands out the extended code, such as `SQLITE_BUSY_SNAPSHOT`. */
 export function isBusyError(error: unknown): boolean {
   return error instanceof Database.SqliteError && (error.code === "SQLITE_BUSY" || error.code.startsWith("SQLITE_BUSY_"));
