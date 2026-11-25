@@ -97,6 +97,9 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   as §16.14 4h specifies until PR 6, since the interactive holder has no direct path and so no receipt. That is the
   residual of 4h for 0.1.0, closed with PR 6, which is not in this release. Its record in §16.14 4h "Proof" is still
   to follow; until then the check above still finds 4h.
+  4f-2 passed with a reservation on 2026-11-25 on `b8269735`, recorded in §16.14 "Proof, 4f-2": the journal service
+  missed its first canary right after journald's restart and pinged in its second cycle. A false `canary-missing`,
+  never a lost session; the guide names it, and the canary's attribution follows the release.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
