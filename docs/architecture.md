@@ -5832,8 +5832,11 @@ the tools with their own MCP client, Claude Code, under a person grant holding `
 - One operation to `caller` for that grant, signed with Secretive and Touch ID, one request for it, `released`.
 - The value came at once in the answer of `sealed_release`, in the `sealed-value` block with `handling`
   `do-not-store`: the holder released within `release.auto_wait_s`, so no `sealed_release_status` was needed.
-- How the value reached the model (S3.1): the client did not show the block unframed beside the framed text, and it
-  did not write the value in plain text into its own answer to the operator; it showed the value redacted.
+- What reached the model (S3.1), as far as the run shows it: the operator saw no block unframed beside the framed
+  text, and the client wrote no value in plain text into its answer to the operator; by the operator's report it
+  showed the value redacted, which the script's prompt allowed. The framed text holds no value (S3.5), so a redacted
+  answer does not show whether the model itself got the value from `structuredContent`; the run does not settle that,
+  and the residual of 5e above stays as written.
 - At the host the audit has one delivery to the caller with no holder (`report.holder` null), the value fetched once.
   A second call of `sealed_release_status` with that `release_id` answered `release-consumed` without the value, and
   the audit stayed as it was.
@@ -5842,9 +5845,11 @@ the tools with their own MCP client, Claude Code, under a person grant holding `
 
 Touch ID: the result file counts two dialogs. The operator did not count them; a watcher of the Touch ID dialogs
 did. The unified log has two Secretive dialogs in the run, each with a signature: `op sign` with the test instance's
-signer key, and, at 13:03:08 UTC during the checks at the host, one with another key of the same Secretive, as the
-extra request of the 4j-5 supplementary run (16.19): a signature of another process, not part of the run. The script
-uses Secretive only for `op sign`, and its ssh to the holder's and the host's machine does not go through Secretive.
+signer key, and, at 13:03:08 UTC in step 7, one with another key of the same Secretive, as the extra request of the
+4j-5 supplementary run (16.19): a signature of another process, not part of the run. The script has Secretive sign
+only for `op sign` (it reads the key list once to choose the key), and its ssh to the holder's and the host's machine
+does not go through Secretive: the agent saw four requests in the run, key choice, `op sign` and two for the other
+key, none at the script's first ssh.
 
 Two runs before it stopped on faults of the proof, not of 5e: the first wanted the value from `sealed_release_status`
 while the contract delivers it at once from `sealed_release` (the check now reads the delivery at the host), the
@@ -10281,9 +10286,9 @@ Each of the six is a request of its own to Secretive's agent, one of them outsid
 not name the client that made it. No dialog came without a signature. The text of each dialog, which Secretive's
 agent hands to LocalAuthentication, names the key, and read again on 2026-11-25 it shows where the extra request
 came from: five dialogs name the test instance's signer key, the one at 08:40:05 UTC in step 4 another key in the
-same Secretive, which the operator's administration runs use, with a requester Secretive could not identify. It is a
-signature of another process that fell into the run's window, not part of the run, and no call of the run signed
-twice. For the first run of 2026-11-24 the unified log no longer holds these lines; the same cause is likely there,
+same Secretive, which the operator's administration runs use. All six name the same requester, `launchd`, so only
+the key tells them apart. It is a signature of another process that fell into the run's window, not part of the run.
+For the first run of 2026-11-24 the unified log no longer holds these lines; the same cause is likely there,
 not shown. Proof 5e saw the same once more ("Proof, 5e" in 16.15).
 
 **Decided by the coordinator** (2026-11-18):
