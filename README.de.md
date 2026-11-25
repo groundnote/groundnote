@@ -4,7 +4,7 @@ Groundnote ist ein selbst betriebener [MCP](https://modelcontextprotocol.io)-Ser
 aus Besprechungen und Mails mit Zitat, Quelle und Datum fest, damit ein KI-Assistent sie Monate
 später wiederfindet. Die ausführliche Beschreibung steht in der [englischen README](README.md).
 
-> **Stand: früh, noch nicht veröffentlicht.** Gebaut sind die Suchstufen a, b (lokales
+> **Stand: früh.** Gebaut sind die Suchstufen a, b (lokales
 > Embedding-Modell) und c (JEV-Prüfer mit Monatsdeckel), die Freigabeseite mit den
 > Freigabemodi A, B und C für Regeln und Struktur, der Wissensgraph, der MCP-Server, die CLI mit
 > `doctor`, die nächtliche Datensicherung für einen Timer des Betriebssystems, die Zubringer für
@@ -39,7 +39,7 @@ Synonym „RAL 9005“ = „matte black“.
 
 ## Schnellstart und Betrieb
 
-Die Doku ist englisch. Einstieg für Betreiber: [Anleitungen](docs/guide/README.md); für KI-Assistenten: [llms.txt](llms.txt). Bauen, starten und mit Claude Code verbinden: [Quickstart](README.md#quickstart). Konfiguration,
+Die Doku ist englisch. Einstieg für Betreiber: [Anleitungen](docs/guide/README.md); für KI-Assistenten: [llms.txt](llms.txt). Image holen, starten und mit Claude Code verbinden: [Quickstart](README.md#quickstart). Konfiguration,
 Cloudflare Access und Datensicherung: [docs/configuration.md](docs/configuration.md). Sicherheit und
 Meldeweg: [SECURITY.md](SECURITY.md). Mitarbeit: [CONTRIBUTING.md](CONTRIBUTING.md). Einbinden in
 Claude, Cursor und VS Code: [Connect your MCP client](README.md#connect-your-mcp-client).

@@ -12,7 +12,7 @@ AGENTS.md. Commands in the guides assume a Docker container called `groundnote`;
 ## Operator guides
 
 - [Guide index](docs/guide/README.md): every operator task and the guide for it
-- [Quickstart](docs/guide/quickstart.md): a local test instance in Docker, from build to the first approved rule
+- [Quickstart](docs/guide/quickstart.md): a local test instance in Docker, from the published image to the first approved rule
 - [Install with Docker](docs/guide/install-docker.md): production with volumes, Cloudflare Access and the nightly backup
 - [Install without Docker](docs/guide/install-bare-metal.md): Node.js, a service unit, hardware and disk encryption
 - [Connect MCP clients](docs/guide/mcp-clients.md): Claude Code, Claude Desktop and web, Cursor, VS Code
