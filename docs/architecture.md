@@ -5725,8 +5725,8 @@ of `src/mcp/result.ts`. Choices beyond the cut, proposed for the review:
 - Security review: the value's path through MCP (it comes from the model); no release from a draft.
 
 **5e MCP release tools** `sealed_release` (`sealed-release`, needs `operation`), `sealed_release_status` (`sealed-release`,
-the same grant; needs 4g and 5d, the proof 4i). **Status: built (2026-11-18), with part (1) of 5g; the manual proof after 4i
-is open.** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
+the same grant; needs 4g and 5d, the proof 4i). **Status: built (2026-11-18), with part (1) of 5g; the manual proof
+passed on 2026-11-25 ("Proof, 5e" below).** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
 
 - `sealed_release` `{ref, operation, sink, version?}` → the answer of `POST /v1/sealed/:scope/:sid/releases` (4g), scope
   and sid from the ref (S1). A ref with `@n` beside `version`, equal or not, is `400 ref-invalid`, S4 (security review
@@ -5823,6 +5823,39 @@ is open.** Both tools also need `sealed-release-mcp` (below, "As built, 5e").
     checks, the abort) and a sample of the host order (operation unsigned, exhausted, requester, sink, ref, pending and
     `release-denied` without `read`, the holder's denial with reason, expired). Every code of 16.10 through route and
     tool is the contract test of 5f.
+
+**Proof, 5e.** Run by the operator on 2026-11-25 at 12:55 UTC with `tresor-nachweis.sh --mcp-freigabe` (hq) against
+the test instance of 4i-7, with the always-on holder, an invented value of a non-public kind and the fixture
+confirmation of R15; recorded here as the release checklist names it, not in 16.12. Passed, every step, 676 s;
+Groundnote `b8269735` on all three machines, unchanged. The script never calls `/mcp` itself: the operator called
+the tools with their own MCP client, Claude Code, under a person grant holding `sealed-release-mcp` for the run.
+- One operation to `caller` for that grant, signed with Secretive and Touch ID, one request for it, `released`.
+- The value came at once in the answer of `sealed_release`, in the `sealed-value` block with `handling`
+  `do-not-store`: the holder released within `release.auto_wait_s`, so no `sealed_release_status` was needed.
+- What reached the model (S3.1), as far as the run shows it: the operator saw no block unframed beside the framed
+  text, and the client wrote no value in plain text into its answer to the operator; by the operator's report it
+  showed the value redacted, which the script's prompt allowed. The framed text holds no value (S3.5), so a redacted
+  answer does not show whether the model itself got the value from `structuredContent`; the run does not settle that,
+  and the residual of 5e above stays as written.
+- At the host the audit has one delivery to the caller with no holder (`report.holder` null), the value fetched once.
+  A second call of `sealed_release_status` with that `release_id` answered `release-consumed` without the value, and
+  the audit stayed as it was.
+- Journal line at the holder and the notifier's `sealed-release` event; no form of the value on the holder or the host.
+- At the end the holder file is byte for byte as before the run, and `release` is off.
+
+Touch ID: the result file counts two dialogs. The operator did not count them; a watcher of the Touch ID dialogs
+did. The unified log has two Secretive dialogs in the run, each with a signature: `op sign` with the test instance's
+signer key, and, at 13:03:08 UTC in step 7, one with another key of the same Secretive, as the extra request of the
+4j-5 supplementary run (16.19): a signature of another process, not part of the run. The script has Secretive sign
+only for `op sign` (it reads the key list once to choose the key), and its ssh to the holder's and the host's machine
+does not go through Secretive: the agent saw four requests in the run, key choice, `op sign` and two for the other
+key, none at the script's first ssh.
+
+Two runs before it stopped on faults of the proof, not of 5e: the first wanted the value from `sealed_release_status`
+while the contract delivers it at once from `sealed_release` (the check now reads the delivery at the host), the
+second on its search for the value at the holder's machine, which read the user's whole temporary directory on a
+loaded machine and took a failed call for an empty answer. A third stopped because the Touch ID for `op sign` came
+too late.
 
 **5f Contract test per error code** (16.10; needs 5b–5e).
 
@@ -8284,8 +8317,8 @@ which 4i-7 passed and 4j-5 passed, the latter with its supplementary run of 2026
 - (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
   and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
   Secretive dialogs where one was expected, not yet explained. In the supplementary run each `manifest sign` (seq 8, 9
-  and 10) had exactly one Secretive signature in its window, with one extra request outside every window in step 4
-  ("Proof, 4j-5 supplementary run").
+  and 10) had exactly one Secretive signature in its window, with one extra request outside every window in step 4,
+  a signature with another key of the same Secretive by another process ("Proof, 4j-5 supplementary run").
 - (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
   `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
   epoch ended after the manifest that names it was taken; the run does not record a wait at the gate.
@@ -10250,8 +10283,13 @@ Touch ID: the run measured the Secretive signatures of each call in the unified 
 signed twice. Over the whole run (08:30:42 to 09:24:25 UTC), though, the unified log shows six dialogs and six
 signatures, one per dialog, two of them in step 4, where the script calls Secretive only for `manifest sign` of seq 8.
 Each of the six is a request of its own to Secretive's agent, one of them outside every call's window; the log does
-not name the client that made it. No dialog came without a signature. Where the extra request comes from stays open;
-it is not tied to one step (step 6 in the first run, step 4 here) and not to `manifest sign` signing twice.
+not name the client that made it. No dialog came without a signature. The text of each dialog, which Secretive's
+agent hands to LocalAuthentication, names the key, and read again on 2026-11-25 it shows where the extra request
+came from: five dialogs name the test instance's signer key, the one at 08:40:05 UTC in step 4 another key in the
+same Secretive, which the operator's administration runs use. All six name the same requester, `launchd`, so only
+the key tells them apart. It is a signature of another process that fell into the run's window, not part of the run.
+For the first run of 2026-11-24 the unified log no longer holds these lines; the same cause is likely there,
+not shown. Proof 5e saw the same once more ("Proof, 5e" in 16.15).
 
 **Decided by the coordinator** (2026-11-18):
 
