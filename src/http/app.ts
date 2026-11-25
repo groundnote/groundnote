@@ -30,7 +30,7 @@ import { knowledgeRoutes } from "./routes/knowledge.js";
 import { ASK_DISMISS_PATH, ASKS_PAGE_PATH, registerAskPages } from "../approval/ask-routes.js";
 import { DISCARD_ACTION_PATH, DISCARD_READ_PATH, registerDiscardPages } from "../approval/discard-routes.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
-import { approvalErrorPage, BULK_DECISION_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
+import { approvalErrorPage, BULK_DECISION_PATH, BULK_REVOKE_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
 import { RateLimiter } from "./rate-limit.js";
 import { registerDecision } from "./routes/decision.js";
@@ -111,8 +111,8 @@ export interface AppDeps {
 }
 
 export interface AppEnv {
-  /** `answerHeld`: the route has held its large answer itself (D432). */
-  Variables: { caller: Caller | undefined; answerHeld: true | undefined };
+  /** `answerHeld`: the route has held its large answer itself (D432). `csrfPassed`: the CSRF check of a decision passed (D478). */
+  Variables: { caller: Caller | undefined; answerHeld: true | undefined; csrfPassed: true | undefined };
 }
 
 export type App = Hono<AppEnv>;
@@ -143,7 +143,7 @@ const REDACTION_PAGES = /^\/approval\/redact(?:ions\/[^/]+)?$/;
 export function channelOf(path: string): Channel | undefined {
   if (path === "/mcp" || path.startsWith("/mcp/")) return "mcp";
   if (EVENT_PATH.test(path) || CLICKUP_EVENT_PATH.test(path)) return undefined;
-  if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || EXPORT_PATH.test(path)) return "approval";
+  if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === BULK_REVOKE_PATH || EXPORT_PATH.test(path)) return "approval";
   if (STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path)) return "approval";
   // The release audit only (16.17 4g-2): a person with `decide` reads it; a release's status below it stays `api`.
   if (path === RELEASES_PATH) return "approval";
@@ -185,7 +185,7 @@ function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
     if (caller.channel !== "approval" || path === ASKS_PAGE_PATH || DISCARD_READ_PATH.test(path)) return requests;
-    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path) || ASK_DISMISS_PATH.test(path) || DISCARD_ACTION_PATH.test(path)) return decisions;
+    if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === BULK_REVOKE_PATH || path === RESTORE_PATH || STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path) || REDACTION_PAGES.test(path) || ASK_DISMISS_PATH.test(path) || DISCARD_ACTION_PATH.test(path)) return decisions;
     return EXPORT_PATH.test(path) ? exports : undefined;
   };
   return async (c, next) => {

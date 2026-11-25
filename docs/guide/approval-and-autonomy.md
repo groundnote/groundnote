@@ -132,7 +132,7 @@ a person grant with the right `decide`. In production it sits behind its own Clo
 |---|---|
 | `/approval` | Open proposals, per scope its mode and counts of exceptions and auto-adopted rules. |
 | `/approval/exceptions?scope=<scope>` | Proposals with a mandatory exception, grouped by kind, with the reason. |
-| `/approval/auto?scope=<scope>&since=<day>` | Rules adopted automatically in a period, with a form to revoke each. |
+| `/approval/auto?scope=<scope>&since=<day>` | Rules adopted automatically in a period, with a form to revoke each, and checkboxes to revoke up to 200 with one reason. |
 | `/approval/expired?scope=<scope>` | Expired proposals, with a button to put one back. |
 
 `groundnote approvals open` prints the link; it makes no request.

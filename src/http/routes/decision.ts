@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { csrfPasses } from "../../auth/csrf.js";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import type { MandatoryException } from "../../config/approval.js";
-import { BULK_DECISION_PATH, bulkDecide, parseBulk, rejectableException, type BulkDecisionError } from "../../decision/bulk.js";
+import { BULK_DECISION_PATH, BULK_REVOKE_PATH, bulkDecide, bulkRevoke, parseBulk, parseBulkRevoke, rejectableException, type BulkDecisionError } from "../../decision/bulk.js";
 import { decide, parseDecision, referencedRuleIds } from "../../decision/decide.js";
 import { groupQueue, nextOfGroup } from "../../decision/group-queue.js";
 import { RULE_ID, ruleRef, scopeOfRuleId } from "../../domain/ids.js";
@@ -91,10 +91,11 @@ async function readDecisionBody(c: Context<AppEnv>): Promise<RuleDecisionBody> {
 
 /**
  * Form fields of the bulk forms (`decision` and `reason` on a reject form, `scope`, `hold`, `rule` once
- * per rule, `csrf`) → the JSON shape of `BulkDecisionRequest`. A field sent more than once stays a list,
- * so the schema refuses it.
+ * per rule, `csrf`) → the JSON shape of `BulkDecisionRequest`; with `revoke` the form of `/approval/auto`
+ * (`scope`, `reason`, `rule` once per rule, `csrf`) → `BulkRevokeRequest` (D478). A field sent more than once
+ * stays a list, so the schema refuses it.
  */
-async function readBulkBody(c: Context<AppEnv>): Promise<DecisionBody> {
+async function readBulkBody(c: Context<AppEnv>, revoke = false): Promise<DecisionBody> {
   const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
   if (type === "application/json") return { body: await readJson(c), csrf: c.req.header(CSRF_FIELD), form: false };
   if (type !== "application/x-www-form-urlencoded" && type !== "multipart/form-data") throw new ApiError(400, "validation-failed", { message: "body must be JSON or a form" });
@@ -109,11 +110,29 @@ async function readBulkBody(c: Context<AppEnv>): Promise<DecisionBody> {
     return { [name]: texts.length === 1 ? (texts[0] ?? "") : texts };
   };
   const rules = "rule" in fields ? formText("rule", fields.rule) : [];
-  return {
-    body: { ...optional("decision"), scope: one("scope"), hold: one("hold"), ...optional("reason"), rules },
-    csrf: one(CSRF_FIELD) ?? c.req.header(CSRF_FIELD),
-    form: true,
-  };
+  const body = revoke
+    ? { scope: one("scope"), ...optional("reason"), rules }
+    : { ...optional("decision"), scope: one("scope"), hold: one("hold"), ...optional("reason"), rules };
+  return { body, csrf: one(CSRF_FIELD) ?? c.req.header(CSRF_FIELD), form: true };
+}
+
+/** CSRF and origin as for every decision of the approval channel (D359). */
+function requireCsrf(c: Context<AppEnv>, deps: RouteDeps, csrf: string | undefined): void {
+  const caller = callerOf(c);
+  const ok = csrfPasses({
+    origin: c.req.header("origin"),
+    secFetchSite: c.req.header("sec-fetch-site"),
+    token: csrf,
+    publicUrl: deps.config.public_url,
+    secret: deps.auth.sessionSecret,
+    identity: caller.credential.identity,
+  });
+  if (ok) {
+    c.set("csrfPassed", true);
+    return;
+  }
+  deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
+  throw new ApiError(403, "csrf-failed");
 }
 
 function apiError(error: BulkDecisionError): ApiError {
@@ -130,18 +149,7 @@ export function registerDecision(app: App, deps: RouteDeps): void {
   app.post(BULK_DECISION_PATH, async (c) => {
     const caller = callerOf(c);
     const { body, csrf, form } = await readBulkBody(c);
-    const csrfOk = csrfPasses({
-      origin: c.req.header("origin"),
-      secFetchSite: c.req.header("sec-fetch-site"),
-      token: csrf,
-      publicUrl: deps.config.public_url,
-      secret: deps.auth.sessionSecret,
-      identity: caller.credential.identity,
-    });
-    if (!csrfOk) {
-      deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
-      throw new ApiError(403, "csrf-failed");
-    }
+    requireCsrf(c, deps, csrf);
     const parsed = parseBulk(body);
     if (!parsed.ok) throw apiError(parsed.error);
     const request = parsed.request;
@@ -168,6 +176,38 @@ export function registerDecision(app: App, deps: RouteDeps): void {
     return c.json({ refs: result.refs, status: result.status }, 200);
   });
 
+  // D478: revoke adoptions without a person from `/approval/auto`, each exactly as its own revoke form does.
+  app.post(BULK_REVOKE_PATH, async (c) => {
+    const caller = callerOf(c);
+    const { body, csrf, form } = await readBulkBody(c, true);
+    requireCsrf(c, deps, csrf);
+    const parsed = parseBulkRevoke(body);
+    if (!parsed.ok) throw apiError(parsed.error);
+    const request = parsed.request;
+    const access = checkAccess(caller, { operation: "decide", scopes: [request.scope], crossScope: false }, deps);
+    const db = access.dbs.get(request.scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const at = deps.now();
+    const result = db.transaction(() => {
+      const outcome = bulkRevoke(db, request, {
+        grantId: caller.grant.id,
+        identity: caller.credential.identity,
+        now: at,
+        lexical: searchSettings(deps.config).lexical,
+        structure: { approval: deps.config.approval, scope: request.scope, zone: deps.config.zone, log: deps.log },
+      });
+      // A rule of another scope (`409 other-scope`) leaves no ref in the log of this one.
+      const named = request.rules.filter((rule) => scopeOfRuleId(rule.id) === request.scope).map((rule) => ruleRef(rule.id, rule.version));
+      logAccess([db], { caller, operation: "decide", outcome: outcome.ok ? 200 : outcome.error.status, crossScope: false, refs: outcome.ok ? outcome.refs : named, at });
+      return outcome;
+    })();
+    if (!result.ok) throw apiError(result.error);
+    deps.scopes.recordWrite(request.scope);
+    // One written version names the call; the page counts its decisions from what is stored.
+    if (form) return c.redirect(`/approval/auto?scope=${encodeURIComponent(request.scope)}&revoked=${encodeURIComponent((result.refs.at(-1) ?? "").slice("rule/".length))}`, 303);
+    return c.json({ refs: result.refs, status: "superseded" }, 200);
+  });
+
   app.post("/v1/rules/:id/decision", async (c) => {
     const caller = callerOf(c);
     const id = c.req.param("id");
@@ -175,18 +215,7 @@ export function registerDecision(app: App, deps: RouteDeps): void {
     if (scope === null) throw new ApiError(400, "validation-failed", { message: "invalid rule id" });
 
     const { body, csrf, form, next } = await readDecisionBody(c);
-    const csrfOk = csrfPasses({
-      origin: c.req.header("origin"),
-      secFetchSite: c.req.header("sec-fetch-site"),
-      token: csrf,
-      publicUrl: deps.config.public_url,
-      secret: deps.auth.sessionSecret,
-      identity: caller.credential.identity,
-    });
-    if (!csrfOk) {
-      deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
-      throw new ApiError(403, "csrf-failed");
-    }
+    requireCsrf(c, deps, csrf);
 
     const parsed = parseDecision(body);
     if (!parsed.ok) throw apiError(parsed.error);
