@@ -682,6 +682,14 @@ The first release. Groundnote is early: the API may still change.
 
 ### Changed
 
+- Prompt `p5` (D476): the extraction leaves out advertising and what is worthless within days (balance, test message, a
+  link valid for hours, boilerplate), by the content, never by the sender or the list. Commitments, appointments,
+  decisions, rules, offers to someone, invoices with their due date and changes of an own contract stay, also in a
+  newsletter or a message to all; so does a lasting fact worded as current, and no date is added to a statement. `p5`
+  supersedes `p4` and `p3`: the update starts no ended job again, open ones are carried over, an open batch runs to its
+  end. `extraction backfill` now reaches what failed under a superseded version (`--expired`: lost leases), and
+  `extraction status` names it; check number and cost with `--dry-run`. A quality run of `p5` (new fingerprint, D347) is
+  the operating check where an eval set is set up.
 - Ruleset `r17` (D469): the injection detector and every keyword family also read the text with the Latin letters
   that have no base letter folded (`ı`→`i`, `ł`→`l`, `ø`→`o`, `æ`→`ae`, small capitals and more, `LATIN_FOLDS`), so
   `ıgnore`, `øverride` or `Bankverbındung` are found; the detector also reads the letters with two readings the other

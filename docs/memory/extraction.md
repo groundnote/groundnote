@@ -190,7 +190,7 @@ Backfill and re-extraction run over the Message Batches API at half the price; f
   then collected and deleted; what had already run is delivered, a forgotten source ends `skipped(source-redacted)`.
   A batch of a replaced profile, or one still open after extraction was disabled, is canceled; once ended its results
   are read only to book what ran on its jobs, nothing is delivered, the batch is deleted and its jobs end
-  `failed(profile-replaced)` as the sweep ends open ones (revivable by A, B, A).
+  `failed(profile-replaced)` as the sweep ends open ones (revivable by A, B, A). A superseded prompt version counts as no replaced profile here (D476): its batch runs to its end.
 - **doctor.** `extraction-batch` fails once an open batch has failed 10 steps in a row (`BATCH_STEP_FAILURES_FAIL`),
   naming scope, batch, count and last error; else it names open batches with the oldest one's age, batches read but not
   deleted and lost ones (lost within the provider's 29 days only), and warns past 25 hours, on an undeleted or a lost
@@ -254,7 +254,7 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   they keep coming. Booked cost and open batches hold each job on its own: a job they leave no room for waits in
   `budget` and holds no other.
   A job held for its retry keeps its full reservation beside the cost its first output booked. The claim estimates the
-  need from the text (`claimNeed`, 9 500 tokens fixed part per window), `prepare` measures the rendered prompts; a job
+  need from the text (`claimNeed`, 10 000 tokens fixed part per window), `prepare` measures the rendered prompts; a job
   whose measured need is larger and no longer fits goes back to `budget` (log line `extraction-cap-held`).
   The runner spends at most the grant, over every window and the retry: a call gets what is left after its estimated
   input, a window whose input no longer fits is not called and goes out as `not_called` (its one meaning; the external runner sends it over HTTP, so the value stays as it is), and the delivery ends the job as
@@ -352,6 +352,15 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   failed refinement names its fixed message in the remedy (`schema-custom (key and value are set together)`),
   taken only from a list in `check.ts`. Under `p2`, 13 of 24 mails needed a retry, 25 of 26 issues a value
   without a key.
+- Prompt `p5` (D476) leaves out advertising and what is worthless within days, by the content: never by the sender, the
+  list, an unsubscribe link or the number of readers. Contact details and roles in a signature are no boilerplate, a
+  lasting fact worded as current (`aktuell nutzen wir …`) stays, no date is added. Commitments, appointments, decisions,
+  rules, offers to someone, invoice amounts with their due date, orders and changes of an own contract always stay, and
+  `PREVIOUS ENTRIES` go before the exclusions.
+- The switch to `p5` starts no ended job: the newest superseded job of a version decides (`settledBySuperseded`). Results
+  (`done`, `empty`, `skipped`, `rejected_output`) stay; a failure, and a secret rejection of another ruleset, gets a `p5`
+  job only through `extraction backfill` (`lease-expired` with `--expired`, token limit and estimate with `--cut`). An
+  open batch of a superseded version runs to its end and delivers under its own hash.
 
 ## Autonomy rate
 

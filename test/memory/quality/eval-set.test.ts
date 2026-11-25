@@ -9,7 +9,13 @@ const EXAMPLE = join(import.meta.dirname, "../../../eval/quality/example");
 describe("the eval set format", () => {
   it("reads the example of every suite", () => {
     const set = loadEvalSet(EXAMPLE, "acme");
-    expect([set.search.length, set.capture.length, set.resolution.length, set.page.length, set.open.length]).toEqual([2, 1, 1, 1, 1]);
+    expect([set.search.length, set.capture.length, set.resolution.length, set.page.length, set.open.length]).toEqual([2, 12, 1, 1, 1]);
+    expect(set.capture.filter((c) => c.expected.length === 0).map((c) => c.id)).toEqual([
+      "gq-example-capture-advert-newsletter",
+      "gq-example-capture-circular",
+      "gq-example-capture-balance-notice",
+      "gq-example-capture-test-message",
+    ]);
     expect(caseIds(set).every((id) => id.startsWith("gq-example-"))).toBe(true);
     expect(evalScopes(EXAMPLE)).toEqual(["acme"]);
   });
