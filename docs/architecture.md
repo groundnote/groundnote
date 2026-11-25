@@ -5038,9 +5038,9 @@ late, so the dead-man check sees the service as late, never as healthy when it i
 session is reported by: the hook and the session lines in the journal are counted on their own fields, not on the
 canary, and in the run each of the three test sessions arrived both ways. The next canary, five minutes later, came
 back and cleared the state. What is left is a false alarm right after the installation, now named in the guide's
-step for the service, and the same false alarm wherever journald lags behind a `logger` that has already exited, such as under heavy load;
-it costs an alert, not a session. Not covered by this run: the points of the operator's VM proof for 4f-2b-1 (16.16,
-"As built, 4f-2b-1", point 8), RHEL 9 among them.
+step for the service, and the same false alarm wherever journald lags behind a `logger` that has already exited,
+such as under heavy load; it costs an alert, not a session. Not covered by this run: the points of the operator's VM
+proof for 4f-2b-1 (16.16, "As built, 4f-2b-1", point 8), RHEL 9 among them.
 
 **4f-2b Journal service for root sessions** (R10 of the review of 4f-2, S5 of its security review; planned, decided by
 the coordinator, 2026-11-17; the cut in 16.16, "Cut of 4f-2b"). The hook runs in the caller's process, so a starved CPU
