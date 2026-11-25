@@ -8235,8 +8235,9 @@ which 4i-7 passed and 4j-5 passed, the latter with its supplementary run of 2026
     built, covered by the tests only.
 - (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
   and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
-  Secretive dialogs where one was expected, not explained. The supplementary run signed seq 8, 9 and 10 with exactly
-  one Secretive signature each, measured in the unified log ("Proof, 4j-5 supplementary run").
+  Secretive dialogs where one was expected, not yet explained. In the supplementary run each `manifest sign` (seq 8, 9
+  and 10) had exactly one Secretive signature in its window, with one extra request outside every window in step 7
+  ("Proof, 4j-5 supplementary run").
 - (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
   `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
   epoch ended after the manifest that names it was taken; the run does not record a wait at the gate.
@@ -10185,21 +10186,24 @@ with `sealed_blob_check` rows after the reset. The cost is one more touch confir
 
 **Proof, 4j-5 supplementary run.** Run by the operator on 2026-11-25 at 08:30 UTC with `tresor-nachweis.sh
 --neu-versiegeln` (hq), which has the step of k + 3 as step 11, against the same test instance: passed without a
-reservation, every step, 3223 s; Groundnote `b8269735` on all three machines, unchanged. Steps 1 to 10 hold as in the
+reservation, every step, 3223 s; Groundnote `b8269735` on all three machines, unchanged. Steps 1 to 8 hold as in the
 first run, with epochs k = 7 to k + 2 = 9 and both values `s0009` and `s0010` already fully checked before the reset,
-as there. Step 11 closes the reservation:
+as there. The step of k + 3, between steps 7 and 8 (step 11 of the script), closes the reservation:
 - standard epoch k + 3 = 10, pinned after `reset-state` with a manifest of seq 10;
 - the holder in its new state re-sealed every standard value of the scope, 10 values in one run, among them `s0009` as
   generation 4 and `s0010` as generation 3;
 - the holder checked both new generations fully through the chains the host serves, the first through three maps, the
-  second through two, with `sealed_blob_check` rows after the reset (2026-11-25 08:55:36 UTC);
+  second through two, with `sealed_blob_check` rows from 2026-11-25 08:55:36 UTC on, the start of that step, after
+  the reset;
 - no form of either value is on the holder or the host.
 
-Touch ID: the run measured the Secretive signatures of each call in the unified log. There were five calls, each with
-exactly one signature, five in total: `op sign`, `manifest sign` for seq 8, 9 and 10, and `revocations resend`. No call
-signed twice, and the pair 11 s apart of the first run did not come again. Which call it belonged to cannot be shown
-after the fact. The operator did not count the dialogs, so whether a second dialog comes without a second signature
-stays open.
+Touch ID: the run measured the Secretive signatures of each call in the unified log. Its five calls (`op sign`,
+`manifest sign` for seq 8, 9 and 10, `revocations resend`) had exactly one signature each in their windows; no call
+signed twice. Over the whole run (08:30:42 to 09:24:25 UTC), though, the unified log shows six dialogs and six
+signatures, one per dialog, two of them in step 7, where only `manifest sign` for seq 8 calls Secretive. Each of the
+six is a request of its own to Secretive's agent, one of them outside every call's window; the log does not name the
+client that made it. No dialog came without a signature. Where the extra request comes from stays open; it is not
+tied to one step (step 9 of the first run's script, step 7 here) and not to `manifest sign` signing twice.
 
 **Decided by the coordinator** (2026-11-18):
 
