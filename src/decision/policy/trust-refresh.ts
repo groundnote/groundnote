@@ -205,7 +205,7 @@ function supportedNow(db: Db, row: StoredRow): boolean {
 /** Candidates for a pair that the duplicate search reads; the same bound as a repeat of a confirmed head (V8). */
 const PAIR_CANDIDATES = 20;
 
-const SOURCE_NOT_REDACTED = "NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || c.source_id)";
+export const SOURCE_NOT_REDACTED = "NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || c.source_id)";
 
 /**
  * The followable proposals of other sources with the same statement key as `row` (§17.4, decision A), oldest first: the
