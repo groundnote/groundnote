@@ -1,6 +1,7 @@
 name: Release image
 
-# Prepared for the first release: checks the tag against the version files, pushes a
+# Prepared for the first release: checks that the tagged commit is on main with a green ci
+# and the tag against the version files, pushes a
 # multi-arch image to GHCR with provenance and SBOM attestations and a GitHub build
 # provenance attestation of its index digest (skipped only on a private repository, then
 # marked by attestation.txt), then creates the
@@ -46,11 +47,12 @@ jobs:
             echo "::error::$GITHUB_SHA is not on main; only a commit on main is released"
             exit 1
           fi
-          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main" \
-            --jq '.workflow_runs | sort_by(.run_number) | last | .conclusion // "none"')"
-          echo "ci of $GITHUB_SHA on main: $conclusion"
-          if [ "$conclusion" != success ]; then
-            echo "::error::ci of $GITHUB_SHA on main is $conclusion, not success; wait for it, then run this workflow again"
+          # "<status> <conclusion>" of the newest run, "none" without one: a run still going reads "in_progress null".
+          state="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main" \
+            --jq '.workflow_runs | sort_by(.run_number) | last | if . == null then "none" else "\(.status) \(.conclusion)" end')"
+          echo "ci of $GITHUB_SHA on main: $state"
+          if [ "$state" != "completed success" ]; then
+            echo "::error::ci of $GITHUB_SHA on main is $state, not completed success; wait for it or rerun it, then run this workflow again (docs/releasing.md, step 4)"
             exit 1
           fi
       - name: Tag matches package.json and server.json
@@ -114,8 +116,9 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No build cache: the GHA cache is written by every ci run on main, so a poisoned layer there would be
+          # released with a genuine provenance. The release builds from scratch.
+          no-cache: true
       # The licenses of what the image holds, read from its own SBOM per platform: apt resolves the
       # Debian packages at build time, so the image can differ from the one CI checked. A failure
       # stops the run before the attestation, so no release names this digest (docs/releasing.md).

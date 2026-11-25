@@ -70,10 +70,15 @@ holds the image and the release page until a maintainer approves the run.
    ```sh
    git switch main && git pull --ff-only
    gh run list --repo groundnote/groundnote --workflow ci.yml --branch main --event push \
-     --commit "$(git rev-parse HEAD)" --json status,conclusion --jq '.[0]'
+     --commit "$(git rev-parse HEAD)" --json databaseId,status,conclusion \
+     --jq '.[0] | "\(.status) \(.conclusion) \(.databaseId)"'
    ```
 
-   Expected: `{"conclusion":"success","status":"completed"}`. Then tag that commit and push the tag.
+   Expected: `completed success <run id>`. A run that was `cancelled` (a later push to `main`
+   while it waited, see the concurrency of `ci.yml`) or failed on a flaky test is started again
+   with `gh run rerun <run id> --repo groundnote/groundnote`; wait for it and check again. Prints
+   nothing: no `ci` ran for this commit on `main`; it cannot be released. Then tag that commit and
+   push the tag.
    Once the repository is public, only someone with the admin role on the repository can push a
    `v*` tag (ruleset `release-tag-creation`); for anyone else the push is refused, and nothing is
    released:
@@ -84,7 +89,8 @@ holds the image and the release page until a maintainer approves the run.
    ```
 
    If the release run stops at "Tagged commit is on main and passed ci" because `ci` was not done
-   yet, run it again for the tag once it is: `gh workflow run release.yml --repo
+   yet, was cancelled or failed, bring `ci` to `success` as above (wait, or `gh run rerun`), then
+   run the release again for the tag: `gh workflow run release.yml --repo
    groundnote/groundnote --ref vX.Y.Z`. A tag on a commit that is not on `main` is never released;
    the tag stays, as everything under [If something goes wrong](#if-something-goes-wrong) says.
 
@@ -260,7 +266,7 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt` |
+| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt` |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful
