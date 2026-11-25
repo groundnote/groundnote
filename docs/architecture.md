@@ -8228,9 +8228,9 @@ after 2 hours without a successful check (S4), so it is a switch on a real machi
 host beyond the disposable VM, which needs root and comes not before 4i's proof.
 
 **Proof, (c1) to (c3).** Recorded on 2026-11-25 from the test instance that the operator set up on 2026-11-23, on
-which 4i-7 passed and 4j-5 passed with a reservation ("Proof, 4i-7" in 16.18, "Proof, 4j-5" in 16.19), Groundnote
-`b8269735`; no run of its own. The code of 4f-1 (`src/sealed/`, `src/holder/`, the signer tool, `deploy/`) is unchanged
-from `b8269735` to `main` on 2026-11-25.
+which 4i-7 passed and 4j-5 passed, the latter with its supplementary run of 2026-11-25 ("Proof, 4i-7" in 16.18,
+"Proof, 4j-5" and "Proof, 4j-5 supplementary run" in 16.19), Groundnote `b8269735`; no run of its own. The code of
+4f-1 (`src/sealed/`, `src/holder/`, the signer tool, `deploy/`) is unchanged from `b8269735` to `main` on 2026-11-25.
 - (c1): the host of the test instance is a disposable Debian 12 VM (arm64) on the operator's MacBook, not the
   production host. The reporter `/usr/local/sbin/groundnote-integrity-report` there is byte for byte the script of
   `b8269735` and of `main` on 2026-11-25. It runs as root from its systemd timer, every 15 minutes, `Result=success`.
@@ -8246,7 +8246,9 @@ from `b8269735` to `main` on 2026-11-25.
     built, covered by the tests only.
 - (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
   and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
-  Secretive dialogs where one was expected, not yet explained ("Proof, 4j-5").
+  Secretive dialogs where one was expected, not yet explained. In the supplementary run each `manifest sign` (seq 8, 9
+  and 10) had exactly one Secretive signature in its window, with one extra request outside every window in step 4
+  ("Proof, 4j-5 supplementary run").
 - (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
   `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
   epoch ended after the manifest that names it was taken; the run does not record a wait at the gate.
@@ -9973,7 +9975,7 @@ holder file sets `release`; the guide names it for the test instance only.
 
 ### 16.19 Cut of 4j (D444)
 
-**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), 4j-3 built 2026-11-18 ("As built, 4j-3" below), 4j-4 built 2026-11-18 ("As built, 4j-4" below), each proposed for the review; the operator proof 4j-5 passed with a reservation on 2026-11-24, and the proof of its step 7 is open ("Proof, 4j-5" below).** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
+**Status: cut decided by the coordinator, 2026-11-18 ("Decided" below); 4j-1 built 2026-11-18 ("As built, 4j-1" below), 4j-2 built 2026-11-18 ("As built, 4j-2" below), 4j-3 built 2026-11-18 ("As built, 4j-3" below), 4j-4 built 2026-11-18 ("As built, 4j-4" below), each proposed for the review; the operator proof 4j-5 passed with a reservation on 2026-11-24 and without one in the supplementary run of 2026-11-25 ("Proof, 4j-5" and "Proof, 4j-5 supplementary run" below).** 4j of 16.14 (re-seal of `standard` blobs, F2) cut into 4j-1 to 4j-4
 and the operator proof 4j-5, each sub-PR ending like a sub-PR of 16.13 (`pnpm lint`, `pnpm typecheck`, `pnpm test`, its
 docs, a security review before the code review). Read against `b1cd8c02` (the branch of 4j on 4i-6c; 4i-6b and 4i-6c
 not yet on `main`) and `origin/main` with scope migrations up to 0053. Line numbers below are those of this file at
@@ -10191,7 +10193,28 @@ Assessed by the coordinator, 2026-11-24: the reservation does not close 4j-5, si
 the real system. A supplementary run proves it: after step 7, a standard epoch k + 3 is pinned. The holder's run then
 re-seals every standard value of the scope in its new state, the two of step 6 among them, and checks the new
 generation of both fully through the chains the host serves (the first through three maps, the second through two),
-with `sealed_blob_check` rows after the reset. The cost is one more touch confirmation for the manifest of k + 3. Until that run, the check of `docs/release-checklist.md` §2 still finds 4j-5.
+with `sealed_blob_check` rows after the reset. The cost is one more touch confirmation for the manifest of k + 3.
+
+**Proof, 4j-5 supplementary run.** Run by the operator on 2026-11-25 at 08:30 UTC with `tresor-nachweis.sh
+--neu-versiegeln` (hq), which has the step of k + 3 as step 11, against the same test instance: passed without a
+reservation, every step, 3223 s; Groundnote `b8269735` on all three machines, unchanged. Steps 1 to 8 hold as in the
+first run, with epochs k = 7 to k + 2 = 9 and both values `s0009` and `s0010` already fully checked before the reset,
+as there. The step of k + 3, between steps 7 and 8 (step 11 of the script), closes the reservation:
+- standard epoch k + 3 = 10, pinned after `reset-state` with a manifest of seq 10;
+- the holder in its new state re-sealed every standard value of the scope, 10 values in one run, among them `s0009` as
+  generation 4 and `s0010` as generation 3;
+- the holder checked both new generations fully through the chains the host serves, the first through three maps, the
+  second through two, with `sealed_blob_check` rows from 2026-11-25 08:55:36 UTC on, the start of that step, after
+  the reset;
+- no form of either value is on the holder or the host.
+
+Touch ID: the run measured the Secretive signatures of each call in the unified log. Its five calls (`op sign`,
+`manifest sign` for seq 8, 9 and 10, `revocations resend`) had exactly one signature each in their windows; no call
+signed twice. Over the whole run (08:30:42 to 09:24:25 UTC), though, the unified log shows six dialogs and six
+signatures, one per dialog, two of them in step 4, where the script calls Secretive only for `manifest sign` of seq 8.
+Each of the six is a request of its own to Secretive's agent, one of them outside every call's window; the log does
+not name the client that made it. No dialog came without a signature. Where the extra request comes from stays open;
+it is not tied to one step (step 6 in the first run, step 4 here) and not to `manifest sign` signing twice.
 
 **Decided by the coordinator** (2026-11-18):
 
