@@ -2116,7 +2116,7 @@ scope migration 0009, D135–D140. Search stage c has one threshold per use sinc
 | Source language (D58) | Optional `language` on `POST /v1/sources`; approval pages render quotes with `lang=""` until then | abweichungen.md D58 |
 | Bulk confirm of a structure | Built per source, with adoption in modes A and B and move requests | [structure-adoption.md](structure-adoption.md) |
 | Relevance threshold re-measure | Measure `coverage` / `matched_terms` cut-offs on real data before any default for `search.min_coverage` | D67, search/lexical.md |
-| Always-on holder on Linux | Today the always-on holder runs on macOS only: launchd, its identity in the Secure Enclave through `age-plugin-se` (`src/holder/decrypt.ts`). Planned after 0.1.0: a systemd unit, an X25519 identity file `0600` (the proposal fallback of 16.5) and an operator proof like 4d-2 and 4e | 16.5, 16.8, README |
+| Always-on holder on Linux | Today the always-on holder runs on macOS only: launchd, its identity in the Secure Enclave through `age-plugin-se` (`src/holder/decrypt.ts`). Planned after 0.1.0: a systemd unit, an X25519 identity file `0600` (the proposal fallback of 16.5; unlike the Secure Enclave key it can be copied to another machine, so its spec names that residual) and an operator proof like 4d-2 and 4e | 16.5, 16.8, README |
 
 ### 15.6 Agent grants on `mcp` (section 5.4, D433; G1–G5 built)
 
