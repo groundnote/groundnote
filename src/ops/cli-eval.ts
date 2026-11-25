@@ -65,6 +65,7 @@ export const EvalUseAnswer = z
           by_art: z.object({ question: ArtNumbers, mail: ArtNumbers }).strict(),
           reported: z
             .object({
+              reachable: Fraction,
               recall_at_5: Fraction,
               default_top5: Fraction,
               default_top1: Fraction,

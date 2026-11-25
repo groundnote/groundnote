@@ -8,4 +8,5 @@ export { FakeIdentityPort } from "./identity.js";
 export { FakeProposalPort } from "./proposal.js";
 export { FakeQualityGate } from "./quality.js";
 export { FakeRedactionTargets } from "./redaction.js";
+export { FakeSampleJudgePort } from "./sample-judge.js";
 export { fakeKindRenderer, fakeKindRenderers } from "./rendering.js";

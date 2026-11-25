@@ -38,7 +38,13 @@ interface Call {
 }
 
 /** `answers` with proposals; `plain` answers the default request (none when absent). */
-function ports(answers: Record<string, UseHead[]>, checks: Record<string, QuoteCheck> = {}, stageB: (text: string) => string = () => "ran", plain: Record<string, UseHead[]> = {}): { ports: UsePorts; calls: Call[]; checked: string[] } {
+function ports(
+  answers: Record<string, UseHead[]>,
+  checks: Record<string, QuoteCheck> = {},
+  stageB: (text: string) => string = () => "ran",
+  plain: Record<string, UseHead[]> = {},
+  held: ReadonlySet<string> | null = null,
+): { ports: UsePorts; calls: Call[]; checked: string[] } {
   const calls: Call[] = [];
   const checked: string[] = [];
   return {
@@ -57,6 +63,8 @@ function ports(answers: Record<string, UseHead[]>, checks: Record<string, QuoteC
           return checks[h.ref] ?? "found";
         },
       },
+      // `held` names the source ids the scope holds; null: every expected statement is on record
+      record: { holds: (expected) => held === null || held.has(expected.source.id) },
       vectorsMissing: () => 0,
     },
   };
@@ -102,6 +110,20 @@ describe("measureUse (SCHNITT §2)", () => {
     expect(n.top5_hits).toEqual(["gu-fixture-m1", "gu-fixture-m2", "gu-fixture-q1"]);
     expect(n.ranked["gu-fixture-q1"]).toEqual([A.ref]);
     expect(n.ranked["gu-fixture-q2"]).toHaveLength(5);
+  });
+
+  it("counts a positive case reachable when the scope holds one of its expected statements; negatives are not counted", async () => {
+    const cases = [
+      positive("gu-fixture-q1", "question", [A]),
+      positive("gu-fixture-q2", "question", [B]),
+      positive("gu-fixture-m1", "mail", [A, B]),
+      negative("gu-fixture-n1"),
+    ];
+    const { ports: p } = ports({}, {}, () => "ran", {}, new Set([B.source.id]));
+    const result = await measureUse("acme", cases, p, AT, false);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.numbers.reachable).toEqual({ numerator: 2, denominator: 3 });
+    expect(result.numbers.metrics.top5).toEqual({ numerator: 0, denominator: 3 });
   });
 
   it("checks the quote of every top-5 head from jamie, mail or chat that is not redacted; source-unknown counts apart", async () => {

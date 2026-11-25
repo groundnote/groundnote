@@ -96,6 +96,11 @@ function verdictOf(reads: VerdictReads, row: { rule_id: string; version: number;
   return changed ? { verdict: "withdrawn", at: null } : { verdict: "open", at: null };
 }
 
+/** The verdict of one sampled item as the brake reads it; the sample judge asks it right before each of its calls (D479). */
+export function sampleVerdictOf(db: Db, item: { rule_id: string; version: number; decision_id: number; drawn_at: string }, agentEmails: ReadonlySet<string>): SampleVerdict {
+  return verdictOf(verdictReads(db, agentEmails), item).verdict;
+}
+
 const SAMPLED = `SELECT i.rule_id, i.version, i.decision_id, s.week, s.drawn_at, d.decided_at AS adopted_at, c.trust AS ground
   FROM auto_sample_item i JOIN auto_sample s ON s.id = i.sample_id JOIN decision d ON d.id = i.decision_id
   LEFT JOIN classification c ON c.id = d.classification_id`;

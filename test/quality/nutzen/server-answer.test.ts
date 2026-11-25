@@ -16,6 +16,7 @@ const NUMBERS: UseNumbers = {
   cases: { question: 3, mail: 2, negative: 1 },
   metrics: { top1: f(1, 5), top5: f(2, 5), quote_fidelity: f(7, 9), false_hits: f(0, 1), default_top1: f(3, 5), default_top5: f(4, 5) },
   by_art: { question: { top1: f(1, 3), top5: f(2, 3) }, mail: { top1: f(0, 2), top5: f(1, 2) } },
+  reachable: f(4, 5),
   reported: {
     recall_at_5: f(5, 6),
     default_confirmed_share: f(6, 11),
@@ -72,6 +73,7 @@ describe("evalUse answer (SCHNITT §4, V5)", () => {
       cases: { question: 3, mail: 2, negative: 1 },
       metrics: { top1: f(1, 5), top5: f(2, 5), quote_fidelity: f(7, 9), false_hits: f(0, 1) },
       reported: {
+        reachable: f(4, 5),
         recall_at_5: f(5, 6),
         default_top5: f(4, 5),
         default_top1: f(3, 5),

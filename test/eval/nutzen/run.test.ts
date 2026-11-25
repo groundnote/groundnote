@@ -151,6 +151,7 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
     expect(w.out[1]).toMatch(/^acme verdict=no-baseline wrong_verdict=none stages=a cases\.question=1 cases\.mail=0 cases\.negative=1 top1=1\/1 top5=1\/1 quote_fidelity=\d+\/\d+ false_hits=\d\/1 /);
+    expect(w.out[1]).toMatch(/ mail\.top5=0\/0 reachable=1\/1 recall_at_5=1\/1 /);
     expect(w.out[2]).toMatch(/^acme no-baseline top1 1\/1 top5 1\/1 zitat \d+\/\d+ falsch \d\/1 standard 1\/1$/);
     expect(w.runDirModes).toEqual([]);
     expect(mode(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(0o600);

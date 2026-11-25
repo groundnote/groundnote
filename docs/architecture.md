@@ -503,6 +503,12 @@ Scope 0069 (D470) adds the approval rejudge: `quote_rejudge` (each answer of the
 rule version and source version, one answer other than `failed` final per pair by the unique index
 `quote_rejudge_final`) and `quote_rejudge_run` (one row per finished run with its counts and halt), both append-only by
 trigger, ids, enums, counts and times only, approval-modes.md §2.
+Scope 0070 (D479) adds the sample judge, which only measures: `auto_sample_judgement` (per item of the weekly sample
+its class, fixed reason and, for `advert` and a `wrong` other than `not-stated`, the evidence as a position in the judged
+source version (text, sender, title or date), one
+judgement other than `failed` final per item by `auto_sample_judgement_final`) and `auto_sample_judge_run` (one row
+per finished run with its counts and halt), both append-only by trigger, single writer
+`src/decision/policy/sample-judge.ts`, not wired yet; `brakeOf` reads neither, approval-modes.md M10 and §7.
 
 **Source versions** (`migrations/scope/0008-feeders.ts`, feeders.md §5; 0006 redaction and 0007 structure adoption
 run before it, 0009 agent UX after it): `source` is rebuilt for kind `chat` from its stored DDL, keeping every trigger
@@ -679,7 +685,7 @@ normalized (CRLF, CR, NEL, U+2028, U+2029 → LF) and its Markdown/HTML characte
 | Channel | Paths | cloudflare-access mode | dev-token mode | Kinds | Max rights |
 |---|---|---|---|---|---|
 | `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp`, or aud `aud_mcp_agent` for an e-mail in `agent_emails`; agent (D433): only the same JWT of a service token (`common_name`, no `email`) from either audience, no bearer | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY`; agent (D433): `Authorization: Bearer gna_…` | person, agent (D433) | read, propose; agent: read |
-| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
+| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/rules/bulk-revoke`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
 | `api` | other `/v1/*` | JWT, aud `aud_api` (person or Access service token) **or** service bearer | service bearer | person, service | read, propose |
 
 `redact` is a separate right, for persons only: not everyone who decides may erase, and a service grant
@@ -970,6 +976,7 @@ part of the proof of slice G4 (15.6).
 | POST | `/v1/rules/:id/retract` | api | propose | `{version, reason}` → 200 `{ref, status: "superseded", valid_until}`; only auto-adopted rules (approval-modes.md §8) |
 | POST | `/v1/rules/:id/decision` | approval | decide | `DecisionRequest` (JSON or form) → 200 `{ref, status}` / form: 303 to `/approval/rules/:id` |
 | POST | `/v1/rules/bulk-decision` | approval | decide | `BulkDecisionRequest` (JSON or form) → 200 `{refs, status}` / form: 303 to `/approval/exceptions`; all or none (approval-modes.md §10) |
+| POST | `/v1/rules/bulk-revoke` | approval | decide | `BulkRevokeRequest` `{scope, reason, rules}` (JSON or form) → 200 `{refs, status: "superseded"}` / form: 303 to `/approval/auto?scope=…&revoked=<id>@<n>`; only adoptions without a person, all or none (approval-modes.md §10, D478) |
 | POST | `/v1/search` | api | read | `SearchRequest` → 200 `SearchResponse` |
 | POST | `/v1/search/:search_id/feedback` | api | read | `FeedbackRequest` → 201 `{stored}` |
 | GET | `/v1/rules?scope=&status=&relation=&limit=&after=` | api | read | → `{scope, rules: RuleVersionOut[], next: string \| null}` |
@@ -1384,7 +1391,8 @@ Body `ErrorBody`. Codes are stable API.
 | 403 | `scope-not-allowed` · `channel-not-allowed` · `csrf-failed` | 5.2, 5.3 |
 | 404 | `not-found` | unknown id/search in an allowed scope; any rejected rule outside approval |
 | 409 | `version-outdated` · `already-decided` · `predecessor-not-confirmed` | with `current` |
-| 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8) |
+| 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8). Also the bulk revoke of such a rule (approval-modes.md §10, D478) |
+| 409 | `other-scope` | a bulk revoke names a rule of another scope; named in `message`, without `current` (approval-modes.md §10, D478) |
 | 422 | `secret-detected` | the proposal contains credentials; nothing stored, nothing of the value in the answer (approval-modes.md §5.2) |
 | 409 | `source-conflict` | repeat whose `thread` or `auth` differs, or an id with a tombstone; one generic `message`, reason only in the process log (6.2, feeders.md §6.1) |
 | 413 | `payload-too-large` | body limit |
@@ -1633,7 +1641,7 @@ Guide and example dialogues: [agents.md](agents.md).
 | `GET /approval` | open proposals of every grant scope in the order by value (`VALUE_ORDER`, D395): commitments with a due date (soonest first), contradictions, rules and resolutions, facts, questions and commitments without a due date, then notes, traits and events; oldest first inside each |
 | `GET /approval/rules/:id` | current version (also rejected, read-only), quote with link (jamie: minute), possible duplicates (stage a, proposals included), the number of further quotes of the same source the extraction kept as evidence instead of a new proposal (D437), previously rejected similar proposals (`rejected_fts`, top 5, with reason, person, date), the rule to supersede side by side, all versions and decisions, forms: confirm (statement, kind, keywords, valid_from, reason), reject (reason), revoke (reason, valid_until), review (keywords) — each with `version` and `csrf` |
 | `GET /approval/rejected?scope=` | rejected proposals newest first: statement, quote, reason, who, when |
-| `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | the exceptions page and the list of auto-adopted rules (approval-modes.md §10) |
+| `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` · `POST /approval/auto` | the exceptions page, the list of auto-adopted rules and the steps of its bulk revoke: the selected rules on a page of their own, and back to the list with the selection (approval-modes.md §10, D478) |
 | `GET /approval/asks?scope=` · `POST /approval/asks/:id/dismiss` | the open requests to confirm a statement, most used first, and their dismissal (section 17.6, V3a-2) |
 | `GET /approval/redact?scope=&target=` | "Endgültig löschen": entry page without `target`, then the preview of what goes and what stays; only a person with the right `redact`; posts to `POST /v1/redactions` with the signed preview token and the target typed again ([redaction.md](redaction.md) section 5) |
 | `GET /approval/style.css` | static CSS |
@@ -6235,13 +6243,14 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   containerd root may be 0711 while its snapshotter directory is 0700, so a root with an execute bit for others is
   shown, never refused, and a default installation passes. `verify` and `sign` refuse a draft whose overlay directory
   breaks the rule (`sealed-manifest-mismatch`, `reason` `store`, exit 3; proposed form), so the signed value is the
-  safe one and a later change a deviation. The default modes are measured by (c1); until then the expected values here
-  are proposed.
+  safe one and a later change a deviation. The modes are measured in (c1), 2026-11-25
+  ("Proof, (c1) to (c3)" in 16.16).
 - `overlays_unguarded` (S23, security review condition, decided by the orchestrator, 2026-11-15): the overlay rule holds
   generally. For every `overlay` mount of the host's mount table, each of its paths (target, every `lowerdir`, the
   `upperdir`) needs a level above it that belongs to root and gives others no `x`; the reporter lists every path
   without one, sorted. The list is expected empty, so it does not change as containers start; `verify` and `sign`
-  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1).
+  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1)
+  ("Proof, (c1) to (c3)" in 16.16).
 - `snaps` (decided by the orchestrator, 2026-11-15, on a presumption of the reviewer): every mounted snap with its
   revision, sorted by name and canonical, on the pattern of `containers`, from the mount entries of S21, no `snap`
   command needed. A revision with `x` (a snap installed from a file, outside the store) is marked by `entryDiff` when
@@ -6429,7 +6438,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `jq` fails, the walk's timeout. The script uses GNU tools and runs on the Linux CI; elsewhere its test is skipped with
   that reason named. The reader: each reason, the 45 minutes, the bound, a directory that is no `ro` mount and a file
   not owned by uid 0 refused as `writable`.
-- Proof: the tests. A run as root: (c1).
+- Proof: the tests. A run as root: (c1) ("Proof, (c1) to (c3)" in 16.16).
 - As built (2026-11-15; each a reading of the build, decided by the orchestrator, 2026-11-15, where no other mark
   stands):
   - **S28** (security review condition, decided by the orchestrator, 2026-11-15): a level guards an overlay path only
@@ -6719,7 +6728,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     SHA-256 of its target text, never followed. An account's principals file has its hash under a timeout.
   - A relative `lowerdir` (Docker's overlay2 names layers relative to its storage directory) is taken from
     `<docker root>/overlay2`; several mounted revisions of one snap give the one `/snap/<name>/current` names; the
-    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1).
+    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1) where the
+    host has it ("Proof, (c1) to (c3)" in 16.16).
   - jq 1.6 (Debian 12) drops the last field of a `split` on NUL, so every record is its own jq call.
   - The reader (as built): a report more than 5 minutes ahead counts as `stale`; a `rw` mount below the report
     directory counts as `writable`. Doctor `sealed-integrity-report` fails while `sealed.channel` is set and no valid
@@ -8205,6 +8215,30 @@ with Secretive and Touch ID after the values were shown; (c3) whether and when t
 runs 4f-1e: from then on it stops at once until the reporter runs on that test host and a signed manifest is stored, and
 after 2 hours without a successful check (S4), so it is a switch on a real machine; (c4) installing the reporter on any
 host beyond the disposable VM, which needs root and comes not before 4i's proof.
+
+**Proof, (c1) to (c3).** Recorded on 2026-11-25 from the test instance that the operator set up on 2026-11-23, on
+which 4i-7 passed and 4j-5 passed with a reservation ("Proof, 4i-7" in 16.18, "Proof, 4j-5" in 16.19), Groundnote
+`b8269735`; no run of its own. The code of 4f-1 (`src/sealed/`, `src/holder/`, the signer tool, `deploy/`) is unchanged
+from `b8269735` to `main` on 2026-11-25.
+- (c1): the host of the test instance is a disposable Debian 12 VM (arm64) on the operator's MacBook, not the
+  production host. The reporter `/usr/local/sbin/groundnote-integrity-report` there is byte for byte the script of
+  `b8269735` and of `main` on 2026-11-25. It runs as root from its systemd timer, every 15 minutes, `Result=success`.
+  `jq` and `acl` are installed. The container reads `report.json` through the read-only mount of
+  `/var/lib/groundnote-integrity`, and doctor `sealed-integrity-report` is `ok`. The report of 2026-11-25 07:46 UTC
+  measures the modes this section left proposed:
+  - Docker's `overlay2`, which Docker creates itself, is `0710`. Docker's root, set to `/srv/docker` on this host, is
+    `0710` too; it is no default root, so its mode may be the operator's.
+  - `/var/lib/containerd` and its `io.containerd.snapshotter.v1.overlayfs` are `0700`.
+  - All of them belong to root, and `overlays_unguarded` is empty.
+  - Not measured on this host: a relative `lowerdir` (both overlay mounts name absolute paths under
+    `/srv/docker/overlay2/l/`) and several mounted revisions of one snap (no `snapd`, `snaps` is empty). Both stay as
+    built, covered by the tests only.
+- (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
+  and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
+  Secretive dialogs where one was expected, not yet explained ("Proof, 4j-5").
+- (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
+  `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
+  epoch ended after the manifest that names it was taken; the run does not record a wait at the gate.
 
 ### 16.17 Cut of 4g (D442)
 
@@ -11182,6 +11216,7 @@ operator reads, who still sees quote and source. Counts never leave their scope 
 | `unconfirmed_wrong` | unconfirmed or conflict top-5 heads of the previous run that a person has judged since | of those, the rule was rejected or revoked by `person:*` (also through an ask) | yes, from 20 judged heads, against the baseline |
 | `unconfirmed_unjudged` | (count) | shown unconfirmed heads without a verdict, a ref gone by re-extraction included | no |
 | `unconfirmed_off_target` | unconfirmed rank-1 heads of positive cases | hit no expected statement (relevance, not truth) | no |
+| `reachable` | positive cases | the scope holds a current version, neither rejected nor redacted, that hits an expected statement (the ceiling of `top1`/`top5`; D475) | no |
 
 **Wrong** is a person's verdict, never a model's or the case author's: confirmed (`person`, `operator_on_use`) is
 right, rejected or revoked is wrong. Lag of one run: the history keeps per run the refs of the unconfirmed top-5 heads
@@ -11198,7 +11233,7 @@ one head more drift, two loud, read across frozen copies, as `wrong_verdict` bes
 `no-baseline` on a new copy (a loud one ends the run with exit 1). History and baseline are `v: 2` (`eval/nutzen/history.ts`);
 lines and baselines of `v: 1` stay readable, and `default_top1`/`default_top5` alarm only against a baseline of
 `v: 2`. Stage 2 is not as written: it answers `default_top5`, `default_top1`, `default_confirmed_share` and
-`unconfirmed_off_target` from the default request, the keys hq's reader admits since hq changed `groundnote-lesen
+`unconfirmed_off_target` from the default request and `reachable` from the scope file (D475), the keys hq's reader admits since hq changed `groundnote-lesen
 nutzen` (installed by the deploy bundle's G1 together with this image); it reads no verdicts, since the previous
 run's refs never leave the server.
 
