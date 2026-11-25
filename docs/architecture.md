@@ -8214,6 +8214,23 @@ runs 4f-1e: from then on it stops at once until the reporter runs on that test h
 after 2 hours without a successful check (S4), so it is a switch on a real machine; (c4) installing the reporter on any
 host beyond the disposable VM, which needs root and comes not before 4i's proof.
 
+**Proof, (c1) to (c3).** Recorded on 2026-11-25 from the test instance that the operator set up on 2026-11-23 and on
+which 4i-7 and 4j-5 passed ("Proof, 4i-7" in 16.18, "Proof, 4j-5" in 16.19), Groundnote `b8269735`; no run of its own.
+- (c1): the host of the test instance is a disposable Debian 12 VM (arm64) on the operator's MacBook, not the
+  production host. The reporter `/usr/local/sbin/groundnote-integrity-report` there is byte for byte the script of
+  `b8269735` and of `main` on 2026-11-25. It runs as root from its systemd timer, every 15 minutes, `Result=success`.
+  `jq` and `acl` are installed. The container reads `report.json` through the read-only mount of
+  `/var/lib/groundnote-integrity`, and doctor `sealed-integrity-report` is `ok`. The report of 2026-11-25 07:46 UTC
+  measures the default modes this section left proposed:
+  - Docker's root, set to `/srv/docker` on this host, and its `overlay2` are `0710`.
+  - `/var/lib/containerd` and its `io.containerd.snapshotter.v1.overlayfs` are `0700`.
+  - All of them belong to root, and `overlays_unguarded` is empty.
+- (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
+  and seq 6 and 7 in the 4j-5 run, each with exit 0 and taken by the host.
+- (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
+  `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 it re-sealed only after the
+  manifest that names the new standard epoch was taken (D468).
+
 ### 16.17 Cut of 4g (D442)
 
 **Status: 4g-1 to 4g-4 built (2026-11-17, "As built, 4g-1" to "As built, 4g-4" below); 4g is done.** 4g of 16.14 (release on the host) is cut into 4g-1 to 4g-4, each ending like a sub-PR of 16.13
