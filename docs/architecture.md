@@ -3199,9 +3199,7 @@ and `envelope-mismatch`; the invented value was in no file of `state_dir`, the h
 directory; the heartbeat held back raised the stub's alarm 900 s after the last ping; the simulated reboot cleared
 the lock with a foreign boot id. The last step set up the reboot proof: test host, stub and holder as launch agents
 at every login, the heartbeat to a dead-man check of its own. The part before the reboot of spike S3 passed the same
-day (decryption exit 0, boot id noted). Open until the next reboot of the Mac mini; the operator triggers it rather
-than waiting for one due anyway (decided by the coordinator on 2026-11-25; 4e-3 below foresaw no reboot for the
-proof, and what the run shows after it is the same):
+day (decryption exit 0, boot id noted). Open until the next reboot of the Mac mini:
 `--nach-neustart` (the lock of the earlier boot cleared, no heartbeat before the first login, the real dead-man
 alarm over the gap) and the part of spike S3 after it.
 **Open contract points:** Q16 how a
