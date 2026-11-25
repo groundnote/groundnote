@@ -6243,12 +6243,14 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   containerd root may be 0711 while its snapshotter directory is 0700, so a root with an execute bit for others is
   shown, never refused, and a default installation passes. `verify` and `sign` refuse a draft whose overlay directory
   breaks the rule (`sealed-manifest-mismatch`, `reason` `store`, exit 3; proposed form), so the signed value is the
-  safe one and a later change a deviation. The modes are measured in (c1), 2026-11-25 ("Proof, (c1) to (c3)" in 16.16).
+  safe one and a later change a deviation. The modes are measured in (c1), 2026-11-25
+  ("Proof, (c1) to (c3)" in 16.16).
 - `overlays_unguarded` (S23, security review condition, decided by the orchestrator, 2026-11-15): the overlay rule holds
   generally. For every `overlay` mount of the host's mount table, each of its paths (target, every `lowerdir`, the
   `upperdir`) needs a level above it that belongs to root and gives others no `x`; the reporter lists every path
   without one, sorted. The list is expected empty, so it does not change as containers start; `verify` and `sign`
-  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1) ("Proof, (c1) to (c3)" in 16.16).
+  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1)
+  ("Proof, (c1) to (c3)" in 16.16).
 - `snaps` (decided by the orchestrator, 2026-11-15, on a presumption of the reviewer): every mounted snap with its
   revision, sorted by name and canonical, on the pattern of `containers`, from the mount entries of S21, no `snap`
   command needed. A revision with `x` (a snap installed from a file, outside the store) is marked by `entryDiff` when
@@ -6726,7 +6728,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     SHA-256 of its target text, never followed. An account's principals file has its hash under a timeout.
   - A relative `lowerdir` (Docker's overlay2 names layers relative to its storage directory) is taken from
     `<docker root>/overlay2`; several mounted revisions of one snap give the one `/snap/<name>/current` names; the
-    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1) where the host has it ("Proof, (c1) to (c3)" in 16.16).
+    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1) where the host
+    has it ("Proof, (c1) to (c3)" in 16.16).
   - jq 1.6 (Debian 12) drops the last field of a `split` on NUL, so every record is its own jq call.
   - The reader (as built): a report more than 5 minutes ahead counts as `stale`; a `rw` mount below the report
     directory counts as `writable`. Doctor `sealed-integrity-report` fails while `sealed.channel` is set and no valid
