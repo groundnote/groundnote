@@ -1376,7 +1376,7 @@ size, external, text_origin, text}]}`; `excerpt` is the mail text or the jamie w
 **Trust levels (section 17, D445).** Since V1 of 17.10 (built) a search without `include_proposals` shows proposals
 except those 17.2 holds for a person (default view), every `Head`
 and `CompactHead` carries `trust` (`confirmed`, `unconfirmed`, `conflict`, with basis and conflicts), and the bundles the
-limit kept are ordered confirmed first (a passage head keeps its place, 17.2); the schema above shows it.
+limit kept stay in the order of relevance, trust only marks them (17.2, E-051); the schema above shows it.
 
 ### 6.6 Errors
 
@@ -10645,13 +10645,12 @@ exception, not only the held ones (`needsApprovalPage`). Held is read like `trus
 A proposal is shown only as a head, where it carries `trust` and its marker line: group entries and `related` name
 decided rules only, whatever `include_proposals` says.
 
-**Order.** The stages, `limit`, `min_coverage`, the reranker threshold and `weak` stay as they are; the bundles the
-limit kept are then partitioned stably: `confirmed` by a person (`person`, `operator_on_use`), `confirmed` without one
-(`policy`, `operator_self`, `two_sources`, null; #404), `unconfirmed`, `conflict`, inside each in the order of the stages;
-a passage head (D404, page text, no `trust`) keeps the place its score gave it (D405), the statement heads are ordered
-among the other places.
-The limit chooses by relevance and trust orders, so a weak confirmed hit never pushes a relevant unconfirmed one out.
-`abstained` keeps its meaning.
+**Order** (E-051, D484, replaces the trust order of E-008). The stages, `limit`, `min_coverage`, the reranker threshold
+and `weak` stay as they are, and the bundles keep the order of the stages: relevance alone orders, trust only marks
+(`trust` on the head and the marker lines below). A confirmed head is not moved before a more relevant unconfirmed or
+disputed one, nor a person's confirmation before an adoption without a person; a passage head (D404) keeps the place its
+score gave it (D405) as before. The reader tells them apart by the marking, which is unchanged. `abstained` keeps its
+meaning.
 
 **Marking.** `trust.level`, `trust.basis` and the refs in `trust.conflicts` are server fields (`SERVER_FIELDS`,
 `src/security/model-output.ts:105`). The model text puts the server line `trust: unconfirmed, hint only` or
