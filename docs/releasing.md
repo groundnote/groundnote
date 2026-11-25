@@ -71,12 +71,13 @@ holds the image and the release page until a maintainer approves the run.
    git switch main && git pull --ff-only
    gh run list --repo groundnote/groundnote --workflow ci.yml --branch main --event push \
      --commit "$(git rev-parse HEAD)" --json databaseId,status,conclusion \
-     --jq '.[0] | "\(.status) \(.conclusion) \(.databaseId)"'
+     --jq '.[0] // empty | "\(.status) \(.conclusion) \(.databaseId)"'
    ```
 
    Expected: `completed success <run id>`. A run that was `cancelled` (a later push to `main`
    while it waited, see the concurrency of `ci.yml`) or failed on a flaky test is started again
-   with `gh run rerun <run id> --repo groundnote/groundnote`; wait for it and check again. Prints
+   with `gh run rerun <run id> --repo groundnote/groundnote` once no other `ci` run on `main` waits
+   (the rerun joins the same concurrency group); wait for it and check again. Prints
    nothing: no `ci` ran for this commit on `main`; it cannot be released. Then tag that commit and
    push the tag.
    Once the repository is public, only someone with the admin role on the repository can push a
