@@ -230,7 +230,7 @@ describe("deliver", () => {
     expect(health(w.db, currentProfileHash(w.settings), "Europe/Berlin", w.now.at).failed).toEqual({ "deliver-failed:TypeError": 1 });
     expect(w.logs.filter((l) => l.includes("extraction-deliver-failed"))).toHaveLength(RETRY_DELAYS_S.length + 1);
     expect(w.logs.join("\n")).not.toContain("Anna Beispiel liefert");
-    expect(backfill(w.db, "acme", w.settings, w.now.at)).toBe(0);
+    expect(backfill(w.db, "acme", w.settings, w.now.at).created).toBe(0);
     expect(jobState(w).state).toBe("failed");
     expect(extractionBackfill(w.db, "acme", w.settings, w.now.at).created).toBe(1);
     expect(jobState(w)).toEqual({ state: "queued", outcome: null });
@@ -325,7 +325,7 @@ describe("acceptance §2", () => {
     expect(row(SOURCE, hash)).toEqual(lost);
     expect(health(w.db, hash, "Europe/Berlin", w.now.at).failed).toEqual({ "lease-expired": 1, "token-limit:400000": 1 });
 
-    expect(backfill(w.db, "acme", w.settings, w.now.at)).toBe(0);
+    expect(backfill(w.db, "acme", w.settings, w.now.at).created).toBe(0);
     expect(extractionBackfill(w.db, "acme", w.settings, w.now.at).created).toBe(0);
     expect(row(SOURCE, hash)).toEqual(lost);
 
@@ -674,7 +674,7 @@ describe("review fixes", () => {
     ]);
     w.db.prepare("UPDATE extraction_job SET state = 'failed', outcome = '{\"state\":\"failed\",\"error\":\"profile-replaced\"}', lease_sha256 = NULL, lease_until = NULL WHERE source_id = 'jamie:m1'").run();
     const { backfill } = await import("../../../src/extraction/jobs.js");
-    expect(backfill(w.db, "acme", w.settings, w.now.at)).toBe(1);
+    expect(backfill(w.db, "acme", w.settings, w.now.at).created).toBe(1);
     expect(w.db.prepare("SELECT state FROM extraction_job WHERE source_id = 'jamie:m1' AND profile_hash = ?").get(hash)).toEqual({ state: "queued" });
   });
 });

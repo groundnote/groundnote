@@ -52,7 +52,8 @@ function queue(db: Db, scope: string, settings: ExtractionSettings, now: Date, r
     const cut = requeueCut(db, scope, settings, now);
     return { scope, created: cut.token_limit + cut.attachments_not_read + cut.estimate_exhausted, cut };
   }
-  return { scope, created: backfill(db, scope, settings, now, { faults: true, expired: requeue.expired === true }) };
+  const { created, secret } = backfill(db, scope, settings, now, { faults: true, expired: requeue.expired === true });
+  return { scope, created, secret_requeued: secret };
 }
 
 const OPEN = new Set(["queued", "retry_wait", "budget"]);

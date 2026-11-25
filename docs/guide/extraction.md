@@ -318,7 +318,9 @@ per scope:
   ran into. `reserve_usd_job` of a kind is the largest reservation of an open job, its measured need (D436), or the
   reservation of the whole limit while no job is open or one is not measured yet.
 - `reextraction` counts versions an older profile extracted, `batches` the scope's batches (see the batch section).
-- `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>}`; with `--cut` also
+- `groundnote extraction backfill sales --json` prints `{"scope":"sales","created":<number>,"secret_requeued":<number>}`:
+  `secret_requeued` counts the open jobs of `created` a secret scan of another ruleset had rejected, also under a
+  superseded prompt version (D411, D485). With `--cut` it prints `created` and
   `"cut":{"token_limit":<number>,"attachments_not_read":<number>,"token_limit_held":<number>}`.
 
 ## Check

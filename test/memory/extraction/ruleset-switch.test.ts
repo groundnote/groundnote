@@ -108,7 +108,7 @@ describe("a ruleset switch r12 to r13", () => {
     expect(row(w, secret)).toMatchObject({ state: "rejected_output", rejected_code: "secret-detected", rejected_ruleset: "r13" });
 
     expect(await restart(w, R13).claim({ runner: "mini", scopes: ["acme"], limit: 10 })).toEqual([]);
-    expect(extractionBackfill(w.db, "acme", R13, w.now.at)).toEqual({ scope: "acme", created: 0 });
+    expect(extractionBackfill(w.db, "acme", R13, w.now.at)).toEqual({ scope: "acme", created: 0, secret_requeued: 0 });
     expect(w.db.prepare("SELECT count(*) FROM extraction_job").pluck().get()).toBe(4);
   });
 
@@ -260,7 +260,7 @@ describe("rehashProfiles on open", () => {
     const later = new Date("2026-03-15T12:00:00.000Z");
     // Without the rehash every version would be due again: a re-extraction, progress for doctor until it stands still.
     expect(health(w.db, hashOf(R12), "Europe/Berlin", later)).toMatchObject({ overdue: 0, reextraction: { open: 4, done: 0 } });
-    expect(backfill(w.db, "acme", R12, w.now.at)).toBe(4);
+    expect(backfill(w.db, "acme", R12, w.now.at).created).toBe(4);
     const v = setup();
     SOURCES.forEach((source, i) => job(v, i + 1, { source, hash: old("r12"), state: "done", outcome: { state: "done", entries: 1 } }));
     const db = reopen(v, R12).open("acme");
