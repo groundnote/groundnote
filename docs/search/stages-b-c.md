@@ -328,7 +328,7 @@ async search(deps, caller, request)
   per scope: a-hits = runStageA(...)                                        // synchronous, runs while b embeds
   per scope (parallel): b-outcome = availability(scope) ?? await b.run({scope, db, candidates: a-hits})
   per scope: pool = a-hits ∪ b-hits                                         // every a-hit stays (recall floor)
-             order = b ran ? rrf([a order, b order]) : a order
+             order = (b ran ? rrf([a order, b order]) : a value) × date weight (architecture.md §7.4, D483)
              b-only hits: coverage, matched_terms, found_via via LexicalResult.explain(seqs); found_via += "semantic"
              heads = resolve → relation → entity → dedupe (as scopeHeads today)
   any scope with availability(scope) ≠ null, not all of them → no c at all, no request to TypeSafe: those scopes keep their state, the others `skipped`
