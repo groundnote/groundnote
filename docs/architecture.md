@@ -6243,13 +6243,14 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   containerd root may be 0711 while its snapshotter directory is 0700, so a root with an execute bit for others is
   shown, never refused, and a default installation passes. `verify` and `sign` refuse a draft whose overlay directory
   breaks the rule (`sealed-manifest-mismatch`, `reason` `store`, exit 3; proposed form), so the signed value is the
-  safe one and a later change a deviation. The default modes are measured by (c1); until then the expected values here
-  are proposed.
+  safe one and a later change a deviation. The modes are measured in (c1), 2026-11-25
+  ("Proof, (c1) to (c3)" in 16.16).
 - `overlays_unguarded` (S23, security review condition, decided by the orchestrator, 2026-11-15): the overlay rule holds
   generally. For every `overlay` mount of the host's mount table, each of its paths (target, every `lowerdir`, the
   `upperdir`) needs a level above it that belongs to root and gives others no `x`; the reporter lists every path
   without one, sorted. The list is expected empty, so it does not change as containers start; `verify` and `sign`
-  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1).
+  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1)
+  ("Proof, (c1) to (c3)" in 16.16).
 - `snaps` (decided by the orchestrator, 2026-11-15, on a presumption of the reviewer): every mounted snap with its
   revision, sorted by name and canonical, on the pattern of `containers`, from the mount entries of S21, no `snap`
   command needed. A revision with `x` (a snap installed from a file, outside the store) is marked by `entryDiff` when
@@ -6437,7 +6438,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `jq` fails, the walk's timeout. The script uses GNU tools and runs on the Linux CI; elsewhere its test is skipped with
   that reason named. The reader: each reason, the 45 minutes, the bound, a directory that is no `ro` mount and a file
   not owned by uid 0 refused as `writable`.
-- Proof: the tests. A run as root: (c1).
+- Proof: the tests. A run as root: (c1) ("Proof, (c1) to (c3)" in 16.16).
 - As built (2026-11-15; each a reading of the build, decided by the orchestrator, 2026-11-15, where no other mark
   stands):
   - **S28** (security review condition, decided by the orchestrator, 2026-11-15): a level guards an overlay path only
@@ -6727,7 +6728,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     SHA-256 of its target text, never followed. An account's principals file has its hash under a timeout.
   - A relative `lowerdir` (Docker's overlay2 names layers relative to its storage directory) is taken from
     `<docker root>/overlay2`; several mounted revisions of one snap give the one `/snap/<name>/current` names; the
-    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1).
+    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1) where the
+    host has it ("Proof, (c1) to (c3)" in 16.16).
   - jq 1.6 (Debian 12) drops the last field of a `split` on NUL, so every record is its own jq call.
   - The reader (as built): a report more than 5 minutes ahead counts as `stale`; a `rw` mount below the report
     directory counts as `writable`. Doctor `sealed-integrity-report` fails while `sealed.channel` is set and no valid
@@ -8213,6 +8215,30 @@ with Secretive and Touch ID after the values were shown; (c3) whether and when t
 runs 4f-1e: from then on it stops at once until the reporter runs on that test host and a signed manifest is stored, and
 after 2 hours without a successful check (S4), so it is a switch on a real machine; (c4) installing the reporter on any
 host beyond the disposable VM, which needs root and comes not before 4i's proof.
+
+**Proof, (c1) to (c3).** Recorded on 2026-11-25 from the test instance that the operator set up on 2026-11-23, on
+which 4i-7 passed and 4j-5 passed with a reservation ("Proof, 4i-7" in 16.18, "Proof, 4j-5" in 16.19), Groundnote
+`b8269735`; no run of its own. The code of 4f-1 (`src/sealed/`, `src/holder/`, the signer tool, `deploy/`) is unchanged
+from `b8269735` to `main` on 2026-11-25.
+- (c1): the host of the test instance is a disposable Debian 12 VM (arm64) on the operator's MacBook, not the
+  production host. The reporter `/usr/local/sbin/groundnote-integrity-report` there is byte for byte the script of
+  `b8269735` and of `main` on 2026-11-25. It runs as root from its systemd timer, every 15 minutes, `Result=success`.
+  `jq` and `acl` are installed. The container reads `report.json` through the read-only mount of
+  `/var/lib/groundnote-integrity`, and doctor `sealed-integrity-report` is `ok`. The report of 2026-11-25 07:46 UTC
+  measures the modes this section left proposed:
+  - Docker's `overlay2`, which Docker creates itself, is `0710`. Docker's root, set to `/srv/docker` on this host, is
+    `0710` too; it is no default root, so its mode may be the operator's.
+  - `/var/lib/containerd` and its `io.containerd.snapshotter.v1.overlayfs` are `0700`.
+  - All of them belong to root, and `overlays_unguarded` is empty.
+  - Not measured on this host: a relative `lowerdir` (both overlay mounts name absolute paths under
+    `/srv/docker/overlay2/l/`) and several mounted revisions of one snap (no `snapd`, `snaps` is empty). Both stay as
+    built, covered by the tests only.
+- (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
+  and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
+  Secretive dialogs where one was expected, not yet explained ("Proof, 4j-5").
+- (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
+  `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
+  epoch ended after the manifest that names it was taken; the run does not record a wait at the gate.
 
 ### 16.17 Cut of 4g (D442)
 
