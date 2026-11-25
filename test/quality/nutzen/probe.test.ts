@@ -115,11 +115,11 @@ describe("the probe of the use watch over the real search (SCHNITT §2.3)", () =
     expect(await catchUpVectors(db, FAKE_SPEC, new FakeEmbedder(FAKE_SPEC), { scope: "acme", force: false, now: () => NOW, log: silent, stopped: () => false })).toBe(0);
     const result = await measureUse("acme", [{ id: "gu-fixture-invoice", art: "question", text: "Wohin gehen die Rechnungen?", expected: [{ quote, source: { id: "mail:<gu-fixture-proposed@example.org>" } }] }], await ports(), AT, true);
     if (!result.ok) throw new Error(result.error);
-    // the default view puts the confirmed hooks rule first and the proposal after it (§17.2)
-    expect(result.numbers.metrics.default_top1).toEqual({ numerator: 0, denominator: 1 });
+    // relevance alone orders (§17.2, E-051): the fitting proposal stands before the confirmed hooks rule, marked
+    expect(result.numbers.metrics.default_top1).toEqual({ numerator: 1, denominator: 1 });
     expect(result.numbers.metrics.default_top5).toEqual({ numerator: 1, denominator: 1 });
     expect(result.numbers.reported.default_confirmed_share).toEqual({ numerator: 1, denominator: 2 });
-    expect(result.numbers.reported.unconfirmed_off_target).toEqual({ numerator: 0, denominator: 0 });
+    expect(result.numbers.reported.unconfirmed_off_target).toEqual({ numerator: 0, denominator: 1 });
     expect(result.numbers.unconfirmed_refs).toEqual([`rule/${id}@1`]);
   });
 

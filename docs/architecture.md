@@ -1376,7 +1376,7 @@ size, external, text_origin, text}]}`; `excerpt` is the mail text or the jamie w
 **Trust levels (section 17, D445).** Since V1 of 17.10 (built) a search without `include_proposals` shows proposals
 except those 17.2 holds for a person (default view), every `Head`
 and `CompactHead` carries `trust` (`confirmed`, `unconfirmed`, `conflict`, with basis and conflicts), and the bundles the
-limit kept are ordered confirmed first (a passage head keeps its place, 17.2); the schema above shows it.
+limit kept stay in the order of relevance, trust only marks them (17.2, E-051); the schema above shows it.
 
 ### 6.6 Errors
 
@@ -10645,13 +10645,12 @@ exception, not only the held ones (`needsApprovalPage`). Held is read like `trus
 A proposal is shown only as a head, where it carries `trust` and its marker line: group entries and `related` name
 decided rules only, whatever `include_proposals` says.
 
-**Order.** The stages, `limit`, `min_coverage`, the reranker threshold and `weak` stay as they are; the bundles the
-limit kept are then partitioned stably: `confirmed` by a person (`person`, `operator_on_use`), `confirmed` without one
-(`policy`, `operator_self`, `two_sources`, null; #404), `unconfirmed`, `conflict`, inside each in the order of the stages;
-a passage head (D404, page text, no `trust`) keeps the place its score gave it (D405), the statement heads are ordered
-among the other places.
-The limit chooses by relevance and trust orders, so a weak confirmed hit never pushes a relevant unconfirmed one out.
-`abstained` keeps its meaning.
+**Order** (E-051, D484, replaces the trust order of E-008). The stages, `limit`, `min_coverage`, the reranker threshold
+and `weak` stay as they are, and the bundles keep the order of the stages: relevance alone orders, trust only marks
+(`trust` on the head and the marker lines below). A confirmed head is not moved before a more relevant unconfirmed or
+disputed one, nor a person's confirmation before an adoption without a person; a passage head (D404) keeps the place its
+score gave it (D405) as before. The reader tells them apart by the marking, which is unchanged. `abstained` keeps its
+meaning.
 
 **Marking.** `trust.level`, `trust.basis` and the refs in `trust.conflicts` are server fields (`SERVER_FIELDS`,
 `src/security/model-output.ts:105`). The model text puts the server line `trust: unconfirmed, hint only` or
@@ -11324,12 +11323,12 @@ watch (V5) measures before any ground adopts (V7, V9).
 
 **V1 Default view and marking (built, `test/trust/trust.test.ts`).** `src/trust/schemas.ts`, `src/trust/level.ts` (new; bases `person`, `policy` only until
 V3/V6); `src/search/schemas.ts:24` (optional; absent means the default view of 17.2), `:159` (`trust`); `src/search/bundle.ts` beside `evidenceOf`
-(`:95`); `src/search/search.ts:255,659-668` (partition after the limit); `src/search/compact.ts:96-114`;
+(`:95`); `src/search/search.ts:255,659-668` (partition after the limit, removed by E-051, D484); `src/search/compact.ts:96-114`;
 `src/mcp/tools/search-rules.ts`, `src/mcp/tools/read-rule.ts`, `src/mcp/instructions.ts` (`TRUST_LIMIT`);
 `src/security/model-output.ts:105`; `src/ops/cli-read.ts:76`. Unchanged on purpose: `src/memory/ops.ts:82` and
 `src/quality/nutzen/probe.ts:37` pass `include_proposals` explicitly. Docs: §6.5 schema line, graph.md §9.1,
 agents.md §3. Proof: a scope with confirmed, proposed and auto-adopted heads; the default request returns all three,
-order after the limit, each level and basis; model text with marker line and `TRUST_LIMIT`; descriptions verbatim.
+order after the limit (until E-051), each level and basis; model text with marker line and `TRUST_LIMIT`; descriptions verbatim.
 
 **V1b Lines of the memory tools (built, `test/trust/trust-lines.test.ts`).** Finding H1 of the security review of V1:
 `entity_knowledge` and `timeline` listed every proposal, held ones too, as an `EntryLine` without trust. Now

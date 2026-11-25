@@ -33,8 +33,8 @@ Classification runs in every mode, so the logs and the exceptions page are compl
 8. Otherwise: adopted automatically and marked as auto-adopted in every answer.
 
 An agent reads every statement adopted without a person (by the mode or a trust ground) as `confirmed` with the basis
-`policy`, `operator_self` or `two_sources`, after the ones a person confirmed, with the line `trust: confirmed without a
-person (<basis>)` before it. Only a statement a person confirmed is the basis for money, a deadline or an action with
+`policy`, `operator_self` or `two_sources`, in the order of relevance like every statement, with the line `trust: confirmed
+without a person (<basis>)` before it. Only a statement a person confirmed is the basis for money, a deadline or an action with
 effect outside.
 
 **Sensitive classes** you can set per scope: `personal-data`, `legal`, `pricing`.

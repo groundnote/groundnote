@@ -5,7 +5,7 @@ import { keyedReader, OPPOSABLE, type KeyedReader } from "../domain/keyed-opposi
 import { proposalTexts } from "../domain/kinds/proposal-texts.js";
 import { requestOf, type StoredRow } from "../domain/kinds/stored-request.js";
 import { hasLookalikeWord } from "../text/skeleton.js";
-import { CONFLICT_SCAN, type Trust, type TrustBasis, type TrustLevel } from "./schemas.js";
+import { CONFLICT_SCAN, type Trust, type TrustBasis } from "./schemas.js";
 
 /**
  * The mandatory exceptions (docs/approval-modes.md §5.4) that keep a proposal out of the default view (§17.2, D445, E-008
@@ -245,28 +245,4 @@ export function trustOf(status: HeadStatus, decided: TrustBasis | null, conflict
     ...(conflicts.more ? { more_conflicts: true as const } : {}),
     ...(named.length > 0 ? { exceptions: [...named] } : {}),
   };
-}
-
-/** Confirmed by a person first, then confirmed without one (`policy`, `operator_self`, `two_sources`, `null`; #404). */
-const ORDER: Readonly<Record<TrustLevel, number>> = { confirmed: 1, unconfirmed: 2, conflict: 3 };
-
-function rankOf(trust: Pick<Trust, "level" | "basis">): number {
-  return trust.level === "confirmed" && (trust.basis === "person" || trust.basis === "operator_on_use") ? 0 : ORDER[trust.level];
-}
-
-/**
- * Stable partition of the bundles the limit kept (§17.2 "Order"): confirmed by a person, confirmed without one,
- * unconfirmed, conflict, inside each in the order the stages gave. A bundle without trust (`null`: a Notion passage,
- * D404/D405) keeps its place; the statements are ordered among the other places.
- */
-export function orderByTrust<T>(bundles: readonly T[], trustOfBundle: (bundle: T) => Pick<Trust, "level" | "basis"> | null): T[] {
-  const ordered = bundles
-    .flatMap((bundle, i) => {
-      const trust = trustOfBundle(bundle);
-      return trust === null ? [] : [{ bundle, i, rank: rankOf(trust) }];
-    })
-    .sort((a, b) => a.rank - b.rank || a.i - b.i)
-    .map(({ bundle }) => bundle)
-    .values();
-  return bundles.map((bundle) => (trustOfBundle(bundle) === null ? bundle : (ordered.next().value ?? bundle)));
 }

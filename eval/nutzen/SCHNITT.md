@@ -140,7 +140,7 @@ agent's default request; its top-5 hits are the reported `default_top5`: what an
 agent sees today without approvals. No alarm rests on it.
 
 **From V5 (architecture.md §17.8, built 2026-11-18).** The default request has no `include_proposals` key, so the
-default view of §17.2 answers (proposals marked `unconfirmed`, some held for a person, confirmed heads first).
+default view of §17.2 answers (proposals marked `unconfirmed`, some held for a person; since E-051, D484, ordered by relevance only).
 `default_top1` and `default_top5` are metrics with an alarm (as `top1`/`top5`), but only against a baseline set
 after V5: a baseline of `v: 1` has neither. Reported beside them: `default_confirmed_share` (top-5 heads of the
 default request with level `confirmed`) and `unconfirmed_off_target` (unconfirmed or disputed rank-1 heads of the

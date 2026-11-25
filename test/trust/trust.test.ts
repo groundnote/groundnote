@@ -4,7 +4,7 @@ import { INSTRUCTIONS } from "../../src/mcp/instructions.js";
 import { MANDATORY_EXCEPTIONS } from "../../src/config/approval.js";
 import { renderResultForModel } from "../../src/security/model-output.js";
 import { EXCEPTION_WARNING, TRUST_LIMIT } from "../../src/trust/schemas.js";
-import { HELD_EXCEPTIONS, orderByTrust } from "../../src/trust/level.js";
+import { HELD_EXCEPTIONS } from "../../src/trust/level.js";
 import { isPassageHead } from "../../src/search/schemas.js";
 import { ANNA, approval, closeRefreshers, jamieSource, meeting, refresher } from "../decision/policy/refresh-fixture.js";
 import { callTool, mcpClient, structured } from "../e2e/stack.js";
@@ -320,8 +320,8 @@ describe("a look-alike word holds in every field the classification scans (S4, r
   });
 });
 
-describe("order after the limit (§17.2)", () => {
-  it("lets the limit choose by relevance, then puts confirmed before unconfirmed", async () => {
+describe("order by relevance (§17.2, E-051)", () => {
+  it("keeps the more relevant unconfirmed head before a weaker confirmed one, each marked", async () => {
     const { stores, acme } = searchScopes();
     addClassification(acme, addRule(acme, { status: "proposed", statement: "Black hooks: ask the delivery time first.", keywords: ["haken", "lieferzeit", "schwarz"] }));
     addRule(acme, { status: "confirmed", statement: "Hooks ship in boxes of ten.", keywords: ["haken"] });
@@ -332,33 +332,9 @@ describe("order after the limit (§17.2)", () => {
 
     const two = await run(stores, { scopes: ["acme"], text, limit: 2 });
     expect(two.bundles.map((b) => (isPassageHead(b.head) ? null : [b.head.ref, b.head.trust]))).toEqual([
-      ["rule/acme-0002@2", { level: "confirmed", basis: "person", conflicts: [] }],
       ["rule/acme-0001@1", UNCONFIRMED],
+      ["rule/acme-0002@2", { level: "confirmed", basis: "person", conflicts: [] }],
     ]);
-  });
-
-  it("is a stable partition and leaves a bundle without a level in its place", () => {
-    const items = [
-      { id: "p1", trust: { level: "unconfirmed", basis: null } },
-      { id: "page", trust: null },
-      { id: "c1", trust: { level: "confirmed", basis: "person" } },
-      { id: "x1", trust: { level: "conflict", basis: null } },
-      { id: "c2", trust: { level: "confirmed", basis: "person" } },
-    ] as const;
-    expect(orderByTrust(items, (i) => i.trust).map((i) => i.id)).toEqual(["c1", "page", "c2", "p1", "x1"]);
-  });
-
-  it("puts a person's confirmation before every adoption without a person inside confirmed (#404)", () => {
-    const items = [
-      { id: "policy", trust: { level: "confirmed", basis: "policy" } },
-      { id: "self", trust: { level: "confirmed", basis: "operator_self" } },
-      { id: "open", trust: { level: "unconfirmed", basis: null } },
-      { id: "two", trust: { level: "confirmed", basis: "two_sources" } },
-      { id: "on-use", trust: { level: "confirmed", basis: "operator_on_use" } },
-      { id: "person", trust: { level: "confirmed", basis: "person" } },
-      { id: "conflict", trust: { level: "conflict", basis: "policy" } },
-    ] as const;
-    expect(orderByTrust(items, (i) => i.trust).map((i) => i.id)).toEqual(["on-use", "person", "policy", "self", "two", "open", "conflict"]);
   });
 });
 
@@ -395,7 +371,7 @@ const EXPECTED = [
 ];
 
 describe("trust over HTTP and MCP (§17.10 V1)", () => {
-  it("POST /v1/search gives each head trust and basis, confirmed first; the default view shows the contradicting proposal marked", async () => {
+  it("POST /v1/search gives each head trust and basis; the default view shows the contradicting proposal marked", async () => {
     const s = await autonomous();
     const searchWith = async (request: object): Promise<unknown[]> => {
       const response = await s.f.app.request("/v1/search", {
