@@ -30,8 +30,8 @@ const MONTHS: Readonly<Record<string, number>> = {
 const NAMES = Object.keys(MONTHS)
   .sort((a, b) => b.length - a.length)
   .join("|");
-/** Ordinal ending, `of` and no space after the dot: `16th of October`, `16.Oktober`. */
-const DAY_MONTH = new RegExp(`(?<![\\p{L}\\p{N}])(\\d{1,2})(?:st|nd|rd|th)?\\.?\\s*(?:of\\s+)?(${NAMES})\\.?(?:,?\\s+(\\d{4}))?(?![\\p{L}\\p{N}])`, "gu");
+/** Ordinal ending, `of` and no space after the dot: `16th of October`, `16.Oktober`; digits glued to a name (`3dec`) are no day. */
+const DAY_MONTH = new RegExp(`(?<![\\p{L}\\p{N}])(\\d{1,2})(?:st|nd|rd|th)?(?:\\.\\s*|\\s+)(?:of\\s+)?(${NAMES})\\.?(?:,?\\s+(\\d{4}))?(?![\\p{L}\\p{N}])`, "gu");
 /** Not a time: `Oct 10:00` names no 10 October. */
 const MONTH_DAY = new RegExp(`(?<![\\p{L}\\p{N}])(${NAMES})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?(?:\\s+(\\d{4}))?(?![\\p{L}\\p{N}]|:\\d)`, "gu");
 const NUMERIC = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?![\p{L}\p{N}])/gu;

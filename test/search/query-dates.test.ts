@@ -48,6 +48,7 @@ describe("queryWindows (§7.4 date of the query)", () => {
     expect(queryWindows("Version 0.1.0 (36) und 1.12.2", today)).toEqual([]);
     expect(queryWindows("am 31.2.", today)).toEqual([]);
     expect(queryWindows("you may ask in jun or sept", today)).toEqual([]);
+    expect(queryWindows("commit 3dec, 3mai", today)).toEqual([]);
     expect(queryWindows("Version 0.1.0, Termin 16 Oct 10:00", today)).toEqual([{ from: "2026-10-16", to: "2026-10-17" }]);
     expect(queryWindows("ohne Datum", today)).toEqual([]);
     expect(queryWindows(undefined, today)).toEqual([]);
@@ -108,7 +109,9 @@ describe("search: the date of the query orders like statements (§7.4)", () => {
     expect(dated.stages.b.state).toBe("ran");
     expect(plain.bundles[0]?.head.date).not.toBe("2026-10-16T06:00:00Z");
     expect(dated.bundles[0]?.head.date).toBe("2026-10-16T06:00:00Z");
-    for (const bundle of dated.bundles) expect(bundle.head.rank.rrf).not.toBeNull();
+    const rrf = dated.bundles.map((bundle) => bundle.head.rank.rrf ?? -1);
+    // the lifted head keeps its own RRF value, below one it was put ahead of
+    expect(Math.max(...rrf.slice(1))).toBeGreaterThan(rrf[0] ?? Infinity);
   });
 
   it("reads a day without a year against `as_of`", async () => {
