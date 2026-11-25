@@ -6728,8 +6728,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     SHA-256 of its target text, never followed. An account's principals file has its hash under a timeout.
   - A relative `lowerdir` (Docker's overlay2 names layers relative to its storage directory) is taken from
     `<docker root>/overlay2`; several mounted revisions of one snap give the one `/snap/<name>/current` names; the
-    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1) where the host
-    has it ("Proof, (c1) to (c3)" in 16.16).
+    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1) where the
+    host has it ("Proof, (c1) to (c3)" in 16.16).
   - jq 1.6 (Debian 12) drops the last field of a `split` on NUL, so every record is its own jq call.
   - The reader (as built): a report more than 5 minutes ahead counts as `stale`; a `rw` mount below the report
     directory counts as `writable`. Doctor `sealed-integrity-report` fails while `sealed.channel` is set and no valid
