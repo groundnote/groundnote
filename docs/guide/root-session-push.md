@@ -176,6 +176,7 @@ never goes unseen. A flood then reaches the disk; journald's
 Then the account, its directories, the script, the heartbeat configuration and the unit:
 
 ```sh
+sudo install -d -m 0755 /etc/sysusers.d
 sudo install -o root -g root -m 0644 deploy/pam/groundnote-root-watch.sysusers.conf /etc/sysusers.d/groundnote-root-watch.conf
 sudo systemd-sysusers
 sudo install -o root -g root -m 0644 deploy/pam/groundnote-root-watch.tmpfiles.conf /etc/tmpfiles.d/groundnote-root-watch.conf
