@@ -371,7 +371,7 @@ const EXPECTED = [
 ];
 
 describe("trust over HTTP and MCP (§17.10 V1)", () => {
-  it("POST /v1/search gives each head trust and basis, confirmed first; the default view shows the contradicting proposal marked", async () => {
+  it("POST /v1/search gives each head trust and basis; the default view shows the contradicting proposal marked", async () => {
     const s = await autonomous();
     const searchWith = async (request: object): Promise<unknown[]> => {
       const response = await s.f.app.request("/v1/search", {

@@ -11323,12 +11323,12 @@ watch (V5) measures before any ground adopts (V7, V9).
 
 **V1 Default view and marking (built, `test/trust/trust.test.ts`).** `src/trust/schemas.ts`, `src/trust/level.ts` (new; bases `person`, `policy` only until
 V3/V6); `src/search/schemas.ts:24` (optional; absent means the default view of 17.2), `:159` (`trust`); `src/search/bundle.ts` beside `evidenceOf`
-(`:95`); `src/search/search.ts:255,659-668` (partition after the limit); `src/search/compact.ts:96-114`;
+(`:95`); `src/search/search.ts:255,659-668` (partition after the limit, removed by E-051, D484); `src/search/compact.ts:96-114`;
 `src/mcp/tools/search-rules.ts`, `src/mcp/tools/read-rule.ts`, `src/mcp/instructions.ts` (`TRUST_LIMIT`);
 `src/security/model-output.ts:105`; `src/ops/cli-read.ts:76`. Unchanged on purpose: `src/memory/ops.ts:82` and
 `src/quality/nutzen/probe.ts:37` pass `include_proposals` explicitly. Docs: §6.5 schema line, graph.md §9.1,
 agents.md §3. Proof: a scope with confirmed, proposed and auto-adopted heads; the default request returns all three,
-order after the limit, each level and basis; model text with marker line and `TRUST_LIMIT`; descriptions verbatim.
+order after the limit (until E-051), each level and basis; model text with marker line and `TRUST_LIMIT`; descriptions verbatim.
 
 **V1b Lines of the memory tools (built, `test/trust/trust-lines.test.ts`).** Finding H1 of the security review of V1:
 `entity_knowledge` and `timeline` listed every proposal, held ones too, as an `EntryLine` without trust. Now
