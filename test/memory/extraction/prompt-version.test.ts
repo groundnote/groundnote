@@ -84,7 +84,7 @@ describe("p4 supersedes p3 without re-extraction (D436, option C)", () => {
 
 /** What a `p4` job at the switch comes to (D476, review R2 and R5): nothing ended starts by itself, nothing lost is out of reach. */
 describe("the p4 jobs at the switch to p5", () => {
-  type Seed = [source: string, hash: "p3" | "p4", state: string, more?: Record<string, unknown>];
+  type Seed = [source: string, hash: "p3" | "p4" | "p5", state: string, more?: Record<string, unknown>];
   interface Switched {
     w: World;
     hash: Record<"p3" | "p4" | "p5", string>;
@@ -147,7 +147,7 @@ describe("the p4 jobs at the switch to p5", () => {
     expect(s.w.db.prepare("SELECT * FROM extraction_job WHERE profile_hash = ? ORDER BY seq").all(s.hash.p4)).toEqual(p4Before);
   });
 
-  it("counts a secret rejection of another ruleset under p3 or p4 in secret_requeued, not one code skips (D485)", () => {
+  it("counts a secret rejection of another ruleset under p3 or p4 in secret_requeued (D485)", () => {
     const s = switched([
       ["jamie:secret-p3", "p3", "rejected_output", rejected("secret-detected", "r1")],
       ["jamie:secret-p4", "p4", "rejected_output", rejected("secret-detected", "r1")],
@@ -158,6 +158,15 @@ describe("the p4 jobs at the switch to p5", () => {
     expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at)).toEqual({ scope: "acme", created: 3, secret_requeued: 2 });
     expect(p5Sources(s)).toEqual(["jamie:deliver", "jamie:secret-p3", "jamie:secret-p4"]);
     expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at)).toEqual({ scope: "acme", created: 0, secret_requeued: 0 });
+  });
+
+  it("counts a secret rejection requeued in place under p5, and not a new job the scope's provider skips (D485, review R1)", () => {
+    const inPlace = switched([["jamie:secret-p5", "p5", "rejected_output", rejected("secret-detected", "r1")]]);
+    expect(extractionBackfill(inPlace.w.db, "acme", inPlace.w.settings, inPlace.w.now.at)).toEqual({ scope: "acme", created: 1, secret_requeued: 1 });
+    const s = switched([["jamie:secret-p3", "p3", "rejected_output", rejected("secret-detected", "r1")]]);
+    const closed = { ...s.w.settings, scopes: s.w.settings.scopes.map((x) => (x.name === "acme" ? { ...x, providers_allowed: [] } : x)) };
+    expect(extractionBackfill(s.w.db, "acme", closed, s.w.now.at)).toEqual({ scope: "acme", created: 1, secret_requeued: 0 });
+    expect(s.w.db.prepare("SELECT state FROM extraction_job WHERE profile_hash = ?").pluck().all(s.hash.p5)).toEqual(["skipped"]);
   });
 
   it("names the failed p4 jobs in the status until their version has a p5 job", () => {
