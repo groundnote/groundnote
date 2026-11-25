@@ -83,6 +83,8 @@ export const BackfillAnswer = z
   .object({
     scope: z.string(),
     created: Count,
+    /** Of `created`, the open jobs a secret scan of another ruleset had rejected, also under a superseded prompt version (D411, D485); not with `cut`. */
+    secret_requeued: Count.optional(),
     cut: z.object({ token_limit: Count, attachments_not_read: Count, token_limit_held: Count, estimate_exhausted: Count, estimate_exhausted_held: Count }).strict().optional(),
     dry_run: z
       .object({

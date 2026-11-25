@@ -56,7 +56,8 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
   `extraction_job` in the same write. A changed `profileHash()` means a new job for every source version it covers,
   except where the new prompt version names the old one as superseded without re-extraction (`p4` supersedes `p3`,
   D436; `p5` supersedes `p4` and `p3`, D476): a result of the superseded hash stays the result of its
-  version, an open job moves to the new hash, a failed one waits for the operator's `extraction backfill` (D476).
+  version, an open job moves to the new hash, a failed one, and a secret rejection of another ruleset, waits for the operator's `extraction backfill` (D476),
+  whose answer counts those secret rejections in `secret_requeued` (D485).
 - **What it leaves out.** Prompt `p5` (D476) leaves out advertising and what is worthless within days (balance, test
   message, a link valid for hours, boilerplate), by the content, never by the sender or the list. A commitment, an
   appointment, a decision, a rule, an offer to someone, an invoice amount with its due date, an order and a change of an

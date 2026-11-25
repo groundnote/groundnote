@@ -139,12 +139,25 @@ describe("the p4 jobs at the switch to p5", () => {
     const p4Before = s.w.db.prepare("SELECT * FROM extraction_job WHERE profile_hash = ? ORDER BY seq").all(s.hash.p4);
     expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at, { dry_run: true })).toMatchObject({ created: 4, dry_run: { versions_without_job: 4 } });
     expect(p5Sources(s)).toEqual([]);
-    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at)).toEqual({ scope: "acme", created: 4 });
+    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at)).toEqual({ scope: "acme", created: 4, secret_requeued: 1 });
     expect(p5Sources(s)).toEqual(["jamie:batch", "jamie:deliver", "jamie:replaced", "jamie:secret-old"]);
-    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at, { expired: true })).toEqual({ scope: "acme", created: 1 });
+    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at, { expired: true })).toEqual({ scope: "acme", created: 1, secret_requeued: 0 });
     expect(p5Sources(s)).toEqual(["jamie:batch", "jamie:deliver", "jamie:lease", "jamie:replaced", "jamie:secret-old"]);
-    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at, { expired: true })).toEqual({ scope: "acme", created: 0 });
+    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at, { expired: true })).toEqual({ scope: "acme", created: 0, secret_requeued: 0 });
     expect(s.w.db.prepare("SELECT * FROM extraction_job WHERE profile_hash = ? ORDER BY seq").all(s.hash.p4)).toEqual(p4Before);
+  });
+
+  it("counts a secret rejection of another ruleset under p3 or p4 in secret_requeued, not one code skips (D485)", () => {
+    const s = switched([
+      ["jamie:secret-p3", "p3", "rejected_output", rejected("secret-detected", "r1")],
+      ["jamie:secret-p4", "p4", "rejected_output", rejected("secret-detected", "r1")],
+      ["jamie:deliver", "p4", "failed", failed("deliver-failed:TypeError")],
+    ]);
+    const dry = extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at, { dry_run: true });
+    expect(dry).toMatchObject({ created: 3, secret_requeued: 2 });
+    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at)).toEqual({ scope: "acme", created: 3, secret_requeued: 2 });
+    expect(p5Sources(s)).toEqual(["jamie:deliver", "jamie:secret-p3", "jamie:secret-p4"]);
+    expect(extractionBackfill(s.w.db, "acme", s.w.settings, s.w.now.at)).toEqual({ scope: "acme", created: 0, secret_requeued: 0 });
   });
 
   it("names the failed p4 jobs in the status until their version has a p5 job", () => {

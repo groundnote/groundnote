@@ -87,7 +87,7 @@ describe("extraction backfill --cut queues the versions read in part under the c
     const h = hashes(w);
     seed(w.db, h);
     const before = rows(w.db);
-    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at)).toEqual({ scope: "acme", created: 0 });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at)).toEqual({ scope: "acme", created: 0, secret_requeued: 0 });
     expect(rows(w.db)).toEqual(before);
   });
 
@@ -225,7 +225,7 @@ describe("extraction backfill --cut queues nothing but the versions read in part
     const answer = extractionBackfill(w.db, "acme", w.settings, w.now.at, { dry_run: true });
     expect(answer).toMatchObject({ scope: "acme", created: 2, dry_run: { versions_without_job: 1, queued_again: 1, over_limit: 0 } });
     expect(everything(w.db)).toEqual(before);
-    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at)).toEqual({ scope: "acme", created: 2 });
+    expect(extractionBackfill(w.db, "acme", w.settings, w.now.at)).toEqual({ scope: "acme", created: 2, secret_requeued: 0 });
   });
 
   it("refuses --cut together with --expired", () => {

@@ -37,8 +37,8 @@ describe("the memory routes of the ops socket (docs/memory/extraction.md §6, do
     const s = await stack();
     const status = ExtractionStatus.parse(await (await s.opsGet("/ops/extraction/acme")).json());
     expect(status).toMatchObject({ scope: "acme", enabled: true, overdue: 0 });
-    expect(await (await s.ops("/ops/extraction/acme/backfill", {})).json()).toEqual({ scope: "acme", created: 0 });
-    expect(await (await s.ops("/ops/extraction/acme/backfill", { expired: true })).json()).toEqual({ scope: "acme", created: 0 });
+    expect(await (await s.ops("/ops/extraction/acme/backfill", {})).json()).toEqual({ scope: "acme", created: 0, secret_requeued: 0 });
+    expect(await (await s.ops("/ops/extraction/acme/backfill", { expired: true })).json()).toEqual({ scope: "acme", created: 0, secret_requeued: 0 });
     expect((await s.ops("/ops/extraction/acme/backfill", { expired: "yes" })).status).toBe(400);
     expect((await s.ops("/ops/extraction/acme/backfill", { faults: true })).status).toBe(400);
     expect((await s.opsGet("/ops/extraction/nope")).status).toBe(400);
