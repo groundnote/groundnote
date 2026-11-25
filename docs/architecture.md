@@ -4580,8 +4580,8 @@ envelope inside the payload.
   day `ok: false` with the alarm; the pin still there after a restart and written before the attestation is sent;
   `date-pins.json` missing or unparsable, and a 4d-2 layout without it, a corrupt state at start; after
   `reset-state` and a new walk an old statement verifies without alarm.
-- Proof: the tests. No manual proof of its own: it rides on the open MacBook proof of 4c (Secretive, Touch ID), which
-  signs one dated create as well; both are recorded in 16.12 (R8).
+- Proof: the tests. No manual proof of its own: it rides on the MacBook proof of 4c (Secretive, Touch ID), which
+  signs one dated create as well; both are recorded in 16.12 ("Proof, 4c and 4e-1b", R8).
 - Security review: the key is a signer's, never one the host holds, and the holder checks it against its own pin;
   every field is set on the operator's side; the host spawns `ssh-keygen` only after the cheap checks and within its
   spawn budget; no value in the statement; the CLI renders from signed bytes, signs outside an SSH session and checks
@@ -4897,8 +4897,9 @@ PR 5, which adds readers of the days.
   dated and of an undated create, written also when the answer differs; an answer with other days → 3 after the
   `POST`; a host 4xx → 1, nothing pinned; the `--json` line of each end with its `stored` and exit (R9): a refusal `stored:
   false` exit 1, an alarm before the `POST` `stored: false` exit 3, the alarm `answer` `stored: true` exit 3 with `ref`.
-- Proof: the tests; with the open MacBook proof of 4c one `sealed dates` on its dated create, so a Secretive signature
-  passes the reader's path, recorded in 16.12 (R8).
+- Proof: the tests; with the MacBook proof of 4c one `sealed dates` on its dated create, so a Secretive signature
+  passes the reader's path, recorded in 16.12 (R8). The run of 4c on 2026-11-20 had no `sealed dates` step (its script
+  does not call it), so the manual proof of 4e-4 is open until a run of 4c reads its dated create back with it.
 - Security review: a read route in the order of 4b, scope before existence, no spawn and no new data on the host; what
   `read` sees (above, S5); the verdict rests on the own pin and the signer's signature only; the pin file holds no
   value, label or subject (sid, `n`, a hash, the days), 0600, written under the pin store's lock after reading it
@@ -5308,10 +5309,13 @@ proposed and built so, open for the review:
   `keyholder resume` refused with `sealed-holder-fresh-unlisted`, `sealed revocations resend` (the list with Touch ID)
   was receipted and cleared the warning, and only then did `resume` lift `fresh`. The notifier had
   `sealed-holder-fresh` twice. Touch ID by the operator's count: two.
-  **Reservation:** `sealed revocations status` ends with exit 1, not 0, in every step: the interactive holder of the
-  bootstrap has no direct path (`no-address`; its local socket comes with PR 6), so it has no receipt and stays named,
-  as the proof point above says. The always-on holder is receipted in every step; the exit 0 of the contract waits for
-  PR 6, which is not in 0.1.0 (release checklist §2).
+  `sealed op revoke` with the test host stopped ended with exit 1: the revocation reached the holder over the direct
+  path, and only the host call after it failed, as it must with the host down.
+  **Reservation:** after the revocation (step 9) and after `resend` (step 13), where the contract expects exit 0,
+  `sealed revocations status` ends with exit 1: the interactive holder of the bootstrap has no direct path
+  (`no-address`; its local socket comes with PR 6), so it has no receipt and stays named, as the proof point above says.
+  The always-on holder is receipted in both. The exit 1 with the holder unreachable (step 10) and after `reset-state`
+  (step 11) is what the contract asks for. The exit 0 waits for PR 6, which is not in 0.1.0 (release checklist §2).
 - Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations, lists
   and the probe accepted, with the pre-checks of 4d-1 and the spawn budget of U6 before any `ssh-keygen`; durable
   before the receipt; a receipt binds instance, scope, holder, `state_id` and hash; the holder itself enforces the

@@ -80,14 +80,14 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 | Proof | Where | Command (hq root) | Records in |
 |---|---|---|---|
 | 4c and 4e-1b: `sealed op` and `sealed create` with Secretive and Touch ID | MacBook | `bash $S/tresor-nachweis.sh --signer --groundnote <gn>` | §16.12 "Proof, 4c and 4e-1b" |
-| 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder, started from the signer's machine | `bash $S/nachweis-zum-mini.sh --commit <gn commit>`, then `ssh -t <holder> 'bash ~/.groundnote-nachweise/hq/$S/nachweise-mini.sh --commit <gn commit> --mit-neustart'`; after the reboot `bash $S/nachweise-neustart.sh vorher`, reboot, `… nachher` | §16.14 4e-3 |
-| 4h: revocation past the host, receipts, `reset-state` until `resend` | signer's machine (hardware key), controlling the always-on holder's machine over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof" |
+| 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder, started from the signer's machine | `bash $S/nachweis-zum-mini.sh --mini <ssh target> --commit <gn commit>`, then `ssh -t <ssh target> "bash ~/.groundnote-nachweise/hq/$S/nachweise-mini.sh --commit <gn commit> --mit-neustart"` (`$S` expanded on the signer's machine); before the next due reboot `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, then `… nachher --mini <ssh target>` | §16.14 4e-3 |
+| 4h: revocation past the host, receipts, `reset-state` until `resend` | signer's machine (hardware key), controlling the always-on holder's machine over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof, 4h" |
 | 4f-1: manifest signed with Touch ID; the reporter as root | MacBook; disposable VM | as §16.16 names it | §16.16 |
 | 4f-2: root-session push | disposable VM | as §16.14 4f-2 names it | §16.14 4f-2 |
 | 4i (4i-7): release into a local test endpoint with the hardware key, a stop refusing the next request, the `release` block gone again | signer's machine (the signer tool refuses ssh), controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --freigabe --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7 (guide [holder-release.md](guide/holder-release.md)) | §16.18 4i-7 |
 | 4j (4j-5): a value sealed to standard epoch k re-sealed to a newly pinned epoch, generation 2 verified and released through the map, a stop halting a run, the chain the host serves after `reset-state` | signer's machine (the signer tool refuses ssh), controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --neu-versiegeln --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7 (mode name proposed; guide [holder-release.md](guide/holder-release.md#re-seal)) | §16.19 4j-5 |
 | 5e: one `caller` release through `sealed_release` and `sealed_release_status` from the operator's own MCP client, and whether and how the value reached the model | signer's machine with the operator's MCP client, controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --mcp-freigabe --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7; the operator calls `/mcp`, the script never does | §16.15 "Proof, 5e" |
-| Spike S3 reboot of the always-on holder | always-on holder, started from the signer's machine | in the same run as 4e-3: `bash $S/nachweise-neustart.sh vorher`, reboot, `… nachher` | §16.12 "Open spike points" |
+| Spike S3 reboot of the always-on holder | always-on holder, started from the signer's machine | in the same run as 4e-3: `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, `… nachher --mini <ssh target>` | §16.12 "Open spike points" |
 
 - [ ] Every row passed and is recorded: each script's result file says passed, and
   `rg -n -i "proof[^.]*is open|open manual proof" docs/architecture.md` finds none of these rows
@@ -103,9 +103,17 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   never a lost session; the guide names it, and the canary's attribution follows the release.
   5e passed on 2026-11-25 on `b8269735`, recorded in §16.15 "Proof, 5e".
   State on 2026-11-25: recorded are 4c with 4e-1b, 4f-1 (§16.16), 4f-2, 4h, 4i-7, 4j-5 and 5e. Still open, so the
-  box stays open: 4d-2 and 4e with 4e-3 (`nachweise-mini.sh --mit-neustart` and, after the reboot,
-  `nachweise-neustart.sh`) and spike S3 reboot (open in §16.12, measured by the same `nachweise-neustart.sh`). The
-  check above finds 4d-2 only. 4c, 4e-1b and 4h ran on `d5739bfe`, the others on `b8269735`.
+  box stays open:
+  - 4d-2 and 4e with 4e-3 (`nachweise-mini.sh --mit-neustart`, then `nachweise-neustart.sh` around the reboot) and
+    spike S3 reboot (open in §16.12, measured by the same `nachweise-neustart.sh`);
+  - 4e-4: the `sealed dates` on the dated create of the 4c run, which the run of 2026-11-20 did not include;
+  - the commit: 4c, 4e-1b and 4h ran on `d5739bfe`, the others on `b8269735`. Between them the signer tool
+    (`src/ops/cli-sealed-*`, `src/sealed/direct.ts`) is unchanged, but the holder and channel paths 4h runs through
+    changed (`src/holder/run.ts`, `state.ts`, `client.ts`, `src/sealed/channel.ts`, `src/ops/cli-keyholder.ts`,
+    `keyholder-app.ts`, `src/http/keyholder-channel.ts`). As the paragraph above asks for the candidate's commit, 4h
+    runs again on it, and 4c with it (one `--signer` run that also reads its dated create back covers 4e-4), unless
+    the operator decides the older commit suffices.
+  The check above finds 4d-2 and 4e-4.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
