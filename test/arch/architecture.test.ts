@@ -32,7 +32,7 @@ const WRITERS = [
   "src/search/semantic/vector-store.ts",
 ];
 /** AT6: route paths of the decision path and the approval pages, and command names that decide (D97). */
-const CLI_FORBIDDEN_ROUTE = /^\/v1\/rules\/[^/]+\/decision|^\/v1\/reviews|^\/v1\/entities\/[^/]+\/archive|^\/approval(\/|$)|decision|review|archive|revert|redact/;
+const CLI_FORBIDDEN_ROUTE = /^\/v1\/rules\/[^/]+\/decision|^\/v1\/rules\/bulk-revoke|^\/v1\/reviews|^\/v1\/entities\/[^/]+\/archive|^\/approval(\/|$)|decision|review|archive|revert|redact/;
 const CLI_FORBIDDEN_NAME = /confirm|reject|revoke|review|decide|approve|archive|revert|redact/;
 /** AT6: what the CLI reaches only through `src/backup/restore.ts → src/redaction/replay.ts`. Keep the list by hand: it is the check. */
 const REPLAY_EXTRA: readonly string[] = [
@@ -786,7 +786,7 @@ describe("architecture", () => {
   });
 
   it("AT6 self-test: the route and name patterns catch the decision path and nothing the CLI needs", () => {
-    const caught = ["/v1/rules/:id/decision", "/v1/reviews", "/v1/entities/:id/archive", "/approval", "/approval/rules/:id", "/v1/entities/:id/revert"];
+    const caught = ["/v1/rules/:id/decision", "/v1/rules/bulk-decision", "/v1/rules/bulk-revoke", "/v1/reviews", "/v1/entities/:id/archive", "/approval", "/approval/rules/:id", "/v1/entities/:id/revert"];
     expect(caught.filter((p) => !CLI_FORBIDDEN_ROUTE.test(p))).toEqual([]);
     expect(["/v1/rules/:id", "/v1/export/:scope", "/v1/entities/:id/move", "/ops/grants/:id/disable"].filter((p) => CLI_FORBIDDEN_ROUTE.test(p))).toEqual([]);
     expect(["rule confirm", "proposals reject", "grants revoke", "entity archive", "approvals approve"].every((n) => CLI_FORBIDDEN_NAME.test(n))).toBe(true);

@@ -165,12 +165,18 @@ td.num { font-variant-numeric: tabular-nums; }
 @media (max-width: 30rem) { .scope-links { flex-direction: column; } }
 main > section + section, main > .claim + section { margin-top: 2rem; }
 form.bulk { margin-top: 0.75rem; }
+form.revoke-all { max-width: 36rem; }
+form.revoke-all button { margin-top: 0.875rem; }
+form.revoke-all .danger { background: var(--danger); color: var(--on-accent); }
+h2 + .meta + .list { margin-top: 0.5rem; }
+.left-out { margin-top: 1.25rem; margin-bottom: 1.25rem; }
 .revoke form { max-width: 36rem; }
 .empty { color: var(--muted); padding: 0.875rem 0; border-top: 1px solid var(--line); }
 
 .notice { max-width: 36rem; }
 .notice h1 { margin-bottom: 0.75rem; }
 .notice p + p { margin-top: 0.75rem; }
+.notice form + p { margin-top: 0.75rem; }
 .notice .code { color: var(--muted); font-size: 0.875rem; }
 .login { max-width: 24rem; }
 .error-text { color: var(--danger); font-weight: 600; margin-top: 0.75rem; }
@@ -200,6 +206,9 @@ form.bulk { margin-top: 0.75rem; }
 .path { overflow-wrap: anywhere; }
 .path .sep { color: var(--muted); }
 label.check { display: flex; gap: 0.5rem; align-items: baseline; font-weight: 400; }
+label.check:has(> input) { width: fit-content; min-height: 1.5rem; }
+@media (pointer: coarse) { label.check:has(> input) { min-height: 2.75rem; align-items: center; } }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { button:active { transform: none; } }
 @media (prefers-contrast: more) { :root { --line: var(--muted); } }

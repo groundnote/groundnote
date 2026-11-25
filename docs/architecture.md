@@ -685,7 +685,7 @@ normalized (CRLF, CR, NEL, U+2028, U+2029 → LF) and its Markdown/HTML characte
 | Channel | Paths | cloudflare-access mode | dev-token mode | Kinds | Max rights |
 |---|---|---|---|---|---|
 | `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp`, or aud `aud_mcp_agent` for an e-mail in `agent_emails`; agent (D433): only the same JWT of a service token (`common_name`, no `email`) from either audience, no bearer | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY`; agent (D433): `Authorization: Bearer gna_…` | person, agent (D433) | read, propose; agent: read |
-| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
+| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/rules/bulk-revoke`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
 | `api` | other `/v1/*` | JWT, aud `aud_api` (person or Access service token) **or** service bearer | service bearer | person, service | read, propose |
 
 `redact` is a separate right, for persons only: not everyone who decides may erase, and a service grant
@@ -976,6 +976,7 @@ part of the proof of slice G4 (15.6).
 | POST | `/v1/rules/:id/retract` | api | propose | `{version, reason}` → 200 `{ref, status: "superseded", valid_until}`; only auto-adopted rules (approval-modes.md §8) |
 | POST | `/v1/rules/:id/decision` | approval | decide | `DecisionRequest` (JSON or form) → 200 `{ref, status}` / form: 303 to `/approval/rules/:id` |
 | POST | `/v1/rules/bulk-decision` | approval | decide | `BulkDecisionRequest` (JSON or form) → 200 `{refs, status}` / form: 303 to `/approval/exceptions`; all or none (approval-modes.md §10) |
+| POST | `/v1/rules/bulk-revoke` | approval | decide | `BulkRevokeRequest` `{scope, reason, rules}` (JSON or form) → 200 `{refs, status: "superseded"}` / form: 303 to `/approval/auto?scope=…&revoked=<id>@<n>`; only adoptions without a person, all or none (approval-modes.md §10, D478) |
 | POST | `/v1/search` | api | read | `SearchRequest` → 200 `SearchResponse` |
 | POST | `/v1/search/:search_id/feedback` | api | read | `FeedbackRequest` → 201 `{stored}` |
 | GET | `/v1/rules?scope=&status=&relation=&limit=&after=` | api | read | → `{scope, rules: RuleVersionOut[], next: string \| null}` |
@@ -1390,7 +1391,8 @@ Body `ErrorBody`. Codes are stable API.
 | 403 | `scope-not-allowed` · `channel-not-allowed` · `csrf-failed` | 5.2, 5.3 |
 | 404 | `not-found` | unknown id/search in an allowed scope; any rejected rule outside approval |
 | 409 | `version-outdated` · `already-decided` · `predecessor-not-confirmed` | with `current` |
-| 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8) |
+| 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8). Also the bulk revoke of such a rule (approval-modes.md §10, D478) |
+| 409 | `other-scope` | a bulk revoke names a rule of another scope; named in `message`, without `current` (approval-modes.md §10, D478) |
 | 422 | `secret-detected` | the proposal contains credentials; nothing stored, nothing of the value in the answer (approval-modes.md §5.2) |
 | 409 | `source-conflict` | repeat whose `thread` or `auth` differs, or an id with a tombstone; one generic `message`, reason only in the process log (6.2, feeders.md §6.1) |
 | 413 | `payload-too-large` | body limit |
@@ -1639,7 +1641,7 @@ Guide and example dialogues: [agents.md](agents.md).
 | `GET /approval` | open proposals of every grant scope in the order by value (`VALUE_ORDER`, D395): commitments with a due date (soonest first), contradictions, rules and resolutions, facts, questions and commitments without a due date, then notes, traits and events; oldest first inside each |
 | `GET /approval/rules/:id` | current version (also rejected, read-only), quote with link (jamie: minute), possible duplicates (stage a, proposals included), the number of further quotes of the same source the extraction kept as evidence instead of a new proposal (D437), previously rejected similar proposals (`rejected_fts`, top 5, with reason, person, date), the rule to supersede side by side, all versions and decisions, forms: confirm (statement, kind, keywords, valid_from, reason), reject (reason), revoke (reason, valid_until), review (keywords) — each with `version` and `csrf` |
 | `GET /approval/rejected?scope=` | rejected proposals newest first: statement, quote, reason, who, when |
-| `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | the exceptions page and the list of auto-adopted rules (approval-modes.md §10) |
+| `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` · `POST /approval/auto` | the exceptions page, the list of auto-adopted rules and the steps of its bulk revoke: the selected rules on a page of their own, and back to the list with the selection (approval-modes.md §10, D478) |
 | `GET /approval/asks?scope=` · `POST /approval/asks/:id/dismiss` | the open requests to confirm a statement, most used first, and their dismissal (section 17.6, V3a-2) |
 | `GET /approval/redact?scope=&target=` | "Endgültig löschen": entry page without `target`, then the preview of what goes and what stays; only a person with the right `redact`; posts to `POST /v1/redactions` with the signed preview token and the target typed again ([redaction.md](redaction.md) section 5) |
 | `GET /approval/style.css` | static CSS |
