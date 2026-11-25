@@ -799,6 +799,8 @@ export interface ErrorView {
   current: string | undefined;
   issues: readonly { path: string; message: string }[];
   back: { href: string; text: string };
+  /** A form that goes on from what the refused one named. */
+  again: Html | undefined;
   signIn: "dev-login" | "access" | null;
 }
 
@@ -814,6 +816,8 @@ const ERROR_TEXT: Readonly<Record<string, { title: string; text: string }>> = {
   "version-outdated": { title: "Already decided", text: "This rule changed while the form was open, by you or someone else. Nothing was changed now." },
   "mandatory-exception": { title: "One of them needs its own look", text: "A rule in this group has a mandatory exception, so it cannot be confirmed with the others. Nothing was confirmed. Decide that rule on its own page, then confirm the rest." },
   "hold-mismatch": { title: "The group changed", text: "A rule in this group no longer waits for this reason. Nothing was decided. Open the exceptions page again and decide the group." },
+  "not-auto-adopted": { title: "One of them is not an adoption without a person", text: "A rule among them no longer stands as the policy adopted it: a person confirmed or reviewed it, or it went back to review. Nothing was revoked. Revoke that rule on its own page if it should end, then revoke the rest." },
+  "other-scope": { title: "One of them belongs to another scope", text: "Only rules of one scope are revoked together. Nothing was revoked." },
   "commitment-due": { title: "A commitment with a due date is among them", text: "A commitment with a due date is never rejected with others. Nothing was rejected. Decide that commitment on its own page, then reject the rest." },
   "not-expired": { title: "Not expired", text: "This proposal is not expired, or it changed since the page was open. Nothing was changed now." },
   "source-version-replaced": { title: "Replaced by a newer source version", text: "A newer version of its source no longer says this, so the proposal was retired. There is nothing left to decide. Nothing was changed now." },
@@ -848,9 +852,9 @@ export function errorPage(error: ErrorView): Html {
 ${error.issues.length === 0 ? "" : html`<ul>${error.issues.map((i) => html`<li>${i.path === "" ? "" : html`<strong>${i.path}</strong>: `}${i.message}</li>`)}</ul>`}
 ${error.message === undefined ? "" : html`<p class="code">${error.message}</p>`}
 ${signIn}
-${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">${error.code === "mandatory-exception" || error.code === "commitment-due" ? "Open that rule" : error.code === "proposed-again" ? "Open the new proposal" : error.code === "corroborated" ? "Open the confirmed statement" : "View the current state"}</a></p>`}
+${current === undefined ? "" : html`<p><a href="${ruleHref(current)}">${error.code === "mandatory-exception" || error.code === "commitment-due" || error.code === "not-auto-adopted" ? "Open that rule" : error.code === "proposed-again" ? "Open the new proposal" : error.code === "corroborated" ? "Open the confirmed statement" : "View the current state"}</a></p>`}
 ${structure?.[1] === undefined || structure[2] === undefined ? "" : html`<p><a href="/approval/structure?scope=${encodeURIComponent(structure[2])}#${encodeURIComponent(structure[1])}">View the current state</a></p>`}
-<p><a href="${error.back.href}">${error.back.text}</a></p>
+${error.again ?? ""}<p><a href="${error.back.href}">${error.back.text}</a></p>
 <p class="code">Error ${error.status}: ${error.code}</p></div>`;
   return layout(known.title, null, body);
 }

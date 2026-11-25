@@ -2,10 +2,14 @@ import { z } from "zod";
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { RULE_ID, ruleRef, scopeOfRuleId } from "../domain/ids.js";
+import { todayIn } from "../domain/time.js";
 import { decide, notAttest, notDiscard, type DecideContext, type DecisionError, type DecisionErrorCode } from "./decide.js";
 
 /** The bulk decision on rules held for one reason (practice test 2, Q9; P3, D392): approval channel although under `/v1/`. */
 export const BULK_DECISION_PATH = "/v1/rules/bulk-decision";
+
+/** The bulk revoke of adoptions without a person from `/approval/auto` (D478): approval channel although under `/v1/`. */
+export const BULK_REVOKE_PATH = "/v1/rules/bulk-revoke";
 
 /** At most this many rules in one bulk decision. */
 export const BULK_MAX_RULES = 200;
@@ -38,7 +42,8 @@ export function rejectableException(basis: string): MandatoryException | null {
 /** At most this many characters of the person's reason for a bulk reject. */
 export const BULK_REASON_MAX = 200;
 
-const VersionedRule = z
+/** `<id>@<version>`: the rule as the page showed it, so nothing that changed since is decided. */
+export const VersionedRule = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]*@[1-9]\d{0,8}$/)
   .transform((ref) => {
@@ -49,6 +54,16 @@ const VersionedRule = z
 
 const Scope = z.string().min(1).max(64);
 const Rules = z.array(VersionedRule).min(1).max(BULK_MAX_RULES);
+const BulkReason = z
+  .string()
+  .trim()
+  .min(1)
+  // A form sends a line break as CRLF, while `maxlength` of its field counts it as one character.
+  .refine((reason) => reason.replaceAll("\r\n", "\n").length <= BULK_REASON_MAX, { message: `reason must have at most ${String(BULK_REASON_MAX)} characters` })
+  .refine(notAttest, { message: "reason must not start with attest:" })
+  .refine(notDiscard, { message: "reason must not start with discard-policy:" });
+
+const once = { check: (r: { rules: { id: string }[] }): boolean => new Set(r.rules.map((rule) => rule.id)).size === r.rules.length, message: "a rule is named twice" };
 
 const BulkConfirm = z.object({ decision: z.literal("confirm"), scope: Scope, hold: z.string().regex(HOLD), rules: Rules }).strict();
 const BulkReject = z
@@ -57,13 +72,7 @@ const BulkReject = z
     scope: Scope,
     /** The stored `classification.basis` of every named rule. */
     hold: z.string().regex(EXCEPTION_HOLD),
-    reason: z
-      .string()
-      .trim()
-      .min(1)
-      .max(BULK_REASON_MAX)
-      .refine(notAttest, { message: "reason must not start with attest:" })
-      .refine(notDiscard, { message: "reason must not start with discard-policy:" }),
+    reason: BulkReason,
     rules: Rules,
   })
   .strict();
@@ -77,12 +86,12 @@ export const BulkDecisionRequest = z.preprocess(
   z
     .discriminatedUnion("decision", [BulkConfirm, BulkReject])
     .refine((r) => r.rules.every((rule) => scopeOfRuleId(rule.id) === r.scope), { message: "every rule must belong to scope", path: ["rules"] })
-    .refine((r) => new Set(r.rules.map((rule) => rule.id)).size === r.rules.length, { message: "a rule is named twice", path: ["rules"] }),
+    .refine(once.check, { message: once.message, path: ["rules"] }),
 );
 export type BulkDecisionRequest = z.infer<typeof BulkDecisionRequest>;
 
 /** A refusal of `decide()` for one rule, or of the bulk check before it. */
-export type BulkDecisionError = Omit<DecisionError, "code"> & { code: DecisionErrorCode | "mandatory-exception" | "hold-mismatch" | "commitment-due" };
+export type BulkDecisionError = Omit<DecisionError, "code"> & { code: DecisionErrorCode | "mandatory-exception" | "hold-mismatch" | "commitment-due" | "not-auto-adopted" | "other-scope" };
 export type BulkDecided = { ok: true; refs: string[]; status: "confirmed" | "rejected" } | { ok: false; error: BulkDecisionError };
 export type ParsedBulk = { ok: true; request: BulkDecisionRequest } | { ok: false; error: BulkDecisionError };
 
@@ -151,6 +160,86 @@ export function bulkDecide(db: Db, request: BulkDecisionRequest, context: Decide
       }),
     )();
     return { ok: true, refs, status: request.decision === "confirm" ? "confirmed" : "rejected" };
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, error: error.error };
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------- bulk revoke (D478)
+
+export const BulkRevokeRequest = z
+  .object({ scope: Scope, reason: BulkReason, rules: Rules })
+  .strict()
+  .refine(once.check, { message: once.message, path: ["rules"] });
+export type BulkRevokeRequest = z.infer<typeof BulkRevokeRequest>;
+
+export type BulkRevoked = { ok: true; refs: string[] } | { ok: false; error: BulkDecisionError };
+export type ParsedBulkRevoke = { ok: true; request: BulkRevokeRequest } | { ok: false; error: BulkDecisionError };
+
+/** As `parseBulk`: a blank reason is `reason-missing` before the schema, like a single revoke (§6.4). */
+export function parseBulkRevoke(body: unknown): ParsedBulkRevoke {
+  const record = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  if (record !== null && (typeof record.reason !== "string" || record.reason.trim().length === 0)) {
+    return { ok: false, error: { status: 400, code: "reason-missing" } };
+  }
+  const parsed = BulkRevokeRequest.safeParse(body);
+  if (!parsed.success) return { ok: false, error: { status: 400, code: "validation-failed", issues: parsed.error.issues } };
+  return { ok: true, request: parsed.data };
+}
+
+interface Standing {
+  version: number;
+  status: string;
+  valid_from: string;
+  origin: string | null;
+}
+
+/**
+ * The rule as it stands, and the origin of its newest `confirm`/`review` decision. As for `rule_retract` (D85), an
+ * adoption without a person ends with the first person's confirm or review; policy/retract.ts holds the same
+ * question on its own, since AT2c names every importer of the policy and this file is none of them.
+ */
+function standing(db: Db, ruleId: string): Standing | undefined {
+  return db
+    .prepare(
+      `SELECT c.version, c.status, c.valid_from,
+              (SELECT origin FROM decision d WHERE d.rule_id = c.rule_id AND d.kind IN ('confirm', 'review') ORDER BY d.id DESC LIMIT 1) AS origin
+         FROM current_version c WHERE c.rule_id = ?`,
+    )
+    .get(ruleId) as Standing | undefined;
+}
+
+/**
+ * Revokes every named rule the policy adopted without a person, each through `decide()` exactly as the revoke
+ * form of `/approval/auto` does, or none. A named version that is still current but no longer stands as the
+ * policy adopted it (a person confirmed or reviewed it, or it went back to review) is `409 not-auto-adopted`;
+ * a rule of another scope is `409 other-scope`, named in the message only, so nothing of that scope is read or
+ * linked; every other refusal (`version-outdated`, `already-decided`, `redacted` …) is the one of `decide()`. Any
+ * refusal rolls the whole call back. `valid_until` is the later of today in the zone and the rule's `valid_from`,
+ * as on retract (D85). The caller logs the access.
+ */
+export function bulkRevoke(db: Db, request: BulkRevokeRequest, context: DecideContext): BulkRevoked {
+  const foreign = request.rules.find((rule) => scopeOfRuleId(rule.id) !== request.scope);
+  if (foreign !== undefined) {
+    return { ok: false, error: { status: 409, code: "other-scope", message: `${ruleRef(foreign.id, foreign.version)} does not belong to the scope ${request.scope}` } };
+  }
+  const today = todayIn(context.structure.zone, context.now);
+  try {
+    const refs = db.transaction((): string[] =>
+      request.rules.map((rule) => {
+        const now = standing(db, rule.id);
+        const named = now?.version === rule.version;
+        if (now !== undefined && named && (now.status === "proposed" || (now.status === "confirmed" && now.origin !== "auto"))) {
+          throw new Refused({ status: 409, code: "not-auto-adopted", current: ruleRef(rule.id, rule.version) });
+        }
+        const validUntil = now === undefined || today >= now.valid_from ? today : now.valid_from;
+        const outcome = decide(db, rule.id, { decision: "revoke", version: rule.version, reason: request.reason, valid_until: validUntil }, context);
+        if (!outcome.ok) throw new Refused(outcome.error);
+        return outcome.decided.ref;
+      }),
+    )();
+    return { ok: true, refs };
   } catch (error) {
     if (error instanceof Refused) return { ok: false, error: error.error };
     throw error;

@@ -685,7 +685,7 @@ normalized (CRLF, CR, NEL, U+2028, U+2029 → LF) and its Markdown/HTML characte
 | Channel | Paths | cloudflare-access mode | dev-token mode | Kinds | Max rights |
 |---|---|---|---|---|---|
 | `mcp` | `/mcp` | `Cf-Access-Jwt-Assertion`, aud `aud_mcp`, or aud `aud_mcp_agent` for an e-mail in `agent_emails`; agent (D433): only the same JWT of a service token (`common_name`, no `email`) from either audience, no bearer | `Authorization: Bearer $GROUNDNOTE_DEV_MCP_TOKEN` → `GROUNDNOTE_DEV_IDENTITY`; agent (D433): `Authorization: Bearer gna_…` | person, agent (D433) | read, propose; agent: read |
-| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
+| `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/rules/bulk-revoke`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
 | `api` | other `/v1/*` | JWT, aud `aud_api` (person or Access service token) **or** service bearer | service bearer | person, service | read, propose |
 
 `redact` is a separate right, for persons only: not everyone who decides may erase, and a service grant
@@ -976,6 +976,7 @@ part of the proof of slice G4 (15.6).
 | POST | `/v1/rules/:id/retract` | api | propose | `{version, reason}` → 200 `{ref, status: "superseded", valid_until}`; only auto-adopted rules (approval-modes.md §8) |
 | POST | `/v1/rules/:id/decision` | approval | decide | `DecisionRequest` (JSON or form) → 200 `{ref, status}` / form: 303 to `/approval/rules/:id` |
 | POST | `/v1/rules/bulk-decision` | approval | decide | `BulkDecisionRequest` (JSON or form) → 200 `{refs, status}` / form: 303 to `/approval/exceptions`; all or none (approval-modes.md §10) |
+| POST | `/v1/rules/bulk-revoke` | approval | decide | `BulkRevokeRequest` `{scope, reason, rules}` (JSON or form) → 200 `{refs, status: "superseded"}` / form: 303 to `/approval/auto?scope=…&revoked=<id>@<n>`; only adoptions without a person, all or none (approval-modes.md §10, D478) |
 | POST | `/v1/search` | api | read | `SearchRequest` → 200 `SearchResponse` |
 | POST | `/v1/search/:search_id/feedback` | api | read | `FeedbackRequest` → 201 `{stored}` |
 | GET | `/v1/rules?scope=&status=&relation=&limit=&after=` | api | read | → `{scope, rules: RuleVersionOut[], next: string \| null}` |
@@ -1390,7 +1391,8 @@ Body `ErrorBody`. Codes are stable API.
 | 403 | `scope-not-allowed` · `channel-not-allowed` · `csrf-failed` | 5.2, 5.3 |
 | 404 | `not-found` | unknown id/search in an allowed scope; any rejected rule outside approval |
 | 409 | `version-outdated` · `already-decided` · `predecessor-not-confirmed` | with `current` |
-| 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8) |
+| 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8). Also the bulk revoke of such a rule (approval-modes.md §10, D478) |
+| 409 | `other-scope` | a bulk revoke names a rule of another scope; named in `message`, without `current` (approval-modes.md §10, D478) |
 | 422 | `secret-detected` | the proposal contains credentials; nothing stored, nothing of the value in the answer (approval-modes.md §5.2) |
 | 409 | `source-conflict` | repeat whose `thread` or `auth` differs, or an id with a tombstone; one generic `message`, reason only in the process log (6.2, feeders.md §6.1) |
 | 413 | `payload-too-large` | body limit |
@@ -1639,7 +1641,7 @@ Guide and example dialogues: [agents.md](agents.md).
 | `GET /approval` | open proposals of every grant scope in the order by value (`VALUE_ORDER`, D395): commitments with a due date (soonest first), contradictions, rules and resolutions, facts, questions and commitments without a due date, then notes, traits and events; oldest first inside each |
 | `GET /approval/rules/:id` | current version (also rejected, read-only), quote with link (jamie: minute), possible duplicates (stage a, proposals included), the number of further quotes of the same source the extraction kept as evidence instead of a new proposal (D437), previously rejected similar proposals (`rejected_fts`, top 5, with reason, person, date), the rule to supersede side by side, all versions and decisions, forms: confirm (statement, kind, keywords, valid_from, reason), reject (reason), revoke (reason, valid_until), review (keywords) — each with `version` and `csrf` |
 | `GET /approval/rejected?scope=` | rejected proposals newest first: statement, quote, reason, who, when |
-| `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` | the exceptions page and the list of auto-adopted rules (approval-modes.md §10) |
+| `GET /approval/exceptions?scope=` · `GET /approval/auto?scope=&since=` · `POST /approval/auto` | the exceptions page, the list of auto-adopted rules and the steps of its bulk revoke: the selected rules on a page of their own, and back to the list with the selection (approval-modes.md §10, D478) |
 | `GET /approval/asks?scope=` · `POST /approval/asks/:id/dismiss` | the open requests to confirm a statement, most used first, and their dismissal (section 17.6, V3a-2) |
 | `GET /approval/redact?scope=&target=` | "Endgültig löschen": entry page without `target`, then the preview of what goes and what stays; only a person with the right `redact`; posts to `POST /v1/redactions` with the signed preview token and the target typed again ([redaction.md](redaction.md) section 5) |
 | `GET /approval/style.css` | static CSS |
@@ -1659,7 +1661,7 @@ owns the data directory can connect, and the public listener has no ops routes.
 | `POST /ops/grants` | `{kind: "person", email, scopes, rights, label?}` · `{kind: "service", auth: "bearer", scopes, rights, label?}` · `{kind: "service", auth: "access-service", common_name, scopes, rights, label?}` · `{kind: "agent", auth: "agent-bearer", scopes, expires_in_days, label?}` · `{kind: "agent", auth: "access-agent", common_name, scopes, expires_in_days, label?}` (5.4) → 201 `{id, token?}`, for an agent `{id, token?, expires_at}`; bearer plaintext (`gn_`, for an agent `gna_`, + 32 random bytes base64url) is returned once, only its SHA-256 is stored; `decide` for service, `rights` for an agent, or `expires_in_days` not an integer from 1 to 90 → 400 `validation-failed`; `agent-bearer` in `cloudflare-access` mode → 400 `agent-bearer-needs-dev-token`; a scope without file → 400 `scope-unknown`; the same auth + identity with an active grant → 409 `grant-exists` |
 | `POST /ops/grants/:id/disable` | → 200; unknown → 404. Grants are never re-enabled |
 | `POST /ops/rules/:scope/:id/attest` | `{version, quote, as}` → 200 `{ref, trust, decided_at, ask_id}` (17.6, V3b): `as` names no active person grant with `decide` → 403 `channel-not-allowed`, one without the scope → 403 `scope-not-allowed`; then checks 3–8 of 17.6 with their codes (`approval_url` for `mandatory-exception` and `conflict`, `retry_after_s` for 429 `attest-limit`); a scope without file → 400 `scope-unknown`, a locked one → 503 `scope-locked`. One `search_log` row (operation `attest`, channel `approval`, the named grant) and the process-log line `attest` (or `attest-refused`) with grant id and ref, never the e-mail |
-| `POST /ops/approval/:scope/rerun` | `{after?, dry_run?}` → 200 `ApprovalRerunAnswer` `{scope, mode, run, dry_run, examined, adopted, adopted_by, held, held_exceptions, held_without_exception, held_patterns, held_doubt_sites, held_exception_sets, held_digit_runs, digit_run_shadow, next_after}` (approval-modes.md §2, third exception, D455): the open, never-decided proposals of the scope are classified again under its current settings and adopted where the outcome is `auto`, a trust ground first; at most 200 a run; `dry_run` rolls the page back, `run` null; `held_exceptions`, `held_without_exception` and `held_patterns` count the held proposals' reasons under the current ruleset, ids and counts only, never stored (D464); `held_doubt_sites` counts where their text doubts stand, code point (only for Latin, Common, Inherited and the look-alike scripts, any other script by name), script, source kind and place P/N/S, `digit-run` with its window, at most 200 code points a page, sites that cannot be read as `unread`, never text (D466); `held_exception_sets` counts the held proposals per sorted set of their exceptions, `held_digit_runs` those with `digit-run` per rule of §5.3b and per `<place>|<field>`, `digit_run_shadow` what an `r18` candidate would free, measured and never applied, counts only (D474); unknown scope → 400 `scope-unknown`, a loose body → 400 `validation-failed`, a locked scope → 503 `scope-locked`. CLI `groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]` |
+| `POST /ops/approval/:scope/rerun` | `{after?, dry_run?}` → 200 `ApprovalRerunAnswer` `{scope, mode, run, dry_run, examined, adopted, adopted_by, held, held_exceptions, held_without_exception, held_patterns, held_doubt_sites, held_exception_sets, held_digit_runs, digit_run_shadow, held_duplicates, next_after}` (approval-modes.md §2, third exception, D455): the open, never-decided proposals of the scope are classified again under its current settings and adopted where the outcome is `auto`, a trust ground first; at most 200 a run; `dry_run` rolls the page back, `run` null; `held_exceptions`, `held_without_exception` and `held_patterns` count the held proposals' reasons under the current ruleset, ids and counts only, never stored (D464); `held_doubt_sites` counts where their text doubts stand, code point (only for Latin, Common, Inherited and the look-alike scripts, any other script by name), script, source kind and place P/N/S, `digit-run` with its window, at most 200 code points a page, sites that cannot be read as `unread`, never text (D466); `held_exception_sets` counts the held proposals per sorted set of their exceptions, `held_digit_runs` those with `digit-run` per rule of §5.3b and per `<place>|<field>`, `digit_run_shadow` what an `r18` candidate would free, measured and never applied, counts only (D474); `held_duplicates` counts the held duplicates (same statement or similar, behind a confirmed rule or an older open proposal, or excluded by reason) and `volume`, with their union, measured and never applied, fixed keys and counts only (D481); unknown scope → 400 `scope-unknown`, a loose body → 400 `validation-failed`, a locked scope → 503 `scope-locked`. CLI `groundnote approval rerun <scope> [--dry-run] [--after <seq>] [--json]` |
 | `POST /ops/approval/:scope/rejudge` | `{after?, dry_run?}` strict → 200 `ApprovalRejudgeAnswer` `{scope, run, dry_run, examined, skipped_not_extraction, left_selection, judged, supported, held, windows, estimate, judged_today, daily_limit, budget_share, halted, skipped, next_after}` (approval-modes.md §2, D470): the quote-support judge asked again for the extraction's open proposals held for `quote-support` without a final answer for their current versions, each read again right before its call; an agent's proposals are only counted; at most 200 a run, 500 calls per scope and UTC day, a halt at half the monthly cap of `service:quote-support` and while a proposal waits for the live judge (`halted`, CLI exit 5); `dry_run` calls no judge and rolls back, `run` null; unknown scope → 400 `scope-unknown`, a loose body → 400 `validation-failed`, a run of the same scope already running → 409 `rejudge-running`, a locked scope → 503 `scope-locked`. CLI `groundnote approval rejudge <scope> [--dry-run] [--after <seq>] [--json]` |
 | `POST /ops/approval/:scope/brake/release` | `{as, reason}` strict → 200 `BrakeReleaseAnswer` `{scope, released_at, judged, wrong}` (approval-modes.md §2 row 4b, D458): `as` names an active person grant with `decide` and the scope, never an agent application's e-mail (as for an attest; else 403 `channel-not-allowed` or `scope-not-allowed`); a secret in `reason` → 422 `secret-detected`; no brake engaged → 409 `brake-not-engaged`; one `sample_brake_release` row through `releaseBrake` (`src/decision/policy/sample.ts`), the one function every person channel calls (a grant that is no person's, or an e-mail of `access.agent_emails` → 403 `not-a-person`; a spoken yes of the voice path, E-029, shall call it too, built with gn-sprache); the process-log line `approval-brake-release` without the reason. The brake holds until such a release, also after the wrong items left the 28 days (#409 R2). The ops status names per open scope `auto_sample` (`open_overdue`, `brake`) for the `doctor` lines `approval-sample` (warn) and `approval-brake` (fail). CLI `groundnote approval brake release <scope> --as <email> --reason <text> [--json]`, run by the operator in person at their own terminal: stdin, stdout and stderr a terminal and the scope typed, also with `--json` (exit 64 `release-needs-terminal`); a hurdle like `rule attest`, no boundary, and AGENTS.md forbids it to agents |
 | `POST /ops/approval/:scope/discard-policies` | `DiscardFilter` strict (`exception` `volume`, optional `source_ids`, `source_kind`, `proposal_kind`, `extracted_before`, `action` `reject`) → 201 `DiscardPolicyState` (approval-modes.md §17, D465): a draft, which rejects nothing; 20 open drafts per scope at most (409 `too-many-drafts`); process-log line `discard-policy-drafted`. CLI `groundnote approval discard-policy draft` |
@@ -6241,13 +6243,14 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   containerd root may be 0711 while its snapshotter directory is 0700, so a root with an execute bit for others is
   shown, never refused, and a default installation passes. `verify` and `sign` refuse a draft whose overlay directory
   breaks the rule (`sealed-manifest-mismatch`, `reason` `store`, exit 3; proposed form), so the signed value is the
-  safe one and a later change a deviation. The default modes are measured by (c1); until then the expected values here
-  are proposed.
+  safe one and a later change a deviation. The modes are measured in (c1), 2026-11-25
+  ("Proof, (c1) to (c3)" in 16.16).
 - `overlays_unguarded` (S23, security review condition, decided by the orchestrator, 2026-11-15): the overlay rule holds
   generally. For every `overlay` mount of the host's mount table, each of its paths (target, every `lowerdir`, the
   `upperdir`) needs a level above it that belongs to root and gives others no `x`; the reporter lists every path
   without one, sorted. The list is expected empty, so it does not change as containers start; `verify` and `sign`
-  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1).
+  refuse a draft with an entry (`reason` `store`), and an entry that appears later is a deviation. Measured in (c1)
+  ("Proof, (c1) to (c3)" in 16.16).
 - `snaps` (decided by the orchestrator, 2026-11-15, on a presumption of the reviewer): every mounted snap with its
   revision, sorted by name and canonical, on the pattern of `containers`, from the mount entries of S21, no `snap`
   command needed. A revision with `x` (a snap installed from a file, outside the store) is marked by `entryDiff` when
@@ -6435,7 +6438,7 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
   `jq` fails, the walk's timeout. The script uses GNU tools and runs on the Linux CI; elsewhere its test is skipped with
   that reason named. The reader: each reason, the 45 minutes, the bound, a directory that is no `ro` mount and a file
   not owned by uid 0 refused as `writable`.
-- Proof: the tests. A run as root: (c1).
+- Proof: the tests. A run as root: (c1) ("Proof, (c1) to (c3)" in 16.16).
 - As built (2026-11-15; each a reading of the build, decided by the orchestrator, 2026-11-15, where no other mark
   stands):
   - **S28** (security review condition, decided by the orchestrator, 2026-11-15): a level guards an overlay path only
@@ -6725,7 +6728,8 @@ const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).
     SHA-256 of its target text, never followed. An account's principals file has its hash under a timeout.
   - A relative `lowerdir` (Docker's overlay2 names layers relative to its storage directory) is taken from
     `<docker root>/overlay2`; several mounted revisions of one snap give the one `/snap/<name>/current` names; the
-    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1).
+    script's path is `/usr/local/sbin/groundnote-integrity-report` (in `files.reporter`). Measured in (c1) where the
+    host has it ("Proof, (c1) to (c3)" in 16.16).
   - jq 1.6 (Debian 12) drops the last field of a `split` on NUL, so every record is its own jq call.
   - The reader (as built): a report more than 5 minutes ahead counts as `stale`; a `rw` mount below the report
     directory counts as `writable`. Doctor `sealed-integrity-report` fails while `sealed.channel` is set and no valid
@@ -8211,6 +8215,30 @@ with Secretive and Touch ID after the values were shown; (c3) whether and when t
 runs 4f-1e: from then on it stops at once until the reporter runs on that test host and a signed manifest is stored, and
 after 2 hours without a successful check (S4), so it is a switch on a real machine; (c4) installing the reporter on any
 host beyond the disposable VM, which needs root and comes not before 4i's proof.
+
+**Proof, (c1) to (c3).** Recorded on 2026-11-25 from the test instance that the operator set up on 2026-11-23, on
+which 4i-7 passed and 4j-5 passed with a reservation ("Proof, 4i-7" in 16.18, "Proof, 4j-5" in 16.19), Groundnote
+`b8269735`; no run of its own. The code of 4f-1 (`src/sealed/`, `src/holder/`, the signer tool, `deploy/`) is unchanged
+from `b8269735` to `main` on 2026-11-25.
+- (c1): the host of the test instance is a disposable Debian 12 VM (arm64) on the operator's MacBook, not the
+  production host. The reporter `/usr/local/sbin/groundnote-integrity-report` there is byte for byte the script of
+  `b8269735` and of `main` on 2026-11-25. It runs as root from its systemd timer, every 15 minutes, `Result=success`.
+  `jq` and `acl` are installed. The container reads `report.json` through the read-only mount of
+  `/var/lib/groundnote-integrity`, and doctor `sealed-integrity-report` is `ok`. The report of 2026-11-25 07:46 UTC
+  measures the modes this section left proposed:
+  - Docker's `overlay2`, which Docker creates itself, is `0710`. Docker's root, set to `/srv/docker` on this host, is
+    `0710` too; it is no default root, so its mode may be the operator's.
+  - `/var/lib/containerd` and its `io.containerd.snapshotter.v1.overlayfs` are `0700`.
+  - All of them belong to root, and `overlays_unguarded` is empty.
+  - Not measured on this host: a relative `lowerdir` (both overlay mounts name absolute paths under
+    `/srv/docker/overlay2/l/`) and several mounted revisions of one snap (no `snapd`, `snaps` is empty). Both stay as
+    built, covered by the tests only.
+- (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
+  and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
+  Secretive dialogs where one was expected, not yet explained ("Proof, 4j-5").
+- (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
+  `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
+  epoch ended after the manifest that names it was taken; the run does not record a wait at the gate.
 
 ### 16.17 Cut of 4g (D442)
 
@@ -11188,6 +11216,7 @@ operator reads, who still sees quote and source. Counts never leave their scope 
 | `unconfirmed_wrong` | unconfirmed or conflict top-5 heads of the previous run that a person has judged since | of those, the rule was rejected or revoked by `person:*` (also through an ask) | yes, from 20 judged heads, against the baseline |
 | `unconfirmed_unjudged` | (count) | shown unconfirmed heads without a verdict, a ref gone by re-extraction included | no |
 | `unconfirmed_off_target` | unconfirmed rank-1 heads of positive cases | hit no expected statement (relevance, not truth) | no |
+| `reachable` | positive cases | the scope holds a current version, neither rejected nor redacted, that hits an expected statement (the ceiling of `top1`/`top5`; D475) | no |
 
 **Wrong** is a person's verdict, never a model's or the case author's: confirmed (`person`, `operator_on_use`) is
 right, rejected or revoked is wrong. Lag of one run: the history keeps per run the refs of the unconfirmed top-5 heads
@@ -11204,7 +11233,7 @@ one head more drift, two loud, read across frozen copies, as `wrong_verdict` bes
 `no-baseline` on a new copy (a loud one ends the run with exit 1). History and baseline are `v: 2` (`eval/nutzen/history.ts`);
 lines and baselines of `v: 1` stay readable, and `default_top1`/`default_top5` alarm only against a baseline of
 `v: 2`. Stage 2 is not as written: it answers `default_top5`, `default_top1`, `default_confirmed_share` and
-`unconfirmed_off_target` from the default request, the keys hq's reader admits since hq changed `groundnote-lesen
+`unconfirmed_off_target` from the default request and `reachable` from the scope file (D475), the keys hq's reader admits since hq changed `groundnote-lesen
 nutzen` (installed by the deploy bundle's G1 together with this image); it reads no verdicts, since the previous
 run's refs never leave the server.
 

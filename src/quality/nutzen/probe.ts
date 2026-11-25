@@ -8,7 +8,9 @@ import type { Logger } from "../../log.js";
 import { isPassageHead, SearchRequest } from "../../search/schemas.js";
 import { search, searchOutputOf, type SearchCaller } from "../../search/search.js";
 import type { SearchStage } from "../../search/stage.js";
-import type { UseHead, UseQuotePort, UseSearchPort } from "./measure.js";
+import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
+import { hits } from "./match.js";
+import type { UseHead, UseQuotePort, UseRecordPort, UseSearchPort } from "./measure.js";
 
 /** eval/nutzen/SCHNITT.md §2.3: an agent's search over MCP; `message` for an incoming mail. */
 export const USE_CALLER: SearchCaller = { grantId: "service:nutzen", kind: "service", channel: "mcp" };
@@ -63,6 +65,23 @@ function timestampOf(db: Db, ref: string): number | null {
     .prepare("SELECT timestamp_s FROM rule_version WHERE rule_id = ? AND version = coalesce(?, (SELECT max(version) FROM rule_version WHERE rule_id = ?))")
     .get(parsed.id, parsed.version, parsed.id) as { timestamp_s: number | null } | undefined;
   return row?.timestamp_s ?? null;
+}
+
+/**
+ * Whether the scope file holds the statement at all: a current version of its source that is neither rejected nor
+ * redacted and hits it by §2.1. Visibility is not asked (held proposals, expiry): this separates "not on record" from
+ * "on record, not found", whatever the search may show.
+ */
+export function useRecordPort(db: Db): UseRecordPort {
+  const quotesOf = db.prepare(
+    `SELECT c.quote FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE c.source_id = ? AND c.status <> 'rejected' AND ${RULE_NOT_REDACTED}`,
+  );
+  return {
+    holds(expected) {
+      const rows = quotesOf.all(expected.source.id) as { quote: string }[];
+      return rows.some((row) => hits({ id: expected.source.id, quote: row.quote }, expected));
+    },
+  };
 }
 
 /** `checkQuote` against the scope file, as intake checked the quote when it was filed. */

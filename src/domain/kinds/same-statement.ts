@@ -81,3 +81,22 @@ export function isOpenWhereStated(row: { kind: string; details: string | null })
   const details = row.details === null ? null : (JSON.parse(row.details) as { state?: unknown });
   return details?.state === "open";
 }
+
+/** A statement with the one reading field that narrows it, whether or not the others are stored. */
+export interface ReadStatement extends StatementBody {
+  applies_when: string | null;
+}
+
+/**
+ * Stricter than the key of D437, which it contains and does not change, for a measurement of what a discard would lose
+ * nothing of (D481): also the wording, the relations, the expiry, `applies_when` and every proposed field of `details`,
+ * whatever the key of the kind leaves out. `null` where the key of D437 is.
+ */
+export function sameStatementKey(kind: EntryKind, body: ReadStatement): string | null {
+  const key = statementKey(kind, body);
+  if (key === null) return null;
+  const details = Object.entries(fieldsOf(body.details) ?? {})
+    .map(([field, value]) => [field, part(value)] as const)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  return JSON.stringify([key, normaliseWording(body.statement), part(body.relations), body.expires_on ?? null, normaliseWording(body.applies_when ?? ""), details]);
+}

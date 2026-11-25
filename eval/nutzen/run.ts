@@ -15,7 +15,7 @@ import { evalDirOf } from "../../src/quality/eval-set.js";
 import { loadUseCases, useDirOf, UseSetError, useScopes, checkPrivateDir } from "../../src/quality/nutzen/cases.js";
 import { compareUse, type Measured, type WrongVerdict } from "../../src/quality/nutzen/compare.js";
 import { measureUse, sameRanking, type UseNumbers } from "../../src/quality/nutzen/measure.js";
-import { useQuotePort, useSearchPort } from "../../src/quality/nutzen/probe.js";
+import { useQuotePort, useRecordPort, useSearchPort } from "../../src/quality/nutzen/probe.js";
 import { judgeShown, type UseVerdicts } from "../../src/quality/nutzen/verdicts.js";
 import type { Fraction } from "../../src/quality/suites.js";
 import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type Baseline, type HistoryLine, type HistoryLineV2 } from "./history.js";
@@ -76,6 +76,7 @@ function numbersLine(scope: string, verdict: string, wrong: WrongVerdict, what: 
     `question.top5=${frac(n.by_art.question.top5)}`,
     `mail.top1=${frac(n.by_art.mail.top1)}`,
     `mail.top5=${frac(n.by_art.mail.top5)}`,
+    `reachable=${frac(n.reachable)}`,
     `recall_at_5=${frac(r.recall_at_5)}`,
     `default_confirmed_share=${frac(r.default_confirmed_share)}`,
     `unconfirmed_wrong=${frac(judged.unconfirmed_wrong)}`,
@@ -113,7 +114,7 @@ async function measureTwice(
     const opened = await openCopy(runDir, join(useDir, scope, FROZEN_FILE), scope, config, log, deps.handleOf);
     try {
       if (opened.model !== what.model) throw new UseRunError("model-missing", `scope ${scope}: stage b loaded another model`);
-      const ports = { search: useSearchPort(opened.db, { config, b: opened.b, log }), quotes: useQuotePort(opened.db), vectorsMissing: opened.vectorsMissing };
+      const ports = { search: useSearchPort(opened.db, { config, b: opened.b, log }), quotes: useQuotePort(opened.db), record: useRecordPort(opened.db), vectorsMissing: opened.vectorsMissing };
       const requireB = what.stages === "ab";
       const first = await measureUse(scope, cases, ports, fallbackAt, requireB);
       const second = first.ok ? await measureUse(scope, cases, ports, fallbackAt, requireB) : first;
