@@ -161,6 +161,21 @@ describe("architecture", () => {
     }
   });
 
+  it("AT2c, D479: the sample judge is reached from the ops wiring in src/main.ts at most, writes only its own journal and never a decision, a release or a version", () => {
+    const judge = "src/decision/policy/sample-judge.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(judge);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(judge);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(judge)).filter((file) => file !== "src/main.ts")).toEqual([]);
+    for (const table of ["auto_sample_judgement", "auto_sample_judge_run"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([judge]);
+    }
+    for (const table of ["decision", "sample_brake_release", "rule_version", "classification", "auto_sample", "auto_sample_item"]) {
+      expect(filesContaining(writerOf(table)), table).not.toContain(judge);
+    }
+    // Measure only: no other module but the export names the judge's tables, so neither the brake nor a decision reads them.
+    expect(filesContaining(/auto_sample_judge/).filter((file) => !isMigration(file)).sort()).toEqual([judge, "src/export/export.ts"].sort());
+  });
+
   it("AT2c, D465: the discard policy is applied from the ops wiring in src/main.ts alone; a person attests it there or on the approval page, never on MCP", () => {
     const apply = "src/decision/discard-apply.ts";
     const attest = "src/decision/discard-attest.ts";
