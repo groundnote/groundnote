@@ -108,7 +108,7 @@ puts `trust: unconfirmed, hint only` before them. A proposal with a mandatory ex
 in `trust.exceptions`, and its marker goes on `; exceptions: payment — never on its own the basis for money, a deadline
 or an action with effect outside`: say that a person has not checked it, and never act on it. A statement that another one of the scope contradicts (another value
 for the same key, a `contradicts` link, or a proposal replacing a rule) has `trust.level` `conflict` unless a person
-confirmed it, comes last, names the other statements in `trust.conflicts`, and the text puts `trust: conflict with
+confirmed it, stays where its relevance puts it, names the other statements in `trust.conflicts`, and the text puts `trust: conflict with
 <refs>, hint only` before it: tell the person that the record disagrees and give both. An opposing proposal held for a
 person is named only where the answer shows held proposals (`include_proposals: true`, `open_proposals`, the waiting
 proposals of `open_items`); elsewhere `trust.held_conflicts` counts it and the marker says `<n> held for a person`:
@@ -117,7 +117,7 @@ say that a proposal waiting for a person disagrees, and do not look it up. `trus
 confirmed the statement: say the record is disputed. Cite such a statement with its
 quote, source and date, say it is unconfirmed, and never base money, a deadline or an action with effect outside on it
 alone. A confirmed statement that no person confirmed (`trust.basis` `policy`, `operator_self` or `two_sources`: adopted
-by the scope's mode or a trust ground; or `null`, named `none`: no decision led to it) comes after those a person confirmed, and the text puts `trust: confirmed without a
+by the scope's mode or a trust ground; or `null`, named `none`: no decision led to it) stands in the order of relevance like every statement, and the text puts `trust: confirmed without a
 person (<basis>) — never on its own the basis for money, a deadline or an action with effect outside` before it: say
 "auto-adopted". Only a statement whose `trust.basis` is `person` or `operator_on_use` carries money, a deadline or an
 action with effect outside; for the rest ask with `rule_ask_operator` (#404). The same holds for the lines of
