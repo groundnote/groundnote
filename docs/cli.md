@@ -691,12 +691,12 @@ groundnote extraction backfill <scope> [--expired | --cut] [--dry-run] [--json]
 ```
 
 `status` prints the extraction jobs of the scope by state, overdue and over-volume jobs, the failed jobs of the
-current profile by error code, the re-extraction after a profile change (open, done), the Message Batches (open,
+current profile, and of a superseded prompt version whose version has no newer job (D476), by error code, the re-extraction after a profile change (open, done), the Message Batches (open,
 not deleted, lost, and under `batches.failing` each open batch whose last steps failed, with the count in a row and
 the last error's class or code; D415) and the month's spending; exit 1 while a job is overdue. `backfill` queues a job for
 every stored version without one under the current profile, and again the profile's jobs that ended as
 `profile-replaced` or by a fault of the service (`deliver-failed:*`), and the jobs a secret scan of another or an
-unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). `--expired` also queues the jobs whose lease ran
+unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). A version whose newest job of a superseded prompt version failed, or was rejected as `secret-detected` under another ruleset, gets a new job of the current profile (D476; only here, never at a start; `lease-expired` with `--expired`, token limit and estimate with `--cut`). `--expired` also queues the jobs whose lease ran
 out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
 attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` queues only, under the current profile, the
 versions a job read in part (D438), and none of the plain backfill above, so it goes without `--expired`: jobs ended as `failed(token-limit:<n>)`, of the current profile and of a

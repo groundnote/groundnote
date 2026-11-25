@@ -57,11 +57,12 @@ export function textNeed(segments: readonly NumberedSegment[], factor: number): 
 
 /**
  * The fixed part of every call before its pack is built, on the yardstick of `promptNeed` (3 characters per token):
- * system prompt, output schema and the frame of a window without candidates come to about 8 900 (M1 billed about
- * 7 100 real input tokens for a mail of one window, docs/practice-findings.md). 9 500 leaves room for participants, so
+ * system prompt, output schema and the frame of a window without candidates come to about 9 400 since the rules of
+ * `p5` (D476; under `p3` M1 billed about 7 100 real input tokens for a mail of one window, docs/practice-findings.md, on
+ * a share of about 8 900). 10 000 leaves room for participants, so
  * a claim does not reserve less than `prepare` then measures; candidates add to it, and `prepare` checks the cap again.
  */
-export const PROMPT_FIXED_TOKENS = 9_500;
+export const PROMPT_FIXED_TOKENS = 10_000;
 
 /**
  * The estimate a claim reserves by before any pack exists (D436): characters of the segments in their windows plus the

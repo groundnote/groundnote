@@ -8,7 +8,8 @@ import { inputFactorOf, claimNeed, neededWithRetry } from "../../../src/extracti
 import { backfill, batchReservedUsd, requeueSecretRejected, reservationOf } from "../../../src/extraction/jobs.js";
 import { segmentsOf } from "../../../src/extraction/segments.js";
 import { ExtractionListener } from "../../../src/extraction/listener.js";
-import { currentProfileHash, type ExtractionSettings } from "../../../src/extraction/profile.js";
+import { profileHash } from "../../../src/contracts/extraction.js";
+import { currentProfileHash, profileOf, type ExtractionSettings } from "../../../src/extraction/profile.js";
 import { ExtractionService } from "../../../src/extraction/service.js";
 import { jsonLogger } from "../../../src/log.js";
 import { insert } from "../../support/db.js";
@@ -795,6 +796,38 @@ describe("the batch runner (D415)", () => {
     expect(w.proposals.proposals).toHaveLength(0);
     expect(w.db.prepare("SELECT sum(cost_usd) FROM extraction_usage WHERE job_id = 'acme-j0001'").pluck().get()).toBeCloseTo(BATCH_COST, 10);
     expect(w.db.prepare("SELECT json_extract(outcome, '$.error') FROM extraction_job WHERE id = 'acme-j0001'").pluck().get()).toBe("profile-replaced");
+  });
+
+  /** The batch's job as the process of `p4` left it at the switch. */
+  function underP4(): string {
+    const profile = profileOf(w.settings);
+    if (profile === null) throw new Error("profile expected");
+    const p4 = profileHash({ ...profile, prompt_version: "p4" });
+    w.db.prepare("UPDATE extraction_job SET profile_hash = ?").run(p4);
+    return p4;
+  }
+
+  it("lets the batch of a superseded prompt version run to its end and delivers it as that version's result (D476)", async () => {
+    const api = setup();
+    await runnerOf(api).tick();
+    const p4 = underP4();
+    await runnerOf(api).tick();
+    expect(api.count("POST cancel")).toBe(0);
+    api.end();
+    await runnerOf(api).tick();
+    expect(w.db.prepare("SELECT profile_hash, state FROM extraction_job").all()).toEqual([{ profile_hash: p4, state: "done" }]);
+    expect(w.proposals.proposals.length).toBeGreaterThan(0);
+    expect(api.count("POST batches")).toBe(1);
+  });
+
+  it("carries a superseded job over when its batch is lost at the provider, instead of ending it as profile-replaced (D476)", async () => {
+    const api = setup();
+    await runnerOf(api).tick();
+    underP4();
+    api.batches.clear();
+    await runnerOf(api).tick();
+    await runnerOf(api).tick();
+    expect(w.db.prepare("SELECT profile_hash, state, attempts FROM extraction_job").all()).toEqual([{ profile_hash: currentProfileHash(w.settings), state: "batched", attempts: 0 }]);
   });
 
   it("writes the batch lane for backfill, revived and requeued jobs while the switch is on", () => {

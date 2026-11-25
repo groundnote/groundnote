@@ -21,7 +21,7 @@ import {
   type JobRow,
   reservationOf,
 } from "./jobs.js";
-import { currentProfileHash, type ExtractionSettings } from "./profile.js";
+import { currentProfileHash, supersededHashes, type ExtractionSettings } from "./profile.js";
 import type { ExtractionService } from "./service.js";
 import { addUsage } from "./usage.js";
 
@@ -260,11 +260,10 @@ export class BatchRunner {
     try {
       const now = this.deps.now();
       jobs = jobsOfBatch(db, row.id);
-      const hash = currentProfileHash(this.deps.settings);
       db.transaction(() => {
         this.bookReserved(db, row, jobs);
         for (const job of jobs) {
-          if (job.profile_hash !== hash) replaceBatched(db, job.id, row.id, now);
+          if (this.replaced(job)) replaceBatched(db, job.id, row.id, now);
           else releaseBatched(db, job.id, row.id, now, "live");
         }
         setState(db, row.id, "deleted", now.toISOString());
@@ -364,10 +363,18 @@ export class BatchRunner {
     else await this.collect(scope, db, row, providerId, jobs, reason === "profile-replaced");
   }
 
+  /**
+   * Whether a job's profile was replaced. One of a superseded prompt version was not (D476): its batch is paid, so it runs
+   * to its end and is the result of its version under that hash; what it sends back is carried over by the next sweep.
+   */
+  private replaced(job: JobRow): boolean {
+    const { settings } = this.deps;
+    return job.profile_hash !== currentProfileHash(settings) && !supersededHashes(settings).includes(job.profile_hash);
+  }
+
   private endReason(scope: string, db: Db, jobs: readonly JobRow[]): EndReason | null {
     if (jobs.length === 0) return "no-jobs";
-    const hash = currentProfileHash(this.deps.settings);
-    if (jobs.some((j) => j.profile_hash !== hash)) return "profile-replaced";
+    if (jobs.some((j) => this.replaced(j))) return "profile-replaced";
     if (!extractionBatchOn(this.deps.settings.memory, scope)) return "switched-off";
     if (jobs.some((j) => hasTombstone(db, `source/${j.source_id}`))) return "forgotten";
     return null;
@@ -392,11 +399,10 @@ export class BatchRunner {
   private lost(scope: string, db: Db, row: BatchRow, reason: "not-found" | "submit-unknown"): void {
     const now = this.deps.now();
     const jobs = jobsOfBatch(db, row.id);
-    const hash = currentProfileHash(this.deps.settings);
     db.transaction(() => {
       this.bookReserved(db, row, jobs);
       for (const job of jobs) {
-        if (job.profile_hash !== hash) replaceBatched(db, job.id, row.id, now);
+        if (this.replaced(job)) replaceBatched(db, job.id, row.id, now);
         else if (reason === "submit-unknown") this.failJobs(scope, db, row.id, [job], "batch-submit-unknown");
         else releaseBatched(db, job.id, row.id, now);
       }
