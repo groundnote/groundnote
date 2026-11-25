@@ -18,7 +18,7 @@ overrides:
   # GHSA-q8mj-m7cp-5q26, GHSA-4mjr-xmp4-gh2g, GHSA-x5fp-wj9c-mxmx, GHSA-6pq8-jhm2-2vcw. typed-rest-client
   # 2.3.1 pins qs 6.15.1 exactly; @stryker-mutator/core 10.1.1 (latest) asks for typed-rest-client ~2.3.0.
   "typed-rest-client>qs": 6.16.1
-  # GHSA-g3hv-75wg-m249. eslint 10.14 (latest) and @stryker-mutator/core ask for minimatch ^10.2.4; the
-  # fix exists only in 11.0.1+. 11 drops makeRe, AST and the debug option; eslint, typescript-estree and
-  # stryker use only minimatch() and Minimatch, which are unchanged.
+  # GHSA-g3hv-75wg-m249. eslint 10.15 asks for minimatch ^11.0.5, but @stryker-mutator/core still asks for
+  # ~10.2.4 and @typescript-eslint/typescript-estree for ^10.2.2; the fix exists only in 11.0.1+. 11 drops
+  # makeRe, AST and the debug option; eslint, typescript-estree and stryker use only minimatch() and Minimatch, which are unchanged.
   minimatch: 11.0.5
