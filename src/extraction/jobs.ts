@@ -683,22 +683,23 @@ const NEWEST_SUPERSEDED = `seq = (SELECT max(o.seq) FROM extraction_job o WHERE 
  * `skipped` are results: the model answered, or code decided there is nothing to send. So is a `rejected_output`, an
  * answer paid for and refused. An open, claimed or batched job still runs or is carried over. Not settled, and only for
  * the operator's `extraction backfill`, never a start: a failure (with `faults` any but the next ones, with `expired`
- * `lease-expired`), and with `faults` a secret rejection of another ruleset (D411). A job at its token limit or out of
- * its estimate stays with `--cut` (D438), which checks that limit first.
+ * `lease-expired`), and with `faults` a secret rejection of another ruleset (D411), named apart in `secret` so the
+ * answer can count it (D485). A job at its token limit or out of its estimate stays with `--cut` (D438), which checks
+ * that limit first.
  */
-function settledBySuperseded(db: Db, superseded: readonly string[], ruleset: string, requeue: Requeue): Set<string> {
+function settledBySuperseded(db: Db, superseded: readonly string[], ruleset: string, requeue: Requeue): { kept: Set<string>; secret: Set<string> } {
   const list = JSON.stringify(superseded);
   const rows = db
     .prepare(
-      `SELECT source_id, source_version FROM (
+      `SELECT source_id, source_version,
+         CASE WHEN state = 'failed' AND ((? AND error = ?) OR (? AND error <> ? AND error NOT GLOB ? AND error NOT GLOB ?)) THEN 'failed'
+              WHEN ? AND state = 'rejected_output' AND rejected_code = 'secret-detected' AND rejected_ruleset IS NOT ? THEN 'secret'
+              ELSE 'kept' END AS fate
+       FROM (
          SELECT source_id, source_version, state, rejected_code, rejected_ruleset, coalesce(json_extract(outcome, '$.error'), '') AS error
-         FROM extraction_job WHERE profile_hash IN (SELECT value FROM json_each(?)) AND ${NEWEST_SUPERSEDED})
-       WHERE NOT (state = 'failed' AND ((? AND error = ?) OR (? AND error <> ? AND error NOT GLOB ? AND error NOT GLOB ?))
-         OR ? AND state = 'rejected_output' AND rejected_code = 'secret-detected' AND rejected_ruleset IS NOT ?)`,
+         FROM extraction_job WHERE profile_hash IN (SELECT value FROM json_each(?)) AND ${NEWEST_SUPERSEDED})`,
     )
     .all(
-      list,
-      list,
       requeue.expired === true ? 1 : 0,
       LEASE_EXPIRED,
       requeue.faults === true ? 1 : 0,
@@ -707,8 +708,17 @@ function settledBySuperseded(db: Db, superseded: readonly string[], ruleset: str
       `${TOKEN_ESTIMATE_EXHAUSTED}:*`,
       requeue.faults === true ? 1 : 0,
       ruleset,
-    ) as { source_id: string; source_version: number }[];
-  return new Set(rows.map((r) => JSON.stringify([r.source_id, r.source_version])));
+      list,
+      list,
+    ) as { source_id: string; source_version: number; fate: "failed" | "secret" | "kept" }[];
+  const keys = (fate: string): Set<string> => new Set(rows.filter((r) => r.fate === fate).map((r) => JSON.stringify([r.source_id, r.source_version])));
+  return { kept: keys("kept"), secret: keys("secret") };
+}
+
+/** What `backfill` did: every job it created, revived or requeued, and of them the open ones a secret scan of another ruleset had rejected (D411, D485). */
+export interface Backfilled {
+  created: number;
+  secret: number;
 }
 
 /**
@@ -716,22 +726,25 @@ function settledBySuperseded(db: Db, superseded: readonly string[], ruleset: str
  * jobs of the current profile a secret scan of another ruleset rejected (D411). `requeue` also queues again
  * failed jobs whose cause lies outside the version; only the operator's `extraction backfill` sets it, so a
  * restart never reruns a cause nobody fixed. Every job it creates, revives or requeues goes on the `batch` lane while
- * batch is on for the scope, else on `live` (D415).
+ * batch is on for the scope, else on `live` (D415). `secret` counts the requeued secret rejections of the current
+ * profile and the open jobs of versions whose newest superseded job was one (D485); a new job code skips at once is
+ * not among them.
  */
-export function backfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: Requeue = {}): number {
+export function backfill(db: Db, scope: string, settings: ExtractionSettings, now: Date, requeue: Requeue = {}): Backfilled {
   const hash = currentProfileHash(settings);
-  if (hash === null) return 0;
+  if (hash === null) return { created: 0, secret: 0 };
   const versions = db
     .prepare("SELECT id AS source_id, 1 AS version FROM source WHERE kind <> 'manual' UNION ALL SELECT source_id, version FROM source_version ORDER BY 1, 2")
     .all() as { source_id: string; version: number }[];
   const before = (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n;
+  const lastSeq = (db.prepare("SELECT coalesce(max(seq), 0) AS s FROM extraction_job").get() as { s: number }).s;
   const listener = new ExtractionListener(settings, () => now);
   const lane: Lane = extractionBatchOn(settings.memory, scope) ? "batch" : "live";
   const superseded = supersededHashes(settings);
   return db.transaction(() => {
     carryOver(db, hash, superseded, now);
     // A version with a result of a superseded prompt version keeps it (D436): no new job.
-    const kept = settledBySuperseded(db, superseded, settings.ruleset, requeue);
+    const settled = settledBySuperseded(db, superseded, settings.ruleset, requeue);
     // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
     const revived = db
       .prepare(
@@ -744,8 +757,13 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
       )
       .run(lane, iso(now), hash, requeue.faults === true ? 1 : 0, requeue.expired === true ? 1 : 0).changes;
     const secret = requeueSecretRejected(db, hash, settings.ruleset, now, lane);
-    for (const v of versions.filter((x) => !kept.has(JSON.stringify([x.source_id, x.version])))) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) }, lane);
-    return revived + secret + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before;
+    for (const v of versions.filter((x) => !settled.kept.has(JSON.stringify([x.source_id, x.version])))) listener.stored(db, { scope, source_id: v.source_id, version: v.version, extract: mayExtract(db, scope, v.source_id, settings) }, lane);
+    const opened = db.prepare("SELECT source_id, source_version FROM extraction_job WHERE profile_hash = ? AND seq > ? AND state <> 'skipped'").all(hash, lastSeq) as {
+      source_id: string;
+      source_version: number;
+    }[];
+    const supersededSecret = opened.filter((j) => settled.secret.has(JSON.stringify([j.source_id, j.source_version]))).length;
+    return { created: revived + secret + (db.prepare("SELECT count(*) AS n FROM extraction_job").get() as { n: number }).n - before, secret: secret + supersededSecret };
   })();
 }
 

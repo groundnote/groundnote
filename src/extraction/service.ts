@@ -170,7 +170,7 @@ export class ExtractionService {
     const now = this.deps.now();
     sweep(db, hash, now, supersededHashes(this.deps.settings));
     if (!this.backfilled.has(`${scope} ${hash}`)) {
-      const created = backfill(db, scope, this.deps.settings, now);
+      const { created } = backfill(db, scope, this.deps.settings, now);
       if (created > 0) this.deps.log.info("extraction-backfill", { scope, jobs: created });
       this.backfilled.add(`${scope} ${hash}`);
     }
