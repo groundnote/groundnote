@@ -28,7 +28,7 @@ import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
 import { errorFields, STAGE_OFF, type Candidate, type PassageCandidate, type PassageOutcome, type SearchStage, type StageInput, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
 import { rankA, runStageA, type StageAHit, type StageAResult } from "./stage-a.js";
 import type { Language } from "./stopwords.js";
-import { heldFromDefaultView, orderByTrust } from "../trust/level.js";
+import { heldFromDefaultView } from "../trust/level.js";
 
 /** The search part of `groundnote.json` plus the recheck interval. */
 export interface SearchSettings {
@@ -755,8 +755,8 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   // A redaction may also have committed while the check waited.
   const chosen = picked.filter(stands);
   const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
-  // The limit chose by relevance; trust only orders what it kept (architecture.md §17.2 "Order").
-  const built: Bundle[] = chosen.flatMap((h): Bundle[] => {
+  // Relevance alone orders the bundles; trust only marks them (architecture.md §17.2 "Order", E-051).
+  const bundles: Bundle[] = chosen.flatMap((h): Bundle[] => {
     const { scope, db } = h;
     if (!("hit" in h)) {
       const check = checked.states.get(passageKey(scope, h.passage.hit.sourceId)) ?? { state: "unchecked", reason: "off" };
@@ -782,8 +782,6 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
       }),
     ];
   });
-  // A Notion passage has no trust (D404) and keeps the place its score gave it (D405).
-  const bundles = orderByTrust(built, (b) => (isPassageHead(b.head) ? null : b.head.trust));
   const stageA: StageState = {
     state: "ran",
     duration_ms: Math.round(aDuration + resolving + performance.now() - finishing - waiting),
