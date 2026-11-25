@@ -12,7 +12,7 @@ import { COPY_PREFIX } from "../night.js";
 import type { Fraction } from "../suites.js";
 import { loadUseCases, UseSetError, useScopes } from "./cases.js";
 import { measureUse, type UseCounts, type UseNumbers } from "./measure.js";
-import { useQuotePort, useSearchPort } from "./probe.js";
+import { useQuotePort, useRecordPort, useSearchPort } from "./probe.js";
 
 /**
  * Stage 2 of the use watch (eval/nutzen/SCHNITT.md §4): the core on a snapshot of the live scope file, with the stages
@@ -55,6 +55,7 @@ export interface UseScopeReport {
   metrics: Record<"top1" | "top5" | "quote_fidelity" | "false_hits", Fraction>;
   by_art: UseNumbers["by_art"];
   reported: {
+    reachable: Fraction;
     recall_at_5: Fraction;
     default_top5: Fraction;
     default_top1: Fraction;
@@ -77,7 +78,7 @@ function failed(scope: string, error: UseServerError, durationMs: number): UseSc
     cases: { question: 0, mail: 0, negative: 0 },
     metrics: { top1: zero(), top5: zero(), quote_fidelity: zero(), false_hits: zero() },
     by_art: { question: { top1: zero(), top5: zero() }, mail: { top1: zero(), top5: zero() } },
-    reported: { recall_at_5: zero(), default_top5: zero(), default_top1: zero(), default_confirmed_share: zero(), unconfirmed_off_target: zero(), wrong_top1_message: zero(), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: durationMs },
+    reported: { reachable: zero(), recall_at_5: zero(), default_top5: zero(), default_top1: zero(), default_confirmed_share: zero(), unconfirmed_off_target: zero(), wrong_top1_message: zero(), fidelity_source_unknown: 0, stage_b_ran: 0, vectors_missing: 0, duration_ms: durationMs },
   };
 }
 
@@ -90,7 +91,7 @@ async function measureOnCopy(deps: UseServerDeps, scope: string, cases: Paramete
     try {
       const semantic = deps.config.search.semantic;
       const vectorsMissing = (): number => (semantic.enabled ? missingVectors(db, modelSpec(semantic.model)).length : 0);
-      const ports = { search: useSearchPort(db, { config: deps.config, b: deps.b, log: deps.log }), quotes: useQuotePort(db), vectorsMissing };
+      const ports = { search: useSearchPort(db, { config: deps.config, b: deps.b, log: deps.log }), quotes: useQuotePort(db), record: useRecordPort(db), vectorsMissing };
       const result = await measureUse(scope, cases, ports, deps.now(), false, stop);
       if (result.ok) return result.numbers;
       // without requireB only the budget ends a measure early
@@ -118,6 +119,7 @@ function answerReported(n: UseNumbers, durationMs: number): UseScopeReport["repo
   const { recall_at_5, default_confirmed_share, unconfirmed_off_target, wrong_top1_message, fidelity_source_unknown, stage_b_ran, vectors_missing } = n.reported;
   const { default_top5, default_top1 } = n.metrics;
   return {
+    reachable: n.reachable,
     recall_at_5,
     default_top5,
     default_top1,
