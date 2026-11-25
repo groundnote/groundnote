@@ -5037,8 +5037,8 @@ follows the release. The miss errs on the loud side: a finding `canary-missing` 
 late, so the dead-man check sees the service as late, never as healthy when it is not. It touches nothing a root
 session is reported by: the hook and the session lines in the journal are counted on their own fields, not on the
 canary, and in the run each of the three test sessions arrived both ways. The next canary, five minutes later, came
-back and cleared the state. What is left is a false alarm right after the installation, now named in the guide's step for the service,
-and the same false alarm wherever journald lags behind a `logger` that has already exited, such as under heavy load;
+back and cleared the state. What is left is a false alarm right after the installation, now named in the guide's
+step for the service, and the same false alarm wherever journald lags behind a `logger` that has already exited, such as under heavy load;
 it costs an alert, not a session. Not covered by this run: the points of the operator's VM proof for 4f-2b-1 (16.16,
 "As built, 4f-2b-1", point 8), RHEL 9 among them.
 
