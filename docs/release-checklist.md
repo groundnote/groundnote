@@ -104,7 +104,8 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   State on 2026-11-25: recorded are 4f-1 (§16.16), 4f-2, 4i-7, 4j-5 and 5e. Still open, so the box stays open:
   4c with 4e-1b (passed on 2026-11-20 on `d5739bfe`, the record in §16.12 is missing), 4h (passed with the
   reservation above, last on 2026-11-20 on `d5739bfe`; the record in §16.14 is missing), 4d-2 and 4e with 4e-3
-  (no record of `mini-nachweis.sh` and its `--nach-neustart` run) and spike S3 reboot (open in §16.12). The check above finds 4c with 4e-1b, 4d-2 and 4h.
+  (no record of `mini-nachweis.sh` and its `--nach-neustart` run) and spike S3 reboot (open in §16.12). The check
+  above finds 4c with 4e-1b, 4d-2 and 4h.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
