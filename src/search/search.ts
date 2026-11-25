@@ -20,6 +20,7 @@ import type { Logger } from "../log.js";
 import { currentVersionsNotRejected, type VersionRow } from "./rows.js";
 import { isPassageHead, type Abstained, type Bundle, type SearchRequest, type SearchResponse, type StageState } from "./schemas.js";
 import { rrf } from "./fusion.js";
+import { dateWeight, queryWindows } from "./query-dates.js";
 import { buildPassageBundle, passageStands, type PassageCheckState, type PassageHeadHit } from "./passage-bundle.js";
 import { EMPTY_POOL, passageCandidate, passagePool, passagesWanted, RERANK_PASSAGES, type PassageHit, type PassagePool } from "./passage-search.js";
 import { COVERAGE_CANDIDATES, passageForJudge, RERANK_CANDIDATES } from "./rerank/stage-c.js";
@@ -175,10 +176,10 @@ function round(value: number, decimals: number): number {
 /**
  * The pool of one scope (§7): every stage-a hit stays (recall floor); stage-b neighbours are added,
  * b-only ones checked against the query by stage a (`coverage`, `found_via` + `semantic`). Order by
- * RRF over the a and b lists when b ran, else the stage-a order.
+ * RRF over the a and b lists when b ran, else the stage-a value; each times `weight` (the date of the query, §7.4).
  */
-function pool(stage: StageAResult, outcome: StageOutcome): PoolHit[] {
-  if (outcome.state !== "ran") return stage.hits.map((hit) => ({ hit, lexical: true, cosine: null, rrf: null }));
+function pool(stage: StageAResult, outcome: StageOutcome, weight: (row: VersionRow) => number): PoolHit[] {
+  if (outcome.state !== "ran") return byWeighted(stage.hits.map((hit) => ({ hit, lexical: true, cosine: null, rrf: null })), (e) => e.hit.score * weight(e.hit.row));
   const bySeq = new Map<number, Candidate>(outcome.candidates.map((c) => [c.seq, c]));
   const aSeqs = stage.hits.map((h) => h.row.seq);
   const bSeqs = outcome.candidates.map((c) => c.seq);
@@ -189,8 +190,15 @@ function pool(stage: StageAResult, outcome: StageOutcome): PoolHit[] {
     ...stage.hits.map((hit) => ({ hit, lexical: true, cosine: bySeq.get(hit.row.seq)?.score ?? null, rrf: fused.get(hit.row.seq) ?? 0 })),
     ...extra.map((hit) => ({ hit, lexical: false, cosine: bySeq.get(hit.row.seq)?.score ?? null, rrf: fused.get(hit.row.seq) ?? 0 })),
   ];
-  const position = new Map(entries.map((e, i) => [e.hit.row.seq, i]));
-  return entries.sort((x, y) => (y.rrf ?? 0) - (x.rrf ?? 0) || (position.get(x.hit.row.seq) ?? 0) - (position.get(y.hit.row.seq) ?? 0));
+  return byWeighted(entries, (e) => (e.rrf ?? 0) * weight(e.hit.row));
+}
+
+/** Best value first; ties keep the order they came in. */
+function byWeighted(entries: PoolHit[], value: (entry: PoolHit) => number): PoolHit[] {
+  return entries
+    .map((entry, i) => ({ entry, i, v: value(entry) }))
+    .sort((x, y) => y.v - x.v || x.i - y.i)
+    .map(({ entry }) => entry);
 }
 
 function maxOrNull(a: number | null, b: number | null): number | null {
@@ -695,6 +703,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   controller.abort();
 
   const bundling = performance.now();
+  const windows = queryWindows(request.text, targetDay(visibility));
   const results = lexical.map(({ scope, db, stage }, i) => {
     const view: GraphView = {
       scope,
@@ -704,7 +713,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     };
     const outcome = bStates[i]?.outcome ?? { state: "failed", reason: "" };
     const passages = wantPassages ? passagePool(db, settings.lexical, { text: request.text, terms: request.terms, day: targetDay(visibility) }, bStates[i]?.passages ?? null) : EMPTY_POOL;
-    return { scope, db, stage, result: scopeCandidates(db, pool(stage, outcome), request, visibleIn(db), view), passages };
+    return { scope, db, stage, result: scopeCandidates(db, pool(stage, outcome, (row) => dateWeight(row.said_at, settings.zone, windows)), request, visibleIn(db), view), passages };
   });
   const resolving = performance.now() - bundling;
 
