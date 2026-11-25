@@ -35,6 +35,7 @@ export type ErrorCode =
   | "mandatory-exception"
   | "hold-mismatch"
   | "commitment-due"
+  | "other-scope"
   // The discard policy (approval-modes.md §17, D465), on the approval page.
   | "not-a-person"
   | "already-attested"
