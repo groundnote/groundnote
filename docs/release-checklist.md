@@ -86,7 +86,7 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 | 4f-2: root-session push | disposable VM | as §16.14 4f-2 names it | §16.14 4f-2 |
 | 4i (4i-7): release into a local test endpoint with the hardware key, a stop refusing the next request, the `release` block gone again | signer's machine (the signer tool refuses ssh), controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --freigabe --groundnote <gn> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7 (guide [holder-release.md](guide/holder-release.md)) | §16.18 4i-7 |
 | 4j (4j-5): a value sealed to standard epoch k re-sealed to a newly pinned epoch, generation 2 verified and released through the map, a stop halting a run, the chain the host serves after `reset-state` | signer's machine (the signer tool refuses ssh), controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --neu-versiegeln --groundnote <gn> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7 (mode name proposed; guide [holder-release.md](guide/holder-release.md#re-seal)) | §16.19 4j-5 |
-| 5e | always-on holder, test instance | the script this PR brings | its row of §16.15 |
+| 5e: one `caller` release through `sealed_release` and `sealed_release_status` from the operator's own MCP client, and whether and how the value reached the model | signer's machine with the operator's MCP client, controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --mcp-freigabe --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7; the operator calls `/mcp`, the script never does | §16.15 "Proof, 5e" |
 | Spike S3 reboot of the always-on holder | always-on holder | `zsh ~/.groundnote-spike/s3-neustart.sh vorher`, reboot, `… nachher` | §16.12 "Open spike points" |
 
 - [ ] Every row passed and is recorded: each script's result file says passed, and
@@ -100,6 +100,11 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   4f-2 passed with a reservation on 2026-11-25 on `b8269735`, recorded in §16.14 "Proof, 4f-2": the journal service
   missed its first canary right after journald's restart and pinged in its second cycle. A false `canary-missing`,
   never a lost session; the guide names it, and the canary's attribution follows the release.
+  5e passed on 2026-11-25 on `b8269735`, recorded in §16.15 "Proof, 5e".
+  State on 2026-11-25: recorded are 4f-1 (§16.16), 4f-2, 4i-7, 4j-5 and 5e. Still open, so the box stays open:
+  4c with 4e-1b (passed on 2026-11-20 on `d5739bfe`, the record in §16.12 is missing), 4h (passed with the
+  reservation above, the record in §16.14 is missing), 4d-2 and 4e with 4e-3 (no record of `mini-nachweis.sh` and its
+  `--nach-neustart` run) and spike S3 reboot (open in §16.12). The check above finds 4c with 4e-1b, 4d-2 and 4h.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
