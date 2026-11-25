@@ -32,7 +32,7 @@ const WRITERS = [
   "src/search/semantic/vector-store.ts",
 ];
 /** AT6: route paths of the decision path and the approval pages, and command names that decide (D97). */
-const CLI_FORBIDDEN_ROUTE = /^\/v1\/rules\/[^/]+\/decision|^\/v1\/reviews|^\/v1\/entities\/[^/]+\/archive|^\/approval(\/|$)|decision|review|archive|revert|redact/;
+const CLI_FORBIDDEN_ROUTE = /^\/v1\/rules\/[^/]+\/decision|^\/v1\/rules\/bulk-revoke|^\/v1\/reviews|^\/v1\/entities\/[^/]+\/archive|^\/approval(\/|$)|decision|review|archive|revert|redact/;
 const CLI_FORBIDDEN_NAME = /confirm|reject|revoke|review|decide|approve|archive|revert|redact/;
 /** AT6: what the CLI reaches only through `src/backup/restore.ts → src/redaction/replay.ts`. Keep the list by hand: it is the check. */
 const REPLAY_EXTRA: readonly string[] = [
@@ -159,6 +159,21 @@ describe("architecture", () => {
       expect(filesContaining(writerOf(table)), table).not.toContain(rejudge);
       expect(filesContaining(writerOf(table)), table).not.toContain("src/domain/quote-rejudge.ts");
     }
+  });
+
+  it("AT2c, D479: the sample judge is reached from the ops wiring in src/main.ts at most, writes only its own journal and never a decision, a release or a version", () => {
+    const judge = "src/decision/policy/sample-judge.ts";
+    expect(closure(graph, files.filter(isMcp))).not.toContain(judge);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(judge);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(judge)).filter((file) => file !== "src/main.ts")).toEqual([]);
+    for (const table of ["auto_sample_judgement", "auto_sample_judge_run"]) {
+      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([judge]);
+    }
+    for (const table of ["decision", "sample_brake_release", "rule_version", "classification", "auto_sample", "auto_sample_item"]) {
+      expect(filesContaining(writerOf(table)), table).not.toContain(judge);
+    }
+    // Measure only: no other module but the export names the judge's tables, so neither the brake nor a decision reads them.
+    expect(filesContaining(/auto_sample_judge/).filter((file) => !isMigration(file)).sort()).toEqual([judge, "src/export/export.ts"].sort());
   });
 
   it("AT2c, D465: the discard policy is applied from the ops wiring in src/main.ts alone; a person attests it there or on the approval page, never on MCP", () => {
@@ -771,7 +786,7 @@ describe("architecture", () => {
   });
 
   it("AT6 self-test: the route and name patterns catch the decision path and nothing the CLI needs", () => {
-    const caught = ["/v1/rules/:id/decision", "/v1/reviews", "/v1/entities/:id/archive", "/approval", "/approval/rules/:id", "/v1/entities/:id/revert"];
+    const caught = ["/v1/rules/:id/decision", "/v1/rules/bulk-decision", "/v1/rules/bulk-revoke", "/v1/reviews", "/v1/entities/:id/archive", "/approval", "/approval/rules/:id", "/v1/entities/:id/revert"];
     expect(caught.filter((p) => !CLI_FORBIDDEN_ROUTE.test(p))).toEqual([]);
     expect(["/v1/rules/:id", "/v1/export/:scope", "/v1/entities/:id/move", "/ops/grants/:id/disable"].filter((p) => CLI_FORBIDDEN_ROUTE.test(p))).toEqual([]);
     expect(["rule confirm", "proposals reject", "grants revoke", "entity archive", "approvals approve"].every((n) => CLI_FORBIDDEN_NAME.test(n))).toBe(true);

@@ -16,7 +16,7 @@ import type {
   ScopeCounts,
   SecretFindingView,
 } from "./policy-queries.js";
-import { BULK_DECISION_PATH, BULK_MAX_RULES, BULK_REASON_MAX, isBulkHold, rejectableException } from "../decision/bulk.js";
+import { BULK_DECISION_PATH, BULK_MAX_RULES, BULK_REASON_MAX, BULK_REVOKE_PATH, isBulkHold, rejectableException } from "../decision/bulk.js";
 import { sourceRef } from "../domain/ids.js";
 import { redactLink } from "./redaction-views.js";
 import type { OpenMoveRequest } from "../structure/pending.js";
@@ -209,8 +209,8 @@ function sourceEventItem(event: SourceEventView, zone: string): Html {
   }
 }
 
-function section(id: string, title: string, items: readonly Html[], empty: string, after: Html = html``): Html {
-  return html`<section aria-labelledby="${id}"><h2 id="${id}">${title}</h2>${
+function section(id: string, title: string, items: readonly Html[], empty: string, after: Html = html``, before: Html = html``): Html {
+  return html`<section aria-labelledby="${id}"><h2 id="${id}">${title}</h2>${before}${
     items.length === 0 ? html`<p class="empty">${empty}</p>` : html`<ul class="list">${items}</ul>`
   }${after}</section>`;
 }
@@ -329,13 +329,122 @@ function revokeForm(a: AutoAdoption, viewer: Viewer): Html {
 <button class="danger" type="submit">Revoke rule</button></form></details>`;
 }
 
-function adoptionItem(a: AutoAdoption, viewer: Viewer): Html {
-  return html`<li data-state="${a.state}"><a href="${ruleHref(a.id)}">${a.statement}</a>
+/** The rules a person can check for the bulk revoke (D478): the adoptions that stand, each rule once at its newest adoption. */
+function revocable(adoptions: readonly AutoAdoption[]): AutoAdoption[] {
+  const seen = new Set<string>();
+  return adoptions.filter((a) => {
+    if (!standsAuto(a) || seen.has(a.id)) return false;
+    seen.add(a.id);
+    return true;
+  });
+}
+
+/** What the bulk revoke names of a rule: its current version, as the single revoke form does. */
+const pickRef = (a: AutoAdoption): string => `${a.id}@${String(a.current.version)}`;
+
+/** The checkbox of one rule; it belongs to the form below the list, since each item already holds its own revoke form. */
+function pickBox(a: AutoAdoption, picked: ReadonlySet<string>): Html {
+  const ref = pickRef(a);
+  // The name of the box is its text and the statement above it, so that each box has a name of its own.
+  return html`<label class="check"><input type="checkbox" name="rule" value="${ref}" form="pick-revoke" aria-labelledby="${a.id}-pick ${a.id}-statement"${picked.has(ref) ? html` checked` : ""}> <span id="${a.id}-pick">Select to revoke with others</span></label>`;
+}
+
+/** The rules selected for the bulk revoke (D478), kept with the typed reason while a person goes between the steps. */
+export interface BulkSelection {
+  scope: string;
+  since: string;
+  picked: readonly string[];
+  reason: string;
+}
+
+function selectionFields(of: Pick<BulkSelection, "scope" | "since">, viewer: Viewer): Html {
+  return html`<input type="hidden" name="scope" value="${of.scope}"><input type="hidden" name="since" value="${of.since}"><input type="hidden" name="csrf" value="${viewer.csrf}">`;
+}
+
+/** The first step: a page cannot count checkboxes without a script, so the next page names the count on its button. */
+function pickForm(of: Omit<BulkSelection, "picked">, viewer: Viewer): Html {
+  return html`<form id="pick-revoke" class="bulk" method="post" action="/approval/auto">${selectionFields(of, viewer)}${of.reason === "" ? "" : html`<input type="hidden" name="reason" value="${of.reason}">`}
+<p class="meta" id="pick-revoke-what">The next step shows the selected rules and asks for the reason; nothing is revoked yet.</p>
+<button type="submit" aria-describedby="pick-revoke-what">Continue with the selected rules</button></form>`;
+}
+
+function revokeText(n: number): string {
+  return n === 1 ? "Revoke 1 rule" : `Revoke ${String(n)} rules`;
+}
+
+/** The selected rules that are not among the chosen ones, by name where the list knows them. */
+function leftOutNote(refs: readonly string[], data: AutoData): Html {
+  if (refs.length === 0) return html``;
+  const one = refs.length === 1;
+  const names = refs.map((ref) => {
+    const id = ref.slice(0, ref.lastIndexOf("@"));
+    const known = data.adoptions.find((a) => a.id === id);
+    return known === undefined ? html`<li><code>${id}</code></li>` : html`<li><a href="${ruleHref(id)}">${known.statement}</a></li>`;
+  });
+  return html`<div class="alert left-out" role="note"><p>${one ? "1 selected rule is left out: it changed since, no longer stands as adopted or is not in this list. It stays as it is." : `${String(refs.length)} selected rules are left out: they changed since, no longer stand as adopted or are not in this list. They stay as they are.`}</p>
+<ul class="list">${names}</ul></div>`;
+}
+
+/**
+ * The second step of the bulk revoke (D478), a page without the list, so what it shows is exactly what its button
+ * sends: the selected rules that still stand as adopted. The route revokes each through the same decision as its
+ * own revoke form, or none. "Change the selection" goes back with the selection and the typed reason.
+ */
+export function bulkRevokePage(viewer: Viewer, data: AutoData, selection: BulkSelection): Html {
+  const { scope, since } = selection;
+  const picked = new Set(selection.picked);
+  const chosen = revocable(data.adoptions).filter((a) => picked.has(pickRef(a)));
+  const ids = new Set(chosen.map((a) => a.id));
+  const left = selection.picked.filter((ref) => !ids.has(ref.slice(0, ref.lastIndexOf("@"))));
+  const n = chosen.length;
+  const title = n === 0 ? `No rule to revoke in ${scope}` : `${revokeText(n)} in ${scope}`;
+  const back = html`<button class="quiet" type="submit" name="step" value="select" formaction="/approval/auto" formnovalidate>Change the selection</button>`;
+  const kept = n === 0 ? selection.picked : chosen.map(pickRef);
+  const rules = kept.map((ref) => html`<input type="hidden" name="rule" value="${ref}">`);
+  const form =
+    n === 0
+      ? html`<form class="bulk revoke-all" method="post" action="/approval/auto">${selectionFields(selection, viewer)}${rules}<input type="hidden" name="reason" value="${selection.reason}">${back}</form>`
+      : html`<ul class="list">${chosen.map((a) => html`<li><a href="${ruleHref(a.id)}">${a.statement}</a></li>`)}</ul>
+<form class="bulk revoke-all" method="post" action="${BULK_REVOKE_PATH}">${selectionFields(selection, viewer)}${rules}
+<label for="bulk-revoke-reason">Why revoke ${n === 1 ? "it" : "them"}? <span class="hint">Required</span></label><textarea id="bulk-revoke-reason" name="reason" maxlength="${String(BULK_REASON_MAX)}" required>${selection.reason}</textarea>
+<p class="meta" id="bulk-revoke-what">${
+          n === 1
+            ? "It ends today, or on the day it starts if that is later. If it changed meanwhile, it is not revoked."
+            : "Each gets its own revocation with this reason and ends today, or on the day it starts if that is later. If one of them changed meanwhile, none is revoked."
+        }</p>
+<button class="danger" type="submit" aria-describedby="bulk-revoke-what">${revokeText(n)}</button>
+<p>${back}</p></form>`;
+  const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: `${autoHref(scope)}&since=${since}`, text: `Auto-adopted in ${scope}` }, { href: null, text: n === 0 ? "No rule to revoke" : revokeText(n) }])}
+<div class="claim"><h1>${title}</h1></div>
+${leftOutNote(left, data)}${form}`;
+  return layout(title, viewer, body);
+}
+
+/** On a refused bulk revoke: back to its second step, with the selection and the typed reason. */
+export function selectionAgain(viewer: Viewer, selection: BulkSelection): Html {
+  return html`<form method="post" action="/approval/auto">${selectionFields(selection, viewer)}${selection.picked.map((ref) => html`<input type="hidden" name="rule" value="${ref}">`)}<input type="hidden" name="reason" value="${selection.reason}">
+<button type="submit">Show the selected rules again</button></form>`;
+}
+
+function pickHint(): Html {
+  return html`<p class="meta">Select rules to revoke several with one reason, at most ${String(BULK_MAX_RULES)} at once; the button is below the list.</p>`;
+}
+
+/** Why the first step is shown again: nothing selected, or more than one call takes. */
+function pickNotice(n: number): Html {
+  const over = n - BULK_MAX_RULES;
+  const text = n === 0 ? "No rule was selected. Select at least one below, then continue." : `${String(n)} rules were selected, at most ${String(BULK_MAX_RULES)} can be revoked at once. Deselect ${over === 1 ? "1 rule" : `${String(over)} rules`} below, then continue.`;
+  return html`<p class="alert left-out" role="alert">${text} <a href="#adopted">To the list</a></p>`;
+}
+
+function adoptionItem(a: AutoAdoption, viewer: Viewer, pick: Html | null): Html {
+  const statement = html`<a href="${ruleHref(a.id)}">${a.statement}</a>`;
+  return html`<li data-state="${a.state}">${pick === null ? statement : html`<span id="${a.id}-statement">${statement}</span>`}
 <p class="said" lang="">“${a.quote}”</p>
 <p class="meta"><span class="status">${STATE_LABEL[a.state]}</span>. Adopted as version ${a.version} on ${when(a.decidedAt, viewer.zone)}, source ${a.sourceId}, mode ${MODE_LABEL[a.mode]}, basis <code>${a.basis}</code>, ruleset <code>${a.ruleset}</code>.${
     a.sampled ? html` <strong class="sampled">Drawn for the weekly sample</strong>, judge it on the requests page.` : html``
   }</p>
-${revokeForm(a, viewer)}</li>`;
+${pick ?? ""}${revokeForm(a, viewer)}</li>`;
 }
 
 function retractItem(r: RetractView, viewer: Viewer): Html {
@@ -371,12 +480,24 @@ function structureAdoptionItem(a: StructureAdoptionView, viewer: Viewer): Html {
 ${structureRetract(a, viewer)}</li>`;
 }
 
-export function autoPage(viewer: Viewer, scope: string, data: AutoData, structure: readonly StructureAdoptionView[] = []): Html {
+/** D478: the selection to go on from, whether its step was refused, and the stored bulk revoke the address names. */
+export interface AutoRevoke {
+  selection: BulkSelection | null;
+  refused: boolean;
+  revoked: { count: number; at: string } | null;
+}
+
+export function autoPage(viewer: Viewer, scope: string, data: AutoData, structure: readonly StructureAdoptionView[] = [], revoke: AutoRevoke = { selection: null, refused: false, revoked: null }): Html {
+  const open = revocable(data.adoptions);
+  const picked = new Set(revoke.selection?.picked ?? []);
+  const boxes = new Map(open.map((a) => [a, pickBox(a, picked)]));
+  const done = revoke.revoked === null ? "" : html`<div class="done" role="status"><p><strong>You revoked ${revoke.revoked.count === 1 ? "1 rule" : `${String(revoke.revoked.count)} rules`} on ${when(revoke.revoked.at, viewer.zone)}.</strong> ${revoke.revoked.count === 1 ? "It has" : "Each has"} its own revocation with your reason.</p></div>`;
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Auto-adopted in ${scope}` }])}
-<div class="claim"><h1>Auto-adopted in ${scope}</h1>
+${done}<div class="claim"><h1>Auto-adopted in ${scope}</h1>
 <p class="meta">Rules the policy adopted without a person since ${day(data.since)}, newest first. <a href="${exceptionsHref(scope)}">Exceptions</a></p>
 <form method="get" action="/approval/auto"><input type="hidden" name="scope" value="${scope}"><label for="since">Since</label><input type="date" id="since" name="since" value="${data.since}" required><button class="quiet" type="submit">Show</button></form></div>
-${section("adopted", "Adopted", data.adoptions.map((a) => adoptionItem(a, viewer)), "Nothing was adopted automatically in this period.")}
+${revoke.refused ? pickNotice(picked.size) : ""}
+${section("adopted", "Adopted", data.adoptions.map((a) => adoptionItem(a, viewer, boxes.get(a) ?? null)), "Nothing was adopted automatically in this period.", open.length === 0 ? html`` : pickForm({ scope, since: data.since, reason: revoke.selection?.reason ?? "" }, viewer), open.length === 0 ? html`` : pickHint())}
 ${section("retracts", "Retracted in this period", data.retracts.map((r) => retractItem(r, viewer)), "Nothing was retracted in this period.")}
 ${section("structure", "Adopted structure", structure.map((a) => structureAdoptionItem(a, viewer)), "No structure was adopted automatically in this period.")}`;
   return layout(`Auto-adopted in ${scope}`, viewer, body);

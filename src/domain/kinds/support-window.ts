@@ -94,6 +94,16 @@ interface Block {
 
 const field = (text: string | null, empty: string): string => (text === null ? empty : Array.from(text).slice(0, HEADER_FIELD_CHARS).join(""));
 
+/** The stored header fields a whole mail's window shows, with the label before each; a field without a value is left out. */
+export function headerFields(source: SourceVersion): { field: "sender" | "title" | "occurred_at"; label: string; text: string }[] {
+  const shown = [
+    { field: "sender" as const, label: "From: ", text: source.sender },
+    { field: "title" as const, label: "Title: ", text: source.title },
+    { field: "occurred_at" as const, label: "Date: ", text: source.occurred_at },
+  ];
+  return shown.flatMap(({ text, ...rest }) => (text === null ? [] : [{ ...rest, text: field(text, "") }]));
+}
+
 /** Without the title where only the own text counts: a reply's title is the customer's subject (V7c security review, S3). */
 function headerOf(source: SourceVersion, ownTextOnly: boolean): string {
   const title = ownTextOnly ? "" : ` | Title: ${field(source.title, "")}`;

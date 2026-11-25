@@ -11,7 +11,7 @@ import { SESSION_LIFETIME_S, signSession } from "../auth/session.js";
 import { ruleRef, scopeOfRuleId, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { searchSettings } from "../domain/rules.js";
-import { BULK_DECISION_PATH, rejectableException } from "../decision/bulk.js";
+import { BULK_DECISION_PATH, BULK_MAX_RULES, BULK_REVOKE_PATH, rejectableException, VersionedRule } from "../decision/bulk.js";
 import { todayIn } from "../domain/time.js";
 import { capIssues, Day, RuleId, ScopeName } from "../domain/schemas.js";
 import { isSealedScope } from "../config/sealed.js";
@@ -25,8 +25,8 @@ import { ApiError, readForm, toErrorResponse, validationFailed, rateLimited } fr
 import { clientAddress, RateLimiter } from "../http/rate-limit.js";
 import { asksOfRule, openAskCount } from "./ask-queries.js";
 import { askedSection, asksNotice } from "./ask-views.js";
-import { autoData, autoStructure, defaultSince, exceptionsData, scopeCounts } from "./policy-queries.js";
-import { autoPage, classificationSection, exceptionsPage, scopePolicy, standsAuto } from "./policy-views.js";
+import { autoData, autoStructure, bulkRevocation, defaultSince, exceptionsData, scopeCounts } from "./policy-queries.js";
+import { autoPage, bulkRevokePage, classificationSection, exceptionsPage, scopePolicy, selectionAgain, standsAuto, type BulkSelection } from "./policy-views.js";
 import { decidedKind, openProposals, pageRefs, rejectedProposals, rulePage } from "./queries.js";
 import { REDACTION_ERROR_TEXT, redactEntryLink, redactedRulePage, redactLink } from "./redaction-views.js";
 import { STYLESHEET } from "./style.js";
@@ -41,7 +41,7 @@ export const PAGE_CSP =
 const DECISION_PATH = /^\/v1\/rules\/([^/]+)\/decision$/;
 /** The structure review path (docs/graph.md §10): approval channel although under `/v1/`. */
 export const STRUCTURE_PATH = /^\/v1\/(?:reviews(?:\/bulk)?|move-requests\/[^/]+\/decision|entities\/([^/]+)\/archive)$/;
-export { BULK_DECISION_PATH };
+export { BULK_DECISION_PATH, BULK_REVOKE_PATH };
 /** Endgültig löschen (docs/redaction.md 5.2): approval channel although under `/v1/`. */
 export const REDACTIONS_PATH = /^\/v1\/redactions(?:\/preview)?$/;
 
@@ -69,7 +69,7 @@ function isFormRequest(c: Context<AppEnv>): boolean {
 export function wantsApprovalHtml(c: Context<AppEnv>): boolean {
   const path = c.req.path;
   if (path === "/approval" || path.startsWith("/approval/")) return true;
-  return (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || STRUCTURE_PATH.test(path) || path === "/v1/redactions") && isFormRequest(c);
+  return (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === BULK_REVOKE_PATH || STRUCTURE_PATH.test(path) || path === "/v1/redactions") && isFormRequest(c);
 }
 
 const ErrorJson = z.object({
@@ -97,7 +97,8 @@ export async function approvalErrorPage(c: Context<AppEnv>, error: unknown, deps
   json.headers.forEach((value, name) => {
     if (name !== "content-type" && name !== "content-length") c.header(name, value);
   });
-  return renderError(c, { status: json.status, code: parsed.error, message: parsed.message, current: parsed.current, issues: parsed.issues ?? [] }, deps);
+  const auto = await autoWays(c, json.status, deps);
+  return renderError(c, { status: json.status, code: parsed.error, message: parsed.message, current: parsed.current, issues: parsed.issues ?? [] }, deps, auto);
 }
 
 /** A refused structure review sent by an approval form, as a page (same codes as the JSON body). */
@@ -106,7 +107,8 @@ export function structureErrorPage(c: Context<AppEnv>, error: StructureError, de
   return renderError(c, { status: error.status, code: error.code, message: error.message, current: error.current, issues }, deps);
 }
 
-function backLink(path: string, current: string | undefined): { href: string; text: string } {
+function backLink(path: string, current: string | undefined, autoScope: string | null): { href: string; text: string } {
+  if (autoScope !== null) return { href: `/approval/auto?scope=${encodeURIComponent(autoScope)}`, text: "Back to the auto-adopted rules" };
   const bulkScope = path === BULK_DECISION_PATH ? scopeOfRuleId(/^rule\/([^@]+)/.exec(current ?? "")?.[1] ?? "") : null;
   if (bulkScope !== null) return { href: `/approval/exceptions?scope=${encodeURIComponent(bulkScope)}`, text: "Back to the exceptions" };
   const decided = DECISION_PATH.exec(path)?.[1];
@@ -127,7 +129,7 @@ interface ErrorFields {
   issues: z.infer<typeof ErrorJson>["issues"] & object;
 }
 
-function renderError(c: Context<AppEnv>, error: ErrorFields, deps: RouteDeps): Response | Promise<Response> {
+function renderError(c: Context<AppEnv>, error: ErrorFields, deps: RouteDeps, auto: { scope: string | null; again: Html | undefined } = { scope: null, again: undefined }): Response | Promise<Response> {
   const signIn = error.status !== 401 ? null : deps.auth.mode === "dev-token" ? "dev-login" : "access";
   const redaction = /^\/approval\/redact(?:ions\/[^/]+)?$|^\/v1\/redactions$/.test(c.req.path) ? REDACTION_ERROR_TEXT[error.code] : undefined;
   return send(
@@ -139,7 +141,8 @@ function renderError(c: Context<AppEnv>, error: ErrorFields, deps: RouteDeps): R
       message: error.message,
       current: error.current,
       issues: error.issues.map((i) => ({ path: (i.path ?? []).join("."), message: i.message })),
-      back: backLink(c.req.path, error.current),
+      back: backLink(c.req.path, error.current, auto.scope),
+      again: auto.again,
       signIn,
     }),
     pageStatus(error.status),
@@ -171,7 +174,46 @@ function grantLabel(deps: RouteDeps, id: string): string {
 }
 
 const RejectedQuery = z.object({ scope: ScopeName }).strict();
-const AutoQuery = z.object({ scope: ScopeName, since: Day.optional() }).strict();
+/** `revoked` (D478): a version the bulk revoke wrote, `<id>@<n>`; the notice itself is rendered from the stored decisions. */
+const AutoQuery = z.object({ scope: ScopeName, since: Day.optional(), revoked: VersionedRule.optional() }).strict();
+/**
+ * The steps of the bulk revoke (D478): a form, since 200 rules do not fit the request line and headers of a GET.
+ * `step=select` goes back to the list with the selection. More than one call takes is answered on the list.
+ */
+const AutoPicks = z
+  .object({ scope: ScopeName, since: Day, rule: z.array(VersionedRule), reason: z.string().max(1000).default(""), step: z.literal("select").optional() })
+  .strict();
+
+function selectionOf(picks: z.infer<typeof AutoPicks>): BulkSelection {
+  return { scope: picks.scope, since: picks.since, picked: [...new Set(picks.rule.map((r) => `${r.id}@${String(r.version)}`))], reason: picks.reason };
+}
+
+/** The form of a refused step of the bulk revoke, read again for its error page; null where it cannot be read. */
+async function refusedForm(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
+  try {
+    return await readForm(c, { all: true });
+  } catch (error) {
+    if (error instanceof ApiError) return null;
+    throw error;
+  }
+}
+
+/**
+ * Where an error of `/approval/auto` and its bulk revoke leads: to the list of the scope it named, and for a refused
+ * bulk revoke also to its second step. Only where the route's CSRF check passed, so that a form of another site is
+ * never answered with one that carries the person's token.
+ */
+async function autoWays(c: Context<AppEnv>, status: number, deps: RouteDeps): Promise<{ scope: string | null; again: Html | undefined }> {
+  const none = { scope: null, again: undefined };
+  if ((status !== 400 && status !== 409) || (c.req.path !== "/approval/auto" && c.req.path !== BULK_REVOKE_PATH)) return none;
+  const form = c.req.method === "POST" ? await refusedForm(c) : { scope: c.req.query("scope") };
+  if (form === null) return none;
+  const scope = ScopeName.safeParse(form.scope);
+  if (!scope.success) return none;
+  const refused = c.req.path === BULK_REVOKE_PATH && c.get("csrfPassed") === true;
+  const picks = refused ? AutoPicks.safeParse({ scope: form.scope, since: form.since, rule: [form.rule ?? []].flat(), reason: form.reason }) : null;
+  return { scope: scope.data, again: picks?.success === true ? selectionAgain(viewer(callerOf(c), deps), selectionOf(picks.data)) : undefined };
+}
 const StructureQuery = z
   .object({
     scope: ScopeName,
@@ -241,24 +283,47 @@ function registerSession(app: App, deps: RouteDeps): void {
 
   app.post("/approval/logout", async (c) => {
     const dev = devAuth();
-    const caller = callerOf(c);
     const fields = await readForm(c);
-    const ok = csrfPasses({
-      origin: c.req.header("origin"),
-      secFetchSite: c.req.header("sec-fetch-site"),
-      token: typeof fields.csrf === "string" ? fields.csrf : undefined,
-      publicUrl: deps.config.public_url,
-      secret: deps.auth.sessionSecret,
-      identity: caller.credential.identity,
-    });
-    if (!ok) {
-      deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
-      throw new ApiError(403, "csrf-failed");
-    }
+    requireFormCsrf(c, deps, fields.csrf);
     deleteCookie(c, dev.sessionCookie, { path: "/", secure: https });
     secure(c);
     return c.redirect("/approval/login", 303);
   });
+}
+
+/** `/approval/auto`: the list, or for a selection of the bulk revoke (D478) its second step, unless it goes back. */
+function sendAuto(c: Context<AppEnv>, deps: RouteDeps, query: z.infer<typeof AutoQuery>, selection: BulkSelection | null = null, change = false): Response | Promise<Response> {
+  const caller = callerOf(c);
+  const { scope } = query;
+  const access = checkAccess(caller, { operation: "list_auto", scopes: [scope], crossScope: false }, deps);
+  const db = access.dbs.get(scope);
+  if (db === undefined) throw new Error("checked scope has no handle");
+  const at = deps.now();
+  const data = autoData(db, query.since ?? defaultSince(deps.config.zone, at), deps.config.zone);
+  const structure = autoStructure(db, data.since, deps.config.zone);
+  const revoked = query.revoked === undefined ? null : bulkRevocation(db, query.revoked, caller.grant.id);
+  const count = selection?.picked.length ?? 0;
+  const refused = selection !== null && !change && (count === 0 || count > BULK_MAX_RULES);
+  const status = refused ? 400 : 200;
+  logAccess([db], { caller, operation: "list_auto", outcome: status, crossScope: false, refs: [], at });
+  if (selection !== null && !change && !refused) return send(c, bulkRevokePage(viewer(caller, deps), data, selection));
+  return send(c, autoPage(viewer(caller, deps), scope, data, structure, { selection, refused, revoked }), status);
+}
+
+/** CSRF of a form this module reads itself: the token field, same origin, the caller's own identity. */
+function requireFormCsrf(c: Context<AppEnv>, deps: RouteDeps, token: unknown): void {
+  const caller = callerOf(c);
+  const ok = csrfPasses({
+    origin: c.req.header("origin"),
+    secFetchSite: c.req.header("sec-fetch-site"),
+    token: typeof token === "string" ? token : undefined,
+    publicUrl: deps.config.public_url,
+    secret: deps.auth.sessionSecret,
+    identity: caller.credential.identity,
+  });
+  if (ok) return;
+  deps.log.warn("access-denied", { grant: caller.grant.id, channel: caller.channel, code: "csrf-failed" });
+  throw new ApiError(403, "csrf-failed");
 }
 
 function registerPages(app: App, deps: RouteDeps): void {
@@ -328,18 +393,18 @@ function registerPages(app: App, deps: RouteDeps): void {
   });
 
   app.get("/approval/auto", (c) => {
-    const caller = callerOf(c);
     const query = AutoQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);
-    const { scope } = query.data;
-    const access = checkAccess(caller, { operation: "list_auto", scopes: [scope], crossScope: false }, deps);
-    const db = access.dbs.get(scope);
-    if (db === undefined) throw new Error("checked scope has no handle");
-    const at = deps.now();
-    const data = autoData(db, query.data.since ?? defaultSince(deps.config.zone, at), deps.config.zone);
-    const structure = autoStructure(db, data.since, deps.config.zone);
-    logAccess([db], { caller, operation: "list_auto", outcome: 200, crossScope: false, refs: [], at });
-    return send(c, autoPage(viewer(caller, deps), scope, data, structure));
+    return sendAuto(c, deps, query.data);
+  });
+
+  // Changes nothing; the CSRF check keeps another site from opening a prepared revoke form in a person's session.
+  app.post("/approval/auto", async (c) => {
+    const { csrf, rule, ...rest } = await readForm(c, { all: true });
+    requireFormCsrf(c, deps, csrf);
+    const picks = AutoPicks.safeParse({ ...rest, rule: [rule ?? []].flat() });
+    if (!picks.success) throw validationFailed(picks.error);
+    return sendAuto(c, deps, { scope: picks.data.scope, since: picks.data.since }, selectionOf(picks.data), picks.data.step === "select");
   });
 
   app.get("/approval/structure", (c) => {

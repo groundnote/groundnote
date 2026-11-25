@@ -487,6 +487,21 @@ export interface AutoData {
   retracts: RetractView[];
 }
 
+/**
+ * The bulk revoke that wrote `version` of a rule (D478), counted from the stored decisions of this person: one call
+ * decides all its rules at one time with one reason. Null unless such a decision is stored, so a made-up address shows nothing.
+ */
+export function bulkRevocation(db: Db, written: { id: string; version: number }, grantId: string): { count: number; at: string } | null {
+  const row = db
+    .prepare(
+      `SELECT count(*) AS count, w.decided_at AS at FROM decision w
+         JOIN decision d ON d.kind = 'revoke' AND d.origin = 'grant' AND d.decided_by = w.decided_by AND d.decided_at = w.decided_at AND d.reason IS w.reason
+       WHERE w.rule_id = ? AND w.new_version = ? AND w.kind = 'revoke' AND w.origin = 'grant' AND w.decided_by = ?`,
+    )
+    .get(written.id, written.version, grantId) as { count: number; at: string | null };
+  return row.at === null ? null : { count: row.count, at: row.at };
+}
+
 /** The default `since` of `GET /approval/auto`: `AUTO_DEFAULT_DAYS` before today in the zone. */
 export function defaultSince(zone: string, now: Date): string {
   const today = todayIn(zone, now);
