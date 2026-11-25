@@ -11190,6 +11190,7 @@ operator reads, who still sees quote and source. Counts never leave their scope 
 | `unconfirmed_wrong` | unconfirmed or conflict top-5 heads of the previous run that a person has judged since | of those, the rule was rejected or revoked by `person:*` (also through an ask) | yes, from 20 judged heads, against the baseline |
 | `unconfirmed_unjudged` | (count) | shown unconfirmed heads without a verdict, a ref gone by re-extraction included | no |
 | `unconfirmed_off_target` | unconfirmed rank-1 heads of positive cases | hit no expected statement (relevance, not truth) | no |
+| `reachable` | positive cases | the scope holds a current version, neither rejected nor redacted, that hits an expected statement (the ceiling of `top1`/`top5`; D475) | no |
 
 **Wrong** is a person's verdict, never a model's or the case author's: confirmed (`person`, `operator_on_use`) is
 right, rejected or revoked is wrong. Lag of one run: the history keeps per run the refs of the unconfirmed top-5 heads
@@ -11206,7 +11207,7 @@ one head more drift, two loud, read across frozen copies, as `wrong_verdict` bes
 `no-baseline` on a new copy (a loud one ends the run with exit 1). History and baseline are `v: 2` (`eval/nutzen/history.ts`);
 lines and baselines of `v: 1` stay readable, and `default_top1`/`default_top5` alarm only against a baseline of
 `v: 2`. Stage 2 is not as written: it answers `default_top5`, `default_top1`, `default_confirmed_share` and
-`unconfirmed_off_target` from the default request, the keys hq's reader admits since hq changed `groundnote-lesen
+`unconfirmed_off_target` from the default request and `reachable` from the scope file (D475), the keys hq's reader admits since hq changed `groundnote-lesen
 nutzen` (installed by the deploy bundle's G1 together with this image); it reads no verdicts, since the previous
 run's refs never leave the server.
 

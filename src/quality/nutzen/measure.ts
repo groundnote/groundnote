@@ -1,7 +1,7 @@
 import type { QuoteCheck } from "../../domain/quote-check.js";
 import type { TrustLevel } from "../../trust/schemas.js";
 import type { Fraction } from "../suites.js";
-import type { UseCase } from "./cases.js";
+import type { ExpectedStatement, UseCase } from "./cases.js";
 import { hits, hitsAny } from "./match.js";
 
 /**
@@ -41,9 +41,15 @@ export interface UseQuotePort {
   check(head: UseHead): QuoteCheck;
 }
 
+export interface UseRecordPort {
+  /** Whether a current version of the scope that is neither rejected nor redacted hits the statement (§2.1). */
+  holds(expected: ExpectedStatement): boolean;
+}
+
 export interface UsePorts {
   search: UseSearchPort;
   quotes: UseQuotePort;
+  record: UseRecordPort;
   /** Current versions without a vector of the model, as the opener left them. */
   vectorsMissing(): number;
 }
@@ -63,6 +69,12 @@ export interface UseNumbers {
   cases: UseCounts;
   metrics: Record<UseMetric, Fraction>;
   by_art: { question: { top1: Fraction; top5: Fraction }; mail: { top1: Fraction; top5: Fraction } };
+  /**
+   * Positive cases where the scope holds at least one expected statement: the ceiling of `top1` and `top5`. A case
+   * below it is missing from the memory, not missed by the search. Beside `reported`, since the history keeps no copy:
+   * it alarms nothing and the frozen copy answers it again.
+   */
+  reachable: Fraction;
   reported: {
     recall_at_5: Fraction;
     /** Top-5 heads of the default request with level `confirmed`, over all of them. */
@@ -105,6 +117,7 @@ function emptyNumbers(): UseNumbers {
     cases: { question: 0, mail: 0, negative: 0 },
     metrics: { top1: fraction(), top5: fraction(), quote_fidelity: fraction(), false_hits: fraction(), default_top1: fraction(), default_top5: fraction() },
     by_art: { question: { top1: fraction(), top5: fraction() }, mail: { top1: fraction(), top5: fraction() } },
+    reachable: fraction(),
     reported: {
       recall_at_5: fraction(),
       default_confirmed_share: fraction(),
@@ -135,8 +148,9 @@ function countDefault(out: UseNumbers, item: UseCase, top: readonly UseHead[], u
   if (first !== undefined && UNCONFIRMED.has(first.trust)) count(out.reported.unconfirmed_off_target, !hitsAny(first.source, item.expected));
 }
 
-function countPositive(out: UseNumbers, item: UseCase, top: readonly UseHead[]): void {
+function countPositive(out: UseNumbers, item: UseCase, top: readonly UseHead[], record: UseRecordPort): void {
   const first = top[0];
+  count(out.reachable, item.expected.some((expected) => record.holds(expected)));
   const top1 = first !== undefined && hitsAny(first.source, item.expected);
   const top5 = top.some((head) => hitsAny(head.source, item.expected));
   out.cases[item.art] += 1;
@@ -174,7 +188,7 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
       out.cases.negative += 1;
       count(out.metrics.false_hits, top.length > 0);
     } else {
-      countPositive(out, item, top);
+      countPositive(out, item, top, ports.record);
       const plain = await ports.search.search(scope, item.text, purposeOf(item), now, false);
       if (requireB && plain.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
       if (plain.stageB === "ran") out.reported.stage_b_ran += 1;
