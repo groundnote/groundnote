@@ -57,7 +57,8 @@ describe("the channel certificate in minimal DER", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("Version: 3 (0x2)");
     expect(result.stdout).toContain("Signature Algorithm: ecdsa-with-SHA256");
-    expect(result.stdout).toContain("Subject: CN=groundnote-keyholder-channel");
+    // LibreSSL (macOS) prints `CN=…`, OpenSSL 3 (the CI runner) `CN = …`.
+    expect(result.stdout).toMatch(/Subject: CN ?= ?groundnote-keyholder-channel\n/);
     expect(result.stdout).toContain("NIST CURVE: P-256");
     expect(result.stdout).toMatch(/X509v3 Basic Constraints: critical\s+CA:FALSE/);
     expect(result.stdout).toMatch(/X509v3 Key Usage: critical\s+Digital Signature\n/);

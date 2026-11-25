@@ -289,7 +289,7 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
 ## 6. Review of the release workflow against this list
 
 `release.yml` with immutable releases and the build provenance attestation (#226), checked on
-2026-11-17:
+2026-11-17 and again on 2026-11-25 against `main` (`actionlint` and `zizmor` clean):
 
 - **Holds:** the tag must match `package.json`, `server.json` and a dated changelog section; the
   image is multi-arch with SBOM and `mode=max` provenance; the index digest is attested through
@@ -298,8 +298,9 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
   an existing tag (`--verify-tag`), with `image-digest.txt` checked by `release-notes.sh`; every
   action is pinned to a SHA; the `release` environment needs a maintainer's approval.
 - **Gap, fixed in the CI pull request:** nothing tied a release to a green CI. A `v*` tag on a commit
-  whose `ci` failed, or that never ran, released. The `verify` job now requires the check run `ci`
-  of the tagged commit to have concluded `success`, and the commit to be on `main`.
+  whose `ci` failed, or that never ran, released. The `verify` job now requires the tagged commit to
+  be on `main` and the newest run of `ci.yml` for its push to `main` to have concluded `success`; a
+  pull request's run on the same commit does not count.
 - **Not checkable by the workflow, so a step of this list:** immutable releases (the API needs the
   admin role, which `GITHUB_TOKEN` never has; 5.6), the visibility at the time of the tag (5.7), and
   that the package is public (releasing.md step 6).

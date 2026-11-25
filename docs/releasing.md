@@ -63,19 +63,35 @@ holds the image and the release page until a maintainer approves the run.
      sections of `README.md`, from `README.de.md`, from the Quickstart and Status texts in
      `site/src/content/`, and "no published image" from `docs/guide/` and `llms.txt`. The quickstarts can then use
      the published image, and a production install starts it by its digest.
-4. After the merge, tag the merge commit and push the tag (for 0.1.0 the merge commit of the pull
-   request that dates the changelog). Once the repository is public, only
-   someone with the admin role on the repository can push a `v*` tag (ruleset
-   `release-tag-creation`); for anyone else the push is refused, and nothing is released:
+4. After the merge (for 0.1.0 the merge of the pull request that dates the changelog), wait until
+   `ci` of the merge commit on `main` has succeeded; the release workflow refuses a commit whose
+   `ci` on `main` is still running, failed or never ran. Check:
 
    ```sh
    git switch main && git pull --ff-only
+   gh run list --repo groundnote/groundnote --workflow ci.yml --branch main --event push \
+     --commit "$(git rev-parse HEAD)" --json status,conclusion --jq '.[0]'
+   ```
+
+   Expected: `{"conclusion":"success","status":"completed"}`. Then tag that commit and push the tag.
+   Once the repository is public, only someone with the admin role on the repository can push a
+   `v*` tag (ruleset `release-tag-creation`); for anyone else the push is refused, and nothing is
+   released:
+
+   ```sh
    git tag -s vX.Y.Z -m "Groundnote X.Y.Z"
    git push origin vX.Y.Z
    ```
 
+   If the release run stops at "Tagged commit is on main and passed ci" because `ci` was not done
+   yet, run it again for the tag once it is: `gh workflow run release.yml --repo
+   groundnote/groundnote --ref vX.Y.Z`. A tag on a commit that is not on `main` is never released;
+   the tag stays, as everything under [If something goes wrong](#if-something-goes-wrong) says.
+
 5. Approve the `release` environment in the Actions run. The workflow
-   ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) first checks that the tag
+   ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) first checks that the
+   tagged commit is on `main` and that the newest `ci` run of its push to `main` succeeded (step 4),
+   then that the tag
    matches `package.json`, `server.json` and the changelog. Then it pushes
    `ghcr.io/groundnote/groundnote` for `linux/amd64` and `linux/arm64` with SBOM and provenance
    attestations, asks the API for the repository's visibility and, unless the answer is
