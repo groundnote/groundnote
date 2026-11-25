@@ -24,7 +24,7 @@ export const ExtractionStatus = z
       })
       .strict(),
     over_volume: z.number().int().min(0),
-    /** Failed jobs of the current profile by error code. */
+    /** Failed jobs of the current profile by error code, and of a superseded prompt version whose version has no newer job (D476). */
     failed: z.record(z.string().max(200), z.number().int().min(0)),
     spent_usd_month: z.number().min(0),
     cap_usd_month: z.number().min(0),

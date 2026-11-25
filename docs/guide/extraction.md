@@ -354,18 +354,20 @@ per scope:
 docker exec groundnote groundnote extraction backfill sales --expired
 ```
 
-`--expired` queues only `lease-expired` jobs of the current profile, with attempts reset. Neither a start nor the
+`--expired` also queues the `lease-expired` jobs of the current profile, with attempts reset, and gives a version whose
+`p3` or `p4` job ended so a new job (D476). Neither a start nor the
 first claim does this on its own, because a runner that cannot finish within `claim_seconds` would hit the same
 limit again.
 
 ### Queue again the mails read in part
 
 Before prompt `p4` (D436) a mail was read in part in two ways: its attachments were cut (the result names
-`attachments_not_read`), or the job ended as `failed(token-limit:<n>)`. `p4` reads every mail whole, but its update does
-not extract the stored versions again: an ended `p3` job stays the result of its version. `--cut` queues exactly these
-versions again under the current profile (D438), nothing else.
+`attachments_not_read`), or the job ended as `failed(token-limit:<n>)`. Since `p4` every mail is read whole, but neither
+its update nor that of `p5` (D476) extracts the stored versions again: a result of `p3` or `p4` stays the result of its
+version. `--cut` queues the versions still read in part again under the current profile (D438), nothing else; one a
+`p4` run read whole meanwhile is not among them.
 
-`p4` is live with the update. If an eval set is set up (`GROUNDNOTE_EVAL_DIR`), you may first check that a quality
+`p5` is live with the update. If an eval set is set up (`GROUNDNOTE_EVAL_DIR`), you may first check that a quality
 run after the update is green (`doctor` line `quality`; the new prompt changes the quality fingerprint, D347). That is
 an operating check; the code does not enforce it.
 
@@ -395,8 +397,8 @@ an operating check; the code does not enforce it.
    while batch is on for the scope, else on `live`, and spend tokens like any job.
 4. Check with `extraction status sales` that the open jobs go down, then look at the approval page.
 
-The old `p3` job stays as the history of its version, with its entries and the proposals it made; the version gets a
-new job of `p4`. Proposals of the new run may repeat what the partial run proposed already. A second call queues
+The old `p3` or `p4` job stays as the history of its version, with its entries and the proposals it made; the version
+gets a new job of `p5`. Proposals of the new run may repeat what the partial run proposed already. A second call queues
 nothing, and a scope you do not name stays untouched.
 
 ## Roll back

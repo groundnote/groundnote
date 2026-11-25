@@ -67,6 +67,735 @@
         }
       ],
       "acceptable": []
+    },
+    {
+      "id": "gq-example-capture-advert-newsletter",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<news-0412@shop.example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Nur bis Sonntag: 20 % auf alle Gartenmöbel",
+          "occurred_at": "2026-04-10T06:30:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 3
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Beispiel-Shop Newsletter",
+            "text": "Der Frühling ist da! Nur bis Sonntag erhalten Sie 20 % Rabatt auf alle Gartenmöbel mit dem Code FRUEHLING20."
+          },
+          {
+            "n": 2,
+            "speaker": "Beispiel-Shop Newsletter",
+            "text": "Neu im Sortiment: die Lounge-Serie Musterhaus in drei Farben, ab sofort versandkostenfrei."
+          },
+          {
+            "n": 3,
+            "speaker": "Beispiel-Shop Newsletter",
+            "text": "Sie erhalten diese E-Mail, weil Sie sich für unseren Newsletter angemeldet haben. Hier abmelden: https://shop.example.org/abmelden"
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Beispiel-Shop Newsletter",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "commitment",
+          "fact",
+          "event"
+        ],
+        "today": "2026-04-10"
+      },
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "gq-example-capture-circular",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<rundschreiben-2026-04@verein.example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Rundschreiben April an alle Mitglieder",
+          "occurred_at": "2026-04-02T08:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 2
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Geschäftsstelle Musterverein",
+            "text": "Liebe Mitglieder, der Frühling ist da, und wir wünschen Ihnen allen sonnige Tage."
+          },
+          {
+            "n": 2,
+            "speaker": "Geschäftsstelle Musterverein",
+            "text": "Bisher haben sich über 300 Mitglieder für das neue Online-Portal registriert. Wir freuen uns über jede weitere Anmeldung."
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Geschäftsstelle Musterverein",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "commitment",
+          "fact",
+          "event"
+        ],
+        "today": "2026-04-02"
+      },
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "gq-example-capture-balance-notice",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<konto-7781@bank.example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Ihr Kontostand hat sich geändert",
+          "occurred_at": "2026-04-08T05:15:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 3
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Beispielbank Benachrichtigung",
+            "text": "Der Kontostand Ihres Girokontos beträgt am 08.04.2026 um 07:00 Uhr 1.234,56 EUR."
+          },
+          {
+            "n": 2,
+            "speaker": "Beispielbank Benachrichtigung",
+            "text": "Zum Ansehen der Umsätze melden Sie sich hier an; der Link ist 24 Stunden gültig: https://bank.example.org/login/abc123"
+          },
+          {
+            "n": 3,
+            "speaker": "Beispielbank Benachrichtigung",
+            "text": "Beispielbank AG, Registergericht Amtsgericht Musterstadt HRB 00000. Diese Nachricht wurde automatisch erstellt."
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Beispielbank Benachrichtigung",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "commitment",
+          "fact",
+          "event"
+        ],
+        "today": "2026-04-08"
+      },
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "gq-example-capture-test-message",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<test-01@example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Test",
+          "occurred_at": "2026-04-09T10:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 2
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Anna Beispiel",
+            "text": "Dies ist eine Testnachricht, um die neue Weiterleitung zu prüfen. Bitte ignorieren."
+          },
+          {
+            "n": 2,
+            "speaker": "Anna Beispiel",
+            "text": "Mit freundlichen Grüßen, Anna"
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Anna Beispiel",
+            "entity": "entity/acme-e0001"
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "commitment",
+          "fact",
+          "event"
+        ],
+        "today": "2026-04-09"
+      },
+      "expected": [],
+      "acceptable": []
+    },
+    {
+      "id": "gq-example-capture-invoice-unsubscribe",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<rechnung-55021@energie.example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Ihre Rechnung Nr. 55021",
+          "occurred_at": "2026-04-01T07:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 3
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Beispiel Energie Kundenservice",
+            "text": "Ihre Rechnung Nr. 55021 für den Abrechnungszeitraum März 2026 beträgt 84,90 EUR und ist bis zum 15.04.2026 fällig."
+          },
+          {
+            "n": 2,
+            "speaker": "Beispiel Energie Kundenservice",
+            "text": "Ihr Vertrag Strom Basis läuft bis zum 31.12.2026 und verlängert sich danach um zwölf Monate, wenn Sie nicht bis zum 30.11.2026 kündigen."
+          },
+          {
+            "n": 3,
+            "speaker": "Beispiel Energie Kundenservice",
+            "text": "Sie möchten keine Angebote mehr von uns erhalten? Hier abmelden: https://energie.example.org/abmelden"
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Beispiel Energie Kundenservice",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "commitment",
+          "fact",
+          "event"
+        ],
+        "today": "2026-04-01"
+      },
+      "expected": [
+        {
+          "kind": "commitment",
+          "quote": "beträgt 84,90 EUR und ist bis zum 15.04.2026 fällig"
+        },
+        {
+          "kind": "fact",
+          "quote": "Ihr Vertrag Strom Basis läuft bis zum 31.12.2026 und verlängert sich danach um zwölf Monate, wenn Sie nicht bis zum 30.11.2026 kündigen"
+        }
+      ],
+      "acceptable": [
+        {
+          "kind": "fact",
+          "quote": "beträgt 84,90 EUR und ist bis zum 15.04.2026 fällig"
+        },
+        {
+          "kind": "commitment",
+          "quote": "verlängert sich danach um zwölf Monate, wenn Sie nicht bis zum 30.11.2026 kündigen"
+        },
+        {
+          "kind": "event",
+          "quote": "Ihr Vertrag Strom Basis läuft bis zum 31.12.2026"
+        }
+      ]
+    },
+    {
+      "id": "gq-example-capture-promise-unsubscribe",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<promise-unsubscribe@example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Ihre Bestellung",
+          "occurred_at": "2026-04-13T08:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 3
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Beispiel Möbel Service",
+            "text": "Wir liefern Ihnen die fehlenden Beschläge bis zum 17.04.2026 nach."
+          },
+          {
+            "n": 2,
+            "speaker": "Beispiel Möbel Service",
+            "text": "Der Monteur kommt am 21.04.2026 um 9 Uhr zu Ihnen."
+          },
+          {
+            "n": 3,
+            "speaker": "Beispiel Möbel Service",
+            "text": "Sie möchten keine Nachrichten mehr erhalten? Hier abmelden: https://example.org/abmelden"
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Beispiel Möbel Service",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "rule",
+          "fact",
+          "resolution",
+          "commitment",
+          "trait",
+          "event"
+        ],
+        "today": "2026-04-13"
+      },
+      "expected": [
+        {
+          "kind": "commitment",
+          "quote": "Wir liefern Ihnen die fehlenden Beschläge bis zum 17.04.2026 nach"
+        },
+        {
+          "kind": "event",
+          "quote": "Der Monteur kommt am 21.04.2026 um 9 Uhr zu Ihnen"
+        }
+      ],
+      "acceptable": [
+        {
+          "kind": "event",
+          "quote": "Wir liefern Ihnen die fehlenden Beschläge bis zum 17.04.2026 nach"
+        },
+        {
+          "kind": "commitment",
+          "quote": "Der Monteur kommt am 21.04.2026 um 9 Uhr zu Ihnen"
+        }
+      ]
+    },
+    {
+      "id": "gq-example-capture-internal-decision",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<internal-decision@example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "An alle: Reisekosten",
+          "occurred_at": "2026-04-14T08:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 2
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Anna Beispiel",
+            "text": "Liebe Kolleginnen und Kollegen,"
+          },
+          {
+            "n": 2,
+            "speaker": "Anna Beispiel",
+            "text": "Die Geschäftsleitung hat entschieden, dass Reisekosten ab dem 01.05.2026 nur noch über das Portal abgerechnet werden."
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Anna Beispiel",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "rule",
+          "fact",
+          "resolution",
+          "commitment",
+          "trait",
+          "event"
+        ],
+        "today": "2026-04-14"
+      },
+      "expected": [
+        {
+          "kind": "resolution",
+          "quote": "Die Geschäftsleitung hat entschieden, dass Reisekosten ab dem 01.05.2026 nur noch über das Portal abgerechnet werden"
+        }
+      ],
+      "acceptable": [
+        {
+          "kind": "rule",
+          "quote": "Die Geschäftsleitung hat entschieden, dass Reisekosten ab dem 01.05.2026 nur noch über das Portal abgerechnet werden"
+        },
+        {
+          "kind": "fact",
+          "quote": "Die Geschäftsleitung hat entschieden, dass Reisekosten ab dem 01.05.2026 nur noch über das Portal abgerechnet werden"
+        }
+      ]
+    },
+    {
+      "id": "gq-example-capture-price-change",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<price-change@example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Information an alle Kunden",
+          "occurred_at": "2026-04-15T08:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 3
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Beispiel Telefon",
+            "text": "Liebe Kundinnen und Kunden,"
+          },
+          {
+            "n": 2,
+            "speaker": "Beispiel Telefon",
+            "text": "Zum 01.06.2026 steigt der Preis Ihres Tarifs Basis von 29 EUR auf 32 EUR im Monat."
+          },
+          {
+            "n": 3,
+            "speaker": "Beispiel Telefon",
+            "text": "Sie möchten keine Nachrichten mehr erhalten? Hier abmelden: https://example.org/abmelden"
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Beispiel Telefon",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "rule",
+          "fact",
+          "resolution",
+          "commitment",
+          "trait",
+          "event"
+        ],
+        "today": "2026-04-15"
+      },
+      "expected": [
+        {
+          "kind": "fact",
+          "quote": "Zum 01.06.2026 steigt der Preis Ihres Tarifs Basis von 29 EUR auf 32 EUR im Monat"
+        }
+      ],
+      "acceptable": [
+        {
+          "kind": "event",
+          "quote": "Zum 01.06.2026 steigt der Preis Ihres Tarifs Basis von 29 EUR auf 32 EUR im Monat"
+        },
+        {
+          "kind": "resolution",
+          "quote": "Zum 01.06.2026 steigt der Preis Ihres Tarifs Basis von 29 EUR auf 32 EUR im Monat"
+        }
+      ]
+    },
+    {
+      "id": "gq-example-capture-newsletter-personal",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<newsletter-personal@example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Neues aus der Werkstatt",
+          "occurred_at": "2026-04-16T08:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 3
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Beispiel Werkzeug",
+            "text": "Nur diese Woche: 15 % auf alle Sägen!"
+          },
+          {
+            "n": 2,
+            "speaker": "Beispiel Werkzeug",
+            "text": "Frau Muster, wie besprochen schicken wir Ihnen das Angebot für die Werkbank bis zum 20.04.2026."
+          },
+          {
+            "n": 3,
+            "speaker": "Beispiel Werkzeug",
+            "text": "Sie möchten keine Nachrichten mehr erhalten? Hier abmelden: https://example.org/abmelden"
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Beispiel Werkzeug",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "rule",
+          "fact",
+          "resolution",
+          "commitment",
+          "trait",
+          "event"
+        ],
+        "today": "2026-04-16"
+      },
+      "expected": [
+        {
+          "kind": "commitment",
+          "quote": "Frau Muster, wie besprochen schicken wir Ihnen das Angebot für die Werkbank bis zum 20.04.2026"
+        }
+      ],
+      "acceptable": []
+    },
+    {
+      "id": "gq-example-capture-current-supplier",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "mail:<current-supplier@example.org>",
+          "version": 1,
+          "kind": "mail",
+          "title": "Versand",
+          "occurred_at": "2026-04-17T08:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 4
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Erika Beispiel",
+            "text": "Aktuell nutzen wir Beispiel Logistik als Anbieter für alle Sendungen."
+          },
+          {
+            "n": 2,
+            "speaker": "Erika Beispiel",
+            "text": "Viele Grüße"
+          },
+          {
+            "n": 3,
+            "speaker": "Erika Beispiel",
+            "text": "Erika Beispiel, Leiterin Einkauf, Muster GmbH"
+          },
+          {
+            "n": 4,
+            "speaker": "Erika Beispiel",
+            "text": "Erika Beispiel, Telefon 030 000000"
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Erika Beispiel",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "rule",
+          "fact",
+          "resolution",
+          "commitment",
+          "trait",
+          "event"
+        ],
+        "today": "2026-04-17"
+      },
+      "expected": [
+        {
+          "kind": "fact",
+          "quote": "Aktuell nutzen wir Beispiel Logistik als Anbieter für alle Sendungen"
+        },
+        {
+          "kind": "trait",
+          "quote": "Erika Beispiel, Leiterin Einkauf"
+        },
+        {
+          "kind": "trait",
+          "quote": "Erika Beispiel, Telefon 030 000000"
+        }
+      ],
+      "acceptable": [
+        {
+          "kind": "fact",
+          "quote": "Erika Beispiel, Leiterin Einkauf"
+        },
+        {
+          "kind": "fact",
+          "quote": "Erika Beispiel, Telefon 030 000000"
+        }
+      ]
+    },
+    {
+      "id": "gq-example-capture-meeting",
+      "pack": {
+        "scope": "acme",
+        "source": {
+          "id": "jamie:meeting-0420",
+          "version": 1,
+          "kind": "jamie",
+          "title": "Jour fixe Einkauf",
+          "occurred_at": "2026-04-20T08:00:00.000Z"
+        },
+        "window": {
+          "index": 1,
+          "count": 1,
+          "first": 1,
+          "last": 4
+        },
+        "segments": [
+          {
+            "n": 1,
+            "speaker": "Anna Beispiel",
+            "text": "Das Angebot von der Messe ist nur Werbung, das lassen wir liegen."
+          },
+          {
+            "n": 2,
+            "speaker": "Bernd Muster",
+            "text": "Ich rufe den Lieferanten bis Donnerstag an und kläre den Preis."
+          },
+          {
+            "n": 3,
+            "speaker": "Anna Beispiel",
+            "text": "Gut. Dann ist entschieden: wir bestellen die Regale ab Mai nur noch bei Beispiel Logistik."
+          },
+          {
+            "n": 4,
+            "speaker": "Bernd Muster",
+            "text": "Aktuell lagern wir alle Ersatzteile in Halle 2."
+          }
+        ],
+        "participants": [
+          {
+            "n": 1,
+            "name": "Anna Beispiel",
+            "entity": "entity/acme-e0001"
+          },
+          {
+            "n": 2,
+            "name": "Bernd Muster",
+            "entity": null
+          }
+        ],
+        "candidates": [],
+        "previous": null,
+        "trait_keys": [],
+        "kinds": [
+          "rule",
+          "fact",
+          "resolution",
+          "commitment",
+          "trait",
+          "event"
+        ],
+        "today": "2026-04-20"
+      },
+      "expected": [
+        {
+          "kind": "commitment",
+          "quote": "Ich rufe den Lieferanten bis Donnerstag an und kläre den Preis"
+        },
+        {
+          "kind": "resolution",
+          "quote": "wir bestellen die Regale ab Mai nur noch bei Beispiel Logistik"
+        },
+        {
+          "kind": "fact",
+          "quote": "Aktuell lagern wir alle Ersatzteile in Halle 2"
+        }
+      ],
+      "acceptable": [
+        {
+          "kind": "rule",
+          "quote": "wir bestellen die Regale ab Mai nur noch bei Beispiel Logistik"
+        },
+        {
+          "kind": "resolution",
+          "quote": "Das Angebot von der Messe ist nur Werbung, das lassen wir liegen"
+        }
+      ]
     }
   ]
 }

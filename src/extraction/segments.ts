@@ -8,7 +8,7 @@ import type { SourceVersion } from "../domain/source-read.js";
 
 /**
  * Characters of segment text per window (D447): a meeting of an hour is about one window. Every window repeats the fixed
- * prompt of about 9 500 tokens, so fewer, larger windows cost less; 60 000 characters are about 20 000 input tokens,
+ * prompt of about 10 000 tokens, so fewer, larger windows cost less; 60 000 characters are about 20 000 input tokens,
  * far inside the context of the model, and leave the output cap of a call (16 000) to what one window yields.
  */
 export const WINDOW_MAX_CHARS = 60_000;
