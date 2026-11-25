@@ -3181,6 +3181,27 @@ the test host (4e-1b); `sealed op new` and `show` drafted and showed the operati
 with `sealed-operation-signer` before anything was asked; `sealed op sign` with Secretive after the display, `ja` and
 Touch ID exit 0, the signature checked by the host against strict epoch 1; `sealed op revoke` with Secretive exit 0.
 Touch ID by the operator's count: three. With it spike S8 is proven (open spike points above).
+Repeated on the release candidate on 2026-11-25 at 14:58 UTC with the same script, now with a `sealed dates` step
+(hq `13431b9f5`): passed, 15 of 15 steps, 49 s; Groundnote `main` at `b8269735`, macOS 27.2, Secretive 4.0.0, age
+1.3.2, age-plugin-se 0.2.1, Node 24.21. The same steps as above passed, and `sealed dates` on the dated create
+answered exit 0 with `binding` `signer`, the signed day, the Secretive key's fingerprint and `pinned` `same` (4e-4,
+16.14). Touch ID three by the script's announcement, not counted by the operator; the unified log of the MacBook shows
+exactly three Secretive dialogs in the run, all for the signer key (the dated create, `op sign`, `op revoke`).
+**Proof, 4d-2 and 4e, first part** (16.14 4e-3): run by the operator on 2026-11-25 at 14:41 UTC with
+`nachweise-mini.sh --mit-neustart` (hq `98604bec`), started from the MacBook over ssh, on the Mac mini against a
+throwaway instance with invented values: passed, 15 of 15 steps, 1004 s; Groundnote `main` at `b8269735`, macOS
+27.2.1, age 1.3.2, age-plugin-se 0.2.1, Node 24.21. `keyholder run` under launchd with core limit 0 said hello to
+the test host and sent its heartbeat to the stub; `keyholder stop` as a second process exit 0 with
+`sealed-holder-stop` at the notifier, `resume` with the service stopped lifted it and `fresh`; `keyholder first-use`
+pinned strict 1 (`first-use-confirmed`) and standard 1 (`recovery-signer`); the test blob was decrypted with the
+Secure Enclave key without a prompt, `full` with `ok`; the blob with another kind in its envelope gave `ok: false`
+and `envelope-mismatch`; the invented value was in no file of `state_dir`, the holder's log or its temporary
+directory; the heartbeat held back raised the stub's alarm 900 s after the last ping; the simulated reboot cleared
+the lock with a foreign boot id. The last step set up the reboot proof: test host, stub and holder as launch agents
+at every login, the heartbeat to a dead-man check of its own. The part before the reboot of spike S3 passed the same
+day (decryption exit 0, boot id noted). Open until the next reboot of the Mac mini, which the operator triggers:
+`--nach-neustart` (the lock of the earlier boot cleared, no heartbeat before the first login, the real dead-man
+alarm over the gap) and the part of spike S3 after it.
 **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
@@ -4066,7 +4087,7 @@ ascending `revoke_sha256` in the list; `purpose` strict like every statement obj
   `ssh-keygen`; the signature route decides by the signed statement alone (16.10); no existence leak; personal data in
   `statement` classified; no MCP path.
 
-**4c Signer tool `groundnote sealed op`** (built 2026-11-12, D434; the manual proof with Secretive and Touch ID passed on 2026-11-20, 16.12 "Proof, 4c and 4e-1b"). Runs on the operator's machine, like `sealed create` (3e). Proposed and built so, open for the review: `sign` and `revoke` take the pinned strict epoch of `--scope` from the local pin store; none pinned is `sealed-pin-behind` (exit 1, as in 3e), a key outside it `sealed-operation-signer`, both before the host is asked, and every signature is checked locally with `verifyOperation` (or `verifyScopeStatement` for the `revoke-op`) against that epoch before it is sent. The read answer of 4b names no sealing head, so `sign` asks `GET /v1/sealed/:scope/next?kind=` for every kind of the operation, as 3e does (the grant needs `sealed-write` besides `sealed-release`), and compares each head with `comparePin` of `sealed create`: it signs only where the head equals the pinned epoch; a host ahead of the pin is `sealed-pin-behind`, a host behind it `sealed-host-behind-pin`, another hash `sealed-chain-fork`, both alarms with exit 3. `--key <file>` is what `ssh-keygen -Y sign -f` takes: the `.pub` of a key in the local agent (Secretive) or a key file, its public key read from the `.pub`. "Never through a forwarded agent": `sign` and `revoke` refuse to run in an SSH session (`SSH_CONNECTION` or `SSH_CLIENT` set, `sealed-op-forwarded-agent`) and pass `ssh-keygen` only `HOME` and `SSH_AUTH_SOCK`. Further CLI codes: `sealed-op-declined` (no `ja`), `sealed-op-sign-failed`, `sealed-signer-state-corrupt`. The label check against the own newest confirmation is built with an empty list until PR 6 fills it. The bound shown (Q9) is `max_releases` × the releasing holders of the pinned chains, counted as distinct ids as an upper bound: the interactive holders of the strict chain, those of the standard chain where it is pinned, and its always-on holder only where it is pinned and a ref's kind is not floored by the pinned strict epoch. The SSH session check reads environment variables: it guards against a slip, it is no boundary. Shown host texts are made visible, cut to 30 combining marks with `[+n marks]` where a run was cut, and JSON-quoted. The `revoke-op` warning names every holder with a `signing_key` of the pinned chains (P14) and the holder stop as the remedy; since 4h it names only the holders without a verified receipt.
+**4c Signer tool `groundnote sealed op`** (built 2026-11-12, D434; the manual proof with Secretive and Touch ID passed on 2026-11-20 and on the release candidate `b8269735` on 2026-11-25, 16.12 "Proof, 4c and 4e-1b"). Runs on the operator's machine, like `sealed create` (3e). Proposed and built so, open for the review: `sign` and `revoke` take the pinned strict epoch of `--scope` from the local pin store; none pinned is `sealed-pin-behind` (exit 1, as in 3e), a key outside it `sealed-operation-signer`, both before the host is asked, and every signature is checked locally with `verifyOperation` (or `verifyScopeStatement` for the `revoke-op`) against that epoch before it is sent. The read answer of 4b names no sealing head, so `sign` asks `GET /v1/sealed/:scope/next?kind=` for every kind of the operation, as 3e does (the grant needs `sealed-write` besides `sealed-release`), and compares each head with `comparePin` of `sealed create`: it signs only where the head equals the pinned epoch; a host ahead of the pin is `sealed-pin-behind`, a host behind it `sealed-host-behind-pin`, another hash `sealed-chain-fork`, both alarms with exit 3. `--key <file>` is what `ssh-keygen -Y sign -f` takes: the `.pub` of a key in the local agent (Secretive) or a key file, its public key read from the `.pub`. "Never through a forwarded agent": `sign` and `revoke` refuse to run in an SSH session (`SSH_CONNECTION` or `SSH_CLIENT` set, `sealed-op-forwarded-agent`) and pass `ssh-keygen` only `HOME` and `SSH_AUTH_SOCK`. Further CLI codes: `sealed-op-declined` (no `ja`), `sealed-op-sign-failed`, `sealed-signer-state-corrupt`. The label check against the own newest confirmation is built with an empty list until PR 6 fills it. The bound shown (Q9) is `max_releases` × the releasing holders of the pinned chains, counted as distinct ids as an upper bound: the interactive holders of the strict chain, those of the standard chain where it is pinned, and its always-on holder only where it is pinned and a ref's kind is not floored by the pinned strict epoch. The SSH session check reads environment variables: it guards against a slip, it is no boundary. Shown host texts are made visible, cut to 30 combining marks with `[+n marks]` where a run was cut, and JSON-quoted. The `revoke-op` warning names every holder with a `signing_key` of the pinned chains (P14) and the holder stop as the remedy; since 4h it names only the holders without a verified receipt.
 
 - Files: `src/ops/cli-sealed-op.ts`: `sealed op new` (draft through the API, prints the op), `sealed op show <op>`,
   `sealed op sign <op> --scope <s> --instance <name> --key <file.pub>`, `sealed op revoke <op> --scope <s> --instance
@@ -4202,7 +4223,9 @@ everything but `body_sha256`; the body is read bounded by its own limit and its 
   read is revoked (`keyholder disable`).
 
 **4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
-**Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is open, run by 4e-3): `src/holder/` with
+**Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is open, run by 4e-3: its first
+part passed on 2026-11-25, 16.12 "Proof, 4d-2 and 4e, first part", its `--nach-neustart` waits for the reboot):
+`src/holder/` with
 `config.ts`, `state.ts`, `stop.ts`, `pins.ts`, `client.ts`, `heartbeat.ts` (with the self-check), `events.ts`,
 `https.ts`, `lock.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in `test/arch/architecture.test.ts`.
 Built so (the codes, the required keys and the lock decided by the coordinator 2026-11-12, the rest open for the
@@ -4898,8 +4921,10 @@ PR 5, which adds readers of the days.
   `POST`; a host 4xx → 1, nothing pinned; the `--json` line of each end with its `stored` and exit (R9): a refusal `stored:
   false` exit 1, an alarm before the `POST` `stored: false` exit 3, the alarm `answer` `stored: true` exit 3 with `ref`.
 - Proof: the tests; with the MacBook proof of 4c one `sealed dates` on its dated create, so a Secretive signature
-  passes the reader's path, recorded in 16.12 (R8). The run of 4c on 2026-11-20 had no `sealed dates` step (its script
-  does not call it), so the manual proof of 4e-4 is open until a run of 4c reads its dated create back with it.
+  passes the reader's path, recorded in 16.12 (R8). Passed with the run of 4c on 2026-11-25 on `b8269735` (16.12
+  "Proof, 4c and 4e-1b"): `sealed dates` on its dated create exit 0, `binding` `signer`, the signed day, the
+  Secretive key's fingerprint in the newest pinned strict epoch, `pinned` `same`. The run of 2026-11-20 had no such
+  step.
 - Security review: a read route in the order of 4b, scope before existence, no spawn and no new data on the host; what
   `read` sees (above, S5); the verdict rests on the own pin and the signer's signature only; the pin file holds no
   value, label or subject (sid, `n`, a hash, the days), 0600, written under the pin store's lock after reading it
@@ -5316,6 +5341,9 @@ proposed and built so, open for the review:
   (`no-address`; its local socket comes with PR 6), so it has no receipt and stays named, as the proof point above says.
   The always-on holder is receipted in both. The exit 1 with the holder unreachable (step 10) and after `reset-state`
   (step 11) is what the contract asks for. The exit 0 waits for PR 6, which is not in 0.1.0 (release checklist §2).
+  The proof on the release candidate `b8269735` is open: the holder and channel paths changed after `d5739bfe`, and
+  the rerun waits until the reboot proof of 4e-3 on the same Mac mini has run (16.12 "Proof, 4d-2 and 4e, first
+  part").
 - Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations, lists
   and the probe accepted, with the pre-checks of 4d-1 and the spawn budget of U6 before any `ssh-keygen`; durable
   before the receipt; a receipt binds instance, scope, holder, `state_id` and hash; the holder itself enforces the

@@ -79,7 +79,7 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 
 | Proof | Where | Command (hq root) | Records in |
 |---|---|---|---|
-| 4c and 4e-1b: `sealed op` and `sealed create` with Secretive and Touch ID | MacBook | `bash $S/tresor-nachweis.sh --signer --groundnote <gn>` | §16.12 "Proof, 4c and 4e-1b" |
+| 4c, 4e-1b and 4e-4: `sealed op`, `sealed create` with Secretive and Touch ID, `sealed dates` on it | MacBook | `bash $S/tresor-nachweis.sh --signer --groundnote <gn>` | §16.12 "Proof, 4c and 4e-1b" |
 | 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder, started from the signer's machine | `bash $S/nachweis-zum-mini.sh --mini <ssh target> --commit <gn commit>`, then `ssh -t <ssh target> "bash ~/.groundnote-nachweise/hq/$S/nachweise-mini.sh --commit <gn commit> --mit-neustart"` (`$S` expanded on the signer's machine); before the next due reboot `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, then `… nachher --mini <ssh target>` | §16.14 4e-3 |
 | 4h: revocation past the host, receipts, `reset-state` until `resend` | signer's machine (hardware key), controlling the always-on holder's machine over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof, 4h" |
 | 4f-1: manifest signed with Touch ID; the reporter as root | MacBook; disposable VM | as §16.16 names it | §16.16 |
@@ -97,23 +97,22 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   `sealed revocations status` ends with exit 1 there, as §16.14 4h specifies until PR 6, since the interactive holder
   has no direct path and so no receipt. That is the residual of 4h for 0.1.0, closed with PR 6, which is not in this
   release.
-  4c with 4e-1b passed on 2026-11-20 on `d5739bfe`, recorded in §16.12 "Proof, 4c and 4e-1b".
+  4c with 4e-1b passed on 2026-11-20 on `d5739bfe` and, with 4e-4, on 2026-11-25 on `b8269735`, recorded in §16.12
+  "Proof, 4c and 4e-1b".
   4f-2 passed with a reservation on 2026-11-25 on `b8269735`, recorded in §16.14 "Proof, 4f-2": the journal service
   missed its first canary right after journald's restart and pinged in its second cycle. A false `canary-missing`,
   never a lost session; the guide names it, and the canary's attribution follows the release.
   5e passed on 2026-11-25 on `b8269735`, recorded in §16.15 "Proof, 5e".
-  State on 2026-11-25: recorded are 4c with 4e-1b, 4f-1 (§16.16), 4f-2, 4h, 4i-7, 4j-5 and 5e. Still open, so the
-  box stays open:
-  - 4d-2 and 4e with 4e-3 (`nachweise-mini.sh --mit-neustart`, then `nachweise-neustart.sh` around the reboot) and
-    spike S3 reboot (open in §16.12, measured by the same `nachweise-neustart.sh`);
-  - 4e-4: the `sealed dates` on the dated create of the 4c run, which the run of 2026-11-20 did not include;
-  - the commit: 4c, 4e-1b and 4h ran on `d5739bfe`, the others on `b8269735`. Between them the signer tool
-    (`src/ops/cli-sealed-*`, `src/sealed/direct.ts`) is unchanged, but the holder and channel paths 4h runs through
-    changed (`src/holder/run.ts`, `state.ts`, `client.ts`, `src/sealed/channel.ts`, `src/ops/cli-keyholder.ts`,
-    `keyholder-app.ts`, `src/http/keyholder-channel.ts`). As the paragraph above asks for the candidate's commit, 4h
-    runs again on it, and 4c with it (one `--signer` run that also reads its dated create back covers 4e-4), unless
-    the operator decides the older commit suffices.
-  The check above finds 4d-2 and 4e-4.
+  State on 2026-11-25 (later the same day): recorded on `b8269735` are 4c with 4e-1b and 4e-4, 4f-2, 4i-7, 4j-5, 5e
+  and the first part of 4e-3 (4d-2 and 4e, §16.12 "Proof, 4d-2 and 4e, first part"); 4f-1 is in §16.16. Still open,
+  so the box stays open, all waiting for the next reboot of the always-on holder's machine, which the operator
+  triggers:
+  - 4e-3 `--nach-neustart` and spike S3 reboot after it (`nachweise-neustart.sh nachher`; the part before it passed);
+  - 4h on `b8269735`: it passed on `d5739bfe` on 2026-11-20, but the holder and channel paths it runs through changed
+    since (`src/holder/run.ts`, `state.ts`, `client.ts`, `src/sealed/channel.ts`, `src/ops/cli-keyholder.ts`,
+    `keyholder-app.ts`, `src/http/keyholder-channel.ts`), so it runs again on the candidate, after the reboot proof
+    on the same Mac mini.
+  The check above finds 4d-2 and 4h.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
