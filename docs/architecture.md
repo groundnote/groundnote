@@ -5005,6 +5005,42 @@ only after 4f-2b-3 (below; decided by the coordinator, 2026-11-17).
   works and a spooled finding remains.
 - Security review: the hook can never lock the operator out; the limit "PAM logins only" stated (§3.1 item 1).
 
+**Proof, 4f-2.** Run by the operator on 2026-11-25 at 10:40 UTC with `nachweis-4f2-vm.sh` (hq) in a disposable VM in
+UTM on the operator's MacBook (F5): Debian 12.15, kernel 6.1.0-56-cloud-arm64, systemd 252; never the test instance or
+the production host. Groundnote `b8269735`, unchanged; `deploy/pam/` is the same on `main` at the time of recording, and
+the guide differs only by the `install -d /etc/sysusers.d` the script ran as well. The notifier was a TLS stub on the
+MacBook with a CA of its own, reachable only from the VM's network. Passed with a reservation, every step, 470 s:
+- Installation exactly as [root-session-push.md](guide/root-session-push.md), steps 1 to 4 and 6: hook, retry timer,
+  the PAM lines in `sudo`, `sshd`, `su` and `login`, the journald drop-in (`RateLimitIntervalSec=0`, `SplitMode=none`)
+  and the journal service, which ended in `{"state":"ok","storage":"persistent"}`.
+- A root session over SSH with a key, over `sudo` from the account `gn` and at the VM's serial console (getty, PAM
+  service `login`): each time the hook's push came before the shell's first output (55 ms, 49 ms and 14 ms before it),
+  and the journal service's push within a second after the hook (294 ms, 383 ms, 339 ms). The SSH push names the key's
+  fingerprint as `ssh-keygen -lf` prints it; the `sudo` push has `from_account` `gn`, the journal's `from_uid` 1000.
+- The notifier held by `SIGSTOP`: the login took 2.2 s, two findings stayed in the spool, and the retry timer delivered
+  both after 105 s without a new root session; the spool was empty after it.
+- No payload holds a command; each way has exactly the fields of the contract. `systemctl stop` of the journal
+  service is refused and it stays active.
+- At the stub: 11 pushes `"via":"hook"`, 19 `"via":"journal"` (the first start reads the whole boot, so the guide's
+  own sessions come again), and two gap findings, `first-start` and `canary-missing`.
+
+**Reservation, the first canary.** The journal service missed its first canary and pinged first 300 s after the
+installation, in its second cycle; the guide said within a minute. The VM's journal holds the canary line without
+`_SYSTEMD_UNIT`: the service sends it through `logger`, which exits at once, and journald, restarted shortly before
+by the guide's step, did not attribute the line to the unit, so the service did not count it (point 4 of the cut of
+4f-2b in 16.16) and reported `canary-missing`. A run earlier the same day showed the same, one second after
+journald's restart.
+
+Assessed by the orchestrator, 2026-11-25: the reservation does not hold back 0.1.0, and the attribution of the canary
+follows the release. The miss errs on the loud side: a finding `canary-missing` at the fail URL and a ping one cycle
+late, so the dead-man check sees the service as late, never as healthy when it is not. It touches nothing a root
+session is reported by: the hook and the session lines in the journal are counted on their own fields, not on the
+canary, and in the run every session arrived both ways. The next canary, five minutes later, came back and cleared
+the state. What is left is a false alarm right after the installation, now named in the guide's step for the service,
+and the same false alarm wherever journald lags behind a `logger` that has already exited, such as under heavy load;
+it costs an alert, not a session. Not covered by this run: the points of the operator's VM proof for 4f-2b-1 (16.16,
+"As built, 4f-2b-1", point 8), RHEL 9 among them.
+
 **4f-2b Journal service for root sessions** (R10 of the review of 4f-2, S5 of its security review; planned, decided by
 the coordinator, 2026-11-17; the cut in 16.16, "Cut of 4f-2b"). The hook runs in the caller's process, so a starved CPU
 can kill it before it writes anything. The reliable way beside it: a systemd service with a cgroup, priority and limits

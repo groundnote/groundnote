@@ -199,8 +199,10 @@ tmpfiles file alike: `status.json` goes to `<REPORT_DIR>/root-watch/`, where a l
 **Expected:** `systemctl status groundnote-root-watch` shows `active (running)`, and your fail check alerts once with
 `"reason":"first-start"`, followed by every root session since the boot began (the first start reads the whole boot,
 so the sessions of this guide come again, each with `"via":"journal"`). Your heartbeat check receives its first ping
-within a minute. `sudo cat /var/lib/groundnote-integrity/root-watch/status.json` shows `"state":"ok"` and
-`"storage":"persistent"`.
+within a minute. Right after the restart of journald above, the service may miss its first test line: then your fail
+check also gets `"reason":"canary-missing"`, and the first ping comes with the next test line, after about 5 minutes.
+That is a false alarm of this release, not a lost session. `sudo cat
+/var/lib/groundnote-integrity/root-watch/status.json` shows `"state":"ok"` and `"storage":"persistent"`.
 
 **Check:** `sudo -k; sudo true` gives a finding with `"via":"hook"` before the prompt and one with `"via":"journal"`
 within seconds. `sudo systemctl stop groundnote-root-watch` is refused. `sudo systemctl kill -s KILL
