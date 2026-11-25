@@ -80,7 +80,7 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 | Proof | Where | Command (hq root) | Records in |
 |---|---|---|---|
 | 4c, 4e-1b and 4e-4: `sealed op`, `sealed create` with Secretive and Touch ID, `sealed dates` on it | MacBook | `bash $S/tresor-nachweis.sh --signer --groundnote <gn>` | §16.12 "Proof, 4c and 4e-1b" |
-| 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder, started from the signer's machine | `bash $S/nachweis-zum-mini.sh --mini <ssh target> --commit <gn commit>`, then `ssh -t <ssh target> "bash ~/.groundnote-nachweise/hq/$S/nachweise-mini.sh --commit <gn commit> --mit-neustart"` (`$S` expanded on the signer's machine); before the next due reboot `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, then `… nachher --mini <ssh target>` | §16.14 4e-3 |
+| 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder, started from the signer's machine | `bash $S/nachweis-zum-mini.sh --mini <ssh target> --commit <gn commit>`, then `ssh -t <ssh target> "bash ~/.groundnote-nachweise/hq/$S/nachweise-mini.sh --commit <gn commit> --mit-neustart"` (`$S` expanded on the signer's machine); before the next due reboot `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, then `… nachher --mini <ssh target>` | §16.12 "Proof, 4d-2 and 4e, first part" (4e-3) |
 | 4h: revocation past the host, receipts, `reset-state` until `resend` | signer's machine (hardware key), controlling the always-on holder's machine over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof, 4h" |
 | 4f-1: manifest signed with Touch ID; the reporter as root | MacBook; disposable VM | as §16.16 names it | §16.16 |
 | 4f-2: root-session push | disposable VM | as §16.14 4f-2 names it | §16.14 4f-2 |
@@ -106,7 +106,7 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   State on 2026-11-25 (later the same day): recorded on `b8269735` are 4c with 4e-1b and 4e-4, 4f-2, 4i-7, 4j-5, 5e
   and the first part of 4e-3 (4d-2 and 4e, §16.12 "Proof, 4d-2 and 4e, first part"); 4f-1 is in §16.16. Still open,
   so the box stays open, all waiting for the next reboot of the always-on holder's machine, which the operator
-  triggers:
+  triggers (decided by the coordinator on 2026-11-25, instead of waiting for one due anyway):
   - 4e-3 `--nach-neustart` and spike S3 reboot after it (`nachweise-neustart.sh nachher`; the part before it passed);
   - 4h on `b8269735`: it passed on `d5739bfe` on 2026-11-20, but the holder and channel paths it runs through changed
     since (`src/holder/run.ts`, `state.ts`, `client.ts`, `src/sealed/channel.ts`, `src/ops/cli-keyholder.ts`,

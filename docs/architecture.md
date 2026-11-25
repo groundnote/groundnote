@@ -3199,7 +3199,9 @@ and `envelope-mismatch`; the invented value was in no file of `state_dir`, the h
 directory; the heartbeat held back raised the stub's alarm 900 s after the last ping; the simulated reboot cleared
 the lock with a foreign boot id. The last step set up the reboot proof: test host, stub and holder as launch agents
 at every login, the heartbeat to a dead-man check of its own. The part before the reboot of spike S3 passed the same
-day (decryption exit 0, boot id noted). Open until the next reboot of the Mac mini, which the operator triggers:
+day (decryption exit 0, boot id noted). Open until the next reboot of the Mac mini; the operator triggers it rather
+than waiting for one due anyway (decided by the coordinator on 2026-11-25; 4e-3 below foresaw no reboot for the
+proof, and what the run shows after it is the same):
 `--nach-neustart` (the lock of the earlier boot cleared, no heartbeat before the first login, the real dead-man
 alarm over the gap) and the part of spike S3 after it.
 **Open contract points:** Q16 how a
@@ -4225,9 +4227,9 @@ everything but `body_sha256`; the body is read bounded by its own limit and its 
 **4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
 **Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is open, run by 4e-3: its first
 part passed on 2026-11-25, 16.12 "Proof, 4d-2 and 4e, first part", its `--nach-neustart` waits for the reboot):
-`src/holder/` with
-`config.ts`, `state.ts`, `stop.ts`, `pins.ts`, `client.ts`, `heartbeat.ts` (with the self-check), `events.ts`,
-`https.ts`, `lock.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in `test/arch/architecture.test.ts`.
+`src/holder/` with `config.ts`, `state.ts`, `stop.ts`, `pins.ts`, `client.ts`, `heartbeat.ts` (with the self-check),
+`events.ts`, `https.ts`, `lock.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in
+`test/arch/architecture.test.ts`.
 Built so (the codes, the required keys and the lock decided by the coordinator 2026-11-12, the rest open for the
 review):
 
