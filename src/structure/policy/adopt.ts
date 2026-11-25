@@ -1,5 +1,5 @@
 import { DEFAULT_SUBTREE_MAX_NODES, effectivePolicy, type ApprovalConfig, type Mode } from "../../config/approval.js";
-import type { Db } from "../../db/connection.js";
+import { answerError, type Db } from "../../db/connection.js";
 import { dayBoundsInZone, dayInZone, todayIn } from "../../domain/time.js";
 import { RELATION_JUDGED_LINKS, type RelationJudgedLink } from "../../contracts/kinds.js";
 import { parseEndpoint } from "../../graph/ids.js";
@@ -205,13 +205,15 @@ interface Room {
 }
 
 function judged(db: Db, target: string, context: PolicyContext): StructureClassification | null {
-  try {
-    return reclassify(db, target, context.approval?.subtree_max_nodes ?? DEFAULT_SUBTREE_MAX_NODES);
-  } catch (error) {
-    // As at intake: a failed classification adopts nothing, and neither this write nor a person's is held up (§3).
-    context.log.error("structure-classify-error", { name: error instanceof Error ? error.name : "unknown" });
-    return { exceptions: ["uncertain"], detector: [] };
-  }
+  return answerError<StructureClassification | null>(
+    db,
+    () => reclassify(db, target, context.approval?.subtree_max_nodes ?? DEFAULT_SUBTREE_MAX_NODES),
+    (error) => {
+      // As at intake: a failed classification adopts nothing, and neither this write nor a person's is held up (§3).
+      context.log.error("structure-classify-error", { name: error instanceof Error ? error.name : "unknown" });
+      return { exceptions: ["uncertain"], detector: [] };
+    },
+  );
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Db } from "../../db/connection.js";
+import { answerError, type Db } from "../../db/connection.js";
 import { readStoredReading } from "../../domain/kinds/reading.js";
 import { isOpenWhereStated, sameStatementKey } from "../../domain/kinds/same-statement.js";
 import { requestOf, type StoredRow } from "../../domain/kinds/stored-request.js";
@@ -250,22 +250,14 @@ class Read extends Error {
   }
 }
 
-/**
- * A failed read is counted, except where it cost the caller its transaction: after a full disk, an I/O error or no memory
- * SQLite rolls back all of it, and what a dry run does next would be stored. Then the run ends. A classification answers
- * such an error as `classifier-error`, so the transaction is checked after every read.
- */
+/** A failed read is counted, except where it cost the caller its transaction: then the run ends with that error (D482). */
 function readVerdict(db: Db, row: Head, classification: Classification, page: DuplicatePage): Verdict {
-  const within = db.inTransaction;
-  let verdict: Verdict = { excluded: "none|unread" };
-  try {
-    db.transaction(() => {
-      throw new Read(verdictOf(db, row, classification, page));
-    })();
-  } catch (error) {
-    if (error instanceof Read) verdict = error.verdict;
-    else page.context.log.error("duplicate-measure-error", { name: error instanceof Error ? error.name : "unknown" });
-  }
-  if (db.inTransaction !== within) throw new Error("the measurement of duplicates lost the transaction of its run");
-  return verdict;
+  const read = db.transaction((): Verdict => {
+    throw new Read(verdictOf(db, row, classification, page));
+  });
+  return answerError<Verdict>(db, read, (error) => {
+    if (error instanceof Read) return error.verdict;
+    page.context.log.error("duplicate-measure-error", { name: error instanceof Error ? error.name : "unknown" });
+    return { excluded: "none|unread" };
+  });
 }

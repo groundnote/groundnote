@@ -1,4 +1,5 @@
 import { DEFAULT_SUBTREE_MAX_NODES, effectivePolicy, type ApprovalConfig } from "../../config/approval.js";
+import { answerError } from "../../db/connection.js";
 import type { GraphWriteDeps } from "../../graph/deps.js";
 import {
   createEntity,
@@ -35,14 +36,12 @@ function contextOf(deps: GraphWriteDeps, intake: IntakeDeps): PolicyContext {
   return { approval: intake.approval, scope: deps.scope, now: deps.now, zone: deps.zone, log: intake.log };
 }
 
-/** A failed classification adopts nothing (§3); the write itself stands, as it does in every mode. */
-function classified(intake: IntakeDeps, run: () => StructureClassification): StructureClassification {
-  try {
-    return run();
-  } catch (error) {
+/** A failed classification adopts nothing (§3); the write itself stands, as it does in every mode, unless it lost its transaction (D482). */
+function classified(deps: GraphWriteDeps, intake: IntakeDeps, run: () => StructureClassification): StructureClassification {
+  return answerError<StructureClassification>(deps.db, run, (error) => {
     intake.log.error("structure-classify-error", { name: error instanceof Error ? error.name : "unknown" });
     return { exceptions: ["uncertain"], detector: [] };
-  }
+  });
 }
 
 function current(deps: GraphWriteDeps, id: string): EntityRow {
@@ -57,7 +56,7 @@ export function intakeCreate(deps: GraphWriteDeps, input: CreateInput, intake: I
   return deps.db.transaction((): CreateAnswer => {
     const created = createEntity(deps, input, options);
     const row = current(deps, created.entity.id);
-    const classification = classified(intake, () =>
+    const classification = classified(deps, intake, () =>
       classifyCreate(deps.db, {
         id: row.id,
         type: row.type,
@@ -104,7 +103,7 @@ export function intakeMove(deps: GraphWriteDeps, input: MoveInput, intake: Intak
     if (plan.subtreeSize > (intake.approval?.subtree_max_nodes ?? DEFAULT_SUBTREE_MAX_NODES)) return held(deps, input, plan);
     const moved = moveEntity(deps, input);
     const row = current(deps, input.id);
-    const classification = classified(intake, () =>
+    const classification = classified(deps, intake, () =>
       classifyMove(deps.db, { row, version: row.version, fromParent: plan.row.parent_id, toParent: input.parent_id, reason: input.reason }),
     );
     const outcome = settle(deps.db, entityRef(row.id, row.version), classification, contextOf(deps, intake));
@@ -122,7 +121,7 @@ export function intakeUpdate(deps: GraphWriteDeps, input: UpdateInput, intake: I
     const row = current(deps, input.id);
     const { size } = deps.db.prepare("SELECT count(*) AS size FROM entity_closure WHERE ancestor_id = ?").get(row.id) as { size: number };
     const previous = deps.db.prepare("SELECT name FROM entity_version WHERE id = ? AND version = ?").get(row.id, row.version - 1) as { name: string };
-    const classification = classified(intake, () =>
+    const classification = classified(deps, intake, () =>
       classifyUpdate(deps.db, {
         row,
         version: row.version,
@@ -159,7 +158,7 @@ function fileLink(deps: GraphWriteDeps, input: LinkIntake, intake: IntakeDeps): 
   return deps.db.transaction((): LinkAnswer => {
     const proposed = proposeLink(deps, input);
     if (!proposed.created || proposed.link.id === null) return proposed;
-    const classification = classified(intake, () =>
+    const classification = classified(deps, intake, () =>
       classifyLink(deps.db, { from: input.from_ref, to: input.to_ref, type: input.type, confidence: input.confidence, reason: input.reason, evidence: input.evidence ?? null }),
     );
     const context = contextOf(deps, intake);
