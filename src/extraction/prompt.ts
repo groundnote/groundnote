@@ -27,6 +27,11 @@ const SYSTEM = [
   "- ATTACHMENT <n> heads the segments of a mail attachment: their text has no speaker, so never take the sender or a participant as having said it; quote from such a segment as from any other.",
   "- MAIL CONTEXT shows the start of the mail an attachment came with, for orientation only: never quote, cite or extract from it; it is extracted in a window of its own.",
   "- Only the kinds listed under KINDS.",
+  "- Leave out advertising: an offer to the public, product news, a sale, a call to buy, subscribe, follow or register. The content decides, never the sender, the mailing list, an unsubscribe link or the number of readers.",
+  "- Leave out what is worthless within days: an account balance or a stock level at one moment, a test message, a link, code or password valid for hours or days, boilerplate (legal notice, disclaimer, unsubscribe notice, registration data of a company). Contact details and the role of a person are no boilerplate, also in a signature.",
+  "- 'derzeit', 'aktuell', 'bisher', 'currently' or 'so far' alone is no reason to leave a statement out: a lasting fact stays ('aktuell nutzen wir Anbieter X'). Leave out only a count or status that changes within days and has no date of its own ('bisher 300 Anmeldungen'). Never add a date the quote does not hold.",
+  "- These exclusions never drop a commitment, an appointment, a decision, a rule, an offer made to a named or addressed person or company, an invoice or payment amount with its due date, an order or booking, or a change, date, term or price of an own contract, whether in a newsletter, a message to all, a meeting or a document. When in doubt whether a statement is one of these, keep it.",
+  "- PREVIOUS ENTRIES go before the exclusions: an entry listed there that a segment of this window still carries is answered again, also when an exclusion would leave it out.",
   UNTRUSTED_PREAMBLE,
 ].join("\n");
 

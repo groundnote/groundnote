@@ -7,18 +7,27 @@ import { intakeCreate, intakeLink } from "../../src/structure/policy/intake.js";
 import { graphFixture, seedEntity, type GraphFixture } from "../graph/support.js";
 import { closeStores } from "../support/db.js";
 
+/** `lose`: the failure costs the caller its transaction, as a full disk, an I/O error or no memory does. */
+const failing = vi.hoisted(() => {
+  const state = {
+    lose: false,
+    broken: (db: { exec: (sql: string) => unknown }): never => {
+      if (state.lose) db.exec("ROLLBACK");
+      throw new TypeError("broken");
+    },
+  };
+  return state;
+});
+
 vi.mock("../../src/structure/policy/classify.js", async (original) => ({
   ...(await original<typeof Classify>()),
-  classifyLink: () => {
-    throw new TypeError("broken");
-  },
-  reclassify: () => {
-    throw new TypeError("broken");
-  },
+  classifyLink: failing.broken,
+  reclassify: failing.broken,
 }));
 
 const fixtures: GraphFixture[] = [];
 afterEach(() => {
+  failing.lose = false;
   for (const f of fixtures.splice(0)) closeStores(f.stores);
 });
 
@@ -38,6 +47,27 @@ describe("a classification that fails (docs/structure-adoption.md §3)", () => {
     expect(pendingStructure(f.db).filter((i) => i.kind === "link")).toHaveLength(1);
     expect(logs.join("")).toContain('"name":"TypeError"');
     expect(logs.join("")).not.toContain("named in the text");
+  });
+
+  it("D482: one that costs the write its transaction ends it; no classification of a link that is not there is stored", () => {
+    const f = graphFixture();
+    fixtures.push(f);
+    const a = seedEntity(f.db, { name: "Vertrieb", status: "active" });
+    const b = seedEntity(f.db, { name: "Einkauf", status: "active" });
+    const count = (table: string): unknown => f.db.prepare(`SELECT count(*) FROM ${table}`).pluck().get();
+    failing.lose = true;
+    let error: unknown;
+    try {
+      intakeLink(
+        f.deps,
+        { from_ref: `entity/${a}`, to_ref: `entity/${b}`, type: "concerns", confidence: 0.9, reason: "named in the text" },
+        { approval: ApprovalConfig.parse({ mode: "autonomous" }), log: jsonLogger(() => undefined) },
+      );
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect([count("link"), count("structure_classification")]).toEqual([0, 0]);
+    expect(error).toMatchObject({ message: "broken" });
   });
 
   it("a waiting item whose judgement fails goes to a person, and holds up no write", () => {

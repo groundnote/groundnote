@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -16,7 +17,9 @@ import { basisOf } from "../../../src/trust/level.js";
 import { ApprovalRerunAnswer } from "../../../src/trust/rerun-schemas.js";
 import type { QualityGatePort } from "../../../src/contracts/ports.js";
 import type { ReleaseLinks } from "../../../src/domain/release-links.js";
+import { DEFAULT_ENTITY_TYPES, GraphConfig } from "../../../src/graph/config.js";
 import { releaseLinksAt } from "../../../src/structure/policy/adopt.js";
+import { intakeLink } from "../../../src/structure/policy/intake.js";
 import { dismissedByPerson } from "../../../src/trust/grounds.js";
 import { mailRequest } from "../../domain/sources-fixtures.js";
 import { seedEntity } from "../../graph/support.js";
@@ -302,6 +305,39 @@ describe("approval rerun: review and security of #404 PR 2", () => {
     rerun(s, approval("autonomous"), { release });
     expect(given.slice(2)).toEqual(["runtime", "runtime"]);
     expect(s.logs.filter((line) => line.includes("release-probe"))).toHaveLength(2);
+  });
+
+  it("D482: a judgement of a waiting link that costs the dry run its transaction ends the run; the link keeps waiting", () => {
+    const s = scope();
+    const { leadTime } = backlog(s);
+    const store = seedEntity(s.db, { name: "Lager Nord", status: "active" });
+    const log = jsonLogger(() => undefined, () => NOW);
+    const graph = { db: s.db, scope: "acme", allowedScopes: new Set(["acme"]), graph: GraphConfig.parse({ entity_types: [...DEFAULT_ENTITY_TYPES] }), zone: "Europe/Berlin", publicUrl: "https://groundnote.example.org", now: NOW, actor: { grantId: "service:1", channel: "mcp" as const, canRead: true } };
+    const waiting = intakeLink(graph, { from_ref: `rule/${leadTime}`, to_ref: `entity/${store}`, type: "concerns", confidence: 0.9, reason: "named in the text" }, { approval: approval("autonomous"), log });
+    expect(waiting).toMatchObject({ adoption: "review", reasons: ["end-unconfirmed"] });
+    const release: ReleaseLinks = (db, ref, at, quiet) => {
+      releaseLinksAt(db, { approval: approval("autonomous"), scope: "acme", now: at, zone: "Europe/Berlin", log: quiet ?? log }, ref);
+    };
+    const before = allCounts(s.db);
+    expect(rerun(s, approval("autonomous"), { dryRun: true, release }).adopted).toContain(`rule/${leadTime}@3`);
+    expect(allCounts(s.db)).toEqual(before);
+    // No real fault hits a read here, so this acts out what SQLite does on an I/O error: it rolls back all, then it throws.
+    const prepare = s.db.prepare.bind(s.db);
+    const spy = vi.spyOn(s.db, "prepare").mockImplementation((sql: string) => {
+      if (!sql.startsWith("SELECT from_ref, to_ref, type, confidence, reason, evidence FROM link")) return prepare(sql);
+      s.db.exec("ROLLBACK");
+      throw new Database.SqliteError("disk I/O error", "SQLITE_IOERR_READ");
+    });
+    let error: unknown;
+    try {
+      rerun(s, approval("autonomous"), { dryRun: true, release });
+    } catch (thrown) {
+      error = thrown;
+    } finally {
+      spy.mockRestore();
+    }
+    expect(allCounts(s.db)).toEqual(before);
+    expect(error).toMatchObject({ code: "SQLITE_IOERR_READ" });
   });
 });
 

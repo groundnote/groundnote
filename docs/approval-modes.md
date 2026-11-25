@@ -192,6 +192,27 @@ word of two letters): `would_free` counts the proposals none of whose texts woul
 classification stays `r17`. `would_free` is no proof that the candidate withstands attacks: an IBAN written as a row of
 times (`DE89 37 04 00:44 05:32 01:30 00`) is freed by it. With valid check digits `pay-iban` (mod 97, which joins the
 runs whatever stands between them) still raises `payment`; with wrong check digits nothing but `digit-run` holds it (D474).
+`held_duplicates` measures what a standing discard policy (E-046) could reach and applies nothing (D481,
+`src/decision/policy/duplicate-measure.ts`; fixed keys and counts, no text, no id; what its reads would cache in `source_reading` is rolled back, and a dry run
+rolls the page back as before). A held proposal whose
+patterns name `contra-duplicate` counts once. An original stands now: a confirmed rule valid today (`valid_from`,
+`valid_until`, `expires_on`) or an open proposal older in `rule.seq`, neither it nor its source erased, no settled commitment or question. `same`
+(`sameStatementKey`: kind, the key of D437, wording, relations, expiry, `applies_when` and every proposed field of the
+details equal), read from one index of the scope, the confirmed ones first, so a confirmed original is found in a group of
+any size, then the older open ones, at most 50 heads a proposal (`SAME_HEADS`); where there is none, `similar`
+(coverage of 0.8 or equal wording in the duplicate search, read to 50 heads instead of its three; a search that had more
+counts in `truncated` beside its verdict). Each by its best original, `confirmed` before `open`, or `excluded` with the first reason:
+`none|conflict-pattern` (`contra-overlap`, `contra-supersedes`, `contra-key` or a set `supersedes`), `none|no-original`,
+`none|unread` (the read failed; a failure that rolls back the transaction of the run ends the run), and after `same|` or `similar|`: `commitment-due`, `person-ask` (a person asked about it
+or dismissed an ask), `open-conflict` (architecture.md §17.2), `foreign-original` (the only original is open and not
+internal, the proposal is internal), `held-original` (the only original is open and another exception than its own
+duplicate holds it), `unchecked` (no head read was fit and a bound left one unread or unclassified, which may be fit:
+`SAME_HEADS`, or the 400 open heads a page classifies at most, `HEAD_CLASSIFICATIONS`, `same` and `similar` together; never
+counted as `same` or `similar`). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
+`commitment-due` and `person-ask` (`volume.excluded`). `union` counts each proposal once over both, for `same` alone or
+`same` with `similar` (`duplicate`), and for `volume` first or any. A proposal held with the pair's classification
+(`two-sources`, partner excluded) counts under that one. `similar` is an upper bound: likeness is not transitive, so a
+discard of one proposal may leave another without its original. Sum the pages of a run over `next_after`.
 
 **The approval rejudge (D470, #434 part B).** The kept `quote-support` of a proposal that the quote judge held before
 the window of D467 is asked anew by `rejudgeQuotes` (`src/decision/policy/quote-rejudge.ts`, `POST
@@ -547,7 +568,7 @@ Building and checking the stream are one pass each (prefix sums for the window).
 | `external-sensitive` | sender external **and** (a sensitive class in P, or a `pay-*`, `pd-*`, `legal-*`, `price-*` or `access-*` pattern in N, the window around the quote, §5.1; all of S where the quote stands nowhere) — the "from now on new bank details" case even when the statement itself is harmless; the deciding window patterns are stored as `<id>@N` (r12, D391). An address (`pd-email`, `SENSITIVE_IGNORED_PATTERNS`) counts for neither half: it names a contact, and every mail is external (r15, D448); it stays in `classes` (`personal-data`) and `patterns` |
 | `injection` | any `detectInjectionSignals` hit (`src/security/injection-signals.ts`, incl. `hidden-characters`) in P or S; stored as `<signal-id>@<field>` (`statement`, `quote`, `link`, `keywords`, `relations`, `speaker`, `speaker-label`, `title`, `sender`, `excerpt`, `window`, `attachment:<n>`), never the match |
 | `unchecked-quote` | source kind `manual` (D76) |
-| `uncertain` | `quote-lost`, `speaker-suspect` (the source follow-up only, feeders.md §13.1); `scan-truncated`; `non-ascii-digits`, `mixed-script`, `combining-mark`, `foreign-letter` (§5.1); `amount-words` (§5.3a); `digit-run` (§5.3b); `attachment-unreadable` (sender external and the source has an attachment with `text_origin = 'none'`, D79); `classifier-error` (any exception thrown inside `classify()`: the proposal is stored with this outcome, `sender = 'external'`, `sender_basis = 'classifier-error'`, and the process log gets `classify-error` with the error name) |
+| `uncertain` | `quote-lost`, `speaker-suspect` (the source follow-up only, feeders.md §13.1); `scan-truncated`; `non-ascii-digits`, `mixed-script`, `combining-mark`, `foreign-letter` (§5.1); `amount-words` (§5.3a); `digit-run` (§5.3b); `attachment-unreadable` (sender external and the source has an attachment with `text_origin = 'none'`, D79); `classifier-error` (any exception thrown inside `classify()`: the proposal is stored with this outcome, `sender = 'external'`, `sender_basis = 'classifier-error'`, and the process log gets `classify-error` with the error name). An exception that cost the caller its transaction (a full disk, an I/O error, no memory) is thrown on instead and ends the run (D482). |
 | `access` | the class `access` in P (§5.3): a credential keyword without a value, or an access keyword. Outward reason `review`, so the class stays on the approval channel; `approval.scopes.<s>.classes.access` is refused as `mandatory-exception-not-configurable` (D91) |
 | `one-off` | kind `rule` or `note` and a near time anchor in the skeleton of the statement (P `statement` only), stored as `one-off:<anchor>@P`: `relative-day` (heute, übermorgen, today, tonight, tomorrow), `tomorrow-de` (the adverb: `morgen` in lower case, `Morgen` only at a sentence start, never after a weekday, jeden, am, guten, der …), `week` (diese/nächste/kommende Woche, this/next/coming week, also Wochenende/weekend), `weekday` (am, diesen, nächsten, on, this, next … plus a weekday; `montags`, `every Monday` are none), `date-numeric` (`12.03.`, `12.3.2026`), `date-iso`, `date-day-month` (`12. März`, `12 March`; English `May` only capitalized), `date-month-day` (`March 12th`). Two anchors joined by a span word (`bis`, `until`, `till`, `to`, `through`, `-`, `–`, at most 6 characters before the second) are a validity, and neither counts (`vom 1.12. bis 31.12.`; `Bestellung vom 12.03.` stays one). An anchor right after a validity bound or a habit is none: `ab`, `seit`, `bis`, `from`, `until`, `till`, `since`, `starting`, `effective`, `as of`, `immer`, `stets`, `jeweils`, `jede(n)`, `always`, `usually`, `every`, with `dem`/`den`/`the`/`on`/`am` … between, in the 24 characters before it (`ONE_OFF_BOUNDARY`). Outward reason `one-off` (r11, D358) |
 | `large-subtree` | structure only (§11) |

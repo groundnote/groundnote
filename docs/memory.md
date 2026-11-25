@@ -55,7 +55,12 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Trigger.** A feeder, a connector or `POST /v1/sources` that stores a source or source version creates the
   `extraction_job` in the same write. A changed `profileHash()` means a new job for every source version it covers,
   except where the new prompt version names the old one as superseded without re-extraction (`p4` supersedes `p3`,
-  D436): an ended job of the superseded hash stays the result of its version, an open one moves to the new hash.
+  D436; `p5` supersedes `p4` and `p3`, D476): a result of the superseded hash stays the result of its
+  version, an open job moves to the new hash, a failed one waits for the operator's `extraction backfill` (D476).
+- **What it leaves out.** Prompt `p5` (D476) leaves out advertising and what is worthless within days (balance, test
+  message, a link valid for hours, boilerplate), by the content, never by the sender or the list. A commitment, an
+  appointment, a decision, a rule, an offer to someone, an invoice amount with its due date, an order and a change of an
+  own contract stay, also in a newsletter or a message to all, and so does a lasting fact worded as current.
 - **Context pack.** Built by code: the framed source (invariant 11), participants with their resolved entities (§4), up to
   `MAX_CANDIDATES` entries from search a+b over the source text, from version 2 the entries of this source and the changed
   segments, and the scope's `trait_keys`. A long source is cut into overlapping windows; a quote is checked inside its window.

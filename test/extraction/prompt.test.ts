@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ContextPack } from "../../src/contracts/extraction.js";
 import { DETAILS_GUIDE } from "../../src/extraction/api-form.js";
 import { renderPrompt } from "../../src/extraction/prompt.js";
-import { parseRendered } from "../../src/security/untrusted.js";
+import { parseRendered, UNTRUSTED_PREAMBLE } from "../../src/security/untrusted.js";
 import { validFixture } from "../fixtures/contracts/index.js";
 
 /*
@@ -43,6 +43,45 @@ describe("coupled details fields", () => {
     expect(system).toMatch(/`stated` sets rationale and rationale_quote, `not-stated` sets both to null/);
     expect(system).toMatch(/Only a resolution has motivated_by/);
     expect(system).toMatch(/`occurred` fits `precision`/);
+  });
+});
+
+/*
+ * Prompt p5 (D476): a production sample found 9 of 34 automatic adoptions to be adverts and 20 of 94 statements true
+ * but worthless. These pin the instruction, bound to the content; the model's behaviour is measured in the quality run.
+ */
+describe("adverts and snapshots (prompt p5, D476)", () => {
+  const { system } = renderPrompt(validFixture("extraction/context-pack", "first-version", ContextPack));
+
+  it("leaves out advertising by its content, never by its sender, list or number of readers", () => {
+    expect(system).toMatch(/- Leave out advertising: an offer to the public, product news, a sale, a call to buy, subscribe, follow or register\. The content decides, never the sender, the mailing list, an unsubscribe link or the number of readers\./);
+  });
+
+  it("leaves out what is worthless within days, but not contact details or a role in a signature", () => {
+    expect(system).toMatch(/- Leave out what is worthless within days: an account balance or a stock level at one moment, a test message, a link, code or password valid for hours or days, boilerplate/);
+    expect(system).toMatch(/Contact details and the role of a person are no boilerplate, also in a signature\./);
+  });
+
+  it("keeps a lasting fact worded as current and adds no date, so the statement says no more than the quote", () => {
+    expect(system).toMatch(/alone is no reason to leave a statement out: a lasting fact stays/);
+    expect(system).toMatch(/Never add a date the quote does not hold\./);
+    expect(system).toMatch(/never more than the quote says/);
+  });
+
+  it("keeps what binds someone, in a newsletter, a message to all, a meeting or a document", () => {
+    for (const kept of ["a commitment", "an appointment", "a decision", "a rule", "an offer made to a named or addressed person or company", "an invoice or payment amount with its due date", "an order or booking", "a change, date, term or price of an own contract"]) {
+      expect(system.split("\n").find((line) => line.startsWith("- These exclusions never drop"))).toContain(kept);
+    }
+    expect(system).toMatch(/whether in a newsletter, a message to all, a meeting or a document\. When in doubt whether a statement is one of these, keep it\./);
+  });
+
+  it("puts PREVIOUS ENTRIES before the exclusions, so a rerun retires nothing for them", () => {
+    expect(system).toMatch(/- PREVIOUS ENTRIES go before the exclusions: an entry listed there that a segment of this window still carries is answered again/);
+  });
+
+  it("states the rules before the untrusted preamble, so they stand as server text", () => {
+    expect(system.indexOf("- Leave out advertising")).toBeGreaterThan(0);
+    expect(system.indexOf("- PREVIOUS ENTRIES go before")).toBeLessThan(system.indexOf(UNTRUSTED_PREAMBLE));
   });
 });
 

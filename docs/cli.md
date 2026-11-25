@@ -358,9 +358,13 @@ and per field (`by_field`: `<P|N|S>|<field>`, e.g. `P|quote`, `N|near`, `N|title
 counts what a candidate for `r18` would change (`would_free`: no text would raise `digit-run` once dates
 `TT.MM.(19|20)JJ`, `JJJJ-MM-TT` with day 1–31 and month 1–12 and times `hh:mm` are masked and a lower-case country code counts only as a whole word of
 two letters; `would_leave_no_exception`: of these, those left without any exception). The candidate is measured, never
-applied: the classification stays `r17`. Field names and counts only. Without `--json` these are the lines `now held
+applied: the classification stays `r17`. Field names and counts only. `held_duplicates` measures duplicates and `volume`
+for a standing discard policy and applies nothing (D481, approval-modes.md §2): `same` and `similar` per original
+(`confirmed`, `open`), `excluded` per reason (`same|person-ask`, `none|no-original` …; `same|unchecked` and `similar|unchecked` where a bound left a
+head unchecked), `truncated`, `volume` (`first`, `any`, `excluded`) and `union`, each proposal once. Without `--json` these are the lines `now held
 <n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>`, `now held <n>: doubt site <key>`,
-`now held <n>: exceptions <set>`, `now held <n>: digit-run rule <rule>`, `now held <n>: digit-run field <field>` and
+`now held <n>: exceptions <set>`, `now held <n>: digit-run rule <rule>`, `now held <n>: digit-run field <field>`,
+`measured <n>: duplicate|volume|union <key>` (only counts above 0) and
 `r18 candidate (measured, not applied): <n> would lose digit-run, <m> of them no exception left`.
 The real run prints the same counts. Set `approval.proposal_ttl_days` to `null` before you switch the mode, so the backlog does not
 expire before the rerun reads it.
@@ -691,12 +695,12 @@ groundnote extraction backfill <scope> [--expired | --cut] [--dry-run] [--json]
 ```
 
 `status` prints the extraction jobs of the scope by state, overdue and over-volume jobs, the failed jobs of the
-current profile by error code, the re-extraction after a profile change (open, done), the Message Batches (open,
+current profile, and of a superseded prompt version whose version has no newer job (D476), by error code, the re-extraction after a profile change (open, done), the Message Batches (open,
 not deleted, lost, and under `batches.failing` each open batch whose last steps failed, with the count in a row and
 the last error's class or code; D415) and the month's spending; exit 1 while a job is overdue. `backfill` queues a job for
 every stored version without one under the current profile, and again the profile's jobs that ended as
 `profile-replaced` or by a fault of the service (`deliver-failed:*`), and the jobs a secret scan of another or an
-unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). `--expired` also queues the jobs whose lease ran
+unknown ruleset rejected (`rejected_code` `secret-detected`, D411; the first claim after a start does this too). A version whose newest job of a superseded prompt version failed, or was rejected as `secret-detected` under another ruleset, gets a new job of the current profile (D476; only here, never at a start; `lease-expired` with `--expired`, token limit and estimate with `--cut`). `--expired` also queues the jobs whose lease ran
 out after the last retry (`lease-expired`), e.g. after a subscription runner was at its limit; attempts, invalid
 attempts and remedy start over; `doctor` warns on `extraction-failed` while such jobs stand. `--cut` queues only, under the current profile, the
 versions a job read in part (D438), and none of the plain backfill above, so it goes without `--expired`: jobs ended as `failed(token-limit:<n>)`, of the current profile and of a

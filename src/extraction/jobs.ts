@@ -671,6 +671,47 @@ export interface Requeue {
 }
 
 /**
+ * The newest job of its version under a superseded hash: what that version came to before the switch. An older one was
+ * answered by a later run, as a `p3` job read in part whose version `--cut` ran whole under `p4`. Takes the list of
+ * superseded hashes as one JSON parameter.
+ */
+const NEWEST_SUPERSEDED = `seq = (SELECT max(o.seq) FROM extraction_job o WHERE o.source_id = extraction_job.source_id
+  AND o.source_version = extraction_job.source_version AND o.profile_hash IN (SELECT value FROM json_each(?)))`;
+
+/**
+ * The versions a superseded prompt version settled, so `backfill` gives them no job (D436, D476). `done`, `empty` and
+ * `skipped` are results: the model answered, or code decided there is nothing to send. So is a `rejected_output`, an
+ * answer paid for and refused. An open, claimed or batched job still runs or is carried over. Not settled, and only for
+ * the operator's `extraction backfill`, never a start: a failure (with `faults` any but the next ones, with `expired`
+ * `lease-expired`), and with `faults` a secret rejection of another ruleset (D411). A job at its token limit or out of
+ * its estimate stays with `--cut` (D438), which checks that limit first.
+ */
+function settledBySuperseded(db: Db, superseded: readonly string[], ruleset: string, requeue: Requeue): Set<string> {
+  const list = JSON.stringify(superseded);
+  const rows = db
+    .prepare(
+      `SELECT source_id, source_version FROM (
+         SELECT source_id, source_version, state, rejected_code, rejected_ruleset, coalesce(json_extract(outcome, '$.error'), '') AS error
+         FROM extraction_job WHERE profile_hash IN (SELECT value FROM json_each(?)) AND ${NEWEST_SUPERSEDED})
+       WHERE NOT (state = 'failed' AND ((? AND error = ?) OR (? AND error <> ? AND error NOT GLOB ? AND error NOT GLOB ?))
+         OR ? AND state = 'rejected_output' AND rejected_code = 'secret-detected' AND rejected_ruleset IS NOT ?)`,
+    )
+    .all(
+      list,
+      list,
+      requeue.expired === true ? 1 : 0,
+      LEASE_EXPIRED,
+      requeue.faults === true ? 1 : 0,
+      LEASE_EXPIRED,
+      `${TOKEN_LIMIT}:*`,
+      `${TOKEN_ESTIMATE_EXHAUSTED}:*`,
+      requeue.faults === true ? 1 : 0,
+      ruleset,
+    ) as { source_id: string; source_version: number }[];
+  return new Set(rows.map((r) => JSON.stringify([r.source_id, r.source_version])));
+}
+
+/**
  * Jobs for every stored version that has none under the current profile, after a profile change (§2), and the
  * jobs of the current profile a secret scan of another ruleset rejected (D411). `requeue` also queues again
  * failed jobs whose cause lies outside the version; only the operator's `extraction backfill` sets it, so a
@@ -689,14 +730,8 @@ export function backfill(db: Db, scope: string, settings: ExtractionSettings, no
   const superseded = supersededHashes(settings);
   return db.transaction(() => {
     carryOver(db, hash, superseded, now);
-    // A version with a job of a superseded prompt version keeps it as its result (D436): no new job.
-    const kept = new Set(
-      (
-        db
-          .prepare("SELECT DISTINCT source_id, source_version FROM extraction_job WHERE profile_hash IN (SELECT value FROM json_each(?))")
-          .all(JSON.stringify(superseded)) as { source_id: string; source_version: number }[]
-      ).map((r) => JSON.stringify([r.source_id, r.source_version])),
-    );
+    // A version with a result of a superseded prompt version keeps it (D436): no new job.
+    const kept = settledBySuperseded(db, superseded, settings.ruleset, requeue);
     // A profile that comes back (A, B, A) finds its own jobs ended by the sweep: they run again.
     const revived = db
       .prepare(
@@ -770,7 +805,8 @@ interface CutJob {
  * D436 nothing writes it, so only a superseded hash has them). Only the operator's `extraction backfill --cut` calls it.
  * A token-limit job is held back while `max_tokens_per_job` of its kind is no higher than the `<n>` it ran into, as
  * `doctor` judges it (`extraction-token-limit`): it would end there again. A job of a superseded hash stays as the
- * result of its version under that hash, with its entries and usage, and the version gets a new job of the current
+ * result of its version under that hash, with its entries and usage, and the version, unless a later superseded job
+ * answered it meanwhile (D476), gets a new job of the current
  * hash, as `backfill` creates for any version without one; so the provenance of the old run stays true. A `token-limit`
  * job of the current hash runs again in place; its entries go and its usage stays, as in `requeueSecretRejected`,
  * below the mark of the new pass, so its grant is the whole limit again. A version that already has a job of the
@@ -786,6 +822,7 @@ export function requeueCut(db: Db, scope: string, settings: ExtractionSettings, 
   const mark = estimateMark(inputFactorIn(settings, scope, lane));
   const tokenLimit = `${TOKEN_LIMIT}:[0-9]*`;
   const exhausted = `${TOKEN_ESTIMATE_EXHAUSTED}:[0-9]*`;
+  const superseded = JSON.stringify(supersededHashes(settings));
   return db.transaction(() => {
     const jobs = db
       .prepare(
@@ -796,12 +833,12 @@ export function requeueCut(db: Db, scope: string, settings: ExtractionSettings, 
              THEN CAST(substr(json_extract(outcome, '$.error'), instr(json_extract(outcome, '$.error'), ':') + 1) AS INTEGER) END AS ran_into
          FROM extraction_job
          WHERE (profile_hash = ? AND state = 'failed' AND (json_extract(outcome, '$.error') GLOB ? OR json_extract(outcome, '$.error') GLOB ?))
-           OR (profile_hash IN (SELECT value FROM json_each(?))
+           OR (profile_hash IN (SELECT value FROM json_each(?)) AND ${NEWEST_SUPERSEDED}
              AND ((state = 'failed' AND (json_extract(outcome, '$.error') GLOB ? OR json_extract(outcome, '$.error') GLOB ?))
                OR (state IN ('done','empty') AND json_extract(outcome, '$.attachments_not_read') IS NOT NULL)))
          ORDER BY seq`,
       )
-      .all(tokenLimit, hash, tokenLimit, exhausted, JSON.stringify(supersededHashes(settings)), tokenLimit, exhausted) as CutJob[];
+      .all(tokenLimit, hash, tokenLimit, exhausted, superseded, superseded, tokenLimit, exhausted) as CutJob[];
     const entries = db.prepare("DELETE FROM extraction_entry WHERE job_id = ?");
     const queue = db.prepare(
       `UPDATE extraction_job SET state = 'queued', outcome = NULL, remedy = NULL, attempts = 0, invalid_attempts = 0, lane = ?, batch_id = NULL, ${NEW_PASS}, updated_at = ? WHERE id = ?`,
@@ -985,7 +1022,10 @@ export interface ExtractionHealth {
   /** Versions an older profile extracted: still without a result of the current profile, and with one. */
   reextraction: { open: number; done: number };
   over_volume: number;
-  /** Failed jobs of the current profile by error code; a `deliver-failed:` code is a fault of the service. */
+  /**
+   * Failed jobs of the current profile by error code, and of a superseded prompt version where they are the newest job
+   * of a version without one of the current profile (D476); a `deliver-failed:` code is a fault of the service.
+   */
   failed: Record<string, number>;
   spent_usd_month: number;
 }
@@ -1005,8 +1045,11 @@ export function health(db: Db, hash: string | null, zone: string, now: Date, sup
       : (db
           .prepare(
             `SELECT coalesce(json_extract(outcome, '$.error'), 'unknown') AS error, count(*) AS n FROM extraction_job
-             WHERE state = 'failed' AND profile_hash = ? GROUP BY 1 ORDER BY 1`,
+             WHERE state = 'failed' AND (profile_hash = ? OR (profile_hash IN (SELECT value FROM json_each(?)) AND ${NEWEST_SUPERSEDED}
+               AND NOT EXISTS (SELECT 1 FROM extraction_job c WHERE c.source_id = extraction_job.source_id
+                 AND c.source_version = extraction_job.source_version AND c.profile_hash = ?)))
+             GROUP BY 1 ORDER BY 1`,
           )
-          .all(hash) as { error: string; n: number }[]);
+          .all(hash, JSON.stringify(superseded), JSON.stringify(superseded), hash) as { error: string; n: number }[]);
   return { states, overdue, reextraction: { open: versions.open, done: versions.done }, over_volume: overVolume, failed: Object.fromEntries(failed.map((r) => [r.error, r.n])), spent_usd_month: spentUsd(db, zone, now) };
 }
