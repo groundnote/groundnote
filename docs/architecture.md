@@ -8214,22 +8214,29 @@ runs 4f-1e: from then on it stops at once until the reporter runs on that test h
 after 2 hours without a successful check (S4), so it is a switch on a real machine; (c4) installing the reporter on any
 host beyond the disposable VM, which needs root and comes not before 4i's proof.
 
-**Proof, (c1) to (c3).** Recorded on 2026-11-25 from the test instance that the operator set up on 2026-11-23 and on
-which 4i-7 and 4j-5 passed ("Proof, 4i-7" in 16.18, "Proof, 4j-5" in 16.19), Groundnote `b8269735`; no run of its own.
+**Proof, (c1) to (c3).** Recorded on 2026-11-25 from the test instance that the operator set up on 2026-11-23, on
+which 4i-7 passed and 4j-5 passed with a reservation ("Proof, 4i-7" in 16.18, "Proof, 4j-5" in 16.19), Groundnote
+`b8269735`; no run of its own. The code of 4f-1 (`src/sealed/`, `src/holder/`, the signer tool, `deploy/`) is unchanged
+from `b8269735` to `main` on 2026-11-25.
 - (c1): the host of the test instance is a disposable Debian 12 VM (arm64) on the operator's MacBook, not the
   production host. The reporter `/usr/local/sbin/groundnote-integrity-report` there is byte for byte the script of
   `b8269735` and of `main` on 2026-11-25. It runs as root from its systemd timer, every 15 minutes, `Result=success`.
   `jq` and `acl` are installed. The container reads `report.json` through the read-only mount of
   `/var/lib/groundnote-integrity`, and doctor `sealed-integrity-report` is `ok`. The report of 2026-11-25 07:46 UTC
-  measures the default modes this section left proposed:
-  - Docker's root, set to `/srv/docker` on this host, and its `overlay2` are `0710`.
+  measures the modes this section left proposed:
+  - Docker's `overlay2`, which Docker creates itself, is `0710`. Docker's root, set to `/srv/docker` on this host, is
+    `0710` too; it is no default root, so its mode may be the operator's.
   - `/var/lib/containerd` and its `io.containerd.snapshotter.v1.overlayfs` are `0700`.
   - All of them belong to root, and `overlays_unguarded` is empty.
+  - Not measured on this host: a relative `lowerdir` (both overlay mounts name absolute paths under
+    `/srv/docker/overlay2/l/`) and several mounted revisions of one snap (no `snapd`, `snaps` is empty). Both stay as
+    built, covered by the tests only.
 - (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
-  and seq 6 and 7 in the 4j-5 run, each with exit 0 and taken by the host.
+  and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
+  Secretive dialogs where one was expected, not yet explained ("Proof, 4j-5").
 - (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
-  `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 it re-sealed only after the
-  manifest that names the new standard epoch was taken (D468).
+  `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
+  epoch ended after the manifest that names it was taken; the run does not record a wait at the gate.
 
 ### 16.17 Cut of 4g (D442)
 
