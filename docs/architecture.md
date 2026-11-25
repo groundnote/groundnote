@@ -8236,7 +8236,7 @@ which 4i-7 passed and 4j-5 passed, the latter with its supplementary run of 2026
 - (c2): manifests signed with Secretive and Touch ID after the values were shown and `ja` was typed: seq 1 at the setup
   and seq 6 in the 4j-5 run, each with exit 0 and taken by the host. Seq 7 of that run was taken too, but with two
   Secretive dialogs where one was expected, not yet explained. In the supplementary run each `manifest sign` (seq 8, 9
-  and 10) had exactly one Secretive signature in its window, with one extra request outside every window in step 7
+  and 10) had exactly one Secretive signature in its window, with one extra request outside every window in step 4
   ("Proof, 4j-5 supplementary run").
 - (c3): the test instance's always-on holder has run 4f-1e since the setup, with `integrity_gate` on and doctor
   `sealed-holder-integrity` and `sealed-manifest` `ok`, also on 2026-11-25. In 4j-5 the run to each new standard
@@ -10200,10 +10200,10 @@ as there. The step of k + 3, between steps 7 and 8 (step 11 of the script), clos
 Touch ID: the run measured the Secretive signatures of each call in the unified log. Its five calls (`op sign`,
 `manifest sign` for seq 8, 9 and 10, `revocations resend`) had exactly one signature each in their windows; no call
 signed twice. Over the whole run (08:30:42 to 09:24:25 UTC), though, the unified log shows six dialogs and six
-signatures, one per dialog, two of them in step 7, where only `manifest sign` for seq 8 calls Secretive. Each of the
-six is a request of its own to Secretive's agent, one of them outside every call's window; the log does not name the
-client that made it. No dialog came without a signature. Where the extra request comes from stays open; it is not
-tied to one step (step 9 of the first run's script, step 7 here) and not to `manifest sign` signing twice.
+signatures, one per dialog, two of them in step 4, where the script calls Secretive only for `manifest sign` of seq 8.
+Each of the six is a request of its own to Secretive's agent, one of them outside every call's window; the log does
+not name the client that made it. No dialog came without a signature. Where the extra request comes from stays open;
+it is not tied to one step (step 6 in the first run, step 4 here) and not to `manifest sign` signing twice.
 
 **Decided by the coordinator** (2026-11-18):
 
