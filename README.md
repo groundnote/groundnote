@@ -302,6 +302,9 @@ without the interactive holder: its window and local socket, `lock` and `delete`
 `groundnote sealed revocations status` names every interactive holder as without a receipt and exits 1. The `sealed` block stays out
 of a production `groundnote.json` until the store is complete
 ([Open the key-holder channel](docs/guide/keyholder-channel.md)).
+In production it will need a second machine for the always-on holder, since host and always-on holder must not
+share one ([docs/architecture.md §16.8](docs/architecture.md)). Today that machine is a Mac: the holder runs under
+launchd with its key in the Secure Enclave. A holder for Linux follows.
 
 **Not built yet:** API providers for stage b, a digest and a model classifier for the approval modes,
 Litestream supervision by the service, the interactive holder of the sealed store and what depends on it. What comes
