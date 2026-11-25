@@ -222,11 +222,11 @@ machine](holder-release.md#what-stays-risky-on-the-always-on-holders-machine)), 
   holds the new epoch, `groundnote sealed create` and `groundnote sealed op sign` stop with `sealed-pin-behind`. So sign
   every new epoch with the recovery signer before you run `groundnote sealed chain submit`; the holder and the CLI pin
   that one at once ([architecture.md §16.14 P4](../architecture.md)).
-- **Two checks are not yet proven on real hardware.** Spike S8: the signer tool shows what it signs, rendered from the
-  bytes it signs, before Secretive asks for Touch ID; the tests check the rendering, and the manual proof with a
-  Secretive key on a Mac is still open. Read what the tool prints before you type `ja`. Spike S2b, whether a process of
-  another macOS user can trigger the Touch ID prompt of `age-plugin-se`, concerns the interactive holder, which comes in
-  a later release ([architecture.md §16.12](../architecture.md)).
+- **One check is not yet proven on real hardware.** Spike S2b, whether a process of another macOS user can trigger the
+  Touch ID prompt of `age-plugin-se`, concerns the interactive holder, which comes in a later release
+  ([architecture.md §16.12](../architecture.md)). The signer tool shows what it signs, rendered from the bytes it signs,
+  before Secretive asks for Touch ID (spike S8, proven on a Mac with a Secretive key); read what it prints before you
+  type `ja`.
 - **No hardening against root on the host beyond the contract.** Root on the host can change what the host serves:
   the reports, the labels, which revocations it relays and which requests it hands on. As long as no holder runs on
   the same machine, it cannot decrypt a value the host stores, and it cannot make a holder release without an
