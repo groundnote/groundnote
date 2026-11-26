@@ -3842,7 +3842,9 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 
 ### 16.14 Cut of PR 4 (D434)
 
-**Status: proposed, not built.** PR 4 of proposal §17 (operations with draft, signer tool and revocation; the release
+**Status: built for the first release (last sub-PR 2026-11-18), except 4f-2b-2 and 4f-2b-3, which follow the release
+(E-009, docs/release-checklist.md §1); the part of the 4e-3 proof after the reboot is open (§16.12 "Proof, 4d-2 and
+4e, first part").** PR 4 of proposal §17 (operations with draft, signer tool and revocation; the release
 protocol; the key-holder channel; the reference always-on holder with caps, journal and replay refusal; the sinks
 `endpoint` and `caller`; notifier events; full `sealed-verify` of `standard` blobs and doctor `sealed-unverified`; the
 host hardening of proposal §3.1: signed integrity manifest, root-session push and its setup guide), together with what
@@ -5155,7 +5157,7 @@ and the holder's gate does not stop for a service that is down, since the ping o
 - Security review: per sub-PR; the trust in journal fields, the unit's hardening,
   and the limit (`doas`, root without PAM) stated in the guide.
 
-**4g Release on the host.**
+**4g Release on the host.** Built 2026-11-17 (16.17, "As built, 4g-1" to "As built, 4g-4"; "4g done").
 
 - Config (R11): `release.auto_wait_s` (default 20) and `release.delivery_ttl_s` (at most 120, default 30), read here.
 - Migration scope `0051-sealed-releases`: `sealed_release`, `sealed_release_outcome`, `sealed_release_delivery`
@@ -5350,7 +5352,8 @@ proposed and built so, open for the review:
   before the receipt; a receipt binds instance, scope, holder, `state_id` and hash; the holder itself enforces the
   list for its `state_id` before a fresh state releases; the host cannot clear a warning.
 
-**4i Release on the always-on holder.**
+**4i Release on the always-on holder.** Built 2026-11-18 (16.18, "As built, 4i"); the operator proof 4i-7 is
+recorded there.
 
 - Config (R11): holder file `caps`, `endpoints` (allowlist with URL and pinned TLS key) and `pre_release_check`, read
   here.
@@ -5424,7 +5427,8 @@ proposed and built so, open for the review:
   before the journal line; operations older than the state refused; floor and journal before decrypting;
   replay; requester marked as the host's; endpoint pin; zeroing; events content-free; caps not raisable by the host.
 
-**4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4).
+**4j Re-seal of `standard` blobs** (P20; F2, decided: in PR 4). Built 2026-11-18 (16.19, "As built, 4j-1" to "As
+built, 4j-4"); the operator proof 4j-5 is recorded there.
 
 - Cut into 4j-1 to 4j-5 (16.19, decided by the coordinator, 2026-11-18).
 - Migration scope `0054-sealed-reseal` (16.19, j3): `sealed_reseal_run`, `sealed_reseal_run_end` and `sealed_reseal_map`
@@ -5520,7 +5524,7 @@ release-unknown` (4g); holder addresses from the operator's file (4h); the endpo
 
 ### 16.15 Cut of PR 5 (D440)
 
-**Status: proposed, not built** (2026-11-14, for the coordinator). PR 5 of proposal §17 as 16.10 names it: the read
+**Status: built (5a to 5g, last 2026-11-18; cut proposed 2026-11-14, for the coordinator).** PR 5 of proposal §17 as 16.10 names it: the read
 routes `GET /v1/sealed` and `GET /v1/sealed/resolve`, `SealedMeta` with the status of 16.6, lists that read through
 `merged_from` (16.4), the six MCP tools `sealed_list`, `sealed_resolve`, `sealed_create`, `sealed_operation_propose`,
 `sealed_release`, `sealed_release_status`, and a contract test per error code. The list "What stays for later PRs" of
@@ -5612,7 +5616,7 @@ follow-up (2026-11-14); placing the fix in 5a is the orchestrator's decision).
   them, so an ASCII-only `--json` line would not protect such a terminal. A UTF-8 terminal is presumed and stays a
   residual (security review condition, decided by the orchestrator, 2026-11-14).
 
-**5b Host readers** (16.10; needs 4g).
+**5b Host readers** (16.10; needs 4g). Built 2026-11-17 ("As built, 5b" below).
 
 - `SealedMeta` becomes the Zod schema of 16.10 in `src/sealed/meta.ts` (today an interface), parsed strict by the route
   and MCP tests. Owner of every field is the host's read `sealedMeta`; `status`, `confirmed` and `current` come from
@@ -5693,7 +5697,7 @@ the review:
   answer the existence codes with the statuses of `OPERATION_STATUS` (`src/sealed/refusals.ts`); a grant without `read`
   never reaches them, since `read` is the routes' right and is checked before the query.
 
-**5c MCP read tools** `sealed_list`, `sealed_resolve` (`read`; needs 5b).
+**5c MCP read tools** `sealed_list`, `sealed_resolve` (`read`; needs 5b). Built 2026-11-18 ("As built, 5c" below).
 
 - Inputs `{scope, subject?, kind?, after?}` and `{ref}` (the scope from the ref, S1); the answers of 5b through the same functions, as
   structured content beside a text part rendered like every MCP read (`src/mcp/result.ts`, framed as untrusted data,
@@ -5912,7 +5916,7 @@ second on its search for the value at the holder's machine, which read the user'
 loaded machine and took a failed call for an empty answer. A third stopped because the Touch ID for `op sign` came
 too late.
 
-**5f Contract test per error code** (16.10; needs 5b–5e).
+**5f Contract test per error code** (16.10; needs 5b–5e). Built 2026-11-18 ("As built, 5f" below).
 
 - `test/http/sealed-contract.test.ts`: one case per code and route of the error table of 16.10 marked PR 3, 4 or 5
   (the table lists every code the `/v1/sealed/**` routes can answer, checked against `src/http/routes/sealed*.ts`,
