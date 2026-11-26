@@ -6,7 +6,7 @@ file is the gate in front of both for the first one. Every item names its check.
 its check passed and the result (date in UTC, commit, outcome) is written next to it in the pull
 request that ticks it; "built" alone is not done.
 
-State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18, issue #82 narrowed 2026-11-19, section 1's merge row and section 4's security reads checked 2026-11-26 on `70690d08`. CI has never run on this repository: GitHub
+State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18, issue #82 narrowed 2026-11-19, section 1's merge row, section 4's dependency and security reads and the changelog's notes checked 2026-11-26 on `70690d08`. CI has never run on this repository: GitHub
 Actions is disabled until the release (decided by the operator on 2026-11-12: "nein machen wir erst
 wenn wir alles fertig und abgeschlossen sind"); until then reviewer, security review and full test
 runs of each pull request count.
@@ -14,11 +14,12 @@ runs of each pull request count.
 ## 1. Scope: the sealed store
 
 The first release ships the sealed store of PR 2 to PR 5 (architecture.md §16.14, §16.15). Built and
-merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines may run in parallel):
+merged: 4a–4f-1, 4h, 4e-4, 5a, 5d, and since 2026-11-18 every row of the table below (built in this order, two lines
+in parallel):
 
 | Sub-PR | Needs | Check |
 |---|---|---|
-| 4f-2 root-session push (#239 open) | 4c | merged; its manual proof in the disposable VM recorded in §16.14 4f-2 |
+| 4f-2 root-session push (#239 closed, merged as `c60be266`) | 4c | merged; its manual proof in the disposable VM recorded in §16.14 4f-2 |
 | 4f-2b-1 journal service: service and dedup | 4f-2, 4f-1b | merged; proof in the disposable VM; with the proposal below, 4f-2 counts as done for the release from here |
 | 4g release on the host | 4b, 4d-1, 4e-1b | merged |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | merged; manual proof on the always-on holder's machine |
@@ -36,10 +37,11 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   Done 2026-11-26 on `70690d08`: the only open pull request is #403 (JEV reranker docs); #239 is closed, its 4f-2 is
   on `main` as `c60be266`. On `main`: 4f-2 `c60be266`, 4f-2b-1 `10cb0e30`, 4g-1 to 4g-4 up to `b3e4d8fa`, 4i-1 to
   4i-6c up to `af0c5524`, 4j-1 to 4j-4 up to `1645e3f7`, 5b `f21cf3c6`, 5c `5d55c8e7`, 5e `39068e51`, 5f `cd070816`,
-  5g `903f37c4`. "Built" with its date: 4f-2 and 4f-2b-1 (2026-11-17), 5b ("As built, 5b", 2026-11-17), 5c, 5e, 5f
-  and 5g (2026-11-18) under their headings; for 4g, 4i and 4j the date stands in the status of their cut, not under
-  the heading of §16.14: §16.17 (4g-1 to 4g-4 built 2026-11-17, "4g is done"), §16.18 ("As built, 4i", 2026-11-18)
-  and §16.19 (4j-1 to 4j-4 built 2026-11-18). The proofs the table names are recorded (§2: 4f-2, 4i-7, 4j-5, 5e).
+  5g `903f37c4`. Every heading the `rg` lists says "built" with its date (4f-2, 4f-2b-1, 4g and 5b 2026-11-17; 4i,
+  4j, 5c, 5e, 5f and 5g 2026-11-18); the lines under 4g, 4i, 4j, 5b, 5c and 5f, and the status of §16.14 and §16.15,
+  which still said "proposed, not built", were brought up to date in the same pull request from the status of their
+  cuts (§16.17–§16.19) and their "As built" paragraphs. The proofs the table names are recorded (§2: 4f-2, 4i-7,
+  4j-5, 5e).
 - [x] **Decided by the operator, 2026-11-17 (E-009):** PR 6–12 of §16 (the interactive holder's window and socket,
   `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release.
 - [x] So the release says so: the README's status, the guide and the changelog name the
@@ -51,7 +53,7 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
   software answers for it before PR 6 (`no-address` while `direct.json` has no address for it, otherwise
   `unreachable` or `mismatch`), as [Security for operators](guide/security.md) says. Check (each file prints 1, on `0f79475c` 0):
   `rg -c "without the interactive holder" README.md CHANGELOG.md docs/guide/keyholder-channel.md`.
-  The site's line "release on the holder in progress" goes when 4i and 4j are merged.
+  The site's line "release on the holder in progress" went with 4i and 4j merged (2026-11-26, both site lists).
 - [x] Residual without the interactive holder (§16.14 P4, found by the coordinator, 2026-11-18, no change to the
   code): the always-on holder pins a new epoch only with an interactive holder's `SealedPinConfirm`, which no software
   gives before PR 6, so an epoch signed by an online signer stays unpinned and the holder keeps the one before. A new
@@ -233,7 +235,8 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   (GHSA-fc5q-39xc-vjpf, ReDoS in `picomatch` ≤ 4.0.7, high, a development dependency only), was kept open on purpose
   (decided by the coordinator, 2026-11-18) while no fixed version existed; GitHub withdrew that advisory on
   2026-11-18 at 15:38 UTC, and Dependabot then closed #9 as `fixed` with `picomatch` still at 4.0.7, so no update is
-  waiting for it.
+  waiting for it. Again on 2026-11-26 at `70690d08`: the check names no open alert, and `pnpm audit` finds none at any
+  severity.
 - [x] **README.** The badge and the sections Quickstart and Status say "early", no longer "unreleased"
   (README.md, README.de.md, `site/src/content/`), and the guides and `llms.txt` start from the published image
   ([releasing.md](releasing.md#steps) step 3, #389). The Status section names the sealed store and what of it is not
@@ -272,10 +275,9 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   On 2026-11-24: the fix is merged (#429, 2026-11-21), and #424 is still there (closed); deleting or transferring it
   is the step right before the repository goes public. No other issue of the 17 the repository holds is about a
   security finding.
-  Again on 2026-11-26 (`main` at `70690d08`), read only: Dependabot names no open alert, and `pnpm audit` none at any
-  severity; code scanning answers 403 (needs Advanced Security while private) and secret scanning 404 (off while
+  Again on 2026-11-26 (`main` at `70690d08`), read only: code scanning answers 403 (needs Advanced Security while private) and secret scanning 404 (off while
   private), so their first results come with step 5.2 and the first `analyze` run of 5.3, and until then the
-  gitleaks scan of "Test data and history" stands in; repository security advisories still answer 404. The
+  gitleaks scan of "Test data and history" stands in for secret scanning, and nothing for code scanning; repository security advisories still answer 404. The
   repository still holds 17 issues, none opened since 2026-11-23, and #424 is still there (closed), so the box stays
   open until it is deleted or transferred.
 - [x] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the

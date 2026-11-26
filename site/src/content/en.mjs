@@ -199,7 +199,7 @@ export default {
       `The <code>groundnote</code> CLI as a thin API client, with <code>doctor</code>`,
       "Redaction with a tombstone, and backups and exports encrypted to a key per scope",
       `Backup runs, restore probes and <code>backup nightly</code> for an OS timer, plus <code>backup verify</code> and <code>restore --to</code>`,
-      "Sealed entries with the always-on key holder, for test instances only; release on the holder in progress (architecture §16.14)",
+      "Sealed entries with the always-on key holder, for test instances only, with release and re-seal on that holder, without the interactive holder (architecture §16.14)",
     ],
     plannedTitle: "Not built yet",
     planned: [
