@@ -3842,8 +3842,9 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 
 ### 16.14 Cut of PR 4 (D434)
 
-**Status: built for the first release (last sub-PR 2026-11-18, each sub-PR below names its date), except 4f-2b-2 and
-4f-2b-3, which follow the release (E-009, docs/release-checklist.md §1).** PR 4 of proposal §17 (operations with draft, signer tool and revocation; the release
+**Status: built for the first release (last sub-PR 2026-11-18), except 4f-2b-2 and 4f-2b-3, which follow the release
+(E-009, docs/release-checklist.md §1); the part of the 4e-3 proof after the reboot is open (§16.12 "Proof, 4d-2 and
+4e, first part").** PR 4 of proposal §17 (operations with draft, signer tool and revocation; the release
 protocol; the key-holder channel; the reference always-on holder with caps, journal and replay refusal; the sinks
 `endpoint` and `caller`; notifier events; full `sealed-verify` of `standard` blobs and doctor `sealed-unverified`; the
 host hardening of proposal §3.1: signed integrity manifest, root-session push and its setup guide), together with what
@@ -5523,8 +5524,7 @@ release-unknown` (4g); holder addresses from the operator's file (4h); the endpo
 
 ### 16.15 Cut of PR 5 (D440)
 
-**Status: built (5a to 5g, last 2026-11-18, each sub-PR below names its date; cut proposed 2026-11-14, for the
-coordinator).** PR 5 of proposal §17 as 16.10 names it: the read
+**Status: built (5a to 5g, last 2026-11-18; cut proposed 2026-11-14, for the coordinator).** PR 5 of proposal §17 as 16.10 names it: the read
 routes `GET /v1/sealed` and `GET /v1/sealed/resolve`, `SealedMeta` with the status of 16.6, lists that read through
 `merged_from` (16.4), the six MCP tools `sealed_list`, `sealed_resolve`, `sealed_create`, `sealed_operation_propose`,
 `sealed_release`, `sealed_release_status`, and a contract test per error code. The list "What stays for later PRs" of

@@ -19,7 +19,7 @@ in parallel):
 
 | Sub-PR | Needs | Check |
 |---|---|---|
-| 4f-2 root-session push (#239 closed, merged as `c60be266`) | 4c | merged; its manual proof in the disposable VM recorded in §16.14 4f-2 |
+| 4f-2 root-session push (#239 closed; 4f-2 on `main` as `c60be266`) | 4c | merged; its manual proof in the disposable VM recorded in §16.14 4f-2 |
 | 4f-2b-1 journal service: service and dedup | 4f-2, 4f-1b | merged; proof in the disposable VM; with the proposal below, 4f-2 counts as done for the release from here |
 | 4g release on the host | 4b, 4d-1, 4e-1b | merged |
 | 4i release on the holder | 4e-2, 4f-1, 4g, 4h | merged; manual proof on the always-on holder's machine |
@@ -37,7 +37,7 @@ in parallel):
   Done 2026-11-26 on `70690d08`: the only open pull request is #403 (JEV reranker docs); #239 is closed, its 4f-2 is
   on `main` as `c60be266`. On `main`: 4f-2 `c60be266`, 4f-2b-1 `10cb0e30`, 4g-1 to 4g-4 up to `b3e4d8fa`, 4i-1 to
   4i-6c up to `af0c5524`, 4j-1 to 4j-4 up to `1645e3f7`, 5b `f21cf3c6`, 5c `5d55c8e7`, 5e `39068e51`, 5f `cd070816`,
-  5g `903f37c4`. Every heading the `rg` lists says "built" with its date (4f-2, 4f-2b-1, 4g and 5b 2026-11-17; 4i,
+  5g `903f37c4`. The heading of every row the `rg` lists says "built" with its date (4f-2, 4f-2b-1, 4g and 5b 2026-11-17; 4i,
   4j, 5c, 5e, 5f and 5g 2026-11-18); the lines under 4g, 4i, 4j, 5b, 5c and 5f, and the status of §16.14 and §16.15,
   which still said "proposed, not built", were brought up to date in the same pull request from the status of their
   cuts (§16.17–§16.19) and their "As built" paragraphs. The proofs the table names are recorded (§2: 4f-2, 4i-7,
