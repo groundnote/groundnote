@@ -6,7 +6,7 @@ file is the gate in front of both for the first one. Every item names its check.
 its check passed and the result (date in UTC, commit, outcome) is written next to it in the pull
 request that ticks it; "built" alone is not done.
 
-State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18, issue #82 narrowed 2026-11-19. CI has never run on this repository: GitHub
+State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18, issue #82 narrowed 2026-11-19, section 1's merge row and section 4's security reads checked 2026-11-26 on `70690d08`. CI has never run on this repository: GitHub
 Actions is disabled until the release (decided by the operator on 2026-11-12: "nein machen wir erst
 wenn wir alles fertig und abgeschlossen sind"); until then reviewer, security review and full test
 runs of each pull request count.
@@ -29,10 +29,17 @@ merged: 4a–4f-1, 4h, 4e-4, 5a, 5d. Still to build, in this order (two lines ma
 | 5f contract test per error code | 5b–5e | merged |
 | 5g documents through MCP | spike S7, 5d (the refusal of part (1) is in 5e) | merged |
 
-- [ ] Every row above is merged, and §16.14 and §16.15 say "built" for it. Check:
+- [x] Every row above is merged, and §16.14 and §16.15 say "built" for it. Check:
   `gh pr list -R groundnote/groundnote --state open` names none of them, and
   `rg -n "^(- )?\*\*(4[fgij]|5[bcefg])" docs/architecture.md` lists each, and the status sentence
   under each heading says "built" with its date.
+  Done 2026-11-26 on `70690d08`: the only open pull request is #403 (JEV reranker docs); #239 is closed, its 4f-2 is
+  on `main` as `c60be266`. On `main`: 4f-2 `c60be266`, 4f-2b-1 `10cb0e30`, 4g-1 to 4g-4 up to `b3e4d8fa`, 4i-1 to
+  4i-6c up to `af0c5524`, 4j-1 to 4j-4 up to `1645e3f7`, 5b `f21cf3c6`, 5c `5d55c8e7`, 5e `39068e51`, 5f `cd070816`,
+  5g `903f37c4`. "Built" with its date: 4f-2 and 4f-2b-1 (2026-11-17), 5b ("As built, 5b", 2026-11-17), 5c, 5e, 5f
+  and 5g (2026-11-18) under their headings; for 4g, 4i and 4j the date stands in the status of their cut, not under
+  the heading of §16.14: §16.17 (4g-1 to 4g-4 built 2026-11-17, "4g is done"), §16.18 ("As built, 4i", 2026-11-18)
+  and §16.19 (4j-1 to 4j-4 built 2026-11-18). The proofs the table names are recorded (§2: 4f-2, 4i-7, 4j-5, 5e).
 - [x] **Decided by the operator, 2026-11-17 (E-009):** PR 6–12 of §16 (the interactive holder's window and socket,
   `lock`/`delete`, intake and DMS, `display`, `restore`) wait for a later release.
 - [x] So the release says so: the README's status, the guide and the changelog name the
@@ -241,6 +248,9 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   day sets it before the tag and moves in what came under `[Unreleased]` since ([releasing.md](releasing.md#steps)
   step 3; decided by the coordinator, 2026-11-24). Until then the check exits 1, so no tag of an undated section is
   released; with the heading dated in a scratch copy it prints the notes and exits 0.
+  Again on 2026-11-26 on `70690d08`: exit 1 on the real file, exit 0 on a dated scratch copy; the notes are 99,285
+  bytes, below GitHub's limit of 125,000 characters for a release body, so what comes under `[Unreleased]` until the
+  day leaves about 25,000 for itself and the digest paragraph.
 - [x] **Versions.** `package.json` and `server.json` (`version`, the tag of
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
   `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked on `fb627718`,
@@ -262,6 +272,12 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   On 2026-11-24: the fix is merged (#429, 2026-11-21), and #424 is still there (closed); deleting or transferring it
   is the step right before the repository goes public. No other issue of the 17 the repository holds is about a
   security finding.
+  Again on 2026-11-26 (`main` at `70690d08`), read only: Dependabot names no open alert, and `pnpm audit` none at any
+  severity; code scanning answers 403 (needs Advanced Security while private) and secret scanning 404 (off while
+  private), so their first results come with step 5.2 and the first `analyze` run of 5.3, and until then the
+  gitleaks scan of "Test data and history" stands in; repository security advisories still answer 404. The
+  repository still holds 17 issues, none opened since 2026-11-23, and #424 is still there (closed), so the box stays
+  open until it is deleted or transferred.
 - [x] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
