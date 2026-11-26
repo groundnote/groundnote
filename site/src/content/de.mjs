@@ -199,7 +199,7 @@ export default {
       `Die CLI <code>groundnote</code> als schlanker API-Client, mit <code>doctor</code>`,
       "Schwärzung mit Tombstone, dazu Sicherungen und Exporte, verschlüsselt je Bereich",
       `Datensicherung, Wiederherstellungsproben und <code>backup nightly</code> für einen Timer des Betriebssystems, dazu <code>backup verify</code> und <code>restore --to</code>`,
-      "Versiegelte Einträge mit dem ständigen Schlüsselhalter, nur für Testinstanzen; Freigabe am Halter im Bau (Architektur §16.14)",
+      "Versiegelte Einträge mit dem ständigen Schlüsselhalter, nur für Testinstanzen, mit Freigabe und Neuversiegelung an diesem Halter, ohne den interaktiven Halter (Architektur §16.14)",
     ],
     plannedTitle: "Noch nicht gebaut",
     planned: [
