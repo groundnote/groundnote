@@ -3207,7 +3207,7 @@ passed: decryption exit 0 with the screen locked. Step 1 passed: FileVault on, n
 started 2007 s after the boot, after the login. Step 2 failed in the script's check (`lock-not-cleared`): the holder
 ended on the SIGTERM of the shutdown and removed its lock itself (`holder-stopped` 22:52:28 UTC), so no lock was left to
 clear, and the check knew only the cleared lock of a power loss. The failure removed the state set up for the proof, so
-step 2 and 3 are recorded from the evidence by hand, on the operator's decision of 2026-11-27 (D487): by the corrected
+step 2 and 3 are recorded from the evidence by hand, on the coordinator's decision of 2026-11-27 (D487): by the corrected
 rule (D486), `holder-stopped` before the boot and `holder-started` at 23:26:49 UTC after it; the channel failed once in
 the first round, while the test host was not yet listening (23:26:58 UTC), and not again until the end at 00:16 UTC; no
 `holder-heartbeat-failed` or `-withheld` in that time. The real dead-man check (period 5 min, grace 10 min) shows the
