@@ -3207,16 +3207,16 @@ passed: decryption exit 0 with the screen locked. Step 1 passed: FileVault on, n
 started 2007 s after the boot, after the login. Step 2 failed in the script's check (`lock-not-cleared`): the holder
 ended on the SIGTERM of the shutdown and removed its lock itself (`holder-stopped` 22:52:28 UTC), so no lock was left to
 clear, and the check knew only the cleared lock of a power loss. The failure removed the state set up for the proof, so
-step 2 and 3 are recorded from the evidence by hand, on the coordinator's decision of 2026-11-27 (D487): by the corrected
-rule (D486), `holder-stopped` before the boot and `holder-started` at 23:26:49 UTC after it; the channel failed once in
-the first round, while the test host was not yet listening (23:26:58 UTC), and not again until the end at 00:16 UTC; no
-`holder-heartbeat-failed` or `-withheld` in that time. The real dead-man check (period 5 min, grace 10 min) shows the
-gap: last ping 22:52:24 UTC, up to down at 23:07:24 UTC, down to up at 23:26:50 UTC with the first ping after the
-holder's start, one downtime of 19 min 26 s. **Reservation:** two points of the mode are not shown by this run: the new
-lock naming the new boot and the hello at the host after the reboot (`keyholder list`), and the check alerted by e-mail,
-whose arrival the operator did not confirm in the run. The script now takes both ways and keeps the state after a failed
-check (hq #1247); a run checked by the script follows at the next reboot of the Mac mini that is due anyway, set up
-again with `nachweise-mini.sh --mit-neustart`; it does not hold back the first release.
+step 2 and 3 are recorded from the evidence by hand, on the coordinator's decision of 2026-11-27 (D487): by the
+corrected rule (D486), `holder-stopped` before the boot and `holder-started` at 23:26:49 UTC after it; the channel
+failed once in the first round, while the test host was not yet listening (23:26:58 UTC), and not again until the end at
+00:16 UTC; no `holder-heartbeat-failed` or `-withheld` in that time. The real dead-man check (period 5 min, grace 10
+min) shows the gap: last ping 22:52:24 UTC, up to down at 23:07:24 UTC, down to up at 23:26:50 UTC with the first ping
+after the holder's start, one downtime of 19 min 26 s. **Reservation:** two points of the mode are not shown by this
+run: the new lock naming the new boot and the hello at the host after the reboot (`keyholder list`), and the check
+alerted by e-mail, whose arrival the operator did not confirm in the run. The script now takes both ways and keeps the
+state after a failed check (hq #1247); a run checked by the script follows at the next reboot of the Mac mini that is
+due anyway, set up again with `nachweise-mini.sh --mit-neustart`; it does not hold back the first release.
 **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release

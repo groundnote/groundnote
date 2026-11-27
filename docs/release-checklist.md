@@ -117,9 +117,9 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   part on 2026-11-25; the part after the reboot of 2026-11-26 with a reservation, §16.12 "Proof, 4e-3 after the
   reboot"), 4f-1 (§16.16), 4f-2, 4h, 4i-7, 4j-5, 5e and spike S3 reboot. One result file does not say passed: the
   `--nach-neustart` run of 2026-11-27 failed in the script's own check (D486), and its state was gone, so steps 2 and 3
-  are recorded from the holder's log and the dead-man check's history on the coordinator's decision; a run checked by the
-  script follows at the next reboot of the Mac mini that is due anyway and does not hold back this release. The check
-  above finds none of these rows.
+  are recorded from the holder's log and the dead-man check's history on the coordinator's decision; a run checked by
+  the script follows at the next reboot of the Mac mini that is due anyway and does not hold back this release. The
+  check above finds none of these rows.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
