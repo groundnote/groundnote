@@ -2444,7 +2444,7 @@ restore, onto `sealed_revocation`, a content-free event to the DMS side).
 
 | Holder kind | Key (spike results: `spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`; not on `main`; a fixed choice only where a row says so: `always-on` by D454) | Recipient |
 |---|---|---|
-| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked always-on holder's machine (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Built 2026-11-19 (E-019, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift` writes the identity in the plugin's encoding (0600, never replacing a file) and prints the `age1tag1…` recipient; decryption stays `src/holder/decrypt.ts` with the stock plugin, enrollment unchanged; proof in 16.12. Reboot probe open. Operator decision 2026-11-11 (D427): the always-on holder's machine keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
+| `always-on` | S3: the stock `age-plugin-se keygen --access-control=none` fails on the locked always-on holder's machine (`-25308`, its keys are "when unlocked"); a small own key generator makes a Secure Enclave P-256 key "after first unlock" without user presence, and the stock plugin decrypts with it. Built 2026-11-19 (E-019, D454): `deploy/holder-keygen/groundnote-holder-keygen.swift` writes the identity in the plugin's encoding (0600, never replacing a file) and prints the `age1tag1…` recipient; decryption stays `src/holder/decrypt.ts` with the stock plugin, enrollment unchanged; proof in 16.12. Reboot probe passed on 2026-11-27 (16.12). Operator decision 2026-11-11 (D427): the always-on holder's machine keeps FileVault on and no automatic login, so after a reboot it is offline until a person logs in, and the holder with it (nothing is released through it, fail-closed), and a reboot raises an alarm to the operator by Signal; technically (fixed by the maintainers 2026-11-11) the holder sends a heartbeat to a service outside the machine, and a gap of more than 15 minutes raises the alarm. Proposal fallback: X25519 file `0600` | `age1tag1…` or `age1…` |
 | `interactive` | operator decision 2026-11-10: the stock `age-plugin-se` with a `current-biometry` key under a dedicated holder user, no own app (PR 6). Measured (S2b 12:26 UTC, S5 12:37 UTC): the prompt is the plugin's generic text; one prompt per file, no reuse window (0.04–0.08 s without Touch ID, ≥ 0.58 s with); two immediate failures without prompt, fail-closed, cause open. S2b from another macOS user open; if it fails, plan B is the companion of proposal §4.2 | `age1tag1…` |
 | `recovery` | X25519 identity generated offline, printed | `age1…` |
 
@@ -3137,9 +3137,9 @@ is the existing `age-plugin-se`, one Touch ID per blob, no own app (16.5). **Spi
 (`spike/sealed-crypto` at `e372fbb`, `spikes/sealed-crypto/RESULTS.md`, not on `main`): S2b interop and Touch
 ID, S3 key form, S5 one prompt per file (16.5); S7 document round trip and MCP blobs measured on 2026-11-17
 (`eval/s7-documents-mcp/`), decided as no document through MCP (16.15 5g); S6 plaintext lifetime in Node measured
-on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 reboot, S3 with a dedicated holder user
-that never logs in at the console (D454). S8 Secretive signing from the signed bytes (16.5) is proven with the proof
-of 4c on 2026-11-20 (below).
+on 2026-11-18 (below). **Open spike points:** S2b from another macOS user, S3 with a dedicated holder user that never
+logs in at the console (D454). S3 reboot passed on 2026-11-27 (below, "Proof, 4e-3 after the reboot"). S8 Secretive
+signing from the signed bytes (16.5) is proven with the proof of 4c on 2026-11-20 (below).
 
 **Spike S3 repeated, and the always-on holder's key generator** (E-019, D454; on the Mac mini over SSH, macOS 27.2.1,
 age v1.3.2, age-plugin-se v0.2.1, Groundnote `main` at `4466a181`; as the user logged in at the console, not a dedicated
@@ -3200,16 +3200,23 @@ and `envelope-mismatch`; the invented value was in no file of `state_dir`, the h
 directory; the heartbeat held back raised the stub's alarm 900 s after the last ping; the simulated reboot cleared
 the lock with a foreign boot id. The last step set up the reboot proof: test host, stub and holder as launch agents
 at every login, the heartbeat to a dead-man check of its own. The part before the reboot of spike S3 passed the same
-day (decryption exit 0, boot id noted). Open until the next reboot of the Mac mini:
-`--nach-neustart` (no lock of the earlier boot left, no heartbeat before the first login, the real dead-man
-alarm over the gap) and the part of spike S3 after it. The run after the reboot of 2026-11-26 (22:53:16Z, run
-2026-11-27 00:16Z, Groundnote `b8269735`, hq `98604bec` on the Mac mini): spike S3 after it passed (decryption
-exit 0 with the screen locked), and the holder's process started 2007 s after the boot, after the login. Step 2 failed
-in the script's check (`lock-not-cleared`): the
-reboot was a shutdown, the holder ended on its SIGTERM at 22:52:28Z and removed its lock itself, so no lock was
-left to clear; the check expected the cleared lock of a power loss only, and the failure removed the state set up
-for the proof. The check now takes both ways (D486), and the script keeps the state after a failed check
-(hq #1247); 4e-3 stays open.
+day (decryption exit 0, boot id noted). **Proof, 4e-3 after the reboot** (`--nach-neustart`, passed with a reservation):
+after the reboot of the Mac mini from the Apple menu on 2026-11-26 (boot 22:53:16 UTC), run on 2026-11-27 at 00:16 UTC
+with `nachweise-neustart.sh nachher` (Groundnote `b8269735`, hq `98604bec` on the Mac mini). Spike S3 after the reboot
+passed: decryption exit 0 with the screen locked. Step 1 passed: FileVault on, no automatic login, the holder's process
+started 2007 s after the boot, after the login. Step 2 failed in the script's check (`lock-not-cleared`): the holder
+ended on the SIGTERM of the shutdown and removed its lock itself (`holder-stopped` 22:52:28 UTC), so no lock was left to
+clear, and the check knew only the cleared lock of a power loss. The failure removed the state set up for the proof, so
+step 2 and 3 are recorded from the evidence by hand, on the operator's decision of 2026-11-27 (D487): by the corrected
+rule (D486), `holder-stopped` before the boot and `holder-started` at 23:26:49 UTC after it; the channel failed once in
+the first round, while the test host was not yet listening (23:26:58 UTC), and not again until the end at 00:16 UTC; no
+`holder-heartbeat-failed` or `-withheld` in that time. The real dead-man check (period 5 min, grace 10 min) shows the
+gap: last ping 22:52:24 UTC, up to down at 23:07:24 UTC, down to up at 23:26:50 UTC with the first ping after the
+holder's start, one downtime of 19 min 26 s. **Reservation:** two points of the mode are not shown by this run: the new
+lock naming the new boot and the hello at the host after the reboot (`keyholder list`), and the check alerted by e-mail,
+whose arrival the operator did not confirm in the run. The script now takes both ways and keeps the state after a failed
+check (hq #1247); a run checked by the script follows at the next reboot of the Mac mini that is due anyway, set up
+again with `nachweise-mini.sh --mit-neustart`; it does not hold back the first release.
 **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
@@ -3850,8 +3857,8 @@ before the code review. Decisions: the end of this section. The cut builds on D4
 ### 16.14 Cut of PR 4 (D434)
 
 **Status: built for the first release (last sub-PR 2026-11-18), except 4f-2b-2 and 4f-2b-3, which follow the release
-(E-009, docs/release-checklist.md §1); the part of the 4e-3 proof after the reboot is open (§16.12 "Proof, 4d-2 and
-4e, first part").** PR 4 of proposal §17 (operations with draft, signer tool and revocation; the release
+(E-009, docs/release-checklist.md §1); the 4e-3 proof after the reboot passed with a reservation (§16.12 "Proof,
+4e-3 after the reboot").** PR 4 of proposal §17 (operations with draft, signer tool and revocation; the release
 protocol; the key-holder channel; the reference always-on holder with caps, journal and replay refusal; the sinks
 `endpoint` and `caller`; notifier events; full `sealed-verify` of `standard` blobs and doctor `sealed-unverified`; the
 host hardening of proposal §3.1: signed integrity manifest, root-session push and its setup guide), together with what
@@ -4233,8 +4240,9 @@ everything but `body_sha256`; the body is read bounded by its own limit and its 
   read is revoked (`keyholder disable`).
 
 **4d-2 The holder process: state, pins, stop, events, heartbeat** (R4; stop and events before the manifest, R2).
-**Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is open, run by 4e-3: its first
-part passed on 2026-11-25, 16.12 "Proof, 4d-2 and 4e, first part", its `--nach-neustart` waits for the reboot):
+**Built** (2026-11-12, D434; the manual proof on the always-on holder's machine is run by 4e-3: its first part
+passed on 2026-11-25, 16.12 "Proof, 4d-2 and 4e, first part", the part after the reboot with a reservation on
+2026-11-27, 16.12 "Proof, 4e-3 after the reboot"):
 `src/holder/` with `config.ts`, `state.ts`, `stop.ts`, `pins.ts`, `client.ts`, `heartbeat.ts` (with the self-check),
 `events.ts`, `https.ts`, `lock.ts` and `run.ts`, the CLI in `src/ops/cli-holder.ts`, AT-S3 in
 `test/arch/architecture.test.ts`.
@@ -4436,7 +4444,7 @@ review):
   connects to a test host and pins after first use; `keyholder stop` as a second process while that service runs
   ends with exit 0 and reaches the notifier (a release then refused with `stopped` is the manual proof of 4i); after a
   reboot with FileVault and no automatic login it stays offline until a person logs in, and the dead-man check
-  raises its alarm after its grace of 15 minutes (F4; spike S3 reboot, open in 16.12). All of it is run
+  raises its alarm after its grace of 15 minutes (F4; spike S3 reboot, passed in 16.12). All of it is run
   by the operator proof of 4e-3: the reboot simulated there with a foreign boot id and the dead-man alarm with a local
   stub; the real reboot and the real alarm in its mode `--nach-neustart`, the alarm confirmed once by the operator.
 - Security review: durable state, atomic writes with unique temporary names, one serial writer, one `run` per state; a
@@ -4784,7 +4792,7 @@ missing plugin differs gives `ok: false` instead of a wait, which a new seal of 
   alarm over the gap (the script holds the heartbeat back past the grace where the gap was shorter), which the
   operator confirms once in the run: the one step the script cannot check itself.
 - In this repository 4e-3 is a docs-only PR: the result in 16.12 like the enrollment proof (time in UTC, commit,
-  versions of age, age-plugin-se and macOS, the steps passed) and the open manual proofs of 4d-2 and 4e marked done.
+  versions of age, age-plugin-se and macOS, the steps passed) and the manual proofs of 4d-2 and 4e marked done.
 
 **4e-4 The reader's check of the days** (proposed on 2026-11-13 on the coordinator's decision of that day, D434;
 revised the same day after the review and the security review, decisions of the coordinator; built 2026-11-14, open
@@ -5349,14 +5357,19 @@ proposed and built so, open for the review:
   `sealed-holder-fresh` twice. Touch ID by the operator's count: two.
   `sealed op revoke` with the test host stopped ended with exit 1: the revocation reached the holder over the direct
   path, and only the host call after it failed, as it must with the host down.
-  **Reservation:** after the revocation (step 9) and after `resend` (step 13), where the contract expects exit 0,
+  **Reservation:** after the revocation (step 9) and after `resend` (step 13), where exit 0 is due once PR 6 is built,
   `sealed revocations status` ends with exit 1: the interactive holder of the bootstrap has no direct path
   (`no-address`; its local socket comes with PR 6), so it has no receipt and stays named, as the proof point above says.
   The always-on holder is receipted in both. The exit 1 with the holder unreachable (step 10) and after `reset-state`
   (step 11) is what the contract asks for. The exit 0 waits for PR 6, which is not in 0.1.0 (release checklist §2).
-  The proof on the release candidate `b8269735` is open: the holder and channel paths changed after `d5739bfe`, and
-  the rerun waits until the reboot proof of 4e-3 on the same Mac mini has run (16.12 "Proof, 4d-2 and 4e, first
-  part").
+  **Proof, 4h on `b8269735`.** Run again by the operator on 2026-11-27 at 00:42 UTC with `tresor-nachweis.sh --direkt`
+  from a terminal, since the holder and channel paths changed after `d5739bfe`: passed with the same reservation, 15 of
+  15 steps, 1456 s (step 14 waited 1374 s for the operator); Groundnote `b8269735` on both machines, unchanged, macOS
+  27.2 and 27.2.1, age 1.3.2, age-plugin-se 0.2.1, Secretive 4.0.0, Node 24.21. The steps and exit codes are those of
+  the run of 2026-11-20; one Secretive signature each for `op revoke` and for `resend` in the unified log, Touch ID by
+  the operator's count: two; the notifier had `sealed-holder-fresh` twice. `sealed revocations status` names the
+  always-on holder as receipted after the revocation and after `resend` and ends with exit 1 for the interactive holder,
+  as above.
 - Security review: the path does not depend on the host; the holder pinned by `signing_key`; only revocations, lists
   and the probe accepted, with the pre-checks of 4d-1 and the spawn budget of U6 before any `ssh-keygen`; durable
   before the receipt; a receipt binds instance, scope, holder, `state_id` and hash; the holder itself enforces the
