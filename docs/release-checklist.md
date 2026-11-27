@@ -438,14 +438,14 @@ tagged before step 8 says green.
    `git tag -s v0.1.0 -m "Groundnote 0.1.0" "$(git rev-parse HEAD)"`. Then push it:
    `git push origin v0.1.0`. The push starts `release.yml`.
 10. **Maintainer:** approve the `release` environment of that run, once `verify` has passed. The run must exist and
-    wait for the approval; `test` stops otherwise (run again in a minute):
+    wait for the approval; otherwise the chain stops before the approval (run it again in a minute):
 
     ```sh
     run="$(gh run list --repo groundnote/groundnote --workflow release.yml --branch v0.1.0 --json databaseId --jq '.[0].databaseId // empty')"
-    test -n "$run" && test "$(gh run view "$run" --repo groundnote/groundnote --json status --jq .status)" = waiting
     env_id="$(gh api repos/groundnote/groundnote/environments/release --jq .id)"
-    gh api -X POST "repos/groundnote/groundnote/actions/runs/$run/pending_deployments" \
-      -F "environment_ids[]=$env_id" -f state=approved -f comment="Groundnote 0.1.0"
+    test -n "$run" && test "$(gh run view "$run" --repo groundnote/groundnote --json status --jq .status)" = waiting &&
+      gh api -X POST "repos/groundnote/groundnote/actions/runs/$run/pending_deployments" \
+        -F "environment_ids[]=$env_id" -f state=approved -f comment="Groundnote 0.1.0"
     ```
 
     When the run has ended, `gh run view "$run" --repo groundnote/groundnote --json conclusion --jq .conclusion`
