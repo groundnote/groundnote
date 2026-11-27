@@ -113,13 +113,14 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   never a lost session; the guide names it, and the canary's attribution follows the release.
   5e passed on 2026-11-25 on `b8269735`, recorded in §16.15 "Proof, 5e".
   State on 2026-11-25 (later the same day): recorded on `b8269735` are 4c with 4e-1b and 4e-4, 4f-2, 4i-7, 4j-5, 5e
-  and the first part of 4e-3 (4d-2 and 4e, §16.12 "Proof, 4d-2 and 4e, first part"); 4f-1 is in §16.16. Still open,
-  so the box stays open, all waiting for the next reboot of the always-on holder's machine:
-  - 4e-3 `--nach-neustart` and spike S3 reboot after it (`nachweise-neustart.sh nachher`; the part before it passed);
+  and the first part of 4e-3 (4d-2 and 4e, §16.12 "Proof, 4d-2 and 4e, first part"); 4f-1 is in §16.16. Spike S3
+  reboot passed after the reboot of 2026-11-26 (§16.12). Still open, so the box stays open:
+  - 4e-3 `--nach-neustart`: the run of 2026-11-27 failed in the script's check (D486), and that failure removed the
+    state set up for it, so a new run needs `nachweise-mini.sh --mit-neustart` again before a reboot;
   - 4h on `b8269735`: it passed on `d5739bfe` on 2026-11-20, but the holder and channel paths it runs through changed
     since (`src/holder/run.ts`, `state.ts`, `client.ts`, `src/sealed/channel.ts`, `src/ops/cli-keyholder.ts`,
-    `keyholder-app.ts`, `src/http/keyholder-channel.ts`), so it runs again on the candidate, after the reboot proof
-    on the same Mac mini.
+    `keyholder-app.ts`, `src/http/keyholder-channel.ts`), so it runs again on the candidate; no reboot proof is set
+    up on the Mac mini since 2026-11-27, so it is not held back by one.
   The check above finds 4d-2 and 4h.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
