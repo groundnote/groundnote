@@ -3201,8 +3201,13 @@ directory; the heartbeat held back raised the stub's alarm 900 s after the last 
 the lock with a foreign boot id. The last step set up the reboot proof: test host, stub and holder as launch agents
 at every login, the heartbeat to a dead-man check of its own. The part before the reboot of spike S3 passed the same
 day (decryption exit 0, boot id noted). Open until the next reboot of the Mac mini:
-`--nach-neustart` (the lock of the earlier boot cleared, no heartbeat before the first login, the real dead-man
-alarm over the gap) and the part of spike S3 after it.
+`--nach-neustart` (no lock of the earlier boot left, no heartbeat before the first login, the real dead-man
+alarm over the gap) and the part of spike S3 after it. The run after the reboot of 2026-11-26 (22:53:16Z, run
+2026-11-27 00:16Z, hq #1247): spike S3 after it passed (decryption exit 0 with the screen locked), and the holder
+started 2007 s after the boot, after the login. Step 2 failed in the script's check (`lock-not-cleared`): the
+reboot was a shutdown, the holder ended on its SIGTERM at 22:52:28Z and removed its lock itself, so no lock was
+left to clear; the check expected the cleared lock of a power loss only, and the failure removed the state set up
+for the proof. The script now takes both ways and keeps the state after a failed check (D486); 4e-3 stays open.
 **Open contract points:** Q16 how a
 tombstone of an entity reaches the copies of its name in signed operations and confirmations (16.4; PR 8;
 proposed: a tombstone of target kind `entity` takes in the operations naming it, which then release
@@ -4769,7 +4774,9 @@ missing plugin differs gives `ok: false` instead of a wait, which a new seal of 
   `verified` is `full`; a blob with another kind in its envelope gives `ok: false` and the alarm; the invented value
   is in no file of `state_dir`, in no log of the holder and in no temporary directory of the holder user.
 - Mode `--nach-neustart`: run once after the next reboot that is due anyway; no reboot is made for the proof. It
-  shows the real case: the lock of the earlier boot cleared, the holder running under launchd, the heartbeat back,
+  shows the real case: no lock of the earlier boot left (cleared at the start after a power loss, or removed by the
+  holder's own end on the SIGTERM of a shutdown, then `holder-stopped` before the boot and a lock naming the new
+  boot; the clearing itself is the simulated reboot above), the holder running under launchd, the heartbeat back,
   none sent before the first login (FileVault, no automatic login; spike S3 reboot), and the real dead-man check's
   alarm over the gap (the script holds the heartbeat back past the grace where the gap was shorter), which the
   operator confirms once in the run: the one step the script cannot check itself.
