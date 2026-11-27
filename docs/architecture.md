@@ -3212,7 +3212,7 @@ corrected rule (D486), `holder-stopped` before the boot and `holder-started` at 
 failed once in the first round, while the test host was not yet listening (23:26:58 UTC), and not again until the end at
 00:16 UTC; no `holder-heartbeat-failed` or `-withheld` in that time. The real dead-man check (period 5 min, grace 10
 min) shows the gap: last ping 22:52:24 UTC, up to down at 23:07:24 UTC, down to up at 23:26:50 UTC with the first ping
-after the holder's start, one downtime of 19 min 26 s. **Reservation:** two points of the mode are not shown by this
+after the holder's start, one downtime of 19 min 26 s. **Reservation:** three points of the mode are not shown by this
 run: the new lock naming the new boot and the hello at the host after the reboot (`keyholder list`), and the check
 alerted by e-mail, whose arrival the operator did not confirm in the run. The script now takes both ways and keeps the
 state after a failed check (hq #1247); a run checked by the script follows at the next reboot of the Mac mini that is

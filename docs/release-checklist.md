@@ -90,15 +90,16 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
 |---|---|---|---|
 | 4c, 4e-1b and 4e-4: `sealed op`, `sealed create` with Secretive and Touch ID, `sealed dates` on it | MacBook | `bash $S/tresor-nachweis.sh --signer --groundnote <gn>` | §16.12 "Proof, 4c and 4e-1b" |
 | 4d-2, 4e (4e-3): launchd, stop and resume, reboot, dead man, decryption without a prompt | always-on holder, started from the signer's machine | `bash $S/nachweis-zum-mini.sh --mini <ssh target> --commit <gn commit>`, then `ssh -t <ssh target> "bash ~/.groundnote-nachweise/hq/$S/nachweise-mini.sh --commit <gn commit> --mit-neustart"` (`$S` expanded on the signer's machine); before the next due reboot `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, then `… nachher --mini <ssh target>` | §16.12 "Proof, 4d-2 and 4e, first part" and "Proof, 4e-3 after the reboot" (4e-3) |
-| 4h: revocation past the host, receipts, `reset-state` until `resend` | signer's machine (hardware key), controlling the always-on holder's machine over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof, 4h" |
+| 4h: revocation past the host, receipts, `reset-state` until `resend` | signer's machine (hardware key), controlling the always-on holder's machine over ssh | `bash $S/tresor-nachweis.sh --direkt --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder>` | §16.14 4h "Proof, 4h" and "Proof, 4h on `b8269735`" |
 | 4f-1: manifest signed with Touch ID; the reporter as root | MacBook; disposable VM | as §16.16 names it | §16.16 |
 | 4f-2: root-session push | disposable VM | as §16.14 4f-2 names it | §16.14 4f-2 |
 | 4i (4i-7): release into a local test endpoint with the hardware key, a stop refusing the next request, the `release` block gone again | signer's machine (the signer tool refuses ssh), controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --freigabe --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7 (guide [holder-release.md](guide/holder-release.md)) | §16.18 4i-7 |
 | 4j (4j-5): a value sealed to standard epoch k re-sealed to a newly pinned epoch, generation 2 verified and released through the map, a stop halting a run, the chain the host serves after `reset-state` | signer's machine (the signer tool refuses ssh), controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --neu-versiegeln --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7 (mode name proposed; guide [holder-release.md](guide/holder-release.md#re-seal)) | §16.19 4j-5 |
 | 5e: one `caller` release through `sealed_release` and `sealed_release_status` from the operator's own MCP client, and whether and how the value reached the model | signer's machine with the operator's MCP client, controlling the holder's machine and the test instance's host over ssh | `bash $S/tresor-nachweis.sh --mcp-freigabe --groundnote <gn> --mini <ssh target> --mini-groundnote <gn on the holder> --host <ssh target> --host-groundnote <gn on the host>` and the further inputs of §16.18 4i-7; the operator calls `/mcp`, the script never does | §16.15 "Proof, 5e" |
-| Spike S3 reboot of the always-on holder | always-on holder, started from the signer's machine | in the same run as 4e-3: `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, `… nachher --mini <ssh target>` | §16.12 "Open spike points" |
+| Spike S3 reboot of the always-on holder | always-on holder, started from the signer's machine | in the same run as 4e-3: `bash $S/nachweise-neustart.sh vorher --mini <ssh target>`, the reboot, `… nachher --mini <ssh target>` | §16.12 "Open spike points" and "Proof, 4e-3 after the reboot" |
 
-- [x] Every row passed and is recorded: each script's result file says passed, and
+- [x] Every row passed and is recorded: each script's result file says passed, or a departure records the row by
+  hand (D487), and
   `rg -n -i "proof[^.]*is open|open manual proof" docs/architecture.md` finds none of these rows
   (on 2026-11-17 it finds 4c with 4e-1b, 4d-2 and 4h). The 4h proof checks the always-on holder's entry of
   `status --json`; interactive holders stay named until PR 6 (§16.14 4h).
@@ -117,9 +118,10 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   part on 2026-11-25; the part after the reboot of 2026-11-26 with a reservation, §16.12 "Proof, 4e-3 after the
   reboot"), 4f-1 (§16.16), 4f-2, 4h, 4i-7, 4j-5, 5e and spike S3 reboot. One result file does not say passed: the
   `--nach-neustart` run of 2026-11-27 failed in the script's own check (D486), and its state was gone, so steps 2 and 3
-  are recorded from the holder's log and the dead-man check's history on the coordinator's decision; a run checked by
-  the script follows at the next reboot of the Mac mini that is due anyway and does not hold back this release. The
-  check above finds none of these rows.
+  are recorded from the holder's log and the dead-man check's history on the coordinator's decision (D487), without the
+  new lock naming the new boot, the hello at the host after the reboot and the person's confirmation of the alarm; a run
+  checked by the script follows at the next reboot of the Mac mini that is due anyway and does not hold back this
+  release. The check above finds none of these rows.
 - [x] The open spike points of §16.12 (S2b from another macOS user, S6 plaintext lifetime in Node,
   S8 Secretive signing from the signed bytes) are each passed, or named as residual in the guide.
   S6 is measured (2026-11-18, §16.12 "Spike S6"): no reachable string holding the value after the request on the
