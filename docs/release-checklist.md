@@ -302,7 +302,9 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
 In this order; the commands are those of [github-setup.md](github-setup.md#checklist).
 
 1. [x] The pull request with the CI changes (§6 below) is merged.
-   Done 2026-11-27 on `1a55f46f`: the CI changes are on `main` as `3df520ed` (2026-11-25, #476, which replaced #251);
+   Done 2026-11-27 on `1a55f46f`: the CI changes are on `main` as `3df520ed` (2026-11-25), committed directly
+   from #476, which replaced #251; both pull requests show `CLOSED`, not merged, and `git merge-base --is-ancestor
+   3df520ed origin/main` holds;
    §6 checked against it again the same day.
 2. [ ] Repository public; `.github/scripts/apply-public-settings.sh` run; the rulesets `main`,
    `release-tags` and `release-tag-creation`, the environment `release` with its reviewer and the
@@ -354,9 +356,9 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
     check from the SBOM (`:125-133`), the attestation skipped only on `private` (`:137-160`) and the release from
     an existing tag with `image-digest.txt` (`:173-194`); `actionlint` clean, `zizmor` 1.30.1 "No findings"; every
     `uses:` of `.github/workflows/` pinned to a 40-character SHA;
-  - the gate's jq filter, read from `release.yml`, against eight answers of the runs API: no run (`none`), queued,
+  - the gate's jq filter, read from `release.yml`, against ten answers of the runs API: no run (`none`), queued,
     running, cancelled and failed refuse; success passes, also after an older cancelled run; a newer failure after
-    an older success refuses, in either order of the list. The undated `[0.1.0]` section is refused, as it must be
+    an older success refuses in either order of the list, and so does a newer cancelled run. The undated `[0.1.0]` section is refused, as it must be
     until the publication day;
   - the image job's build locally, publishing nothing: the same `docker buildx build` (both platforms,
     `provenance: mode=max`, `sbom: true`, `no-cache`, the tags `0.1.0`, `0.1` and `sha-1a55f46`) pushed to a
@@ -374,9 +376,11 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
 
 ## 7. Publication day, in order
 
-Prepared on 2026-11-27 against `main` at `1a55f46f`. The maintainer does steps 1 and 9 in person (the visibility and
-the tag signature with the hardware key); everything else is a command for whoever assists, run from a checkout of
-`main`. The changelog is dated on this day only (step 6), and nothing is tagged before step 8 says green.
+Prepared on 2026-11-27 against `main` at `1a55f46f`. Steps marked **Maintainer** are theirs alone: the visibility,
+the tag signature with the hardware key, the approval of the `release` environment (its only reviewer, releasing.md
+"Who releases") and the MCP Registry key, which stays with them. Everything else is a command for whoever assists,
+run from a checkout of `main`. The changelog is dated on this day only (step 4, releasing.md step 3), and nothing is
+tagged before step 8 says green.
 
 1. **Maintainer:** make the repository public (Settings → General → Danger Zone → Change visibility). Check:
    `gh repo view groundnote/groundnote --json visibility --jq .visibility` → `PUBLIC` (5.7).
@@ -385,13 +389,13 @@ the tag signature with the hardware key); everything else is a command for whoev
    ```sh
    bash .github/scripts/apply-public-settings.sh
    gh api repos/groundnote/groundnote/rulesets --jq '[.[].name] | sort | join(" ")'
-   gh api repos/groundnote/groundnote/environments/release --jq '[.protection_rules[].type] | sort | join(" ")'
+   gh api repos/groundnote/groundnote/environments/release --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[].reviewer.login] | join(" ")'
    gh api repos/groundnote/groundnote/environments/release/deployment-branch-policies --jq '[.branch_policies[] | "\(.type) \(.name)"]'
    gh api repos/groundnote/groundnote --jq '.security_and_analysis | [.secret_scanning.status, .secret_scanning_push_protection.status] | join(" ")'
    gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled
    ```
 
-   Expected: `main release-tag-creation release-tags`; `branch_policy required_reviewers`; `["tag v*"]`;
+   Expected: `main release-tag-creation release-tags`; `rubensyv` (the reviewer of `.github/environments/release.json`); `["tag v*"]`;
    `enabled enabled`; `true`. Upload `assets/brand/social-preview.png` in Settings → General (no API).
 3. Turn on immutable releases and GitHub Actions (5.6, 5.3):
 
@@ -403,7 +407,8 @@ the tag signature with the hardware key); everything else is a command for whoev
    ```
 
    Expected: `true` twice.
-4. Open the pull request that dates the changelog (E-045): in `CHANGELOG.md` the heading becomes
+4. Open the pull request that dates the changelog (releasing.md step 3: for 0.1.0 the date is the day the repository
+   goes public): in `CHANGELOG.md` the heading becomes
    `## [0.1.0] - <today>` with today's date in Europe/Berlin (`TZ=Europe/Berlin date +%F`), and what was added under
    `[Unreleased]` since moves into the section. The image and release tags of releasing.md step 3 already name
    0.1.0. Check before the push: `.github/scripts/release-notes.sh 0.1.0 > /dev/null` exits 0. Its `ci`, `dco` and
@@ -411,8 +416,9 @@ the tag signature with the hardware key); everything else is a command for whoev
    `.github/rulesets/main.json` (releasing.md, "Workflows and required checks") in the same pull request.
 5. The Dependabot pull requests (5.5): `gh pr comment <n> -R groundnote/groundnote --body "@dependabot rebase"` for
    each of `gh pr list -R groundnote/groundnote --author app/dependabot --json number --jq '.[].number'`; merge each
-   whose `ci` is green with `gh pr merge <n> -R groundnote/groundnote --squash`, close the rest with a reason. With the
-   imapflow update, `docs/memory/sources.md` names the new version. Check: the list command prints nothing.
+   whose `ci` is green with `gh pr merge <n> -R groundnote/groundnote --squash`, close the rest with a reason. Once the
+   imapflow update is merged, the pull request of step 4 sets the version `docs/memory/sources.md` names (Proton row)
+   to the one in `package.json`. Check: the list command prints nothing.
 6. Merge the pull request of step 4, then run `bash .github/scripts/apply-public-settings.sh` again so the
    required checks apply (5.3).
 7. Wait for `ci` of the merge commit on `main` (releasing.md step 4):
@@ -431,10 +437,12 @@ the tag signature with the hardware key); everything else is a command for whoev
 9. **Maintainer:** sign the tag with the hardware key (Touch ID), on the commit of step 7:
    `git tag -s v0.1.0 -m "Groundnote 0.1.0" "$(git rev-parse HEAD)"`. Then push it:
    `git push origin v0.1.0`. The push starts `release.yml`.
-10. Approve the `release` environment of that run:
+10. **Maintainer:** approve the `release` environment of that run, once `verify` has passed. The run must exist and
+    wait for the approval; `test` stops otherwise (run again in a minute):
 
     ```sh
-    run="$(gh run list --repo groundnote/groundnote --workflow release.yml --branch v0.1.0 --json databaseId --jq '.[0].databaseId')"
+    run="$(gh run list --repo groundnote/groundnote --workflow release.yml --branch v0.1.0 --json databaseId --jq '.[0].databaseId // empty')"
+    test -n "$run" && test "$(gh run view "$run" --repo groundnote/groundnote --json status --jq .status)" = waiting
     env_id="$(gh api repos/groundnote/groundnote/environments/release --jq .id)"
     gh api -X POST "repos/groundnote/groundnote/actions/runs/$run/pending_deployments" \
       -F "environment_ids[]=$env_id" -f state=approved -f comment="Groundnote 0.1.0"
@@ -445,18 +453,20 @@ the tag signature with the hardware key); everything else is a command for whoev
 
 11. Set the package public (Packages → `groundnote` → Package settings → Change visibility; no API), releasing.md
     step 6.
-12. Check the result as releasing.md step 7 says (5.8), with the digest of the release:
+12. Check the result as releasing.md step 7 and "Checking the image digest" say (5.8), with the digest of the release:
 
     ```sh
+    docker pull ghcr.io/groundnote/groundnote:0.1.0
+    docker buildx imagetools inspect ghcr.io/groundnote/groundnote:0.1.0 --format '{{json .Provenance}}'
     gh release verify v0.1.0 --repo groundnote/groundnote
     digest="$(gh release download v0.1.0 --repo groundnote/groundnote --pattern image-digest.txt --output -)"
     gh attestation verify "oci://ghcr.io/groundnote/groundnote@$digest" -R groundnote/groundnote \
       --cert-identity https://github.com/groundnote/groundnote/.github/workflows/release.yml@refs/tags/v0.1.0 \
       --source-ref refs/tags/v0.1.0 --deny-self-hosted-runners
     gh release download v0.1.0 --repo groundnote/groundnote --pattern attestation.txt --output -
-    docker pull ghcr.io/groundnote/groundnote:0.1.0
+    gh release view --repo groundnote/groundnote --json tagName --jq .tagName
     ```
 
-    Expected: `✓ Release v0.1.0 verified!`, `✓ Verification succeeded!`, `no assets match the file pattern` for
-    `attestation.txt`, and the pull without a login.
-13. Publish to the MCP Registry (releasing.md step 8) with the maintainer's key.
+    Expected: the pull without a login, a provenance per platform, `✓ Release v0.1.0 verified!`,
+    `✓ Verification succeeded!`, `no assets match the file pattern` for `attestation.txt`, and `v0.1.0`.
+13. **Maintainer:** publish to the MCP Registry with their key (releasing.md step 8).
