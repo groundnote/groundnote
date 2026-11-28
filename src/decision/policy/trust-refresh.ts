@@ -7,7 +7,7 @@ import { trustGroundsOf } from "../../config/approval.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
 import { dismissedByPerson } from "../../trust/grounds.js";
 import type { TrustRerunAnswer } from "../../trust/rerun-schemas.js";
-import { supportedAt } from "../../trust/supported.js";
+import { carrySupported, supportedAt } from "../../trust/supported.js";
 import { adopt } from "./adopt.js";
 import { classifyRead, withKeptExceptions, type Classification, type ClassifiedRead } from "./classify.js";
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
@@ -300,6 +300,30 @@ export function adoptOn(db: Db, row: StoredRow, classification: Classification, 
   const classificationId = insertClassification(db, row.rule_id, version, classification, resolution, context.now);
   const ref = adopt(db, row.rule_id, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release });
   return { ref, ruleId: row.rule_id, decided: version, basis: resolution.basis };
+}
+
+/** What a classification decides and the stored one is compared on: neither the ruleset nor the resolution is. */
+const DECIDING = ["classes", "exceptions", "patterns", "detector"] as const;
+
+/**
+ * The approval rerun's held proposal (D489): where its classification under the current ruleset differs from the newest
+ * stored one up to its version in classes, exceptions, patterns, detector or sender, the proposed copy with its
+ * classification and resolution (outcome `review`), and the judge's verdicts carried to the copy. Without a change it
+ * writes nothing, so a page run every day does not grow the file. The copy's version, or null when nothing was written.
+ */
+export function holdOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, now: Date, reason: CopyReason): number | null {
+  const stored = db
+    .prepare("SELECT classes, exceptions, patterns, detector, sender, sender_basis FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1")
+    .get(row.rule_id, row.version) as (Record<(typeof DECIDING)[number], string> & { sender: string; sender_basis: string }) | undefined;
+  const same =
+    stored?.sender === classification.sender &&
+    stored.sender_basis === classification.senderBasis &&
+    DECIDING.every((column) => stored[column] === JSON.stringify(classification[column]));
+  if (same) return null;
+  const version = reclassifiedCopy(db, row, classification.ruleset, now, reason);
+  insertClassification(db, row.rule_id, version, classification, resolution, now);
+  carrySupported(db, row.rule_id, row.version, version);
+  return version;
 }
 
 /**

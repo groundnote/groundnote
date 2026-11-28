@@ -534,7 +534,7 @@ describe("volume and the union (D481)", () => {
     expect(counted(db, alone, { exceptions: ["volume"], patterns: [] })).toEqual({ ...noDuplicates(), volume: { first: 0, any: 0, excluded: { "person-ask": 1 } } });
   });
 
-  it("decides and stores nothing: a dry run changes no table, a real one only its own run row", () => {
+  it("decides nothing: a dry run changes no table, a real one only its run row and the held copies of D489", () => {
     const db = scope();
     const ids = [filed(db), filed(db)];
     const counts = (): Record<string, unknown> =>
@@ -544,7 +544,11 @@ describe("volume and the union (D481)", () => {
     const dry = measured(db);
     expect(counts()).toEqual(before);
     expect(measured(db, false)).toEqual(dry);
-    expect({ ...counts(), source_reading: 0 }).toEqual({ ...before, source_reading: 0 });
+    // The duplicate the page reads now is a changed classification: one held copy each, with its classification.
+    const copies = db.prepare("SELECT count(*) FROM rule_version WHERE reason = 'policy-rerun:reclassify' AND status = 'proposed'").pluck().get() as number;
+    expect(copies).toBeGreaterThan(0);
+    const grown = { rule_version: Number(before.rule_version) + copies, classification: Number(before.classification) + copies };
+    expect({ ...counts(), source_reading: 0 }).toEqual({ ...before, ...grown, source_reading: 0 });
     expect(dry.same.open).toBe(1);
     expect(ids.map((id) => row(db, id).status)).toEqual(["proposed", "proposed"]);
   });

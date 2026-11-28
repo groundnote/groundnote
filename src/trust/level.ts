@@ -12,7 +12,8 @@ import { CONFLICT_SCAN, type Trust, type TrustBasis } from "./schemas.js";
  * item 1): text that tries to steer the reader (`injection`) and credentials (`secret`) must not reach a model at all.
  * Listed, not derived: every other exception (payment data, external-sensitive text, doubt, a contradiction, volume, …)
  * is shown, marked `unconfirmed` (or `conflict`, V2) with its exceptions named in `trust.exceptions`, because holding them
- * left a search with nothing to find (17 of 25 mail proposals of the live check carried one).
+ * left a search with nothing to find (17 of 25 mail proposals of the live check carried one). `injection` that rests only
+ * on `encoded-payload` in the source's body is shown too (D489, {@link heldInjection}); it stays a mandatory exception.
  */
 export const HELD_EXCEPTIONS: readonly MandatoryException[] = ["injection", "secret"];
 const HELD: ReadonlySet<string> = new Set(HELD_EXCEPTIONS);
@@ -28,10 +29,36 @@ const HELD: ReadonlySet<string> = new Set(HELD_EXCEPTIONS);
  */
 export const HELD_DOUBTS: readonly string[] = ["mixed-script", "classifier-error", "combining-mark", "non-ascii-digits"];
 
+/**
+ * The texts of S that are the body of the source (`excerpt` of a mail, the `window` of a chat day, a page or a meeting, an
+ * `attachment:<n>`), as the detector stores its field: an `encoded-payload` there alone keeps a proposal in the default
+ * view (D489, decision of the coordinator on E-055), since the body never reaches a reader through the proposal. In the
+ * proposal itself, in the title or the sender it holds as before, and every other signal holds wherever it stands.
+ */
+const BODY_FIELD = /^(?:excerpt|window|attachment:\d+)$/u;
+
+/**
+ * Whether the stored `injection` keeps the proposal out of the default view: unless every detector hit is an
+ * `encoded-payload` in a body field. Without a hit (an exception kept from an earlier classification, D455) it holds,
+ * fail closed.
+ */
+function heldInjection(detector: readonly string[]): boolean {
+  return detector.length === 0 || detector.some((hit) => {
+    const at = hit.lastIndexOf("@");
+    return hit.slice(0, at) !== "encoded-payload" || !BODY_FIELD.test(hit.slice(at + 1));
+  });
+}
+
+/** The default view's reading of the stored exceptions: `secret` always, `injection` by {@link heldInjection}. */
+function heldException(exceptions: readonly string[], detector: readonly string[]): boolean {
+  return exceptions.some((e) => HELD.has(e) && (e !== "injection" || heldInjection(detector)));
+}
+
 interface HoldRow {
-  /** The exceptions and patterns of the newest classification up to the version as stored; null when there is none. */
+  /** The exceptions, patterns and detector hits of the newest classification up to the version as stored; null when there is none. */
   exceptions: string | null;
   patterns: string | null;
+  detector: string | null;
   replaced: number;
   checked: number;
 }
@@ -55,11 +82,11 @@ function blended(db: Db, ruleId: string, version: number): boolean {
  * source check up to it lost the quote or held a suspect speaker label back. Both checks are read, not a classification:
  * on a proposal never confirmed the source refresh writes no version, and `classification` is unique per version (D126).
  */
-function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly string[] | null; doubted: boolean; replaced: boolean; checked: boolean } {
+function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly string[] | null; detector: readonly string[]; doubted: boolean; replaced: boolean; checked: boolean } {
   const row = db
     .prepare(
-      `WITH newest AS (SELECT exceptions, patterns FROM classification WHERE rule_id = @id AND version <= @version ORDER BY id DESC LIMIT 1)
-       SELECT (SELECT exceptions FROM newest) AS exceptions, (SELECT patterns FROM newest) AS patterns,
+      `WITH newest AS (SELECT exceptions, patterns, detector FROM classification WHERE rule_id = @id AND version <= @version ORDER BY id DESC LIMIT 1)
+       SELECT (SELECT exceptions FROM newest) AS exceptions, (SELECT patterns FROM newest) AS patterns, (SELECT detector FROM newest) AS detector,
               EXISTS (SELECT 1 FROM proposal_replaced WHERE rule_id = @id) AS replaced,
               coalesce((SELECT outcome FROM rule_source_check WHERE rule_id = @id AND rule_version <= @version
                          ORDER BY id DESC LIMIT 1), '') IN ('quote-lost', 'speaker-suspect') AS checked`,
@@ -67,6 +94,7 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
     .get({ id: ruleId, version }) as HoldRow;
   return {
     exceptions: row.exceptions === null ? null : (JSON.parse(row.exceptions) as string[]),
+    detector: row.detector === null ? [] : (JSON.parse(row.detector) as string[]),
     doubted: row.patterns !== null && (JSON.parse(row.patterns) as string[]).some((p) => HELD_DOUBTS.includes(p)),
     replaced: row.replaced === 1,
     checked: row.checked === 1,
@@ -76,7 +104,8 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
 /**
  * Whether the default view (no `include_proposals` given) keeps a proposal out (§17.2 "Default view"): no classification
  * up to this version (it waits for the quote check, or was replaced while waiting), the newest one raised one of
- * {@link HELD_EXCEPTIONS} or one of {@link HELD_DOUBTS}, the proposal was replaced, the newest source check up to it lost
+ * {@link HELD_EXCEPTIONS} (`injection` not where it rests only on `encoded-payload` in the source's body, D489) or one of
+ * {@link HELD_DOUBTS}, the proposal was replaced, the newest source check up to it lost
  * the quote or held a suspect speaker label back, or a text the classification scans holds a look-alike word (`blended`,
  * read last, since it scans every field). Fail closed: only the classification finds `injection` and `secret`, so what
  * was never classified stays held until it is. Read like `trust`, never stored; an explicit `include_proposals: true`
@@ -84,7 +113,7 @@ function holdOf(db: Db, ruleId: string, version: number): { exceptions: readonly
  */
 export function heldFromDefaultView(db: Db, ruleId: string, version: number): boolean {
   const hold = holdOf(db, ruleId, version);
-  return hold.exceptions === null || hold.exceptions.some((e) => HELD.has(e)) || hold.doubted || hold.replaced || hold.checked || blended(db, ruleId, version);
+  return hold.exceptions === null || heldException(hold.exceptions, hold.detector) || hold.doubted || hold.replaced || hold.checked || blended(db, ruleId, version);
 }
 
 /**
