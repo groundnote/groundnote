@@ -19,9 +19,8 @@ All settings live in the repository, so they can be reviewed and re-applied:
 | [`.github/environments/release.json`](../.github/environments/release.json)               | `release` environment: maintainer approves, only `v*` tags                                                                | _public_                             |
 | [`.github/security-and-analysis.json`](../.github/security-and-analysis.json)             | secret scanning, push protection, generic patterns, validity checks                                                       | _public_                             |
 
-All scripts are idempotent. The `main` ruleset deliberately has no required status checks yet; see
-[releasing.md](releasing.md#workflows-and-required-checks) for the checks it gets after the first
-green run. Signed commits are not required: the maintainer does not sign commits, and the DCO
+All scripts are idempotent. Since 2026-11-28 the `main` ruleset requires the checks `ci`, `dco` and `analyze` from GitHub Actions; see
+[releasing.md](releasing.md#workflows-and-required-checks). Signed commits are not required: the maintainer does not sign commits, and the DCO
 sign-off is checked by `dco.yml` instead. Release tags are signed.
 
 ## Before and after
@@ -131,8 +130,8 @@ Before the first release:
 1. Enable GitHub Actions:
    `gh api -X PUT repos/groundnote/groundnote/actions/permissions -F enabled=true -f allowed_actions=all`.
    Every action in the workflows is pinned to a commit SHA, so `all` does not run moving tags.
-2. Wait for the first green run of `ci`, `dco` and `analyze` on a pull request, then add them as
-   required checks to `.github/rulesets/main.json` and run `apply-public-settings.sh` again.
+2. After the first green run of `ci`, `dco` and `analyze` on a pull request (#507, 2026-11-28) they were
+   added as required checks to `.github/rulesets/main.json`; `apply-public-settings.sh` runs again after its merge.
 3. Follow [releasing.md](releasing.md).
 
 ## Open points
