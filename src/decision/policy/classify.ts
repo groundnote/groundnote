@@ -397,7 +397,6 @@ function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolea
 
 interface ScanOptions {
   skippedDoubts?: (field: string) => readonly string[];
-  /** What the detector knows of a field beside its text (D488); nothing where absent. */
   /** Whether a field is the body of a mail, whose preheader filler is no `hidden-characters` (D488). */
   mailBody?: (field: string) => boolean;
 }
