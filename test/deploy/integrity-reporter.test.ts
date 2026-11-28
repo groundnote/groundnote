@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished, type TestContext } from "vitest";
@@ -596,9 +596,9 @@ function bobKeyFile(root: string, kind: NonNullable<FixtureOptions["bobKeys"]>):
   if (kind === "big") put(root, "/home/bob/.ssh/authorized_keys", `${"#".repeat(2 * 1024 * 1024)}\n${KEYS.root.line}\n`, 0o600);
 }
 
-function run(fixture: string, extra: string[] = [], prefix: string[] = []): Run {
+function run(fixture: string, extra: string[] = [], prefix: string[] = [], script = SCRIPT): Run {
   const root = join(fixture, "root");
-  const command = [...prefix, realPath("bash") ?? "bash", SCRIPT, "--fixture", fixture, ...extra];
+  const command = [...prefix, realPath("bash") ?? "bash", script, "--fixture", fixture, ...extra];
   const result = spawnSync(command[0] ?? "bash", command.slice(1), { encoding: "utf8", env: { PATH: "/usr/bin:/bin" }, timeout: 120_000 });
   const reportPath = join(root, "var/lib/groundnote-integrity/report.json");
   return {
@@ -1684,10 +1684,14 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture as root", 
   it("stops with no report when the account's euid keeps capabilities", (ctx) => {
     needsRoot(ctx);
     const fixture = makeFixture({ switchRights: true, oldReport: "old\n", under: "/tmp" });
+    // The runner's uid reads the script from the fixture: the checkout may sit below a home it cannot search.
+    const script = join(fixture, "groundnote-integrity-report");
+    copyFileSync(SCRIPT, script);
+    chmodSync(script, 0o755);
     expect(spawnSync("chown", ["-R", "-h", "65534:65534", fixture]).status).toBe(0);
     chmodSync(join(fixture, "argv.log"), 0o666);
     const runner = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--inh-caps=+setuid,+setgid", "--ambient-caps=+setuid,+setgid"];
-    const result = run(fixture, [], runner);
+    const result = run(fixture, [], runner, script);
     expect(result.stderr).toContain("the uid of the account keeps capabilities");
     expect(result.status).toBe(5);
     expect(result.report).toBe("old\n");
