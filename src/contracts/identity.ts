@@ -25,7 +25,7 @@ const Evidence = z.string().min(1).max(1000);
 /** The key under which an identifier belongs to at most one active entity. */
 const IDENTIFIER_KEY = { kind: IdentifierKind, system: SystemName.nullable(), value: IdentifierValue };
 const needsSystem = (i: { kind: IdentifierKind; system: string | null }): boolean => (i.kind === "external") === (i.system !== null);
-const SYSTEM_MESSAGE = { message: "system is set exactly for kind external", path: ["system"] };
+const SYSTEM_MESSAGE = { error: "system is set exactly for kind external", path: ["system"] };
 
 const FORMAT: Partial<Record<IdentifierKind, RegExp>> = {
   email: /^[^@\s]{1,64}@[^@\s]{1,255}$/,
@@ -37,7 +37,7 @@ function isNormalized(i: { kind: IdentifierKind; value: string }): boolean {
   const normalized = normalizeIdentifierValue(i.kind, i.value);
   return normalized === i.value && (FORMAT[i.kind]?.test(normalized) ?? true);
 }
-const NORMALIZED_MESSAGE = { message: "value is not in the normalized form of its kind", path: ["value"] };
+const NORMALIZED_MESSAGE = { error: "value is not in the normalized form of its kind", path: ["value"] };
 
 /**
  * A row of `entity_identifier`. At most one active entity holds a `(kind, system, value)`: a partial

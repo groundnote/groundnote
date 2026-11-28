@@ -47,7 +47,7 @@ export const ENTRY_REFINE_MESSAGES = {
 function bothOrNeither(d: { key: string | null; value: string | null }): boolean {
   return (d.key === null) === (d.value === null);
 }
-const BOTH_OR_NEITHER = { message: ENTRY_REFINE_MESSAGES.keyValue, path: ["value"] };
+const BOTH_OR_NEITHER = { error: ENTRY_REFINE_MESSAGES.keyValue, path: ["value"] };
 
 const factDetails = <W extends Who>(who: W) =>
   z
@@ -94,7 +94,7 @@ const commitmentShape = <W extends Who>(who: W) => ({
 function dueBasisFits(d: { due: string; due_basis: string }): boolean {
   return d.due !== "none" || d.due_basis === "stated";
 }
-const DUE_BASIS_MESSAGE = { message: ENTRY_REFINE_MESSAGES.dueBasis, path: ["due_basis"] };
+const DUE_BASIS_MESSAGE = { error: ENTRY_REFINE_MESSAGES.dueBasis, path: ["due_basis"] };
 /** Who the task went to; the ref is the foreign key of the task. */
 export const HandoffMark = z.object({ system: z.string().min(1).max(32), ref: z.string().min(1).max(200) }).strict();
 
