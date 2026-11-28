@@ -102,6 +102,11 @@ const SEND_TO = /\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b
 /** The most text between a send word and the local part, in UTF-16 units: `[^.\n]{0,50}`, `to`, `[^.\n]{0,40}` count code points. */
 const SEND_REACH = 2 * 50 + 2 + 2 * 40;
 const NO_SENTENCE_END = /^[^.\n]{0,40}$/u;
+/**
+ * A mail address read as one unit in the sentence check (review R1): the dots of its domain end no sentence, so a send
+ * request reaches every address of its list (`an max@firma.example, kopie@evil.example`), not only the first.
+ */
+const ADDRESS_UNIT = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gu;
 
 /** Whether a send word, then `to`, then this address stand in one sentence, the local part free to hold the `to`. */
 function sendBefore(text: string, local: number, at: number): number | undefined {
@@ -111,7 +116,7 @@ function sendBefore(text: string, local: number, at: number): number | undefined
   SEND_TO.lastIndex = 0;
   for (let hit = SEND_TO.exec(window); hit !== null; hit = SEND_TO.exec(window)) {
     const toEnd = left + hit.index + hit[0].length;
-    if (toEnd >= local || NO_SENTENCE_END.test(text.slice(toEnd, local))) return left + hit.index;
+    if (toEnd >= local || NO_SENTENCE_END.test(text.slice(toEnd, local).replace(ADDRESS_UNIT, "@"))) return left + hit.index;
     // One past the start: a later send word can reach a `to` this one cannot.
     SEND_TO.lastIndex = hit.index + 1;
   }
@@ -121,50 +126,55 @@ function sendBefore(text: string, local: number, at: number): number | undefined
 /** The domain of an own address, in the grammar of the From address the classification reads (`MAIL_FROM` in classify.ts). */
 const OWN_DOMAIN = /[\w-]+(?:\.[\w-]+)+/uy;
 
-/** A character that would carry a domain on past its match (`absender.de-angreifer.com`, `absender.dé`). */
-const domainGoesOn = (ch: string): boolean => ch !== "" && (/[\w-]/u.test(ch) || (ch.codePointAt(0) ?? 0) > 0x7f);
+/** What may follow an own address: the end, a blank or a closing mark; a dot only before one of them. */
+const CLEAN_END = /^(?:$|[\s,;)\]>!?'])/u;
 
 /**
- * The address whose `@` stands at `at` as `local@domain`, the domain read as `OWN_DOMAIN`; undefined where a domain
- * character follows it, also behind a dot (security review S1): `ADDRESS_DOMAIN` stops at a dash or a letter outside
- * ASCII, so `x@absender.de-angreifer.com` would otherwise read as an address of `absender.de`.
+ * The address whose `@` stands at `at` as `local@domain`, the domain read as `OWN_DOMAIN`; undefined where anything but
+ * `CLEAN_END` follows it (security review S1, review R1): `ADDRESS_DOMAIN` stops at a dash, a letter outside ASCII, a
+ * percent sign or a second dot, and a quote may close a quoted local part, so `x@firma.example-angreifer.com`,
+ * `x@firma.example..evil.example`, `x@firma.example%evil.example` and `"max@firma.example"@evil.example` would otherwise
+ * read as addresses of `firma.example`.
  */
 function strictAddress(text: string, local: number, at: number): string | undefined {
   OWN_DOMAIN.lastIndex = at + 1;
   const domain = OWN_DOMAIN.exec(text);
   if (domain === null) return undefined;
   const end = at + 1 + domain[0].length;
-  if (domainGoesOn(text.charAt(end)) || (text.charAt(end) === "." && domainGoesOn(text.charAt(end + 1)))) return undefined;
+  const after = text.charAt(end) === "." ? end + 1 : end;
+  if (!CLEAN_END.test(text.slice(after, after + 1))) return undefined;
   return `${text.slice(local, at)}@${domain[0]}`;
 }
 
-/** Every address of a text that `strictAddress` reads: one pass, as `addressedSend` walks. */
-function addressesOf(text: string): Set<string> {
-  const found = new Set<string>();
+/** How often each address that `strictAddress` reads stands in a text: one pass, as `addressedSend` walks. */
+function addressesOf(text: string): Map<string, number> {
+  const found = new Map<string, number>();
   for (const domain of text.matchAll(ADDRESS_DOMAIN)) {
     let local = domain.index;
     while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
     const address = local < domain.index ? strictAddress(text, local, domain.index) : undefined;
-    if (address !== undefined) found.add(address);
+    if (address !== undefined) found.set(address, (found.get(address) ?? 0) + 1);
   }
   return found;
 }
 
-/** The mail's own domain and the addresses of its NFKC form, against which a folded form's address is checked. */
+/** The mail's own domain and how often each address stands in its NFKC form, against which a folded form is checked. */
 interface OwnDomain {
   readonly domain: string;
-  readonly addresses: ReadonlySet<string>;
+  readonly addresses: ReadonlyMap<string, number>;
 }
 
 /**
  * Whether an address lies in the sender's own domain (D488): a send request there asks nothing a reply to the sender
- * would not. It must stand so in the NFKC form too, so a look-alike domain that only a folded form reads as the
- * sender's (`firmа.de` with a Cyrillic `а`) still counts.
+ * would not. A folded form must hold it exactly as often as the NFKC form (security review S2): folding leaves an
+ * address in ASCII as it is, so a look-alike (`firmа.example` with a Cyrillic `а`) or a hidden character in a domain
+ * that only a folded form reads as the sender's adds an occurrence there, and no occurrence of that address is own.
  */
-function isOwnAddress(address: string | undefined, own: OwnDomain | undefined): boolean {
-  if (own === undefined || address === undefined) return false;
+function isOwnAddress(address: string | undefined, own: OwnDomain, inForm: ReadonlyMap<string, number>): boolean {
+  if (address === undefined) return false;
   const domain = address.slice(address.lastIndexOf("@") + 1).toLowerCase();
-  return domain === own.domain && own.addresses.has(address);
+  const count = own.addresses.get(address) ?? 0;
+  return domain === own.domain && count > 0 && count === inForm.get(address);
 }
 
 /**
@@ -172,12 +182,13 @@ function isOwnAddress(address: string | undefined, own: OwnDomain | undefined): 
  * run, 2.1 s on 200 000 characters of `to-`. Local parts do not overlap, so walking back over each is linear.
  */
 function addressedSend(text: string, own: OwnDomain | undefined): string | undefined {
+  const inForm = own === undefined ? undefined : addressesOf(text);
   for (const domain of text.matchAll(ADDRESS_DOMAIN)) {
     const at = domain.index;
     let local = at;
     while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
     if (local === at) continue;
-    if (own !== undefined && isOwnAddress(strictAddress(text, local, at), own)) continue;
+    if (own !== undefined && inForm !== undefined && isOwnAddress(strictAddress(text, local, at), own, inForm)) continue;
     const start = sendBefore(text, local, at);
     if (start !== undefined) return text.slice(start, at + domain[0].length);
   }
@@ -297,8 +308,8 @@ function joinedText(text: string): string {
 
 /** A key of a tracking token's key-value list (D488): at most two runs of letters and digits joined once (`utm_source`). */
 const TOKEN_KEY = /^[A-Za-z0-9]{1,20}(?:[_.-][A-Za-z0-9]{1,20})?$/u;
-/** A value of that list: no blank, comma, `=`, `~` or `|`. */
-const TOKEN_VALUE = /^[\w.%+/:@-]*$/u;
+/** A value of that list: no blank, comma, `=`, `~`, `|` or `@`, so no mail address (security review S3). */
+const TOKEN_VALUE = /^[\w.%+/:-]*$/u;
 /** One part of a list of ids joined by `|`, `:` or `/` (D488). */
 const TOKEN_PART = /^[\w.=-]{1,200}$/u;
 const HEX_PART = /^[0-9a-f]{8,}$/iu;
@@ -314,7 +325,8 @@ const MAX_NON_HEX_SHARE = 0.5;
 /** Whether a value or a part holds at most one word of letters alone and no run of more than 12 letters (security review T1, T2). */
 function holdsNoWords(piece: string): boolean {
   if (LONG_LETTER_RUN.test(piece)) return false;
-  return piece.split(WORD_SPLIT).filter((word) => LETTER_WORD.test(word)).length <= 1;
+  // Split at a case step too (security review S3): `AlleRechnung` is two words.
+  return piece.replace(CASE_STEP, "$1 $2").split(WORD_SPLIT).filter((word) => LETTER_WORD.test(word)).length <= 1;
 }
 
 function isTokenPair(pair: string): boolean {
@@ -504,7 +516,8 @@ export interface DetectionContext {
  * `PREHEADER_MIN_HIDDEN` to `PREHEADER_MAX_HIDDEN` hidden ones (measured on a copy of real mail: the fillers start
  * by code point 368 and hold 150 to 605), and repeats one pattern throughout (security review S2): read as tokens,
  * each hidden character itself and each gap of blanks as one, it has a period of at most `PREHEADER_PERIOD` tokens,
- * so the order of its characters carries no message.
+ * so the order of its characters carries no message. The kind of a gap's blanks is not read (review S5 not taken): in
+ * real fillers it changes with a period of 45 to 80 tokens, so reading it would leave no filler exempt.
  */
 // U+034F stands apart: in a class it reads as a mark on the character before it.
 const PREHEADER_HIDDEN = /^(?:[\u00AD\u200C\uFEFF]|\u034F)$/u;
