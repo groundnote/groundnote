@@ -134,8 +134,8 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
 
 /**
  * The held proposal's reasons under the current ruleset (D464): every exception and pattern id of the classification this
- * page computed, which a held proposal never stores, so its stored classification and the approval page keep the reasons
- * of the version's own classification. Ids and counts only, never text.
+ * page computed. The real run stores it only as a held copy where it changed and `byMode` reached it (D489), so the counts
+ * may name reasons the stored classification does not. Ids and counts only, never text.
  */
 function countCurrent(answer: ApprovalRerunAnswer, classification: Classification): void {
   if (classification.exceptions.length === 0) answer.held_without_exception += 1;
@@ -230,7 +230,7 @@ function byMode(db: Db, scope: string, context: TrustRerunContext, notes: Resolv
       if (resolution.outcome !== "auto") {
         // The default view reads the newest stored classification (§17.2): without it a proposal that lost `injection`
         // stays held for a person although nothing about it is adopted.
-        holdOn(db, row, classification, resolution, context.now, RERUN_REASON);
+        holdOn(db, row, classification, resolution, context, RERUN_REASON);
         return { ref: null, reasons: [resolution.basis] };
       }
       // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.

@@ -8,6 +8,9 @@ import { duplicateCandidates } from "../../search/duplicates.js";
 import { dismissedByPerson } from "../../trust/grounds.js";
 import type { TrustRerunAnswer } from "../../trust/rerun-schemas.js";
 import { carrySupported, supportedAt } from "../../trust/supported.js";
+import { reindexRule } from "../../db/fts.js";
+import { carryRejudge } from "../../domain/quote-rejudge.js";
+import { carryVectors } from "../../search/semantic/vector-store.js";
 import { adopt } from "./adopt.js";
 import { classifyRead, withKeptExceptions, type Classification, type ClassifiedRead } from "./classify.js";
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
@@ -308,10 +311,21 @@ const DECIDING = ["classes", "exceptions", "patterns", "detector"] as const;
 /**
  * The approval rerun's held proposal (D489): where its classification under the current ruleset differs from the newest
  * stored one up to its version in classes, exceptions, patterns, detector or sender, the proposed copy with its
- * classification and resolution (outcome `review`), and the judge's verdicts carried to the copy. Without a change it
- * writes nothing, so a page run every day does not grow the file. The copy's version, or null when nothing was written.
+ * classification and resolution (outcome `review`). The copy's text is the version's, so what is bound to the version
+ * goes with it: the judge's `supported`, the final answer of the rejudge (else `quote-support` would be raised again and
+ * the next run write the next copy) and the embedding (else stage b would miss it until the next catch-up); the search
+ * rows are rebuilt as for any new version. Without a change it writes nothing, so a page run every day does not grow the
+ * file. The copy's version, or null when nothing was written.
  */
-export function holdOn(db: Db, row: StoredRow, classification: Classification, resolution: Resolution, now: Date, reason: CopyReason): number | null {
+export function holdOn(
+  db: Db,
+  row: StoredRow & { seq: number },
+  classification: Classification,
+  resolution: Resolution,
+  context: Pick<TrustRerunContext, "now" | "search">,
+  reason: CopyReason,
+): number | null {
+  const { now } = context;
   const stored = db
     .prepare("SELECT classes, exceptions, patterns, detector, sender, sender_basis FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1")
     .get(row.rule_id, row.version) as (Record<(typeof DECIDING)[number], string> & { sender: string; sender_basis: string }) | undefined;
@@ -323,6 +337,9 @@ export function holdOn(db: Db, row: StoredRow, classification: Classification, r
   const version = reclassifiedCopy(db, row, classification.ruleset, now, reason);
   insertClassification(db, row.rule_id, version, classification, resolution, now);
   carrySupported(db, row.rule_id, row.version, version);
+  carryRejudge(db, row.rule_id, row.version, version);
+  carryVectors(db, row.seq, row.version, version);
+  reindexRule(db, row.rule_id, context.search.lexical);
   return version;
 }
 

@@ -544,10 +544,11 @@ describe("volume and the union (D481)", () => {
     const dry = measured(db);
     expect(counts()).toEqual(before);
     expect(measured(db, false)).toEqual(dry);
-    // The duplicate the page reads now is a changed classification: one held copy each, with its classification.
-    const copies = db.prepare("SELECT count(*) FROM rule_version WHERE reason = 'policy-rerun:reclassify' AND status = 'proposed'").pluck().get() as number;
-    expect(copies).toBeGreaterThan(0);
-    const grown = { rule_version: Number(before.rule_version) + copies, classification: Number(before.classification) + copies };
+    // The first proposal was classified before the second existed; the page reads the second as its duplicate, a changed
+    // classification, so it alone gets a held copy with its classification (D489). The second saw the first at intake.
+    const copied = db.prepare("SELECT rule_id FROM rule_version WHERE reason = 'policy-rerun:reclassify' AND status = 'proposed'").pluck().all();
+    expect(copied).toEqual([ids[0]]);
+    const grown = { rule_version: Number(before.rule_version) + 1, classification: Number(before.classification) + 1 };
     expect({ ...counts(), source_reading: 0 }).toEqual({ ...before, ...grown, source_reading: 0 });
     expect(dry.same.open).toBe(1);
     expect(ids.map((id) => row(db, id).status)).toEqual(["proposed", "proposed"]);

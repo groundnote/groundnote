@@ -13,7 +13,8 @@ import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { jsonLogger } from "../../../src/log.js";
 import { dismissAsk, openAsk } from "../../../src/trust/asks.js";
-import { basisOf } from "../../../src/trust/level.js";
+import { basisOf, heldFromDefaultView } from "../../../src/trust/level.js";
+import { quoteSupportLifted, recordRejudge, rejudgedSince } from "../../../src/domain/quote-rejudge.js";
 import { ApprovalRerunAnswer } from "../../../src/trust/rerun-schemas.js";
 import type { QualityGatePort } from "../../../src/contracts/ports.js";
 import type { ReleaseLinks } from "../../../src/domain/release-links.js";
@@ -346,7 +347,7 @@ describe("approval rerun: the held proposals' current reasons (#404 way B, D464)
   const RED: QualityGatePort = { isBlocked: () => false, adoptionPaused: () => true, proactivePaused: () => false, red: () => [] };
 
   /** A commitment with a due date whose stored classification is an older ruleset's: held as `uncertain` for a digit run. */
-  function heldUnderOldRuleset(s: Scope): string {
+  function heldUnderOldRuleset(s: Scope, stored: { exceptions?: string; patterns?: string; detector?: string } = {}): string {
     const debtor = `entity/${seedEntity(s.db, { name: "Lager Nord", type: "department" })}`;
     const id = addRule(s.db, {
       status: "proposed",
@@ -373,6 +374,7 @@ describe("approval rerun: the held proposals' current reasons (#404 way B, D464)
       reasons: '["exception:uncertain"]',
       basis: "exception:uncertain",
       classified_at: NOW.toISOString(),
+      ...stored,
     });
     return id;
   }
@@ -433,7 +435,42 @@ describe("approval rerun: the held proposals' current reasons (#404 way B, D464)
     expect(dismissedByPerson(s.db, old)).toBe(true);
   });
 
-  it("the counts add up to held, ids and numbers only; the real run counts the same and writes nothing more", () => {
+  it("D489, review R1: a quote-support the rejudge lifted stays lifted on the copy, and a second run writes no copy", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s, { exceptions: '["quote-support","uncertain"]' });
+    recordRejudge(s.db, { ruleId: old, ruleVersion: 1, sourceVersion: 1, windowFrom: "excerpt", verdict: "supported", at: NOW });
+    expect(quoteSupportLifted(s.db, old)).toBe(true);
+    rerun(s, approval("autonomous"));
+    expect(quoteSupportLifted(s.db, old)).toBe(true);
+    expect(s.db.prepare("SELECT version, exceptions FROM classification WHERE rule_id = ? ORDER BY id").all(old)).toEqual([
+      { version: 1, exceptions: '["quote-support","uncertain"]' },
+      { version: 2, exceptions: "[]" },
+    ]);
+    // The carried answer is no judge call: the rejudge's daily limit counts it once.
+    expect(rejudgedSince(s.db, new Date(NOW.getTime() - 1000))).toBe(1);
+    rerun(s, approval("autonomous"));
+    expect(s.db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(old)).toBe(2);
+  });
+
+  it("D489, review R2: the copy keeps the embedding of the same text and its search rows", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s);
+    const seq = s.db.prepare("SELECT seq FROM rule WHERE id = ?").pluck().get(old) as number;
+    s.db.prepare("INSERT INTO vec_rule (seq, version, model, dims, text_sha256, vector, embedded_at) VALUES (?, 1, 'm', 2, ?, ?, ?)").run(seq, "a".repeat(64), Buffer.alloc(8), NOW.toISOString());
+    rerun(s, approval("autonomous"));
+    expect(s.db.prepare("SELECT version, model, dims, text_sha256 FROM vec_rule WHERE seq = ?").all(seq)).toEqual([{ version: 2, model: "m", dims: 2, text_sha256: "a".repeat(64) }]);
+    expect(s.db.prepare("SELECT count(*) FROM rule_fts WHERE rowid = ?").pluck().get(seq)).toBe(1);
+  });
+
+  it("D489, review R4: a proposal held for injection under the old classification is in the default view after the rerun", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s, { exceptions: '["injection"]', patterns: "[]", detector: '["exfiltration@excerpt"]' });
+    expect(heldFromDefaultView(s.db, old, 1)).toBe(true);
+    rerun(s, approval("autonomous"));
+    expect(heldFromDefaultView(s.db, old, 2)).toBe(false);
+  });
+
+  it("the counts add up to held, ids and numbers only; the real run counts the same and writes only the held copy of D489", () => {
     const s = scope();
     backlog(s);
     heldUnderOldRuleset(s);
