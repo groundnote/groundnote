@@ -53,8 +53,8 @@ const KEY1 = Buffer.from([0x36, 0x5c, 0x00, ...Array.from({ length: 29 }, (_, i)
 const KEY2 = Buffer.alloc(32, 0xa5);
 const DIGEST = (digit: string): string => `sha256:${digit.repeat(64)}`;
 const SECCOMP = '{"defaultAction":"SCMP_ACT_ERRNO"}';
-// alpha's own profile sorts before SECCOMP, so the groundnote container's profile is not the first of the list.
-const SECCOMP_ALPHA = '{"defaultAction":"SCMP_ACT_ALLOW"}';
+// beta's own profile sorts before SECCOMP, so the groundnote container's profile is not the first of the list.
+const SECCOMP_BETA = '{"defaultAction":"SCMP_ACT_ALLOW"}';
 // security.capability as the kernel stores it (little endian): magic with revision and the effective flag, then
 // permitted and inheritable per 32 capabilities. v2 is what root sets; v3 adds the rootid of the user namespace it
 // was set in, here an account's uid 1000, so it has no effect on the host. Both name cap_net_raw (13).
@@ -236,9 +236,12 @@ function containers(options: FixtureOptions): Record<string, unknown>[] {
   const alpha = container("alpha", {
     Image: DIGEST("5"),
     Config: { Image: "local-build", User: "", Env: [] },
-    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: [`seccomp=${SECCOMP_ALPHA}`], Devices: [{ PathOnHost: "/dev/fuse", PathInContainer: "/dev/fuse", CgroupPermissions: "rwm" }], Sysctls: null },
+    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: null, Devices: [{ PathOnHost: "/dev/fuse", PathInContainer: "/dev/fuse", CgroupPermissions: "rwm" }], Sysctls: null },
   });
-  return [tool, own, alpha];
+  const beta = container("beta", {
+    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: [`seccomp=${SECCOMP_BETA}`], Devices: [], Sysctls: null },
+  });
+  return [tool, own, alpha, beta];
 }
 
 function sshKey(): { line: string; fingerprint: string } {
@@ -738,17 +741,19 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
 
   it("shows each container the hash of its own seccomp profile, not that of the first one", () => {
     const alpha = report.values.containers.find((c) => c.name === "alpha");
-    expect(alpha?.security_opt).toEqual([`seccomp=sha256:${sha(SECCOMP_ALPHA)}`]);
+    expect(alpha?.security_opt).toEqual([]);
+    const beta = report.values.containers.find((c) => c.name === "beta");
+    expect(beta?.security_opt).toEqual([`seccomp=sha256:${sha(SECCOMP_BETA)}`]);
     const own = report.values.containers.find((c) => c.name === "groundnote");
     expect(own?.security_opt).toEqual(["no-new-privileges:true", `seccomp=sha256:${sha(SECCOMP)}`]);
   });
 
   it("lists every running container sorted, with image, digest and the start part of S12 and S22", () => {
     const list = report.values.containers;
-    expect(list.map((c) => c.name)).toEqual(["alpha", "groundnote", "zz-tool"]);
+    expect(list.map((c) => c.name)).toEqual(["alpha", "beta", "groundnote", "zz-tool"]);
     expect(list[0]).toMatchObject({ image_id: DIGEST("5"), repo_digest: null, devices: [{ host: "/dev/fuse", container: "/dev/fuse", permissions: "rwm" }] });
-    expect(list[2]).toMatchObject({ image_id: DIGEST("3"), repo_digest: `busybox@${DIGEST("4")}`, privileged: true, pid_mode: "host", userns_mode: "host", cap_add: ["SYS_ADMIN"] });
-    expect(list[2]?.mounts).toEqual([{ source: "/run/docker.sock", target: "/var/run/docker.sock", read_only: false, volume: null }]);
+    expect(list[3]).toMatchObject({ image_id: DIGEST("3"), repo_digest: `busybox@${DIGEST("4")}`, privileged: true, pid_mode: "host", userns_mode: "host", cap_add: ["SYS_ADMIN"] });
+    expect(list[3]?.mounts).toEqual([{ source: "/run/docker.sock", target: "/var/run/docker.sock", read_only: false, volume: null }]);
   });
 
   it("lists uid 0, root-equal groups with primary members, sshd's values and the login accounts (S1, S14)", () => {
