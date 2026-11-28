@@ -96,9 +96,10 @@ jobs:
           # fails the job.
           GROUNDNOTE_REQUIRE_REPORTER: "1"
       # The reporter reads an account's key and principals files with the account's euid; only a run that may change
-      # its uid shows that, so those tests run once more as root, where a skip fails the job.
+      # its uid shows that, so those tests run once more as root, where a skip fails the job. vitest starts directly:
+      # sudo drops CI, so pnpm exec would see enableGlobalVirtualStore differ from the install and reinstall as root.
       - name: Reporter test as root
-        run: sudo env "PATH=$PATH" GROUNDNOTE_REQUIRE_REPORTER=1 GROUNDNOTE_REQUIRE_REPORTER_ROOT=1 pnpm exec vitest run test/deploy/integrity-reporter.test.ts -t "fixture as root"
+        run: sudo env "PATH=$PATH" GROUNDNOTE_REQUIRE_REPORTER=1 GROUNDNOTE_REQUIRE_REPORTER_ROOT=1 node_modules/.bin/vitest run test/deploy/integrity-reporter.test.ts -t "fixture as root"
 
   docker:
     name: docker build

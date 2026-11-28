@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished, type TestContext } from "vitest";
@@ -53,6 +53,8 @@ const KEY1 = Buffer.from([0x36, 0x5c, 0x00, ...Array.from({ length: 29 }, (_, i)
 const KEY2 = Buffer.alloc(32, 0xa5);
 const DIGEST = (digit: string): string => `sha256:${digit.repeat(64)}`;
 const SECCOMP = '{"defaultAction":"SCMP_ACT_ERRNO"}';
+// beta's own profile sorts before SECCOMP, so the groundnote container's profile is not the first of the list.
+const SECCOMP_BETA = '{"defaultAction":"SCMP_ACT_ALLOW"}';
 // security.capability as the kernel stores it (little endian): magic with revision and the effective flag, then
 // permitted and inheritable per 32 capabilities. v2 is what root sets; v3 adds the rootid of the user namespace it
 // was set in, here an account's uid 1000, so it has no effect on the host. Both name cap_net_raw (13).
@@ -236,7 +238,10 @@ function containers(options: FixtureOptions): Record<string, unknown>[] {
     Config: { Image: "local-build", User: "", Env: [] },
     HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: null, Devices: [{ PathOnHost: "/dev/fuse", PathInContainer: "/dev/fuse", CgroupPermissions: "rwm" }], Sysctls: null },
   });
-  return [tool, own, alpha];
+  const beta = container("beta", {
+    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: [`seccomp=${SECCOMP_BETA}`], Devices: [], Sysctls: null },
+  });
+  return [tool, own, alpha, beta];
 }
 
 function sshKey(): { line: string; fingerprint: string } {
@@ -591,9 +596,9 @@ function bobKeyFile(root: string, kind: NonNullable<FixtureOptions["bobKeys"]>):
   if (kind === "big") put(root, "/home/bob/.ssh/authorized_keys", `${"#".repeat(2 * 1024 * 1024)}\n${KEYS.root.line}\n`, 0o600);
 }
 
-function run(fixture: string, extra: string[] = [], prefix: string[] = []): Run {
+function run(fixture: string, extra: string[] = [], prefix: string[] = [], script = SCRIPT): Run {
   const root = join(fixture, "root");
-  const command = [...prefix, realPath("bash") ?? "bash", SCRIPT, "--fixture", fixture, ...extra];
+  const command = [...prefix, realPath("bash") ?? "bash", script, "--fixture", fixture, ...extra];
   const result = spawnSync(command[0] ?? "bash", command.slice(1), { encoding: "utf8", env: { PATH: "/usr/bin:/bin" }, timeout: 120_000 });
   const reportPath = join(root, "var/lib/groundnote-integrity/report.json");
   return {
@@ -734,12 +739,21 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     expect(tool?.security_opt).toEqual(["seccomp=unconfined", "apparmor=unconfined"]);
   });
 
+  it("shows each container the hash of its own seccomp profile, not that of the first one", () => {
+    const alpha = report.values.containers.find((c) => c.name === "alpha");
+    expect(alpha?.security_opt).toEqual([]);
+    const beta = report.values.containers.find((c) => c.name === "beta");
+    expect(beta?.security_opt).toEqual([`seccomp=sha256:${sha(SECCOMP_BETA)}`]);
+    const own = report.values.containers.find((c) => c.name === "groundnote");
+    expect(own?.security_opt).toEqual(["no-new-privileges:true", `seccomp=sha256:${sha(SECCOMP)}`]);
+  });
+
   it("lists every running container sorted, with image, digest and the start part of S12 and S22", () => {
     const list = report.values.containers;
-    expect(list.map((c) => c.name)).toEqual(["alpha", "groundnote", "zz-tool"]);
+    expect(list.map((c) => c.name)).toEqual(["alpha", "beta", "groundnote", "zz-tool"]);
     expect(list[0]).toMatchObject({ image_id: DIGEST("5"), repo_digest: null, devices: [{ host: "/dev/fuse", container: "/dev/fuse", permissions: "rwm" }] });
-    expect(list[2]).toMatchObject({ image_id: DIGEST("3"), repo_digest: `busybox@${DIGEST("4")}`, privileged: true, pid_mode: "host", userns_mode: "host", cap_add: ["SYS_ADMIN"] });
-    expect(list[2]?.mounts).toEqual([{ source: "/run/docker.sock", target: "/var/run/docker.sock", read_only: false, volume: null }]);
+    expect(list[3]).toMatchObject({ image_id: DIGEST("3"), repo_digest: `busybox@${DIGEST("4")}`, privileged: true, pid_mode: "host", userns_mode: "host", cap_add: ["SYS_ADMIN"] });
+    expect(list[3]?.mounts).toEqual([{ source: "/run/docker.sock", target: "/var/run/docker.sock", read_only: false, volume: null }]);
   });
 
   it("lists uid 0, root-equal groups with primary members, sshd's values and the login accounts (S1, S14)", () => {
@@ -1670,10 +1684,14 @@ describe.skipIf(SKIP !== null)("groundnote-integrity-report --fixture as root", 
   it("stops with no report when the account's euid keeps capabilities", (ctx) => {
     needsRoot(ctx);
     const fixture = makeFixture({ switchRights: true, oldReport: "old\n", under: "/tmp" });
+    // The runner's uid reads the script from the fixture: the checkout may sit below a home it cannot search.
+    const script = join(fixture, "groundnote-integrity-report");
+    copyFileSync(SCRIPT, script);
+    chmodSync(script, 0o755);
     expect(spawnSync("chown", ["-R", "-h", "65534:65534", fixture]).status).toBe(0);
     chmodSync(join(fixture, "argv.log"), 0o666);
     const runner = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--inh-caps=+setuid,+setgid", "--ambient-caps=+setuid,+setgid"];
-    const result = run(fixture, [], runner);
+    const result = run(fixture, [], runner, script);
     expect(result.stderr).toContain("the uid of the account keeps capabilities");
     expect(result.status).toBe(5);
     expect(result.report).toBe("old\n");

@@ -900,7 +900,7 @@ readonly JQ_DEFS='
 def own_seccomp: startswith("seccomp=") and . != "seccomp=unconfined" and . != "seccomp=builtin";
 def seccomp_profiles: [.[] | (.HostConfig.SecurityOpt // [])[] | select(own_seccomp) | ltrimstr("seccomp=")] | unique;
 def security_opt($profiles; $hashes): [(.HostConfig.SecurityOpt // [])[]
-  | if own_seccomp then "seccomp=sha256:" + $hashes[$profiles | index(ltrimstr("seccomp="))] else . end];
+  | if own_seccomp then ltrimstr("seccomp=") as $profile | "seccomp=sha256:" + $hashes[$profiles | index($profile)] else . end];
 def volume($volumes): if .Type == "volume" then ($volumes[.Name] // error("a volume without its inspect")) else null end;
 def mounts($volumes): [(.Mounts // [])[] | select(.Type != "tmpfs")
   | {source: .Source, target: .Destination, read_only: (.RW | not), volume: volume($volumes)}] | sort_by(.target, .source);
