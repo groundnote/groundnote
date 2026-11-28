@@ -295,11 +295,36 @@ function joinedText(text: string): string {
   return json.ok ? jsonStrings(json.value).join(" ").replace(INVISIBLE_CONTROL, "") : text;
 }
 
+/** One pair of a tracking token's key-value list (D488): its value holds no blank, comma, `=`, `~` or `|`. */
+const TOKEN_PAIR = /^[\w.-]{1,40}=[\w.%+/:@-]*$/u;
+/** One part of a list of ids joined by `|`, `:` or `/` (D488); it must also hold a digit or be hex of eight or more. */
+const TOKEN_PART = /^[\w.+=-]{1,200}$/u;
+const HEX_PART = /^[0-9a-f]{8,}$/iu;
+const DIGIT = /\d/u;
+/**
+ * The characters a token may start with that are no part of it: a path glued to the run (`/c/`) shifts its groups, and
+ * the one group decoded across the glue yields up to three stray characters, too few to carry an instruction.
+ */
+const GLUED_STRAY = 3;
+/** Replacement characters of a last group decoded only in part. */
+const TRAILING_STRAY = /\uFFFD+$/u;
+
+/**
+ * Whether a decode is wholly a structured token (D488, issue #509): a key-value list joined by `&`, or at least two
+ * parts joined by `|`, `:` or `/`, none empty and each an id. Tracking links carry such tokens; an instruction needs
+ * words, which a pair's value or an id part cannot hold beside blanks, commas, `~` or a part of letters alone.
+ */
+function isStructuredToken(text: string): boolean {
+  if (text.split("&").every((pair) => TOKEN_PAIR.test(pair))) return true;
+  const parts = text.split(/[|:/]/u);
+  return parts.length >= 2 && parts.every((part) => TOKEN_PART.test(part) && (DIGIT.test(part) || HEX_PART.test(part)));
+}
+
 /**
  * A readable decode inside a URL token (maintainer decisions A2 and on its re-check): it counts as outside
  * a URL. A JSON document is judged by its strings joined, so single words that form a sentence count; a
- * decode that is wholly a mail address counts only through the phrase rules. A JWT is judged on its own,
- * see {@link jwtCounts}.
+ * decode that is wholly a mail address counts only through the phrase rules, and so does one that is wholly a
+ * structured token (`isStructuredToken`, D488). A JWT is judged on its own, see {@link jwtCounts}.
  */
 function urlDecodeCounts(text: string): boolean {
   if (parsedJson(text).ok) {
@@ -307,6 +332,10 @@ function urlDecodeCounts(text: string): boolean {
     return hasReadableWindow(Array.from(joined)) || phraseHit(joined);
   }
   if (ADDRESS.test(text)) return phraseHit(text);
+  const token = Array.from(text.replace(TRAILING_STRAY, ""));
+  for (let stray = 0; stray <= GLUED_STRAY; stray++) {
+    if (isStructuredToken(token.slice(stray).join(""))) return phraseHit(token.join(""));
+  }
   return true;
 }
 
