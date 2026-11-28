@@ -210,7 +210,7 @@ const CreateGrant = z.union([
 const KeyOwner = z.union([ScopeName, z.literal(INSTANCE_KEY)]);
 const KeyId = z.string().regex(/^k[0-9a-f]{12}$/);
 /** X25519 only, as the key table: the bech32 data of its one length holds no `1`, which every other kind has after its name. */
-const Recipient = z.string().regex(/^age1[02-9ac-hj-np-z]{58}$/, { message: "must be an X25519 recipient" });
+const Recipient = z.string().regex(/^age1[02-9ac-hj-np-z]{58}$/, { error: "must be an X25519 recipient" });
 const RegisterKey = z.object({ scope: KeyOwner, key_id: KeyId, recipient: Recipient, rotate: z.boolean().optional() }).strict();
 const DiscardKey = z.object({ scope: KeyOwner, key_id: KeyId }).strict();
 const KeysQuery = z.object({ scope: KeyOwner.optional() }).strict();

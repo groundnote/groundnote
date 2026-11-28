@@ -63,10 +63,10 @@ export const Identifier = z
   .refine(needsSystem, SYSTEM_MESSAGE)
   .refine(isNormalized, NORMALIZED_MESSAGE)
   .refine((i) => (i.display_name === null) === (i.display_as_of === null), {
-    message: "display_name and display_as_of are set together",
+    error: "display_name and display_as_of are set together",
     path: ["display_as_of"],
   })
-  .refine((i) => !i.role_address || i.kind === "email", { message: "only an address is a role address", path: ["role_address"] });
+  .refine((i) => !i.role_address || i.kind === "email", { error: "only an address is a role address", path: ["role_address"] });
 export type Identifier = z.infer<typeof Identifier>;
 
 /** An identifier as a channel presents it, already normalized, before any entity is known. */
@@ -165,7 +165,7 @@ export const MergeRecord = z
     moved: z.object({ identifiers: MoveList, links: MoveList }).strict(),
   })
   .strict()
-  .refine((m) => m.from !== m.into, { message: "an entity cannot merge into itself", path: ["into"] });
+  .refine((m) => m.from !== m.into, { error: "an entity cannot merge into itself", path: ["into"] });
 export type MergeRecord = z.infer<typeof MergeRecord>;
 
 /** A split: the record it reverses, and what came after the merge and still needs a person. */

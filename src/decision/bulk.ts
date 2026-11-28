@@ -59,9 +59,9 @@ const BulkReason = z
   .trim()
   .min(1)
   // A form sends a line break as CRLF, while `maxlength` of its field counts it as one character.
-  .refine((reason) => reason.replaceAll("\r\n", "\n").length <= BULK_REASON_MAX, { message: `reason must have at most ${String(BULK_REASON_MAX)} characters` })
-  .refine(notAttest, { message: "reason must not start with attest:" })
-  .refine(notDiscard, { message: "reason must not start with discard-policy:" });
+  .refine((reason) => reason.replaceAll("\r\n", "\n").length <= BULK_REASON_MAX, { error: `reason must have at most ${String(BULK_REASON_MAX)} characters` })
+  .refine(notAttest, { error: "reason must not start with attest:" })
+  .refine(notDiscard, { error: "reason must not start with discard-policy:" });
 
 const once = { check: (r: { rules: { id: string }[] }): boolean => new Set(r.rules.map((rule) => rule.id)).size === r.rules.length, message: "a rule is named twice" };
 
@@ -85,8 +85,8 @@ export const BulkDecisionRequest = z.preprocess(
   withConfirmDefault,
   z
     .discriminatedUnion("decision", [BulkConfirm, BulkReject])
-    .refine((r) => r.rules.every((rule) => scopeOfRuleId(rule.id) === r.scope), { message: "every rule must belong to scope", path: ["rules"] })
-    .refine(once.check, { message: once.message, path: ["rules"] }),
+    .refine((r) => r.rules.every((rule) => scopeOfRuleId(rule.id) === r.scope), { error: "every rule must belong to scope", path: ["rules"] })
+    .refine(once.check, { error: once.message, path: ["rules"] }),
 );
 export type BulkDecisionRequest = z.infer<typeof BulkDecisionRequest>;
 
@@ -171,7 +171,7 @@ export function bulkDecide(db: Db, request: BulkDecisionRequest, context: Decide
 export const BulkRevokeRequest = z
   .object({ scope: Scope, reason: BulkReason, rules: Rules })
   .strict()
-  .refine(once.check, { message: once.message, path: ["rules"] });
+  .refine(once.check, { error: once.message, path: ["rules"] });
 export type BulkRevokeRequest = z.infer<typeof BulkRevokeRequest>;
 
 export type BulkRevoked = { ok: true; refs: string[] } | { ok: false; error: BulkDecisionError };

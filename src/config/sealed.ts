@@ -108,7 +108,7 @@ const SealedChannel = z
   .object({
     listen: z
       .object({
-        host: z.string().refine(privateListenAddress, { message: "must be a literal address of a private interface: loopback, RFC 1918, 100.64.0.0/10 or fc00::/7" }).meta({
+        host: z.string().refine(privateListenAddress, { error: "must be a literal address of a private interface: loopback, RFC 1918, 100.64.0.0/10 or fc00::/7" }).meta({
           description: "Address the key-holder channel binds: loopback, RFC 1918, 100.64.0.0/10 or fc00::/7; any other address is refused. Under Docker publish the port on this private address only.",
         }),
         port: z.number().int().min(1).max(65535).meta({ description: "TCP port of the key-holder channel (HTTPS)." }),
@@ -125,7 +125,7 @@ function containerDir(path: string): boolean {
 
 const SealedIntegrity = z
   .object({
-    report_dir: z.string().refine(containerDir, { message: "must be an absolute, normalized path inside the container, without a trailing slash and not `/`" }).meta({
+    report_dir: z.string().refine(containerDir, { error: "must be an absolute, normalized path inside the container, without a trailing slash and not `/`" }).meta({
       description:
         "Directory inside the container that holds the reporter's `report.json`, mounted read-only (`-v <dir>:<dir>:ro`); the service reads the report from it at each request and refuses it unless the directory is a read-only mount and the file belongs to root.",
     }),

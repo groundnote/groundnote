@@ -122,8 +122,8 @@ export const ExtractionJob = z
     created_at: Instant,
   })
   .strict()
-  .refine((j) => (j.state === "rejected_output") === (j.rejected_code !== null), { path: ["rejected_code"], message: "set exactly on rejected_output" })
-  .refine((j) => j.rejected_ruleset === null || j.rejected_code !== null, { path: ["rejected_ruleset"], message: "only beside a code" });
+  .refine((j) => (j.state === "rejected_output") === (j.rejected_code !== null), { path: ["rejected_code"], error: "set exactly on rejected_output" })
+  .refine((j) => j.rejected_ruleset === null || j.rejected_code !== null, { path: ["rejected_ruleset"], error: "only beside a code" });
 export type ExtractionJob = z.infer<typeof ExtractionJob>;
 
 const PackEntry = z
@@ -219,9 +219,9 @@ export const ContextPack = z
     today: Day,
   })
   .strict()
-  .refine((p) => p.window.index <= p.window.count, { message: "window index beyond count", path: ["window"] })
+  .refine((p) => p.window.index <= p.window.count, { error: "window index beyond count", path: ["window"] })
   .refine((p) => new Set(p.participants.map((participant) => participant.n)).size === p.participants.length, {
-    message: "participant numbers are unique",
+    error: "participant numbers are unique",
     path: ["participants"],
   });
 export type ContextPack = z.infer<typeof ContextPack>;
@@ -377,7 +377,7 @@ export const Usage = z
   })
   .strict()
   .refine((u) => (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) <= u.input_tokens, {
-    message: "cached input is part of input_tokens",
+    error: "cached input is part of input_tokens",
     path: ["input_tokens"],
   });
 export type Usage = z.infer<typeof Usage>;
@@ -401,7 +401,7 @@ export const ResultRequest = z
   })
   .strict()
   .refine((r) => new Set(r.windows.map((w) => w.index)).size === r.windows.length, {
-    message: "a window is delivered once",
+    error: "a window is delivered once",
     path: ["windows"],
   });
 export type ResultRequest = z.infer<typeof ResultRequest>;

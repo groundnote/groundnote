@@ -22,9 +22,9 @@ export const AutonomyMeasure = z
     measured_at: Instant,
   })
   .strict()
-  .refine((m) => m.adopted_without_person <= m.proposals, { message: "more adopted than proposed", path: ["adopted_without_person"] })
+  .refine((m) => m.adopted_without_person <= m.proposals, { error: "more adopted than proposed", path: ["adopted_without_person"] })
   .refine((m) => (m.proposals === 0 ? m.rate === null : m.rate === m.adopted_without_person / m.proposals), {
-    message: "rate is adopted_without_person / proposals",
+    error: "rate is adopted_without_person / proposals",
     path: ["rate"],
   });
 export type AutonomyMeasure = z.infer<typeof AutonomyMeasure>;
@@ -150,7 +150,7 @@ const TimelineEntry = z
     line: EntryLine,
   })
   .strict()
-  .refine((item) => AT_PRECISION[item.precision].safeParse(item.at).success, { message: "at does not fit precision", path: ["at"] });
+  .refine((item) => AT_PRECISION[item.precision].safeParse(item.at).success, { error: "at does not fit precision", path: ["at"] });
 
 export const Timeline = z
   .object({

@@ -47,7 +47,7 @@ export class HolderError extends Error {
   }
 }
 
-const AbsolutePath = z.string().min(1).max(1024).refine(isAbsolute, { message: "must be an absolute path" });
+const AbsolutePath = z.string().min(1).max(1024).refine(isAbsolute, { error: "must be an absolute path" });
 
 function parsedUrl(value: string): URL | null {
   try {
@@ -65,13 +65,13 @@ const HttpsUrl = z
   .refine((value) => {
     const url = parsedUrl(value);
     return url !== null && url.protocol === "https:" && url.username === "" && url.password === "" && url.hash === "";
-  }, { message: "must be an https URL without credentials or fragment" });
+  }, { error: "must be an https URL without credentials or fragment" });
 
 /** The channel's origin: `https://<address>:<port>` and nothing after it, since the holder builds every path itself. */
 const HostUrl = HttpsUrl.refine((value) => {
   const url = parsedUrl(value);
   return url !== null && url.pathname === "/" && url.search === "";
-}, { message: "must be an https origin without path or query" });
+}, { error: "must be an https origin without path or query" });
 
 /** The caps of proposal §5.7 in 24 hours: the defaults, and the ceiling a holder file may raise them to (b5 of 16.18). */
 export const RELEASE_CAPS = { entry: 3, scope: 20 } as const;
@@ -97,7 +97,7 @@ const ReleaseBlock = z
     endpoints: z
       .array(Endpoint)
       .max(10)
-      .refine((list) => new Set(list.map((endpoint) => endpoint.id)).size === list.length, { message: "names an endpoint id twice" }),
+      .refine((list) => new Set(list.map((endpoint) => endpoint.id)).size === list.length, { error: "names an endpoint id twice" }),
   })
   .strict();
 export type ReleaseBlock = z.infer<typeof ReleaseBlock>;

@@ -38,8 +38,8 @@ const Reason = z
   .string()
   .min(1)
   .max(1000)
-  .refine(notAttest, { message: "reason must not start with attest:" })
-  .refine(notDiscard, { message: "reason must not start with discard-policy:" });
+  .refine(notAttest, { error: "reason must not start with attest:" })
+  .refine(notDiscard, { error: "reason must not start with discard-policy:" });
 
 export const DecisionRequest = z.discriminatedUnion("decision", [
   z.object({ decision: z.literal("confirm"), version: Version, change: Change.optional(), reason: Reason.optional() }).strict(),

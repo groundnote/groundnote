@@ -17,7 +17,7 @@ export const RULE_RETRACT_DESCRIPTION =
 
 /** The ref must name the version that was read (D85). */
 const RetractInput = z
-  .object({ ref: RuleRefInput.refine((ref) => ref.includes("@"), { message: "ref needs @<version>" }), reason: z.string().min(1).max(1000) })
+  .object({ ref: RuleRefInput.refine((ref) => ref.includes("@"), { error: "ref needs @<version>" }), reason: z.string().min(1).max(1000) })
   .strict();
 
 function ruleRetract(ctx: ToolContext, input: z.infer<typeof RetractInput>): Retracted {

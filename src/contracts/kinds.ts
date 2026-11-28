@@ -74,11 +74,11 @@ const resolutionDetails = <W extends Who>(who: W) =>
     })
     .strict()
     .refine((d) => (d.rationale_state === "stated") === (d.rationale !== null), {
-      message: ENTRY_REFINE_MESSAGES.rationale,
+      error: ENTRY_REFINE_MESSAGES.rationale,
       path: ["rationale"],
     })
     .refine((d) => (d.rationale_state === "stated") === (d.rationale_quote !== null), {
-      message: ENTRY_REFINE_MESSAGES.rationaleQuote,
+      error: ENTRY_REFINE_MESSAGES.rationaleQuote,
       path: ["rationale_quote"],
     });
 
@@ -120,7 +120,7 @@ const QuestionDetails = z
   })
   .strict()
   .refine((d) => (d.state === "answered") === (d.answered_by !== null), {
-    message: "answered_by is set exactly when state is answered",
+    error: "answered_by is set exactly when state is answered",
     path: ["answered_by"],
   });
 const proposedQuestion = <W extends Who>(who: W) => z.object(questionShape(who)).strict();
@@ -151,7 +151,7 @@ const eventDetails = <W extends Who>(who: W) =>
     })
     .strict()
     .refine((d) => AT_PRECISION[d.precision].safeParse(d.occurred).success, {
-      message: ENTRY_REFINE_MESSAGES.occurred,
+      error: ENTRY_REFINE_MESSAGES.occurred,
       path: ["occurred"],
     });
 
@@ -297,7 +297,7 @@ export const Reading = z
     applies_when: ReadingText.nullable(),
   })
   .strict()
-  .refine((r) => new Set(r.questions.map((q) => q.lang)).size === 2, { message: ENTRY_REFINE_MESSAGES.questions, path: ["questions"] });
+  .refine((r) => new Set(r.questions.map((q) => q.lang)).size === 2, { error: ENTRY_REFINE_MESSAGES.questions, path: ["questions"] });
 export type Reading = z.infer<typeof Reading>;
 
 export const READING_ORIGINS = ["extractor", "person", "deterministic"] as const;
@@ -358,9 +358,9 @@ const EXTRACTED_HEAD = {
 };
 
 export const ExtractedEntry = variants(EXTRACTED_DETAILS, EXTRACTED_HEAD)
-  .refine((e) => e.kind === "resolution" || e.motivated_by.length === 0, { message: ENTRY_REFINE_MESSAGES.motivatedBy, path: ["motivated_by"] })
+  .refine((e) => e.kind === "resolution" || e.motivated_by.length === 0, { error: ENTRY_REFINE_MESSAGES.motivatedBy, path: ["motivated_by"] })
   .refine((e) => (e.kind !== "rule" && e.kind !== "note") || e.reading.applies_when !== null, {
-    message: ENTRY_REFINE_MESSAGES.appliesWhen,
+    error: ENTRY_REFINE_MESSAGES.appliesWhen,
     path: ["reading", "applies_when"],
   });
 export type ExtractedEntry = z.infer<typeof ExtractedEntry>;

@@ -59,8 +59,8 @@ const hidden = (reason: string): boolean =>
 export const AskReason = z
   .string()
   .trim()
-  .refine((reason) => !hidden(reason), { message: "reason holds an invisible, control or bidi character" })
-  .refine((reason) => Array.from(reason).length >= 10 && Array.from(reason).length <= 300, { message: "reason needs 10 to 300 characters" });
+  .refine((reason) => !hidden(reason), { error: "reason holds an invisible, control or bidi character" })
+  .refine((reason) => Array.from(reason).length >= 10 && Array.from(reason).length <= 300, { error: "reason needs 10 to 300 characters" });
 
 /** The answer of `rule_ask_operator` (§17.6): the open ask, new or the one already open (`existing`), and where a person decides. */
 export const AskOut = z

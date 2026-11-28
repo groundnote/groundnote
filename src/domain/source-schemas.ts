@@ -45,7 +45,7 @@ export const AttachmentIn = z
   })
   .strict()
   .refine((a) => (a.text === null) === (a.text_origin === null), {
-    message: "text and text_origin must both be set or both be null",
+    error: "text and text_origin must both be set or both be null",
     path: ["text_origin"],
   });
 

@@ -67,7 +67,7 @@ export const ExtractionConfig = z
     kinds: z
       .array(z.enum(ENTRY_KINDS))
       .min(1)
-      .refine((kinds) => new Set(kinds).size === kinds.length, { message: "kinds must be unique" })
+      .refine((kinds) => new Set(kinds).size === kinds.length, { error: "kinds must be unique" })
       .default([...ENTRY_KINDS])
       .meta({ description: "Entry kinds the extraction may propose; unique." }),
     /**
@@ -98,17 +98,17 @@ export const ExtractionConfig = z
     }),
   })
   .strict()
-  .refine((e) => !e.enabled || e.model !== undefined, { message: "extraction-needs-model", path: ["model"] })
+  .refine((e) => !e.enabled || e.model !== undefined, { error: "extraction-needs-model", path: ["model"] })
   .refine((e) => !e.enabled || e.model === undefined || priceOf(e) !== undefined, {
-    message: "extraction-needs-price",
+    error: "extraction-needs-price",
     path: ["price"],
   })
   .refine((e) => !e.enabled || e.runner === "external" || e.api_key_env !== undefined, {
-    message: "extraction-internal-needs-key",
+    error: "extraction-internal-needs-key",
     path: ["api_key_env"],
   })
   .refine((e) => !e.enabled || e.runner === "external" || e.price !== undefined, {
-    message: "extraction-internal-needs-price",
+    error: "extraction-internal-needs-price",
     path: ["price"],
   });
 export type ExtractionConfig = z.infer<typeof ExtractionConfig>;

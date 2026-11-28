@@ -65,7 +65,7 @@ export const LEASE_EXPIRED = "lease-expired";
 export const BackfillRequest = z
   .object({ expired: z.boolean().optional(), cut: z.boolean().optional(), dry_run: z.boolean().optional() })
   .strict()
-  .refine((b) => !(b.cut === true && b.expired === true), { message: "cut-without-expired", path: ["expired"] });
+  .refine((b) => !(b.cut === true && b.expired === true), { error: "cut-without-expired", path: ["expired"] });
 export type BackfillRequest = z.infer<typeof BackfillRequest>;
 
 const Count = z.number().int().min(0);

@@ -41,7 +41,7 @@ const JamieFeeder = z
     default_scope: z.string().optional().meta({ description: "Scope for meetings without a matching tag; without it they stay `unrouted`." }),
     link_template: z
       .string()
-      .refine(isLinkTemplate, { message: "feeder-link-template-invalid" })
+      .refine(isLinkTemplate, { error: "feeder-link-template-invalid" })
       .optional()
       .meta({ description: "`https` link to a meeting with `{id}` outside the host; without it a meeting source has no link." }),
   })
@@ -169,7 +169,7 @@ const PaperlessFeeder = z
     kind: z.literal("paperless").meta({
       description: "Texts of scanned documents from Paperless-ngx, for attachments that carry `external: paperless:<n>`.",
     }),
-    base_url: z.string().refine(isServiceUrl, { message: "feeder-base-url-invalid" }).meta({
+    base_url: z.string().refine(isServiceUrl, { error: "feeder-base-url-invalid" }).meta({
       description: "Paperless-ngx URL: `https`, or `http` to a loopback host, without credentials, query or fragment.",
     }),
     scopes: z.array(z.string()).min(1).max(100).meta({ description: "Configured scopes whose attachments may get texts from Paperless." }),

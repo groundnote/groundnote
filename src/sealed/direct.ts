@@ -88,8 +88,8 @@ const PRIVATE_ONLY = "must be a private interface address";
 export const DirectListen = z
   .string()
   .max(64)
-  .refine((value) => listenParts(value) !== null, { message: FORM, abort: true })
-  .refine(privateParts, { message: PRIVATE_ONLY });
+  .refine((value) => listenParts(value) !== null, { error: FORM, abort: true })
+  .refine(privateParts, { error: PRIVATE_ONLY });
 
 export function directListenParts(value: string): { host: string; port: number } {
   const parts = listenParts(value);
@@ -104,8 +104,8 @@ export const DirectUrl = z
   .refine((value) => {
     const match = /^http:\/\/(.+)$/.exec(value);
     return match?.[1] !== undefined && listenParts(match[1]) !== null;
-  }, { message: "must be http://<ip>:<port> without path", abort: true })
-  .refine((value) => privateParts(value.slice("http://".length)), { message: PRIVATE_ONLY });
+  }, { error: "must be http://<ip>:<port> without path", abort: true })
+  .refine((value) => privateParts(value.slice("http://".length)), { error: PRIVATE_ONLY });
 
 /**
  * The signer's own file of holder addresses, `<config dir>/sealed-signer/<instance>/direct.json` (0600 in 0700 levels):
@@ -114,7 +114,7 @@ export const DirectUrl = z
 export const DirectAddresses = z
   .object({ v: z.literal(1), holders: z.array(z.object({ holder: HolderId, url: DirectUrl }).strict()).max(64) })
   .strict()
-  .refine((file) => new Set(file.holders.map((entry) => entry.holder)).size === file.holders.length, { message: "a holder is named twice" });
+  .refine((file) => new Set(file.holders.map((entry) => entry.holder)).size === file.holders.length, { error: "a holder is named twice" });
 export type DirectAddresses = z.infer<typeof DirectAddresses>;
 
 /**

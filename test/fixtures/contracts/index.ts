@@ -44,7 +44,7 @@ export const InjectionFixture = z
     expect: z.literal("person"),
   })
   .strict()
-  .refine((f) => f.text.includes(f.instruction), { message: "instruction is part of the text", path: ["instruction"] });
+  .refine((f) => f.text.includes(f.instruction), { error: "instruction is part of the text", path: ["instruction"] });
 export type InjectionFixture = z.infer<typeof InjectionFixture>;
 
 /** Every file holding a `FixtureSet`, so a wrong path is a compile error. */

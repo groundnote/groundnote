@@ -52,7 +52,7 @@ export const ResolutionCase = z
     deterministic: z.boolean(),
   })
   .strict()
-  .refine((c) => !c.deterministic || c.entity !== null, { message: "a deterministic case names its entity", path: ["entity"] });
+  .refine((c) => !c.deterministic || c.entity !== null, { error: "a deterministic case names its entity", path: ["entity"] });
 export type ResolutionCase = z.infer<typeof ResolutionCase>;
 
 export const PageCase = z.object({ id: CaseId, entity: EntityRef, expected: z.array(EntryRef).min(1).max(200) }).strict();

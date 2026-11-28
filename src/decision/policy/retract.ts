@@ -18,8 +18,8 @@ export const RetractRequest = z
       .string()
       .min(1)
       .max(1000)
-      .refine((reason) => !reason.startsWith("attest:"), { message: "reason must not start with attest:" })
-      .refine((reason) => !reason.trimStart().startsWith("discard-policy:"), { message: "reason must not start with discard-policy:" }),
+      .refine((reason) => !reason.startsWith("attest:"), { error: "reason must not start with attest:" })
+      .refine((reason) => !reason.trimStart().startsWith("discard-policy:"), { error: "reason must not start with discard-policy:" }),
   })
   .strict();
 export type RetractRequest = z.infer<typeof RetractRequest>;

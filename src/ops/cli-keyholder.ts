@@ -63,7 +63,7 @@ function scopedRelease(text: string): boolean {
 const Unreported = z
   .object({
     count: z.number().int().min(0),
-    releases: z.array(z.string().refine(scopedRelease, { message: "must be <scope>/<release id>" })).max(10),
+    releases: z.array(z.string().refine(scopedRelease, { error: "must be <scope>/<release id>" })).max(10),
     unreadable: z.array(z.object({ scope: ScopeName, reason: z.string() }).strict()),
   })
   .strict();

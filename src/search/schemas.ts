@@ -48,10 +48,10 @@ interface SearchChecked {
 function withSearchChecks<T extends z.ZodType<SearchChecked>>(schema: T): T {
   return schema
     .refine((r) => r.text !== undefined || (r.terms?.length ?? 0) > 0, {
-      message: "text or terms is required",
+      error: "text or terms is required",
     })
     .refine((r) => r.entity === undefined || (new Set(r.scopes).size === 1 && scopeOfEntityId(r.entity) === r.scopes[0]), {
-      message: "entity needs exactly one scope, the entity's own",
+      error: "entity needs exactly one scope, the entity's own",
       path: ["entity"],
     });
 }
@@ -366,6 +366,6 @@ export const FeedbackRequest = z
   })
   .strict()
   .refine((f) => f.bundles.length + f.missing.length > 0, {
-    message: "bundles or missing must not be empty",
+    error: "bundles or missing must not be empty",
   });
 export type FeedbackRequest = z.infer<typeof FeedbackRequest>;

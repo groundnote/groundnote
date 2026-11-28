@@ -29,7 +29,7 @@ function canonicalEnd(value: string): string {
 
 export const Endpoint = z
   .string()
-  .refine((value) => ENDPOINT.test(canonicalEnd(value)), { message: "must be a rule, source, attachment or entity ref" })
+  .refine((value) => ENDPOINT.test(canonicalEnd(value)), { error: "must be a rule, source, attachment or entity ref" })
   .transform(canonicalEnd);
 export const ProposableType = z.enum(PROPOSABLE_TYPES);
 export const LinkType = z.enum(LINK_TYPES);
@@ -94,7 +94,7 @@ export const TreeInput = z
     page: Page,
   })
   .strict()
-  .refine((t) => (t.id === undefined) !== (t.scope === undefined), { message: "give exactly one of id and scope" });
+  .refine((t) => (t.id === undefined) !== (t.scope === undefined), { error: "give exactly one of id and scope" });
 
 export const PathInput = z.object({ id: EntityId }).strict();
 
