@@ -248,13 +248,20 @@ describe("the check before quoting (D408)", () => {
     const port: PassageCheck = {
       limit: 2,
       timeoutMs: 200,
-      // Like the real check: it settles at the abort and answers a moment later, after its own bookkeeping.
+      // Like the real check: it settles at the abort and answers after its own bookkeeping, a chain of awaits rather
+      // than a timer, so its answer never depends on how the timers of a loaded runner come due.
       check: (heads, signal) =>
         new Promise((resolve) => {
           const answer = (): void => {
             resolve(heads.map((_h, i) => (i === 0 ? { state: "checked", checked_at: CHECKED_AT } : { state: "failed", reason: "timeout" })));
           };
-          signal.addEventListener("abort", () => setTimeout(answer, 0), { once: true });
+          signal.addEventListener(
+            "abort",
+            () => {
+              queueMicrotask(answer);
+            },
+            { once: true },
+          );
         }),
     };
     const r = await run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port) });

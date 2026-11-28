@@ -575,14 +575,21 @@ const NO_CHECK: StageState = Object.freeze({ state: "off", duration_ms: null, re
  */
 const CHECK_GRACE_MS = 100;
 
-/** Resolves to `timeout` for every head once `signal` aborts, so a port that ignores its own cannot hold the answer. */
+/**
+ * Resolves to `timeout` for every head {@link CHECK_GRACE_MS} after `signal` aborts, so a port that ignores its own
+ * cannot hold the answer. The grace starts at the abort: a deadline of its own fell due in the same timer pass as
+ * the port's once the event loop stalled past both, and could run first and overtake the port's answer.
+ */
 function untilAborted(signal: AbortSignal, heads: number): Promise<PassageCheckResult[]> {
   return new Promise((resolve) => {
     const done = (): void => {
       resolve(Array.from({ length: heads }, () => ({ state: "failed", reason: "timeout" }) as const));
     };
-    if (signal.aborted) done();
-    else signal.addEventListener("abort", done, { once: true });
+    const grace = (): void => {
+      setTimeout(done, CHECK_GRACE_MS);
+    };
+    if (signal.aborted) grace();
+    else signal.addEventListener("abort", grace, { once: true });
   });
 }
 
@@ -617,7 +624,7 @@ async function runCheck(output: SearchOutput, monotonic: () => number, scopes: r
   const heads = asked.map((h) => ({ scope: h.scope, sourceId: h.passage.hit.sourceId, feeder: (h.db.prepare("SELECT feeder FROM source WHERE id = ?").pluck().get(h.passage.hit.sourceId) as string | undefined) ?? "" }));
   const started = monotonic();
   const signal = AbortSignal.timeout(port.timeoutMs);
-  const answered = heads.length === 0 ? [] : await Promise.race([port.check(heads, signal), untilAborted(AbortSignal.timeout(port.timeoutMs + CHECK_GRACE_MS), heads.length)]);
+  const answered = heads.length === 0 ? [] : await Promise.race([port.check(heads, signal), untilAborted(signal, heads.length)]);
   const results = heads.map((_h, i): PassageCheckResult => answered[i] ?? { state: "failed", reason: "internal" });
   const durationMs = Math.round(monotonic() - started);
   const states = new Map<string, PassageCheckState>(passages.map((h) => [passageKey(h.scope, h.passage.hit.sourceId), { state: "unchecked", reason: "beyond-limit" }]));
