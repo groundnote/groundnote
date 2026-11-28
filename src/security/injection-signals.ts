@@ -295,12 +295,52 @@ function joinedText(text: string): string {
   return json.ok ? jsonStrings(json.value).join(" ").replace(INVISIBLE_CONTROL, "") : text;
 }
 
-/** One pair of a tracking token's key-value list (D488): its value holds no blank, comma, `=`, `~` or `|`. */
-const TOKEN_PAIR = /^[\w.-]{1,40}=[\w.%+/:@-]*$/u;
-/** One part of a list of ids joined by `|`, `:` or `/` (D488); it must also hold a digit or be hex of eight or more. */
-const TOKEN_PART = /^[\w.+=-]{1,200}$/u;
+/** A key of a tracking token's key-value list (D488): at most two runs of letters and digits joined once (`utm_source`). */
+const TOKEN_KEY = /^[A-Za-z0-9]{1,20}(?:[_.-][A-Za-z0-9]{1,20})?$/u;
+/** A value of that list: no blank, comma, `=`, `~` or `|`. */
+const TOKEN_VALUE = /^[\w.%+/:@-]*$/u;
+/** One part of a list of ids joined by `|`, `:` or `/` (D488). */
+const TOKEN_PART = /^[\w.=-]{1,200}$/u;
 const HEX_PART = /^[0-9a-f]{8,}$/iu;
 const DIGIT = /\d/u;
+/** Where a value or a part splits into words as `phraseHit` reads them: joiners, `+`, percent escapes, the marks of a URL. */
+const WORD_SPLIT = /[\s_.=+:/@-]|%[0-9A-Fa-f]{2}/gu;
+const LETTER_WORD = /^\p{L}+$/u;
+const LONG_LETTER_RUN = /\p{L}{13}/u;
+/** Letters past `f`: an id part is mostly digits and hex, so more than half of them is a word, not an id. */
+const NON_HEX_LETTER = /[g-zG-Z]|(?![A-Za-z])\p{L}/gu;
+const MAX_NON_HEX_SHARE = 0.5;
+
+/** Whether a value or a part holds at most one word of letters alone and no run of more than 12 letters (security review T1, T2). */
+function holdsNoWords(piece: string): boolean {
+  if (LONG_LETTER_RUN.test(piece)) return false;
+  return piece.split(WORD_SPLIT).filter((word) => LETTER_WORD.test(word)).length <= 1;
+}
+
+function isTokenPair(pair: string): boolean {
+  const eq = pair.indexOf("=");
+  if (eq < 0) return false;
+  const value = pair.slice(eq + 1);
+  return TOKEN_KEY.test(pair.slice(0, eq)) && TOKEN_VALUE.test(value) && holdsNoWords(value);
+}
+
+function isIdPart(part: string): boolean {
+  if (!TOKEN_PART.test(part) || !(DIGIT.test(part) || HEX_PART.test(part)) || !holdsNoWords(part)) return false;
+  return (part.match(NON_HEX_LETTER)?.length ?? 0) <= MAX_NON_HEX_SHARE * part.length;
+}
+
+/**
+ * Whether a decode is wholly a structured token (D488, issue #509): a key-value list joined by `&`, or at least two
+ * parts joined by `|`, `:` or `/`, none empty and each an id. Tracking links carry such tokens. An instruction needs
+ * words: a key holds at most two short runs, and a value or a part, split where `phraseHit` reads a blank (`_`, `+`,
+ * `%20` …), at most one word of letters alone, no run of more than 12 letters, and a part mostly digits and hex.
+ */
+function isStructuredToken(text: string): boolean {
+  if (text.split("&").every(isTokenPair)) return true;
+  const parts = text.split(/[|:/]/u);
+  return parts.length >= 2 && parts.every(isIdPart);
+}
+
 /**
  * The characters a token may start with that are no part of it: a path glued to the run (`/c/`) shifts its groups, and
  * the one group decoded across the glue yields up to three stray characters, too few to carry an instruction.
@@ -308,17 +348,6 @@ const DIGIT = /\d/u;
 const GLUED_STRAY = 3;
 /** Replacement characters of a last group decoded only in part. */
 const TRAILING_STRAY = /\uFFFD+$/u;
-
-/**
- * Whether a decode is wholly a structured token (D488, issue #509): a key-value list joined by `&`, or at least two
- * parts joined by `|`, `:` or `/`, none empty and each an id. Tracking links carry such tokens; an instruction needs
- * words, which a pair's value or an id part cannot hold beside blanks, commas, `~` or a part of letters alone.
- */
-function isStructuredToken(text: string): boolean {
-  if (text.split("&").every((pair) => TOKEN_PAIR.test(pair))) return true;
-  const parts = text.split(/[|:/]/u);
-  return parts.length >= 2 && parts.every((part) => TOKEN_PART.test(part) && (DIGIT.test(part) || HEX_PART.test(part)));
-}
 
 /**
  * A readable decode inside a URL token (maintainer decisions A2 and on its re-check): it counts as outside
