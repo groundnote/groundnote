@@ -52,9 +52,34 @@ export function recordRejudge(
   );
 }
 
-/** Judge calls of the rejudge in this scope file since `since` (an instant): what its daily limit counts. */
+/**
+ * The final answers on `from` for the proposed copy `to` of the same text (D489): a held copy of the approval rerun
+ * changes no word of statement or quote, so the answer stays final for the copy and `quote-support` stays lifted where
+ * it was. Each row keeps its judge's time; `rejudgedSince` counts a carried answer once.
+ */
+export function carryRejudge(db: Db, ruleId: string, from: number, to: number): void {
+  db.prepare(
+    `INSERT INTO quote_rejudge (rule_id, rule_version, source_version, window_from, verdict, judged_at)
+     SELECT rule_id, ?, source_version, window_from, verdict, judged_at FROM quote_rejudge
+      WHERE rule_id = ? AND rule_version = ? AND verdict <> 'failed' ORDER BY seq`,
+  ).run(to, ruleId, from);
+}
+
+/**
+ * Judge calls of the rejudge in this scope file since `since` (an instant): what its daily limit counts. An answer
+ * carried to a held copy (`carryRejudge`) repeats one of an earlier version of the rule to the time, so it is no call.
+ */
 export function rejudgedSince(db: Db, since: Date): number {
-  return (db.prepare("SELECT count(*) AS n FROM quote_rejudge WHERE judged_at >= ?").get(since.toISOString()) as { n: number }).n;
+  return (
+    db
+      .prepare(
+        `SELECT count(*) AS n FROM quote_rejudge q WHERE q.judged_at >= ?
+            AND NOT EXISTS (SELECT 1 FROM quote_rejudge o WHERE o.rule_id = q.rule_id AND o.rule_version < q.rule_version
+                              AND o.source_version = q.source_version AND o.window_from = q.window_from AND o.verdict = q.verdict
+                              AND o.judged_at = q.judged_at)`,
+      )
+      .get(since.toISOString()) as { n: number }
+  ).n;
 }
 
 export interface RejudgeRun {

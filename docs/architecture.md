@@ -10785,7 +10785,11 @@ confirmed the head (fail closed, R10).
 
 **Default view (D445).** Without `include_proposals` a search shows proposals, except those held for a person: a
 proposal whose newest classification up to its version raised `injection` or `secret` (`HELD_EXCEPTIONS`, a list, not
-derived: text that tries to steer the reader and credentials never reach a model; E-008 item 1, 2026-11-18), a proposal
+derived: text that tries to steer the reader and credentials never reach a model; E-008 item 1, 2026-11-18; since D489
+an `injection` whose stored detector hits are all `encoded-payload` in the body of the source, `excerpt`, `window` or an
+`attachment:<n>`, does not hold: the body never reaches a reader through the proposal, while the same signal in the
+statement, the quote or another field of the proposal, in the title or the sender, every other signal anywhere, and an
+`injection` without a stored hit still hold; it stays a mandatory exception for the approval page), a proposal
 without any classification up to its version (fail closed: only the classification finds `injection` and `secret`, so
 one waiting for `settle`, D414, or replaced while it waited stays held until it is classified), a replaced proposal
 (`proposal_replaced`, D393, D410: it left the queues for its successor, as `open_proposal` says), and a head whose newest

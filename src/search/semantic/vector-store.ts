@@ -117,6 +117,20 @@ export function writeVectors(db: Db, rows: readonly VectorRow[], now: Date): { w
   return result;
 }
 
+/**
+ * The embedding of version `from` for the proposed copy `to` of the same text (D489): the held copy of the approval
+ * rerun keeps every field `embeddingText` reads, so its vector is the same and stage b finds it without a new
+ * embedding. Older rows of the rule go, as in `writeVectors`.
+ */
+export function carryVectors(db: Db, seq: number, from: number, to: number): void {
+  db.prepare(
+    `INSERT INTO vec_rule (seq, version, model, dims, text_sha256, vector, embedded_at)
+     SELECT seq, ?, model, dims, text_sha256, vector, embedded_at FROM vec_rule WHERE seq = ? AND version = ?`,
+  ).run(to, seq, from);
+  db.prepare("DELETE FROM vec_rule WHERE seq = ? AND version < ?").run(seq, to);
+  invalidateVectors(db);
+}
+
 interface StoredKey {
   model: string | null;
   dims: number | null;

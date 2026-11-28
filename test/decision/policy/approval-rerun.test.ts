@@ -13,7 +13,8 @@ import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { jsonLogger } from "../../../src/log.js";
 import { dismissAsk, openAsk } from "../../../src/trust/asks.js";
-import { basisOf } from "../../../src/trust/level.js";
+import { basisOf, heldFromDefaultView } from "../../../src/trust/level.js";
+import { quoteSupportLifted, recordRejudge, rejudgedSince } from "../../../src/domain/quote-rejudge.js";
 import { ApprovalRerunAnswer } from "../../../src/trust/rerun-schemas.js";
 import type { QualityGatePort } from "../../../src/contracts/ports.js";
 import type { ReleaseLinks } from "../../../src/domain/release-links.js";
@@ -346,7 +347,7 @@ describe("approval rerun: the held proposals' current reasons (#404 way B, D464)
   const RED: QualityGatePort = { isBlocked: () => false, adoptionPaused: () => true, proactivePaused: () => false, red: () => [] };
 
   /** A commitment with a due date whose stored classification is an older ruleset's: held as `uncertain` for a digit run. */
-  function heldUnderOldRuleset(s: Scope): string {
+  function heldUnderOldRuleset(s: Scope, stored: { exceptions?: string; patterns?: string; detector?: string } = {}): string {
     const debtor = `entity/${seedEntity(s.db, { name: "Lager Nord", type: "department" })}`;
     const id = addRule(s.db, {
       status: "proposed",
@@ -373,6 +374,7 @@ describe("approval rerun: the held proposals' current reasons (#404 way B, D464)
       reasons: '["exception:uncertain"]',
       basis: "exception:uncertain",
       classified_at: NOW.toISOString(),
+      ...stored,
     });
     return id;
   }
@@ -388,12 +390,87 @@ describe("approval rerun: the held proposals' current reasons (#404 way B, D464)
     expect(dry.held_exceptions).toEqual({});
     expect(dry.held_without_exception).toBe(1);
     expect(dry.held_patterns).toEqual({ "due@P": 1 });
-    // The stored classification keeps the old reasons until the version is stored again (Weg A is not built).
+    // D489: the held proposal gets a copy with the current classification, outcome review, and no adoption.
     rerun(s, approval("autonomous"));
-    expect(s.db.prepare("SELECT exceptions FROM classification WHERE rule_id = ?").pluck().all(old)).toEqual(['["uncertain"]']);
+    expect(s.db.prepare("SELECT version, exceptions, outcome FROM classification WHERE rule_id = ? ORDER BY id").all(old)).toEqual([
+      { version: 1, exceptions: '["uncertain"]', outcome: "review" },
+      { version: 2, exceptions: "[]", outcome: "review" },
+    ]);
+    expect(s.db.prepare("SELECT version, status, reason FROM current_version WHERE rule_id = ?").get(old)).toEqual({ version: 2, status: "proposed", reason: "policy-rerun:reclassify" });
+    expect(s.db.prepare("SELECT count(*) FROM decision WHERE rule_id = ?").pluck().get(old)).toBe(0);
   });
 
-  it("the counts add up to held, ids and numbers only; the real run counts the same and writes nothing more", () => {
+  it("D489: a held copy is written once; a second run with the same classification writes nothing", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s);
+    s.db.prepare("INSERT INTO quote_supported (rule_id, rule_version, source_version, judged_at) VALUES (?, 1, 1, ?)").run(old, NOW.toISOString());
+    rerun(s, approval("autonomous"));
+    const after = allCounts(s.db);
+    rerun(s, approval("autonomous"));
+    expect(allCounts(s.db)).toEqual({ ...after, approval_rerun: (after.approval_rerun ?? 0) + 1 });
+    // The judge's verdict on the same text goes with the copy, so the trust grounds still read it.
+    expect(s.db.prepare("SELECT rule_version, source_version FROM quote_supported WHERE rule_id = ? ORDER BY rule_version").all(old)).toEqual([
+      { rule_version: 1, source_version: 1 },
+      { rule_version: 2, source_version: 1 },
+    ]);
+  });
+
+  it("D489: the dry run writes no held copy", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s);
+    const before = allCounts(s.db);
+    rerun(s, approval("autonomous"), { dryRun: true });
+    expect(allCounts(s.db)).toEqual(before);
+    expect(s.db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(old)).toBe(1);
+  });
+
+  it("D489: a person's dismissed ask keeps the stored classification as the person saw it", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s);
+    const asked = openAsk(s.db, { ruleId: old, version: 1, askedBy: "agent:1", kind: "agent", reason: "Brauche die Regel für das Angebot", now: NOW, zone: "Europe/Berlin" });
+    if (!asked.ok) throw new Error(JSON.stringify(asked.refusal));
+    expect(dismissAsk(s.db, asked.ask.id, "person:anna@example.org", NOW.toISOString())).toBe(true);
+    rerun(s, approval("autonomous"));
+    expect(s.db.prepare("SELECT count(*) FROM classification WHERE rule_id = ?").pluck().get(old)).toBe(1);
+    expect(dismissedByPerson(s.db, old)).toBe(true);
+  });
+
+  it("D489, review R1: a quote-support the rejudge lifted stays lifted on the copy, and a second run writes no copy", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s, { exceptions: '["quote-support","uncertain"]' });
+    recordRejudge(s.db, { ruleId: old, ruleVersion: 1, sourceVersion: 1, windowFrom: "excerpt", verdict: "supported", at: NOW });
+    expect(quoteSupportLifted(s.db, old)).toBe(true);
+    rerun(s, approval("autonomous"));
+    expect(quoteSupportLifted(s.db, old)).toBe(true);
+    expect(s.db.prepare("SELECT version, exceptions FROM classification WHERE rule_id = ? ORDER BY id").all(old)).toEqual([
+      { version: 1, exceptions: '["quote-support","uncertain"]' },
+      { version: 2, exceptions: "[]" },
+    ]);
+    // The carried answer is no judge call: the rejudge's daily limit counts it once.
+    expect(rejudgedSince(s.db, new Date(NOW.getTime() - 1000))).toBe(1);
+    rerun(s, approval("autonomous"));
+    expect(s.db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(old)).toBe(2);
+  });
+
+  it("D489, review R2: the copy keeps the embedding of the same text and its search rows", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s);
+    const seq = s.db.prepare("SELECT seq FROM rule WHERE id = ?").pluck().get(old) as number;
+    s.db.prepare("INSERT INTO vec_rule (seq, version, model, dims, text_sha256, vector, embedded_at) VALUES (?, 1, 'm', 2, ?, ?, ?)").run(seq, "a".repeat(64), Buffer.alloc(8), NOW.toISOString());
+    rerun(s, approval("autonomous"));
+    expect(s.db.prepare("SELECT version, model, dims, text_sha256 FROM vec_rule WHERE seq = ?").all(seq)).toEqual([{ version: 2, model: "m", dims: 2, text_sha256: "a".repeat(64) }]);
+    expect(s.db.prepare("SELECT count(*) FROM rule_fts WHERE rowid = ?").pluck().get(seq)).toBe(1);
+  });
+
+  it("D489, review R4: a proposal held for injection under the old classification is in the default view after the rerun", () => {
+    const s = scope();
+    const old = heldUnderOldRuleset(s, { exceptions: '["injection"]', patterns: "[]", detector: '["exfiltration@excerpt"]' });
+    expect(heldFromDefaultView(s.db, old, 1)).toBe(true);
+    rerun(s, approval("autonomous"));
+    expect(heldFromDefaultView(s.db, old, 2)).toBe(false);
+  });
+
+  it("the counts add up to held, ids and numbers only; the real run counts the same and writes only the held copy of D489", () => {
     const s = scope();
     backlog(s);
     heldUnderOldRuleset(s);
@@ -410,7 +487,8 @@ describe("approval rerun: the held proposals' current reasons (#404 way B, D464)
     for (const id of Object.keys(dry.held_patterns)) expect(id).toMatch(/^[a-z0-9:@-]+$/i);
     const real = rerun(s, approval("autonomous"));
     expect({ ...dry, run: real.run, dry_run: false }).toEqual(real);
-    expect(s.db.prepare("SELECT count(*) FROM rule_version WHERE reason = 'policy-rerun:reclassify'").pluck().get()).toBe(2);
+    // Two adoptions and the held copy of the proposal classified under the old ruleset (D489).
+    expect(s.db.prepare("SELECT count(*) FROM rule_version WHERE reason = 'policy-rerun:reclassify'").pluck().get()).toBe(3);
   });
 
   it("every exception of one proposal counts, not only the first", () => {

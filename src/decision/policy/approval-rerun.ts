@@ -10,7 +10,7 @@ import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys, type DoubtSites } from "
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
-import { adoptOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
+import { adoptOn, holdOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
 
 /** The reason of the rerun's proposed copies (scope 0066); only this file names it outside the migrations. */
 const RERUN_REASON = "policy-rerun:reclassify";
@@ -34,9 +34,11 @@ class DryRunDone extends Error {
  * The approval rerun (docs/approval-modes.md §2, third exception, D455): every open proposal of the page that was never
  * decided is classified again at its current version under the scope's current settings. The trust grounds are asked
  * first, exactly as the trust follow-up does (`rerunOne`); where none holds, the rows of `resolve()` decide, a person's
- * dismissed ask included. Only an outcome `auto` writes: the proposed copy `policy-rerun:reclassify`, its classification,
- * `adopt()` and the run's `approval_rerun_adoption` row. A dry run reads the same page in one transaction and rolls it
- * back, the process log silent, so its answer is what the real run of the page would adopt.
+ * dismissed ask included. An outcome `auto` writes the proposed copy `policy-rerun:reclassify`, its classification,
+ * `adopt()` and the run's `approval_rerun_adoption` row. A proposal the rows hold gets such a copy with its classification
+ * and no adoption where the classification changed (`holdOn`, D489), never after a person's dismissed ask. A dry run reads
+ * the same page in one transaction and rolls it back, the process log silent, so its answer is what the real run of the
+ * page would adopt.
  */
 export function rerunApproval(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
   if (!request.dryRun) return page(db, scope, context, request);
@@ -132,8 +134,8 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
 
 /**
  * The held proposal's reasons under the current ruleset (D464): every exception and pattern id of the classification this
- * page computed, which a held proposal never stores, so its stored classification and the approval page keep the reasons
- * of the version's own classification. Ids and counts only, never text.
+ * page computed. The real run stores it only as a held copy where it changed and `byMode` reached it (D489), so the counts
+ * may name reasons the stored classification does not. Ids and counts only, never text.
  */
 function countCurrent(answer: ApprovalRerunAnswer, classification: Classification): void {
   if (classification.exceptions.length === 0) answer.held_without_exception += 1;
@@ -225,7 +227,12 @@ function byMode(db: Db, scope: string, context: TrustRerunContext, notes: Resolv
     otherwise: (row, classification, ground): RerunOutcome => {
       if (everDismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
       const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes, ground });
-      if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis] };
+      if (resolution.outcome !== "auto") {
+        // The default view reads the newest stored classification (§17.2): without it a proposal that lost `injection`
+        // stays held for a person although nothing about it is adopted.
+        holdOn(db, row, classification, resolution, context, RERUN_REASON);
+        return { ref: null, reasons: [resolution.basis] };
+      }
       // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.
       if (resolution.mode === "manual" || (sourceKindOf(row.source_id) ?? "manual") === "manual") throw new Error("auto outcome without a mode or a source");
       const adoption = adoptOn(db, row, classification, resolution, context, RERUN_REASON);

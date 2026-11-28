@@ -131,10 +131,19 @@ condition 1a): whoever can edit a chat or a page must not undo the person's no (
 The selection is the trust follow-up's (`openProposals`): open in the sense of every queue (not expired, not replaced),
 never anything but `proposed`, no `decision` row of any kind, not waiting for the judge, no `supersedes`, not redacted;
 at most 200 in `rule.seq` after `after`, with `next_after`. Per proposal, in one transaction, it asks the grounds first,
-exactly as `rerunTrust` (`rerunOne`); where none holds, rows 2b to 6 decide. Only an outcome `auto` writes: a `proposed`
+exactly as `rerunTrust` (`rerunOne`); where none holds, rows 2b to 6 decide. An outcome `auto` writes a `proposed`
 copy with reason `policy-rerun:reclassify` by `policy@<ruleset>` (one classification per version, scope 0066), its
-`classification` row, `adopt()` and an `approval_rerun_adoption` row; a `review` outcome writes nothing, the proposal
-keeps its classification and stays in its queue. Mandatory exceptions that no later classification can compute again
+`classification` row, `adopt()` and an `approval_rerun_adoption` row. A `review` outcome adopts nothing and the proposal
+stays in its queue; where its classification under the current ruleset differs from the newest stored one in classes,
+exceptions, patterns, detector or sender, the rerun writes the same `proposed` copy with that classification (outcome
+`review`, no decision, no adoption row) and carries to the copy, whose text is the same, what is bound to the version:
+the quote judge's `supported`, the final answers of the approval rejudge (so a lifted `quote-support` stays lifted and
+no judge is asked again; the rejudge's daily limit counts a carried answer once) and the embedding of stage b; the
+search rows are rebuilt as for any new version (D489, `holdOn`); without a difference it writes nothing, so a daily run does not grow the file. A proposal a person dismissed
+an ask of (`ask-dismissed`) gets no copy: it keeps the classification the person saw, and a new current version would
+otherwise lift the dismissal for the grounds (§17.3 1a). A proposal the grounds carry but rows 2b to 6 hold, and the
+pair of `two-sources`, get no copy either: their classification is the pair's, or read beside a resolution of the
+ground. Mandatory exceptions that no later classification can compute again
 are kept from every earlier classification of the rule (`withKeptExceptions`, `src/decision/policy/classify.ts`):
 `quote-support`, raised once when the quote judge's verdict was settled, and `quality-gate`, raised while the gate held
 adoptions. `quote-support` falls away only while the newest answer of the approval rejudge (D470, below) for the rule's
@@ -145,17 +154,17 @@ answer has the same shape (`run: null`), so it names what the real run of the pa
 adoption earlier in the page turns into `contradiction` (`contra-overlap`). In mode `manual` only a ground adopts; the
 answer names the mode. A run that held proposals for the daily limit is run again from `after` 0 the next day: they
 lie before `next_after`.
-Held proposals keep their stored classification; the approval page and the stored reasons show the old reasons until
-the proposal is stored again; the current reasons are counted by `--dry-run` (D464, #404 way B). For every held proposal
-the answer counts the classification under the current ruleset that the page's resolution read (for a pair of
-`two-sources`, the pair's, with the partner excluded), which it never stores: `held_exceptions` per mandatory exception
+Since D489 a held proposal whose classification changed is stored again by the real run as above; the approval page and
+the default view (architecture.md §17.2) read the new reasons from then on. `--dry-run` counts the current reasons and
+writes nothing (D464, #404 way B). For every held proposal the answer counts the classification under the current
+ruleset that the page's resolution read (for a pair of `two-sources`, the pair's, with the partner excluded): `held_exceptions` per mandatory exception
 (every exception of a proposal, not only the first, so one proposal may count under several), `held_without_exception`
 for those whose classification raises no exception, and `held_patterns` per pattern id (`digit-run`, `foreign-letter`,
 `due@P` …). Ids and counts only, never text; a proposal adopted earlier in the page (`not-open`) counts in none. The
 held proposals counted under an `exception:*` basis of `held` plus `held_without_exception` equal the sum of `held`
 only without `not-open` and without an `ask-dismissed` proposal that raises an exception: the dismissal is read before
 the exceptions, so such a proposal counts in `held_exceptions` under the basis `ask-dismissed`. The real run answers the
-same counts and writes nothing more for them. Storing a classification per ruleset for held proposals (way A) is not built.
+same counts; beside them it writes only the held copies of D489.
 Beside them `held_doubt_sites` counts where the text doubts of that classification stand (D466), a measurement that
 decides nothing: for a held proposal whose classification raises `digit-run` or a doubt of script, marks or digit forms
 (§5.1), the page reads the request and the source facts that classification read (for a pair of `two-sources`, the

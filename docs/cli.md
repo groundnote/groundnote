@@ -338,8 +338,9 @@ when more remain, `next_after` is the `--after` of the next run. A run that held
 `next_after`. `--dry-run` reads the same page, stores nothing and
 logs nothing, and names what the real run would adopt: run it first. In mode `manual` only a trust ground adopts, and
 the answer says so.
-Held proposals keep their stored classification; the approval page and the stored reasons show the old reasons until
-the proposal is stored again; the current reasons are counted by `--dry-run` (D464). For the held proposals of the page
+A held proposal whose classification changed under the current ruleset is stored again by the real run as a proposed
+copy without adoption, except after a person's dismissed ask (D489); the approval page and the default view read the
+new reasons from then on. `--dry-run` counts them and stores nothing (D464). For the held proposals of the page
 the answer counts their reasons under the current ruleset: `held_exceptions` per mandatory exception (each exception of
 a proposal counts, so one proposal may count under several), `held_without_exception`, and `held_patterns` per pattern
 id; ids and counts only. `held_doubt_sites` counts where their text doubts stand (D466, approval-modes.md §2): the
