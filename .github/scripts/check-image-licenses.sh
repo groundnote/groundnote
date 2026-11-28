@@ -46,7 +46,7 @@ text_of() {
 accepted() {
   permissive "$1" && return 0
   if [ "${2:-}" = deb ]; then
-    printf '%s\n' "$deb_ids" | grep -q -x -F -e "$1" && return 0
+    grep -q -x -F -e "$1" <<<"$deb_ids" && return 0
   fi
   local text
   text="$(text_of "$1")"
@@ -75,7 +75,7 @@ while IFS=$'\t' read -r name expression kind; do
     continue
   fi
   ids="$(printf '%s\n' "$expression" | tr '()' '  ' | tr -s ' ' '\n' | sed '/^$/d' | grep -v -x -E 'AND|OR|WITH' || true)"
-  if ! printf '%s\n' "$expression" | grep -q -E ' (AND|WITH) '; then
+  if ! grep -q -E ' (AND|WITH) ' <<<"$expression"; then
     ok=1
     for id in $ids; do accepted "$id" "$kind" && ok=0; done
     [ "$ok" -eq 0 ] && continue
