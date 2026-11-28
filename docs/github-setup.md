@@ -132,7 +132,10 @@ Before the first release:
    Every action in the workflows is pinned to a commit SHA, so `all` does not run moving tags.
 2. After the first green run of `ci`, `dco` and `analyze` on a pull request (#507, 2026-11-28) they were
    added as required checks to `.github/rulesets/main.json`; `apply-public-settings.sh` runs again after its merge.
-3. Follow [releasing.md](releasing.md).
+3. Allow public packages in the organisation: Organization settings → Packages → Package creation, visibility
+   "Public". Without it, "Public" is disabled in the "Change package visibility" dialog of the package
+   (needed for [releasing.md](releasing.md#steps) step 6).
+4. Follow [releasing.md](releasing.md).
 
 ## Open points
 

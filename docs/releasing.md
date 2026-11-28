@@ -113,7 +113,8 @@ holds the image and the release page until a maintainer approves the run.
    there is no release. Only a digest from a release counts; never take one from a tag.
 6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
-   image label.
+   image label. If "Public" is disabled in the dialog, the organisation does not allow public
+   packages yet ([github-setup.md](github-setup.md#checklist), before the first release, step 3).
 7. Check the result:
 
    ```sh

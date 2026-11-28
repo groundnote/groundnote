@@ -131,9 +131,15 @@ architecture.md where the row says. `S=docs/konzepte/2026-11-10-tresor-bau`.
   names it as open. S2b needs the MacBook and stays open, named as residual since 2026-11-19 in
   [Security for operators](guide/security.md#sealed-store-what-stays-risky-on-the-host), with the interactive holder of
   a later release.
-- [ ] After the release, once: the image index digest of the real release checked with
-  `gh attestation verify` as in [releasing.md](releasing.md#checking-the-image-digest), and
-  `groundnote sealed manifest verify --expect` run against it on the production host.
+- [x] After the release, once: the image index digest of the real release checked with
+  `gh attestation verify` as in [releasing.md](releasing.md#checking-the-image-digest).
+  Done 2026-11-28: the digest `sha256:7e66c561f77dbe87606a302949f9186e2d45135a783fe459b1f45fd5a6a28e0d` of `v0.1.0`
+  (the one in the release notes and in `image-digest.txt`) verifies with exit 0, SLSA provenance v1 from
+  `release.yml@refs/tags/v0.1.0`.
+  Moved out of this list on 2026-11-28: `groundnote sealed manifest verify --expect` against that digest
+  ([host-integrity.md](guide/host-integrity.md)) follows once the production host runs the release image by its
+  digest. The host still runs a locally built image, so there is no release digest to compare yet; `verify` then runs
+  on the operator's own machine against the draft taken from the host.
 
 ## 3. Residual risks (§16) are named where an operator reads them
 
@@ -244,7 +250,7 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   built. Check: `rg -n -i "unreleased|unveröffentlicht|noch nicht veröffentlicht|no published image" README.md README.de.md site/src/content docs/guide llms.txt`
   finds nothing, and `rg -n -i "sealed" README.md` finds the Status section. Both hold on 2026-11-24 (#389 with
   `main` at `1b0967d7` merged in).
-- [ ] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
+- [x] **CHANGELOG.** Everything under `[Unreleased]` moves into `## [0.1.0] - YYYY-MM-DD`, and the
   older heading `## [0.1.0] - Unreleased` is merged into it, so `release-notes.sh` finds one dated
   section. Check: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0.
   Moved in #389 (2026-11-24): the entries are under `## [0.1.0] - YYYY-MM-DD`, with the date still literal, and an
@@ -255,6 +261,7 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   Again on 2026-11-26 on `70690d08`: exit 1 on the real file, exit 0 on a dated scratch copy; the notes are 99,285
   bytes, below GitHub's limit of 125,000 characters for a release body, so what comes under `[Unreleased]` until the
   day leaves about 25,000 for itself and the digest paragraph.
+  Done 2026-11-28: `.github/scripts/release-notes.sh 0.1.0` prints the notes and exits 0; the release `v0.1.0` carries them.
 - [x] **Versions.** `package.json` and `server.json` (`version`, the tag of
   `packages[0].identifier`) say `0.1.0`. Check: `jq -r .version package.json server.json` prints
   `0.1.0` twice, `jq -r '.packages[0].identifier' server.json` ends in `:0.1.0`. Both already say so (checked on `fb627718`,
@@ -263,10 +270,10 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   14:30:51 UTC was forwarded by the Email Routing rule `security` (literal match on that address, action forward)
   and logged as `delivered` at 14:30:53 UTC, SPF, DKIM and DMARC `pass` (Cloudflare Email Routing activity, read
   with a read-only token).
-- [ ] **SECURITY.md, private vulnerability reporting** is on once public
+- [x] **SECURITY.md, private vulnerability reporting** is on once public
   (`gh api repos/groundnote/groundnote/private-vulnerability-reporting --jq .enabled` → `true`; while the repository
-  is private the endpoint answers 404).
-- [ ] **No security issue goes public with the repository.** While the repository is private, repository security
+  is private the endpoint answers 404). Done 2026-11-28: the endpoint answers `true`.
+- [x] **No security issue goes public with the repository.** While the repository is private, repository security
   advisories are not available (the endpoint answers 404), so a security finding is tracked in an issue of this
   repository, which becomes public with it, closed or not. Before the repository goes public: the fix of issue #424
   is merged, and the issue is deleted or transferred to a private repository; once advisories work, an advisory
@@ -281,6 +288,8 @@ in the repository only) since 4j-4. Check per item: the guide named beside it ho
   gitleaks scan of "Test data and history" stands in for secret scanning, and nothing for code scanning; repository security advisories still answer 404. The
   repository still holds 17 issues, none opened since 2026-11-23, and #424 is still there (closed), so the box stays
   open until it is deleted or transferred.
+  Done 2026-11-28: the check fails with `Could not resolve to an issue or pull request with the number of 424`, so the
+  issue is gone from the repository.
 - [x] **Test data and history.** No real meeting, mail, name or customer data in the tree or in the
   history that becomes public (AGENTS.md). Check: a secret scan over the whole history
   (`gitleaks detect --log-opts=--all` or secret scanning after step 5.2) shows nothing, and the
@@ -306,25 +315,37 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
    from #476, which replaced #251; both pull requests show `CLOSED`, not merged, and `git merge-base --is-ancestor
    3df520ed origin/main` holds;
    §6 checked against it again the same day.
-2. [ ] Repository public; `.github/scripts/apply-public-settings.sh` run; the rulesets `main`,
+2. [x] Repository public; `.github/scripts/apply-public-settings.sh` run; the rulesets `main`,
    `release-tags` and `release-tag-creation`, the environment `release` with its reviewer and the
    tag rule `v*`, private vulnerability reporting and secret scanning with push protection are on.
-3. [ ] GitHub Actions enabled. The first run of `ci`, `dco` and `analyze` on a pull request is green;
+   Checked 2026-11-28: visibility `PUBLIC`; the three rulesets exist; the environment `release` has required
+   reviewers and a branch policy; `security_and_analysis` shows secret scanning and push protection `enabled`;
+   private vulnerability reporting answers `true`.
+3. [x] GitHub Actions enabled. The first run of `ci`, `dco` and `analyze` on a pull request is green;
    then the three are required checks in `.github/rulesets/main.json` and the script runs again.
+   Checked 2026-11-28: Actions are enabled; `ci`, `dco` and `analyze` are `SUCCESS` on #515 (merged 2026-11-28 at 20:24 UTC),
+   and they are the required checks since #507.
 4. [x] Pull request #106 (CI on the self-hosted notebook runners) is closed
    (`gh pr view 106 -R groundnote/groundnote --json state` → `CLOSED`): it was made for a
    private repository's billed minutes; a public repository runs on GitHub-hosted runners free, and
    a self-hosted runner must never take a public repository's pull requests.
    Done 2026-11-27: the command prints `{"state":"CLOSED"}`.
-5. [ ] The open Dependabot pull requests are merged or closed once CI runs
+5. [x] The open Dependabot pull requests are merged or closed once CI runs
    (`gh pr list -R groundnote/groundnote --author app/dependabot` prints nothing).
    Open 2026-11-27: #498–#504 wait for the first `ci` run, so this is a step of the publication day (§7).
-6. [ ] Immutable releases on: `gh api repos/groundnote/groundnote/immutable-releases --jq .enabled` →
-   `true` ([releasing.md](releasing.md#steps) step 2).
-7. [ ] Visibility is `PUBLIC` when the tag is pushed, so the release is attested and carries no
+   Done 2026-11-28: `gh pr list -R groundnote/groundnote --author app/dependabot --state open` prints nothing.
+6. [x] Immutable releases on: `gh api repos/groundnote/groundnote/immutable-releases --jq .enabled` →
+   `true` ([releasing.md](releasing.md#steps) step 2). Done 2026-11-28: the command prints `true`.
+7. [x] Visibility is `PUBLIC` when the tag is pushed, so the release is attested and carries no
    `attestation.txt`: `gh repo view groundnote/groundnote --json visibility --jq .visibility`.
+   Done 2026-11-28: the command prints `PUBLIC`; `v0.1.0` carries only `image-digest.txt`.
 8. [ ] [releasing.md](releasing.md) steps 3–8; after step 7 there `gh release verify v0.1.0` and
    `gh attestation verify` as written there pass, and the package is public.
+   Steps 3–7 are done on 2026-11-28: the tag `v0.1.0` is verified (signature `valid`, made with the maintainer's
+   signing key `groundnote-release`) and the latest release;
+   the image pulls without a login (anonymous token, manifest answers 200) and carries SLSA provenance for amd64 and arm64;
+   `gh release verify v0.1.0` prints `✓ Release v0.1.0 verified!`; `gh attestation verify` of the index digest exits 0.
+   Open: step 8, the MCP Registry; it waits for the DNS TXT record on `groundnote.dev` that proves the name.
 
 ## 6. Review of the release workflow against this list
 
