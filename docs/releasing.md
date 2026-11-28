@@ -273,10 +273,10 @@ All actions are pinned to a commit SHA and updated by Dependabot. Code scanning 
 Scorecard upload) needs a public repository on the free plan, so these two only become useful
 after the repository is public.
 
-The `main` ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) starts without
-required status checks, so that it does not block pull requests while the checks have never run.
-After the first green run on `main`, add these required checks to the ruleset (rule type
-`required_status_checks`, strict policy off):
+The `main` ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) started without
+required status checks, so that it did not block pull requests while the checks had never run.
+Since the first green run on 2026-11-28 it requires these checks (rule type `required_status_checks`,
+strict policy off):
 
 - `ci` (from `ci.yml`; it fails when any CI job fails)
 - `dco`
