@@ -19,7 +19,7 @@ holds the image and the release page until a maintainer approves the run.
 
 ## Steps
 
-1. Make sure GitHub Actions is enabled on the repository. It has been enabled since the first release
+1. Make sure GitHub Actions is enabled on the repository. It has been enabled since 2026-11-28
    (see [github-setup.md](github-setup.md#checklist)); while it is off no workflow runs, and a pushed tag
    publishes nothing. Then make sure `main` is green. The build provenance attestation of step 5
    is available on the free plan for public repositories only (private ones need GitHub
