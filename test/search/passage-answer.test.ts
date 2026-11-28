@@ -269,6 +269,49 @@ describe("the check before quoting (D408)", () => {
     expect(r.stages.check).toMatchObject({ state: "ran", reason: null });
   });
 
+  it("keeps that answer though the event loop stalls past both deadlines while an earlier search waits too", async () => {
+    const w = fourPages();
+    let began = (): void => undefined;
+    const earlierAsked = new Promise<void>((resolve) => {
+      began = resolve;
+    });
+    const port = (asked: () => void): PassageCheck => ({
+      limit: 2,
+      timeoutMs: 100,
+      check: (heads, signal) => {
+        asked();
+        return new Promise((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              queueMicrotask(() => {
+                resolve(heads.map((_h, i) => (i === 0 ? { state: "checked", checked_at: CHECKED_AT } : { state: "failed", reason: "timeout" })));
+              });
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+    const earlier = run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port(began)) });
+    await earlierAsked;
+    // More than the grace later, so every timer of the earlier search falls due before the same timer of this one.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 110);
+    });
+    // A starved runner that does not schedule the process past timeoutMs and the grace. Only a stalled loop makes
+    // timers fall due in one pass; Atomics.wait holds it without spinning, for timeoutMs + grace + 20 ms.
+    const stall = (): void => {
+      queueMicrotask(() => {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 220);
+      });
+    };
+    const later = run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, undefined, { output: withCheck(port(stall)) });
+    for (const r of await Promise.all([earlier, later])) {
+      expect(passageHeads(r).map((h) => (h.freshness.reason === null ? h.freshness.state : `${h.freshness.state}:${h.freshness.reason}`))).toEqual(["checked", "failed:timeout", "unchecked:beyond-limit", "unchecked:beyond-limit"]);
+    }
+  });
+
   it("drops a head whose page is redacted while the check waits", async () => {
     const w = fourPages();
     const port = fakeCheck((head) => {

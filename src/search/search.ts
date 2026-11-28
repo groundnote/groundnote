@@ -578,18 +578,27 @@ const CHECK_GRACE_MS = 100;
 /**
  * Resolves to `timeout` for every head {@link CHECK_GRACE_MS} after `signal` aborts, so a port that ignores its own
  * cannot hold the answer. The grace starts at the abort: a deadline of its own fell due in the same timer pass as
- * the port's once the event loop stalled past both, and could run first and overtake the port's answer.
+ * the port's once the event loop stalled past both, and could run first and overtake the port's answer. Once
+ * `settled` aborts, it leaves `signal` and clears its timer, so a port that answered holds nothing open.
  */
-function untilAborted(signal: AbortSignal, heads: number): Promise<PassageCheckResult[]> {
+function untilAborted(signal: AbortSignal, settled: AbortSignal, heads: number): Promise<PassageCheckResult[]> {
   return new Promise((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
     const done = (): void => {
       resolve(Array.from({ length: heads }, () => ({ state: "failed", reason: "timeout" }) as const));
     };
     const grace = (): void => {
-      setTimeout(done, CHECK_GRACE_MS);
+      timer = setTimeout(done, CHECK_GRACE_MS);
     };
+    settled.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+      },
+      { once: true },
+    );
     if (signal.aborted) grace();
-    else signal.addEventListener("abort", grace, { once: true });
+    else signal.addEventListener("abort", grace, { once: true, signal: settled });
   });
 }
 
@@ -624,7 +633,13 @@ async function runCheck(output: SearchOutput, monotonic: () => number, scopes: r
   const heads = asked.map((h) => ({ scope: h.scope, sourceId: h.passage.hit.sourceId, feeder: (h.db.prepare("SELECT feeder FROM source WHERE id = ?").pluck().get(h.passage.hit.sourceId) as string | undefined) ?? "" }));
   const started = monotonic();
   const signal = AbortSignal.timeout(port.timeoutMs);
-  const answered = heads.length === 0 ? [] : await Promise.race([port.check(heads, signal), untilAborted(signal, heads.length)]);
+  const settled = new AbortController();
+  const answered =
+    heads.length === 0
+      ? []
+      : await Promise.race([port.check(heads, signal), untilAborted(signal, settled.signal, heads.length)]).finally(() => {
+          settled.abort();
+        });
   const results = heads.map((_h, i): PassageCheckResult => answered[i] ?? { state: "failed", reason: "internal" });
   const durationMs = Math.round(monotonic() - started);
   const states = new Map<string, PassageCheckState>(passages.map((h) => [passageKey(h.scope, h.passage.hit.sourceId), { state: "unchecked", reason: "beyond-limit" }]));
