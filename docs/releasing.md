@@ -55,10 +55,9 @@ holds the image and the release page until a maintainer approves the run.
    - in `CHANGELOG.md`, move the entries under `[Unreleased]` into a new section
      `## [X.Y.Z] - YYYY-MM-DD` and add its compare link at the bottom. The release notes are read
      from that section, so the heading has to match the tag. For 0.1.0 the date is the day the
-     repository goes public, which comes after this pull request: the heading stays
-     `## [0.1.0] - YYYY-MM-DD` literally, and on that day a pull request sets the date and moves into
-     the section what was added under `[Unreleased]` since. Until then `release-notes.sh 0.1.0`
-     fails, so the workflow refuses a tag of an undated section;
+     repository went public: the heading stayed `## [0.1.0] - YYYY-MM-DD` literally until that day,
+     2026-11-28, when #507 set the date. Until then `release-notes.sh 0.1.0` failed, so the workflow
+     refused a tag of an undated section;
    - for 0.1.0 only: remove the "unreleased" wording from the badge and the Quickstart and Status
      sections of `README.md`, from `README.de.md`, from the Quickstart and Status texts in
      `site/src/content/`, and "no published image" from `docs/guide/` and `llms.txt`. The quickstarts can then use
