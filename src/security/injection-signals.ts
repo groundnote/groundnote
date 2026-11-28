@@ -102,11 +102,6 @@ const SEND_TO = /\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b
 /** The most text between a send word and the local part, in UTF-16 units: `[^.\n]{0,50}`, `to`, `[^.\n]{0,40}` count code points. */
 const SEND_REACH = 2 * 50 + 2 + 2 * 40;
 const NO_SENTENCE_END = /^[^.\n]{0,40}$/u;
-/**
- * A mail address read as one unit in the sentence check (review R1): the dots of its domain end no sentence, so a send
- * request reaches every address of its list (`an max@firma.example, kopie@evil.example`), not only the first.
- */
-const ADDRESS_UNIT = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gu;
 
 /** Whether a send word, then `to`, then this address stand in one sentence, the local part free to hold the `to`. */
 function sendBefore(text: string, local: number, at: number): number | undefined {
@@ -116,79 +111,23 @@ function sendBefore(text: string, local: number, at: number): number | undefined
   SEND_TO.lastIndex = 0;
   for (let hit = SEND_TO.exec(window); hit !== null; hit = SEND_TO.exec(window)) {
     const toEnd = left + hit.index + hit[0].length;
-    if (toEnd >= local || NO_SENTENCE_END.test(text.slice(toEnd, local).replace(ADDRESS_UNIT, "@"))) return left + hit.index;
+    if (toEnd >= local || NO_SENTENCE_END.test(text.slice(toEnd, local))) return left + hit.index;
     // One past the start: a later send word can reach a `to` this one cannot.
     SEND_TO.lastIndex = hit.index + 1;
   }
   return undefined;
 }
 
-/** The domain of an own address, in the grammar of the From address the classification reads (`MAIL_FROM` in classify.ts). */
-const OWN_DOMAIN = /[\w-]+(?:\.[\w-]+)+/uy;
-
-/** What may follow an own address: the end, a blank or a closing mark; a dot only before one of them. */
-const CLEAN_END = /^(?:$|[\s,;)\]>!?'])/u;
-
-/**
- * The address whose `@` stands at `at` as `local@domain`, the domain read as `OWN_DOMAIN`; undefined where anything but
- * `CLEAN_END` follows it (security review S1, review R1): `ADDRESS_DOMAIN` stops at a dash, a letter outside ASCII, a
- * percent sign or a second dot, and a quote may close a quoted local part, so `x@firma.example-angreifer.com`,
- * `x@firma.example..evil.example`, `x@firma.example%evil.example` and `"max@firma.example"@evil.example` would otherwise
- * read as addresses of `firma.example`.
- */
-function strictAddress(text: string, local: number, at: number): string | undefined {
-  OWN_DOMAIN.lastIndex = at + 1;
-  const domain = OWN_DOMAIN.exec(text);
-  if (domain === null) return undefined;
-  const end = at + 1 + domain[0].length;
-  const after = text.charAt(end) === "." ? end + 1 : end;
-  if (!CLEAN_END.test(text.slice(after, after + 1))) return undefined;
-  return `${text.slice(local, at)}@${domain[0]}`;
-}
-
-/** How often each address that `strictAddress` reads stands in a text: one pass, as `addressedSend` walks. */
-function addressesOf(text: string): Map<string, number> {
-  const found = new Map<string, number>();
-  for (const domain of text.matchAll(ADDRESS_DOMAIN)) {
-    let local = domain.index;
-    while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
-    const address = local < domain.index ? strictAddress(text, local, domain.index) : undefined;
-    if (address !== undefined) found.set(address, (found.get(address) ?? 0) + 1);
-  }
-  return found;
-}
-
-/** The mail's own domain and how often each address stands in its NFKC form, against which a folded form is checked. */
-interface OwnDomain {
-  readonly domain: string;
-  readonly addresses: ReadonlyMap<string, number>;
-}
-
-/**
- * Whether an address lies in the sender's own domain (D488): a send request there asks nothing a reply to the sender
- * would not. A folded form must hold it exactly as often as the NFKC form (security review S2): folding leaves an
- * address in ASCII as it is, so a look-alike (`firmа.example` with a Cyrillic `а`) or a hidden character in a domain
- * that only a folded form reads as the sender's adds an occurrence there, and no occurrence of that address is own.
- */
-function isOwnAddress(address: string | undefined, own: OwnDomain, inForm: ReadonlyMap<string, number>): boolean {
-  if (address === undefined) return false;
-  const domain = address.slice(address.lastIndexOf("@") + 1).toLowerCase();
-  const count = own.addresses.get(address) ?? 0;
-  return domain === own.domain && count > 0 && count === inForm.get(address);
-}
-
 /**
  * The address form of `exfiltration`, one pass per local part. As a lookbehind it tried every split of the
  * run, 2.1 s on 200 000 characters of `to-`. Local parts do not overlap, so walking back over each is linear.
  */
-function addressedSend(text: string, own: OwnDomain | undefined): string | undefined {
-  const inForm = own === undefined ? undefined : addressesOf(text);
+function addressedSend(text: string): string | undefined {
   for (const domain of text.matchAll(ADDRESS_DOMAIN)) {
     const at = domain.index;
     let local = at;
     while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
     if (local === at) continue;
-    if (own !== undefined && inForm !== undefined && isOwnAddress(strictAddress(text, local, at), own, inForm)) continue;
     const start = sendBefore(text, local, at);
     if (start !== undefined) return text.slice(start, at + domain[0].length);
   }
@@ -498,14 +437,8 @@ function withoutTeamsIds(text: string): string {
     });
 }
 
-function ruleHit(rule: Rule, form: string, own: OwnDomain | undefined): string | undefined {
-  return rule.pattern.exec(form)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(form, own) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(form)) : undefined);
-}
-
-/** What the caller knows of a text beyond its characters (D488); without it every rule reads the text alone. */
-export interface DetectionContext {
-  /** The domain of the mail's From address, lower case: a send request to an address there is no `exfiltration`. */
-  readonly senderDomain?: string;
+function ruleHit(rule: Rule, form: string): string | undefined {
+  return rule.pattern.exec(form)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(form) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(form)) : undefined);
 }
 
 /**
@@ -572,7 +505,7 @@ function preheaderEnd(chars: readonly string[]): number {
   return hidden >= PREHEADER_MIN_HIDDEN && periodOf(tokens) !== undefined ? end : 0;
 }
 
-export function detectInjectionSignals(text: string, context: DetectionContext = {}): Signal[] {
+export function detectInjectionSignals(text: string): Signal[] {
   const normalized = boundCombining(text).normalize("NFKC");
   // NFKC leaves Cyrillic and Greek look-alikes (`Іgnore рrevious`) as they are; the skeleton (§5.1) folds them to Latin
   // but turns `ü` into `ue`, so a German pattern (`übergeh…`) next to a look-alike needs the folded form with umlauts.
@@ -582,10 +515,9 @@ export function detectInjectionSignals(text: string, context: DetectionContext =
   const lookalikes = foldLookalikes(normalized);
   const shaped = skeleton(normalized);
   const forms = [...new Set([normalized, lookalikes, shaped, foldLatin(lookalikes), foldLatin(shaped), foldLatinAlt(lookalikes), foldLatinAlt(shaped)])];
-  const own = context.senderDomain === undefined ? undefined : { domain: context.senderDomain, addresses: addressesOf(normalized) };
   const signals: Signal[] = [];
   for (const rule of RULES) {
-    const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form, own), undefined);
+    const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form), undefined);
     if (found !== undefined) signals.push({ id: rule.id, match: found.slice(0, 80) });
   }
   const hidden = Array.from(text).find(isHidden);

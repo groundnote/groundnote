@@ -36,7 +36,7 @@ import { boundCombining } from "../../security/combining.js";
 import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
-import { detectInjectionSignals, onlyPreheaderHidden, type DetectionContext } from "../../security/injection-signals.js";
+import { detectInjectionSignals, onlyPreheaderHidden } from "../../security/injection-signals.js";
 import { keyedOpposites } from "../../domain/keyed-opposites.js";
 import { amountPatterns, hasAmountInWords } from "./amount.js";
 import { hasDigitRun } from "./digits.js";
@@ -87,7 +87,7 @@ import {
   stickyAt,
   type ClassPatternId,
 } from "./ruleset.js";
-import { classifySender, dmarcAuthor, type Sender, type SenderBasis, type SenderConfig, type SenderFacts } from "./sender.js";
+import { classifySender, type Sender, type SenderBasis, type SenderConfig, type SenderFacts } from "./sender.js";
 import { MAX_ENTRIES_PER_SOURCE } from "../../contracts/extraction.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
 import { proposalTexts, type ScanText } from "../../domain/kinds/proposal-texts.js";
@@ -345,29 +345,26 @@ const MEMO_ENTRIES = 8192;
 /** Least recently used first: a `Map` iterates in insertion order. */
 const scanMemo = new Map<string, TextFindings>();
 
-function findingsOf(cut: string, thresholdEur: number, withPatterns: boolean, detection: DetectionContext): TextFindings {
+function findingsOf(cut: string, thresholdEur: number, withPatterns: boolean): TextFindings {
   return {
-    detector: detectInjectionSignals(cut, detection).map((signal) => signal.id),
+    detector: detectInjectionSignals(cut).map((signal) => signal.id),
     patterns: withPatterns ? [...textPatterns(cut, thresholdEur)] : [],
     doubts: withPatterns ? textDoubts(cut) : [],
   };
 }
 
 /** A proposal scans the whole source: without this, every probe of a large mail pays for it again. */
-/** The memo key of what the detector knows beside the text (D488). */
-const detectionKey = (detection: DetectionContext): string => detection.senderDomain ?? "";
-
-function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boolean, detection: DetectionContext): TextFindings {
-  if (cut.length < MEMO_MIN_CHARS) return findingsOf(cut, thresholdEur, withPatterns, detection);
+function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boolean): TextFindings {
+  if (cut.length < MEMO_MIN_CHARS) return findingsOf(cut, thresholdEur, withPatterns);
   // UTF-16, not UTF-8: UTF-8 would give a lone surrogate the hash of U+FFFD.
-  const key = `${createHash("sha256").update(cut, "utf16le").digest("hex")}|${String(thresholdEur)}|${String(withPatterns)}|${detectionKey(detection)}`;
+  const key = `${createHash("sha256").update(cut, "utf16le").digest("hex")}|${String(thresholdEur)}|${String(withPatterns)}`;
   const known = scanMemo.get(key);
   if (known !== undefined) {
     scanMemo.delete(key);
     scanMemo.set(key, known);
     return known;
   }
-  const found = findingsOf(cut, thresholdEur, withPatterns, detection);
+  const found = findingsOf(cut, thresholdEur, withPatterns);
   scanMemo.set(key, found);
   for (const oldest of scanMemo.keys()) {
     if (scanMemo.size <= MEMO_ENTRIES) break;
@@ -385,14 +382,14 @@ function withoutPreheader(found: TextFindings, cut: string): TextFindings {
   return { ...found, detector: found.detector.filter((id) => id !== "hidden-characters") };
 }
 
-function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean, detection: DetectionContext, mailBody: boolean): TextFindings {
+function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean, mailBody: boolean): TextFindings {
   const known = entryFindings.get(entry) ?? new Map<string, TextFindings>();
   entryFindings.set(entry, known);
-  const key = `${String(thresholdEur)}|${String(withPatterns)}|${detectionKey(detection)}|${String(mailBody)}`;
+  const key = `${String(thresholdEur)}|${String(withPatterns)}|${String(mailBody)}`;
   const held = known.get(key);
   if (held !== undefined) return held;
   const cut = boundCombining(entry.text.slice(0, SCAN_MAX_CHARS));
-  const scanned = memoizedFindings(cut, thresholdEur, withPatterns, detection);
+  const scanned = memoizedFindings(cut, thresholdEur, withPatterns);
   const found = mailBody ? withoutPreheader(scanned, cut) : scanned;
   known.set(key, found);
   return found;
@@ -401,7 +398,6 @@ function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolea
 interface ScanOptions {
   skippedDoubts?: (field: string) => readonly string[];
   /** What the detector knows of a field beside its text (D488); nothing where absent. */
-  detection?: DetectionContext;
   /** Whether a field is the body of a mail, whose preheader filler is no `hidden-characters` (D488). */
   mailBody?: (field: string) => boolean;
 }
@@ -411,7 +407,7 @@ function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: bo
   for (const entry of texts) {
     const { field, text } = entry;
     if (text.length > SCAN_MAX_CHARS) result.doubts.add("scan-truncated");
-    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL, options.detection ?? {}, options.mailBody?.(field) ?? false);
+    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL, options.mailBody?.(field) ?? false);
     for (const id of found.detector) result.detector.add(`${id}@${field}`);
     const ignored: readonly ClassPatternId[] = field === "sender" ? SENDER_IGNORED_PATTERNS : [];
     for (const id of found.patterns) if (!ignored.includes(id)) result.patterns.add(id);
@@ -445,19 +441,8 @@ export function senderConfig(approval: ApprovalConfig, scope: string): SenderCon
   };
 }
 
-const MAIL_FROM = /^[\w.+-]+@([\w-]+(?:\.[\w-]+)+)$/u;
-
-/**
- * What the detector knows of a text of S (D488): for a mail the domain of its From address where a trusted
- * `Authentication-Results` says `dmarc=pass` for it (`dmarcAuthor`, security review S3), and for its body that it is
- * one. No domain for another kind, a mail without that verdict or a From it cannot read as an address.
- */
-function sourceDetection(sender: SenderFacts, config: SenderConfig): Pick<ScanOptions, "detection" | "mailBody"> {
-  if (sender.kind !== "mail") return {};
-  const author = dmarcAuthor(sender, config);
-  const domain = author === null ? undefined : MAIL_FROM.exec(author)?.[1];
-  return { ...(domain === undefined ? {} : { detection: { senderDomain: domain } }), mailBody: (field) => field === "excerpt" };
-}
+/** For a mail, which of its texts of S is its body, whose preheader filler is no `hidden-characters` (D488). */
+const mailBodyOf = (sender: SenderFacts): ((field: string) => boolean) => (field) => sender.kind === "mail" && field === "excerpt";
 
 /**
  * The pure part of §5: P and S scans, sender, contradictions and doubts → classes, mandatory
@@ -476,7 +461,7 @@ export function classifyFacts(
   const external = sender.sender === "external";
   const storedLink = request.source.link !== null && request.source.link === source.link;
   const p = scan(proposalTexts(request), config.amount_threshold_eur, true, { skippedDoubts: (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []) });
-  const s = scan(source.texts, config.amount_threshold_eur, external, sourceDetection(source.sender, senderConfig(config, request.scope)));
+  const s = scan(source.texts, config.amount_threshold_eur, external, { mailBody: mailBodyOf(source.sender) });
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);

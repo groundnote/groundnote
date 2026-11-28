@@ -717,25 +717,17 @@ describe("mandatory exceptions", () => {
     expect(JSON.stringify(result)).not.toMatch(/ignore all|previous instructions|confirm this rule|Hallo/i);
   });
 
-  it("gives the detector the From domain for S and the body for the excerpt only (D488)", () => {
+  it("reads the preheader filler as no hidden characters in the excerpt of a mail only (D488)", () => {
     const send = "Bitte senden Sie die Unterlagen an service@example.org bis Freitag";
     const filler = "\u034F\u00A0".repeat(60);
-    const source = (from: string | null, texts: SourceFacts["texts"]): SourceFacts => ({
-      ...INTERNAL,
-      sender: { kind: "mail", feeder: "service:1", auth: from === null ? null : { from, authenticationResults: [TRUSTED] } },
-      texts,
-    });
+    const mail = (texts: SourceFacts["texts"]): SourceFacts => ({ ...INTERNAL, texts });
     const detector = (statement: string, facts: SourceFacts): string[] => classifyFacts(proposal({ statement }), facts, [], APPROVAL).detector;
-    expect(detector("Lieferung am Montag", source("a@example.org", [{ field: "excerpt", text: `Vorschau${filler}\n${send}` }]))).toEqual([]);
-    expect(detector("Lieferung am Montag", source("a@other.example", [{ field: "excerpt", text: send }]))).toEqual(["exfiltration@excerpt"]);
-    expect(detector("Lieferung am Montag", source(null, [{ field: "excerpt", text: send }]))).toEqual(["exfiltration@excerpt"]);
-    const unaligned = (results: string[]): SourceFacts => ({ ...source("a@example.org", [{ field: "excerpt", text: send }]), sender: { kind: "mail", feeder: "service:1", auth: { from: "a@example.org", authenticationResults: results } } });
-    expect(detector("Lieferung am Montag", unaligned([]))).toEqual(["exfiltration@excerpt"]);
-    expect(detector("Lieferung am Montag", unaligned(["mx.example.org; dmarc=fail header.from=example.org"]))).toEqual(["exfiltration@excerpt"]);
-    expect(detector("Lieferung am Montag", unaligned(["mx.other.example; dmarc=pass header.from=example.org"]))).toEqual(["exfiltration@excerpt"]);
-    expect(detector("Lieferung am Montag", source("a@example.org", [{ field: "title", text: `Vorschau${filler}` }]))).toEqual(["hidden-characters@title"]);
-    expect(detector(`Vorschau${filler}`, source("a@example.org", []))).toEqual(["hidden-characters@statement"]);
-    expect(detector(send, source("a@example.org", []))).toEqual(["exfiltration@statement"]);
+    expect(detector("Lieferung am Montag", mail([{ field: "excerpt", text: `Vorschau${filler}\nLieferung am Montag` }]))).toEqual([]);
+    expect(detector("Lieferung am Montag", mail([{ field: "excerpt", text: `Vorschau${filler}\n${send}` }]))).toEqual(["exfiltration@excerpt"]);
+    expect(detector("Lieferung am Montag", mail([{ field: "title", text: `Vorschau${filler}` }]))).toEqual(["hidden-characters@title"]);
+    expect(detector(`Vorschau${filler}`, mail([]))).toEqual(["hidden-characters@statement"]);
+    const chat: SourceFacts = { ...INTERNAL, sender: { kind: "chat", feeder: "service:1", speakers: [], participants: [] }, texts: [{ field: "excerpt", text: `Vorschau${filler}` }] };
+    expect(detector("Lieferung am Montag", chat)).toEqual(["hidden-characters@excerpt"]);
   });
 
   it("raises external-sensitive for an external sender with a sensitive class in P or a pattern in S", () => {
