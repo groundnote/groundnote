@@ -53,6 +53,8 @@ const KEY1 = Buffer.from([0x36, 0x5c, 0x00, ...Array.from({ length: 29 }, (_, i)
 const KEY2 = Buffer.alloc(32, 0xa5);
 const DIGEST = (digit: string): string => `sha256:${digit.repeat(64)}`;
 const SECCOMP = '{"defaultAction":"SCMP_ACT_ERRNO"}';
+// alpha's own profile sorts before SECCOMP, so the groundnote container's profile is not the first of the list.
+const SECCOMP_ALPHA = '{"defaultAction":"SCMP_ACT_ALLOW"}';
 // security.capability as the kernel stores it (little endian): magic with revision and the effective flag, then
 // permitted and inheritable per 32 capabilities. v2 is what root sets; v3 adds the rootid of the user namespace it
 // was set in, here an account's uid 1000, so it has no effect on the host. Both name cap_net_raw (13).
@@ -234,7 +236,7 @@ function containers(options: FixtureOptions): Record<string, unknown>[] {
   const alpha = container("alpha", {
     Image: DIGEST("5"),
     Config: { Image: "local-build", User: "", Env: [] },
-    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: null, Devices: [{ PathOnHost: "/dev/fuse", PathInContainer: "/dev/fuse", CgroupPermissions: "rwm" }], Sysctls: null },
+    HostConfig: { Privileged: false, ReadonlyRootfs: false, NetworkMode: "bridge", PidMode: "", IpcMode: "private", UsernsMode: "", CapAdd: null, CapDrop: null, SecurityOpt: [`seccomp=${SECCOMP_ALPHA}`], Devices: [{ PathOnHost: "/dev/fuse", PathInContainer: "/dev/fuse", CgroupPermissions: "rwm" }], Sysctls: null },
   });
   return [tool, own, alpha];
 }
@@ -732,6 +734,13 @@ describe.skipIf(SKIP !== null)(`groundnote-integrity-report --fixture${SKIP === 
     expect(report.values.start.security_opt).toEqual(["no-new-privileges:true", `seccomp=sha256:${sha(SECCOMP)}`]);
     const tool = report.values.containers.find((c) => c.name === "zz-tool");
     expect(tool?.security_opt).toEqual(["seccomp=unconfined", "apparmor=unconfined"]);
+  });
+
+  it("shows each container the hash of its own seccomp profile, not that of the first one", () => {
+    const alpha = report.values.containers.find((c) => c.name === "alpha");
+    expect(alpha?.security_opt).toEqual([`seccomp=sha256:${sha(SECCOMP_ALPHA)}`]);
+    const own = report.values.containers.find((c) => c.name === "groundnote");
+    expect(own?.security_opt).toEqual(["no-new-privileges:true", `seccomp=sha256:${sha(SECCOMP)}`]);
   });
 
   it("lists every running container sorted, with image, digest and the start part of S12 and S22", () => {
