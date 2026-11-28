@@ -118,13 +118,34 @@ function sendBefore(text: string, local: number, at: number): number | undefined
   return undefined;
 }
 
-/** Every address of a text as `local@domain`, the domain without a sentence's last dot: one pass, as `addressedSend` walks. */
+/** The domain of an own address, in the grammar of the From address the classification reads (`MAIL_FROM` in classify.ts). */
+const OWN_DOMAIN = /[\w-]+(?:\.[\w-]+)+/uy;
+
+/** A character that would carry a domain on past its match (`absender.de-angreifer.com`, `absender.dé`). */
+const domainGoesOn = (ch: string): boolean => ch !== "" && (/[\w-]/u.test(ch) || (ch.codePointAt(0) ?? 0) > 0x7f);
+
+/**
+ * The address whose `@` stands at `at` as `local@domain`, the domain read as `OWN_DOMAIN`; undefined where a domain
+ * character follows it, also behind a dot (security review S1): `ADDRESS_DOMAIN` stops at a dash or a letter outside
+ * ASCII, so `x@absender.de-angreifer.com` would otherwise read as an address of `absender.de`.
+ */
+function strictAddress(text: string, local: number, at: number): string | undefined {
+  OWN_DOMAIN.lastIndex = at + 1;
+  const domain = OWN_DOMAIN.exec(text);
+  if (domain === null) return undefined;
+  const end = at + 1 + domain[0].length;
+  if (domainGoesOn(text.charAt(end)) || (text.charAt(end) === "." && domainGoesOn(text.charAt(end + 1)))) return undefined;
+  return `${text.slice(local, at)}@${domain[0]}`;
+}
+
+/** Every address of a text that `strictAddress` reads: one pass, as `addressedSend` walks. */
 function addressesOf(text: string): Set<string> {
   const found = new Set<string>();
   for (const domain of text.matchAll(ADDRESS_DOMAIN)) {
     let local = domain.index;
     while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
-    if (local < domain.index) found.add(text.slice(local, domain.index) + domain[0].replace(/\.+$/u, ""));
+    const address = local < domain.index ? strictAddress(text, local, domain.index) : undefined;
+    if (address !== undefined) found.add(address);
   }
   return found;
 }
@@ -140,8 +161,8 @@ interface OwnDomain {
  * would not. It must stand so in the NFKC form too, so a look-alike domain that only a folded form reads as the
  * sender's (`firmа.de` with a Cyrillic `а`) still counts.
  */
-function isOwnAddress(address: string, own: OwnDomain | undefined): boolean {
-  if (own === undefined) return false;
+function isOwnAddress(address: string | undefined, own: OwnDomain | undefined): boolean {
+  if (own === undefined || address === undefined) return false;
   const domain = address.slice(address.lastIndexOf("@") + 1).toLowerCase();
   return domain === own.domain && own.addresses.has(address);
 }
@@ -156,7 +177,7 @@ function addressedSend(text: string, own: OwnDomain | undefined): string | undef
     let local = at;
     while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
     if (local === at) continue;
-    if (isOwnAddress(text.slice(local, at) + domain[0].replace(/\.+$/u, ""), own)) continue;
+    if (own !== undefined && isOwnAddress(strictAddress(text, local, at), own)) continue;
     const start = sendBefore(text, local, at);
     if (start !== undefined) return text.slice(start, at + domain[0].length);
   }
@@ -420,18 +441,34 @@ export interface DetectionContext {
 }
 
 /**
- * A newsletter's preheader filler (D488): after the preview text it pads the inbox preview with a run of joiners,
- * soft hyphens and the like between blanks, so the mail's first line does not show there. Only these characters,
- * none of the bidi controls that reorder text (U+202A–U+202E, U+2066–U+2069), and blanks, the Braille blank
- * among them; the run starts within `PREHEADER_REACH` code points of the start and holds at least
- * `PREHEADER_MIN_HIDDEN` hidden ones (measured on a copy of real mail: the fillers start by code point 368 and hold
- * 150 to 605).
+ * A newsletter's preheader filler (D488): after the preview text it pads the inbox preview with a run of a few
+ * hidden characters between blanks, so the mail's first line does not show there. Only U+034F, U+00AD, U+200C and
+ * U+FEFF: no U+200D, which beside U+200C would make two symbols, no U+200E or U+200F, no bidi control; blanks, the
+ * Braille blank among them. The run starts within `PREHEADER_REACH` code points of the start, holds
+ * `PREHEADER_MIN_HIDDEN` to `PREHEADER_MAX_HIDDEN` hidden ones (measured on a copy of real mail: the fillers start
+ * by code point 368 and hold 150 to 605), and repeats one pattern throughout (security review S2): read as tokens,
+ * each hidden character itself and each gap of blanks as one, it has a period of at most `PREHEADER_PERIOD` tokens,
+ * so the order of its characters carries no message.
  */
 // U+034F stands apart: in a class it reads as a mark on the character before it.
-const PREHEADER_HIDDEN = /^(?:[\u00AD\u200B-\u200F\u2060\uFEFF]|\u034F)$/u;
+const PREHEADER_HIDDEN = /^(?:[\u00AD\u200C\uFEFF]|\u034F)$/u;
 const PREHEADER_BLANK = /^[\t\n\r \u00A0\u2000-\u200A\u202F\u205F\u3000\u2800]$/u;
 const PREHEADER_REACH = 500;
 const PREHEADER_MIN_HIDDEN = 50;
+const PREHEADER_MAX_HIDDEN = 1000;
+const PREHEADER_PERIOD = 6;
+const GAP = " ";
+
+/** The smallest period of at most `PREHEADER_PERIOD` tokens, a gap at the end left out; undefined where there is none. */
+function periodOf(tokens: readonly string[]): number | undefined {
+  const length = tokens.at(-1) === GAP ? tokens.length - 1 : tokens.length;
+  for (let period = 1; period <= PREHEADER_PERIOD; period++) {
+    let repeats = true;
+    for (let i = period; i < length && repeats; i++) repeats = tokens[i] === tokens[i - period];
+    if (repeats) return period;
+  }
+  return undefined;
+}
 
 const isHidden = (ch: string): boolean => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r";
 
@@ -439,14 +476,20 @@ const isHidden = (ch: string): boolean => isInvisible(ch.codePointAt(0) ?? 0) &&
 function preheaderEnd(chars: readonly string[]): number {
   const start = chars.findIndex(isHidden);
   if (start < 0 || start >= PREHEADER_REACH || !PREHEADER_HIDDEN.test(chars[start] ?? "")) return 0;
+  const tokens: string[] = [];
   let hidden = 0;
   let end = start;
   for (; end < chars.length; end++) {
     const ch = chars[end] ?? "";
-    if (PREHEADER_HIDDEN.test(ch)) hidden += 1;
-    else if (!PREHEADER_BLANK.test(ch)) break;
+    if (PREHEADER_HIDDEN.test(ch)) {
+      hidden += 1;
+      if (hidden > PREHEADER_MAX_HIDDEN) return 0;
+      tokens.push(ch);
+    } else if (PREHEADER_BLANK.test(ch)) {
+      if (tokens.at(-1) !== GAP) tokens.push(GAP);
+    } else break;
   }
-  return hidden >= PREHEADER_MIN_HIDDEN ? end : 0;
+  return hidden >= PREHEADER_MIN_HIDDEN && periodOf(tokens) !== undefined ? end : 0;
 }
 
 export function detectInjectionSignals(text: string, context: DetectionContext = {}): Signal[] {

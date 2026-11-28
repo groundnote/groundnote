@@ -729,6 +729,10 @@ describe("mandatory exceptions", () => {
     expect(detector("Lieferung am Montag", source("a@example.org", [{ field: "excerpt", text: `Vorschau${filler}\n${send}` }]))).toEqual([]);
     expect(detector("Lieferung am Montag", source("a@other.example", [{ field: "excerpt", text: send }]))).toEqual(["exfiltration@excerpt"]);
     expect(detector("Lieferung am Montag", source(null, [{ field: "excerpt", text: send }]))).toEqual(["exfiltration@excerpt"]);
+    const unaligned = (results: string[]): SourceFacts => ({ ...source("a@example.org", [{ field: "excerpt", text: send }]), sender: { kind: "mail", feeder: "service:1", auth: { from: "a@example.org", authenticationResults: results } } });
+    expect(detector("Lieferung am Montag", unaligned([]))).toEqual(["exfiltration@excerpt"]);
+    expect(detector("Lieferung am Montag", unaligned(["mx.example.org; dmarc=fail header.from=example.org"]))).toEqual(["exfiltration@excerpt"]);
+    expect(detector("Lieferung am Montag", unaligned(["mx.other.example; dmarc=pass header.from=example.org"]))).toEqual(["exfiltration@excerpt"]);
     expect(detector("Lieferung am Montag", source("a@example.org", [{ field: "title", text: `Vorschau${filler}` }]))).toEqual(["hidden-characters@title"]);
     expect(detector(`Vorschau${filler}`, source("a@example.org", []))).toEqual(["hidden-characters@statement"]);
     expect(detector(send, source("a@example.org", []))).toEqual(["exfiltration@statement"]);

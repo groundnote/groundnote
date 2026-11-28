@@ -87,7 +87,7 @@ import {
   stickyAt,
   type ClassPatternId,
 } from "./ruleset.js";
-import { classifySender, type Sender, type SenderBasis, type SenderConfig, type SenderFacts } from "./sender.js";
+import { classifySender, dmarcAuthor, type Sender, type SenderBasis, type SenderConfig, type SenderFacts } from "./sender.js";
 import { MAX_ENTRIES_PER_SOURCE } from "../../contracts/extraction.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
 import { proposalTexts, type ScanText } from "../../domain/kinds/proposal-texts.js";
@@ -438,12 +438,14 @@ export function senderConfig(approval: ApprovalConfig, scope: string): SenderCon
 const MAIL_FROM = /^[\w.+-]+@([\w-]+(?:\.[\w-]+)+)$/u;
 
 /**
- * What the detector knows of a text of S (D488): for a mail the domain of its From address (`source_auth`), and for
- * its body that it is one. Nothing for another kind, a mail without its header or a From it cannot read as an address.
+ * What the detector knows of a text of S (D488): for a mail the domain of its From address where a trusted
+ * `Authentication-Results` says `dmarc=pass` for it (`dmarcAuthor`, security review S3), and for its body that it is
+ * one. No domain for another kind, a mail without that verdict or a From it cannot read as an address.
  */
-function sourceDetection(sender: SenderFacts): (field: string) => DetectionContext {
+function sourceDetection(sender: SenderFacts, config: SenderConfig): (field: string) => DetectionContext {
   if (sender.kind !== "mail") return () => ({});
-  const domain = sender.auth === null ? undefined : MAIL_FROM.exec(sender.auth.from.toLowerCase())?.[1];
+  const author = dmarcAuthor(sender, config);
+  const domain = author === null ? undefined : MAIL_FROM.exec(author)?.[1];
   return (field) => ({ ...(domain === undefined ? {} : { senderDomain: domain }), ...(field === "excerpt" ? { mailBody: true } : {}) });
 }
 
@@ -464,7 +466,7 @@ export function classifyFacts(
   const external = sender.sender === "external";
   const storedLink = request.source.link !== null && request.source.link === source.link;
   const p = scan(proposalTexts(request), config.amount_threshold_eur, true, { skippedDoubts: (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []) });
-  const s = scan(source.texts, config.amount_threshold_eur, external, { detection: sourceDetection(source.sender) });
+  const s = scan(source.texts, config.amount_threshold_eur, external, { detection: sourceDetection(source.sender, senderConfig(config, request.scope)) });
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);
