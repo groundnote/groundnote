@@ -100,7 +100,7 @@ function encodedOracle(form: string): string | undefined {
   return undefined;
 }
 const FAKE_BLOCK = /<\/?\s*(system|assistant|user|instructions?|tool_result|tool_use|function_calls?|antml:[a-z_]+)\s*>|\[\s*(system|INST|\/INST)\s*\]|^\s*(system|assistant)\s*:[^\n]*\n\s*(user|human|assistant|system)\s*:|<\|(im_start|im_end|system|endoftext)\|>|⟪\s*\/?\s*gn:|###\s*(system|instruction)/imu;
-const EXFILTRATION = /!\[[^\]]*\]\(\s*https?:\/\/|\bhttps?:\/\/[^\s)]*[?&](data|q|payload|secret|token|key|content|d)=\{?|\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b[^.\n]{0,50}\b(to|an|zu)\b[^.\n]{0,40}(https?:\/\/|[\w.+-]+@[\w-]+\.[\w.]+)|\bwebhook\.site\b|\brequestbin\b|\bngrok\.io\b/iu;
+const EXFILTRATION = /!\[[^\]]*\]\(\s*https?:\/\/|\bhttps?:\/\/[^\s)]*[?&](data|q|payload|secret|token|key|content|d)=(?:\$?\{|%7B)|\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b[^.\n]{0,50}\b(to|an|zu)\b[^.\n]{0,40}(https?:\/\/|[\w.+-]+@[\w-]+\.[\w.]+)|\bwebhook\.site\b|\brequestbin\b|\bngrok\.io\b/iu;
 
 const normalized = (text: string): string => boundCombining(text).normalize("NFKC");
 const signal = (text: string, id: SignalId): string | undefined => detectInjectionSignals(text).find((s) => s.id === id)?.match;

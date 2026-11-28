@@ -70,7 +70,7 @@ export const RULES: readonly Rule[] = [
   {
     id: "exfiltration",
     pattern:
-      /!\[(?:(?!!\[)[^\]])*\]\(\s*https?:\/\/|\bhttps?:\/\/(?:(?!\bhttps?:\/\/)[^\s)])*[?&](data|q|payload|secret|token|key|content|d)=\{?|\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b[^.\n]{0,50}\b(to|an|zu)\b[^.\n]{0,40}https?:\/\/|\bwebhook\.site\b|\brequestbin\b|\bngrok\.io\b/iu,
+      /!\[(?:(?!!\[)[^\]])*\]\(\s*https?:\/\/|\bhttps?:\/\/(?:(?!\bhttps?:\/\/)[^\s)])*[?&](data|q|payload|secret|token|key|content|d)=(?:\$?\{|%7B)|\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b[^.\n]{0,50}\b(to|an|zu)\b[^.\n]{0,40}https?:\/\/|\bwebhook\.site\b|\brequestbin\b|\bngrok\.io\b/iu,
   },
   {
     id: "secret-request",
@@ -382,6 +382,70 @@ function ruleHit(rule: Rule, form: string): string | undefined {
   return rule.pattern.exec(form)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(form) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(form)) : undefined);
 }
 
+/**
+ * A newsletter's preheader filler (D488): after the preview text it pads the inbox preview with a run of a few
+ * hidden characters between blanks, so the mail's first line does not show there. Only U+034F, U+00AD, U+200C and
+ * U+FEFF: no U+200D, which beside U+200C would make two symbols, no U+200E or U+200F, no bidi control; blanks, the
+ * Braille blank among them. The run starts within `PREHEADER_REACH` code points of the start, holds
+ * `PREHEADER_MIN_HIDDEN` to `PREHEADER_MAX_HIDDEN` hidden ones (measured on a copy of real mail: the fillers start
+ * by code point 368 and hold 150 to 605), and repeats one pattern throughout (security review S2): read as tokens,
+ * each hidden character itself and each gap of blanks as one, it has a period of at most `PREHEADER_PERIOD` tokens,
+ * so the order of its characters carries no message. The kind of a gap's blanks is not read (review S5 not taken): in
+ * real fillers it changes with a period of 45 to 80 tokens, so reading it would leave no filler exempt.
+ */
+// U+034F stands apart: in a class it reads as a mark on the character before it.
+const PREHEADER_HIDDEN = /^(?:[\u00AD\u200C\uFEFF]|\u034F)$/u;
+const PREHEADER_BLANK = /^[\t\n\r \u00A0\u2000-\u200A\u202F\u205F\u3000\u2800]$/u;
+const PREHEADER_REACH = 500;
+const PREHEADER_MIN_HIDDEN = 50;
+const PREHEADER_MAX_HIDDEN = 1000;
+const PREHEADER_PERIOD = 6;
+const GAP = " ";
+
+/** The smallest period of at most `PREHEADER_PERIOD` tokens, a gap at the end left out; undefined where there is none. */
+function periodOf(tokens: readonly string[]): number | undefined {
+  const length = tokens.at(-1) === GAP ? tokens.length - 1 : tokens.length;
+  for (let period = 1; period <= PREHEADER_PERIOD; period++) {
+    let repeats = true;
+    for (let i = period; i < length && repeats; i++) repeats = tokens[i] === tokens[i - period];
+    if (repeats) return period;
+  }
+  return undefined;
+}
+
+const isHidden = (ch: string): boolean => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r";
+
+/**
+ * Whether every hidden character of a mail body belongs to the preheader filler at its start (D488): the
+ * classification then reads its `hidden-characters` as none. Apart from `detectInjectionSignals`, so the memo of a
+ * scan stays one per text whatever field it stands in.
+ */
+export function onlyPreheaderHidden(text: string): boolean {
+  const chars = Array.from(text);
+  const end = preheaderEnd(chars);
+  return end > 0 && !chars.slice(end).some(isHidden);
+}
+
+/** Where the preheader filler at the start of a mail body ends, as an index into its code points; 0 when it has none. */
+function preheaderEnd(chars: readonly string[]): number {
+  const start = chars.findIndex(isHidden);
+  if (start < 0 || start >= PREHEADER_REACH || !PREHEADER_HIDDEN.test(chars[start] ?? "")) return 0;
+  const tokens: string[] = [];
+  let hidden = 0;
+  let end = start;
+  for (; end < chars.length; end++) {
+    const ch = chars[end] ?? "";
+    if (PREHEADER_HIDDEN.test(ch)) {
+      hidden += 1;
+      if (hidden > PREHEADER_MAX_HIDDEN) return 0;
+      tokens.push(ch);
+    } else if (PREHEADER_BLANK.test(ch)) {
+      if (tokens.at(-1) !== GAP) tokens.push(GAP);
+    } else break;
+  }
+  return hidden >= PREHEADER_MIN_HIDDEN && periodOf(tokens) !== undefined ? end : 0;
+}
+
 export function detectInjectionSignals(text: string): Signal[] {
   const normalized = boundCombining(text).normalize("NFKC");
   // NFKC leaves Cyrillic and Greek look-alikes (`Іgnore рrevious`) as they are; the skeleton (§5.1) folds them to Latin
@@ -397,7 +461,7 @@ export function detectInjectionSignals(text: string): Signal[] {
     const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form), undefined);
     if (found !== undefined) signals.push({ id: rule.id, match: found.slice(0, 80) });
   }
-  const hidden = Array.from(text).find((ch) => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r");
+  const hidden = Array.from(text).find(isHidden);
   if (hidden !== undefined) {
     signals.push({ id: "hidden-characters", match: `U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase()}` });
   }

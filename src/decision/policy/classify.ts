@@ -36,7 +36,7 @@ import { boundCombining } from "../../security/combining.js";
 import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
-import { detectInjectionSignals } from "../../security/injection-signals.js";
+import { detectInjectionSignals, onlyPreheaderHidden } from "../../security/injection-signals.js";
 import { keyedOpposites } from "../../domain/keyed-opposites.js";
 import { amountPatterns, hasAmountInWords } from "./amount.js";
 import { hasDigitRun } from "./digits.js";
@@ -376,27 +376,41 @@ function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boole
 /** By the entry: `SourceReads` hands one entry to all rules of a refresh, so a long text is neither cut nor hashed again. */
 const entryFindings = new WeakMap<ScanText, Map<string, TextFindings>>();
 
-function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean): TextFindings {
+/** Without `hidden-characters` where a mail body hides nothing but its preheader filler (D488). */
+function withoutPreheader(found: TextFindings, cut: string): TextFindings {
+  if (!found.detector.includes("hidden-characters") || !onlyPreheaderHidden(cut)) return found;
+  return { ...found, detector: found.detector.filter((id) => id !== "hidden-characters") };
+}
+
+function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean, mailBody: boolean): TextFindings {
   const known = entryFindings.get(entry) ?? new Map<string, TextFindings>();
   entryFindings.set(entry, known);
-  const key = `${String(thresholdEur)}|${String(withPatterns)}`;
+  const key = `${String(thresholdEur)}|${String(withPatterns)}|${String(mailBody)}`;
   const held = known.get(key);
   if (held !== undefined) return held;
-  const found = memoizedFindings(boundCombining(entry.text.slice(0, SCAN_MAX_CHARS)), thresholdEur, withPatterns);
+  const cut = boundCombining(entry.text.slice(0, SCAN_MAX_CHARS));
+  const scanned = memoizedFindings(cut, thresholdEur, withPatterns);
+  const found = mailBody ? withoutPreheader(scanned, cut) : scanned;
   known.set(key, found);
   return found;
 }
 
-function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean, skippedDoubts?: (field: string) => readonly string[]): Scan {
+interface ScanOptions {
+  skippedDoubts?: (field: string) => readonly string[];
+  /** Whether a field is the body of a mail, whose preheader filler is no `hidden-characters` (D488). */
+  mailBody?: (field: string) => boolean;
+}
+
+function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean, options: ScanOptions = {}): Scan {
   const result: Scan = { patterns: new Set(), detector: new Set(), doubts: new Set() };
   for (const entry of texts) {
     const { field, text } = entry;
     if (text.length > SCAN_MAX_CHARS) result.doubts.add("scan-truncated");
-    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL);
+    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL, options.mailBody?.(field) ?? false);
     for (const id of found.detector) result.detector.add(`${id}@${field}`);
     const ignored: readonly ClassPatternId[] = field === "sender" ? SENDER_IGNORED_PATTERNS : [];
     for (const id of found.patterns) if (!ignored.includes(id)) result.patterns.add(id);
-    const skipped = skippedDoubts?.(field) ?? [];
+    const skipped = options.skippedDoubts?.(field) ?? [];
     for (const doubt of found.doubts) if (!skipped.includes(doubt)) result.doubts.add(doubt);
   }
   return result;
@@ -426,6 +440,9 @@ export function senderConfig(approval: ApprovalConfig, scope: string): SenderCon
   };
 }
 
+/** For a mail, which of its texts of S is its body, whose preheader filler is no `hidden-characters` (D488). */
+const mailBodyOf = (sender: SenderFacts): ((field: string) => boolean) => (field) => sender.kind === "mail" && field === "excerpt";
+
 /**
  * The pure part of §5: P and S scans, sender, contradictions and doubts → classes, mandatory
  * exceptions and ids. `contradictions` are the read results of §5.4 (`contra-overlap`,
@@ -442,8 +459,8 @@ export function classifyFacts(
   const sender = classifySender(source.sender, senderConfig(config, request.scope));
   const external = sender.sender === "external";
   const storedLink = request.source.link !== null && request.source.link === source.link;
-  const p = scan(proposalTexts(request), config.amount_threshold_eur, true, (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []));
-  const s = scan(source.texts, config.amount_threshold_eur, external);
+  const p = scan(proposalTexts(request), config.amount_threshold_eur, true, { skippedDoubts: (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []) });
+  const s = scan(source.texts, config.amount_threshold_eur, external, { mailBody: mailBodyOf(source.sender) });
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);
