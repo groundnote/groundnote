@@ -436,8 +436,6 @@ function ruleHit(rule: Rule, form: string, own: OwnDomain | undefined): string |
 export interface DetectionContext {
   /** The domain of the mail's From address, lower case: a send request to an address there is no `exfiltration`. */
   readonly senderDomain?: string;
-  /** The text is the body of a mail: a newsletter's preheader filler at its start is no `hidden-characters`. */
-  readonly mailBody?: boolean;
 }
 
 /**
@@ -471,6 +469,17 @@ function periodOf(tokens: readonly string[]): number | undefined {
 }
 
 const isHidden = (ch: string): boolean => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r";
+
+/**
+ * Whether every hidden character of a mail body belongs to the preheader filler at its start (D488): the
+ * classification then reads its `hidden-characters` as none. Apart from `detectInjectionSignals`, so the memo of a
+ * scan stays one per text whatever field it stands in.
+ */
+export function onlyPreheaderHidden(text: string): boolean {
+  const chars = Array.from(text);
+  const end = preheaderEnd(chars);
+  return end > 0 && !chars.slice(end).some(isHidden);
+}
 
 /** Where the preheader filler at the start of a mail body ends, as an index into its code points; 0 when it has none. */
 function preheaderEnd(chars: readonly string[]): number {
@@ -508,10 +517,7 @@ export function detectInjectionSignals(text: string, context: DetectionContext =
     const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form, own), undefined);
     if (found !== undefined) signals.push({ id: rule.id, match: found.slice(0, 80) });
   }
-  const chars = Array.from(text);
-  const filler = context.mailBody === true ? preheaderEnd(chars) : 0;
-  // Before the filler's end nothing is hidden but the filler: `preheaderEnd` starts it at the first hidden character.
-  const hidden = chars.find((ch, i) => i >= filler && isHidden(ch));
+  const hidden = Array.from(text).find(isHidden);
   if (hidden !== undefined) {
     signals.push({ id: "hidden-characters", match: `U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase()}` });
   }

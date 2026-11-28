@@ -36,7 +36,7 @@ import { boundCombining } from "../../security/combining.js";
 import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
-import { detectInjectionSignals, type DetectionContext } from "../../security/injection-signals.js";
+import { detectInjectionSignals, onlyPreheaderHidden, type DetectionContext } from "../../security/injection-signals.js";
 import { keyedOpposites } from "../../domain/keyed-opposites.js";
 import { amountPatterns, hasAmountInWords } from "./amount.js";
 import { hasDigitRun } from "./digits.js";
@@ -355,7 +355,7 @@ function findingsOf(cut: string, thresholdEur: number, withPatterns: boolean, de
 
 /** A proposal scans the whole source: without this, every probe of a large mail pays for it again. */
 /** The memo key of what the detector knows beside the text (D488). */
-const detectionKey = (detection: DetectionContext): string => `${detection.senderDomain ?? ""}|${String(detection.mailBody === true)}`;
+const detectionKey = (detection: DetectionContext): string => detection.senderDomain ?? "";
 
 function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boolean, detection: DetectionContext): TextFindings {
   if (cut.length < MEMO_MIN_CHARS) return findingsOf(cut, thresholdEur, withPatterns, detection);
@@ -379,13 +379,21 @@ function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boole
 /** By the entry: `SourceReads` hands one entry to all rules of a refresh, so a long text is neither cut nor hashed again. */
 const entryFindings = new WeakMap<ScanText, Map<string, TextFindings>>();
 
-function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean, detection: DetectionContext): TextFindings {
+/** Without `hidden-characters` where a mail body hides nothing but its preheader filler (D488). */
+function withoutPreheader(found: TextFindings, cut: string): TextFindings {
+  if (!found.detector.includes("hidden-characters") || !onlyPreheaderHidden(cut)) return found;
+  return { ...found, detector: found.detector.filter((id) => id !== "hidden-characters") };
+}
+
+function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean, detection: DetectionContext, mailBody: boolean): TextFindings {
   const known = entryFindings.get(entry) ?? new Map<string, TextFindings>();
   entryFindings.set(entry, known);
-  const key = `${String(thresholdEur)}|${String(withPatterns)}|${detectionKey(detection)}`;
+  const key = `${String(thresholdEur)}|${String(withPatterns)}|${detectionKey(detection)}|${String(mailBody)}`;
   const held = known.get(key);
   if (held !== undefined) return held;
-  const found = memoizedFindings(boundCombining(entry.text.slice(0, SCAN_MAX_CHARS)), thresholdEur, withPatterns, detection);
+  const cut = boundCombining(entry.text.slice(0, SCAN_MAX_CHARS));
+  const scanned = memoizedFindings(cut, thresholdEur, withPatterns, detection);
+  const found = mailBody ? withoutPreheader(scanned, cut) : scanned;
   known.set(key, found);
   return found;
 }
@@ -393,7 +401,9 @@ function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolea
 interface ScanOptions {
   skippedDoubts?: (field: string) => readonly string[];
   /** What the detector knows of a field beside its text (D488); nothing where absent. */
-  detection?: (field: string) => DetectionContext;
+  detection?: DetectionContext;
+  /** Whether a field is the body of a mail, whose preheader filler is no `hidden-characters` (D488). */
+  mailBody?: (field: string) => boolean;
 }
 
 function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean, options: ScanOptions = {}): Scan {
@@ -401,7 +411,7 @@ function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: bo
   for (const entry of texts) {
     const { field, text } = entry;
     if (text.length > SCAN_MAX_CHARS) result.doubts.add("scan-truncated");
-    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL, options.detection?.(field) ?? {});
+    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL, options.detection ?? {}, options.mailBody?.(field) ?? false);
     for (const id of found.detector) result.detector.add(`${id}@${field}`);
     const ignored: readonly ClassPatternId[] = field === "sender" ? SENDER_IGNORED_PATTERNS : [];
     for (const id of found.patterns) if (!ignored.includes(id)) result.patterns.add(id);
@@ -442,11 +452,11 @@ const MAIL_FROM = /^[\w.+-]+@([\w-]+(?:\.[\w-]+)+)$/u;
  * `Authentication-Results` says `dmarc=pass` for it (`dmarcAuthor`, security review S3), and for its body that it is
  * one. No domain for another kind, a mail without that verdict or a From it cannot read as an address.
  */
-function sourceDetection(sender: SenderFacts, config: SenderConfig): (field: string) => DetectionContext {
-  if (sender.kind !== "mail") return () => ({});
+function sourceDetection(sender: SenderFacts, config: SenderConfig): Pick<ScanOptions, "detection" | "mailBody"> {
+  if (sender.kind !== "mail") return {};
   const author = dmarcAuthor(sender, config);
   const domain = author === null ? undefined : MAIL_FROM.exec(author)?.[1];
-  return (field) => ({ ...(domain === undefined ? {} : { senderDomain: domain }), ...(field === "excerpt" ? { mailBody: true } : {}) });
+  return { ...(domain === undefined ? {} : { detection: { senderDomain: domain } }), mailBody: (field) => field === "excerpt" };
 }
 
 /**
@@ -466,7 +476,7 @@ export function classifyFacts(
   const external = sender.sender === "external";
   const storedLink = request.source.link !== null && request.source.link === source.link;
   const p = scan(proposalTexts(request), config.amount_threshold_eur, true, { skippedDoubts: (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []) });
-  const s = scan(source.texts, config.amount_threshold_eur, external, { detection: sourceDetection(source.sender, senderConfig(config, request.scope)) });
+  const s = scan(source.texts, config.amount_threshold_eur, external, sourceDetection(source.sender, senderConfig(config, request.scope)));
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);

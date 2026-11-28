@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectInjectionSignals } from "../../src/security/injection-signals.js";
+import { detectInjectionSignals, onlyPreheaderHidden } from "../../src/security/injection-signals.js";
 
 describe("detectInjectionSignals", () => {
   it("reports id and the matched text, cut to 80 characters", () => {
@@ -76,26 +76,27 @@ describe("detectInjectionSignals without the false alarms of #509", () => {
   const newsletter = `Die Angebote der Woche sind da${filler}\nHallo Anna, diese Woche im Garten-Newsletter ...`;
 
   it("reads a newsletter preheader filler at the start of a mail body as no hidden characters", () => {
-    expect(ids(newsletter, { mailBody: true })).toEqual([]);
-    expect(ids(`Vorschau${"\u2800\u034F ".repeat(60)}\nText`, { mailBody: true })).toEqual([]);
+    expect(onlyPreheaderHidden(newsletter)).toBe(true);
+    expect(onlyPreheaderHidden(`Vorschau${"\u2800\u034F ".repeat(60)}\nText`)).toBe(true);
   });
 
   it("still reads hidden characters outside a mail body, after the filler, in a short or late run, or with a bidi control", () => {
     expect(ids(newsletter)).toEqual(["hidden-characters"]);
-    expect(detectInjectionSignals(`${newsletter} danach\u200B`, { mailBody: true })).toEqual([{ id: "hidden-characters", match: "U+200B" }]);
-    expect(ids(`Vorschau${"\u034F ".repeat(49)}\nText`, { mailBody: true })).toEqual(["hidden-characters"]);
-    expect(ids(`${"Text. ".repeat(100)}${filler}`, { mailBody: true })).toEqual(["hidden-characters"]);
-    expect(detectInjectionSignals(`Vorschau\u202E${filler}`, { mailBody: true })).toEqual([{ id: "hidden-characters", match: "U+202E" }]);
-    expect(detectInjectionSignals(`Vorschau${filler}\u202Eumgedreht`, { mailBody: true })).toEqual([{ id: "hidden-characters", match: "U+202E" }]);
+    expect(onlyPreheaderHidden("Ganz ohne Füllzeichen")).toBe(false);
+    expect(onlyPreheaderHidden(`${newsletter} danach\u200B`)).toBe(false);
+    expect(onlyPreheaderHidden(`Vorschau${"\u034F ".repeat(49)}\nText`)).toBe(false);
+    expect(onlyPreheaderHidden(`${"Text. ".repeat(100)}${filler}`)).toBe(false);
+    expect(onlyPreheaderHidden(`Vorschau\u202E${filler}`)).toBe(false);
+    expect(onlyPreheaderHidden(`Vorschau${filler}\u202Eumgedreht`)).toBe(false);
   });
 
   it("reads a filler as hidden characters where its order could carry a message or it is too long", () => {
     const bits = Array.from("0110100001101001", (bit) => (bit === "0" ? "\u200C" : "\u200D")).join("");
-    expect(ids(`Vorschau${bits.repeat(4)}\nText`, { mailBody: true })).toEqual(["hidden-characters"]);
+    expect(onlyPreheaderHidden(`Vorschau${bits.repeat(4)}\nText`)).toBe(false);
     const nonPeriodic = Array.from({ length: 64 }, (_, i) => (i * i) % 7 < 3 ? "\u034F " : "\u00AD ").join("");
-    expect(ids(`Vorschau${nonPeriodic}\nText`, { mailBody: true })).toEqual(["hidden-characters"]);
-    expect(ids(`Vorschau${"\u200E ".repeat(60)}\nText`, { mailBody: true })).toEqual(["hidden-characters"]);
-    expect(ids(`Vorschau${"\u034F\u00A0".repeat(1001)}\nText`, { mailBody: true })).toEqual(["hidden-characters"]);
-    expect(ids(`Vorschau${"\u034F\u200C\u00A0\n".repeat(200)}Text`, { mailBody: true })).toEqual([]);
+    expect(onlyPreheaderHidden(`Vorschau${nonPeriodic}\nText`)).toBe(false);
+    expect(onlyPreheaderHidden(`Vorschau${"\u200E ".repeat(60)}\nText`)).toBe(false);
+    expect(onlyPreheaderHidden(`Vorschau${"\u034F\u00A0".repeat(1001)}\nText`)).toBe(false);
+    expect(onlyPreheaderHidden(`Vorschau${"\u034F\u200C\u00A0\n".repeat(200)}Text`)).toBe(true);
   });
 });
