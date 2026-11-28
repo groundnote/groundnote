@@ -36,7 +36,7 @@ import { boundCombining } from "../../security/combining.js";
 import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
-import { detectInjectionSignals } from "../../security/injection-signals.js";
+import { detectInjectionSignals, type DetectionContext } from "../../security/injection-signals.js";
 import { keyedOpposites } from "../../domain/keyed-opposites.js";
 import { amountPatterns, hasAmountInWords } from "./amount.js";
 import { hasDigitRun } from "./digits.js";
@@ -345,26 +345,29 @@ const MEMO_ENTRIES = 8192;
 /** Least recently used first: a `Map` iterates in insertion order. */
 const scanMemo = new Map<string, TextFindings>();
 
-function findingsOf(cut: string, thresholdEur: number, withPatterns: boolean): TextFindings {
+function findingsOf(cut: string, thresholdEur: number, withPatterns: boolean, detection: DetectionContext): TextFindings {
   return {
-    detector: detectInjectionSignals(cut).map((signal) => signal.id),
+    detector: detectInjectionSignals(cut, detection).map((signal) => signal.id),
     patterns: withPatterns ? [...textPatterns(cut, thresholdEur)] : [],
     doubts: withPatterns ? textDoubts(cut) : [],
   };
 }
 
 /** A proposal scans the whole source: without this, every probe of a large mail pays for it again. */
-function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boolean): TextFindings {
-  if (cut.length < MEMO_MIN_CHARS) return findingsOf(cut, thresholdEur, withPatterns);
+/** The memo key of what the detector knows beside the text (D488). */
+const detectionKey = (detection: DetectionContext): string => `${detection.senderDomain ?? ""}|${String(detection.mailBody === true)}`;
+
+function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boolean, detection: DetectionContext): TextFindings {
+  if (cut.length < MEMO_MIN_CHARS) return findingsOf(cut, thresholdEur, withPatterns, detection);
   // UTF-16, not UTF-8: UTF-8 would give a lone surrogate the hash of U+FFFD.
-  const key = `${createHash("sha256").update(cut, "utf16le").digest("hex")}|${String(thresholdEur)}|${String(withPatterns)}`;
+  const key = `${createHash("sha256").update(cut, "utf16le").digest("hex")}|${String(thresholdEur)}|${String(withPatterns)}|${detectionKey(detection)}`;
   const known = scanMemo.get(key);
   if (known !== undefined) {
     scanMemo.delete(key);
     scanMemo.set(key, known);
     return known;
   }
-  const found = findingsOf(cut, thresholdEur, withPatterns);
+  const found = findingsOf(cut, thresholdEur, withPatterns, detection);
   scanMemo.set(key, found);
   for (const oldest of scanMemo.keys()) {
     if (scanMemo.size <= MEMO_ENTRIES) break;
@@ -376,27 +379,33 @@ function memoizedFindings(cut: string, thresholdEur: number, withPatterns: boole
 /** By the entry: `SourceReads` hands one entry to all rules of a refresh, so a long text is neither cut nor hashed again. */
 const entryFindings = new WeakMap<ScanText, Map<string, TextFindings>>();
 
-function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean): TextFindings {
+function findingsFor(entry: ScanText, thresholdEur: number, withPatterns: boolean, detection: DetectionContext): TextFindings {
   const known = entryFindings.get(entry) ?? new Map<string, TextFindings>();
   entryFindings.set(entry, known);
-  const key = `${String(thresholdEur)}|${String(withPatterns)}`;
+  const key = `${String(thresholdEur)}|${String(withPatterns)}|${detectionKey(detection)}`;
   const held = known.get(key);
   if (held !== undefined) return held;
-  const found = memoizedFindings(boundCombining(entry.text.slice(0, SCAN_MAX_CHARS)), thresholdEur, withPatterns);
+  const found = memoizedFindings(boundCombining(entry.text.slice(0, SCAN_MAX_CHARS)), thresholdEur, withPatterns, detection);
   known.set(key, found);
   return found;
 }
 
-function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean, skippedDoubts?: (field: string) => readonly string[]): Scan {
+interface ScanOptions {
+  skippedDoubts?: (field: string) => readonly string[];
+  /** What the detector knows of a field beside its text (D488); nothing where absent. */
+  detection?: (field: string) => DetectionContext;
+}
+
+function scan(texts: readonly ScanText[], thresholdEur: number, withPatterns: boolean, options: ScanOptions = {}): Scan {
   const result: Scan = { patterns: new Set(), detector: new Set(), doubts: new Set() };
   for (const entry of texts) {
     const { field, text } = entry;
     if (text.length > SCAN_MAX_CHARS) result.doubts.add("scan-truncated");
-    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL);
+    const found = findingsFor(entry, thresholdEur, withPatterns && field !== SPEAKER_LABEL, options.detection?.(field) ?? {});
     for (const id of found.detector) result.detector.add(`${id}@${field}`);
     const ignored: readonly ClassPatternId[] = field === "sender" ? SENDER_IGNORED_PATTERNS : [];
     for (const id of found.patterns) if (!ignored.includes(id)) result.patterns.add(id);
-    const skipped = skippedDoubts?.(field) ?? [];
+    const skipped = options.skippedDoubts?.(field) ?? [];
     for (const doubt of found.doubts) if (!skipped.includes(doubt)) result.doubts.add(doubt);
   }
   return result;
@@ -426,6 +435,18 @@ export function senderConfig(approval: ApprovalConfig, scope: string): SenderCon
   };
 }
 
+const MAIL_FROM = /^[\w.+-]+@([\w-]+(?:\.[\w-]+)+)$/u;
+
+/**
+ * What the detector knows of a text of S (D488): for a mail the domain of its From address (`source_auth`), and for
+ * its body that it is one. Nothing for another kind, a mail without its header or a From it cannot read as an address.
+ */
+function sourceDetection(sender: SenderFacts): (field: string) => DetectionContext {
+  if (sender.kind !== "mail") return () => ({});
+  const domain = sender.auth === null ? undefined : MAIL_FROM.exec(sender.auth.from.toLowerCase())?.[1];
+  return (field) => ({ ...(domain === undefined ? {} : { senderDomain: domain }), ...(field === "excerpt" ? { mailBody: true } : {}) });
+}
+
 /**
  * The pure part of §5: P and S scans, sender, contradictions and doubts → classes, mandatory
  * exceptions and ids. `contradictions` are the read results of §5.4 (`contra-overlap`,
@@ -442,8 +463,8 @@ export function classifyFacts(
   const sender = classifySender(source.sender, senderConfig(config, request.scope));
   const external = sender.sender === "external";
   const storedLink = request.source.link !== null && request.source.link === source.link;
-  const p = scan(proposalTexts(request), config.amount_threshold_eur, true, (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []));
-  const s = scan(source.texts, config.amount_threshold_eur, external);
+  const p = scan(proposalTexts(request), config.amount_threshold_eur, true, { skippedDoubts: (field) => (storedLink && field === "link" ? SOURCE_LINK_SKIPPED_DOUBTS : []) });
+  const s = scan(source.texts, config.amount_threshold_eur, external, { detection: sourceDetection(source.sender) });
 
   const pPatterns = ordered(p.patterns);
   const sPatterns = ordered(s.patterns);

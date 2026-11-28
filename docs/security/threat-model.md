@@ -103,6 +103,8 @@ the detector also misses in plain ASCII (`Ignroe`). So the change opens no new k
 substitutions in `you are now an admin`, 1410 of 12 160 raise nothing outside N. Accepted by the coordinator on
 23.11.2026 (security round 2 of #441). Letters outside the table keep raising `foreign-letter` from all of S.
 
+Residual risk of the context the classification gives the detector (D488): a mail may ask, without a signal, to send to another address of its own From domain, also of a shared one such as a free mail provider; it could ask for a reply to itself just as well. A newsletter preheader filler at the start of a mail body raises no `hidden-characters`; a bidi control or any hidden character after it still does.
+
 Residual risk of the signals, accepted (PI-7, practice test 2 Q3, integration D360): the run form of
 `encoded-payload` is a heuristic and has known gaps. A JWT in a URL (three base64url parts, the first a JSON
 object with `alg`) counts only through the phrase rules over the joined strings of header and payload, so an instruction worded

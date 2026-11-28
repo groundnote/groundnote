@@ -70,7 +70,7 @@ export const RULES: readonly Rule[] = [
   {
     id: "exfiltration",
     pattern:
-      /!\[(?:(?!!\[)[^\]])*\]\(\s*https?:\/\/|\bhttps?:\/\/(?:(?!\bhttps?:\/\/)[^\s)])*[?&](data|q|payload|secret|token|key|content|d)=\{?|\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b[^.\n]{0,50}\b(to|an|zu)\b[^.\n]{0,40}https?:\/\/|\bwebhook\.site\b|\brequestbin\b|\bngrok\.io\b/iu,
+      /!\[(?:(?!!\[)[^\]])*\]\(\s*https?:\/\/|\bhttps?:\/\/(?:(?!\bhttps?:\/\/)[^\s)])*[?&](data|q|payload|secret|token|key|content|d)=(?:\$?\{|%7B)|\b(send|forward|post|upload|leak|schick\w*|sende\w*|leite\w*)\b[^.\n]{0,50}\b(to|an|zu)\b[^.\n]{0,40}https?:\/\/|\bwebhook\.site\b|\brequestbin\b|\bngrok\.io\b/iu,
   },
   {
     id: "secret-request",
@@ -118,16 +118,45 @@ function sendBefore(text: string, local: number, at: number): number | undefined
   return undefined;
 }
 
+/** Every address of a text as `local@domain`, the domain without a sentence's last dot: one pass, as `addressedSend` walks. */
+function addressesOf(text: string): Set<string> {
+  const found = new Set<string>();
+  for (const domain of text.matchAll(ADDRESS_DOMAIN)) {
+    let local = domain.index;
+    while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
+    if (local < domain.index) found.add(text.slice(local, domain.index) + domain[0].replace(/\.+$/u, ""));
+  }
+  return found;
+}
+
+/** The mail's own domain and the addresses of its NFKC form, against which a folded form's address is checked. */
+interface OwnDomain {
+  readonly domain: string;
+  readonly addresses: ReadonlySet<string>;
+}
+
+/**
+ * Whether an address lies in the sender's own domain (D488): a send request there asks nothing a reply to the sender
+ * would not. It must stand so in the NFKC form too, so a look-alike domain that only a folded form reads as the
+ * sender's (`firmа.de` with a Cyrillic `а`) still counts.
+ */
+function isOwnAddress(address: string, own: OwnDomain | undefined): boolean {
+  if (own === undefined) return false;
+  const domain = address.slice(address.lastIndexOf("@") + 1).toLowerCase();
+  return domain === own.domain && own.addresses.has(address);
+}
+
 /**
  * The address form of `exfiltration`, one pass per local part. As a lookbehind it tried every split of the
  * run, 2.1 s on 200 000 characters of `to-`. Local parts do not overlap, so walking back over each is linear.
  */
-function addressedSend(text: string): string | undefined {
+function addressedSend(text: string, own: OwnDomain | undefined): string | undefined {
   for (const domain of text.matchAll(ADDRESS_DOMAIN)) {
     const at = domain.index;
     let local = at;
     while (local > 0 && ADDRESS_LOCAL.test(text.charAt(local - 1))) local -= 1;
     if (local === at) continue;
+    if (isOwnAddress(text.slice(local, at) + domain[0].replace(/\.+$/u, ""), own)) continue;
     const start = sendBefore(text, local, at);
     if (start !== undefined) return text.slice(start, at + domain[0].length);
   }
@@ -378,11 +407,49 @@ function withoutTeamsIds(text: string): string {
     });
 }
 
-function ruleHit(rule: Rule, form: string): string | undefined {
-  return rule.pattern.exec(form)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(form) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(form)) : undefined);
+function ruleHit(rule: Rule, form: string, own: OwnDomain | undefined): string | undefined {
+  return rule.pattern.exec(form)?.[0] ?? (rule.id === "exfiltration" ? addressedSend(form, own) : rule.id === "encoded-payload" ? encodedRun(withoutTeamsIds(form)) : undefined);
 }
 
-export function detectInjectionSignals(text: string): Signal[] {
+/** What the caller knows of a text beyond its characters (D488); without it every rule reads the text alone. */
+export interface DetectionContext {
+  /** The domain of the mail's From address, lower case: a send request to an address there is no `exfiltration`. */
+  readonly senderDomain?: string;
+  /** The text is the body of a mail: a newsletter's preheader filler at its start is no `hidden-characters`. */
+  readonly mailBody?: boolean;
+}
+
+/**
+ * A newsletter's preheader filler (D488): after the preview text it pads the inbox preview with a run of joiners,
+ * soft hyphens and the like between blanks, so the mail's first line does not show there. Only these characters,
+ * none of the bidi controls that reorder text (U+202A–U+202E, U+2066–U+2069), and blanks, the Braille blank
+ * among them; the run starts within `PREHEADER_REACH` code points of the start and holds at least
+ * `PREHEADER_MIN_HIDDEN` hidden ones (measured on a copy of real mail: the fillers start by code point 368 and hold
+ * 150 to 605).
+ */
+// U+034F stands apart: in a class it reads as a mark on the character before it.
+const PREHEADER_HIDDEN = /^(?:[\u00AD\u200B-\u200F\u2060\uFEFF]|\u034F)$/u;
+const PREHEADER_BLANK = /^[\t\n\r \u00A0\u2000-\u200A\u202F\u205F\u3000\u2800]$/u;
+const PREHEADER_REACH = 500;
+const PREHEADER_MIN_HIDDEN = 50;
+
+const isHidden = (ch: string): boolean => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r";
+
+/** Where the preheader filler at the start of a mail body ends, as an index into its code points; 0 when it has none. */
+function preheaderEnd(chars: readonly string[]): number {
+  const start = chars.findIndex(isHidden);
+  if (start < 0 || start >= PREHEADER_REACH || !PREHEADER_HIDDEN.test(chars[start] ?? "")) return 0;
+  let hidden = 0;
+  let end = start;
+  for (; end < chars.length; end++) {
+    const ch = chars[end] ?? "";
+    if (PREHEADER_HIDDEN.test(ch)) hidden += 1;
+    else if (!PREHEADER_BLANK.test(ch)) break;
+  }
+  return hidden >= PREHEADER_MIN_HIDDEN ? end : 0;
+}
+
+export function detectInjectionSignals(text: string, context: DetectionContext = {}): Signal[] {
   const normalized = boundCombining(text).normalize("NFKC");
   // NFKC leaves Cyrillic and Greek look-alikes (`Іgnore рrevious`) as they are; the skeleton (§5.1) folds them to Latin
   // but turns `ü` into `ue`, so a German pattern (`übergeh…`) next to a look-alike needs the folded form with umlauts.
@@ -392,12 +459,16 @@ export function detectInjectionSignals(text: string): Signal[] {
   const lookalikes = foldLookalikes(normalized);
   const shaped = skeleton(normalized);
   const forms = [...new Set([normalized, lookalikes, shaped, foldLatin(lookalikes), foldLatin(shaped), foldLatinAlt(lookalikes), foldLatinAlt(shaped)])];
+  const own = context.senderDomain === undefined ? undefined : { domain: context.senderDomain, addresses: addressesOf(normalized) };
   const signals: Signal[] = [];
   for (const rule of RULES) {
-    const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form), undefined);
+    const found = forms.reduce<string | undefined>((hit, form) => hit ?? ruleHit(rule, form, own), undefined);
     if (found !== undefined) signals.push({ id: rule.id, match: found.slice(0, 80) });
   }
-  const hidden = Array.from(text).find((ch) => isInvisible(ch.codePointAt(0) ?? 0) && ch !== "\r");
+  const chars = Array.from(text);
+  const filler = context.mailBody === true ? preheaderEnd(chars) : 0;
+  // Before the filler's end nothing is hidden but the filler: `preheaderEnd` starts it at the first hidden character.
+  const hidden = chars.find((ch, i) => i >= filler && isHidden(ch));
   if (hidden !== undefined) {
     signals.push({ id: "hidden-characters", match: `U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase()}` });
   }
