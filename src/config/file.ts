@@ -26,7 +26,7 @@ export function isIanaZone(zone: string): boolean {
 const Provider = z.enum(["local", "voyage", "openai", "jina", "typesafe", "anthropic"]);
 const Off = z.object({ enabled: z.literal(false).meta({ description: "`false` switches this search stage off." }) }).strict();
 const HttpUrl = z.url({ protocol: /^https?$/ }).refine((url) => !url.endsWith("/"), {
-  message: "must not end with a slash",
+  error: "must not end with a slash",
 });
 
 /** Matched against the lowercased printable-ASCII identity of a JWT; an address that cannot match is refused. */
@@ -34,7 +34,7 @@ const AgentEmail = z
   .string()
   .regex(/^[\x21-\x7e]+$/, "must be printable ASCII")
   .regex(/^[^@]+@[^@]+$/, "must be an e-mail address")
-  .refine((email) => email === email.toLowerCase(), { message: "must be lowercase" });
+  .refine((email) => email === email.toLowerCase(), { error: "must be lowercase" });
 
 const Access = z
   .object({
@@ -46,23 +46,23 @@ const Access = z
       description: "Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails` or for a Cloudflare service token with an agent grant (D433), never for anyone else's grant. Needs `agent_emails`; must differ from the other three.",
     }),
     agent_emails: z.array(AgentEmail).min(1).max(20).refine((emails) => new Set(emails).size === emails.length, {
-      message: "must not repeat an address",
+      error: "must not repeat an address",
     }).optional().meta({
       description: "The only e-mails a JWT with `aud_mcp_agent` may carry; lowercase. Each still needs its own person grant. Needs `aud_mcp_agent`.",
     }),
   })
   .strict()
   .refine((a) => new Set([a.aud_mcp, a.aud_approval, a.aud_api]).size === 3, {
-    message: "aud_mcp, aud_approval and aud_api must differ",
+    error: "aud_mcp, aud_approval and aud_api must differ",
   })
   .refine((a) => (a.aud_mcp_agent === undefined) === (a.agent_emails === undefined), {
-    message: "aud_mcp_agent and agent_emails go together",
+    error: "aud_mcp_agent and agent_emails go together",
   })
   .refine((a) => a.aud_mcp_agent === undefined || ![a.aud_mcp, a.aud_approval, a.aud_api].includes(a.aud_mcp_agent), {
-    message: "aud_mcp_agent must differ from aud_mcp, aud_approval and aud_api",
+    error: "aud_mcp_agent must differ from aud_mcp, aud_approval and aud_api",
   });
 
-const AbsolutePath = z.string().refine(isAbsolute, { message: "must be an absolute path" });
+const AbsolutePath = z.string().refine(isAbsolute, { error: "must be an absolute path" });
 
 /** A calendar day `YYYY-MM-DD` that exists (no 2026-02-30); `domain` imports `config`, not the reverse. */
 export function isCalendarDay(value: string): boolean {
@@ -71,7 +71,7 @@ export function isCalendarDay(value: string): boolean {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export const CalendarDay = z.string().refine(isCalendarDay, { message: "must be a calendar day YYYY-MM-DD" });
+export const CalendarDay = z.string().refine(isCalendarDay, { error: "must be a calendar day YYYY-MM-DD" });
 
 /**
  * `retention_days` is required: it is the operator's restic or Litestream retention, the erasure deadline an
@@ -251,7 +251,7 @@ export const ConfigFile = z
     instance: ScopeName.meta({ description: "Name of this instance; lower-case letters, digits and hyphens." }),
     zone: z
       .string()
-      .refine(isIanaZone, { message: "must be an IANA time zone" })
+      .refine(isIanaZone, { error: "must be an IANA time zone" })
       .meta({ description: "IANA time zone of the instance, such as `Europe/Berlin`; days and daily limits are counted in it." }),
     public_url: HttpUrl.meta({ description: "URL under which clients and providers reach the service, without a trailing slash; `https` in `cloudflare-access` mode." }),
     scopes: z
@@ -266,7 +266,7 @@ export const ConfigFile = z
       )
       .min(1)
       .refine((scopes) => new Set(scopes.map((s) => s.name)).size === scopes.length, {
-        message: "scope names must be unique",
+        error: "scope names must be unique",
       })
       .meta({ description: "The scopes that may exist, each a separate data file; names must be unique." }),
     access: Access.optional().meta({ description: "Cloudflare Access settings; required in `cloudflare-access` mode, unused otherwise." }),

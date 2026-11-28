@@ -22,7 +22,7 @@ export const RULE_ASK_OPERATOR_DESCRIPTION =
 /** `AskRequest` of §17.6: the ref names the version that was read (D85); the reason is foreign text. */
 const AskInput = z
   .object({
-    ref: RuleRefInput.refine((ref) => ref.includes("@"), { message: "ref needs @<version>" }),
+    ref: RuleRefInput.refine((ref) => ref.includes("@"), { error: "ref needs @<version>" }),
     reason: AskReason,
   })
   .strict();

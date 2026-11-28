@@ -66,7 +66,7 @@ function canonicalKeyLine(line: string): boolean {
 }
 
 /** One OpenSSH public key line without a comment; only the two key types Secretive and `ssh-keygen -t ed25519` make. */
-export const SshPublicKey = z.string().regex(SSH_KEY_LINE).refine(canonicalKeyLine, { message: "sealed-key-not-canonical" });
+export const SshPublicKey = z.string().regex(SSH_KEY_LINE).refine(canonicalKeyLine, { error: "sealed-key-not-canonical" });
 export type SshPublicKey = z.infer<typeof SshPublicKey>;
 /** As `ssh-keygen -lf` prints it: `SHA256:` and the unpadded base64 of the key blob's SHA-256. */
 export const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);
@@ -218,7 +218,7 @@ export const SealedDates = z.object({
   valid_until: Day.nullable(),
   document_date: Day.nullable(),
   at: Instant,
-}).strict().refine((dates) => dates.valid_until !== null || dates.document_date !== null, { message: "sealed-dates-empty" });
+}).strict().refine((dates) => dates.valid_until !== null || dates.document_date !== null, { error: "sealed-dates-empty" });
 export type SealedDates = z.infer<typeof SealedDates>;
 
 export const SealedSeal = z.object({
@@ -451,9 +451,9 @@ function printable(text: string): boolean {
   return true;
 }
 
-const Text = (max: number) => z.string().max(max).refine(printable, { message: "sealed-manifest-invisible" });
+const Text = (max: number) => z.string().max(max).refine(printable, { error: "sealed-manifest-invisible" });
 
-const AbsPath = z.string().regex(/^\/[^\0\n]{0,4095}$/).refine(printable, { message: "sealed-manifest-invisible" });
+const AbsPath = z.string().regex(/^\/[^\0\n]{0,4095}$/).refine(printable, { error: "sealed-manifest-invisible" });
 export const Account = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 const Mode = z.string().regex(/^[0-7]{4}$/);
 const FileHash = z.object({ path: AbsPath, sha256: Sha256 }).strict();
@@ -492,12 +492,12 @@ export const FileRefusal = z.enum(["not-regular", "unsafe-path", "too-large", "t
  */
 const KeyFile = z.object({ path: AbsPath, owner: Account.nullable(), mode: Mode.nullable(), keys: z.array(SshFingerprint).max(64), refused: FileRefusal.optional() })
   .strict()
-  .refine((file) => file.refused === undefined || file.keys.length === 0, { message: "sealed-manifest-refused-with-keys" })
-  .refine((file) => (file.owner === null) === (file.mode === null) && (file.owner !== null || file.refused === "unreadable" || file.refused === "unsafe-path"), { message: "sealed-manifest-unknown-owner" });
+  .refine((file) => file.refused === undefined || file.keys.length === 0, { error: "sealed-manifest-refused-with-keys" })
+  .refine((file) => (file.owner === null) === (file.mode === null) && (file.owner !== null || file.refused === "unreadable" || file.refused === "unsafe-path"), { error: "sealed-manifest-unknown-owner" });
 /** An account's principals file: its hash, or null with the reason the reporter refused it. */
 const PrincipalsFile = z.object({ path: AbsPath, sha256: Sha256.nullable(), refused: FileRefusal.optional() })
   .strict()
-  .refine((file) => (file.sha256 === null) === (file.refused !== undefined), { message: "sealed-manifest-refused-with-hash" });
+  .refine((file) => (file.sha256 === null) === (file.refused !== undefined), { error: "sealed-manifest-refused-with-hash" });
 const PrincipalsFiles = z.array(PrincipalsFile).max(512).superRefine(sortedBy((file: z.infer<typeof PrincipalsFile>) => [file.path]));
 /** What `systemctl show` names: `FragmentPath`, `DropInPaths`, `EnvironmentFiles` (S2). */
 const Unit = z.object({ unit: Text(256), fragment: FileHash.nullable(), drop_ins: Files, environment_files: Files }).strict();
@@ -650,7 +650,7 @@ export type SealedManifest = z.infer<typeof SealedManifest>;
 
 /** The manifest's own bound beside `SignedText`, in UTF-8 bytes of its signed text, not in UTF-16 units (S11). */
 export const MAX_MANIFEST_BYTES = 32_768;
-export const ManifestText = z.string().min(1).refine((text) => Buffer.byteLength(text, "utf8") <= MAX_MANIFEST_BYTES, { message: "sealed-manifest-too-large" });
+export const ManifestText = z.string().min(1).refine((text) => Buffer.byteLength(text, "utf8") <= MAX_MANIFEST_BYTES, { error: "sealed-manifest-too-large" });
 /** One per scope the manifest's `epochs` name. */
 export const ManifestSignature = z.object({ scope: ScopeName, signature: SignedText }).strict();
 export type ManifestSignature = z.infer<typeof ManifestSignature>;

@@ -108,7 +108,7 @@ const Entry = z.strictObject({
   input_tokens: z.number().int().nonnegative(),
   output_tokens: z.number().int().nonnegative(),
   ms: z.number().int().nonnegative(),
-}).refine((e) => (e.label === "einmalig-relevant") === (e.target !== undefined), { message: "target goes with einmalig-relevant only" });
+}).refine((e) => (e.label === "einmalig-relevant") === (e.target !== undefined), { error: "target goes with einmalig-relevant only" });
 export type SuggestionEntry = z.infer<typeof Entry>;
 
 const Run = z.strictObject({

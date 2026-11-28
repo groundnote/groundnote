@@ -61,7 +61,7 @@ export const ForeignDocument = z
     fulltext_sha256: Sha256,
   })
   .strict()
-  .refine((d) => d.segments.every((s, i) => s.n === i + 1), { message: "segments are numbered from 1 without gaps", path: ["segments"] });
+  .refine((d) => d.segments.every((s, i) => s.n === i + 1), { error: "segments are numbered from 1 without gaps", path: ["segments"] });
 export type ForeignDocument = z.infer<typeof ForeignDocument>;
 
 export const DocumentChange = z
@@ -165,7 +165,7 @@ export const OutboundEntry = z
   })
   .strict()
   .refine((o) => (o.state === "created") === (o.external_ref !== null), {
-    message: "external_ref is set exactly when created",
+    error: "external_ref is set exactly when created",
     path: ["external_ref"],
   });
 export type OutboundEntry = z.infer<typeof OutboundEntry>;

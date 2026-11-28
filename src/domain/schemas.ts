@@ -13,7 +13,7 @@ export const DAY_MESSAGE = "must be a calendar day";
 export const Day = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine(isCalendarDay, { message: DAY_MESSAGE });
+  .refine(isCalendarDay, { error: DAY_MESSAGE });
 /** UTC instant ending in `Z`, no offset. */
 export const Instant = z.iso.datetime();
 export const RuleId = z.string().regex(RULE_ID);
@@ -23,7 +23,7 @@ export const EntryKind = z.enum(ENTRY_KINDS);
 export type EntryKind = z.infer<typeof EntryKind>;
 
 /** A rule, source, attachment, entity or link ref without a version. */
-export const Ref = z.string().refine((value) => ENDPOINT.test(value) || LINK_REF.test(value), { message: "must be a ref" });
+export const Ref = z.string().refine((value) => ENDPOINT.test(value) || LINK_REF.test(value), { error: "must be a ref" });
 export const RedactionCategory = z.enum(["erasure-request", "confidential", "capture-error", "other"]);
 /** What every read path outside approval answers for a redacted rule, source or entity (docs/redaction.md 5.6). */
 export const Redacted = z
@@ -115,5 +115,5 @@ const LINK_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
 
 /** A link that may be rendered as `href`: http or https only, so `javascript:` and friends never get stored. */
 export const Link = z.url().max(2048).refine((value) => LINK_PROTOCOLS.has(new URL(value).protocol), {
-  message: "must be an http or https URL",
+  error: "must be an http or https URL",
 });

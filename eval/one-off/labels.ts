@@ -36,7 +36,7 @@ const Given = z.strictObject({
   ms: z.number().int().nonnegative(),
   /** Taken over from the shown suggestion with Enter; a later correction drops it. */
   accepted: z.literal(true).optional(),
-}).refine((g) => (g.label === "einmalig-relevant") === (g.target !== undefined), { message: "target goes with einmalig-relevant only" });
+}).refine((g) => (g.label === "einmalig-relevant") === (g.target !== undefined), { error: "target goes with einmalig-relevant only" });
 export type Given = z.infer<typeof Given>;
 
 const PassState = z.strictObject({
@@ -51,7 +51,7 @@ const Suggestion = z.strictObject({
   label: z.enum(LABELS),
   target: z.enum(TARGETS).optional(),
   reason: z.string().min(1).max(200),
-}).refine((s) => (s.label === "einmalig-relevant") === (s.target !== undefined), { message: "target goes with einmalig-relevant only" });
+}).refine((s) => (s.label === "einmalig-relevant") === (s.target !== undefined), { error: "target goes with einmalig-relevant only" });
 export type Suggestion = z.infer<typeof Suggestion>;
 
 /** Size of the blind control group of the review mode. */

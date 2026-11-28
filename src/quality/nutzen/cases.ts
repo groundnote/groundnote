@@ -23,7 +23,7 @@ export const ExpectedStatement = z
       .string()
       .min(MIN_QUOTE_CHARS)
       .max(2000)
-      .refine((quote) => charCount(normalizeQuote(quote)) >= MIN_QUOTE_CHARS, { message: "too short after normalisation" }),
+      .refine((quote) => charCount(normalizeQuote(quote)) >= MIN_QUOTE_CHARS, { error: "too short after normalisation" }),
     source: z
       .object({
         /** `source.id` of the scope file: `jamie:<id>`, `mail:<message-id>`, `chat:<id>`; stable across re-extraction. */
@@ -54,7 +54,7 @@ export type UseCase = z.infer<typeof UseCase>;
 export const UseCaseFile = z
   .object({ version: z.literal(1), scope: ScopeName, cases: z.array(UseCase).min(1).max(500) })
   .strict()
-  .refine((f) => new Set(f.cases.map((c) => c.id)).size === f.cases.length, { message: "a case id is used twice", path: ["cases"] });
+  .refine((f) => new Set(f.cases.map((c) => c.id)).size === f.cases.length, { error: "a case id is used twice", path: ["cases"] });
 export type UseCaseFile = z.infer<typeof UseCaseFile>;
 
 /** Names a file and a path into it, never a value: the message may reach a log. */

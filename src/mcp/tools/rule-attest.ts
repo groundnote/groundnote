@@ -37,7 +37,7 @@ export const ELICITATION_TIMEOUT_MS = 120_000;
 /** `AttestRequest` of §17.6: the ref names the version shown (required); the quote as shown, compared after `normalizeQuote`. */
 const AttestInput = z
   .object({
-    ref: RuleRefInput.refine((ref) => ref.includes("@"), { message: "ref needs @<version>" }),
+    ref: RuleRefInput.refine((ref) => ref.includes("@"), { error: "ref needs @<version>" }),
     quote: z.string().min(1).max(2000),
   })
   .strict();

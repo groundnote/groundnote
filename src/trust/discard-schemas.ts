@@ -92,7 +92,7 @@ export const DiscardApplyRequest = z
     policy: PolicyId.optional(),
   })
   .strict()
-  .refine((r) => r.after === 0 || r.policy !== undefined, { message: "after needs policy: next_after is per policy", path: ["after"] });
+  .refine((r) => r.after === 0 || r.policy !== undefined, { error: "after needs policy: next_after is per policy", path: ["after"] });
 
 /** One active policy's page of an apply. */
 export const DiscardApplied = z

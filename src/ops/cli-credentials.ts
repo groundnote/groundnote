@@ -13,7 +13,7 @@ export const CliFile = z
   .object({ url: z.url(), token: ServiceToken.optional(), api_access_jwt: Jwt.optional(), access_jwt: Jwt.optional() })
   .strict()
   .refine((c) => c.token !== undefined || c.api_access_jwt !== undefined || c.access_jwt !== undefined, {
-    message: "token, api_access_jwt or access_jwt is required",
+    error: "token, api_access_jwt or access_jwt is required",
   });
 export type CliFile = z.infer<typeof CliFile>;
 

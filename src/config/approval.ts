@@ -69,7 +69,7 @@ export const Address = z
   .string()
   .max(320)
   .regex(/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[^@\s]+$/)
-  .refine((address) => Domain.safeParse(address.split("@")[1]).success, { message: "invalid domain" });
+  .refine((address) => Domain.safeParse(address.split("@")[1]).success, { error: "invalid domain" });
 
 /** The two grounds of architecture.md §17.3 and §17.4, switched on per scope (invariant 17.1.3). */
 const TRUST_GROUNDS = ["operator-self", "two-sources"] as const;
