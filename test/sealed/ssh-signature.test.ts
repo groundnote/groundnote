@@ -3,7 +3,7 @@ import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { resolveSshKeygen, sshFingerprint, verifySshSignature } from "../../src/sealed/ssh-signature.js";
+import { resolveSshKeygen, sshFingerprint, sshSign as signByKeygen, verifySshSignature } from "../../src/sealed/ssh-signature.js";
 import { KEYGEN, sshKey, sshSign } from "../helpers/sealed-keys.js";
 import type { SshTestKey } from "../helpers/sealed-keys.js";
 import { tempDir } from "../support/db.js";
@@ -116,5 +116,25 @@ describe("the end of a verification after its timer (R5/S2, S3 of the review of 
     const { result, runningBeforeLast } = await afterTimer(`trap '' TERM\n: > "$0.ready"\nexec sleep 30`, [10_000, 1_999, 1]);
     expect(runningBeforeLast).toEqual([true, true]);
     expect(result).toEqual({ ok: false, code: "sealed-signature-invalid", timeout: true });
+  });
+});
+
+describe("a signing ssh-keygen that ends before it read the bytes", () => {
+  it("answers with its exit code and stderr; the broken pipe is no uncaught error", async () => {
+    // More bytes than a pipe holds and a child that never reads them, so the write meets the closed pipe every time; under
+    // load the real ssh-keygen refusing a key did that with a few hundred bytes (CI run 46201742732, test/ops/sealed-create).
+    const refusing = join(tempDir("sshsig-refuse-"), "ssh-keygen");
+    writeFileSync(refusing, "#!/bin/sh\necho 'invented refusal' >&2\nexit 3\n", { mode: 0o700 });
+    const bytes = Buffer.alloc(1024 * 1024, 0x61);
+    const signed = await signByKeygen({ keygen: refusing, keyFile: "/nonexistent/id", namespace: NS, bytes, env: { HOME: tempDir("sshsig-home-") }, timeoutMs: 10_000 });
+    expect(signed).toEqual({ ok: false, started: true, exit: 3, stderr: "invented refusal" });
+  });
+
+  it("gives no signature even on exit 0 when the bytes could not all be written to it", async () => {
+    const early = join(tempDir("sshsig-early-"), "ssh-keygen");
+    writeFileSync(early, "#!/bin/sh\necho '-----BEGIN SSH SIGNATURE-----'\nexit 0\n", { mode: 0o700 });
+    const bytes = Buffer.alloc(1024 * 1024, 0x61);
+    const signed = await signByKeygen({ keygen: early, keyFile: "/nonexistent/id", namespace: NS, bytes, env: { HOME: tempDir("sshsig-home-") }, timeoutMs: 10_000 });
+    expect(signed).toEqual({ ok: false, started: true, exit: 0, stderr: "" });
   });
 });

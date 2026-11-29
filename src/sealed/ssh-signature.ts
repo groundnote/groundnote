@@ -174,14 +174,21 @@ export function sshSign(input: { keygen: string; keyFile: string; namespace: Ssh
     const child = spawn(input.keygen, ["-Y", "sign", "-q", "-f", input.keyFile, "-n", input.namespace], { shell: false, stdio: ["pipe", "pipe", "pipe"], timeout: input.timeoutMs, env: input.env });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
+    let unsent = false;
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
     child.on("error", () => {
       done({ ok: false, started: false });
     });
     child.on("close", (exit) => {
-      if (exit === 0) done({ ok: true, signature: Buffer.concat(out).toString("utf8") });
+      if (exit === 0 && !unsent) done({ ok: true, signature: Buffer.concat(out).toString("utf8") });
       else done({ ok: false, started: true, exit, stderr: Buffer.concat(err).toString("utf8").trim() });
+    });
+    // ssh-keygen may exit before it read the bytes (a key it refuses), which closes the pipe: EPIPE, and the exit code
+    // and stderr say why. Whatever the write error, the bytes did not all reach it, so not even exit 0 is a signature
+    // over them.
+    child.stdin.on("error", () => {
+      unsent = true;
     });
     child.stdin.end(input.bytes);
   });
