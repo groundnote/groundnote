@@ -19,8 +19,8 @@ holds the image and the release page until a maintainer approves the run.
 
 ## Steps
 
-1. Make sure GitHub Actions is enabled on the repository. It is disabled until the first release
-   (see [github-setup.md](github-setup.md#checklist)); without it no workflow runs, and a pushed tag
+1. Make sure GitHub Actions is enabled on the repository. It has been enabled since 2026-11-28
+   (see [github-setup.md](github-setup.md#checklist)); while it is off no workflow runs, and a pushed tag
    publishes nothing. Then make sure `main` is green. The build provenance attestation of step 5
    is available on the free plan for public repositories only (private ones need GitHub
    Enterprise Cloud). A release from a private repository is published without it and is marked
@@ -113,7 +113,8 @@ holds the image and the release page until a maintainer approves the run.
    there is no release. Only a digest from a release counts; never take one from a tag.
 6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
-   image label.
+   image label. If "Public" is disabled in the dialog, the organisation does not allow public
+   packages yet ([github-setup.md](github-setup.md#checklist), before the first release, step 3).
 7. Check the result:
 
    ```sh
