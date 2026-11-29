@@ -140,9 +140,12 @@ holds the image and the release page until a maintainer approves the run.
    `--private-key` would not. Check the entry:
 
    ```sh
-   curl -sS https://registry.modelcontextprotocol.io/v0.1/servers/dev.groundnote%2Fgroundnote/versions/X.Y.Z \
-     | jq '{name: .server.name, version: .server.version}'
+   curl -fsS https://registry.modelcontextprotocol.io/v0.1/servers/dev.groundnote%2Fgroundnote/versions/X.Y.Z \
+     | jq '{name: .server.name, version: .server.version, isLatest: ._meta["io.modelcontextprotocol.registry/official"].isLatest}'
    ```
+
+   Expected: `"dev.groundnote/groundnote"`, `"X.Y.Z"` and `true`. An unpublished version ends curl with
+   `The requested URL returned error: 404` and a non-zero exit.
 
    The name `dev.groundnote/groundnote` is proved through a DNS TXT record on `groundnote.dev`
    (`v=MCPv1; k=ed25519; p=…`). The private key stays with the maintainer. The image carries the
