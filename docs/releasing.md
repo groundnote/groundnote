@@ -145,7 +145,7 @@ holds the image and the release page until a maintainer approves the run.
    ```
 
    Expected: `"dev.groundnote/groundnote"`, `"X.Y.Z"` and `true`. An unpublished version ends curl with
-   `The requested URL returned error: 404` and a non-zero exit.
+   `The requested URL returned error: 404` and jq prints nothing.
 
    The name `dev.groundnote/groundnote` is proved through a DNS TXT record on `groundnote.dev`
    (`v=MCPv1; k=ed25519; p=…`). The private key stays with the maintainer. The image carries the
