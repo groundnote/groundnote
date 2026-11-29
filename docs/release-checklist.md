@@ -8,8 +8,8 @@ request that ticks it; "built" alone is not done.
 
 State of this list: 2026-11-17, `main` at `7eaf5d7d`; section 1's release wording ticked 2026-11-18, issue #82 narrowed 2026-11-19, section 1's merge row, section 4's dependency and security reads and the changelog's notes checked 2026-11-26 on `70690d08`, section 5 steps 1 and 4 and section 6 checked and section 7 written 2026-11-27 on `1a55f46f`; sections 2, 4 and 5 ticked 2026-11-28 on `82f6ba1c`, after the release of `v0.1.0`. CI runs on this repository
 since #507 (2026-11-28; GitHub Actions had been disabled until then, decided by the operator on 2026-11-12: "nein
-machen wir erst wenn wir alles fertig und abgeschlossen sind"). Open is only section 5 step 8: step 8 of
-[releasing.md](releasing.md), the MCP Registry.
+machen wir erst wenn wir alles fertig und abgeschlossen sind"). Section 5 step 8 ticked 2026-11-29 after the MCP Registry
+publication; nothing in this list is open.
 
 ## 1. Scope: the sealed store
 
@@ -340,13 +340,17 @@ In this order; the commands are those of [github-setup.md](github-setup.md#check
 7. [x] Visibility is `PUBLIC` when the tag is pushed, so the release is attested and carries no
    `attestation.txt`: `gh repo view groundnote/groundnote --json visibility --jq .visibility`.
    Done 2026-11-28 on `82f6ba1c`: the command prints `PUBLIC`; `v0.1.0` carries only `image-digest.txt`.
-8. [ ] [releasing.md](releasing.md) steps 3–8; after step 7 there `gh release verify v0.1.0` and
+8. [x] [releasing.md](releasing.md) steps 3–8; after step 7 there `gh release verify v0.1.0` and
    `gh attestation verify` as written there pass, and the package is public.
    Steps 3–7 are done on 2026-11-28 (`main` at `82f6ba1c`): the tag `v0.1.0` is verified (signature `valid`, made with the maintainer's
    signing key `groundnote-release`) and the latest release;
    the image pulls without a login (anonymous token, manifest answers 200) and carries SLSA provenance for amd64 and arm64;
    `gh release verify v0.1.0` prints `✓ Release v0.1.0 verified!`; `gh attestation verify` of the index digest exits 0.
-   Open: step 8, the MCP Registry; it waits for the DNS TXT record on `groundnote.dev` that proves the name.
+   Step 8 done 2026-11-29: the TXT record `v=MCPv1; k=ed25519; p=IIfMa+ngNpYGvJJ9t+j5X8ekRm2QBi0hKvGFWyjdVas=` on
+   `groundnote.dev` resolves, `mcp-publisher` 1.8.21 printed `✓ Successfully published` at 01:38:32 UTC, and
+   `curl -sS https://registry.modelcontextprotocol.io/v0.1/servers/dev.groundnote%2Fgroundnote/versions/0.1.0` answers
+   `dev.groundnote/groundnote` in version `0.1.0`, status `active`, `isLatest` true, package
+   `ghcr.io/groundnote/groundnote:0.1.0`.
 
 ## 6. Review of the release workflow against this list
 

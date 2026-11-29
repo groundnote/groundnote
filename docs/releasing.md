@@ -132,8 +132,16 @@ holds the image and the release page until a maintainer approves the run.
 8. Publish the new version to the MCP Registry:
 
    ```sh
-   mcp-publisher login dns --domain groundnote.dev --private-key "$MCP_PUBLISHER_KEY"
+   mcp-publisher login dns --domain groundnote.dev --private-key-file ~/.config/groundnote/mcp-publisher.key
    mcp-publisher publish
+   ```
+
+   The key file holds the hex key, mode `0600`; `--private-key-file` keeps it out of the process list, which
+   `--private-key` would not. Check the entry:
+
+   ```sh
+   curl -sS https://registry.modelcontextprotocol.io/v0.1/servers/dev.groundnote%2Fgroundnote/versions/X.Y.Z \
+     | jq '{name: .server.name, version: .server.version}'
    ```
 
    The name `dev.groundnote/groundnote` is proved through a DNS TXT record on `groundnote.dev`
