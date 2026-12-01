@@ -833,9 +833,9 @@ run or a final judgement (answered with that row, `stored: false`), the item sti
 (`sample-item-closed`), its rule and source still sendable and not withdrawn (`sample-item-skipped` with the skip), the
 window unchanged since the fetch, by source version and hash (`sample-window-changed`), the daily limit
 (`sample-judge-daily-limit`); then the answer is parsed and its evidence located as for D479. A line break the model
-copied in its rendered form (`⏎`) is read as a line break. There is no lease: judging an item twice costs only a model
-call, and `auto_sample_judgement_final` keeps the first final judgement. The runner fetches one item at a time (`limit:
-1`) and judges it at once: a tombstone set after the fetch no longer stops its model call (residual risk of D490,
+copied in its rendered form (`⏎`) is read as a line break; a `⏎` the source holds itself is shown as `[U+23CE]` and read
+back as `⏎`, so every bare mark of the prompt is a rendered break. There is no lease: judging an item twice costs only a model
+call, and `auto_sample_judgement_final` keeps the first final judgement. The server hands out one item per fetch (`limit` 1, its default and maximum) and the runner judges it at once: a tombstone set after the fetch no longer stops its model call (residual risk of D490,
 threat-model.md), and the shorter the span, the fewer calls it reaches.
 
 The runner calls `POST /v1/approval/:scope/sample/pending` (`{run, limit?}` strict → 200 `SamplePendingAnswer`) and `POST /v1/approval/:scope/sample/judgements` (`{run, sample_id, rule_id, source_version, window_sha256, outcome}` strict → 200 `SampleJudgementAnswer` `{stored, verdict, reason}`), channel `api`, right `judge` on the scope, checked before the body is read (`src/http/routes/sample-judge.ts`, contract `src/contracts/sample-judge.ts`, D490): a loose body or an invalid scope → 400 `validation-failed`, no right → 403, a locked scope → 503 `scope-locked`, a refused delivery → 404 `sample-item-unknown` or 409 `sample-judge-off`, `sample-item-closed`, `sample-item-skipped`, `sample-window-changed`, `sample-judge-daily-limit`. Process-log lines `approval-sample-pending` and `approval-sample-judged` with scope, grant id, run, counts, class and reason, never a statement, a window or an answer. A service grant gets the right with `groundnote grants add --kind service --scope <s> --rights judge`;

@@ -117,7 +117,7 @@ function deps(overrides: Partial<SampleJudgeDeps> = {}): SampleJudgeDeps {
 }
 
 function pending(db: Db, overrides: Partial<SampleJudgeDeps> = {}, limit = 50): SamplePendingAnswer {
-  return SamplePendingAnswer.parse(pendingItems(db, "acme", deps(overrides), { run: RUN, limit }));
+  return pendingItems(db, "acme", deps(overrides), { run: RUN, limit });
 }
 
 type Outcome = SampleJudgementRequest["outcome"];
@@ -161,6 +161,7 @@ describe("pending items carry a prompt the server renders", () => {
   it("names model, prompt version and the wrapped answer schema, and frames statement and window under one fresh boundary", () => {
     const db = scopeDb();
     sampled(db, 2);
+    expect(SamplePendingAnswer.parse(pending(db, {}, 1)).items).toHaveLength(1);
     const fetched = pending(db);
     expect(fetched).toMatchObject({ scope: "acme", model: "judge-model", prompt_version: SAMPLE_JUDGE_PROMPT_VERSION, halted: null, left: 0, judged_today: 0, daily_limit: SAMPLE_JUDGE_DAILY_LIMIT });
     expect(fetched.answer_schema).toMatchObject({ type: "object", required: ["answer"] });

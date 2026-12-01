@@ -303,7 +303,7 @@ the packs erased before the delivery's check gives no retry: the source ends the
 releases the claim for one built without it. A source or rule erased after a delivery granted the retry (`holdForRetry`)
 is not stopped: the external runner sends the same packs again, and a retry prompt carries the source's segments too. The runner contract stays unchanged.
 
-Residual risk, accepted (D490): every send of the external sample judge's runner after the server's last check. Statement and window leave the server with the fetch (`POST /v1/approval/:scope/sample/pending`), so a tombstone set between the fetch and the runner's model call does not stop that call; the server checks again at delivery, where an item erased since stores nothing. To keep that span one model call, the runner fetches one item at a time (`limit: 1`) and judges it at once. The condition of D479 for its part 2, a port that asks before every request after its waits, falls away with the port.
+Residual risk, accepted (D490): every send of the external sample judge's runner after the server's last check. Statement and window leave the server with the fetch (`POST /v1/approval/:scope/sample/pending`), so a tombstone set between the fetch and the runner's model call does not stop that call; the server checks again at delivery, where an item erased since stores nothing. The server hands out one item per fetch (`limit` 1, its default and maximum) and the runner judges it at once, so the span is one model call. The condition of D479 for its part 2, a port that asks before every request after its waits, falls away with the port.
 
 ## Out of scope
 

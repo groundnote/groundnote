@@ -15,8 +15,11 @@ const RuleId = z.string().regex(RULE_ID);
 const Count = z.number().int().nonnegative();
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** Items one fetch hands out at most. */
-export const SAMPLE_PENDING_MAX = 50;
+/**
+ * Items one fetch hands out at most (D490): the window leaves the server with the fetch, and a tombstone set after it stops
+ * no model call of the runner, so each fetch carries one item the runner judges at once.
+ */
+export const SAMPLE_PENDING_MAX = 1;
 
 /** `POST /v1/approval/:scope/sample/pending`, right `judge`. A POST, since building a window may store readings of an old source. */
 export const SamplePendingRequest = z
