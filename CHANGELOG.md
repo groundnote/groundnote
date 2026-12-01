@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The external sample judge (D490): the right `judge` for service grants, `POST /v1/approval/:scope/sample/pending` hands
+  out the open items of the weekly sample with a prompt the server renders, `POST /v1/approval/:scope/sample/judgements`
+  takes one model answer per item, checks it and stores its class; a repeated delivery stores nothing twice.
+- `approval.auto_sample.judge` `{provider, model}` and the switch `approval.scopes.<s>.auto_sample.judge.enabled`, off by
+  default; the service refuses to start with `sample-judge-needs-config` or `sample-judge-provider-not-allowed`.
+- Scope migration 0071: column `run` of `auto_sample_judgement` with a unique index per run and item.
+
+### Removed
+
+- The unwired sample judge loop of D479 (`judgeSample`, `SampleJudgePort`); `auto_sample_judge_run` keeps its rows.
+
 ## [0.1.0] - 2026-11-28
 
 The first release. Groundnote is early: the API may still change.

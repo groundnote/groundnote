@@ -834,7 +834,9 @@ run or a final judgement (answered with that row, `stored: false`), the item sti
 window unchanged since the fetch, by source version and hash (`sample-window-changed`), the daily limit
 (`sample-judge-daily-limit`); then the answer is parsed and its evidence located as for D479. A line break the model
 copied in its rendered form (`⏎`) is read as a line break. There is no lease: judging an item twice costs only a model
-call, and `auto_sample_judgement_final` keeps the first final judgement.
+call, and `auto_sample_judgement_final` keeps the first final judgement. The runner fetches one item at a time (`limit:
+1`) and judges it at once: a tombstone set after the fetch no longer stops its model call (residual risk of D490,
+threat-model.md), and the shorter the span, the fewer calls it reaches.
 
 The runner calls `POST /v1/approval/:scope/sample/pending` (`{run, limit?}` strict → 200 `SamplePendingAnswer`) and `POST /v1/approval/:scope/sample/judgements` (`{run, sample_id, rule_id, source_version, window_sha256, outcome}` strict → 200 `SampleJudgementAnswer` `{stored, verdict, reason}`), channel `api`, right `judge` on the scope, checked before the body is read (`src/http/routes/sample-judge.ts`, contract `src/contracts/sample-judge.ts`, D490): a loose body or an invalid scope → 400 `validation-failed`, no right → 403, a locked scope → 503 `scope-locked`, a refused delivery → 404 `sample-item-unknown` or 409 `sample-judge-off`, `sample-item-closed`, `sample-item-skipped`, `sample-window-changed`, `sample-judge-daily-limit`. Process-log lines `approval-sample-pending` and `approval-sample-judged` with scope, grant id, run, counts, class and reason, never a statement, a window or an answer. A service grant gets the right with `groundnote grants add --kind service --scope <s> --rights judge`;
 whoever holds its token reads the statements and source windows of its scopes, a read secret like `extract`. The switch
@@ -1005,7 +1007,7 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
 - **AT2** `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts`
   and `src/approval/**`. **AT2c** `src/decision/policy/**` is imported only by
   `src/http/routes/proposals.ts`, `src/http/routes/retract.ts`, `src/mcp/tools/propose-rule.ts`,
-  `src/mcp/tools/rule-retract.ts` and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
+  `src/mcp/tools/rule-retract.ts`, `src/http/routes/sample-judge.ts` (D490) and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
   `src/feeders/ingest.ts` (feeders.md §19); `policy/secrets.ts` also by `src/search/rerank/stage-c.ts`, which scans a
   passage before it leaves for the judge (D406), and by `src/mcp/tools/rule-ask-operator.ts`, which scans an ask's reason before it is stored (architecture.md §17.6, V3a-1). **AT2d** the named import `propose` of
   `src/domain/proposals.ts` occurs only in `src/decision/policy/intake.ts`.
@@ -1028,8 +1030,8 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
   only `src/main.ts` imports it.
 - **AT2c, D458** the closure of `src/mcp/**` and of `src/http/**` does not reach `src/decision/policy/sample.ts`; only
   `src/main.ts` imports it; it alone writes `auto_sample`, `auto_sample_item` and `sample_brake_release`, and no `decision`.
-- **AT2c, D479** the closure of `src/mcp/**` and of `src/http/**` does not reach `src/decision/policy/sample-judge.ts`; only
-  `src/main.ts` may import it; it alone writes `auto_sample_judgement`, `auto_sample_judge_run` has no writer (D490), and no `decision`,
+- **AT2c, D479, D490** the closure of `src/mcp/**` does not reach `src/decision/policy/sample-judge.ts`; only
+  `src/http/routes/sample-judge.ts` imports it, and only `src/http/app.ts` that route file; it alone writes `auto_sample_judgement`, `auto_sample_judge_run` has no writer (D490), and no `decision`,
   release, version, classification or sample; beside it only the export and the migration name these tables, so the brake
   and every decision path read neither.
 - **AT2c, D465** the closure of `src/mcp/**` reaches neither `src/decision/discard-apply.ts` nor
