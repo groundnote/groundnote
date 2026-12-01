@@ -212,6 +212,7 @@ describe("groundnote doctor", () => {
       "operator-mailboxes": "skip",
       "approval-expiry": "skip",
       "approval-sample": "skip",
+      "approval-sample-judge": "skip",
       "approval-brake": "skip",
       "approval-discard": "skip",
       "memory-runners": "skip",

@@ -116,8 +116,8 @@ function deps(overrides: Partial<SampleJudgeDeps> = {}): SampleJudgeDeps {
   return { enabled: () => true, model: "judge-model", agentEmails: NO_AGENTS, now: () => LATER, ...overrides };
 }
 
-function pending(db: Db, overrides: Partial<SampleJudgeDeps> = {}, limit = 50): SamplePendingAnswer {
-  return pendingItems(db, "acme", deps(overrides), { run: RUN, limit });
+function pending(db: Db, overrides: Partial<SampleJudgeDeps> = {}, limit = 50, run = RUN): SamplePendingAnswer {
+  return pendingItems(db, "acme", deps(overrides), { run, limit });
 }
 
 type Outcome = SampleJudgementRequest["outcome"];
@@ -132,7 +132,7 @@ const statementOf = (db: Db, ruleId: string): string => db.prepare("SELECT state
 
 /** The runner: one fetch, then per item what `say` answers for its statement. */
 function judgeAll(db: Db, say: (statement: string) => Outcome, overrides: Partial<SampleJudgeDeps> = {}, run = RUN): { fetched: SamplePendingAnswer; results: DeliverResult[] } {
-  const fetched = pending(db, overrides);
+  const fetched = pending(db, overrides, 50, run);
   return { fetched, results: fetched.items.map((item) => deliver(db, item, say(statementOf(db, item.rule_id)), overrides, run)) };
 }
 
@@ -264,6 +264,8 @@ describe("a delivery stores class, reason and the checked evidence position", ()
       ["failed", "answer-invalid", null],
       ["failed", "evidence-unchecked", null],
     ]);
+    // D491: the run that delivered them gets none of them again; the next run does.
+    expect(pending(db).items).toEqual([]);
     const next = judgeAll(db, () => RIGHT, {}, "run-2026-11-11-b");
     expect(next.results.map((r) => r.ok && r.answer.verdict)).toEqual(["right", "right", "right"]);
   });

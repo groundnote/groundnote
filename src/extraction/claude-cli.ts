@@ -67,44 +67,48 @@ export interface ClaudeCliDeps {
   spawnFn?: typeof spawn;
 }
 
-export function claudeCliModel(deps: ClaudeCliDeps): ExtractionModel {
+/** One call of the CLI as the server framed it: the system text and the wrapped answer schema as arguments, the user text on stdin. */
+export interface ClaudeCall {
+  prompt: RenderedPrompt;
+  /** A schema with the result under `answer` (`wrappedSchema`); server text, never source text. */
+  schema: Record<string, unknown>;
+  model: string | null;
+}
+
+/** Runs `claude -p` once with `CLAUDE_ARGS` in an empty temporary directory and the reduced environment of `childEnv`. */
+export function claudeCall(deps: Omit<ClaudeCliDeps, "model">, call: ClaudeCall): Promise<{ text: string; usage: Usage }> {
   const run = deps.spawnFn ?? spawn;
+  const cwd = mkdtempSync(join(tmpdir(), "groundnote-runner-"));
+  // The schema is server text, never source text, so it may stand in the argument list.
+  const args = [...CLAUDE_ARGS, "--system-prompt", call.prompt.system, "--json-schema", JSON.stringify(call.schema), ...(call.model === null ? [] : ["--model", call.model])];
+  return new Promise<{ text: string; usage: Usage }>((resolve, reject) => {
+    const child = run(deps.command, args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "ignore"], timeout: deps.timeoutMs });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+    });
+    child.on("error", reject);
+    // A CLI that dies before reading stdin ends with a code; the broken pipe must not end the runner.
+    child.stdin.on("error", () => undefined);
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(`claude exited with ${String(code)}`));
+        return;
+      }
+      try {
+        resolve(parseCliAnswer(out));
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error("unreadable answer"));
+      }
+    });
+    child.stdin.end(call.prompt.user);
+  }).finally(() => {
+    rmSync(cwd, { recursive: true, force: true });
+  });
+}
+
+export function claudeCliModel(deps: ClaudeCliDeps): ExtractionModel {
   return {
-    complete(prompt: RenderedPrompt, limits: ModelLimits): Promise<{ text: string; usage: Usage }> {
-      const cwd = mkdtempSync(join(tmpdir(), "groundnote-runner-"));
-      // The schema is server text, never source text, so it may stand in the argument list.
-      const args = [
-        ...CLAUDE_ARGS,
-        "--system-prompt",
-        prompt.system,
-        "--json-schema",
-        JSON.stringify(wrappedSchema(limits.schema)),
-        ...(deps.model === null ? [] : ["--model", deps.model]),
-      ];
-      return new Promise<{ text: string; usage: Usage }>((resolve, reject) => {
-        const child = run(deps.command, args, { cwd, env: childEnv(), stdio: ["pipe", "pipe", "ignore"], timeout: deps.timeoutMs });
-        let out = "";
-        child.stdout.on("data", (chunk: Buffer) => {
-          out += chunk.toString("utf8");
-        });
-        child.on("error", reject);
-        // A CLI that dies before reading stdin ends with a code; the broken pipe must not end the runner.
-        child.stdin.on("error", () => undefined);
-        child.on("close", (code) => {
-          if (code !== 0) {
-            reject(new Error(`claude exited with ${String(code)}`));
-            return;
-          }
-          try {
-            resolve(parseCliAnswer(out));
-          } catch (error) {
-            reject(error instanceof Error ? error : new Error("unreadable answer"));
-          }
-        });
-        child.stdin.end(prompt.user);
-      }).finally(() => {
-        rmSync(cwd, { recursive: true, force: true });
-      });
-    },
+    complete: (prompt: RenderedPrompt, limits: ModelLimits) => claudeCall(deps, { prompt, schema: wrappedSchema(limits.schema), model: deps.model }),
   };
 }

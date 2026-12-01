@@ -14,6 +14,7 @@ import { weeklyList } from "../trust/weekly.js";
 import { ApprovalRejudgeRequest, ApprovalRerunRequest, BrakeReleaseRequest, TrustRerunRequest, type ApprovalRejudgeAnswer, type ApprovalRerunAnswer, type TrustRerunAnswer } from "../trust/rerun-schemas.js";
 import { lastRejudgeRun } from "../domain/quote-rejudge.js";
 import { sampleFacts, type BrakeReleaser, type ReleaseOutcome } from "../trust/sample.js";
+import type { SampleJudgeStatus } from "../contracts/sample-judge.js";
 import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
 import { discardPolicies } from "../trust/discard.js";
 import { DiscardApplyRequest, DiscardAttestRequest, DiscardFilter, DiscardRevokeRequest, type DiscardApplyAnswer, type DiscardPolicyState } from "../trust/discard-schemas.js";
@@ -138,6 +139,8 @@ export interface OpsDeps {
     releaseBrake: (db: Db, releaser: BrakeReleaser, request: { reason: string; now: Date }) => ReleaseOutcome;
     /** `access.agent_emails` of the file (`agentEmailsOf`): their decisions are no verdict on the weekly sample (D458). */
     agentEmails: ReadonlySet<string>;
+    /** The external sample judge of one scope (D490): its switch, and what it has left, for `GET /ops/approval/:scope/sample/judge` and `doctor`. */
+    sampleJudge: { enabled: (scope: string) => boolean; status: (db: Db, scope: string) => SampleJudgeStatus };
     /** The discard policy of one open scope (approval-modes.md §17, D465): `src/decision/discard-attest.ts` and `discard-apply.ts`. */
     discard: DiscardOps;
   };
@@ -343,6 +346,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now(), deps.trust.agentEmails) }),
         ...(!created || reason !== null ? {} : { discard_policies: discardFacts(deps, scope) }),
         ...(!created || reason !== null ? {} : { rejudge: rejudgeFacts(deps.scopes.open(scope)) }),
+        ...(!created || reason !== null || !deps.trust.sampleJudge.enabled(scope) ? {} : { sample_judge: deps.trust.sampleJudge.status(deps.scopes.open(scope), scope) }),
       };
     });
     return {
@@ -922,6 +926,20 @@ function registerTrust(app: Hono, deps: OpsDeps): void {
     deps.scopes.recordWrite(scope.data);
     deps.log.info("approval-brake-release", { scope: scope.data, grant: named.grant.id, judged: outcome.judged, wrong: outcome.wrong });
     return c.json({ scope: scope.data, released_at: outcome.released_at, judged: outcome.judged, wrong: outcome.wrong }, 200);
+  });
+
+  // What the external sample judge has left in one scope (D490): a read, the windows are built in a rolled-back transaction.
+  app.get("/ops/approval/:scope/sample/judge", (c) => {
+    const scope = ScopeName.safeParse(c.req.param("scope"));
+    if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+    let db: Db;
+    try {
+      db = deps.scopes.open(scope.data);
+    } catch (error) {
+      if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return fail(503, "scope-locked");
+      throw error;
+    }
+    return c.json(deps.trust.sampleJudge.status(db, scope.data), 200);
   });
 }
 

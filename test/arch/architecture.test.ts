@@ -165,8 +165,9 @@ describe("architecture", () => {
     const judge = "src/decision/policy/sample-judge.ts";
     expect(closure(graph, files.filter(isMcp))).not.toContain(judge);
     // D490: the two routes of the external judge are its only caller; the rest of src/http reaches it through them alone.
+    // D491: src/main.ts wires its read-only status into the ops socket.
     const routes = "src/http/routes/sample-judge.ts";
-    expect(files.filter((file) => (graph.get(file) ?? []).includes(judge))).toEqual([routes]);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(judge))).toEqual([routes, "src/main.ts"]);
     expect(files.filter((file) => (graph.get(file) ?? []).includes(routes))).toEqual(["src/http/app.ts"]);
     expect(filesContaining(writerOf("auto_sample_judgement")).filter((file) => !isMigration(file))).toEqual([judge]);
     // D490: a run's counts are read from its stored rows, so the run table of D479 keeps its rows and has no writer.

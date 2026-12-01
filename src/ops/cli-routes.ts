@@ -50,6 +50,7 @@ export const CLI_ROUTES = {
   approvalRerun: { method: "POST", path: "/ops/approval/:scope/rerun", channel: "ops" },
   approvalRejudge: { method: "POST", path: "/ops/approval/:scope/rejudge", channel: "ops" },
   approvalBrakeRelease: { method: "POST", path: "/ops/approval/:scope/brake/release", channel: "ops" },
+  sampleJudgeStatus: { method: "GET", path: "/ops/approval/:scope/sample/judge", channel: "ops" },
   discardDraft: { method: "POST", path: "/ops/approval/:scope/discard-policies", channel: "ops" },
   discardList: { method: "GET", path: "/ops/approval/:scope/discard-policies", channel: "ops" },
   discardPreview: { method: "GET", path: "/ops/approval/:scope/discard-policies/:id", channel: "ops" },

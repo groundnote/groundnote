@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format follows
 - `approval.auto_sample.judge` `{provider, model}` and the switch `approval.scopes.<s>.auto_sample.judge.enabled`, off by
   default; the service refuses to start with `sample-judge-needs-config` or `sample-judge-provider-not-allowed`.
 - Scope migration 0071: column `run` of `auto_sample_judgement` with a unique index per run and item.
+- The runner of the external sample judge (D491): `dist/extraction/judge-external-main.js` and `examples/runner/judge.sh`
+  ask `claude -p` without tools and without the grant token per item and deliver the answer; `groundnote approval sample
+  judge-status`, `GET /ops/approval/:scope/sample/judge` and the `doctor` line `approval-sample-judge` show what is left.
+
+### Changed
+
+- `POST /v1/approval/:scope/sample/pending` leaves out the items the same `run` delivered already (D491).
 
 ### Removed
 

@@ -79,6 +79,24 @@ adopted by mode or class until you, the operator, in person at your own terminal
 does not run out when the wrong statements are older than 28 days; it holds until you release it. Your own mails and two independent sources still adopt. `groundnote doctor` shows `approval-brake` in
 red while the brake holds and `approval-sample` in yellow while a statement waits longer than 14 days for your verdict.
 
+A model can judge the same sample beside you, as a measure only ([D490](../abweichungen.md)): it never engages or releases
+the brake. Set `approval.auto_sample.judge` to `{"provider": "anthropic", "model": "<model>"}`, switch a scope on with
+`approval.scopes.<scope>.auto_sample.judge.enabled: true` (its `providers_allowed` must list `anthropic`), and give the
+runner a service grant with only that right: `groundnote grants add --kind service --scope <scope> --rights judge`. Its
+token reads the statements and source windows of the scope, so keep it like the token of the extraction runner. The runner
+is a program on a machine with a logged-in `claude` CLI; `examples/runner/judge.sh` starts one run, for example once a day:
+
+```sh
+GROUNDNOTE_URL=https://groundnote.example.org GROUNDNOTE_TOKEN_FILE=/opt/groundnote/judge.token \
+  GROUNDNOTE_HOME=/opt/groundnote GROUNDNOTE_DRY_RUN=1 sh examples/runner/judge.sh acme
+```
+
+Check: the dry run exits 0 and its line `judge-runner-run` on stderr names `"left"` for the scope without asking a model;
+without `GROUNDNOTE_DRY_RUN` it judges, and `groundnote approval sample judge-status acme` shows the run with its classes.
+Exit 3 means the model gave no answer twice in a row (quota, login), exit 4 that the server refused the grant.
+`groundnote doctor` shows `approval-sample-judge` in yellow when a week stays unjudged for more than 8 days. Way back: set
+the switch to `false` and restart; the server then hands out nothing, and `groundnote grants revoke` ends the token.
+
 ## Settings
 
 All keys sit under `approval` in `groundnote.json`.

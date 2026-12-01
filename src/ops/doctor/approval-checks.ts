@@ -1,5 +1,6 @@
 import { effectivePolicy, internalParticipantsOf, type ApprovalConfig } from "../../config/approval.js";
 import { REJUDGE_DAILY_LIMIT, type RejudgeHalt } from "../../domain/quote-rejudge.js";
+import { SAMPLE_JUDGE_STALE_DAYS } from "../../contracts/sample-judge.js";
 import type { Finding, OpsStatus } from "../schemas.js";
 import { fail, ok, skip, warn } from "./checks.js";
 
@@ -120,4 +121,23 @@ export function checkDiscardPolicies(status: OpsStatus | undefined): Finding {
   const message = policies.map((p) => `${p.scope} policy ${String(p.id)} (${p.state}${p.attester_active === false ? ", halted" : ""}) rejected ${String(p.applied)}`).join(", ");
   if (!policies.some((p) => p.attester_active === false)) return ok("approval-discard", message);
   return warn("approval-discard", message, "the person who attested a halted policy no longer holds an active person grant with decide in its scope: re-enable the grant, or revoke the policy and let a person attest a new one");
+}
+
+/**
+ * `approval-sample-judge` (D490): per scope whose external judge is switched on, items of a sample drawn more than eight
+ * days ago still open (no runner came), items that used up their attempts, and the newest three deliveries without an
+ * answer. Warns, never fails: the judge only measures, and `brakeOf` reads none of it.
+ */
+export function checkSampleJudge(status: OpsStatus | undefined): Finding {
+  if (status === undefined) return skip("approval-sample-judge", "the service did not answer (see ops-listener)");
+  const judged = status.scopes.flatMap((s) => (s.sample_judge === undefined ? [] : [s.sample_judge]));
+  if (judged.length === 0) return skip("approval-sample-judge", "no scope switches the sample judge on");
+  const problems = judged.flatMap((j) => [
+    ...(j.stale > 0 ? [`${j.scope}: ${String(j.stale)} open longer than ${String(SAMPLE_JUDGE_STALE_DAYS)} days`] : []),
+    ...(j.exhausted > 0 ? [`${j.scope}: ${String(j.exhausted)} used up their attempts`] : []),
+    ...(j.failed_in_a_row >= 3 ? [`${j.scope}: the last three deliveries got no answer`] : []),
+  ]);
+  const runs = judged.map((j) => `${j.scope} ${String(j.open)} open, last run ${j.last_run === null ? "none" : j.last_run.last_at}`).join("; ");
+  if (problems.length === 0) return ok("approval-sample-judge", runs);
+  return warn("approval-sample-judge", problems.join("; "), "check the runner's schedule and log, then groundnote approval sample judge-status <scope>");
 }

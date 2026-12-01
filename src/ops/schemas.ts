@@ -3,6 +3,7 @@ import { ScopeName } from "../config/file.js";
 import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef } from "../domain/schemas.js";
 import { SOURCE_CHANGES } from "../domain/source-schemas.js";
+import { SampleJudgeStatus } from "../contracts/sample-judge.js";
 
 /** Answer schemas of the ops socket (architecture section 11); the CLI and `doctor` parse with these. */
 
@@ -78,6 +79,8 @@ export const OpsStatus = z.object({
         })
         .strict()
         .optional(),
+      /** The external sample judge (D490): only for a created, unlocked scope whose switch is on; absent otherwise and from a service before it. */
+      sample_judge: SampleJudgeStatus.optional(),
       /** The discard policies (D465): state and rejections so far; absent from a service before them or for a locked scope. */
       discard_policies: z
         .array(z.object({ id: z.number().int().positive(), state: z.enum(["draft", "withdrawn", "active", "revoked"]), applied: z.number().int().min(0), attester_active: z.boolean().nullable() }).strict())
@@ -211,6 +214,7 @@ export const CHECK_IDS = [
   "operator-mailboxes",
   "approval-expiry",
   "approval-sample",
+  "approval-sample-judge",
   "approval-brake",
   "approval-discard",
   "approval-rejudge",
