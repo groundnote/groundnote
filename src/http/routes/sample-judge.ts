@@ -42,7 +42,7 @@ function judgeDeps(deps: RouteDeps): SampleJudgeDeps {
   return {
     // Without `approval.auto_sample.judge` no scope may switch on (start refusal `sample-judge-needs-config`).
     enabled: (scope) => judge !== undefined && sampleJudgeOf(deps.config, scope),
-    model: judge?.model ?? "none",
+    model: judge?.model ?? null,
     agentEmails: agentEmailsOf(deps.config),
     now: deps.now,
   };

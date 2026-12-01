@@ -44,8 +44,8 @@ const SkipCounts = z.object(Object.fromEntries(SAMPLE_JUDGE_SKIPS.map((s) => [s,
 export const SamplePendingAnswer = z
   .object({
     scope: z.string(),
-    /** `approval.auto_sample.judge.model`: the runner asks this model. */
-    model: z.string().min(1).max(100),
+    /** `approval.auto_sample.judge.model`: the runner asks this model; null without the block, when nothing goes out. */
+    model: z.string().min(1).max(100).nullable(),
     prompt_version: z.string().min(1).max(20),
     /** JSON Schema of the answer, the result under `answer`, for a model CLI that enforces one; the server still checks it. */
     answer_schema: z.record(z.string(), z.unknown()),

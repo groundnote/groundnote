@@ -96,10 +96,12 @@ describe("POST /v1/approval/:scope/sample/pending and …/judgements (D490)", ()
   it("hands out the item and stores the delivered judgement once, with a log line that names no text", async () => {
     const s = await setup();
     const token = s.token(["judge"]);
-    const fetched = await post(s, token, PENDING, { run: RUN });
+    // The runner fetches one item at a time and judges it at once (D490: a tombstone after the fetch stops no model call).
+    const fetched = await post(s, token, PENDING, { run: RUN, limit: 1 });
     expect(fetched.status).toBe(200);
     const answer = SamplePendingAnswer.parse(await body(fetched));
-    expect(answer).toMatchObject({ scope: "acme", model: "judge-model", halted: null });
+    expect(answer).toMatchObject({ scope: "acme", model: "judge-model", halted: null, left: 0 });
+    expect(answer.items).toHaveLength(1);
     const [item] = answer.items;
     if (item === undefined) throw new Error("one item");
     const delivery = { run: RUN, sample_id: item.sample_id, rule_id: item.rule_id, source_version: item.source_version, window_sha256: item.window_sha256, outcome: { answer: { answer: { verdict: "right", reason: "stated" } } } };
@@ -139,6 +141,7 @@ describe("POST /v1/approval/:scope/sample/pending and …/judgements (D490)", ()
     for (let i = 0; i < 100; i++) insert.run(new Date("2026-11-11T08:00:00Z").toISOString());
     expect(SamplePendingAnswer.parse(await body(await post(s, token, PENDING, { run: RUN })))).toMatchObject({ halted: "daily-limit", items: [] });
     expect((await post(s, token, PENDING, { run: RUN, extra: 1 })).status).toBe(400);
+    for (const limit of [0, 51, 1.5]) expect((await post(s, token, PENDING, { run: RUN, limit })).status, String(limit)).toBe(400);
     expect((await post(s, token, PENDING, { run: "x" })).status).toBe(400);
     expect((await post(s, token, "/v1/approval/Not_A_Scope/sample/pending", { run: RUN })).status).toBe(400);
     const large = await post(s, token, JUDGEMENTS, { run: RUN, sample_id: 1, rule_id: "acme-0001", source_version: 1, window_sha256: "0".repeat(64), outcome: { answer: "x".repeat(2_000_000) } });

@@ -34,8 +34,8 @@ export const SAMPLE_JUDGE_ATTEMPTS = 3;
 export interface SampleJudgeDeps {
   /** Whether the operator lets this scope's sample go to the model; read on every fetch and every delivery. */
   enabled: (scope: string) => boolean;
-  /** `approval.auto_sample.judge.model`, named to the runner. */
-  model: string;
+  /** `approval.auto_sample.judge.model`, named to the runner; null without the block, where `enabled` says no. */
+  model: string | null;
   /** `access.agent_emails`: such an e-mail's decision is no person's verdict, as for the brake (D431). */
   agentEmails: ReadonlySet<string>;
   now: () => Date;

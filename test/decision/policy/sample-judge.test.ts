@@ -234,6 +234,19 @@ describe("a delivery stores class, reason and the checked evidence position", ()
     }
   });
 
+  it("shows a mark the source holds itself in its label form, so every bare mark is a line break, and finds evidence over it", () => {
+    const own = "Fahrräder stehen ⏎ im Unterstand hinter der Werkstatt.";
+    const db = scopeDb([LINES[0], own, LINES[2]].join("\n"));
+    sampled(db, 1);
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    expect(item.prompt.user).toContain("Fahrräder stehen [U+23CE] im Unterstand");
+    expect(item.prompt.user.split("⏎").every((part, i) => i === 0 || part.startsWith(" "))).toBe(true);
+    const evidence = `Fahrräder stehen [U+23CE] im Unterstand hinter der Werkstatt ⏎ >> ${LINES[2] ?? ""}`;
+    expect(deliver(db, item, { answer: { verdict: "wrong", reason: "contradicted", evidence } })).toMatchObject({ ok: true, answer: { verdict: "wrong", reason: "contradicted" } });
+    expect(named(db, judgements(db).at(-1))).toBe(`${own}\n${(LINES[2] ?? "").slice(0, -1)}`);
+  });
+
   it("an evidence outside the source or an unreadable answer is failed, never right, and handed out again", () => {
     const db = scopeDb();
     sampled(db, 3);

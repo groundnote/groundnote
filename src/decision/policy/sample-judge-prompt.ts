@@ -29,7 +29,11 @@ const SYSTEM = [
 ].join("\n");
 
 const plain = (text: string): TextUnit => ({ text, provenance: { kind: "groundnote" } });
-const foreign = (text: string): TextUnit => ({ text, provenance: { kind: "untrusted", source: "src" } });
+/** A line-break mark the source holds itself, in the label form `neutralize` gives the block marks. */
+const OWN_MARK = "[U+23CE]";
+
+/** Foreign text with its own line-break marks labelled, so every mark of the rendered prompt is a line break. */
+const foreign = (text: string): TextUnit => ({ text: text.replaceAll(RENDERED_LINE_BREAK.trim(), OWN_MARK), provenance: { kind: "untrusted", source: "src" } });
 
 /** The prompt for one item; `kind` is the server's name of the statement's kind. */
 export function renderSampleJudgePrompt(item: { kind: string; statement: string; window: string }, boundary: string = newBoundary()): RenderedPrompt {
@@ -37,9 +41,9 @@ export function renderSampleJudgePrompt(item: { kind: string; statement: string;
   return { system: SYSTEM, user: renderForModel(units, boundary) };
 }
 
-/** Evidence as the window holds it: a line break the model copied in its rendered form is a line break again. */
+/** Evidence as the window holds it: a rendered line break is a line break again, a labelled mark the source's own. */
 export function evidenceAsShown(evidence: string): string {
-  return evidence.replaceAll(RENDERED_LINE_BREAK.trim(), "\n");
+  return evidence.replaceAll(RENDERED_LINE_BREAK.trim(), "\n").replaceAll(OWN_MARK, RENDERED_LINE_BREAK.trim());
 }
 
 let schema: Record<string, unknown> | undefined;
