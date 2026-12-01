@@ -179,7 +179,7 @@ describe("the external sample judge's runner (D490)", () => {
     const token = s.token(["judge"]);
     expect(await runJudge(deps(s, token, { limit: 1 }))).toMatchObject({ asked: 1, left: { acme: 1 }, stored: { right: 1 } });
     const ask = vi.fn(RIGHT);
-    expect(await runJudge(deps(s, token, { dryRun: true, ask }))).toMatchObject({ asked: 0, left: { acme: 0 }, halted: { acme: null } });
+    expect(await runJudge(deps(s, token, { dryRun: true, ask }))).toMatchObject({ asked: 0, left: { acme: 1 }, halted: { acme: null } });
     expect(ask).not.toHaveBeenCalled();
     expect(rows(s.acme)).toHaveLength(1);
     expect(await runJudge(deps(s, s.token(["read", "extract"])))).toMatchObject({ asked: 0, exit: JUDGE_EXIT.grant });
@@ -188,7 +188,11 @@ describe("the external sample judge's runner (D490)", () => {
   it("shows the run in the status, counted from the stored rows", async () => {
     const s = await setup();
     const status = () => judgeStatus(s.acme, "acme", { enabled: () => true, model: "judge-model", agentEmails: new Set(), now: () => LATER });
+    const counts = () => [s.acme.prepare("SELECT count(*) FROM source_reading").pluck().get(), s.acme.prepare("SELECT count(*) FROM auto_sample_judgement").pluck().get()];
+    const before = counts();
     expect(status()).toMatchObject({ open: 2, stale: 0, last_run: null, failed_in_a_row: 0 });
+    // The windows are built in a transaction that is rolled back: no reading and no judgement stays.
+    expect(counts()).toEqual(before);
     await runJudge(deps(s, s.token(["judge"]), { limit: 1 }));
     expect(status()).toMatchObject({ open: 1, judged_today: 1, last_run: { run: RUN, verdicts: { right: 1, failed: 0 } } });
     expect(judgeStatus(s.acme, "acme", { enabled: () => true, model: null, agentEmails: new Set(), now: () => new Date("2026-11-18T09:00:00Z") })).toMatchObject({ open: 1, stale: 1, oldest_open_drawn_at: "2026-11-09T08:00:00.000Z" });

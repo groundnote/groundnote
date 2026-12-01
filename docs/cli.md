@@ -91,7 +91,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `approval rejudge` | `POST /ops/approval/:scope/rejudge` | ops token | ops |
 | `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
 | `approval discard-policy draft\|withdraw\|list\|attest\|revoke\|apply` | `/ops/approval/:scope/discard-policies…` (D465) | ops token | ops |
-| `approval sample judge-status` | `GET /ops/approval/:scope/sample/judge` (D490) | ops token | ops |
+| `approval sample judge-status` | `GET /ops/approval/:scope/sample/judge` (D491) | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
 | `backup nightly` | run, then probe, then dead-man ping | ops token | ops |
@@ -417,7 +417,7 @@ longer than 14 days and fails on `approval-brake` while a brake is engaged.
 groundnote approval sample judge-status <scope> [--json]
 ```
 
-What the external sample judge (approval-modes.md §2, D490) has left in one scope, through
+What the external sample judge (approval-modes.md §2, D491) has left in one scope, through
 `GET /ops/approval/:scope/sample/judge`: the switch and the model, the open items a runner would get now, the items that
 cannot be sent and why (`erased`, `withdrawn`, `secret`, `attachment`, `no-window`), open items of a sample drawn more
 than 8 days ago (no runner came), items that used up their attempts (`exhausted`), the judgements of the UTC day against

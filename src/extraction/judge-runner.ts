@@ -127,8 +127,9 @@ async function judgeScope(deps: JudgeRunDeps, scope: string, report: JudgeRunRep
   while (report.asked < deps.limit) {
     const answer = await deps.source.pending(scope, deps.run);
     report.halted[scope] = answer.halted;
-    report.left[scope] = answer.left;
     const item = answer.items[0];
+    // A dry run delivers nothing, so the item it was handed is left too.
+    report.left[scope] = answer.left + (deps.dryRun ? answer.items.length : 0);
     if (item === undefined || deps.dryRun) return;
     report.asked += 1;
     let outcome: SampleJudgementRequest["outcome"];

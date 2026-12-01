@@ -25,7 +25,7 @@ GROUNDNOTE_URL=https://groundnote.example.org GROUNDNOTE_TOKEN_FILE=/opt/groundn
 ## External sample judge
 
 `judge.sh` starts the runner of the external sample judge (`dist/extraction/judge-external-main.js`,
-[docs/approval-modes.md](../../docs/approval-modes.md) §2, D490). Per scope it fetches one open item of the weekly sample
+[docs/approval-modes.md](../../docs/approval-modes.md) §2, D491). Per scope it fetches one open item of the weekly sample
 with `POST /v1/approval/:scope/sample/pending`, sends the prompt the server rendered to `claude -p` with the model the
 server names and all tools, MCP servers and settings switched off, and delivers the raw answer with
 `POST /v1/approval/:scope/sample/judgements`; the server checks it and stores the class. It goes on until nothing is left.

@@ -161,13 +161,16 @@ describe("architecture", () => {
     }
   });
 
-  it("AT2c, D479, D490: the sample judge is reached from its two api routes alone, never from MCP, writes only its judgements and never a decision, a release or a version", () => {
+  it("AT2c, D479, D490, D491: the sample judge is reached from its two api routes and, for its status alone, from src/main.ts, never from MCP, writes only its judgements and never a decision, a release or a version", () => {
     const judge = "src/decision/policy/sample-judge.ts";
     expect(closure(graph, files.filter(isMcp))).not.toContain(judge);
     // D490: the two routes of the external judge are its only caller; the rest of src/http reaches it through them alone.
-    // D491: src/main.ts wires its read-only status into the ops socket.
+    // D491: src/main.ts wires its read-only status into the ops socket, by the named import judgeStatus and nothing else.
     const routes = "src/http/routes/sample-judge.ts";
     expect(files.filter((file) => (graph.get(file) ?? []).includes(judge))).toEqual([routes, "src/main.ts"]);
+    const fromJudge = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["'][^"']*decision\/policy\/sample-judge\.js["']/g;
+    const named = [...flatText("src/main.ts").matchAll(fromJudge)].flatMap((m) => (m[1] ?? "").split(",").map((name) => name.trim()).filter((name) => name !== ""));
+    expect(named).toEqual(["judgeStatus"]);
     expect(files.filter((file) => (graph.get(file) ?? []).includes(routes))).toEqual(["src/http/app.ts"]);
     expect(filesContaining(writerOf("auto_sample_judgement")).filter((file) => !isMigration(file))).toEqual([judge]);
     // D490: a run's counts are read from its stored rows, so the run table of D479 keeps its rows and has no writer.

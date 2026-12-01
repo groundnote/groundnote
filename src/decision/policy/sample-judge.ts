@@ -259,7 +259,7 @@ export function judgeStatus(db: Db, scope: string, deps: SampleJudgeDeps): Sampl
   return status;
 }
 
-export type DeliverResult ={ ok: true; answer: SampleJudgementAnswer } | { ok: false; error: SampleJudgementError; skip?: SampleJudgeSkip };
+export type DeliverResult = { ok: true; answer: SampleJudgementAnswer } | { ok: false; error: SampleJudgementError; skip?: SampleJudgeSkip };
 
 /** Carries a refusal out of the transaction it rolls back, with the readings a window's build may have stored. */
 class Refused extends Error {
