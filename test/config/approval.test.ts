@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectivePolicy, MANDATORY_EXCEPTIONS, MODES, SENSITIVE_CLASSES, STRUCTURE_EXCEPTIONS } from "../../src/config/approval.js";
+import { effectivePolicy, MANDATORY_EXCEPTIONS, MODES, sampleJudgeOf, SENSITIVE_CLASSES, STRUCTURE_EXCEPTIONS } from "../../src/config/approval.js";
 import { StartupError } from "../../src/config/errors.js";
 import { parseConfig } from "../../src/config/file.js";
 import { validConfig } from "../support/config.js";
@@ -57,6 +57,31 @@ describe("approval config", () => {
     expect(parseConfig(withApproval({ mode: "autonomous", auto_sample: { size: 50 } })).approval?.auto_sample).toEqual({ size: 50 });
     for (const auto_sample of [{ size: 0 }, { size: 51 }, { size: 10, wrong_share: 0.5 }]) {
       expect(() => parseConfig(withApproval({ mode: "autonomous", auto_sample })), JSON.stringify(auto_sample)).toThrow();
+    }
+  });
+
+  it("D490: the sample judge is off by default, needs its block, and only where the scope allows its provider", () => {
+    const judge = { provider: "anthropic", model: "judge-model" };
+    const scopes = [
+      { name: "acme", providers_allowed: ["local", "anthropic"] },
+      { name: "beta", providers_allowed: ["local"] },
+    ];
+    const config = (auto_sample: unknown, enabled: Record<string, boolean>): Record<string, unknown> => ({
+      ...validConfig(),
+      scopes,
+      approval: { mode: "autonomous", auto_sample, scopes: Object.fromEntries(Object.entries(enabled).map(([scope, on]) => [scope, { mode: "autonomous", auto_sample: { judge: { enabled: on } } }])) },
+    });
+    const off = parseConfig({ ...validConfig(), scopes, approval: { mode: "autonomous", scopes: { acme: { mode: "autonomous" } } } });
+    expect(off.approval?.scopes.acme?.auto_sample.judge.enabled).toBe(false);
+    expect(off.approval?.auto_sample.judge).toBeUndefined();
+    expect(sampleJudgeOf(off, "acme")).toBe(false);
+    const on = parseConfig(config({ size: 30, judge }, { acme: true }));
+    expect([sampleJudgeOf(on, "acme"), sampleJudgeOf(on, "beta"), sampleJudgeOf(on, "gamma")]).toEqual([true, false, false]);
+    expect(refusalOf(config({ size: 30 }, { acme: true })).message).toContain("sample-judge-needs-config");
+    expect(refusalOf(config({ size: 30, judge }, { beta: true })).message).toContain("sample-judge-provider-not-allowed");
+    expect(parseConfig(config({ size: 30, judge }, { beta: false })).approval?.scopes.beta?.auto_sample.judge.enabled).toBe(false);
+    for (const bad of [{ ...judge, provider: "openai" }, { ...judge, model: "" }, { ...judge, api_key_env: "X" }, { provider: "anthropic" }]) {
+      expect(() => parseConfig(config({ size: 30, judge: bad }, {})), JSON.stringify(bad)).toThrow();
     }
   });
 

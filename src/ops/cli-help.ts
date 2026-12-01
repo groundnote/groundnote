@@ -167,7 +167,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
   "grants add": {
     usage: [
       "groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide,redact [--label <l>] [--json]",
-      "groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff [--label <l>] [--json]",
+      "groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff,judge [--label <l>] [--json]",
       "groundnote grants add --kind agent --scope <s>... --expires-in <days> [--access-common-name <cn>] [--label <l>] [--json]",
     ],
     about:

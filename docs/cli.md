@@ -563,7 +563,7 @@ refusal as at service start) are exit 1 with that code; the token is not sent.
 ```
 groundnote grants list [--scope <s>] [--all] [--json]
 groundnote grants add --kind person --email <email> --scope <s>... --rights read,propose,decide,redact [--label <l>] [--json]
-groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff [--label <l>] [--json]
+groundnote grants add --kind service [--access-common-name <cn>] --scope <s>... --rights read,propose,extract,handoff,judge [--label <l>] [--json]
 groundnote grants add --kind agent --scope <s>... --expires-in <days> [--access-common-name <cn>] [--label <l>] [--json]
 groundnote grants disable <grant-id> [--json]
 ```
@@ -571,7 +571,7 @@ groundnote grants disable <grant-id> [--json]
 `grant add|disable` are **renamed** to `grants …` (no alias, D97); `groundnote grant …` exits 2
 with the message `renamed: use groundnote grants …`. `list` shows active grants (`--all` includes
 disabled ones) with id, kind, auth, identity (e-mail or Access common name; a bearer grant shows a
-fingerprint, never a token), scopes, rights, label and dates. Pass only the rights the grant needs: a person may hold `read`, `propose`, `decide` and `redact`, and for the sealed store `sealed-write`, `sealed-release` and `sealed-release-mcp`; a service `read`, `propose`, `extract` (an external extraction runner), `handoff`, `sealed-write` and `sealed-release`. `sealed-release-mcp` lets the person's MCP client release sealed values through `sealed_release` (architecture.md §16.15 5e): no grant holds it unless named here, a service or agent grant never, and `doctor` names each grant that does. `add --kind service` without
+fingerprint, never a token), scopes, rights, label and dates. Pass only the rights the grant needs: a person may hold `read`, `propose`, `decide` and `redact`, and for the sealed store `sealed-write`, `sealed-release` and `sealed-release-mcp`; a service `read`, `propose`, `extract` (an external extraction runner), `handoff`, `sealed-write`, `sealed-release` and `judge` (an external sample judge, D490: it reads statements and source windows of its scopes). `sealed-release-mcp` lets the person's MCP client release sealed values through `sealed_release` (architecture.md §16.15 5e): no grant holds it unless named here, a service or agent grant never, and `doctor` names each grant that does. `add --kind service` without
 `--access-common-name` prints the new bearer token on stdout once (`--json`: inside `{id, token}`). The CLI prints a
 token only in the bearer format of architecture.md §5.1 (`gn_` or `gna_` and 43 characters of `[A-Za-z0-9_-]`); a token
 of another form in the service's answer is `unexpected-response` (exit 1), also under `--json`, and none of it is

@@ -10,6 +10,7 @@ import type { QuoteDiagnosis } from "../domain/quote-check.js";
 import { capIssues } from "../domain/schemas.js";
 import type { Logger } from "../log.js";
 import type { ExtractionError } from "../contracts/extraction.js";
+import type { SampleJudgementError } from "../contracts/sample-judge.js";
 import type { ReleaseReason } from "../sealed/statements.js";
 import type { SealCode } from "../sealed/store.js";
 
@@ -119,6 +120,7 @@ export type ErrorCode =
   | "holder-unavailable"
   | SealCode
   | ExtractionError
+  | SampleJudgementError
   | "internal";
 
 /**

@@ -508,7 +508,10 @@ its class, fixed reason and, for `advert` and a `wrong` other than `not-stated`,
 source version (text, sender, title or date), one
 judgement other than `failed` final per item by `auto_sample_judgement_final`) and `auto_sample_judge_run` (one row
 per finished run with its counts and halt), both append-only by trigger, single writer
-`src/decision/policy/sample-judge.ts`, not wired yet; `brakeOf` reads neither, approval-modes.md M10 and §7.
+`src/decision/policy/sample-judge.ts`; `brakeOf` reads neither, approval-modes.md M10 and §7. Scope 0071 (D490) adds
+`run` to `auto_sample_judgement`, the external runner's id of its run, unique per item and run, so a repeated delivery
+stores nothing twice; `auto_sample_judge_run` has no writer since. The external runner reaches the judge through
+`POST /v1/approval/:scope/sample/pending` (`{run, limit?}` strict, `limit` 1 and at most 1 → 200 `SamplePendingAnswer` with one item at most) and `POST /v1/approval/:scope/sample/judgements` (`{run, sample_id, rule_id, source_version, window_sha256, outcome}` strict → 200 `SampleJudgementAnswer` `{stored, verdict, reason}`), channel `api`, right `judge` on the scope, checked before the body is read (`src/http/routes/sample-judge.ts`, contract `src/contracts/sample-judge.ts`, D490): a loose body or an invalid scope → 400 `validation-failed`, no right → 403, a locked scope → 503 `scope-locked`, a refused delivery → 404 `sample-item-unknown` or 409 `sample-judge-off`, `sample-item-closed`, `sample-item-skipped`, `sample-window-changed`, `sample-judge-daily-limit`. Process-log lines `approval-sample-pending` and `approval-sample-judged` with scope, grant id, run, counts, class and reason, never a statement, a window or an answer.
 
 **Source versions** (`migrations/scope/0008-feeders.ts`, feeders.md §5; 0006 redaction and 0007 structure adoption
 run before it, 0009 agent UX after it): `source` is rebuilt for kind `chat` from its stored DDL, keeping every trigger
@@ -1735,7 +1738,7 @@ const GrantOut = z.object({ id: z.string(), kind: z.enum(["person", "service", "
   identity: z.string().nullable(),                    // e-mail or Access common name; null for bearer and agent-bearer
   fingerprint: z.string().nullable(),                 // bearer and agent-bearer only: "sha256:" + first 12 hex of the stored hash
   scopes: z.array(ScopeName),
-  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write"])),
+  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write", "sealed-release", "sealed-release-mcp", "judge"])),
   label: z.string().nullable(), active: z.boolean(), created_at: Instant, disabled_at: Instant.nullable(),
   expires_at: Instant.nullable(),                     // agent grants only (5.4)
   expired: z.boolean() });                            // grantExpired of the auth path at the ops listener's clock

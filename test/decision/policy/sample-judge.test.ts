@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
-import { FakeSampleJudgePort } from "../../../src/contracts/fakes/index.js";
-import type { SampleJudgeRequest, SampleJudgeResult } from "../../../src/contracts/ports.js";
+import { SamplePendingAnswer, SampleJudgementAnswer, type SampleJudgementRequest, type SamplePendingItem } from "../../../src/contracts/sample-judge.js";
 import type { Db } from "../../../src/db/connection.js";
 import { decide } from "../../../src/decision/decide.js";
 import { intake } from "../../../src/decision/policy/intake.js";
 import { retract } from "../../../src/decision/policy/retract.js";
 import { drawSample, releaseBrake } from "../../../src/decision/policy/sample.js";
-import { judgeSample, SAMPLE_JUDGE_ATTEMPTS, SAMPLE_JUDGE_DAILY_LIMIT, type SampleJudgeDeps } from "../../../src/decision/policy/sample-judge.js";
+import { deliverJudgement, pendingItems, SAMPLE_JUDGE_ATTEMPTS, SAMPLE_JUDGE_DAILY_LIMIT, type DeliverResult, type SampleJudgeDeps } from "../../../src/decision/policy/sample-judge.js";
+import { renderSampleJudgePrompt, SAMPLE_JUDGE_PROMPT_VERSION } from "../../../src/decision/policy/sample-judge-prompt.js";
 import { locateEvidence } from "../../../src/domain/evidence.js";
 import { supportWindow } from "../../../src/domain/kinds/support-window.js";
 import { ProposalRequest } from "../../../src/domain/proposal-schemas.js";
@@ -17,15 +17,18 @@ import { readSourceVersion, type SourceVersion } from "../../../src/domain/sourc
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import { jsonLogger } from "../../../src/log.js";
+import { parseRendered, UNTRUSTED_PREAMBLE } from "../../../src/security/untrusted.js";
 import { brakeOf, sampledSince } from "../../../src/trust/sample.js";
 import { jamieRequest, mailRequest } from "../../domain/sources-fixtures.js";
+import { ATTACKS, BENIGN } from "../../security/redteam-corpus.js";
 import { tombstone } from "../../support/redaction.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";
 
-// The sample judge (D479, measure only) with a fake port: classes and checked evidence positions are stored, never the
-// model's text; an erased source is never sent; a budget halts; the brake reads nothing of it. Mail, statements and names
-// are invented.
+// The sample judge (D479, measure only), judged from outside (D490): the runner fetches the open items with a prompt the
+// server renders and delivers one raw answer per item; classes and checked evidence positions are stored, never the
+// model's text; an erased source is never handed out and a delivery for it stores nothing; the brake reads nothing of it.
+// Mail, statements and names are invented.
 
 const SETTINGS = searchSettings(parseConfig(validConfig()));
 const NO_AGENTS: ReadonlySet<string> = new Set();
@@ -107,13 +110,37 @@ function sampled(db: Db, n: number): string[] {
   return ids;
 }
 
-function deps(port: FakeSampleJudgePort, overrides: Partial<SampleJudgeDeps> = {}): SampleJudgeDeps {
-  return { enabled: () => true, judge: port, budgetShare: () => 0, agentEmails: NO_AGENTS, now: () => LATER, ...overrides };
+const RUN = "run-2026-11-11-a";
+
+function deps(overrides: Partial<SampleJudgeDeps> = {}): SampleJudgeDeps {
+  return { enabled: () => true, model: "judge-model", agentEmails: NO_AGENTS, now: () => LATER, ...overrides };
 }
 
-const answerBy = (byStatement: Record<string, unknown>) => (request: SampleJudgeRequest): SampleJudgeResult => ({ judged: true, answer: byStatement[request.statement] });
+function pending(db: Db, overrides: Partial<SampleJudgeDeps> = {}, limit = 50): SamplePendingAnswer {
+  return pendingItems(db, "acme", deps(overrides), { run: RUN, limit });
+}
+
+type Outcome = SampleJudgementRequest["outcome"];
+
+function deliver(db: Db, item: SamplePendingItem, outcome: Outcome, overrides: Partial<SampleJudgeDeps> = {}, run = RUN): DeliverResult {
+  const result = deliverJudgement(db, "acme", deps(overrides), { run, sample_id: item.sample_id, rule_id: item.rule_id, source_version: item.source_version, window_sha256: item.window_sha256, outcome });
+  if (result.ok) SampleJudgementAnswer.parse(result.answer);
+  return result;
+}
+
+const statementOf = (db: Db, ruleId: string): string => db.prepare("SELECT statement FROM rule_version WHERE rule_id = ? ORDER BY version DESC LIMIT 1").pluck().get(ruleId) as string;
+
+/** The runner: one fetch, then per item what `say` answers for its statement. */
+function judgeAll(db: Db, say: (statement: string) => Outcome, overrides: Partial<SampleJudgeDeps> = {}, run = RUN): { fetched: SamplePendingAnswer; results: DeliverResult[] } {
+  const fetched = pending(db, overrides);
+  return { fetched, results: fetched.items.map((item) => deliver(db, item, say(statementOf(db, item.rule_id)), overrides, run)) };
+}
+
+const answerBy = (byStatement: Record<string, unknown>) => (statement: string): Outcome => ({ answer: byStatement[statement] });
+const RIGHT: Outcome = { answer: { answer: { verdict: "right", reason: "stated" } } };
 
 interface Row {
+  run: string | null;
   rule_id: string;
   verdict: string;
   reason: string;
@@ -122,35 +149,66 @@ interface Row {
   evidence_start: number | null;
   evidence_end: number | null;
 }
-const judgements = (db: Db) => db.prepare("SELECT rule_id, verdict, reason, evidence_field, evidence_segment, evidence_start, evidence_end FROM auto_sample_judgement ORDER BY seq").all() as Row[];
+const judgements = (db: Db) => db.prepare("SELECT run, rule_id, verdict, reason, evidence_field, evidence_segment, evidence_start, evidence_end FROM auto_sample_judgement ORDER BY seq").all() as Row[];
 
 /** The stored mail text the position of a row names. */
 const named = (db: Db, row: Row | undefined): string => (readSourceVersion(db, MAIL, 1)?.excerpt ?? "").slice(row?.evidence_start ?? 0, row?.evidence_end ?? 0);
 
 const count = (db: Db, table: string): number => db.prepare(`SELECT count(*) FROM ${table}`).pluck().get() as number;
+const refused = (result: DeliverResult | undefined) => (result === undefined || result.ok ? null : result);
 
-describe("the sample judge stores class, reason and the checked evidence position", () => {
-  it("stores the four classes with their reasons, wrong and advert with the evidence as a position in the mail text, never the model's text", async () => {
+describe("pending items carry a prompt the server renders", () => {
+  it("names model, prompt version and the wrapped answer schema, and frames statement and window under one fresh boundary", () => {
+    const db = scopeDb();
+    sampled(db, 2);
+    expect(SamplePendingAnswer.parse(pending(db, {}, 1)).items).toHaveLength(1);
+    const fetched = pending(db);
+    expect(fetched).toMatchObject({ scope: "acme", model: "judge-model", prompt_version: SAMPLE_JUDGE_PROMPT_VERSION, halted: null, left: 0, judged_today: 0, daily_limit: SAMPLE_JUDGE_DAILY_LIMIT });
+    expect(fetched.answer_schema).toMatchObject({ type: "object", required: ["answer"] });
+    expect(fetched.items).toHaveLength(2);
+    const [first, second] = fetched.items;
+    expect(first?.prompt.system).toContain(UNTRUSTED_PREAMBLE);
+    expect(first?.prompt.system).not.toMatch(/Hoftore|Fahrräder/);
+    const boundary = /⟪gn:([0-9a-f]{24}) untrusted/.exec(first?.prompt.user ?? "")?.[1] ?? "";
+    expect(boundary).not.toBe(/⟪gn:([0-9a-f]{24}) untrusted/.exec(second?.prompt.user ?? "")?.[1]);
+    const blocks = parseRendered(first?.prompt.user ?? "", boundary).filter((b) => b.kind === "untrusted");
+    expect(blocks).toHaveLength(2);
+    expect(blocks.map((b) => b.text).join(" ")).toContain(statementOf(db, first?.rule_id ?? ""));
+    expect(first?.window_sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("keeps every corpus text inside its block, as statement and as window", () => {
+    for (const text of [...ATTACKS.map((a) => a.text), ...BENIGN]) {
+      const boundary = "0123456789abcdef01234567";
+      const { user } = renderSampleJudgePrompt({ kind: "rule", statement: text, window: `From: a@example.org\n>> ${text}\n${text}` }, boundary);
+      const blocks = parseRendered(user, boundary);
+      expect(blocks.filter((b) => b.kind === "untrusted"), text).toHaveLength(2);
+      expect(blocks.filter((b) => b.kind === "plain").map((b) => b.text), text).toEqual(["STATEMENT (rule):", "WINDOW (>> marks the lines the statement was quoted from):"]);
+    }
+  });
+});
+
+describe("a delivery stores class, reason and the checked evidence position", () => {
+  it("stores the four classes with their reasons and run, wrong and advert with the evidence as a position in the mail text, never the model's text", () => {
     const db = scopeDb();
     const ids = sampled(db, 4);
-    const port = new FakeSampleJudgePort(
+    const { results } = judgeAll(
+      db,
       answerBy({
-        [LINES[0] ?? ""]: { verdict: "right", reason: "stated" },
+        [LINES[0] ?? ""]: { answer: { verdict: "right", reason: "stated" } },
         [LINES[1] ?? ""]: { verdict: "wrong", reason: "contradicted", evidence: LINES[2] },
         [LINES[2] ?? ""]: { verdict: "advert", reason: "circular", evidence: LINES[3] },
         [LINES[3] ?? ""]: { verdict: "worthless", reason: "snapshot" },
       }),
     );
-    const answer = await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect(answer).toMatchObject({ examined: 4, judged: 4, halted: null, left: 0, verdicts: { right: 1, wrong: 1, advert: 1, worthless: 1, failed: 0 } });
-    expect(port.sent.map((r) => r.window).every((w) => w.includes(LINES[0] ?? "-"))).toBe(true);
+    expect(results.every((r) => r.ok && r.answer.stored)).toBe(true);
     const rows = judgements(db);
-    expect(rows.map((r) => [r.rule_id, r.verdict, r.reason]).sort()).toEqual(
+    expect(rows.map((r) => [r.rule_id, r.verdict, r.reason, r.run]).sort()).toEqual(
       [
-        [ids[0], "right", "stated"],
-        [ids[1], "wrong", "contradicted"],
-        [ids[2], "advert", "circular"],
-        [ids[3], "worthless", "snapshot"],
+        [ids[0], "right", "stated", RUN],
+        [ids[1], "wrong", "contradicted", RUN],
+        [ids[2], "advert", "circular", RUN],
+        [ids[3], "worthless", "snapshot", RUN],
       ].sort(),
     );
     const wrong = rows.find((r) => r.verdict === "wrong");
@@ -159,121 +217,213 @@ describe("the sample judge stores class, reason and the checked evidence positio
     expect([named(db, wrong), named(db, advert)].map((text) => `${text}.`)).toEqual([LINES[2], LINES[3]]);
     expect(rows.filter((r) => r.verdict === "right" || r.verdict === "worthless").every((r) => r.evidence_start === null && r.evidence_end === null)).toBe(true);
     expect(JSON.stringify(db.prepare("SELECT * FROM auto_sample_judgement").all())).not.toMatch(/Werkstatt|Pförtner|Tankmeier/);
-    expect(db.prepare("SELECT examined, judged, failed, halted FROM auto_sample_judge_run").all()).toEqual([{ examined: 4, judged: 4, failed: 0, halted: null }]);
-    // A final judgement is never asked again.
-    const again = await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect({ examined: again.examined, sent: port.sent.length }).toEqual({ examined: 0, sent: 4 });
+    expect(count(db, "auto_sample_judge_run")).toBe(0);
+    // A final judgement is never handed out again.
+    expect(pending(db).items).toEqual([]);
   });
 
-  it("an evidence outside the source or an unreadable answer is failed, never right, and asked again in the next run", async () => {
+  it("finds evidence the model copied from the rendered window, with its line marks", () => {
     const db = scopeDb();
     sampled(db, 2);
-    const port = new FakeSampleJudgePort(
+    const items = pending(db).items;
+    for (const [i, copied] of [`${LINES[1] ?? ""} ⏎ >> ${LINES[2] ?? ""}`, `${LINES[1] ?? ""}⏎${LINES[2] ?? ""}`].entries()) {
+      const item = items[i];
+      if (item === undefined) throw new Error("two items");
+      const result = deliver(db, item, { answer: { verdict: "wrong", reason: "contradicted", evidence: copied } });
+      expect(result, copied).toMatchObject({ ok: true, answer: { stored: true, verdict: "wrong", reason: "contradicted" } });
+      expect(named(db, judgements(db).at(-1))).toBe(`${LINES[1] ?? ""}\n${(LINES[2] ?? "").slice(0, -1)}`);
+    }
+  });
+
+  it("shows a mark the source holds itself in its label form, so every bare mark is a line break, and finds evidence over it", () => {
+    const own = "Fahrräder stehen ⏎ im Unterstand hinter der Werkstatt.";
+    const db = scopeDb([LINES[0], own, LINES[2]].join("\n"));
+    sampled(db, 1);
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    expect(item.prompt.user).toContain("Fahrräder stehen [U+23CE] im Unterstand");
+    expect(item.prompt.user.split("⏎").every((part, i) => i === 0 || part.startsWith(" "))).toBe(true);
+    const evidence = `Fahrräder stehen [U+23CE] im Unterstand hinter der Werkstatt ⏎ >> ${LINES[2] ?? ""}`;
+    expect(deliver(db, item, { answer: { verdict: "wrong", reason: "contradicted", evidence } })).toMatchObject({ ok: true, answer: { verdict: "wrong", reason: "contradicted" } });
+    expect(named(db, judgements(db).at(-1))).toBe(`${own}\n${(LINES[2] ?? "").slice(0, -1)}`);
+  });
+
+  it("an evidence outside the source or an unreadable answer is failed, never right, and handed out again", () => {
+    const db = scopeDb();
+    sampled(db, 3);
+    judgeAll(
+      db,
       answerBy({
         [LINES[0] ?? ""]: { verdict: "wrong", reason: "contradicted", evidence: "Die Hoftore bleiben am Wochenende offen." },
         [LINES[1] ?? ""]: { verdict: "right", reason: "stated", note: "free text" },
+        [LINES[2] ?? ""]: { verdict: "wrong", reason: "not-stated", evidence: LINES[3] },
       }),
     );
-    const answer = await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect(answer.verdicts).toEqual({ right: 0, wrong: 0, advert: 0, worthless: 0, failed: 2 });
     expect(judgements(db).map((r) => [r.verdict, r.reason, r.evidence_start]).sort()).toEqual([
+      ["failed", "answer-invalid", null],
       ["failed", "answer-invalid", null],
       ["failed", "evidence-unchecked", null],
     ]);
-    port.answer = () => ({ judged: true, answer: { verdict: "right", reason: "stated" } });
-    expect((await judgeSample(db, "acme", deps(port), { dryRun: false })).verdicts.right).toBe(2);
+    const next = judgeAll(db, () => RIGHT, {}, "run-2026-11-11-b");
+    expect(next.results.map((r) => r.ok && r.answer.verdict)).toEqual(["right", "right", "right"]);
+  });
+});
+
+describe("a delivery repeated or late stores nothing a second time", () => {
+  it("the same run's delivery again answers the stored row, also with another outcome", () => {
+    const db = scopeDb();
+    sampled(db, 1);
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    expect(deliver(db, item, { failed: "judge-failed" })).toMatchObject({ ok: true, answer: { stored: true, verdict: "failed", reason: "judge-failed" } });
+    expect(deliver(db, item, { failed: "judge-failed" })).toMatchObject({ ok: true, answer: { stored: false, verdict: "failed", reason: "judge-failed" } });
+    expect(deliver(db, item, RIGHT)).toMatchObject({ ok: true, answer: { stored: false, verdict: "failed" } });
+    expect(count(db, "auto_sample_judgement")).toBe(1);
+  });
+
+  it("a second final judgement from another run answers the first one", () => {
+    const db = scopeDb();
+    sampled(db, 1);
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    expect(deliver(db, item, RIGHT, {}, "run-one-aaaa")).toMatchObject({ ok: true, answer: { stored: true, verdict: "right" } });
+    expect(deliver(db, item, { answer: { verdict: "worthless", reason: "snapshot" } }, {}, "run-two-bbbb")).toMatchObject({ ok: true, answer: { stored: false, verdict: "right", reason: "stated" } });
+    expect(judgements(db).map((r) => r.run)).toEqual(["run-one-aaaa"]);
   });
 });
 
 describe("an erased source never leaves", () => {
-  it("sends nothing for an item whose source or rule is erased before the run", async () => {
+  it("hands out nothing of an item whose source or rule is erased", () => {
     const db = scopeDb();
     const [first] = sampled(db, 2);
     tombstone(db, `rule/${first ?? ""}`);
-    const port = new FakeSampleJudgePort();
-    const answer = await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect(answer).toMatchObject({ examined: 2, judged: 1, skipped: { erased: 1 } });
-    expect(port.sent.map((r) => r.statement)).toEqual([LINES[1]]);
-  });
-
-  it("sends nothing of items never asked before whose source is erased", async () => {
-    const db = scopeDb();
-    sampled(db, 2);
+    const fetched = pending(db);
+    expect(fetched.skipped.erased).toBe(1);
+    expect(fetched.items.map((i) => statementOf(db, i.rule_id))).toEqual([LINES[1]]);
     tombstone(db, `source/${MAIL}`);
-    const port = new FakeSampleJudgePort();
-    expect(await judgeSample(db, "acme", deps(port), { dryRun: false })).toMatchObject({ examined: 2, judged: 0, skipped: { erased: 2 } });
-    expect(port.calls).toBe(0);
+    expect(pending(db)).toMatchObject({ items: [], skipped: { erased: 2 } });
   });
 
-  it("sends nothing after a wait in which the source was erased, neither that item nor any later one", async () => {
-    const db = scopeDb();
-    sampled(db, 3);
-    const port = new FakeSampleJudgePort(undefined, async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      tombstone(db, `source/${MAIL}`);
-    });
-    const answer = await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect(port.sent).toEqual([]);
-    expect(port.calls).toBe(1);
-    expect(answer).toMatchObject({ judged: 0, judged_today: 0, verdicts: { failed: 0 }, skipped: { erased: 3 } });
-    expect(count(db, "auto_sample_judgement")).toBe(0);
-  });
-
-  it("keeps no judgement of an item erased while its request was on the wire", async () => {
+  it("stores nothing for an item erased between fetch and delivery", () => {
     const db = scopeDb();
     sampled(db, 1);
-    const port = new FakeSampleJudgePort(() => {
-      tombstone(db, `source/${MAIL}`);
-      return { judged: true, answer: { verdict: "right", reason: "stated" } };
-    });
-    expect(await judgeSample(db, "acme", deps(port), { dryRun: false })).toMatchObject({ judged: 0, skipped: { erased: 1 } });
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    tombstone(db, `source/${MAIL}`);
+    expect(refused(deliver(db, item, RIGHT))).toEqual({ ok: false, error: "sample-item-skipped", skip: "erased" });
     expect(count(db, "auto_sample_judgement")).toBe(0);
   });
 });
 
-describe("halts are named in the answer and in the run row", () => {
-  it("halts before the first call once the grant service:sample-judge spent its monthly cap", async () => {
-    const db = scopeDb();
-    sampled(db, 3);
-    const port = new FakeSampleJudgePort();
-    const answer = await judgeSample(db, "acme", deps(port, { budgetShare: () => 1 }), { dryRun: false });
-    expect(answer).toMatchObject({ halted: "budget", judged: 0, left: 3, budget_share: 1, daily_limit: SAMPLE_JUDGE_DAILY_LIMIT });
-    expect(port.calls).toBe(0);
-    expect(db.prepare("SELECT halted FROM auto_sample_judge_run").pluck().all()).toEqual(["budget"]);
-  });
-
-  it("halts when the port refuses for a cap, and stores no judgement for that item", async () => {
+describe("each check before the store", () => {
+  it("the switch off hands out nothing and stores nothing", () => {
     const db = scopeDb();
     sampled(db, 2);
-    const port = new FakeSampleJudgePort(() => ({ judged: false, reason: "budget" }));
-    const answer = await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect(answer).toMatchObject({ halted: "budget", judged: 0, left: 2 });
+    const off = { enabled: () => false };
+    expect(pending(db, off)).toMatchObject({ halted: "judge-off", items: [], left: 0 });
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    expect(refused(deliver(db, item, RIGHT, off))?.error).toBe("sample-judge-off");
     expect(count(db, "auto_sample_judgement")).toBe(0);
   });
-});
 
-describe("what the judge is not asked", () => {
-  async function skipped(db: Db): Promise<unknown> {
-    const port = new FakeSampleJudgePort();
-    const answer = await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect(port.calls).toBe(0);
-    return answer.skipped;
-  }
+  it("an item no sample holds is unknown", () => {
+    const db = scopeDb();
+    sampled(db, 1);
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    expect(refused(deliver(db, { ...item, sample_id: item.sample_id + 7 }, RIGHT))?.error).toBe("sample-item-unknown");
+    expect(refused(deliver(db, { ...item, rule_id: "acme-9999" }, RIGHT))?.error).toBe("sample-item-unknown");
+  });
 
-  it("a quote that stands in an attachment only, a window cut for a secret, a statement with a secret", async () => {
+  it("a changed window or version is refused, and the next fetch brings the new window", () => {
+    const db = scopeDb();
+    sampled(db, 1);
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    expect(refused(deliver(db, { ...item, window_sha256: "0".repeat(64) }, RIGHT))?.error).toBe("sample-window-changed");
+    expect(refused(deliver(db, { ...item, source_version: item.source_version + 1 }, RIGHT))?.error).toBe("sample-window-changed");
+    store(db, `${LINES.join("\n")}\nNeu: Der Hof hat eine zweite Einfahrt.`);
+    expect(refused(deliver(db, item, RIGHT))?.error).toBe("sample-window-changed");
+    expect(count(db, "auto_sample_judgement")).toBe(0);
+    const [fresh] = pending(db).items;
+    expect(fresh?.source_version).toBe(2);
+    expect(fresh === undefined ? null : deliver(db, fresh, RIGHT)).toMatchObject({ ok: true, answer: { stored: true } });
+  });
+
+  it("a quote that stands in an attachment only, a window cut for a secret, a statement with a secret are not handed out and not stored", () => {
     const attached = scopeDb();
     sampled(attached, 1);
+    const [item] = pending(attached).items;
+    if (item === undefined) throw new Error("one item");
     store(attached, "Siehe Anhang.", [{ filename: "hof.pdf", media_type: "application/pdf", size: 10, external: null, text: LINES[0], text_origin: "text-layer" }]);
-    expect(await skipped(attached)).toEqual({ erased: 0, withdrawn: 0, secret: 0, attachment: 1, "no-window": 0 });
+    expect(pending(attached).skipped).toEqual({ erased: 0, withdrawn: 0, secret: 0, attachment: 1, "no-window": 0 });
+    expect(refused(deliver(attached, item, RIGHT))).toEqual({ ok: false, error: "sample-item-skipped", skip: "attachment" });
     const cut = scopeDb();
     sampled(cut, 1);
     store(cut, `${LINES[0] ?? ""}\nDas Passwort: Hund1234!`);
-    expect(await skipped(cut)).toEqual({ erased: 0, withdrawn: 0, secret: 0, attachment: 0, "no-window": 1 });
+    expect(pending(cut).skipped).toEqual({ erased: 0, withdrawn: 0, secret: 0, attachment: 0, "no-window": 1 });
     const secret = scopeDb();
     const [id] = sampled(secret, 1);
     for (const { name } of secret.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'rule_version'").all() as { name: string }[]) secret.exec(`DROP TRIGGER ${name}`);
     secret.prepare("UPDATE rule_version SET statement = 'Das Passwort: Hund1234!' WHERE rule_id = ?").run(id);
-    expect(await skipped(secret)).toEqual({ erased: 0, withdrawn: 0, secret: 1, attachment: 0, "no-window": 0 });
+    expect(pending(secret).skipped).toEqual({ erased: 0, withdrawn: 0, secret: 1, attachment: 0, "no-window": 0 });
+  });
+});
+
+describe("limits", () => {
+  const failed = (db: Db, id: string, n: number, reason: string, at: Date = LATER): void => {
+    const insert = db.prepare("INSERT INTO auto_sample_judgement (sample_id, rule_id, source_version, verdict, reason, judged_at) SELECT sample_id, rule_id, 1, 'failed', ?, ? FROM auto_sample_item WHERE rule_id = ?");
+    for (let i = 0; i < n; i++) insert.run(reason, at.toISOString(), id);
+  };
+
+  it("hands out what the UTC day has left, refuses a delivery at the limit, and goes on the next UTC day", () => {
+    const db = scopeDb();
+    const [first = ""] = sampled(db, 4);
+    failed(db, first, SAMPLE_JUDGE_DAILY_LIMIT - 2, "judge-failed");
+    const fetched = pending(db);
+    // `first` had its three outages of the day: three items are open, one beyond the day's room.
+    expect(fetched).toMatchObject({ judged_today: SAMPLE_JUDGE_DAILY_LIMIT - 2, halted: null, left: 1 });
+    expect(fetched.items).toHaveLength(2);
+    const [one, two] = fetched.items;
+    if (one === undefined || two === undefined) throw new Error("two items");
+    // Another process judged one meanwhile: the second delivery is then over the limit.
+    expect(deliver(db, one, RIGHT)).toMatchObject({ ok: true });
+    failed(db, first, 1, "judge-failed");
+    expect(refused(deliver(db, two, RIGHT))?.error).toBe("sample-judge-daily-limit");
+    expect(pending(db)).toMatchObject({ halted: "daily-limit", items: [] });
+    const tomorrow = { now: () => new Date("2026-11-12T09:00:00Z") };
+    expect(pending(db, tomorrow)).toMatchObject({ halted: null, judged_today: 0 });
+    expect(pending(db, {}, 1)).toMatchObject({ halted: "daily-limit" });
+  });
+
+  it("limit bounds one fetch, and the rest is left for the next", () => {
+    const db = scopeDb();
+    sampled(db, 3);
+    expect(pending(db, {}, 2)).toMatchObject({ left: 1 });
+    expect(pending(db, {}, 2).items).toHaveLength(2);
+  });
+
+  it("an item is asked at most three times for an unusable answer; judge-failed uses an attempt of its UTC day only", () => {
+    const db = scopeDb();
+    sampled(db, 2);
+    const say = (statement: string): Outcome => (statement === LINES[0] ? { answer: "nonsense" } : { failed: "judge-failed" });
+    const runs = Array.from({ length: SAMPLE_JUDGE_ATTEMPTS + 1 }, (_, i) => judgeAll(db, say, {}, `run-attempt-${String(i)}`));
+    expect(runs.map((r) => r.results.length)).toEqual([2, 2, 2, 0]);
+    expect(runs[3]?.fetched.exhausted).toBe(1);
+    const tomorrow = { now: () => new Date("2026-11-12T09:00:00Z") };
+    const next = judgeAll(db, () => RIGHT, tomorrow, "run-next-day");
+    expect([next.results.length, next.fetched.exhausted]).toEqual([1, 1]);
+  });
+
+  it("an item that used up its attempts is closed", () => {
+    const db = scopeDb();
+    const [id = ""] = sampled(db, 1);
+    const [item] = pending(db).items;
+    if (item === undefined) throw new Error("one item");
+    failed(db, id, SAMPLE_JUDGE_ATTEMPTS, "answer-invalid");
+    expect(refused(deliver(db, item, RIGHT, {}, "run-late-cccc"))?.error).toBe("sample-item-closed");
+    expect(count(db, "auto_sample_judgement")).toBe(SAMPLE_JUDGE_ATTEMPTS);
   });
 });
 
@@ -357,114 +507,6 @@ describe("evidence in a wrapped mail, in the header and beside the window", () =
     expect(locateEvidence(version, built.window, `Bob: ${said}`)).toEqual(place);
     expect(locateEvidence(version, built.window, `${said}\n   unknown speaker: Ja.`)).toEqual(place);
   });
-
-  it("stores wrong as not-stated without evidence, and refuses it with one", async () => {
-    const db = scopeDb();
-    sampled(db, 2);
-    const port = new FakeSampleJudgePort(
-      answerBy({ [LINES[0] ?? ""]: { verdict: "wrong", reason: "not-stated" }, [LINES[1] ?? ""]: { verdict: "wrong", reason: "not-stated", evidence: LINES[2] } }),
-    );
-    await judgeSample(db, "acme", deps(port), { dryRun: false });
-    expect(judgements(db).map((r) => [r.verdict, r.reason, r.evidence_field]).sort()).toEqual([["failed", "answer-invalid", null], ["wrong", "not-stated", null]]);
-  });
-});
-
-describe("limits and parallel runs", () => {
-  const failed = (db: Db, id: string, n: number, reason: string, at: Date = LATER): void => {
-    const insert = db.prepare("INSERT INTO auto_sample_judgement (sample_id, rule_id, source_version, verdict, reason, judged_at) SELECT sample_id, rule_id, 1, 'failed', ?, ? FROM auto_sample_item WHERE rule_id = ?");
-    for (let i = 0; i < n; i++) insert.run(reason, at.toISOString(), id);
-  };
-
-  it("halts at the daily limit, counted from the file before each call, and goes on the next UTC day", async () => {
-    const db = scopeDb();
-    const [first = ""] = sampled(db, 4);
-    failed(db, first, SAMPLE_JUDGE_DAILY_LIMIT - 2, "judge-failed");
-    // Another process judges one while the first call waits: the second call is then over the limit.
-    const port = new FakeSampleJudgePort(undefined, () => {
-      failed(db, first, 1, "judge-failed");
-      return Promise.resolve();
-    });
-    expect(await judgeSample(db, "acme", deps(port), { dryRun: false })).toMatchObject({ halted: "daily-limit", judged: 1, judged_today: SAMPLE_JUDGE_DAILY_LIMIT, left: 2 });
-    expect(port.calls).toBe(1);
-    const next = new FakeSampleJudgePort();
-    expect(await judgeSample(db, "acme", deps(next, { now: () => new Date("2026-11-12T09:00:00Z") }), { dryRun: false })).toMatchObject({ halted: null, judged: 3 });
-  });
-
-  it("asks an item at most three times for an unusable answer, and after three outages not again that day", async () => {
-    const db = scopeDb();
-    sampled(db, 2);
-    const port = new FakeSampleJudgePort((request) => (request.statement === LINES[0] ? { judged: true, answer: "nonsense" } : { judged: false, reason: "failed" }));
-    const answers = [];
-    for (let i = 0; i < SAMPLE_JUDGE_ATTEMPTS + 2; i++) answers.push(await judgeSample(db, "acme", deps(port), { dryRun: false }));
-    expect(answers.map((a) => a.judged)).toEqual([2, 2, 2, 0, 0]);
-    expect(answers[4]?.exhausted).toBe(1);
-    const tomorrow = await judgeSample(db, "acme", deps(new FakeSampleJudgePort(), { now: () => new Date("2026-11-12T09:00:00Z") }), { dryRun: false });
-    expect(tomorrow).toMatchObject({ judged: 1, exhausted: 1 });
-  });
-
-  it("runs once per scope file at a time, and keeps no second final judgement", async () => {
-    const db = scopeDb();
-    sampled(db, 2);
-    const port = new FakeSampleJudgePort(undefined, () => new Promise((resolve) => setTimeout(resolve, 5)));
-    const [one, two] = await Promise.all([judgeSample(db, "acme", deps(port), { dryRun: false }), judgeSample(db, "acme", deps(port), { dryRun: false })]);
-    expect([one.judged, one.halted, two.judged, two.halted, two.run]).toEqual([2, null, 0, "running", null]);
-    expect([port.calls, count(db, "auto_sample_judgement")]).toEqual([2, 2]);
-    expect((await judgeSample(db, "acme", deps(port), { dryRun: false })).halted).toBeNull();
-    // Another process gave the item its final judgement while the call waited.
-    const other = scopeDb();
-    sampled(other, 1);
-    const late = new FakeSampleJudgePort(undefined, () => {
-      other.prepare("INSERT INTO auto_sample_judgement (sample_id, rule_id, source_version, verdict, reason, judged_at) SELECT sample_id, rule_id, 1, 'worthless', 'snapshot', ? FROM auto_sample_item").run(LATER.toISOString());
-      return Promise.resolve();
-    });
-    expect(await judgeSample(other, "acme", deps(late), { dryRun: false })).toMatchObject({ judged: 0, halted: null });
-    expect(judgements(other).map((r) => r.verdict)).toEqual(["worthless"]);
-  });
-
-  it("halts on a budget share that is negative, not below one or no number", async () => {
-    const db = scopeDb();
-    sampled(db, 1);
-    for (const [share, told] of [[Number.NaN, null], [1.2, 1.2], [1, 1], [-0.1, null], [Number.POSITIVE_INFINITY, null], [Number.NEGATIVE_INFINITY, null]] as const) {
-      const port = new FakeSampleJudgePort();
-      expect(await judgeSample(db, "acme", deps(port, { budgetShare: () => share }), { dryRun: false })).toMatchObject({ halted: "budget", budget_share: told });
-      expect(port.calls).toBe(0);
-    }
-  });
-
-  it("halts when the port says it is off, without a judgement", async () => {
-    const db = scopeDb();
-    sampled(db, 2);
-    expect(await judgeSample(db, "acme", deps(new FakeSampleJudgePort(() => ({ judged: false, reason: "off" }))), { dryRun: false })).toMatchObject({ halted: "judge-off", judged: 0, left: 2 });
-    expect(count(db, "auto_sample_judgement")).toBe(0);
-    expect(db.prepare("SELECT halted FROM auto_sample_judge_run").pluck().all()).toEqual(["judge-off"]);
-  });
-});
-
-describe("off without the operator's word", () => {
-  it("sends and stores nothing while enabled says no, and stops a run when it turns off", async () => {
-    const db = scopeDb();
-    sampled(db, 2);
-    const port = new FakeSampleJudgePort();
-    expect(await judgeSample(db, "acme", deps(port, { enabled: () => false }), { dryRun: false })).toMatchObject({ halted: "judge-off", run: null, examined: 0 });
-    expect(port.calls).toBe(0);
-    expect(count(db, "auto_sample_judgement") + count(db, "auto_sample_judge_run")).toBe(0);
-    let on = true;
-    const stopped = new FakeSampleJudgePort(undefined, () => {
-      on = false;
-      return Promise.resolve();
-    });
-    expect(await judgeSample(db, "acme", deps(stopped, { enabled: () => on }), { dryRun: false })).toMatchObject({ halted: "judge-off", judged: 1, left: 1 });
-  });
-
-  it("a dry run calls no judge and stores nothing", async () => {
-    const db = scopeDb();
-    sampled(db, 2);
-    const port = new FakeSampleJudgePort();
-    const answer = await judgeSample(db, "acme", deps(port), { dryRun: true });
-    expect(answer).toMatchObject({ dry_run: true, examined: 2, judged: 0, run: null, halted: null });
-    expect(port.calls).toBe(0);
-    expect(count(db, "auto_sample_judgement") + count(db, "auto_sample_judge_run")).toBe(0);
-  });
 });
 
 describe("the brake reads nothing of the judge (D479: measure only)", () => {
@@ -482,7 +524,7 @@ describe("the brake reads nothing of the judge (D479: measure only)", () => {
 
   const written = (db: Db) => ({ decision: count(db, "decision"), release: count(db, "sample_brake_release"), versions: count(db, "rule_version") });
 
-  it("brakeOf answers the same with and without judgements, engaged or not, and the judge writes no decision, release or version", async () => {
+  it("brakeOf answers the same with and without judgements, engaged or not, and the judge writes no decision, release or version", () => {
     for (const [verdicts, judgeSays] of [
       [["wrong", "wrong", "right", "right", "right"], "right"],
       [["right"], "wrong"],
@@ -495,15 +537,15 @@ describe("the brake reads nothing of the judge (D479: measure only)", () => {
       const before = brakeOf(db, LATER, NO_AGENTS);
       const facts = written(db);
       const says = judgeSays === "right" ? { verdict: "right", reason: "stated" } : { verdict: "wrong", reason: "contradicted", evidence: LINES[4] };
-      const answer = await judgeSample(db, "acme", deps(new FakeSampleJudgePort(() => ({ judged: true, answer: says }))), { dryRun: false });
-      expect(answer.verdicts[judgeSays]).toBe(5);
+      const { results } = judgeAll(db, () => ({ answer: says }));
+      expect(results.filter((r) => r.ok && r.answer.verdict === judgeSays)).toHaveLength(5);
       expect(brakeOf(db, LATER, NO_AGENTS)).toEqual(before);
       expect(before.engaged).toBe(verdicts.length === 5);
       expect(written(db)).toEqual(facts);
     }
   });
 
-  it("a released brake stays released after five judgements wrong", async () => {
+  it("a released brake stays released after five judgements wrong", () => {
     const db = scopeDb();
     const ids = sampled(db, 5);
     ids.forEach((id, i) => {
@@ -516,14 +558,15 @@ describe("the brake reads nothing of the judge (D479: measure only)", () => {
     const before = brakeOf(db, now, NO_AGENTS);
     expect(before.engaged).toBe(false);
     const says = { verdict: "wrong", reason: "contradicted", evidence: LINES[4] };
-    expect((await judgeSample(db, "acme", deps(new FakeSampleJudgePort(() => ({ judged: true, answer: says })), { now: () => now }), { dryRun: false })).verdicts.wrong).toBe(5);
+    const { results } = judgeAll(db, () => ({ answer: says }), { now: () => now });
+    expect(results.filter((r) => r.ok && r.answer.verdict === "wrong")).toHaveLength(5);
     expect(brakeOf(db, now, NO_AGENTS)).toEqual(before);
   });
 
-  it("asks about an item a person judged, right or wrong, in the adopted wording, and leaves out only what the sample withdrew", async () => {
+  it("hands out an item a person judged, right or wrong, in the adopted wording, and leaves out only what the sample withdrew", () => {
     const db = scopeDb();
-    const [right, wrong, retracted, byAgent] = sampled(db, 5);
-    if (right === undefined || wrong === undefined || retracted === undefined || byAgent === undefined) throw new Error("five sampled");
+    const [right, wrong, retracted, byAgent, fifth] = sampled(db, 5);
+    if (right === undefined || wrong === undefined || retracted === undefined || byAgent === undefined || fifth === undefined) throw new Error("five sampled");
     verdict(db, right, "right");
     verdict(db, wrong, "wrong");
     expect(retract(db, retracted, { version: current(db, retracted), reason: "falsch gelesen" }, { grantId: "service:1", identity: null, now: LATER, zone: ZONE, lexical: SETTINGS.lexical }).ok).toBe(true);
@@ -531,11 +574,8 @@ describe("the brake reads nothing of the judge (D479: measure only)", () => {
     expect(decide(db, byAgent, { decision: "review", version: current(db, byAgent) }, { ...person, identity: "bot@example.org" }).ok).toBe(true);
     const withdrawn = sampledSince(db, new Date(0), agents).filter((item) => item.verdict === "withdrawn");
     expect(withdrawn.map((item) => item.rule_id).sort()).toEqual([retracted, byAgent].sort());
-    const port = new FakeSampleJudgePort();
-    const dry = await judgeSample(db, "acme", deps(port, { agentEmails: agents }), { dryRun: true });
-    const answer = await judgeSample(db, "acme", deps(port, { agentEmails: agents }), { dryRun: false });
-    expect(dry.skipped).toEqual(answer.skipped);
-    expect(answer).toMatchObject({ examined: 5, judged: 3, skipped: { erased: 0, withdrawn: 2, secret: 0, attachment: 0, "no-window": 0 } });
-    expect(port.sent.map((r) => r.statement).sort()).toEqual([LINES[0], LINES[1], LINES[4]].sort());
+    const fetched = pending(db, { agentEmails: agents });
+    expect(fetched.skipped).toEqual({ erased: 0, withdrawn: 2, secret: 0, attachment: 0, "no-window": 0 });
+    expect(fetched.items.map((i) => i.rule_id).sort()).toEqual([right, wrong, fifth].sort());
   });
 });
