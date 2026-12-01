@@ -55,7 +55,9 @@ export type Operation =
   | "audit_releases"
   | "ask_operator"
   | "attest"
-  | "trust_weekly";
+  | "trust_weekly"
+  | "fetch_sample"
+  | "deliver_sample";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -107,12 +109,14 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   ask_operator: "read",
   attest: "decide",
   trust_weekly: "read",
+  fetch_sample: "judge",
+  deliver_sample: "judge",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
   mcp: ["read", "propose", "sealed-write", "sealed-release", "sealed-release-mcp"],
   approval: ["read", "decide", "redact", "sealed-write"],
-  api: ["read", "propose", "extract", "handoff", "sealed-write", "sealed-release"],
+  api: ["read", "propose", "extract", "handoff", "sealed-write", "sealed-release", "judge"],
 };
 
 /**

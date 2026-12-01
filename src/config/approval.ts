@@ -113,6 +113,21 @@ const ScopePolicy = z
         description:
           "Grounds that may confirm a proposal of this scope without a person (architecture.md §17.3, §17.4): `operator-self`, `two-sources`; empty adopts nothing by a ground, in any mode.",
       }),
+    auto_sample: z
+      .object({
+        judge: z
+          .object({
+            enabled: z.boolean().default(false).meta({
+              description: "`true` hands this scope's weekly sample to the external sample judge (D490): statements and source windows go to the provider of `approval.auto_sample.judge`.",
+            }),
+          })
+          .strict()
+          .prefault({})
+          .meta({ description: "The external sample judge for this scope (D490); off by default." }),
+      })
+      .strict()
+      .prefault({})
+      .meta({ description: "The weekly sample of this scope (D458, D490)." }),
   })
   .strict();
 
@@ -159,6 +174,14 @@ export const ApprovalConfig = z
         size: z.number().int().min(1).max(50).default(10).meta({
           description: "Adoptions without a person drawn per scope and zone week for a person to judge (D458); the brake thresholds are fixed in code.",
         }),
+        judge: z
+          .object({
+            provider: z.literal("anthropic").meta({ description: "Provider the external runner sends statement and window to; must be in `providers_allowed` of every scope that switches the judge on." }),
+            model: z.string().min(1).max(100).meta({ description: "Model the external runner asks; named to it with every fetch (D490)." }),
+          })
+          .strict()
+          .optional()
+          .meta({ description: "The external sample judge (D490); required once a scope sets `auto_sample.judge.enabled`." }),
       })
       .strict()
       .default({ size: 10 })
@@ -225,12 +248,13 @@ function checkTrust(approval: ApprovalConfig, feeders: readonly FeederConfig[], 
 
 /** The validator rows of §3; runs as `superRefine` on the whole config so it sees `scopes` and `feeders`. */
 export function checkApproval(
-  config: { scopes: readonly { name: string }[]; feeders: readonly FeederConfig[]; approval?: ApprovalConfig | undefined; memory?: JevUses | undefined },
+  config: { scopes: readonly { name: string; providers_allowed: readonly string[] }[]; feeders: readonly FeederConfig[]; approval?: ApprovalConfig | undefined; memory?: JevUses | undefined },
   ctx: z.RefinementCtx,
 ): void {
   const approval = config.approval;
   if (approval === undefined) return;
   checkTrust(approval, config.feeders, config.memory, ctx);
+  checkSampleJudge(approval, config.scopes, ctx);
   const configured = new Set(config.scopes.map((s) => s.name));
   for (const [scope, policy] of Object.entries(approval.scopes)) {
     const path = ["approval", "scopes", scope];
@@ -258,6 +282,32 @@ export function checkApproval(
   if (approval.internal_senders.length > 0 && approval.authserv_ids.length === 0) {
     ctx.addIssue({ code: "custom", path: ["approval", "authserv_ids"], message: "internal-senders-without-authserv-id" });
   }
+}
+
+/**
+ * The start refusals of the external sample judge (D490): a scope switches it on only with `approval.auto_sample.judge`
+ * set, and only where its `providers_allowed` names that provider, since statement and window go to it.
+ */
+function checkSampleJudge(approval: ApprovalConfig, scopes: readonly { name: string; providers_allowed: readonly string[] }[], ctx: z.RefinementCtx): void {
+  const judge = approval.auto_sample.judge;
+  for (const [scope, policy] of Object.entries(approval.scopes)) {
+    if (!policy.auto_sample.judge.enabled) continue;
+    const path = ["approval", "scopes", scope, "auto_sample", "judge", "enabled"];
+    if (judge === undefined) {
+      ctx.addIssue({ code: "custom", path, message: "sample-judge-needs-config" });
+      continue;
+    }
+    if (!(scopes.find((s) => s.name === scope)?.providers_allowed.includes(judge.provider) ?? false)) {
+      ctx.addIssue({ code: "custom", path, message: "sample-judge-provider-not-allowed" });
+    }
+  }
+}
+
+/** Whether the operator hands the scope's weekly sample to the external judge (D490); off without the block or the scope's switch. */
+export function sampleJudgeOf(config: { approval?: ApprovalConfig | undefined }, scope: string): boolean {
+  const approval = config.approval;
+  if (approval?.auto_sample.judge === undefined || !Object.hasOwn(approval.scopes, scope)) return false;
+  return approval.scopes[scope]?.auto_sample.judge.enabled ?? false;
 }
 
 export interface EffectivePolicy {

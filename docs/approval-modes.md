@@ -836,6 +836,24 @@ window unchanged since the fetch, by source version and hash (`sample-window-cha
 copied in its rendered form (`⏎`) is read as a line break. There is no lease: judging an item twice costs only a model
 call, and `auto_sample_judgement_final` keeps the first final judgement.
 
+The runner calls `POST /v1/approval/:scope/sample/pending` (`{run, limit?}` strict → 200 `SamplePendingAnswer`) and `POST /v1/approval/:scope/sample/judgements` (`{run, sample_id, rule_id, source_version, window_sha256, outcome}` strict → 200 `SampleJudgementAnswer` `{stored, verdict, reason}`), channel `api`, right `judge` on the scope, checked before the body is read (`src/http/routes/sample-judge.ts`, contract `src/contracts/sample-judge.ts`, D490): a loose body or an invalid scope → 400 `validation-failed`, no right → 403, a locked scope → 503 `scope-locked`, a refused delivery → 404 `sample-item-unknown` or 409 `sample-judge-off`, `sample-item-closed`, `sample-item-skipped`, `sample-window-changed`, `sample-judge-daily-limit`. Process-log lines `approval-sample-pending` and `approval-sample-judged` with scope, grant id, run, counts, class and reason, never a statement, a window or an answer. A service grant gets the right with `groundnote grants add --kind service --scope <s> --rights judge`;
+whoever holds its token reads the statements and source windows of its scopes, a read secret like `extract`. The switch
+is the operator's, in `groundnote.json` only:
+
+```ts
+// approval.auto_sample, beside size
+judge: z.object({
+  provider: z.literal("anthropic"),   // checked against providers_allowed of every scope that switches on
+  model: z.string().min(1).max(100),  // named to the runner with every fetch
+}).strict().optional(),
+// approval.scopes.<s>
+auto_sample: z.object({ judge: z.object({ enabled: z.boolean().default(false) }).strict().prefault({}) }).strict().prefault({}),
+```
+
+Start refusals: `sample-judge-needs-config` (a scope switches on without `approval.auto_sample.judge`),
+`sample-judge-provider-not-allowed` (its `providers_allowed` lacks the provider). No key, no price, no cap: the runner
+brings its own model access.
+
 `proposal_expiry` and `proposal_restore` have one writer, `src/decision/policy/expire.ts` (D393): `expireProposals`
 runs only from the tick in `src/main.ts` (every hour, the first tick one hour after start, so `doctor` `approval-expiry` names beforehand what it lets expire; one transaction per scope), never from MCP;
 `restoreProposal` only from `POST /approval/expired/restore` (approval channel, CSRF and same origin, right `decide`

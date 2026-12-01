@@ -133,7 +133,7 @@ export const GrantOut = z.object({
   identity: z.string().nullable(),
   fingerprint: z.string().nullable(),
   scopes: z.array(ScopeName),
-  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write", "sealed-release", "sealed-release-mcp"])),
+  rights: z.array(z.enum(["read", "propose", "decide", "redact", "extract", "handoff", "sealed-write", "sealed-release", "sealed-release-mcp", "judge"])),
   label: z.string().nullable(),
   active: z.boolean(),
   created_at: Instant,

@@ -25,6 +25,7 @@ import { CLICKUP_EVENT_PATH, registerClickupEvents } from "./routes/events-click
 import { googleKeySet, registerGmailEvents } from "./routes/events-gmail.js";
 import { registerNotionEvents } from "./routes/events-notion.js";
 import { registerExtraction } from "./routes/extraction.js";
+import { registerSampleJudge } from "./routes/sample-judge.js";
 import { handoffRoutes } from "./routes/handoff.js";
 import { knowledgeRoutes } from "./routes/knowledge.js";
 import { ASK_DISMISS_PATH, ASKS_PAGE_PATH, registerAskPages } from "../approval/ask-routes.js";
@@ -250,6 +251,7 @@ export function createApp(deps: AppDeps): App {
   registerGmailEvents(app, { config: deps.config, feederCounters: deps.feederCounters, ops: deps.ops, keys: deps.gmailKeys ?? googleKeySet(), now: deps.now, log: deps.log });
   registerClickupEvents(app, { config: deps.config, secret: (name) => memory.connectorEnv[name], fetch: memory.fetch, handoff: memory.handoff, now: deps.now, log: deps.log });
   registerExtraction(app, { ...routeDeps, extraction: memory.extraction });
+  registerSampleJudge(app, routeDeps);
   knowledgeRoutes(memory.knowledge)(app, routeDeps);
   handoffRoutes(memory.handoff, memory.entries)(app, routeDeps);
   registerSearch(app, routeDeps);

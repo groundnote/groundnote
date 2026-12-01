@@ -228,6 +228,9 @@ keys you choose (a scope name, a status name).
 | `approval.scopes.<key>.classes` | map of string | no |  | values: one of `"auto"`, `"review"` | Verdict per sensitive class (`personal-data`, `legal`, `pricing`, `access`); unset classes are `auto` in `autonomous`, else `review`. Not allowed in `manual`. |
 | `approval.scopes.<key>.internal_participants` | array of string | no | `[]` | at most 200 items, each: at most 320 characters, pattern ``^[a-z0-9.!#$%&'*+/=?^_`{\|}~-]{1,64}@[^@\s]+$`` | Exact addresses, no domains, of people whose meeting speech counts as internal (docs/feeders.md §14). |
 | `approval.scopes.<key>.trust` | array of string | no | `[]` | at most 2 items, each: one of `"operator-self"`, `"two-sources"` | Grounds that may confirm a proposal of this scope without a person (architecture.md §17.3, §17.4): `operator-self`, `two-sources`; empty adopts nothing by a ground, in any mode. |
+| `approval.scopes.<key>.auto_sample` | object | no | `{}` |  | The weekly sample of this scope (D458, D490). |
+| `approval.scopes.<key>.auto_sample.judge` | object | no | `{}` |  | The external sample judge for this scope (D490); off by default. |
+| `approval.scopes.<key>.auto_sample.judge.enabled` | boolean | no | `false` |  | `true` hands this scope's weekly sample to the external sample judge (D490): statements and source windows go to the provider of `approval.auto_sample.judge`. |
 | `approval.max_auto_per_day` | integer | no | `20` | 0 to 10000 | Rules adopted automatically per scope and day in the instance zone; beyond it proposals wait for a person (`daily-limit`); `0` never adopts. |
 | `approval.max_auto_structure_per_day` | integer | no | `200` | 0 to 100000 | Entities and links adopted automatically per scope and day in modes A and B. |
 | `approval.max_auto_structure_per_grant_per_day` | integer | no | `50` | 0 to 100000 | Entities and links adopted automatically per grant, scope and day in modes A and B. |
@@ -243,6 +246,9 @@ keys you choose (a scope name, a status name).
 | `approval.proposal_ttl_days` | integer or null | no | `14` | 1 to 365 | Days an untouched proposal stays in the queues before it expires (D393); `null`: never. |
 | `approval.auto_sample` | object | no | `{"size":10}` |  | The weekly sample of adoptions without a person (docs/approval-modes.md §2 row 4b, D458). |
 | `approval.auto_sample.size` | integer | no | `10` | 1 to 50 | Adoptions without a person drawn per scope and zone week for a person to judge (D458); the brake thresholds are fixed in code. |
+| `approval.auto_sample.judge` | object | no |  |  | The external sample judge (D490); required once a scope sets `auto_sample.judge.enabled`. |
+| `approval.auto_sample.judge.provider` | string | yes |  | `"anthropic"` | Provider the external runner sends statement and window to; must be in `providers_allowed` of every scope that switches the judge on. |
+| `approval.auto_sample.judge.model` | string | yes |  | 1 to 100 characters | Model the external runner asks; named to it with every fetch (D490). |
 
 ## feeders
 
