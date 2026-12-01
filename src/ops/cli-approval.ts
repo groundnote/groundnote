@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { SAMPLE_JUDGE_STALE_DAYS, SampleJudgeStatus } from "../contracts/sample-judge.js";
 import { ScopeName } from "../domain/schemas.js";
 import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest, type HeldDuplicates } from "../trust/rerun-schemas.js";
 import { DiscardApplyAnswer, DiscardFilter, DiscardPolicyList, DiscardPolicyPreview, DiscardPolicyState, DiscardRevokeRequest } from "../trust/discard-schemas.js";
@@ -301,9 +302,43 @@ const discardPolicy: OpsHandler = (args, io, ops) => {
   return handler(rest, io, ops);
 };
 
+/**
+ * `groundnote approval sample judge-status <scope> [--json]` (D490): what the external sample judge has left in the scope,
+ * what it cannot be sent and how its newest run went; counts, times and classes only, never a statement or a window.
+ */
+const sampleJudgeStatus: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
+  const scope = scopeOf(one(positionals, "<scope>"));
+  const status = SampleJudgeStatus.parse(await callOps(ops, "sampleJudgeStatus", { params: { scope } }));
+  emit(io, values.json, status, () => {
+    io.stdout(`judge ${status.enabled ? `on, model ${visible(status.model ?? "none")}` : "off"}\n`);
+    io.stdout(`open ${String(status.open)}, of them ${String(status.stale)} drawn more than ${String(SAMPLE_JUDGE_STALE_DAYS)} days ago${status.oldest_open_drawn_at === null ? "" : `, oldest drawn ${status.oldest_open_drawn_at}`}\n`);
+    for (const [skip, count] of Object.entries(status.skipped)) if (count > 0) io.stdout(`not sent ${String(count)}: ${skip}\n`);
+    io.stdout(`judged today ${String(status.judged_today)} of ${String(status.daily_limit)} (UTC), used up ${String(status.exhausted)}\n`);
+    if (status.last_run === null) io.stdout("no run delivered yet\n");
+    else {
+      const classes = Object.entries(status.last_run.verdicts).map(([verdict, count]) => `${verdict} ${String(count)}`).join(", ");
+      io.stdout(`last run ${status.last_run.run} at ${status.last_run.last_at}: ${classes}\n`);
+    }
+    if (status.failed_in_a_row > 0) io.stdout(`deliveries without an answer in a row: ${String(status.failed_in_a_row)}\n`);
+  });
+  return EXIT.ok;
+};
+
+const SAMPLE_ACTIONS: Readonly<Record<string, OpsHandler>> = { "judge-status": sampleJudgeStatus };
+
+/** `groundnote approval sample judge-status …`: the CLI reads two words a command, so the action is the first argument. */
+const approvalSample: OpsHandler = (args, io, ops) => {
+  const [action, ...rest] = args;
+  const handler = action === undefined ? undefined : SAMPLE_ACTIONS[action];
+  if (handler === undefined) throw new CommandUsageError("groundnote approval sample needs: judge-status");
+  return handler(rest, io, ops);
+};
+
 export const APPROVAL_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "approval rerun": approvalRerun,
   "approval rejudge": approvalRejudge,
   "approval brake": brakeRelease,
   "approval discard-policy": discardPolicy,
+  "approval sample": approvalSample,
 };

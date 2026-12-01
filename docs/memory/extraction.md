@@ -22,6 +22,7 @@ names what the package delivers, what the integration has to wire and the depart
 | Models: API and subscription CLI | `src/extraction/anthropic.ts`, `src/extraction/claude-cli.ts` | `ExtractionModel`, decision 2 |
 | Message Batches client (no caller yet) | `src/extraction/anthropic-batch.ts` (`anthropicBatchClient`) | `ExtractionBatchClient`, D415 |
 | External runner program | `src/extraction/external-main.ts`, `src/extraction/http-jobs.ts`, `examples/runner/` | §2 runners |
+| External sample judge runner | `src/extraction/judge-runner.ts`, `src/extraction/judge-external-main.ts`, `examples/runner/judge.sh` | approval-modes.md §2, D490, D491 |
 | HTTP routes | `src/http/routes/extraction.ts` | `POST /v1/extraction/jobs/claim`, `…/:id/result` |
 | Ops answers and CLI | `src/extraction/ops.ts`, `src/extraction/ops-schemas.ts`, `src/ops/cli-extraction.ts` | `doctor`, profile change |
 | Redaction targets | `src/extraction/redaction.ts` | `RedactionTargets` |

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SampleJudgementAnswer, SampleJudgementError, SampleJudgementRequest, SamplePendingAnswer, SamplePendingItem, SamplePendingRequest } from "../../contracts/sample-judge.js";
+import { SAMPLE_JUDGE_STALE_DAYS, type SampleJudgeStatus, type SampleJudgementAnswer, type SampleJudgementError, type SampleJudgementRequest, type SamplePendingAnswer, type SamplePendingItem, type SamplePendingRequest } from "../../contracts/sample-judge.js";
 import type { Db } from "../../db/connection.js";
 import { unwrapAnswer } from "../../extraction/prompt.js";
 import { locateEvidence, type EvidencePosition } from "../../domain/evidence.js";
@@ -65,10 +65,13 @@ const OPEN = `${UNJUDGED} AND ${ANSWERED_FAILURES} < ${String(SAMPLE_JUDGE_ATTEM
 
 const windowStart = (now: Date): string => new Date(now.getTime() - SAMPLE_BRAKE.window_days * MS_PER_DAY).toISOString();
 
-function candidates(db: Db, now: Date): Item[] {
+/** The open items, without those `run` delivered already: a run judges an item once, so a failed one does not come back to it at the head of every fetch. */
+function candidates(db: Db, now: Date, run: string | null): Item[] {
   return db
-    .prepare(`${OPEN} AND s.drawn_at >= @since ORDER BY s.id DESC, i.rule_id LIMIT @limit`)
-    .all({ today: utcDayStart(now).toISOString(), since: windowStart(now), limit: SAMPLE_JUDGE_PAGE }) as Item[];
+    .prepare(
+      `${OPEN} AND s.drawn_at >= @since AND NOT EXISTS (SELECT 1 FROM auto_sample_judgement r WHERE r.run = @run AND r.sample_id = i.sample_id AND r.rule_id = i.rule_id) ORDER BY s.id DESC, i.rule_id LIMIT @limit`,
+    )
+    .all({ today: utcDayStart(now).toISOString(), since: windowStart(now), run, limit: SAMPLE_JUDGE_PAGE }) as Item[];
 }
 
 /** The item as it stands now: undefined once it has a final judgement, used up its attempts or left the 28 days. */
@@ -146,8 +149,8 @@ function haltOf(scope: string, deps: SampleJudgeDeps, judgedToday: number): Samp
 }
 
 /**
- * The open items of the samples drawn in the last 28 days, newest sample first, each with the prompt for its window as the
- * server builds it now, at most `limit` and what the UTC day has left. While the switch is off nothing goes out. An item
+ * The open items of the samples drawn in the last 28 days that the run has not delivered yet, newest sample first, each
+ * with the prompt for its window as the server builds it now, at most `limit` and what the UTC day has left. While the switch is off nothing goes out. An item
  * whose rule or source is erased, which the sample withdrew, or which has no window to show is counted, never sent.
  * Building a window may store readings of an old source; nothing else is written.
  */
@@ -169,7 +172,7 @@ export function pendingItems(db: Db, scope: string, deps: SampleJudgeDeps, reque
   answer.halted = haltOf(scope, deps, answer.judged_today);
   if (answer.halted !== null) return answer;
   const room = Math.min(request.limit, SAMPLE_JUDGE_DAILY_LIMIT - answer.judged_today);
-  for (const item of candidates(db, now)) {
+  for (const item of candidates(db, now, request.run)) {
     if (answer.items.length >= room) {
       answer.left += 1;
       continue;
@@ -189,6 +192,71 @@ export function pendingItems(db: Db, scope: string, deps: SampleJudgeDeps, reque
     answer.items.push(pending);
   }
   return answer;
+}
+
+/** Carries the status out of the transaction that rolls back the readings its windows may have stored. */
+class Counted extends Error {
+  constructor(readonly status: SampleJudgeStatus) {
+    super("counted");
+  }
+}
+
+function lastRun(db: Db): SampleJudgeStatus["last_run"] {
+  const newest = db.prepare("SELECT run, judged_at FROM auto_sample_judgement WHERE run IS NOT NULL ORDER BY seq DESC LIMIT 1").get() as { run: string; judged_at: string } | undefined;
+  if (newest === undefined) return null;
+  const verdicts: Record<SampleJudgeVerdict, number> = { right: 0, wrong: 0, advert: 0, worthless: 0, failed: 0 };
+  const rows = db.prepare("SELECT verdict, count(*) AS n FROM auto_sample_judgement WHERE run = ? GROUP BY verdict").all(newest.run) as { verdict: SampleJudgeVerdict; n: number }[];
+  for (const row of rows) verdicts[row.verdict] = row.n;
+  return { run: newest.run, last_at: newest.judged_at, verdicts };
+}
+
+function failedInARow(db: Db): number {
+  const reasons = db.prepare("SELECT reason FROM auto_sample_judgement WHERE run IS NOT NULL ORDER BY seq DESC LIMIT 3").pluck().all() as string[];
+  const other = reasons.findIndex((reason) => reason !== "judge-failed");
+  return other === -1 ? reasons.length : other;
+}
+
+/**
+ * What the external judge has left in a scope and how its newest run went (D490), for the ops route and `doctor`: every
+ * open item of the last 28 days goes through the same `prepare` as a fetch, in a transaction that is rolled back, so the
+ * count is what the runner would get and nothing is stored. Run and counts come from stored rows only.
+ */
+export function judgeStatus(db: Db, scope: string, deps: SampleJudgeDeps): SampleJudgeStatus {
+  const now = deps.now();
+  const staleBefore = new Date(now.getTime() - SAMPLE_JUDGE_STALE_DAYS * MS_PER_DAY).toISOString();
+  const status: SampleJudgeStatus = {
+    scope,
+    enabled: deps.enabled(scope),
+    model: deps.model,
+    open: 0,
+    skipped: { erased: 0, withdrawn: 0, secret: 0, attachment: 0, "no-window": 0 },
+    stale: 0,
+    oldest_open_drawn_at: null,
+    exhausted: exhausted(db, now),
+    judged_today: judgedSince(db, utcDayStart(now)),
+    daily_limit: SAMPLE_JUDGE_DAILY_LIMIT,
+    last_run: lastRun(db),
+    failed_in_a_row: failedInARow(db),
+  };
+  try {
+    db.transaction(() => {
+      for (const item of candidates(db, now, null)) {
+        const prepared = prepare(db, item, deps.agentEmails);
+        if (!prepared.ok) {
+          status.skipped[prepared.skip] += 1;
+          continue;
+        }
+        status.open += 1;
+        if (item.drawn_at < staleBefore) status.stale += 1;
+        if (status.oldest_open_drawn_at === null || item.drawn_at < status.oldest_open_drawn_at) status.oldest_open_drawn_at = item.drawn_at;
+      }
+      throw new Counted(status);
+    })();
+  } catch (error) {
+    if (error instanceof Counted) return error.status;
+    throw error;
+  }
+  return status;
 }
 
 export type DeliverResult = { ok: true; answer: SampleJudgementAnswer } | { ok: false; error: SampleJudgementError; skip?: SampleJudgeSkip };

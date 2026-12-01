@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
-import { checkAutoSample, checkInternalParticipants, checkOperatorMailboxes, checkProposalExpiry, checkSampleBrake } from "../../src/ops/doctor/approval-checks.js";
+import type { SampleJudgeStatus } from "../../src/contracts/sample-judge.js";
+import { checkAutoSample, checkInternalParticipants, checkOperatorMailboxes, checkProposalExpiry, checkSampleBrake, checkSampleJudge } from "../../src/ops/doctor/approval-checks.js";
 import type { OpsStatus } from "../../src/ops/schemas.js";
 
 const ADDRESS = "chef@example.org";
@@ -107,5 +108,41 @@ describe("approval-sample and approval-brake (D458)", () => {
     expect(found).toMatchObject({ id: "approval-brake", status: "fail" });
     expect(found.message).toContain("acme (2 of 5 wrong)");
     expect(found.remedy).toContain("groundnote approval brake release");
+  });
+});
+
+describe("approval-sample-judge (D490)", () => {
+  const judge = (over: Partial<SampleJudgeStatus> = {}): SampleJudgeStatus => ({
+    scope: "acme",
+    enabled: true,
+    model: "judge-model",
+    open: 2,
+    skipped: { erased: 0, withdrawn: 0, secret: 0, attachment: 0, "no-window": 0 },
+    stale: 0,
+    oldest_open_drawn_at: "2026-11-09T08:00:00.000Z",
+    exhausted: 0,
+    judged_today: 0,
+    daily_limit: 100,
+    last_run: null,
+    failed_in_a_row: 0,
+    ...over,
+  });
+  const status = (scopes: { scope: string; sample_judge?: SampleJudgeStatus }[]) => ({ scopes }) as unknown as OpsStatus;
+
+  it("skips without a scope whose switch is on, and is ok while the runner keeps up", () => {
+    expect(checkSampleJudge(status([{ scope: "acme" }]))).toMatchObject({ id: "approval-sample-judge", status: "skip" });
+    expect(checkSampleJudge(undefined)).toMatchObject({ status: "skip" });
+    expect(checkSampleJudge(status([{ scope: "acme", sample_judge: judge() }]))).toMatchObject({ status: "ok", message: "acme 2 open, last run none" });
+  });
+
+  it("warns, never fails, on a missed week, used-up items and three deliveries without an answer", () => {
+    for (const over of [{ stale: 1 }, { exhausted: 2 }, { failed_in_a_row: 3 }]) {
+      const found = checkSampleJudge(status([{ scope: "acme", sample_judge: judge(over) }]));
+      expect(found).toMatchObject({ id: "approval-sample-judge", status: "warn" });
+      expect(found.remedy).toContain("groundnote approval sample judge-status");
+    }
+    expect(checkSampleJudge(status([{ scope: "acme", sample_judge: judge({ failed_in_a_row: 2 }) }])).status).toBe("ok");
+    const found = checkSampleJudge(status([{ scope: "acme", sample_judge: judge({ stale: 1, exhausted: 2 }) }]));
+    expect(found.message).toBe("acme: 1 open longer than 8 days; acme: 2 used up their attempts");
   });
 });

@@ -856,6 +856,21 @@ Start refusals: `sample-judge-needs-config` (a scope switches on without `approv
 `sample-judge-provider-not-allowed` (its `providers_allowed` lacks the provider). No key, no price, no cap: the runner
 brings its own model access.
 
+A fetch leaves out the items its `run` delivered already (D491): a run judges an item once, so an unusable answer does
+not hold the head of every later fetch of that run; the next run gets the item again within its attempts. The shipped
+runner (`src/extraction/judge-external-main.ts`, start script `examples/runner/judge.sh`) asks `claude -p` per item with
+`CLAUDE_ARGS` of the extraction runner (`--tools ""`, no MCP server, no settings, no session) and the reduced environment
+of `childEnv`, so the CLI holds no tool and no grant token while it reads the window (threat model AM13); model and answer
+schema come from the fetch, the prompt goes on stdin. After two calls in a row without an answer it delivers
+`judge-failed` and stops (exit 3), on 401 or 403 it stops (exit 4), and it makes at most `GROUNDNOTE_LIMIT` model calls a
+run (default 60, at most 100). `GROUNDNOTE_DRY_RUN=1` fetches once per scope and asks nothing. It prints one log line with
+counts on stderr and nothing on stdout. `GET /ops/approval/:scope/sample/judge` (`SampleJudgeStatus`) and `groundnote
+approval sample judge-status` show what is open and why items cannot be sent, counted in a rolled-back dry run of the same
+`prepare`, the judgements of the UTC day, `exhausted` and the run with the newest delivery with its classes counted from
+its rows; the ops status carries the same per scope whose switch is on, and `doctor` `approval-sample-judge` warns, never
+fails, while an item of a sample drawn more than 8 days ago is open, an item used up its attempts, or the newest three
+deliveries got no answer.
+
 `proposal_expiry` and `proposal_restore` have one writer, `src/decision/policy/expire.ts` (D393): `expireProposals`
 runs only from the tick in `src/main.ts` (every hour, the first tick one hour after start, so `doctor` `approval-expiry` names beforehand what it lets expire; one transaction per scope), never from MCP;
 `restoreProposal` only from `POST /approval/expired/restore` (approval channel, CSRF and same origin, right `decide`
@@ -1007,7 +1022,7 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
 - **AT2** `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts`
   and `src/approval/**`. **AT2c** `src/decision/policy/**` is imported only by
   `src/http/routes/proposals.ts`, `src/http/routes/retract.ts`, `src/mcp/tools/propose-rule.ts`,
-  `src/mcp/tools/rule-retract.ts`, `src/http/routes/sample-judge.ts` (D490) and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
+  `src/mcp/tools/rule-retract.ts`, `src/http/routes/sample-judge.ts` (D490; `sample-judge.ts` also by `src/main.ts` for its status, D491) and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
   `src/feeders/ingest.ts` (feeders.md §19); `policy/secrets.ts` also by `src/search/rerank/stage-c.ts`, which scans a
   passage before it leaves for the judge (D406), and by `src/mcp/tools/rule-ask-operator.ts`, which scans an ask's reason before it is stored (architecture.md §17.6, V3a-1). **AT2d** the named import `propose` of
   `src/domain/proposals.ts` occurs only in `src/decision/policy/intake.ts`.

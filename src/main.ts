@@ -10,13 +10,14 @@ import type { RawEnv } from "./config/env.js";
 import { OpsStore, readDiscardedKeyIds } from "./db/ops-store.js";
 import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from "./db/scope-store.js";
 import type { Db } from "./db/connection.js";
-import type { ApprovalConfig } from "./config/approval.js";
+import { sampleJudgeOf, type ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
 import { supportAskCost } from "./extraction/support.js";
 import { spentByGrantThisMonthUsd } from "./search/rerank/budget.js";
 import { drawSample, releaseBrake } from "./decision/policy/sample.js";
+import { judgeStatus } from "./decision/policy/sample-judge.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
 import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
 import { personStillDecides } from "./auth/scope-check.js";
@@ -200,6 +201,12 @@ export function discardOps(wiring: DiscardWiring): DiscardOps {
     revoke: (db, person, id) => revokeDiscardPolicy(db, person, id, wiring.follow().now),
     apply: (db, scope, request) => applyDiscardPolicies(db, scope, discardContext(wiring, scope), { ...request, startedBy: "ops" }),
   };
+}
+
+/** The external sample judge's switch and status for the ops socket (D490), read from the file at the time of the call. */
+export function sampleJudgeOps(config: Config, now: () => Date): OpsDeps["trust"]["sampleJudge"] {
+  const enabled = (scope: string): boolean => sampleJudgeOf(config, scope);
+  return { enabled, status: (db, scope) => judgeStatus(db, scope, { enabled, model: config.approval?.auto_sample.judge?.model ?? null, agentEmails: agentEmailsOf(config), now }) };
 }
 
 /**
@@ -446,6 +453,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         releaseBrake,
         agentEmails: agentEmailsOf(config),
         discard: discardOps(discardWiring),
+        sampleJudge: sampleJudgeOps(config, now),
       },
       memory: memoryOps({
         config,

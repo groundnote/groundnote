@@ -17,6 +17,7 @@ import type { KeyholderChannelView } from "../../src/sealed/channel.js";
 import { openStores, tempDir, type Stores } from "./db.js";
 import { randomSecret } from "./secrets.js";
 import { releaseBrake } from "../../src/decision/policy/sample.js";
+import { judgeStatus } from "../../src/decision/policy/sample-judge.js";
 import { parseConfig } from "../../src/config/file.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -58,6 +59,7 @@ export interface OpsFixtureOptions {
   approvalRejudge?: OpsDeps["trust"]["approvalRejudge"];
   /** The release of the sample brake behind `POST /ops/approval/:scope/brake/release`; by default the real writer. */
   releaseBrake?: OpsDeps["trust"]["releaseBrake"];
+  sampleJudge?: OpsDeps["trust"]["sampleJudge"];
   /** The discard policy behind `/ops/approval/:scope/discard-policies`; by default the real writers without an approval block. */
   discard?: OpsDeps["trust"]["discard"];
 }
@@ -131,6 +133,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
           })),
       releaseBrake: options.releaseBrake ?? releaseBrake,
       agentEmails: options.agentApplicationEmails ?? new Set(),
+      sampleJudge: options.sampleJudge ?? { enabled: () => false, status: (db, scope) => judgeStatus(db, scope, { enabled: () => false, model: null, agentEmails: new Set(), now }) },
       discard:
         options.discard ??
         discardOps({

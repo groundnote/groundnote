@@ -97,3 +97,34 @@ export type SampleJudgementAnswer = z.infer<typeof SampleJudgementAnswer>;
 /** Why a delivery stores nothing, in the order they are checked. */
 export const SAMPLE_JUDGEMENT_ERRORS = ["sample-judge-off", "sample-item-unknown", "sample-item-closed", "sample-item-skipped", "sample-window-changed", "sample-judge-daily-limit"] as const;
 export type SampleJudgementError = (typeof SAMPLE_JUDGEMENT_ERRORS)[number];
+
+/** Days after its draw an open item counts as missed: a weekly sample whose runner did not come within the week. */
+export const SAMPLE_JUDGE_STALE_DAYS = 8;
+
+const VerdictCounts = z.object(Object.fromEntries(SAMPLE_JUDGE_VERDICTS.map((v) => [v, Count])) as Record<(typeof SAMPLE_JUDGE_VERDICTS)[number], typeof Count>).strict();
+
+/**
+ * `GET /ops/approval/:scope/sample/judge` and `doctor` `approval-sample-judge` (D490): what the external judge has left and
+ * how its newest run went, counted from stored rows, never the runner's word. Building the windows is a dry run, rolled back.
+ */
+export const SampleJudgeStatus = z
+  .object({
+    scope: z.string(),
+    enabled: z.boolean(),
+    model: z.string().min(1).max(100).nullable(),
+    /** Items the next fetches would hand out, the UTC day's limit aside. */
+    open: Count,
+    skipped: SkipCounts,
+    /** Open items of a sample drawn more than `SAMPLE_JUDGE_STALE_DAYS` ago: no runner judged them in time. */
+    stale: Count,
+    oldest_open_drawn_at: z.iso.datetime().nullable(),
+    exhausted: Count,
+    judged_today: Count,
+    daily_limit: Count,
+    /** The run with the newest delivery and its stored judgements per class; null before the first. */
+    last_run: z.object({ run: RunId, last_at: z.iso.datetime(), verdicts: VerdictCounts }).strict().nullable(),
+    /** How many of the newest three deliveries in a row came without an answer (`judge-failed`). */
+    failed_in_a_row: Count,
+  })
+  .strict();
+export type SampleJudgeStatus = z.infer<typeof SampleJudgeStatus>;
