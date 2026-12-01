@@ -161,14 +161,14 @@ describe("architecture", () => {
     }
   });
 
-  it("AT2c, D479: the sample judge is reached from the ops wiring in src/main.ts at most, writes only its own journal and never a decision, a release or a version", () => {
+  it("AT2c, D479, D490: the sample judge is reached from the ops wiring in src/main.ts at most, writes only its judgements and never a decision, a release or a version", () => {
     const judge = "src/decision/policy/sample-judge.ts";
     expect(closure(graph, files.filter(isMcp))).not.toContain(judge);
     expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(judge);
     expect(files.filter((file) => (graph.get(file) ?? []).includes(judge)).filter((file) => file !== "src/main.ts")).toEqual([]);
-    for (const table of ["auto_sample_judgement", "auto_sample_judge_run"]) {
-      expect(filesContaining(writerOf(table)).filter((file) => !isMigration(file)), table).toEqual([judge]);
-    }
+    expect(filesContaining(writerOf("auto_sample_judgement")).filter((file) => !isMigration(file))).toEqual([judge]);
+    // D490: a run's counts are read from its stored rows, so the run table of D479 keeps its rows and has no writer.
+    expect(filesContaining(writerOf("auto_sample_judge_run")).filter((file) => !isMigration(file))).toEqual([]);
     for (const table of ["decision", "sample_brake_release", "rule_version", "classification", "auto_sample", "auto_sample_item"]) {
       expect(filesContaining(writerOf(table)), table).not.toContain(judge);
     }

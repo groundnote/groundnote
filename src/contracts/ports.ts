@@ -268,31 +268,6 @@ export interface QuoteSupportPort {
   judge(request: QuoteSupportRequest): Promise<QuoteSupportVerdict>;
 }
 
-/**
- * One item of the weekly sample for the sample judge (D479): the adopted statement and the window of its stored source,
- * built by the caller from the source alone. `stillSendable` as for {@link QuoteSupportRequest}: asked right before every
- * request the port sends, after each wait; false sends nothing more and answers `failed`.
- */
-export interface SampleJudgeRequest {
-  scope: string;
-  kind: string;
-  statement: string;
-  window: string;
-  stillSendable: () => boolean;
-}
-
-/** `answer` is unchecked model output: the caller parses it and checks its evidence against the stored source. */
-export type SampleJudgeResult = { judged: true; answer: unknown } | { judged: false; reason: "off" | "budget" | "failed" };
-
-/**
- * A model call without tools that classifies one sampled adoption against its source (D479). Its answer only measures:
- * the caller stores class, reason and the checked evidence position, never the model's text, and nothing it answers
- * reaches the brake, a decision or a retract.
- */
-export interface SampleJudgePort {
-  judge(request: SampleJudgeRequest): Promise<SampleJudgeResult>;
-}
-
 export interface RelationRequest {
   scope: string;
   link_type: RelationJudgedLink;

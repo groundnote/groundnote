@@ -1,29 +1,28 @@
-import type { SampleJudgePort } from "../../contracts/ports.js";
+import { createHash } from "node:crypto";
+import type { SampleJudgementAnswer, SampleJudgementError, SampleJudgementRequest, SamplePendingAnswer, SamplePendingItem, SamplePendingRequest } from "../../contracts/sample-judge.js";
 import type { Db } from "../../db/connection.js";
+import { unwrapAnswer } from "../../extraction/prompt.js";
 import { locateEvidence, type EvidencePosition } from "../../domain/evidence.js";
 import { supportWindow } from "../../domain/kinds/support-window.js";
 import { targetsSendable } from "../../domain/redacted.js";
 import { latestSourceVersion, readSourceVersion } from "../../domain/source-read.js";
 import { MS_PER_DAY, SAMPLE_BRAKE, sampleVerdictOf } from "../../trust/sample.js";
-import { SampleJudgeAnswer, type SampleJudgeHalt, type SampleJudgeReason, type SampleJudgeRunAnswer, type SampleJudgeVerdict } from "../../trust/sample-judge-schemas.js";
+import { SampleJudgeAnswer, type SampleJudgeHalt, type SampleJudgeReason, type SampleJudgeSkip, type SampleJudgeVerdict } from "../../trust/sample-judge-schemas.js";
+import { evidenceAsShown, renderSampleJudgePrompt, SAMPLE_JUDGE_PROMPT_VERSION, sampleJudgeAnswerSchema } from "./sample-judge-prompt.js";
 import { findSecrets } from "./secrets.js";
 
 /*
- * The sample judge (D479, measure only): a model call without tools classifies each item of the weekly sample (D458)
- * against the window of its stored source as right, wrong, advert or worthless, each with a fixed reason. The single
- * writer of `auto_sample_judgement` and `auto_sample_judge_run` (scope 0070). It writes no decision, no release of the
- * brake and no retract, and `brakeOf` reads nothing of it: a source that pushes the judge can move a measured value,
- * never an adoption. Not wired yet: nothing outside the tests calls it; the ops wiring in `src/main.ts` shall be its only
- * caller.
+ * The sample judge (D479, measure only), judged from outside (D490): a runner fetches the open items of the weekly sample
+ * (D458) with a prompt this module renders, asks a model without tools and delivers one raw answer per item; the class is
+ * right, wrong, advert or worthless, each with a fixed reason. The single writer of `auto_sample_judgement` (scope 0070,
+ * 0071). It writes no decision, no release of the brake and no retract, and `brakeOf` reads nothing of it: a source that
+ * pushes the judge can move a measured value, never an adoption.
  */
 
-/** The grant the wiring shall book the judge's model calls on, with a monthly cap: the policy measures, no caller does. */
-export const SAMPLE_JUDGE_GRANT = "service:sample-judge";
-
-/** Judge calls per scope and UTC day: a week's sample is at most 50 items (`auto_sample.size`), so a day holds two weeks. */
+/** Judgements per scope and UTC day: a week's sample is at most 50 items (`auto_sample.size`), so a day holds two weeks. */
 export const SAMPLE_JUDGE_DAILY_LIMIT = 100;
 
-/** Items one run reads at most: four weeks of the largest sample. */
+/** Items one fetch reads at most: four weeks of the largest sample. */
 export const SAMPLE_JUDGE_PAGE = 200;
 
 /**
@@ -33,11 +32,10 @@ export const SAMPLE_JUDGE_PAGE = 200;
 export const SAMPLE_JUDGE_ATTEMPTS = 3;
 
 export interface SampleJudgeDeps {
-  /** Whether the operator lets this scope's sample go to the model; read before every call. */
+  /** Whether the operator lets this scope's sample go to the model; read on every fetch and every delivery. */
   enabled: (scope: string) => boolean;
-  judge: SampleJudgePort;
-  /** What the grant `service:sample-judge` spent of its monthly cap so far (booked usage); anything but 0 up to below 1 halts, NaN and a negative share too. */
-  budgetShare: () => number;
+  /** `approval.auto_sample.judge.model`, named to the runner. */
+  model: string;
   /** `access.agent_emails`: such an e-mail's decision is no person's verdict, as for the brake (D431). */
   agentEmails: ReadonlySet<string>;
   now: () => Date;
@@ -73,9 +71,11 @@ function candidates(db: Db, now: Date): Item[] {
     .all({ today: utcDayStart(now).toISOString(), since: windowStart(now), limit: SAMPLE_JUDGE_PAGE }) as Item[];
 }
 
-/** The item again, as it stands now: undefined once it has a final judgement or used up its attempts. */
-function reread(db: Db, item: Item, now: Date): Item | undefined {
-  return db.prepare(`${OPEN} AND i.sample_id = @sample AND i.rule_id = @rule`).get({ today: utcDayStart(now).toISOString(), sample: item.sample_id, rule: item.rule_id }) as Item | undefined;
+/** The item as it stands now: undefined once it has a final judgement, used up its attempts or left the 28 days. */
+function openItem(db: Db, key: { sample_id: number; rule_id: string }, now: Date): Item | undefined {
+  return db
+    .prepare(`${OPEN} AND s.drawn_at >= @since AND i.sample_id = @sample AND i.rule_id = @rule`)
+    .get({ today: utcDayStart(now).toISOString(), since: windowStart(now), sample: key.sample_id, rule: key.rule_id }) as Item | undefined;
 }
 
 function exhausted(db: Db, now: Date): number {
@@ -90,16 +90,7 @@ function judgedSince(db: Db, since: Date): number {
   return db.prepare("SELECT count(*) FROM auto_sample_judgement WHERE judged_at >= ?").pluck().get(since.toISOString()) as number;
 }
 
-/** What holds the next call back, read from the file before each: the switch, the daily limit, then the grant's whole monthly cap. */
-function haltBefore(db: Db, scope: string, deps: SampleJudgeDeps): SampleJudgeHalt | null {
-  if (!deps.enabled(scope)) return "judge-off";
-  if (judgedSince(db, utcDayStart(deps.now())) >= SAMPLE_JUDGE_DAILY_LIMIT) return "daily-limit";
-  const share = deps.budgetShare();
-  if (!(share >= 0 && share < 1)) return "budget";
-  return null;
-}
-
-type Prepared = { ok: true; window: string; sourceId: string; sourceVersion: number } | { ok: false; skip: keyof SampleJudgeRunAnswer["skipped"] };
+type Prepared = { ok: true; window: string; sourceId: string; sourceVersion: number } | { ok: false; skip: SampleJudgeSkip };
 
 /**
  * The window of the item's stored source at its latest version, built by code from the source alone, or why it is not
@@ -128,140 +119,126 @@ interface Judgement {
 
 /** The judge's answer as it is stored: its class and reason, the evidence as a checked position, or `failed`. */
 function judgementOf(db: Db, prepared: Extract<Prepared, { ok: true }>, raw: unknown): Judgement {
-  const parsed = SampleJudgeAnswer.safeParse(raw);
+  const parsed = SampleJudgeAnswer.safeParse(unwrapAnswer(raw));
   if (!parsed.success) return { verdict: "failed", reason: "answer-invalid", position: null };
   const answer = parsed.data;
   if (!("evidence" in answer)) return { verdict: answer.verdict, reason: answer.reason, position: null };
   const source = readSourceVersion(db, prepared.sourceId, prepared.sourceVersion);
-  const position = source === undefined ? null : locateEvidence(source, prepared.window, answer.evidence);
+  const position = source === undefined ? null : locateEvidence(source, prepared.window, evidenceAsShown(answer.evidence));
   return position === null ? { verdict: "failed", reason: "evidence-unchecked", position: null } : { verdict: answer.verdict, reason: answer.reason, position };
 }
 
-function record(db: Db, item: Item, sourceVersion: number, judgement: Judgement, at: Date): void {
+function record(db: Db, run: string, item: Item, sourceVersion: number, judgement: Judgement, at: Date): void {
   const { position } = judgement;
   db.prepare(
-    "INSERT INTO auto_sample_judgement (sample_id, rule_id, source_version, verdict, reason, evidence_field, evidence_segment, evidence_start, evidence_end, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(item.sample_id, item.rule_id, sourceVersion, judgement.verdict, judgement.reason, position?.field ?? null, position?.segment ?? null, position?.start ?? null, position?.end ?? null, at.toISOString());
+    "INSERT INTO auto_sample_judgement (run, sample_id, rule_id, source_version, verdict, reason, evidence_field, evidence_segment, evidence_start, evidence_end, judged_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(run, item.sample_id, item.rule_id, sourceVersion, judgement.verdict, judgement.reason, position?.field ?? null, position?.segment ?? null, position?.start ?? null, position?.end ?? null, at.toISOString());
 }
 
-function blank(db: Db, scope: string, deps: SampleJudgeDeps, dryRun: boolean): SampleJudgeRunAnswer {
-  const share = deps.budgetShare();
-  return {
-    scope,
-    run: null,
-    dry_run: dryRun,
-    examined: 0,
-    judged: 0,
-    verdicts: { right: 0, wrong: 0, advert: 0, worthless: 0, failed: 0 },
-    skipped: { erased: 0, withdrawn: 0, secret: 0, attachment: 0, "no-window": 0 },
-    judged_today: judgedSince(db, utcDayStart(deps.now())),
-    daily_limit: SAMPLE_JUDGE_DAILY_LIMIT,
-    budget_share: share >= 0 && Number.isFinite(share) ? share : null,
-    halted: null,
-    left: 0,
-    exhausted: exhausted(db, deps.now()),
-  };
-}
 
-/** Scope files a run is on: a second run waits for no one, it halts as `running`. */
-const running = new WeakSet<Db>();
+const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
-/**
- * One run of the sample judge over the unjudged items of the samples drawn in the last 28 days, newest sample first.
- * While `enabled` says no for the scope nothing is sent or stored. One run per scope file at a time. Before every call the
- * item is read again and its rule and source checked against tombstones, and the port asks `stillSendable` after each of
- * its waits (D471, D472), so an erased source is never sent; after the call both are read again, so an item erased or
- * judged meanwhile gets no row. A run halts at the daily limit, at the grant's
- * monthly cap or when the port refuses for a cap; the halt is named in the answer and in its run row. A dry run calls no
- * judge and stores nothing.
- */
-export async function judgeSample(db: Db, scope: string, deps: SampleJudgeDeps, request: { dryRun: boolean }): Promise<SampleJudgeRunAnswer> {
-  if (!deps.enabled(scope)) return { ...blank(db, scope, deps, request.dryRun), halted: "judge-off" };
-  if (request.dryRun) return dryRun(db, scope, deps);
-  if (running.has(db)) return { ...blank(db, scope, deps, false), halted: "running" };
-  running.add(db);
-  try {
-    return await run(db, scope, deps);
-  } finally {
-    running.delete(db);
-  }
-}
-
-async function run(db: Db, scope: string, deps: SampleJudgeDeps): Promise<SampleJudgeRunAnswer> {
-  const answer = blank(db, scope, deps, false);
-  const items = candidates(db, deps.now());
-  for (const [index, listed] of items.entries()) {
-    const halted = await judgeOne(db, scope, deps, listed, answer);
-    if (halted !== null) {
-      answer.halted = halted;
-      answer.left = items.length - index;
-      break;
-    }
-  }
-  answer.judged_today = judgedSince(db, utcDayStart(deps.now()));
-  answer.exhausted = exhausted(db, deps.now());
-  const row = db
-    .prepare("INSERT INTO auto_sample_judge_run (finished_at, examined, judged, failed, halted) VALUES (?, ?, ?, ?, ?)")
-    .run(deps.now().toISOString(), answer.examined, answer.judged, answer.verdicts.failed, answer.halted);
-  answer.run = Number(row.lastInsertRowid);
-  return answer;
-}
-
-/** One item; a halt reason when the run stops before it, else null once it is counted. */
-async function judgeOne(db: Db, scope: string, deps: SampleJudgeDeps, listed: Item, answer: SampleJudgeRunAnswer): Promise<SampleJudgeHalt | null> {
-  // The list was read before the earlier calls' awaits: an erasure or a final judgement since then must stop this item.
-  const item = reread(db, listed, deps.now());
-  if (item === undefined) return null;
-  const prepared = prepare(db, item, deps.agentEmails);
-  if (!prepared.ok) {
-    answer.examined += 1;
-    answer.skipped[prepared.skip] += 1;
-    return null;
-  }
-  const halted = haltBefore(db, scope, deps);
-  if (halted !== null) return halted;
-  const result = await deps.judge.judge({ scope, kind: item.kind, statement: item.statement, window: prepared.window, stillSendable: () => targetsSendable(db, targetsOf(item)) });
-  if (!result.judged && result.reason !== "failed") return result.reason === "budget" ? "budget" : "judge-off";
-  if (!targetsSendable(db, targetsOf(item))) {
-    answer.examined += 1;
-    answer.skipped.erased += 1;
-    return null;
-  }
-  if (reread(db, item, deps.now()) === undefined) return null;
-  const judgement: Judgement = result.judged ? judgementOf(db, prepared, result.answer) : { verdict: "failed", reason: "judge-failed", position: null };
-  record(db, item, prepared.sourceVersion, judgement, deps.now());
-  answer.examined += 1;
-  answer.judged += 1;
-  answer.verdicts[judgement.verdict] += 1;
+/** What keeps every item back: the switch, then the judgements of the UTC day read from the file. */
+function haltOf(scope: string, deps: SampleJudgeDeps, judgedToday: number): SampleJudgeHalt | null {
+  if (!deps.enabled(scope)) return "judge-off";
+  if (judgedToday >= SAMPLE_JUDGE_DAILY_LIMIT) return "daily-limit";
   return null;
 }
 
-/** Carries the answer of a dry run out of the transaction it rolls back. */
-class DryRunDone extends Error {
-  constructor(readonly answer: SampleJudgeRunAnswer) {
-    super("dry run");
+/**
+ * The open items of the samples drawn in the last 28 days, newest sample first, each with the prompt for its window as the
+ * server builds it now, at most `limit` and what the UTC day has left. While the switch is off nothing goes out. An item
+ * whose rule or source is erased, which the sample withdrew, or which has no window to show is counted, never sent.
+ * Building a window may store readings of an old source; nothing else is written.
+ */
+export function pendingItems(db: Db, scope: string, deps: SampleJudgeDeps, request: SamplePendingRequest): SamplePendingAnswer {
+  const now = deps.now();
+  const answer: SamplePendingAnswer = {
+    scope,
+    model: deps.model,
+    prompt_version: SAMPLE_JUDGE_PROMPT_VERSION,
+    answer_schema: sampleJudgeAnswerSchema(),
+    items: [],
+    skipped: { erased: 0, withdrawn: 0, secret: 0, attachment: 0, "no-window": 0 },
+    judged_today: judgedSince(db, utcDayStart(now)),
+    daily_limit: SAMPLE_JUDGE_DAILY_LIMIT,
+    halted: null,
+    left: 0,
+    exhausted: exhausted(db, now),
+  };
+  answer.halted = haltOf(scope, deps, answer.judged_today);
+  if (answer.halted !== null) return answer;
+  const room = Math.min(request.limit, SAMPLE_JUDGE_DAILY_LIMIT - answer.judged_today);
+  for (const item of candidates(db, now)) {
+    if (answer.items.length >= room) {
+      answer.left += 1;
+      continue;
+    }
+    const prepared = prepare(db, item, deps.agentEmails);
+    if (!prepared.ok) {
+      answer.skipped[prepared.skip] += 1;
+      continue;
+    }
+    const pending: SamplePendingItem = {
+      sample_id: item.sample_id,
+      rule_id: item.rule_id,
+      source_version: prepared.sourceVersion,
+      window_sha256: sha256(prepared.window),
+      prompt: renderSampleJudgePrompt({ kind: item.kind, statement: item.statement, window: prepared.window }),
+    };
+    answer.items.push(pending);
+  }
+  return answer;
+}
+
+export type DeliverResult = { ok: true; answer: SampleJudgementAnswer } | { ok: false; error: SampleJudgementError; skip?: SampleJudgeSkip };
+
+/** Carries a refusal out of the transaction it rolls back, with the readings a window's build may have stored. */
+class Refused extends Error {
+  constructor(readonly result: Extract<DeliverResult, { ok: false }>) {
+    super(result.error);
   }
 }
 
+const refuse = (error: SampleJudgementError, skip?: SampleJudgeSkip): never => {
+  throw new Refused(skip === undefined ? { ok: false, error } : { ok: false, error, skip });
+};
+
+/** The row a delivery stands for already: the same run's for this item, else the item's final judgement. */
+function storedFor(db: Db, request: SampleJudgementRequest): { verdict: SampleJudgeVerdict; reason: SampleJudgeReason } | undefined {
+  return db
+    .prepare("SELECT verdict, reason FROM auto_sample_judgement WHERE sample_id = @sample AND rule_id = @rule AND (run = @run OR verdict <> 'failed') ORDER BY run = @run DESC, seq LIMIT 1")
+    .get({ sample: request.sample_id, rule: request.rule_id, run: request.run }) as { verdict: SampleJudgeVerdict; reason: SampleJudgeReason } | undefined;
+}
+
+function deliverIn(db: Db, scope: string, deps: SampleJudgeDeps, request: SampleJudgementRequest): SampleJudgementAnswer {
+  const now = deps.now();
+  if (!deps.enabled(scope)) refuse("sample-judge-off");
+  if (db.prepare("SELECT 1 FROM auto_sample_item WHERE sample_id = ? AND rule_id = ?").get(request.sample_id, request.rule_id) === undefined) refuse("sample-item-unknown");
+  const stored = storedFor(db, request);
+  if (stored !== undefined) return { stored: false, ...stored };
+  const item = openItem(db, request, now) ?? refuse("sample-item-closed");
+  const prepared = prepare(db, item, deps.agentEmails);
+  if (!prepared.ok) return refuse("sample-item-skipped", prepared.skip);
+  if (prepared.sourceVersion !== request.source_version || sha256(prepared.window) !== request.window_sha256) refuse("sample-window-changed");
+  if (judgedSince(db, utcDayStart(now)) >= SAMPLE_JUDGE_DAILY_LIMIT) refuse("sample-judge-daily-limit");
+  const judgement: Judgement = "answer" in request.outcome ? judgementOf(db, prepared, request.outcome.answer) : { verdict: "failed", reason: "judge-failed", position: null };
+  record(db, request.run, item, prepared.sourceVersion, judgement, now);
+  return { stored: true, verdict: judgement.verdict, reason: judgement.reason };
+}
+
 /**
- * The items as a real run would read them, without a judge call: what it would send and skip (the window's build may store
- * readings of an old source, rolled back here), and what would halt it before its first call.
+ * One judgement of the external runner for one item, checked in this order and stored only at the end: the switch, the
+ * item, a delivery of the same run or a final judgement already stored (answered as stored, nothing written), the item
+ * still open, its rule and source still sendable and not withdrawn, its window unchanged since the fetch, the daily limit.
+ * The answer is parsed and its evidence looked up in the stored source as for D479; an unusable answer is `failed`, never
+ * silently `right`. A runner that got no answer delivers `judge-failed`, which uses an attempt of the UTC day only.
  */
-function dryRun(db: Db, scope: string, deps: SampleJudgeDeps): SampleJudgeRunAnswer {
+export function deliverJudgement(db: Db, scope: string, deps: SampleJudgeDeps, request: SampleJudgementRequest): DeliverResult {
   try {
-    db.transaction(() => {
-      const answer = blank(db, scope, deps, true);
-      for (const item of candidates(db, deps.now())) {
-        const prepared = prepare(db, item, deps.agentEmails);
-        answer.examined += 1;
-        if (!prepared.ok) answer.skipped[prepared.skip] += 1;
-      }
-      answer.halted = haltBefore(db, scope, deps);
-      throw new DryRunDone(answer);
-    })();
+    return { ok: true, answer: db.transaction(() => deliverIn(db, scope, deps, request))() };
   } catch (error) {
-    if (error instanceof DryRunDone) return error.answer;
+    if (error instanceof Refused) return error.result;
     throw error;
   }
-  throw new Error("dry run ended without an answer");
 }

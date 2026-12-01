@@ -508,7 +508,9 @@ its class, fixed reason and, for `advert` and a `wrong` other than `not-stated`,
 source version (text, sender, title or date), one
 judgement other than `failed` final per item by `auto_sample_judgement_final`) and `auto_sample_judge_run` (one row
 per finished run with its counts and halt), both append-only by trigger, single writer
-`src/decision/policy/sample-judge.ts`, not wired yet; `brakeOf` reads neither, approval-modes.md M10 and §7.
+`src/decision/policy/sample-judge.ts`; `brakeOf` reads neither, approval-modes.md M10 and §7. Scope 0071 (D490) adds
+`run` to `auto_sample_judgement`, the external runner's id of its run, unique per item and run, so a repeated delivery
+stores nothing twice; `auto_sample_judge_run` has no writer since.
 
 **Source versions** (`migrations/scope/0008-feeders.ts`, feeders.md §5; 0006 redaction and 0007 structure adoption
 run before it, 0009 agent UX after it): `source` is rebuilt for kind `chat` from its stored DDL, keeping every trigger

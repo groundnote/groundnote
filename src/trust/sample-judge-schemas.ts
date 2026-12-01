@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 /*
- * The sample judge's contract (D479): what the model may answer about one item of the weekly sample, and what a run
- * answers its caller. `src/decision/policy/sample-judge.ts` stores it (scope 0070). The judge measures only: no answer of it reaches the brake, a decision or a retract.
+ * The sample judge's contract (D479, D490): what the model may answer about one item of the weekly sample.
+ * `src/decision/policy/sample-judge.ts` stores it (scope 0070, 0071); the routes of the external judge are in
+ * `src/contracts/sample-judge.ts`. The judge measures only: no answer of it reaches the brake, a decision or a retract.
  */
 
 /** Why a statement is right: its source states it. */
@@ -39,36 +40,13 @@ export const SampleJudgeAnswer = z.discriminatedUnion("verdict", [
 export type SampleJudgeAnswer = z.infer<typeof SampleJudgeAnswer>;
 /** Every reason a judgement is stored with. */
 export type SampleJudgeReason = SampleJudgeAnswer["reason"] | (typeof FAILED_REASONS)[number];
+/** Every reason a judgement is stored with, as a schema. */
+export const SampleJudgeReasonSchema = z.enum([...RIGHT_REASONS, ...WRONG_WITH_EVIDENCE, "not-stated", ...ADVERT_REASONS, ...WORTHLESS_REASONS, ...FAILED_REASONS]);
 
-/** Why a run stopped before the end of its candidates; null when it read them all. */
-export const SAMPLE_JUDGE_HALTS = ["judge-off", "running", "daily-limit", "budget"] as const;
+/** Why no item goes out: the operator's switch is off for the scope, or the scope reached its judgements of the UTC day. */
+export const SAMPLE_JUDGE_HALTS = ["judge-off", "daily-limit"] as const;
 export type SampleJudgeHalt = (typeof SAMPLE_JUDGE_HALTS)[number];
 
-/** Why an item has no judgement of this run: erased rule or source, withdrawn by the sample, a secret, attachment text (D414), no source window. */
+/** Why an item is not sent: erased rule or source, withdrawn by the sample, a secret, attachment text (D414), no source window. */
 export const SAMPLE_JUDGE_SKIPS = ["erased", "withdrawn", "secret", "attachment", "no-window"] as const;
-
-const Count = z.number().int().nonnegative();
-
-/** What one run of the sample judge answers; a dry run calls no judge and stores nothing. */
-export const SampleJudgeRunAnswer = z
-  .object({
-    scope: z.string(),
-    /** The id of the run's stored row; null for a dry run, while the judge is off for the scope and while another run holds it. */
-    run: z.number().int().positive().nullable(),
-    dry_run: z.boolean(),
-    examined: Count,
-    judged: Count,
-    verdicts: z.object(Object.fromEntries(SAMPLE_JUDGE_VERDICTS.map((v) => [v, Count])) as Record<SampleJudgeVerdict, typeof Count>).strict(),
-    skipped: z.object(Object.fromEntries(SAMPLE_JUDGE_SKIPS.map((s) => [s, Count])) as Record<(typeof SAMPLE_JUDGE_SKIPS)[number], typeof Count>).strict(),
-    judged_today: Count,
-    daily_limit: Count,
-    /** What the grant `service:sample-judge` spent of its monthly cap, 0 to 1 and beyond; null when unknown, which halts. */
-    budget_share: z.number().nonnegative().nullable(),
-    halted: z.enum(SAMPLE_JUDGE_HALTS).nullable(),
-    /** Items the run left unread after a halt: the next run asks them. */
-    left: Count,
-    /** Items of the 28 days without a judgement that used up their attempts; asked no more. */
-    exhausted: Count,
-  })
-  .strict();
-export type SampleJudgeRunAnswer = z.infer<typeof SampleJudgeRunAnswer>;
+export type SampleJudgeSkip = (typeof SAMPLE_JUDGE_SKIPS)[number];
