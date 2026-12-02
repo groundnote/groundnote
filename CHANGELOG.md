@@ -18,11 +18,8 @@ All notable changes to this project are documented here. The format follows
 - Scope migration 0071: column `run` of `auto_sample_judgement` with a unique index per run and item.
 - The runner of the external sample judge (D491): `dist/extraction/judge-external-main.js` and `examples/runner/judge.sh`
   ask `claude -p` without tools and without the grant token per item and deliver the answer; `groundnote approval sample
-  judge-status`, `GET /ops/approval/:scope/sample/judge` and the `doctor` line `approval-sample-judge` show what is left.
-
-### Changed
-
-- `POST /v1/approval/:scope/sample/pending` leaves out the items the same `run` delivered already (D491).
+  judge-status`, `GET /ops/approval/:scope/sample/judge` and the `doctor` line `approval-sample-judge` show what is left;
+  `POST /v1/approval/:scope/sample/pending` leaves out the items the same `run` delivered already.
 
 ### Removed
 
@@ -33,6 +30,8 @@ All notable changes to this project are documented here. The format follows
 - Signing with `ssh-keygen -Y sign` no longer ends the process with an unhandled `write EPIPE` when `ssh-keygen` exits
   before it reads the bytes, for example after it refused the key; the signature then fails with the child's exit code
   and stderr, and an exit 0 without all bytes delivered gives no signature (#517).
+- The check before quoting (D408) no longer returns heads as `failed:timeout` that its port answered in time when the
+  event loop stalls past both deadlines: the grace of 100 ms now starts at the port's abort (#515).
 
 ## [0.1.0] - 2026-11-28
 
