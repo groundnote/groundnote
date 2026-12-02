@@ -25,6 +25,8 @@ export interface DiscardApplyContext extends DiscardReading {
   attesterActive: (grant: { id: string; identity: string }, scope: string) => boolean;
   /** {@link DISCARD_DAILY_LIMIT} unless a test sets it. */
   dailyLimit?: number;
+  /** {@link DISCARD_PAGE} unless a test sets it. */
+  page?: number;
 }
 
 export interface DiscardApplyRequest {
@@ -89,8 +91,9 @@ function page(db: Db, scope: string, policy: DiscardPolicyState, context: Discar
   if (attestation === undefined) throw new Error(`active discard policy ${String(policy.id)} has no attestation`);
   if (!context.attesterActive({ id: attestation.attested_by, identity: attestation.attested_by_identity }, scope)) return { ...answer, stopped: "attester-inactive" };
   const zone = context.search.zone;
-  const rows = memberCandidates(db, policy.id, request.after, DISCARD_PAGE + 1);
-  const read = rows.slice(0, DISCARD_PAGE);
+  const size = context.page ?? DISCARD_PAGE;
+  const rows = memberCandidates(db, policy.id, request.after, size + 1);
+  const read = rows.slice(0, size);
   const limit = context.dailyLimit ?? DISCARD_DAILY_LIMIT;
   let today = rejectedToday(db, zone, context.now);
   let last: number | null = null;
@@ -118,7 +121,7 @@ function page(db: Db, scope: string, policy: DiscardPolicyState, context: Discar
     else answer.skipped[outcome] = (answer.skipped[outcome] ?? 0) + 1;
   }
   // A skipped proposal stays open and would come first again: the next page starts after the last one read.
-  if (answer.stopped === null && rows.length > DISCARD_PAGE) answer.next_after = last;
+  if (answer.stopped === null && rows.length > size) answer.next_after = last;
   if (answer.run !== null || answer.stopped === "daily-limit") context.log.info("discard-policy-applied", { scope, policy: policy.id, run: answer.run, examined: answer.examined, rejected: answer.rejected.length, stopped: answer.stopped });
   return answer;
 }
