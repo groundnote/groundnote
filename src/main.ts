@@ -178,12 +178,15 @@ export interface DiscardWiring {
   ops: Pick<OpsStore, "listGrants">;
   /** `access.agent_emails` and, in `cloudflare-access` mode, the agent applications' e-mails. */
   agentEmails: ReadonlySet<string>;
+  /** `DISCARD_PAGE` unless a test sets it. */
+  page?: number;
 }
 
 function discardContext(wiring: DiscardWiring, scope: string): DiscardApplyContext {
   const follow = wiring.follow();
   return {
     ...follow,
+    ...(wiring.page === undefined ? {} : { page: wiring.page }),
     lexical: wiring.lexical,
     structure: { approval: wiring.approval, scope, zone: follow.search.zone, log: follow.log },
     // The attesting person still holds an active person grant with `decide` in the scope (D465): a disabled grant stops it.

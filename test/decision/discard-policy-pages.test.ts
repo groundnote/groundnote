@@ -5,7 +5,6 @@ import type { Db } from "../../src/db/connection.js";
 import type { Grant } from "../../src/db/ops-store.js";
 import { applyDiscardPolicies } from "../../src/decision/discard-apply.js";
 import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy } from "../../src/decision/discard-attest.js";
-import { DISCARD_PAGE } from "../../src/decision/policy/discard-match.js";
 import { intake } from "../../src/decision/policy/intake.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
@@ -26,7 +25,10 @@ import { validConfig } from "../support/config.js";
 const SETTINGS = searchSettings(parseConfig(validConfig()));
 const TRUSTED = "mx.example.org; dmarc=pass header.from=example.org";
 const MANUAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
-const SOURCES = 7;
+// A page of 40 instead of DISCARD_PAGE (200): every proposal of the set passes intake, the dry run, the attestation and
+// the apply, and a set beyond 200 (217) took 23–61 s on CI against the 60 s timeout (run 46756280307).
+const PAGE = 40;
+const SOURCES = 2;
 const PER_SOURCE = 31;
 const TOTAL = SOURCES * PER_SOURCE;
 const CONSONANTS = "bdfgklmnprstvz";
@@ -77,7 +79,7 @@ function file(db: Db, source: string, line: string): void {
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
 }
 
-/** Seven mails of 31 lines each: every proposal raises volume. */
+/** Two mails of 31 lines each: every proposal raises volume, and the first page ends inside the second mail. */
 function largeBacklog(): { stores: Stores; db: Db } {
   const stores = openStores(tempDir());
   opened.push(stores);
@@ -117,6 +119,7 @@ function wiring(grants: () => Grant[], logs: string[]): DiscardWiring {
     approval: MANUAL,
     ops: { listGrants: grants },
     agentEmails: new Set(),
+    page: PAGE,
   };
 }
 
@@ -125,19 +128,19 @@ describe("discard policy over more than one page (#432 R4, R8)", () => {
     const { stores, db } = largeBacklog();
     const id = attest(db);
     expect(db.prepare("SELECT count(*) FROM discard_policy_member").pluck().get()).toBe(TOTAL);
-    const context = { ...wiring(() => [ANNA], []).follow(), lexical: DEFAULT_OPTIONS, structure: { approval: MANUAL, scope: "acme", zone: "Europe/Berlin", log: log() }, attesterActive: () => true };
+    const context = { ...wiring(() => [ANNA], []).follow(), lexical: DEFAULT_OPTIONS, structure: { approval: MANUAL, scope: "acme", zone: "Europe/Berlin", log: log() }, attesterActive: () => true, page: PAGE };
     const dry = applyDiscardPolicies(db, "acme", context, { after: 0, dryRun: true, startedBy: "ops" });
-    expect(dry.policies[0]?.examined).toBe(DISCARD_PAGE);
+    expect(dry.policies[0]?.examined).toBe(PAGE);
     const firstPage = dry.policies[0]?.next_after ?? null;
     expect(firstPage).not.toBeNull();
     // The dry run of the next place reads the rest.
     const rest = applyDiscardPolicies(db, "acme", context, { after: firstPage ?? 0, dryRun: true, startedBy: "ops", policy: id });
-    expect(rest.policies[0]).toMatchObject({ examined: TOTAL - DISCARD_PAGE, next_after: null });
+    expect(rest.policies[0]).toMatchObject({ examined: TOTAL - PAGE, next_after: null });
     const logs: string[] = [];
     const state: DiscardTickState = { cursors: new Map(), halted: new Set() };
     discardTick(stores.scopes, ["acme"], wiring(() => [ANNA], logs), log(), state);
     expect(state.cursors.get("acme")?.get(id)).toBe(firstPage);
-    expect(db.prepare("SELECT count(*) FROM discard_policy_rejection").pluck().get()).toBe(DISCARD_PAGE);
+    expect(db.prepare("SELECT count(*) FROM discard_policy_rejection").pluck().get()).toBe(PAGE);
     discardTick(stores.scopes, ["acme"], wiring(() => [ANNA], logs), log(), state);
     expect(state.cursors.get("acme")?.has(id)).toBe(false);
     expect(db.prepare("SELECT count(*) FROM discard_policy_rejection").pluck().get()).toBe(TOTAL);
