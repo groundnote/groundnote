@@ -134,7 +134,7 @@ of any depth, and **links** tie them to rules and sources. More in [docs/graph.m
 This runs the published image in **dev-token mode**, which is meant for your own machine only.
 
 ```sh
-docker pull ghcr.io/groundnote/groundnote:0.1.0
+docker pull ghcr.io/groundnote/groundnote:0.2.0
 
 cat > groundnote.json <<'EOF'
 {
@@ -160,7 +160,7 @@ docker run -d --name groundnote -p 127.0.0.1:8794:8794 -v groundnote-data:/data 
   -e GROUNDNOTE_DEV_MCP_TOKEN="$GN_MCP_TOKEN" -e GROUNDNOTE_DEV_APPROVAL_TOKEN="$GN_APPROVAL_TOKEN" \
   -e GROUNDNOTE_DEV_IDENTITY=you@example.org \
   -e GROUNDNOTE_SESSION_SECRET="$(openssl rand -hex 32)" -e GROUNDNOTE_OPS_TOKEN="$(openssl rand -hex 32)" \
-  ghcr.io/groundnote/groundnote:0.1.0
+  ghcr.io/groundnote/groundnote:0.2.0
 
 curl -sf --retry 30 --retry-all-errors --retry-delay 1 localhost:8794/health >/dev/null
 docker exec groundnote groundnote scope create workshop

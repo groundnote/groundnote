@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 
 - The external sample judge (D490): the right `judge` for service grants, `POST /v1/approval/:scope/sample/pending` hands
@@ -25,6 +27,12 @@ All notable changes to this project are documented here. The format follows
 ### Removed
 
 - The unwired sample judge loop of D479 (`judgeSample`, `SampleJudgePort`); `auto_sample_judge_run` keeps its rows.
+
+### Fixed
+
+- Signing with `ssh-keygen -Y sign` no longer ends the process with an unhandled `write EPIPE` when `ssh-keygen` exits
+  before it reads the bytes, for example after it refused the key; the signature then fails with the child's exit code
+  and stderr, and an exit 0 without all bytes delivered gives no signature (#517).
 
 ## [0.1.0] - 2026-11-28
 
@@ -994,5 +1002,6 @@ The first release. Groundnote is early: the API may still change.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
 
-[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/groundnote/groundnote/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/groundnote/groundnote/releases/tag/v0.1.0
