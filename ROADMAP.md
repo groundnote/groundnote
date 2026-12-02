@@ -7,12 +7,12 @@ The working list with files, constraints and open questions is
 [docs/architecture.md §15](docs/architecture.md#15-next-slices). Search proposals backed by
 measurements are in [docs/roadmap.md](docs/roadmap.md).
 
-## Now: first release, 0.1.0
+## Now: 0.2.0
 
-Open the repository, publish the image and list the server in the MCP Registry. What 0.1.0 contains
-is in the [changelog](CHANGELOG.md); the steps are in [docs/releasing.md](docs/releasing.md).
+The second release, with the external judge of the weekly sample. What each release contains is in the
+[changelog](CHANGELOG.md); the steps are in [docs/releasing.md](docs/releasing.md).
 
-0.1.0 is an early release, and the API may still change.
+Groundnote is early, and the API may still change.
 
 ## Next
 
