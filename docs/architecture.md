@@ -1398,7 +1398,7 @@ Body `ErrorBody`. Codes are stable API.
 | 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8). Also the bulk revoke of such a rule (approval-modes.md §10, D478) |
 | 409 | `other-scope` | a bulk revoke names a rule of another scope; named in `message`, without `current` (approval-modes.md §10, D478) |
 | 422 | `secret-detected` | the proposal contains credentials; nothing stored, nothing of the value in the answer (approval-modes.md §5.2) |
-| 409 | `source-conflict` | repeat whose `thread` or `auth` differs, or an id with a tombstone; one generic `message`, reason only in the process log (6.2, feeders.md §6.1) |
+| 409 | `source-conflict` | repeat whose `thread` or `auth` differs, or an id with a tombstone; with `new_version=refuse` and in MCP `source_store` (section 9) also a repeat with other content; one generic `message`, reason only in the process log (6.2, feeders.md §6.1) |
 | 403 | `source-store-off` | MCP `source_store` into a scope of the grant without `accept_mcp_sources: true`; nothing stored (section 9, #530) |
 | 413 | `payload-too-large` | body limit |
 | 429 | `rate-limited` | over a `limits` budget (section 3); header `Retry-After` in seconds |
@@ -1634,7 +1634,10 @@ The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4;
 `propose`, are served to person grants only: `AGENT_OPERATIONS` stays unchanged, so an agent grant does not see them.
 `source_store` is a narrow subset of `POST /v1/sources`: kinds `mail` and `chat` only (`jamie` and `notion` stay with their
 feeders), no `auth` (a sent one is an input error, so every source stored this way is external by
-`sender-feeder-not-service`), corrections allowed as on the route without `new_version=refuse`. Both surfaces store through
+`sender-feeder-not-service`), and no corrections: it stores as the route with `new_version=refuse`, so the same content is
+an idempotent repeat and other content under an id the grant stored, on its source or its lane, is `409 source-conflict`,
+nothing stored; otherwise an injected "correction" under a known id would become a new version and send the rules that
+quote the old text back to a person (feeders.md §13). Corrections stay with `POST /v1/sources` and the feeders. Both surfaces store through
 one function without Hono, `storeCallerSource` (`src/feeders/caller-source.ts`): shape (`checkSourceShape`), access check
 (`store_source`, one scope), the surface's own check, attachment text, `checkSourceContent`, one transaction
 (`storeAndRefresh`, `notifyStored`, `logAccess` with channel `mcp`, `recordWrite`); the route maps its closed result to

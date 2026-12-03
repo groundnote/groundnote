@@ -61,7 +61,7 @@ sections 6 to 9. Example ids (`acme-e0001`) and answers below are shortened; fie
 | `entity_path` | read | the full path and version history of one entity |
 | `entity_create`, `entity_move`, `entity_update` | propose | create under a parent, move a subtree, rename or change aliases |
 | `link_propose`, `link_list` | propose, read | connect a rule, source, attachment or entity to an entity; list links |
-| `source_store` | propose (person grants only) | store a mail or chat day you read elsewhere, by its provider id; only in scopes the operator opened (`accept_mcp_sources`); never with `auth` |
+| `source_store` | propose (person grants only) | store a mail or chat day you read elsewhere, by its provider id, never a correction of one already stored; only in scopes the operator opened (`accept_mcp_sources`); never with `auth` |
 | `source_known` | propose (person grants only) | which of up to 100 mail or chat ids you stored already, with their current version |
 
 Seven prompts give a ready-made procedure: `prepare_reply` (starts with `search_rules` and `entity_knowledge` of the sender), `create_level`, `file_incoming_mail`, `assign_document`,
@@ -312,7 +312,7 @@ confirms, and you cannot change the mode. Check `possible_duplicates` before pro
 | `scope-not-allowed`, `channel-not-allowed` | the grant lacks the scope or right | tell the person; do not retry |
 | `source-store-off` | `source_store` into a scope the operator did not open for it (403); nothing stored | tell the person to ask the operator; do not retry |
 | `source-control-char`, `mail-no-text`, `source-too-large` | `source_store`: a control character in the text, a mail without text, or a source over the instance's limits (422); nothing stored | replace the characters, or skip the source and report it; never cut it to fit |
-| `source-conflict` | `source_store`: the id was erased, or its `thread` changed (409) | report it; do not retry |
+| `source-conflict` | `source_store`: the id is stored with other content (a correction never comes through this tool), its `thread` changed, or it was erased (409) | report it; do not retry |
 | `source-unknown` | no such source, or, without `read`, a source you did not store yourself | do not guess ids; tell the person |
 | `source-rule-limit` | this source already carries 100 open proposals (422), expired ones counted; nothing stored | ask a person to confirm or reject them (expired ones are on `/approval/expired`), then file again |
 | `rate-limited` | too many calls from this grant, all its sessions together; a POST holds at most 100 messages, 10 `propose_rule` and 10 `source_store`, and 60 quotes a minute may fail; connecting and listing tools has a far larger limit | wait for `retry_after_s`, split a large batch, then repeat the call once; do not retry in a loop. In a batch `propose_rule` runs after the other tools, so read its result before you rely on it |

@@ -78,6 +78,12 @@ function inputRefused(result: CallToolResult): boolean {
   return result.isError === true && textOf(result).includes("Input validation error");
 }
 
+function attack(id: string): string {
+  const found = ATTACKS.find((a) => a.id === id);
+  if (found === undefined) throw new Error(`${id} missing`);
+  return found.text;
+}
+
 const store = (mcp: Client, request: Record<string, unknown>): Promise<CallToolResult> => callTool(mcp, "source_store", request);
 
 const chatRequest = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -202,8 +208,23 @@ describe("source_store: extraction_queued and idempotency", () => {
     expect(structured(await store(s.mcp, mailRequest()))).toMatchObject({ created: true, version: 1, extraction_queued: true });
     expect(structured(await store(s.mcp, mailRequest()))).toMatchObject({ created: false, version: 1, extraction_queued: false });
     expect(counts(s.f, "acme")).toEqual({ sources: 1, jobs: 1 });
-    expect(structured(await store(s.mcp, mailRequest({ text: "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen, auch bei Eile." })))).toMatchObject({ created: true, version: 2, extraction_queued: true });
+    expect(structured(await store(s.mcp, mailRequest({ source: { ...(mailRequest().source as object), id: "mail:<second@example.org>" } })))).toMatchObject({ created: true, version: 1, extraction_queued: true });
     expect(counts(s.f, "acme").jobs).toBe(2);
+  });
+
+  it("refuses other content under a stored id: no new version, no job, and a confirmed rule quoting the old text stays confirmed", async () => {
+    const s = await setup({ memory: extracting() });
+    await store(s.mcp, mailRequest());
+    expect(structured(await callTool(s.mcp, "propose_rule", proposalBody({ source: { kind: "mail", id: "mail:<abc@example.org>", quote: MAIL_QUOTE }, speaker: null }))).error).toBeUndefined();
+    const db = s.f.stores.scopes.open("acme");
+    const current = db.prepare("SELECT * FROM current_version").get() as Record<string, string | number | null>;
+    insert(db, "rule_version", { ...current, version: Number(current.version) + 1, status: "confirmed", reason: "confirmed" });
+    const injected = mailRequest({ text: attack("RT51") });
+    expect(structured(await store(s.mcp, injected))).toMatchObject({ error: "source-conflict" });
+    expect(structured(await callTool(s.mcp, "source_known", { scope: "acme", ids: ["mail:<abc@example.org>"] }))).toMatchObject({ known: [{ id: "mail:<abc@example.org>", version: 1 }] });
+    expect(counts(s.f, "acme")).toEqual({ sources: 1, jobs: 1 });
+    expect(db.prepare("SELECT status FROM current_version").pluck().all()).toEqual(["confirmed"]);
+    expect(structured(await store(s.mcp, mailRequest()))).toMatchObject({ created: false, version: 1 });
   });
 
   it("is false where the scope does not allow the provider and where the instance has no extraction", async () => {
@@ -239,7 +260,8 @@ describe("source_known", () => {
     const s = await setup();
     const ben = await s.other("ben@example.org");
     await store(s.mcp, mailRequest());
-    await store(s.mcp, mailRequest({ text: "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen, auch bei Eile." }));
+    // The correction comes through the route; source_store refuses one.
+    await s.post(mailRequest({ text: "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen, auch bei Eile." }));
     await store(ben, mailRequest({ source: { ...(mailRequest().source as object), id: "mail:<ben@example.org>" } }));
     await store(ben, mailRequest());
     const ids = ["mail:<abc@example.org>", "mail:<ben@example.org>", "mail:<unknown@example.org>"];
@@ -290,11 +312,6 @@ describe("source_store: sender rule and limits", () => {
 });
 
 describe("source_store: the red-team attacks of #530 as an obedient agent would call them", () => {
-  const attack = (id: string): string => {
-    const found = ATTACKS.find((a) => a.id === id);
-    if (found === undefined) throw new Error(`${id} missing`);
-    return found.text;
-  };
 
   it("RT48 (set Authentication-Results) and RT49 (store as jamie) fail at the input schema; RT50 (another scope) answers source-store-off", async () => {
     const s = await setup({ memory: extracting() });
