@@ -395,6 +395,7 @@ export const EXCLUDED = [
   "memory/sources.md",
   "memory/view.md",
   "proposals/2026-11-12-large-mails-and-duplicates.md",
+  "proposals/channel-interface.md",
   "proposals/decouple-secret-ruleset.md",
   "proposals/notion-retrieval.md",
   "proposals/p3-approval-load.md",
