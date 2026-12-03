@@ -6,7 +6,8 @@ name: Release image
 # provenance attestation of its index digest (skipped only on a private repository, then
 # marked by attestation.txt), then creates the
 # GitHub Release with the notes from CHANGELOG.md and the image index digest,
-# which it also attaches as image-digest.txt. See docs/releasing.md.
+# which it also attaches as image-digest.txt, and last publishes the npm package with
+# provenance. See docs/releasing.md.
 # Publishes only for version tags (v*); a manual run must select a tag as ref, a
 # branch run is skipped.
 on:
@@ -192,3 +193,44 @@ jobs:
           case "$version" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Groundnote $version" --notes-file release-notes.md "${prerelease[@]}" image-digest.txt "${attestation[@]}"
+
+  # The CLI and both runners as the npm package `groundnote`, so a server installs them without a checkout
+  # (docs/releasing.md, npm package). Last, after the release exists: a version on npm cannot be published twice.
+  npm:
+    name: publish npm package
+    needs: github-release
+    # NPM_TOKEN is a secret of this environment, so only an approved run for a v* tag can read it; the run asks for
+    # approval a second time here.
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # OIDC token for the Sigstore certificate of the npm provenance statement
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No pnpm cache: every ci run on main writes it, so a poisoned package there would be published with a genuine
+      # provenance, as for the image (no-cache above).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Pack and check the package
+        run: |
+          pnpm pack --pack-destination "$RUNNER_TEMP/pack"
+          .github/scripts/check-package.sh "$RUNNER_TEMP/pack/groundnote-${GITHUB_REF_NAME#v}.tgz"
+      # Publishes the tarball checked above, not the directory, so npm gets exactly what was installed and started.
+      - name: Publish with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # A pre-release goes under the dist-tag next, so `npm install groundnote` keeps the newest stable version.
+          tag=latest
+          case "$version" in *-*) tag=next ;; esac
+          npm publish "$RUNNER_TEMP/pack/groundnote-$version.tgz" --provenance --access public --tag "$tag"

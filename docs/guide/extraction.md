@@ -130,8 +130,8 @@ Anthropic's Message Batches API at half the price. Fresh source versions still t
   `{"name": "sales", "providers_allowed": ["anthropic"]}`.
 - A decision on data terms (see the warning above).
 - For `internal`: an Anthropic API key. For `external`: a machine with the `claude` command line tool signed in
-  to a subscription, Node.js, and a copy of the built Groundnote files (the runner is
-  `dist/extraction/external-main.js`).
+  to a subscription, Node.js 22.13 or newer, and the npm package `groundnote`, which brings the runner as the command
+  `groundnote-runner`; no checkout and no build.
 
 ## Steps
 
@@ -213,20 +213,31 @@ refuses the start.
    chmod 600 runner.token
    ```
 
-4. On the runner machine, run one tick. `GROUNDNOTE_URL` is the public address of your instance, and the last
-   arguments are the scope names to serve. One tick claims up to `GROUNDNOTE_LIMIT` jobs (default 2, at most 10)
-   and ends.
+4. On the runner machine, install the package.
+
+   ```sh
+   npm install --global groundnote
+   groundnote-runner --help
+   ```
+
+   Expected: one line that starts with `usage:` and ends with `groundnote-runner <scope> [<scope> …]`, exit code 0.
+   `command not found` means npm's global `bin` directory is not on `PATH`: `npm prefix --global` names the
+   directory, the command lies in its `bin`. Way back: `npm uninstall --global groundnote`.
+
+5. Run one tick. `GROUNDNOTE_URL` is the public address of your instance, and the last arguments are the scope
+   names to serve. One tick claims up to `GROUNDNOTE_LIMIT` jobs (default 2, at most 10) and ends.
 
    ```sh
    GROUNDNOTE_URL=https://groundnote.example.org GROUNDNOTE_TOKEN_FILE=/opt/groundnote/runner.token \
-     node /opt/groundnote/dist/extraction/external-main.js sales
+     groundnote-runner sales
    ```
 
    Optional variables: `GROUNDNOTE_MODEL` (passed to `claude`), `GROUNDNOTE_CLAUDE` (path of the `claude`
    tool), `GROUNDNOTE_RUNNER` (name in the logs).
 
-5. Schedule the tick every few minutes, for example with cron or with the launchd example in
-   [../../examples/runner](../../examples/runner/README.md) (`run.sh` and `launchd.plist`).
+6. Schedule the tick every few minutes, for example with cron. The launchd example in
+   [../../examples/runner](../../examples/runner/README.md) (`run.sh` and `launchd.plist`) starts the runner from a
+   checkout.
 
 > [!CAUTION]
 > The runner token can claim jobs and deliver results for its scopes. Treat it as a secret. A leaked token cannot

@@ -1,6 +1,6 @@
 # Releasing
 
-How a Groundnote version gets from `main` to the image and the release page.
+How a Groundnote version gets from `main` to the image, the npm package and the release page.
 
 ## Versions
 
@@ -103,7 +103,8 @@ holds the image and the release page until a maintainer approves the run.
    attestations, asks the API for the repository's visibility and, unless the answer is
    `private`, attests the build provenance of the image index digest
    ([`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)).
-   Then it creates the GitHub Release with the notes from the changelog. The release names the
+   Then it creates the GitHub Release with the notes from the changelog; last, the job `npm` publishes the npm
+   package ([npm package](#npm-package)). The release names the
    image index digest of the push in its notes and attaches it as `image-digest.txt` (one line
    `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
    (architecture.md §16.16, b6). A release without attestation also gets `attestation.txt`.
@@ -111,6 +112,9 @@ holds the image and the release page until a maintainer approves the run.
    The image tags `X.Y.Z`, `X.Y` and `sha-…` are in GHCR as soon as the push is done, before the
    attestation. If the attestation fails, an image without attestation stays under these tags and
    there is no release. Only a digest from a release counts; never take one from a tag.
+
+   After the release, the run waits a second time for approval of the `release` environment: the
+   job `npm` reads the secret `NPM_TOKEN` of that environment. Approve it as well.
 6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
    image label. If "Public" is disabled in the dialog, the organisation does not allow public
@@ -127,7 +131,8 @@ holds the image and the release page until a maintainer approves the run.
    a table `Assets` with `image-digest.txt` (and `attestation.txt` on a release without
    attestation). An error such as `no attestations found for release vX.Y.Z` means the release is
    not immutable: check step 2. Then check the digest as described in
-   [Checking the image digest](#checking-the-image-digest).
+   [Checking the image digest](#checking-the-image-digest), and the npm package as described in
+   [npm package](#npm-package).
 
 8. Publish the new version to the MCP Registry:
 
@@ -150,6 +155,50 @@ holds the image and the release page until a maintainer approves the run.
    The name `dev.groundnote/groundnote` is proved through a DNS TXT record on `groundnote.dev`
    (`v=MCPv1; k=ed25519; p=…`). The private key stays with the maintainer. The image carries the
    same name in its `io.modelcontextprotocol.server.name` label, which the registry checks.
+
+## npm package
+
+The npm package `groundnote` carries the `groundnote` CLI and both runners, `groundnote-runner` and
+`groundnote-judge-runner`, so a server installs them without a checkout and without a build
+([examples/runner](../examples/runner/README.md)). It holds `dist/`, `package.json`, the READMEs, `LICENSE` and
+`NOTICE`, nothing else.
+
+**Before the first release** (once):
+
+1. An npm account of a maintainer with two-factor authentication; on 2026-12-03 the name `groundnote` was free
+   (`npm view groundnote` answered `E404`). npm reserves the name with the first publish.
+2. A granular access token of that account with read and write access. Before the first publish the package does not
+   exist, so the token needs all packages of the account; after it, replace it with one limited to `groundnote`. The
+   token's lifetime is limited: renew it before it expires, or the job `npm` fails with `E401`/`E403`.
+3. In the repository, **Settings → Environments → release → Environment secrets**, add the token as `NPM_TOKEN`. An
+   environment secret reaches only jobs of an approved run for a `v*` tag, never a pull request. Way back: delete the
+   secret and revoke the token on npm.
+
+**In the release run** the job `npm` (after `create GitHub Release`) builds `dist/` without the pnpm cache, packs it
+with `pnpm pack`, checks the tarball with
+[`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh) (only `dist/` and the metadata, installs
+into an empty prefix without devDependencies, the CLI and both runners answer
+`--help` with exit 0) and publishes exactly that tarball with `npm publish --provenance --access public`. A
+pre-release (`vX.Y.Z-rc.1`) goes under the dist-tag `next`, every other version under `latest`. The provenance
+statement is signed with a Sigstore certificate issued to `release.yml` at the tag (`id-token: write`), the same way as
+the image's attestation. The job `npm package` of `ci.yml` runs the same check and `npm publish --dry-run` on every
+pull request.
+
+A version on npm can never be published again, also not after `npm unpublish`. If the job fails after the release
+exists, fix the cause (token, network) and rerun the failed job with `gh run rerun <run id> --failed --repo
+groundnote/groundnote`; if the package itself is wrong, release the next patch version.
+
+**Check** after the release:
+
+```sh
+npm view groundnote@X.Y.Z bin dist.attestations.provenance.predicateType
+npm install --global groundnote@X.Y.Z && groundnote-runner --help
+```
+
+Expected: the three commands under `bin` and `https://slsa.dev/provenance/v1`; then one line `usage: …
+groundnote-runner <scope> [<scope> …]`. An empty `dist.attestations` means the version was published without
+provenance: deprecate it (`npm deprecate groundnote@X.Y.Z "published without provenance"`) and release the next
+patch version.
 
 ## Signing and provenance
 
@@ -273,12 +322,12 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 
 | Workflow        | Runs on                              | Purpose                                                                                                    |
 | --------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build; the job `ci` sums them up |
+| `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build, npm package check with `npm publish --dry-run`; the job `ci` sums them up |
 | `dco.yml`       | pull request                         | every commit has a `Signed-off-by` line for its author                                                     |
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt` |
+| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful

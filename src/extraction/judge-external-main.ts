@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { jsonLogger } from "../log.js";
@@ -28,15 +29,23 @@ function limitOf(raw: string | undefined): number | undefined {
   return limit >= 1 && limit <= MAX_LIMIT ? limit : undefined;
 }
 
+const USAGE = `usage: GROUNDNOTE_URL=… GROUNDNOTE_TOKEN[_FILE]=… [GROUNDNOTE_LIMIT=1-${String(MAX_LIMIT)}] groundnote-judge-runner <scope> [<scope> …]\n`;
+
 async function main(): Promise<number> {
+  const scopes = process.argv.slice(2);
+  // A scope name starts with a letter (ScopeName), so the flag is never a scope; it wins over a configured environment
+  // and starts no run. The help is the only text this program writes to stdout.
+  if (scopes.includes("--help") || scopes.includes("-h")) {
+    process.stdout.write(USAGE);
+    return JUDGE_EXIT.ok;
+  }
   const base = env("GROUNDNOTE_URL");
   const tokenFile = env("GROUNDNOTE_TOKEN_FILE");
   const token = env("GROUNDNOTE_TOKEN") ?? (tokenFile === undefined ? undefined : readFileSync(tokenFile, "utf8").trim());
   const name = env("GROUNDNOTE_RUNNER") ?? "judge";
   const limit = limitOf(env("GROUNDNOTE_LIMIT"));
-  const scopes = process.argv.slice(2);
   if (base === undefined || token === undefined || scopes.length === 0 || !RUNNER_NAME.test(name) || limit === undefined) {
-    process.stderr.write(`usage: GROUNDNOTE_URL=… GROUNDNOTE_TOKEN[_FILE]=… [GROUNDNOTE_LIMIT=1-${String(MAX_LIMIT)}] groundnote-judge-runner <scope> [<scope> …]\n`);
+    process.stderr.write(USAGE);
     return JUDGE_EXIT.usage;
   }
   const log = jsonLogger((line) => process.stderr.write(line), () => new Date());
