@@ -1,0 +1,51 @@
+# One run of the external sample judge of Groundnote (docs/approval-modes.md §2), on the same server as the service.
+# Started by groundnote-judge.timer once a day; a run judges at most GROUNDNOTE_LIMIT items (default 60) and ends.
+# Setup and checks: examples/runner/README.md, "Linux with systemd".
+#
+# Same user, state directory and start script as groundnote-runner.service (docs/proposals/setup-first-user.md §2.3):
+#   /etc/groundnote/judge.token                   groundnote-runner, 0600  grant with the right judge
+#   /etc/groundnote/claude-token                  groundnote-runner, 0400  token of `claude setup-token`, only by hand
+#   /usr/local/lib/groundnote/claude-with-token   root, 0755               examples/runner/claude-with-token.sh
+# Neither token stands in this unit, and the judge never sees the subscription token.
+#
+# Replace `sales` by the scopes the grant serves. A run writes one JSON line of counts to the journal, never a statement
+# or an answer (journalctl -u groundnote-judge). Exit 3: two calls without an answer; exit 4: grant refused.
+
+[Unit]
+Description=Groundnote external sample judge, one run
+After=network-online.target groundnote.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=groundnote-runner
+Group=groundnote-runner
+UMask=0077
+# Shared with groundnote-runner.service: HOME of `claude`.
+StateDirectory=groundnote-runner
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/groundnote-runner
+Environment=GROUNDNOTE_CLAUDE=/usr/local/lib/groundnote/claude-with-token
+Environment=GROUNDNOTE_URL=http://127.0.0.1:8794
+Environment=GROUNDNOTE_TOKEN_FILE=/etc/groundnote/judge.token
+ExecStart=/usr/local/bin/groundnote-judge-runner sales
+
+# Hardening as in groundnote-runner.service; the reasons stand there.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

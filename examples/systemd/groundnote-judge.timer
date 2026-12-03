@@ -1,0 +1,21 @@
+# Starts groundnote-judge.service once a day at 04:30 Europe/Berlin (docs/proposals/setup-first-user.md §2.3).
+# 04:30 exists exactly once on both DST change days (02:00-03:00 is skipped in March and repeated in October).
+# An empty fetch costs no model call, so once a day is enough.
+#
+# Check the next runs:  systemd-analyze calendar "*-*-* 04:30:00 Europe/Berlin"
+# Without time zone support in OnCalendar (systemd < 235) the host zone applies; then drop the zone and set the host
+# to Europe/Berlin, or convert the time.
+#
+# Enable: systemctl enable --now groundnote-judge.timer
+
+[Unit]
+Description=Daily Groundnote external sample judge
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Europe/Berlin
+RandomizedDelaySec=15min
+# Catches up a run missed while the host was off.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
