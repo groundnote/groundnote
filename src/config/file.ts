@@ -261,6 +261,7 @@ export const ConfigFile = z
             name: ScopeName.meta({ description: "Name of the scope; `groundnote scope create <name>` creates its file." }),
             providers_allowed: z.array(Provider).meta({ description: "Providers that may process this scope's data, such as `local` for stage b, `typesafe` for stage c and the extraction provider; empty allows none." }),
             reranker: z.boolean().default(false).meta({ description: "`true` lets stage c run in this scope when `search.reranker` is on and `typesafe` is allowed." }),
+            accept_mcp_sources: z.boolean().default(false).meta({ description: "`true` lets the MCP tool `source_store` write mail and chat sources into this scope." }),
           })
           .strict(),
       )

@@ -48,6 +48,8 @@ const TOOLS = [
   "sealed_release_status",
   "sealed_resolve",
   "search_rules",
+  "source_known",
+  "source_store",
   "timeline",
   "trust_weekly",
 ];

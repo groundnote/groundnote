@@ -71,7 +71,7 @@ export const MailAuth = z
   .strict();
 export type MailAuth = z.infer<typeof MailAuth>;
 
-const MailSource = z
+export const MailSource = z
   .object({
     kind: z.literal("mail"),
     id: MailId,
@@ -96,7 +96,7 @@ const JamieSource = z
   })
   .strict();
 
-const ChatSource = z
+export const ChatSource = z
   .object({
     kind: z.literal("chat"),
     id: ChatId,
