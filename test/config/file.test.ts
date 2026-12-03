@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -64,6 +64,16 @@ describe("parseConfig", () => {
     expect(parsed.scopes.map((s) => s.reranker)).toEqual([false, false]);
   });
 
+  it("defaults accept_mcp_sources to false, refuses a non-boolean and takes the scopes example of docs/configuration.md", () => {
+    expect(parseConfig(validConfig()).scopes.map((s) => s.accept_mcp_sources)).toEqual([false, false]);
+    expect(refusalOf({ ...validConfig(), scopes: [{ name: "acme", providers_allowed: [], accept_mcp_sources: "yes" }] }).message).toContain("accept_mcp_sources");
+    const doc = readFileSync(join(import.meta.dirname, "../../docs/configuration.md"), "utf8");
+    const block = /```json\n("scopes": \[[^`]*?accept_mcp_sources[^`]*?\])\n```/.exec(doc)?.[1];
+    expect(block).toBeDefined();
+    const example = JSON.parse(`{${block ?? ""}}`) as Record<string, unknown>;
+    expect(parseConfig({ ...validConfig(), ...example }).scopes.map((s) => [s.name, s.accept_mcp_sources])).toEqual([["sales", true], ["board", false]]);
+  });
+
   it("fills the defaults of an enabled semantic stage and reranker", () => {
     const config = { ...validConfig(), search: { semantic: { enabled: true }, reranker: { enabled: true } } };
     const parsed = parseConfig(config);
@@ -127,6 +137,16 @@ describe("parseConfig", () => {
   it("rejects a non-boolean scope reranker", () => {
     const config = { ...validConfig(), scopes: [{ name: "acme", providers_allowed: [], reranker: "yes" }] };
     expect(refusalOf(config).message).toContain("scopes.0.reranker");
+  });
+
+  it("defaults connected_externally to none, takes the channels of not_connected and refuses any other", () => {
+    expect(parseConfig(validConfig()).scopes.map((s) => s.connected_externally)).toEqual([[], []]);
+    const declared = { ...validConfig(), scopes: [{ name: "acme", providers_allowed: [], connected_externally: ["outlook", "teams"] }] };
+    expect(parseConfig(declared).scopes[0]?.connected_externally).toEqual(["outlook", "teams"]);
+    for (const value of [["hubspot"], ["slack"], "outlook", [""]]) {
+      const config = { ...validConfig(), scopes: [{ name: "acme", providers_allowed: [], connected_externally: value }] };
+      expect(refusalOf(config).message, JSON.stringify(value)).toContain("scopes.0.connected_externally");
+    }
   });
 
   it("names the scopes where stage c can run and resolves the model directory", () => {

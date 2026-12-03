@@ -6,6 +6,7 @@ import type { ScopeStore } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import type { KnowledgeReadPort, QualityGatePort } from "../contracts/ports.js";
 import type { ReleaseLinks } from "../domain/release-links.js";
+import type { CallerSourceDeps } from "../feeders/caller-source.js";
 import type { CallerStore } from "../sealed/caller-store.js";
 import type { WaitPlaces } from "../sealed/release-requests.js";
 import type { SealDeps } from "../sealed/store.js";
@@ -46,6 +47,10 @@ export interface McpMemory {
   /** The intake context of a surface with the gate and the release of waiting links added. */
   gated<C extends object>(context: C): C & { gate: QualityGatePort; release: ReleaseLinks };
   kick(scope: string): Promise<void>;
+  /** The ports of the store path `source_store` shares with `POST /v1/sources` (src/feeders/caller-source.ts). */
+  listener: CallerSourceDeps["listener"];
+  attachmentText: CallerSourceDeps["attachmentText"];
+  release: ReleaseLinks;
 }
 
 /** The dependencies of one request, bound to the caller authenticated before the transport. */

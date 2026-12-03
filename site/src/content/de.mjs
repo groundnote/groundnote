@@ -161,7 +161,7 @@ export default {
     heading: "Sicherheit und Datenschutz",
     points: [
       `Text aus Mails und Transkripten gilt als nicht vertrauenswürdig. Er kann nur zum Vorschlag werden, und Zitate und Namen verlassen den Server nur in gekennzeichneten Blöcken.`,
-      `Keine der 27 MCP-Funktionen kann etwas bestätigen. In den Modi A und B kann nur Code einen Vorschlag übernehmen, und die Pflichtausnahmen warten weiter auf einen Menschen.`,
+      `Keine der 29 MCP-Funktionen kann etwas bestätigen. In den Modi A und B kann nur Code einen Vorschlag übernehmen, und die Pflichtausnahmen warten weiter auf einen Menschen.`,
       `Secrets kommen nur aus der Umgebung, und der Server startet nicht, wenn andere das Datenverzeichnis lesen können.`,
     ],
     abroadTitle: "Stufe c schickt Daten ins Ausland",
@@ -194,7 +194,7 @@ export default {
       "Freigabeseite mit den Freigabemodi A, B und C für Regeln und Struktur",
       "Wissensgraph mit eigener Prüfseite",
       "Zubringer für Jamie und Microsoft Graph",
-      "MCP-Server mit 27 Funktionen und 7 Prompts",
+      "MCP-Server mit 29 Funktionen und 7 Prompts",
       "HTTP-API und Markdown-Export",
       `Die CLI <code>groundnote</code> als schlanker API-Client, mit <code>doctor</code>`,
       "Schwärzung mit Tombstone, dazu Sicherungen und Exporte, verschlüsselt je Bereich",

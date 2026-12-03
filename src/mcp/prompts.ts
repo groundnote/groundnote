@@ -145,7 +145,7 @@ export function prepareReplyText(a: { scope: string; message: string; sender?: s
 
 /**
  * Way 3 of docs/m365.md: an agent that has Microsoft 365 through a Claude connector reads what the person
- * names and stores it through the existing source path. Never in the background, never internal: a source
+ * names and stores it with `source_store`. Never in the background, never internal: a source
  * stored this way carries the caller's grant as its origin, and no connector answer counts as proof of a
  * sender, so the agent sends no `auth`.
  */
@@ -159,7 +159,7 @@ export function importFromConnectorText(a: { scope: string; request: string; sin
     `2. Search with the connector's mail or chat search and read each hit in full. Skip drafts and anything the person did not ask for. ` +
     `3. Build one SourceRequest per mail: kind mail, id mail:<the Internet message id with its angle brackets>, title the subject, occurred_at the sent time in UTC, sender "Name <address>", thread null, link null, text the body as plain text. For a chat: one source per chat and day, kind chat, id chat:<chat id>:<first message id>, one segment per message with speaker and text. ` +
     `4. Never set source.auth and never call a source internal: a connector shows no proof of the sender, and the origin of the source is your own grant. ` +
-    `5. Store each with groundnote sources add --scope ${a.scope} --body - (or POST /v1/sources) using the person's own credential, never a service token. created false means it was there already; do not retry a refusal, report its code. ` +
+    `5. Store each with source_store in scope ${a.scope}, under the person's own access, never a service token. created false means it was there already; do not retry a refusal, report its code. ` +
     `6. Only then propose rules with propose_rule, each with a quote copied word for word from a stored source. Tell the person how many sources were stored and that new mail will not follow by itself.`
   );
 }
@@ -178,7 +178,7 @@ export const PROMPT_TOOLS = {
   file_incoming_mail: ["search_rules", "entity_resolve", "link_propose"],
   assign_document: ["provenance", "entity_resolve", "entity_path", "link_propose"],
   restructure: ["entity_resolve", "entity_path", "entity_tree", "entity_move"],
-  import_from_connector: ["propose_rule"],
+  import_from_connector: ["source_store", "propose_rule"],
   where_does_this_belong: ["entity_resolve", "entity_tree", "link_propose"],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -260,8 +260,8 @@ export function registerPrompts(server: McpServer, tools: ReadonlySet<string>): 
   if (offered("import_from_connector")) server.registerPrompt(
     "import_from_connector",
     {
-      title: "Import from the Microsoft 365 connector",
-      description: "Fallback without an admin: read named mails or chats through a Microsoft 365 connector and store them as sources. Costs tokens, runs once, never internal.",
+      title: "Import from a mail or chat connector",
+      description: "Fallback without an admin: read named mails or chats through a mail or chat connector, such as Microsoft 365, and store them as sources. Costs tokens, runs once, never internal.",
       argsSchema: {
         scope: SCOPE,
         request: required("what to import, for example mails from the supplier about the offer", TEXT_CHARS),

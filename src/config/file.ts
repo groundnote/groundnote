@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { GraphConfig } from "../graph/config.js";
 import { ApprovalConfig, checkApproval } from "./approval.js";
+import { CHANNELS } from "./channels.js";
 import { StartupError } from "./errors.js";
 import { checkFeeders, FeedersConfig } from "./feeders.js";
 import { LexicalConfig } from "./lexical.js";
@@ -261,6 +262,14 @@ export const ConfigFile = z
             name: ScopeName.meta({ description: "Name of the scope; `groundnote scope create <name>` creates its file." }),
             providers_allowed: z.array(Provider).meta({ description: "Providers that may process this scope's data, such as `local` for stage b, `typesafe` for stage c and the extraction provider; empty allows none." }),
             reranker: z.boolean().default(false).meta({ description: "`true` lets stage c run in this scope when `search.reranker` is on and `typesafe` is allowed." }),
+            accept_mcp_sources: z.boolean().default(false).meta({ description: "`true` lets the MCP tool `source_store` write mail and chat sources into this scope." }),
+            connected_externally: z
+              .array(z.enum(CHANNELS))
+              .default([])
+              .meta({
+                description:
+                  "Channels this scope reads through something outside Groundnote (a connector of the client, an own MCP server, a script); `not_connected` no longer names them. Display only: grants no right.",
+              }),
           })
           .strict(),
       )

@@ -50,6 +50,11 @@ export type ToolErrorCode =
   | "release-expired"
   | "release-consumed"
   | "sealed-value-not-text"
+  | "source-store-off"
+  | "source-control-char"
+  | "source-too-large"
+  | "mail-no-text"
+  | "source-conflict"
   | "internal";
 
 /** Server-made facts an error may carry: the current ref of a 409 and a fixed remedy. */

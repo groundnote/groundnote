@@ -1,6 +1,7 @@
 import { PASSAGE_REF, RULE_ID, RULE_REF, SCOPE_NAME } from "../domain/ids.js";
 import { MANDATORY_EXCEPTIONS, STRUCTURE_EXCEPTIONS } from "../config/approval.js";
-import { CHANNELS, Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
+import { CHANNELS } from "../config/channels.js";
+import { Coverage, SOURCE_KINDS as ENTRY_SOURCE_KINDS } from "../contracts/output.js";
 import { REMEDY } from "../graph/errors.js";
 import { SEALED_REF } from "../sealed/ref.js";
 import { EXCEPTION_WARNING, TRUST_BASES, TRUST_LEVELS, TRUST_LIMIT, type TrustBasis } from "../trust/schemas.js";
