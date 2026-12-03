@@ -56,6 +56,18 @@ describe("ExtractionListener", () => {
     expect(w.db.prepare("SELECT id, state, attempts FROM extraction_job").all()).toEqual([{ id: "acme-j0001", state: "queued", attempts: 0 }]);
   });
 
+  it("reports no queued job where the scope does not allow the provider or no profile exists", () => {
+    const refused = world(settingsWith({}, []));
+    const off = world(settingsWith({ extraction: { enabled: false } }));
+    worlds.push(refused, off);
+    for (const w of [refused, off]) insert(w.db, "source", jamieSource());
+    const event = { scope: "acme", source_id: "jamie:m1", version: 1, extract: true };
+    expect(new ExtractionListener(refused.settings, () => refused.now.at).stored(refused.db, event)).toBe(false);
+    expect(refused.db.prepare("SELECT state FROM extraction_job").all()).toEqual([{ state: "skipped" }]);
+    expect(new ExtractionListener(off.settings, () => off.now.at).stored(off.db, event)).toBe(false);
+    expect(off.db.prepare("SELECT count(*) AS n FROM extraction_job").get()).toEqual({ n: 0 });
+  });
+
   it("rolls back with the writer's transaction: a version and its job exist together or not at all", () => {
     const w = world();
     worlds.push(w);

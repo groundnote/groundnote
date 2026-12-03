@@ -42,7 +42,7 @@ const settings: ExtractionSettings = {
   connectors: [],
   graph: GraphConfig.parse({}),
   zone: "Europe/Berlin",
-  scopes: [{ name: SCOPE, providers_allowed: ["anthropic"], reranker: false }],
+  scopes: [{ name: SCOPE, providers_allowed: ["anthropic"], reranker: false, accept_mcp_sources: false }],
   memory: MemoryConfig.parse({ extraction: { enabled: true, model } }),
 };
 const deps = {

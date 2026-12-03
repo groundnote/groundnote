@@ -313,7 +313,7 @@ export interface LinkSettlePort {
 
 /** The part of a connection a listener writes with, so the contract does not depend on `src/db`. */
 export interface WriteConnection {
-  prepare(sql: string): { run(...params: unknown[]): unknown };
+  prepare(sql: string): { run(...params: unknown[]): { changes: number } };
 }
 
 export interface SourceVersionStored {
@@ -329,7 +329,8 @@ export interface SourceVersionStored {
  * and its job exist together or not at all (docs/memory.md §2).
  */
 export interface SourceVersionListener {
-  stored(tx: WriteConnection, event: SourceVersionStored): void;
+  /** True only when this call wrote a job in state `queued`: `source_store` tells the agent whether extraction follows. */
+  stored(tx: WriteConnection, event: SourceVersionStored): boolean;
 }
 
 /** A row rebuilt on demand (`knowledge_page`, context packs): a tombstone on one of `keys` deletes it. */

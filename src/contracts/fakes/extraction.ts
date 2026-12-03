@@ -50,9 +50,12 @@ export class FakeExtractionProbe implements ExtractionProbe {
 export class FakeSourceVersionListener implements SourceVersionListener {
   readonly jobs: SourceVersionStored[] = [];
 
-  stored(_tx: WriteConnection, event: SourceVersionStored): void {
+  /** Every scope allows the provider here, so a new job of an extracting version is the queued one. */
+  stored(_tx: WriteConnection, event: SourceVersionStored): boolean {
     const known = this.jobs.some((job) => job.scope === event.scope && job.source_id === event.source_id && job.version === event.version);
-    if (!known) this.jobs.push(event);
+    if (known) return false;
+    this.jobs.push(event);
+    return event.extract;
   }
 }
 

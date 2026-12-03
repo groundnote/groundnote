@@ -93,7 +93,7 @@ describe("the MCP surface of an agent grant (§5.4, slice G4)", () => {
     expect(listed).toEqual(AGENT_TOOLS);
     expect(listed).toEqual(Object.entries(TOOL_OPERATION).filter(([, operation]) => AGENT_OPERATIONS.has(operation)).map(([tool]) => tool).sort());
     expect((await person.listTools()).tools.map((t) => t.name).sort()).toEqual(Object.keys(TOOL_OPERATION).sort());
-    expect(Object.keys(TOOL_OPERATION)).toHaveLength(27);
+    expect(Object.keys(TOOL_OPERATION)).toHaveLength(29);
   });
 
   it("answers propose_rule and every other unlisted tool as an unknown tool, before any scope check", async () => {

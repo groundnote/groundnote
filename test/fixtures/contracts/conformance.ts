@@ -871,6 +871,13 @@ export function sourceVersionListenerContract(make: Make<ListenerSubject>): void
       listener.stored(tx, { ...event, extract: false });
       expect(jobs()).toEqual([{ ...event, extract: false }]);
     });
+
+    it("reports a queued job only to the call that wrote it, never for a skipped one", async () => {
+      const { listener, tx } = await make();
+      expect(listener.stored(tx, event)).toBe(true);
+      expect(listener.stored(tx, event)).toBe(false);
+      expect(listener.stored(tx, { ...event, version: 2, extract: false })).toBe(false);
+    });
   });
 }
 

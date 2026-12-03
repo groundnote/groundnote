@@ -1,13 +1,9 @@
 import type { Context } from "hono";
-import { agentEmailsOf } from "../../config/file.js";
 import { z } from "zod";
 import { authorizeScopes, checkAccess, logAccess } from "../../auth/scope-check.js";
-import type { SourceVersionListener } from "../../contracts/ports.js";
-import { storeAndRefresh } from "../../decision/policy/source-refresh.js";
-import { notifyStored } from "../../feeders/ingest.js";
-import { searchSettings } from "../../domain/rules.js";
+import { storeCallerSource, type CallerSourceDeps } from "../../feeders/caller-source.js";
 import { readOwnSource } from "../../domain/source-read.js";
-import { checkSourceContent, checkSourceShape, MAIL_NO_TEXT, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck, type SourceRequest } from "../../domain/source-schemas.js";
+import { MAIL_NO_TEXT, SOURCE_CONTROL_CHAR, SourceQuery, type SourceCheck } from "../../domain/source-schemas.js";
 import { callerOf, SOURCES_BODY_LIMIT } from "../route-context.js";
 import type { App, AppEnv, RouteDeps } from "../app.js";
 import { BodyReads } from "../body-reads.js";
@@ -52,63 +48,15 @@ function sourceBusy(reading = false): ApiError {
 const SourceStoreQuery = z.object({ new_version: z.literal("refuse").optional() }).strict();
 
 /** What package `sources` adds to this route; the integration passes it, and without it the route stays as in phase 1. */
-export interface SourcesMemory {
-  /** Package `extraction`'s: every new version stored here gets its job in the same transaction (docs/memory.md §2). */
-  listener?: SourceVersionListener | undefined;
-  /** Text of attachments named by a document store (`withPaperlessText`), filled before the store. */
-  attachmentText?: ((request: SourceRequest, caller: { grant: string }) => Promise<SourceRequest>) | undefined;
-}
+export type SourcesMemory = Partial<Pick<CallerSourceDeps, "listener" | "attachmentText">>;
 
-/** The request with the store's text where it still fits the limits; otherwise as sent, never refused for it. The rule on content comes after. */
-async function withAttachmentText(request: SourceRequest, grant: string, memory: SourcesMemory, limits: RouteDeps["config"]["limits"]): Promise<SourceRequest> {
-  if (memory.attachmentText === undefined) return request;
-  const enriched = checkSourceShape(await memory.attachmentText(request, { grant }), limits);
-  return enriched.ok ? enriched.request : request;
-}
-
-/** Stores a body the route has read: its shape, the scope check, its content, then one transaction. */
+/** Stores a body the route has read through the path it shares with `source_store`; only the answer is the route's. */
 async function storeSource(c: Context<AppEnv>, deps: RouteDeps, memory: SourcesMemory, refuseNewVersion: boolean, body: unknown): Promise<Response> {
-  const caller = callerOf(c);
-  const shaped = checkSourceShape(body, deps.config.limits);
-  if (!shaped.ok) throw refused(shaped);
-  const access = checkAccess(caller, { operation: "store_source", scopes: [shaped.request.scope], crossScope: false }, deps);
-  // After the access check: a caller without the right never makes Groundnote ask the document store.
-  // Readable text is judged after it: an attachment's text may come from the store only.
-  const checked = checkSourceContent(await withAttachmentText(shaped.request, caller.grant.id, memory, deps.config.limits));
-  if (!checked.ok) throw refused(checked);
-  const request = checked.request;
-  const db = access.dbs.get(request.scope);
-  if (db === undefined) throw new Error("checked scope has no handle");
-  const at = deps.now();
-  const result = db.transaction(() => {
-    const outcome = storeAndRefresh(db, request, {
-      feeder: caller.grant.id,
-      now: at,
-      search: searchSettings(deps.config),
-      approval: deps.config.approval,
-      log: deps.log,
-      refuseNewVersion,
-      release: deps.memory.release,
-      agentEmails: agentEmailsOf(deps.config),
-    });
-    notifyStored(memory.listener, db, { scope: request.scope, result: outcome, extract: true });
-    logAccess([db], {
-      caller,
-      operation: "store_source",
-      outcome: outcome.ok ? (outcome.stored.created ? 201 : 200) : 409,
-      crossScope: false,
-      refs: [`source/${request.source.id}`],
-      at,
-    });
-    return outcome;
-  })();
-  if (!result.ok) {
-    deps.log.warn("source-conflict", { grant: caller.grant.id, scope: request.scope, reason: result.conflict });
-    throw new ApiError(409, "source-conflict", { message: SOURCE_CONFLICT_MESSAGE });
-  }
-  if (result.foreignCopy) deps.log.info("source-foreign-copy", { grant: caller.grant.id, scope: request.scope });
-  if (result.refresh?.wroteVersions === true || result.passages) deps.scopes.recordWrite(request.scope);
-  return c.json(result.stored, result.stored.created ? 201 : 200);
+  const sourceDeps = { config: deps.config, scopes: deps.scopes, log: deps.log, now: deps.now, listener: memory.listener, attachmentText: memory.attachmentText, release: deps.memory.release };
+  const result = await storeCallerSource(sourceDeps, callerOf(c), body, { refuseNewVersion });
+  if (result.ok) return c.json(result.stored, result.stored.created ? 201 : 200);
+  if (result.code === "source-conflict") throw new ApiError(409, "source-conflict", { message: SOURCE_CONFLICT_MESSAGE });
+  throw refused(result);
 }
 
 export function registerSources(app: App, deps: RouteDeps, memory: SourcesMemory = {}): void {

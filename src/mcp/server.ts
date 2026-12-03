@@ -19,6 +19,8 @@ import { registerSealedRelease } from "./tools/sealed-release.js";
 import { registerSealedWrite } from "./tools/sealed-write.js";
 import { registerScopes } from "./tools/scopes.js";
 import { registerSearchRules } from "./tools/search-rules.js";
+import { registerSourceKnown } from "./tools/source-known.js";
+import { registerSourceStore } from "./tools/source-store.js";
 import { entityKnowledgeTool } from "./tools/entity-knowledge.js";
 import { openItemsTool } from "./tools/open-items.js";
 import { timelineTool } from "./tools/timeline.js";
@@ -50,6 +52,8 @@ const REGISTRARS: readonly { tools: Readonly<Record<string, Operation>>; registe
   { tools: { sealed_create: "seal", sealed_operation_propose: "draft_operation" }, register: registerSealedWrite },
   { tools: { sealed_list: "list_sealed", sealed_resolve: "resolve_sealed" }, register: registerSealedRead },
   { tools: { sealed_release: "request_release", sealed_release_status: "read_release" }, register: registerSealedRelease },
+  { tools: { source_store: "store_source" }, register: registerSourceStore },
+  { tools: { source_known: "read_source" }, register: registerSourceKnown },
 ];
 
 /** The operation of every MCP tool (§5.4). */

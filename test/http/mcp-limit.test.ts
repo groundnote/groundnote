@@ -143,6 +143,14 @@ describe("McpLimiter over a batch", () => {
     expect(limit.take("i", proposeBatch(11))).toBeGreaterThan(0);
   });
 
+  it("takes ten source_store in a POST and refuses the eleventh in a bucket of its own", () => {
+    const { full } = limiter(600, 600);
+    const storeBatch = (count: number): string => JSON.stringify(Array.from({ length: count }, (_, i) => toolCall("source_store", i)));
+    expect(full.take("g", storeBatch(10))).toBeNull();
+    expect(full.take("h", storeBatch(11))).toMatchObject({ bucket: "batch-sources" });
+    expect(full.take("i", JSON.stringify([...Array.from({ length: 10 }, (_, i) => toolCall("source_store", i)), ...Array.from({ length: 10 }, (_, i) => toolCall("propose_rule", 20 + i))]))).toBeNull();
+  });
+
   it("a refused eleventh takes nothing from the proposal bucket", () => {
     const { limit } = limiter(600, 2);
     expect(limit.take("g", proposeBatch(11))).toBeGreaterThan(0);
