@@ -3,11 +3,11 @@
 Status: Vorschlag, nichts davon gebaut. Basis: `origin/main` bei b1b94441 (0.2.0, 2026-12-02). Externe Angaben mit
 Abrufdatum 2026-12-03 stehen unter [Quellen](#quellen); was dort nicht belegt ist, steht in §8.
 
-Anlass: Entscheidung des Projektverantwortlichen (sinngemäß): Jeder Nutzer entscheidet selbst, wie er seine Kanäle
-anbindet, ob über einen offiziellen Claude-Connector (Microsoft 365, Gmail …), einen eigenen MCP-Server oder eine ganz
-andere Lösung. Groundnote stellt nur die Schnittstelle sauber dar, damit alles standardisiert hinein- und hinausgeht.
-Damit entfällt die Empfehlung „eingebauter Zubringer `graph-delegated` plus Admin-App“ für den Erstnutzer aus dem
-Vorschlag `setup-first-user.md` (PR #527, §3.3).
+Anlass: Entscheidung des Projektverantwortlichen vom 2026-12-03 (sinngemäß): Jeder Nutzer entscheidet selbst, wie er
+seine Kanäle anbindet, ob über einen offiziellen Claude-Connector (Microsoft 365, Gmail …), einen eigenen MCP-Server oder
+eine ganz andere Lösung. Groundnote stellt nur die Schnittstelle sauber dar, damit alles standardisiert hinein- und
+hinausgeht. Damit entfällt die frühere Empfehlung „eingebauter Zubringer `graph-delegated` plus Admin-App“ für den
+Erstnutzer; [setup-first-user.md](setup-first-user.md) §3.3 verweist jetzt hierher.
 
 Empfehlung in einer Zeile: **Die Produktgrenze sind zwei vorhandene Verträge, `SourceRequest` über `POST /v1/sources`
 hinein und die MCP-Lesewerkzeuge plus `POST /v1/search` hinaus. Groundnote ergänzt nur, was einer Anbindung über einen
@@ -258,7 +258,7 @@ im fremden Tenant dieselbe Admin-Entscheidung wie zuvor.
 
 Randbedingungen: fremder M365-Tenant, kein Dauerrechner, eigener Linux-Server, Claude-Abo.
 
-1. Groundnote auf dem Server hinter Cloudflare Tunnel plus Access mit Managed OAuth, wie `setup-first-user.md` §2.2. Das
+1. Groundnote auf dem Server hinter Cloudflare Tunnel plus Access mit Managed OAuth, wie [setup-first-user.md](setup-first-user.md) §2.2. Das
    ist hier Pflicht, weil claude.ai einen Custom Connector nur über öffentliches HTTPS auf 443 mit OAuth erreicht [K3].
 2. Groundnote in claude.ai als Custom Connector hinzufügen; Personen-Grant mit `read` und `propose` für den Scope.
 3. Microsoft 365, eine von zwei Varianten:
@@ -268,7 +268,7 @@ Randbedingungen: fremder M365-Tenant, kein Dauerrechner, eigener Linux-Server, C
    - **M365-MCP des Arbeitgebers** als Custom Connector [K3]: was der Nutzer dafür braucht, legt dessen Betreiber fest
      (nicht belegt, §8).
 4. Eine Routine, stündlich [K1]: liest neue Mails und Chats eines überlappenden Fensters, gleicht mit `source_known` ab,
-   liefert mit `source_store` in den Scope ein. Extraktion läuft auf dem Server (`setup-first-user.md` §2.3); ohne
+   liefert mit `source_store` in den Scope ein. Extraktion läuft auf dem Server ([setup-first-user.md](setup-first-user.md) §2.3); ohne
    Extraktion schlägt die Routine selbst mit `propose_rule` vor (`extraction_queued: false`).
 5. Ersatz, falls Routinen nicht verfügbar sind: dieselbe Aufgabe als Timer mit `claude -p` auf dem Server, angemeldet per
    `/login` (nicht `setup-token`), Grenzen siehe §4 (a2).
@@ -289,15 +289,15 @@ C4. D-Nummern vergibt jeder PR beim Bau gegen `main`.
 | **C4** `docs(guide): connect your channels` | `docs/guide/connect-channels.md` (neu, Englisch), `docs/guide/README.md`, `site/src/docs-nav.mjs` (`DOCS_NAV`), `docs/m365.md` (Weg 3 als Agent mit Connector, auch geplant), `llms.txt` (Dokumentar) | Eine Person folgt (a1) auf einer Testinstanz: eine Testmail landet als externe Quelle, die Suche findet eine Regel daraus; Abbildung von Kennungen, Chat-Tag und Teams-Kanalbeiträgen ist beschrieben; Manifest-Check grün | nein |
 | **C5** (nur bei K2 = B) `feat(sources): meeting and document kinds` | `src/domain/source-schemas.ts`, Absenderregel, Zitatfenster, `EntryKind`, Doku | eigene Abnahme im Issue | **ja**: Issue; bricht Clients mit geschlossener Aufzählung (`docs/feeders.md:625`) |
 
-Bisherige PRs aus `setup-first-user.md` §4:
+Bisherige PRs aus [setup-first-user.md](setup-first-user.md) §4:
 
 | PR | Urteil | Grund |
 |---|---|---|
 | 1 Kostenwiderspruch, delegierte Zustimmung | bleibt | `docs/m365.md:13` bleibt falsch, Weg 2 bleibt Option (d) |
-| 2 Token-Durchreichung (O2 = A) | bleibt | betrifft den Extraktionsläufer, nicht die Kanäle |
+| 2 Token-Durchreichung (O2 = A) | entfällt | O2 = B ist entschieden ([setup-first-user.md](setup-first-user.md) §6); mit den Kanälen hat PR 2 nichts zu tun |
 | 3 Läufer ohne Klon | bleibt | Extraktion und Richter laufen weiter auf dem Server |
 | 4 systemd-Einheiten | bleibt | wie 3 |
-| 5 `groundnote setup` | ändert sich | der `m365`-Block (`tenantId`, `clientId`, `mailbox`, `chats`) entfällt; optional die Kanäle aus C3 |
+| 5 `groundnote setup` | ändert sich | der `m365`-Block (`tenantId`, `clientId`, `mailbox`, `chats`) entfällt; `setup` richtet keine Kanäle ein |
 | 6 Anleitung „erste Stunde“ | ändert sich | statt „Microsoft 365 als eigener Abschnitt“ ein Verweis auf C4; der erste Treffer bleibt ohne Microsoft 365 |
 
 ## 7. Offene Entscheidungen
