@@ -25,6 +25,9 @@ for required in package/dist/ops/cli.js package/dist/extraction/external-main.js
   fi
 done
 
+# Installing runs the lifecycle scripts of the dependencies, as on a user's machine; with --ignore-scripts the check
+# would start a package no user gets. So this script runs only in a job without id-token and without a publish token,
+# and release.yml publishes the checked tarball from a separate job that installs nothing.
 # A fresh prefix, never the user's global one; an install from a tarball never brings devDependencies, so a runner
 # that loads one fails to start below.
 prefix="$(mktemp -d)"

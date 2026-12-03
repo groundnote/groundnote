@@ -174,19 +174,23 @@ The npm package `groundnote` carries the `groundnote` CLI and both runners, `gro
    environment secret reaches only jobs of an approved run for a `v*` tag, never a pull request. Way back: delete the
    secret and revoke the token on npm.
 
-**In the release run** the job `npm` (after `create GitHub Release`) builds `dist/` without the pnpm cache, packs it
-with `pnpm pack`, checks the tarball with
-[`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh) (only `dist/` and the metadata, installs
-into an empty prefix without devDependencies, the CLI and both runners answer
-`--help` with exit 0) and publishes exactly that tarball with `npm publish --provenance --access public`. A
+**In the release run** two jobs share the work. The job `npm-package` (after the tag check) builds `dist/` without the
+pnpm cache, packs it with `pnpm pack` and checks the tarball with
+[`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh): only `dist/` and the metadata, installs into
+an empty prefix without devDependencies, the CLI and both runners answer `--help` with exit 0. The install runs the
+lifecycle scripts of the dependencies, so this job has neither `id-token: write` nor the npm token. It uploads the
+tarball as the artifact `npm-package` and hands its sha256 on as a job output. The job `npm` (after
+`create GitHub Release`, with the second approval) is the only one with `id-token: write` and `NPM_TOKEN`: it downloads
+the artifact, compares its sha256 with that output and publishes exactly that tarball with
+`npm publish --provenance --access public --ignore-scripts`; it installs and runs nothing of the package. A
 pre-release (`vX.Y.Z-rc.1`) goes under the dist-tag `next`, every other version under `latest`. The provenance
-statement is signed with a Sigstore certificate issued to `release.yml` at the tag (`id-token: write`), the same way as
-the image's attestation. The job `npm package` of `ci.yml` runs the same check and `npm publish --dry-run` on every
-pull request.
+statement is signed with a Sigstore certificate issued to `release.yml` at the tag, the same way as the image's
+attestation. The job `npm package` of `ci.yml` runs the same check and `npm publish --dry-run` on every pull request.
 
-A version on npm can never be published again, also not after `npm unpublish`. If the job fails after the release
-exists, fix the cause (token, network) and rerun the failed job with `gh run rerun <run id> --failed --repo
-groundnote/groundnote`; if the package itself is wrong, release the next patch version.
+A version on npm can never be published again, also not after `npm unpublish`. If the job `npm` fails after the
+release exists, fix the cause (token, network) and rerun it with `gh run rerun <run id> --failed --repo
+groundnote/groundnote` within seven days, while the artifact is kept; if the package itself is wrong, release the next
+patch version.
 
 **Check** after the release:
 
