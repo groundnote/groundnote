@@ -354,8 +354,8 @@ und bezahlt der Erstnutzer den Server selbst.
 - Ob `claude -p --safe-mode` `CLAUDE_CODE_OAUTH_TOKEN` liest (belegt ist nur: `--bare` liest es nicht).
 - Speicherbedarf von `claude -p`; Verfügbarkeit von `claude` auf Linux arm64.
 - Was `claude` mit `--no-session-persistence` und echtem Token in `~/.claude.json` und `~/.claude/` ablegt (Vermutung in
-  §2.3). Im Container von PR 4 legte `claude -p` 2.1.336 mit ungültigem Token beide an; der Lauf mit echtem Token ist
-  P-7125.
+  §2.3). Im Container von PR 4 legte `claude -p` 2.1.336 mit ungültigem Token beide an; der Lauf mit echtem Token steht
+  aus.
 - Wie die Läufer hinter Cloudflare Access `/v1/extraction/jobs/*` und `/v1/approval/*/sample/*` erreichen: offen in
   [#538](https://github.com/groundnote/groundnote/issues/538) (Access-Service-Token).
 - Offizieller unbeaufsichtigter Graph-Betrieb über die 90-Tage-Regel hinaus (nur Weg (a)); ob externe Weiterleitung im
