@@ -13,7 +13,8 @@
 # a failure shows there only as a failed call. To read them, start it by hand with the user, group and HOME of a runner
 # unit, as in check 1 of examples/runner/README.md:
 #   sudo systemd-run --wait --pipe --quiet -p User=groundnote-runner -p SupplementaryGroups=groundnote-claude \
-#     -p StateDirectory=groundnote-runner -p StateDirectoryMode=0700 -E HOME=/var/lib/groundnote-runner \
+#     -p StateDirectory=groundnote-runner -p StateDirectoryMode=0700 -p NoNewPrivileges=yes -p LimitCORE=0 \
+#     -E HOME=/var/lib/groundnote-runner \
 #     /usr/local/lib/groundnote/claude-with-token --version
 # Never add `set -x` or an echo of the token.
 set -eu

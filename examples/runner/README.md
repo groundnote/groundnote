@@ -204,10 +204,12 @@ Run these on the server after the install; together they are the check of a fres
 
 ```sh
 sudo systemd-run --wait --pipe --quiet -p User=groundnote-runner -p SupplementaryGroups=groundnote-claude \
-  -p StateDirectory=groundnote-runner -p StateDirectoryMode=0700 -E HOME=/var/lib/groundnote-runner \
+  -p StateDirectory=groundnote-runner -p StateDirectoryMode=0700 -p NoNewPrivileges=yes -p LimitCORE=0 \
+  -E HOME=/var/lib/groundnote-runner \
   /usr/local/lib/groundnote/claude-with-token --version
 sudo systemd-run --wait --pipe --quiet -p User=groundnote-judge -p SupplementaryGroups=groundnote-claude \
-  -p StateDirectory=groundnote-judge -p StateDirectoryMode=0700 -E HOME=/var/lib/groundnote-judge \
+  -p StateDirectory=groundnote-judge -p StateDirectoryMode=0700 -p NoNewPrivileges=yes -p LimitCORE=0 \
+  -E HOME=/var/lib/groundnote-judge \
   /usr/local/lib/groundnote/claude-with-token --version
 systemctl list-timers 'groundnote-*'
 sudo systemctl start groundnote-runner.service
