@@ -11,9 +11,10 @@ administriert. Er hat ein Claude-Abo.
 
 Empfehlung in einer Zeile: **ein x86-VPS mit 2 vCPU und 4 GB, Zugang über Cloudflare Tunnel plus Access mit Managed
 OAuth (der einzige Produktionsmodus, den der Code trägt), Extraktions- und Richter-Läufer als systemd-Timer auf demselben
-Server mit dem `setup-token` des Nutzers, Microsoft 365 über den eingebauten delegierten Graph-Zubringer (Weg 2) nach
-einer einmaligen Zustimmung des Tenant-Betreibers, und fünf kleine PRs: Kostenwiderspruch, Token-Durchreichung im
-Läufer, Läufer-Paket mit systemd-Einheiten, `groundnote setup`, Anleitung „In einer Stunde zum ersten Treffer“.**
+Server mit dem `setup-token` des Nutzers über ein Startskript, auf das das schon gebaute `GROUNDNOTE_CLAUDE` zeigt,
+Microsoft 365 über den eingebauten delegierten Graph-Zubringer (Weg 2) nach einer einmaligen Zustimmung des
+Tenant-Betreibers, und kleine PRs: Kostenwiderspruch, Lieferweg des Läufers, systemd-Einheiten, `groundnote setup`,
+Anleitung „In einer Stunde zum ersten Treffer“; die Token-Durchreichung im Code nur, wenn O2 sie wählt.**
 
 Die Empfehlung steht unter den offenen Entscheidungen O1 (Verteilweg des Läufers), O2 (Abo-Token im Läufer), O3
 (Plattenverschlüsselung auf dem VPS) und O4 (Umfang von `groundnote setup`), §6.
@@ -32,8 +33,9 @@ Die Empfehlung steht unter den offenen Entscheidungen O1 (Verteilweg des Läufer
 | Kanal `api` hinter Access | nimmt ohne JWT einen Dienst-Bearer `gn_` an; `mcp` liest hinter Access keinen Bearer | `src/auth/credentials.ts:106-113` |
 | Abo-Läufer (Extraktion) | Klon plus `pnpm build`, Start von `dist/extraction/external-main.js`, Takt per cron oder launchd | `docs/guide/extraction.md:132-134`, `:208-229`; `examples/runner/README.md:3`, `:16-18` |
 | Abo-Läufer (Richter) | `judge.sh` startet `dist/extraction/judge-external-main.js`, Grant mit Recht `judge`, einmal täglich | `examples/runner/README.md:26-40` |
-| Beispiel-Takt | nur `examples/runner/launchd.plist`; systemd-Beispiele gibt es nur für die Nacht-Sicherung | `ls examples/runner`, `examples/systemd/groundnote-nightly.*` |
-| Umgebung des `claude`-Kindprozesses | nur `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TMPDIR`, `SHELL`; `CLAUDE_CODE_OAUTH_TOKEN` kommt nicht an | `src/extraction/claude-cli.ts:55-60`, `:85` |
+| Beispiel-Takt | für die Läufer nur `examples/runner/launchd.plist`; die systemd-Beispiele decken Nacht-Sicherung und Qualitäts-Nachtlauf ab, keinen Läufer | `ls examples/runner`; `examples/systemd/groundnote-nightly.*`, `quality-nightly.*` |
+| Umgebung des `claude`-Kindprozesses | nur `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TMPDIR`, `SHELL`; `CLAUDE_CODE_OAUTH_TOKEN` aus der Umgebung des Läufers kommt nicht an | `src/extraction/claude-cli.ts:55-60`, `:85` |
+| Befehl für `claude` | `GROUNDNOTE_CLAUDE` setzt den Pfad des Programms, Vorgabe `claude`; dokumentiert als „path of the `claude` tool“ | `src/extraction/external-main.ts:29`, `src/extraction/judge-external-main.ts:43`, `docs/guide/extraction.md:225` |
 | Programmnamen der Läufer | die Hilfetexte nennen `groundnote-runner` und `groundnote-judge-runner`, `package.json` kennt nur `groundnote` | `src/extraction/external-main.ts:23`, `src/extraction/judge-external-main.ts:39`, `package.json:16-18` |
 | Verteilung | nur das Image `ghcr.io/groundnote/groundnote` (amd64, arm64); kein npm-Paket in der Release-Anleitung | `docs/releasing.md:102`, `package.json:16-21` |
 | Image | Node, `age`, `sqlite3`, `openssh-client`; kein `claude` | `Dockerfile:87-88`, `:99-107` |
@@ -41,7 +43,7 @@ Die Empfehlung steht unter den offenen Entscheidungen O1 (Verteilweg des Läufer
 | Plattenverschlüsselung | `at_rest` ist Pflicht; LUKS erkennt `doctor`, Cloud-Volumes nicht (dann `attested_at`, jährlich) | `src/config/file.ts:298`, `docs/guide/install-bare-metal.md:161-182` |
 | Sicherung | `copy` (age-verschlüsselt in ein Verzeichnis, empfohlen) oder `litestream`; den Weg vom Server weg übernimmt restic, borg o. ä. des Betreibers | `docs/backup.md:33-34`, `docs/guide/install-docker.md:159` |
 | Nacht-Timer | `groundnote-nightly.service`/`.timer`, `EnvironmentFile=/etc/groundnote/ops.env` (root, 0600) | `docs/cli.md:894-905`, `examples/systemd/` |
-| Schlüssel | `GROUNDNOTE_KEY_DIR` auf dem Host, der Dienst liest die Identitäten selbst | `docs/configuration.md:90` |
+| Schlüssel | `GROUNDNOTE_KEY_DIR` auf dem Host, der Dienst liest die Identitäten selbst | `docs/configuration.md:91` |
 | Versiegelter Speicher | nicht für Produktivdaten; Stufe `strict` braucht Secure Enclave und Touch ID eines Macs, der Dauer-Halter läuft auf eigener Maschine | `docs/guide/holder-release.md:3-5`, `docs/guide/keyholder-channel.md:113`, `:177`, `:210` |
 | Microsoft 365 | drei Wege: eigene App (app-only, Admin), delegiert per Device-Login (`graph-delegated`), Import über den Claude-Connector | `docs/m365.md:10-18` |
 | Delegierter Zubringer | keine eingebaute Client-ID: `tenant_id` und `client_id` (UUID) setzt der Betreiber; Scopes `openid offline_access Mail.Read` und optional `Chat.Read` | `src/config/feeders.ts:76-90`, `src/feeders/graph-client.ts:230-232`, `:320-322` |
@@ -49,10 +51,11 @@ Die Empfehlung steht unter den offenen Entscheidungen O1 (Verteilweg des Läufer
 | Teams | gelesen werden nur Chats (`/me/chats`), keine Kanäle, keine Transkripte | `src/feeders/graph-client.ts:147-149`, `docs/m365.md:154-157` |
 | Connector-Import | nur auf Anfrage einer Person; MCP hat kein Werkzeug zum Speichern von Quellen, Speichern nur per CLI oder `POST /v1/sources` mit dem Credential der Person | `docs/m365.md:14`, `:159-176`; `src/mcp/prompts.ts:181`, `:264` |
 | MCP-Client-Zubringer | keiner: `src/` importiert `@modelcontextprotocol/sdk/client` nirgends | `rg "modelcontextprotocol/sdk/client" src` ohne Treffer |
-| Einrichtungsbefehl | keiner; es gibt `config init` (nur `cli.json` mit einem Credential), `scope create`, `key create`, `grants add`, `doctor` | `docs/cli.md:42-76`, `:170-185`, `:573-617` |
+| Einrichtungsbefehl | keiner; es gibt `config init` (nur `cli.json` mit einem Credential), `scope create`, `key create`, `grants add`, `doctor` | `docs/cli.md:42-122`, `:170-185`, `:573-617` |
 
 Folgen: (a) Ohne Mac und ohne Klon kommt der Erstnutzer heute nicht zu einem Abo-Läufer, der ohne Zutun weiterläuft.
-(b) Ein `setup-token` in der Dienstumgebung erreicht `claude` nicht. (c) Der einzige Weg zu claude.ai ist Cloudflare
+(b) Ein `setup-token` in der Umgebung des Läufers erreicht `claude` nicht; heute setzt es nur ein Startskript des
+Betreibers, auf das `GROUNDNOTE_CLAUDE` zeigt (§2.3). (c) Der einzige Weg zu claude.ai ist Cloudflare
 Access. (d) Für Microsoft 365 im fremden Tenant hängt jeder Weg an einer Entscheidung des Tenant-Betreibers (§3).
 
 ## 2. Zielbild Serverbetrieb
@@ -104,15 +107,32 @@ Tailscale bleibt sinnvoll für den SSH-Zugang zum Server (Personal kostenlos bis
 ### 2.3 Läufer für Extraktion und Richter auf demselben Server
 
 Kontext: Der Abo-Läufer ruft `claude -p` mit abgeschalteten Werkzeugen, MCP-Servern und Einstellungen auf
-(`src/extraction/claude-cli.ts:17`) und gibt dem Kind nur eine feste Umgebung mit (`:55-60`). Headless verlangt Claude Code
-ein mit `claude setup-token` erzeugtes, ein Jahr gültiges Token in `CLAUDE_CODE_OAUTH_TOKEN`; `setup-token` speichert es
-nirgends [Q12]. Ein normales `/login` verlängert sich durch Nutzung nicht [Q12]. Heute erreicht das Token den
-Kindprozess nicht (`claude-cli.ts:56`): ein Läufer unter systemd scheitert nach Ablauf des `/login` oder sofort.
+(`src/extraction/claude-cli.ts:17`) und gibt dem Kind nur eine feste Umgebung mit (`:55-60`). Für CI-Pipelines, Skripte
+und Umgebungen ohne Browser-Login empfiehlt die Claude-Code-Doku ein mit `claude setup-token` erzeugtes, ein Jahr gültiges
+Token in `CLAUDE_CODE_OAUTH_TOKEN`; `setup-token` speichert es nirgends [Q12]. Ein normales `/login` verlängert sich durch
+Nutzung nicht [Q12]. Steht das Token nur in der Umgebung des Läufers, erreicht es den Kindprozess nicht
+(`claude-cli.ts:56`): ein Läufer unter systemd scheitert dann nach Ablauf des `/login`.
 
-Entscheidung (unter O2): Der Läufer reicht **genau** `CLAUDE_CODE_OAUTH_TOKEN` an `claude` weiter, sonst nichts; der
-Grant-Token des Läufers bleibt draußen wie heute (`claude-cli.ts:55`). Groundnote liest, speichert, protokolliert und
-sendet das Token nie; der Nutzer legt es selbst in eine Umgebungsdatei, die nur root lesen kann (systemd liest sie vor
-dem Wechsel auf `User=`, wie bei `ops.env`, `docs/cli.md:903`).
+Entscheidung (unter O2): **Startskript über `GROUNDNOTE_CLAUDE`**, ohne Code-PR. Beide Läufer rufen den Befehl auf,
+den `GROUNDNOTE_CLAUDE` nennt (`src/extraction/external-main.ts:29`, `src/extraction/judge-external-main.ts:43`). Ein
+kleines Skript des Betreibers liest das Token aus einer Datei und startet `claude` mit `CLAUDE_CODE_OAUTH_TOKEN`; die
+Argumente reicht es unverändert durch. Der Läufer-Prozess sieht das Token nie, Groundnote speichert und protokolliert
+es nie. Skizze (Beispiel in PR 4, §4):
+
+```sh
+#!/bin/sh
+# /usr/local/lib/groundnote/claude-with-token, Ziel von GROUNDNOTE_CLAUDE
+CLAUDE_CODE_OAUTH_TOKEN="$(cat /etc/groundnote/claude-token)" || exit 1
+export CLAUDE_CODE_OAUTH_TOKEN
+exec /usr/local/bin/claude "$@"
+```
+
+Abwägung gegen die Code-Variante (O2 A, PR 2): Das Skript braucht keinen Code und kein Issue, und Groundnote vermittelt
+das Token nicht einmal als Umgebungsvariable (vgl. „collect, store, or intermediate“, [Q14]). Dafür liegt es außerhalb
+der Tests des Projekts; deshalb liefert PR 4 es als Beispiel mit und prüft es in der Abnahme am echten Aufruf. Die
+Code-Variante reicht genau `CLAUDE_CODE_OAUTH_TOKEN` durch, sonst nichts (der Grant-Token bleibt draußen wie heute,
+`claude-cli.ts:55`); sie reicht das Token unverändert durch und speichert und protokolliert es nie, verlangt aber, dass
+das Token in der Umgebung des Läufer-Prozesses steht.
 
 Grenzen, die die Anleitung nennt (Norm und Fundstelle, keine Bewertung):
 
@@ -124,16 +144,22 @@ Grenzen, die die Anleitung nennt (Norm und Fundstelle, keine Bewertung):
 - Mit `CLAUDE_CODE_OAUTH_TOKEN` holt `claude` keine claude.ai-Connectors [Q12], [Q15]; der Läufer braucht keine
   (`claude-cli.ts:17`, `--strict-mcp-config`).
 - Ob `--safe-mode` das Token liest, belegt keine Quelle; von `--bare` ist belegt, dass es das Token nicht liest [Q12].
-  Die Abnahme von PR 2 prüft das am echten Aufruf.
+  Die Abnahme von PR 4 prüft das am echten Aufruf.
 
 Einheiten (Vertrag, Owner je Datei):
 
 | Datei | Inhalt | Owner (einziger Schreiber) |
 |---|---|---|
-| `/etc/groundnote/runner.env` (root, 0600) | `CLAUDE_CODE_OAUTH_TOKEN=…` | der Nutzer, von Hand; `groundnote setup` schreibt diese Datei nie |
+| `/etc/groundnote/claude-token` (Läufer-Nutzer, 0400) | das Token aus `claude setup-token` | der Nutzer, von Hand; `groundnote setup` schreibt diese Datei nie |
+| `/usr/local/lib/groundnote/claude-with-token` (root, 0755) | das Startskript oben | Beispiel aus PR 4, vom Betreiber unverändert kopiert |
 | `/etc/groundnote/runner.token`, `judge.token` (Läufer-Nutzer, 0600) | Ausgabe von `grants add --kind service --rights extract` bzw. `judge` | `groundnote setup` (O4 B) oder der Betreiber |
-| `groundnote-runner.service` + `.timer` | `Type=oneshot`, `User=groundnote-runner`, `UMask=0077`, `EnvironmentFile=/etc/groundnote/runner.env`, `GROUNDNOTE_URL=http://127.0.0.1:8794`, `GROUNDNOTE_TOKEN_FILE=/etc/groundnote/runner.token`, `OnCalendar=*:0/5`, `Persistent=true` | Paket (PR 3), unverändert kopiert |
-| `groundnote-judge.service` + `.timer` | wie oben mit `judge.token`, `OnCalendar=*-*-* 04:30:00 Europe/Berlin`, `RandomizedDelaySec=15min` | Paket (PR 3) |
+| `groundnote-runner.service` + `.timer` | `Type=oneshot`, `User=groundnote-runner`, `UMask=0077`, `StateDirectory=groundnote-runner`, `Environment=HOME=/var/lib/groundnote-runner`, `GROUNDNOTE_CLAUDE=/usr/local/lib/groundnote/claude-with-token`, `GROUNDNOTE_URL=http://127.0.0.1:8794`, `GROUNDNOTE_TOKEN_FILE=/etc/groundnote/runner.token`; Timer `OnCalendar=*:0/5`, `Persistent=true` | Beispiel aus PR 4, unverändert kopiert |
+| `groundnote-judge.service` + `.timer` | wie oben mit `judge.token`; Timer `OnCalendar=*-*-* 04:30:00 Europe/Berlin`, `RandomizedDelaySec=15min` | Beispiel aus PR 4 |
+
+`HOME` muss schreibbar sein: Der Läufer-Nutzer ist ein Systemnutzer ohne eigenes Verzeichnis, und `claude` bekommt `HOME`
+durchgereicht (`claude-cli.ts:56`). **Vermutung, nicht belegt:** `claude` schreibt auch mit `--no-session-persistence`
+(`claude-cli.ts:17`) Einstellungen und Zustand nach `~/.claude.json` und `~/.claude/`. `StateDirectory=` legt dafür
+`/var/lib/groundnote-runner` an; die Abnahme von PR 4 prüft, was dort nach einem Lauf liegt.
 
 Der Läufer-Nutzer ist ein eigener Systemnutzer ohne Login-Shell, getrennt vom Dienstnutzer (uid 10001 im Container,
 `Dockerfile:91`), damit das Abo-Token nie in der Umgebung des Dienstes steht.
@@ -141,11 +167,12 @@ Der Läufer-Nutzer ist ein eigener Systemnutzer ohne Login-Shell, getrennt vom D
 ### 2.4 Plattenverschlüsselung auf dem VPS
 
 `at_rest` ist Pflicht (`src/config/file.ts:298`). LUKS erkennt `doctor` selbst, eine verschlüsselte Cloud-Platte nicht
-(`docs/guide/install-bare-metal.md:168-171`). Ohne dauerhaft laufenden Rechner gibt es beim Neustart niemanden, der eine
-Passphrase am Bootbildschirm eingibt. Vorschlag (unter O3): System unverschlüsselt, **Datenpartition oder -Volume mit
-LUKS** für Daten, Sicherungsverzeichnis und Schlüsselverzeichnis; nach jedem Neustart entsperrt der Nutzer per SSH (auch
-vom Telefon) und startet den Dienst. Bis dahin ist Groundnote aus, und der Dead-Man-Ping der Nacht-Sicherung bleibt aus
-(`docs/configuration.md:90`, `backup.deadman_url` Pflicht laut `:80-81`), das meldet den Ausfall.
+(`docs/guide/install-bare-metal.md:169`, `:172`). Ohne dauerhaft laufenden Rechner gibt es beim Neustart niemanden, der
+eine Passphrase am Bootbildschirm eingibt. Vorschlag (unter O3): System unverschlüsselt, **Datenpartition oder -Volume
+mit LUKS** für Daten, Sicherungsverzeichnis und Schlüsselverzeichnis; nach jedem Neustart entsperrt der Nutzer per SSH
+(auch vom Telefon) und startet den Dienst. Bis dahin ist Groundnote aus. `backup nightly` pingt die Dead-Man-URL nur,
+wenn Sicherung und Probe gelungen sind, sonst schlägt der Schalter an (`docs/cli.md:667-669`); ist der Dienst aus, kommt
+kein Ping (`docs/guide/operations.md:46-47`). `backup.deadman_url` ist Pflicht (`docs/configuration.md:82`).
 
 ### 2.5 Sicherung
 
@@ -155,19 +182,20 @@ Was fehlt: der Weg vom Server weg. Den übernimmt restic, borg oder ein Snapshot
 `docs/guide/install-docker.md:159`). Für den Erstnutzer heißt das: ein Ziel außerhalb des VPS (Anbieter und Preis
 nicht erhoben) und die Schlüssel-Identitäten im Passwortmanager (`docs/guide/install-docker.md:116`), sonst ist die
 Kopie bei Verlust des Servers wertlos. `groundnote setup` fragt `directory`, `deadman_url` und `retention_days` ab
-(Pflichtfelder laut `docs/configuration.md:80-81`) und kopiert die Nacht-Einheiten.
+(Pflichtfelder laut `docs/configuration.md:82`) und kopiert die Nacht-Einheiten.
 
 ### 2.6 Schlüssel und versiegelter Speicher
 
 - Schlüsselverzeichnis: geht auf Linux ohne Einschränkung; der Dienst liest die Identitäten selbst
-  (`docs/configuration.md:90`), `groundnote key create` legt sie an (`docs/cli.md:618`). Auf dem VPS liegt das Verzeichnis
-  auf dem LUKS-Volume (§2.4), außerhalb des Datenverzeichnisses (`key-dir-invalid`, `docs/configuration.md:90`).
+  (`docs/configuration.md:91`), `groundnote key create` legt sie an (`docs/cli.md:618`). Auf dem VPS liegt das Verzeichnis
+  auf dem LUKS-Volume (§2.4), außerhalb des Datenverzeichnisses (`key-dir-invalid`, `docs/configuration.md:91`; das
+  Datenverzeichnis selbst `:90`).
 - Token-Tresor des Graph-Zubringers: Refresh-Token age-verschlüsselt an den Instanzschlüssel
   (`src/feeders/token-vault.ts:6-11`, `docs/m365.md:145-146`); braucht nur `GROUNDNOTE_KEY_DIR` und eine Instanz-Identität.
 - Versiegelter Speicher: **bleibt aus.** Er ist nicht für Produktivdaten freigegeben (`docs/guide/holder-release.md:3-5`),
   `strict` verlangt Secure Enclave und Touch ID eines Macs (`docs/guide/keyholder-channel.md:177`), und der Dauer-Halter
   läuft auf eigener Maschine (`:113`), die der Erstnutzer nicht hat. Ohne `sealed`-Block antworten die Befehle `409
-  sealed-off` (`docs/cli.md:62`); der Assistent setzt den Block nicht.
+  sealed-off` (`docs/cli.md:53`, `:54`, `:103`); der Assistent setzt den Block nicht.
 
 ## 3. Microsoft 365 im fremden Tenant
 
@@ -178,7 +206,9 @@ Kopie bei Verlust des Servers wertlos. `groundnote setup` fragt `directory`, `de
 - Aber: In neuen Tenants gilt standardmäßig „Let Microsoft manage your consent settings“; Nutzer dürfen zustimmen
   „EXCEPT“ einer Liste, die derzeit u. a. `Mail.Read`, `Calendars.Read`, `Chat.Read` enthält; Ausnahme sind bekannte
   Mail-Programme per App-ID [Q17]. Mit „verified publishers“ nur verifizierte Herausgeber und Rechte mit geringer
-  Wirkung [Q18]. Folgerung: Im Standard-Tenant braucht jede App, die Mail oder Chats liest, eine Admin-Zustimmung.
+  Wirkung [Q18]. Folgerung: Im Standard-Tenant braucht eine App, die Mail oder Chats liest, eine Admin-Zustimmung,
+  außer sie ist eines der per App-ID ausgenommenen bekannten Mail-Programme. Groundnote ist keines; sich mit der
+  Client-ID eines fremden Programms anzumelden, rät die Doku ab (`docs/m365.md:117-122`) und Microsoft ebenso [Q20].
 - Refresh-Token: 90 Tage, erneuert sich bei jeder Nutzung, jederzeit widerrufbar; nach Widerruf neue interaktive
   Anmeldung [Q19].
 
@@ -223,22 +253,23 @@ Der Erstnutzer bittet den Betreiber des Tenants um eine der beiden Varianten; di
 3. Ob Arbeitspost überhaupt auf einem privat betriebenen Server verarbeitet werden darf, und mit welchem Anbieter
    (Extraktion über das Claude-Abo, §2.3). Das entscheidet der Tenant-Betreiber; Groundnote kann es nicht prüfen.
 
-Lehnt er ab, gibt es kein automatisches Postfach. Der erste Treffer (§4, PR 5) hängt deshalb nicht an Microsoft 365.
+Lehnt er ab, gibt es kein automatisches Postfach. Der erste Treffer (§4, PR 6) hängt deshalb nicht an Microsoft 365.
 
 ## 4. Schnitt in PRs
 
-Reihenfolge: PR 1 sofort; PR 2 nach O2; PR 3 nach O1 und PR 2; PR 4 nach Issue und O4; PR 5 zuletzt.
-D-Nummern vergibt jeder PR beim Bau gegen `main` (zuletzt D491, `git log`).
+Reihenfolge: PR 1 sofort; PR 2 nur, wenn O2 = A; PR 3 nach O1; PR 4 nach PR 3 (und PR 2, falls gebaut); PR 5 nach
+Issue und O4; PR 6 zuletzt. D-Nummern vergibt jeder PR beim Bau gegen `main` (zuletzt D491, `git log`).
 
 | PR | Umfang (Pfade) | Abnahme (prüfbar) | Abhängig von | Freigabe/Scope/Auth |
 |---|---|---|---|---|
-| **1** `docs: fix subscription runner cost and delegated consent` | `examples/runner/README.md:12-13`, `docs/m365.md:13`, `:111` (Tenant-Satz auf das, was der Code prüft: `graph-delegated.ts:100`, `:126`) | README sagt wie `service.ts:426-435`: Listenpreis zählt gegen `extraction_usd_month`; `m365.md:13` nennt die Admin-Zustimmung im Standard-Tenant mit Quelle; `rg "nothing counts against" docs examples` ohne Treffer | – | nein |
-| **2** `fix(extraction): pass CLAUDE_CODE_OAUTH_TOKEN to claude` | `src/extraction/claude-cli.ts:56` (ein Name mehr), Test in `test/extraction/`, `docs/guide/extraction.md` (Absatz „Subscription on a server“ mit Q12–Q14), `docs/abweichungen.md` | Test: `childEnv` reicht genau diese Variable durch und weiterhin keinen `GROUNDNOTE_*`-Wert; echter Lauf auf Linux ohne `~/.claude`-Anmeldung, nur mit Token in der Umgebung, liefert ein Ergebnis (Nachweis: `judge-runner-run`-Zeile mit Zählern); `rg CLAUDE_CODE_OAUTH_TOKEN src` zeigt keinen Log- oder Schreibpfad | O2 | nein; sicherheitsrelevant (Geheimnis in Umgebung): `security-reviewer` |
-| **3** `feat(runner): ship the runners for Linux with systemd units` | `package.json` (`bin`: `groundnote-runner`, `groundnote-judge-runner`), Verteilweg nach O1 (`.github/workflows/`, `docs/releasing.md`), `examples/systemd/groundnote-runner.{service,timer}`, `groundnote-judge.{service,timer}`, `examples/runner/README.md` | Auf einem frischen Debian-VPS ohne Klon: Installation nach O1, Einheiten kopieren, `systemctl enable --now`; `systemctl list-timers` zeigt beide; `extraction status` zählt einen geholten Auftrag; `systemd-analyze verify` ohne Fehler; die Einheit liest `runner.env` nur als root | O1, PR 2 | nein |
-| **4** `feat(ops): groundnote setup` | `src/ops/cli-setup.ts` (neu), `src/ops/cli-commands.ts`, `src/ops/cli-help.ts`, `docs/cli.md`, Tests in `test/ops/` | Siehe Vertrag unten; ein Lauf auf leerem Verzeichnis erzeugt eine `groundnote.json`, die das Schema (`src/config/file.ts`) ohne Fehler lädt, eine `ops.env` (0600) mit zwei verschiedenen Geheimnissen ≥ 32 Zeichen, nie auf stdout; ein zweiter Lauf überschreibt nichts (`target-exists`); `doctor` danach ohne `fail` außer den genannten Handschritten | Issue, O4 | **ja**: schreibt den `access`-Block und legt Personen- und Dienst-Grants an. Issue vorab (AGENTS.md); der Code von `src/auth/` und `src/approval/` bleibt unberührt |
-| **5** `docs(guide): first hit within an hour on a Linux server` | `docs/guide/server-first-hour.md` (neu, Englisch wie alle Anleitungen), `docs/guide/README.md`, `llms.txt` (Dokumentar) | Eine Person ohne Vorwissen folgt ihr auf einem frischen VPS; gemessen: von SSH-Login bis zur ersten freigegebenen Regel, die `search` findet, ≤ 60 Minuten, ohne Microsoft 365 im Pfad; Microsoft 365 als eigener Abschnitt danach | PR 3, PR 4 | nein |
+| **1** `docs: fix subscription runner cost and delegated consent` | `examples/runner/README.md:12-13`, `docs/m365.md:13`, `:111` (Tenant-Satz auf das, was der Code prüft: `graph-delegated.ts:100`, `:126`) | README sagt wie `service.ts:426-435`: Listenpreis zählt gegen `extraction_usd_month`; `m365.md:13` nennt die Admin-Zustimmung im Standard-Tenant mit Quelle; `rg "nothing counts against" examples/runner docs/guide` ohne Treffer | – | nein |
+| **2** (nur bei O2 = A) `fix(extraction): pass CLAUDE_CODE_OAUTH_TOKEN to claude` | `src/extraction/claude-cli.ts:56` (ein Name mehr), Test in `test/extraction/`, `docs/guide/extraction.md` (Absatz „Subscription on a server“ mit Q12–Q14), `docs/abweichungen.md` | Test: `childEnv` reicht genau diese Variable durch und weiterhin keinen `GROUNDNOTE_*`-Wert; echter Lauf auf Linux ohne `~/.claude`-Anmeldung, nur mit Token in der Umgebung, liefert ein Ergebnis (Nachweis: `judge-runner-run`-Zeile mit Zählern); `rg CLAUDE_CODE_OAUTH_TOKEN src` zeigt keinen Log- oder Schreibpfad | O2 | **ja bei strenger Lesart**: ändert, wie der Läufer sich gegenüber Anthropic anmeldet („authentication“ in AGENTS.md), daher Issue vorab; sicherheitsrelevant (Geheimnis in Umgebung): `security-reviewer` |
+| **3** `ci(release): publish the runners without a checkout` | `package.json` (`bin`: `groundnote-runner`, `groundnote-judge-runner`, `files`), Lieferweg nach O1 (`.github/workflows/`, `docs/releasing.md`) | Das Paket aus dem PR-Build (`pnpm pack`) installiert sich in einem leeren Verzeichnis und startet beide Läufer mit Hilfetext (`external-main.ts:23`, `judge-external-main.ts:39`); `npm publish --dry-run` listet nur `dist` und die Metadaten; der Release-Workflow veröffentlicht mit Provenienz | O1 | nein |
+| **4** `feat(runner): systemd units for the runners on Linux` | `examples/systemd/groundnote-runner.{service,timer}`, `groundnote-judge.{service,timer}`, `examples/runner/claude-with-token.sh`, `examples/runner/README.md` | Auf einem frischen Debian-VPS ohne Klon: Installation aus PR 3, Einheiten und Startskript kopieren, `systemctl enable --now`; `systemd-analyze verify` ohne Fehler; `systemctl list-timers` zeigt beide; `extraction status` zählt einen geholten Auftrag; bei O2 = B hat der Läufer-Prozess kein `CLAUDE_CODE_OAUTH_TOKEN` in `/proc/<pid>/environ`, nur der `claude`-Prozess; `/var/lib/groundnote-runner` ist danach belegt (prüft die Vermutung aus §2.3) | PR 3; PR 2, falls gebaut | nein |
+| **5** `feat(ops): groundnote setup` | `src/ops/cli-setup.ts` (neu), `src/ops/cli-commands.ts`, `src/ops/cli-help.ts`, `docs/cli.md`, Tests in `test/ops/` | Siehe Vertrag unten; ein Lauf auf leerem Verzeichnis erzeugt eine `groundnote.json`, die das Schema (`src/config/file.ts`) ohne Fehler lädt, eine `ops.env` (0600) mit zwei verschiedenen Geheimnissen ≥ 32 Zeichen, nie auf stdout; ein zweiter Lauf überschreibt nichts (`target-exists`); `doctor` danach ohne `fail` außer den genannten Handschritten | Issue, O4 | **ja**: schreibt den `access`-Block und legt Personen- und Dienst-Grants an. Issue vorab (AGENTS.md); der Code von `src/auth/` und `src/approval/` bleibt unberührt |
+| **6** `docs(guide): first hit within an hour on a Linux server` | `docs/guide/server-first-hour.md` (neu, Englisch wie alle Anleitungen), `docs/guide/README.md`, `site/src/docs-nav.mjs` (Eintrag in `DOCS_NAV`, sonst bricht der Manifest-Check `site/build.mjs:55`, `:209`), `llms.txt` (Dokumentar) | Eine Person ohne Vorwissen folgt ihr auf einem frischen VPS; gemessen: von SSH-Login bis zur ersten freigegebenen Regel, die `search` findet, ≤ 60 Minuten, ohne Microsoft 365 im Pfad; Microsoft 365 als eigener Abschnitt danach; der Manifest-Check läuft grün | PR 4, PR 5 | nein |
 
-Vertrag von `groundnote setup` (Skizze, PR 4). Neue Bezeichner Englisch; vorhandene Schlüssel sind Vertrag und bleiben
+Vertrag von `groundnote setup` (Skizze, PR 5). Neue Bezeichner Englisch; vorhandene Schlüssel sind Vertrag und bleiben
 wörtlich (`public_url`, `access.team_domain`, `access.aud_mcp`, `access.aud_approval`, `access.aud_api`, `at_rest`,
 `backup.kind`, `backup.directory`, `backup.deadman_url`, `backup.retention_days`, Zubringer `graph-delegated` mit
 `tenant_id`, `client_id`, `mailbox`, `scope`, `chats`, `poll_minutes`):
@@ -261,18 +292,18 @@ const SetupInput = z.strictObject({
 //   groundnote.json            setup (einmal), danach der Betreiber
 //   /etc/groundnote/ops.env    setup (einmal): GROUNDNOTE_OPS_TOKEN, GROUNDNOTE_SESSION_SECRET, AUTH_MODE, Pfade
 //   runner.token, judge.token  setup über die vorhandenen Ops-Endpunkte (grants add), Modus 0600
-//   runner.env                 nie setup: der Nutzer trägt CLAUDE_CODE_OAUTH_TOKEN selbst ein
+//   claude-token               nie setup: der Nutzer legt das Token aus `claude setup-token` selbst ab
 ```
 
 Der Assistent legt keine Cloudflare-Objekte an (kein Cloudflare-API-Token auf dem Server) und setzt keinen
-`approval`-Block: ohne ihn läuft jeder Scope `manual` (`docs/configuration.md:80`).
+`approval`-Block: ohne ihn läuft jeder Scope `manual` (`docs/configuration.md:80-81`).
 
 ## 5. Verworfene Alternativen (je ein Satz)
 
 - **Läufer im Groundnote-Image**: Das Image enthält kein `claude` (`Dockerfile:87-88`), und ob Claude Code in einem
   fremden öffentlichen Image weitergegeben werden darf, belegt keine Quelle.
 - **Interner API-Läufer als Standard**: Er kostet je Token zusätzlich zum vorhandenen Abo (`docs/guide/extraction.md:30`)
-  und bleibt Option für Betreiber, die O2 ablehnen.
+  und bleibt Option D von O2 für Betreiber, die das Abo nicht automatisch nutzen wollen.
 - **Installationsskript `curl | sh`**: Es führt ungeprüften Code als root aus, während Image und Release heute über den
   Digest und Attestierung geprüft werden (`docs/guide/install-docker.md:24-29`, `docs/releasing.md:232`).
 - **Tailscale statt Cloudflare**: §2.2; claude.ai braucht OAuth, das nur `cloudflare-access` trägt.
@@ -282,8 +313,8 @@ Der Assistent legt keine Cloudflare-Objekte an (kein Cloudflare-API-Token auf de
 | Nr. | Frage | Optionen | Empfehlung |
 |---|---|---|---|
 | O1 | Wie kommt der Läufer ohne Klon auf den Server? | A npm-Paket `groundnote` mit `bin` `groundnote-runner` und `groundnote-judge-runner`, Veröffentlichung mit Provenienz im Release-Workflow; B eine gebündelte Datei je Läufer als Release-Asset mit Attestierung; C eigenes Läufer-Image | **A**: `package.json:16-21` ist vorbereitet, die Hilfetexte nennen die Namen schon (`external-main.ts:23`), und der Nutzer bekommt die `groundnote`-CLI für die API-Befehle mit. Kosten: npm-Konto der Organisation, native Abhängigkeit `better-sqlite3` wird mitinstalliert, obwohl die Läufer sie nicht brauchen |
-| O2 | Darf der Läufer das Abo-Token des Nutzers an `claude` durchreichen? | A ja, genau `CLAUDE_CODE_OAUTH_TOKEN`, Nutzer legt es selbst ab, Anleitung nennt Q12–Q14; B nein, Anleitung beschreibt `/login`, das abläuft; C auf dem Server nur der interne API-Läufer | **A**: der Nutzer meldet sich im unveränderten Programm mit eigenem Abo an [Q14], Groundnote speichert nichts; ob ein Timer „ordinary, individual usage“ ist, bleibt Sache des Nutzers und ist nicht belegt |
-| O3 | Welche Plattenverschlüsselung empfiehlt die Anleitung auf einem VPS? | A LUKS-Datenvolume, Entsperren per SSH nach jedem Neustart; B Verschlüsselung des Anbieters mit `attested_at`; C LUKS mit Schlüsseldatei auf der Systemplatte | **A**: `doctor` erkennt es (`install-bare-metal.md:168`); B ist nur bezeugt, C schützt nur gegen ausgemusterte Platten |
+| O2 | Wie kommt das Abo-Token des Nutzers zu `claude`? | A Code-PR 2: der Läufer reicht genau `CLAUDE_CODE_OAUTH_TOKEN` unverändert durch, speichert und protokolliert es nie; Issue vorab (strenge Lesart „authentication“), `security-reviewer`; B Startskript des Betreibers über das gebaute `GROUNDNOTE_CLAUDE` (`external-main.ts:29`, `judge-external-main.ts:43`, `docs/guide/extraction.md:225`), Beispiel in PR 4, kein Code-PR; C `/login` auf dem Server, das sich durch Nutzung nicht verlängert [Q12]; D nur der interne API-Läufer | **B**: heute baubar ohne Code und ohne Issue, der Läufer-Prozess sieht das Token nie, Groundnote vermittelt es nicht [Q14]; Preis: ein Skript außerhalb der Projekttests, das PR 4 als Beispiel liefert und am echten Aufruf prüft. A nur, wenn das Projekt das Skript nicht als Beispiel pflegen will. In allen Fällen nennt die Anleitung Q12–Q14; ob ein Timer „ordinary, individual usage“ ist, bleibt Sache des Nutzers und ist nicht belegt |
+| O3 | Welche Plattenverschlüsselung empfiehlt die Anleitung auf einem VPS? | A LUKS-Datenvolume, Entsperren per SSH nach jedem Neustart; B Verschlüsselung des Anbieters mit `attested_at`; C LUKS mit Schlüsseldatei auf der Systemplatte | **A**: `doctor` erkennt es (`install-bare-metal.md:169`); B ist nur bezeugt, C schützt nur gegen ausgemusterte Platten |
 | O4 | Wie weit geht `groundnote setup`? | A nur Dateien erzeugen und die nächsten Befehle nennen; B zusätzlich nach dem Start `scope create`, `key create --instance`, Schlüssel je Scope, Grants über die Ops-Endpunkte; C zusätzlich Cloudflare-Objekte per API | **B**: nimmt die fehleranfälligen Handschritte ab, ohne neue externe Zugangsdaten auf dem Server |
 
 ## 7. Nicht belegt
@@ -291,6 +322,8 @@ Der Assistent legt keine Cloudflare-Objekte an (kein Cloudflare-API-Token auf de
 - Ausdrückliche Erlaubnis, das Abo per cron oder systemd zu nutzen (Q12 nennt nur „scripts“, „CI pipelines“).
 - Ob `claude -p --safe-mode` `CLAUDE_CODE_OAUTH_TOKEN` liest (belegt ist nur: `--bare` liest es nicht).
 - Speicherbedarf von `claude -p`; Verfügbarkeit von `claude` auf Linux arm64.
+- Dass `claude` mit `--no-session-persistence` trotzdem nach `~/.claude.json` und `~/.claude/` schreibt (Vermutung in
+  §2.3, Abnahme PR 4).
 - Offizieller unbeaufsichtigter Graph-Betrieb über die 90-Tage-Regel hinaus; ob externe Weiterleitung im Tenant erlaubt ist.
 - Dass claude.ai eine Tailnet-Adresse nicht erreicht (folgt aus Q10, ist aber nicht eigens belegt); eigene Domain bei Funnel.
 - Preise für Domain, Zusatz-Volume und Sicherungsziel außerhalb des Servers.
