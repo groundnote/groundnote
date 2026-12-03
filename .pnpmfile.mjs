@@ -3,7 +3,7 @@
 // onnxruntime-node and sharp it made `npm install -g groundnote` fetch about 520 MB, CUDA binaries included, and the
 // overrides of pnpm-workspace.yaml do not apply outside this repository. The Docker image and a build from source
 // install from package.json as it is and keep the embedder for stages b and c. `publishConfig` cannot do this: pnpm
-// lets it override only entry points, engines, os, cpu and libc, never a dependency field.
+// lets it override only entry points, `engines`, `type`, `os`, `cpu` and `libc`, never a dependency field.
 const EMBEDDER = ["@huggingface/transformers"];
 
 /** @typedef {Record<string, unknown> & { optionalDependencies?: Record<string, string> }} Manifest */

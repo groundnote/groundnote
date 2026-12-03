@@ -29,9 +29,10 @@ done
 # package.json. With it, `npm install -g` fetched about 520 MB, CUDA binaries of onnxruntime-node and a sharp that
 # the pnpm overrides do not pin outside this repository. The Docker image and a build from source keep it.
 embedder='^(@huggingface/transformers|onnxruntime-.+|sharp|@img/sharp-.+)$'
-named="$(tar -xzOf "$tarball" package/package.json \
-  | jq -r '.dependencies, .optionalDependencies, .peerDependencies, .bundleDependencies | if type == "object" then keys[] elif type == "array" then .[] else empty end' \
-  | grep -E "$embedder" || true)"
+# Each step on its own so that set -e stops on a tar or jq failure; only grep's "no match" (exit 1) counts as clean.
+manifest="$(tar -xzOf "$tarball" package/package.json)"
+deps="$(jq -r '.dependencies, .optionalDependencies, .peerDependencies, .bundleDependencies | if type == "object" then keys[] elif type == "array" then .[] else empty end' <<<"$manifest")"
+named="$(grep -E "$embedder" <<<"$deps" || [ $? -eq 1 ])"
 if [ -n "$named" ]; then
   echo "::error::the package.json in the package names embedder packages:" >&2
   printf '%s\n' "$named" >&2
