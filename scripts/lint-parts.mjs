@@ -5,7 +5,7 @@
  */
 export const TEST_A = "test/{a,b,c,d,e,f,g,h}*/**";
 
-export const CONFIG_FILES = ["eslint.config.js", "stryker.config.mjs"];
+export const CONFIG_FILES = ["eslint.config.js", "stryker.config.mjs", ".pnpmfile.mjs"];
 
 /** The arguments of each ESLint process; together they lint every file exactly once. */
 export const PARTS = [

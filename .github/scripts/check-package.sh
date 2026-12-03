@@ -25,6 +25,19 @@ for required in package/dist/ops/cli.js package/dist/extraction/external-main.js
   fi
 done
 
+# The package carries no embedder (docs/releasing.md, npm package): .pnpmfile.mjs drops it from the packed
+# package.json. With it, `npm install -g` fetched about 520 MB, CUDA binaries of onnxruntime-node and a sharp that
+# the pnpm overrides do not pin outside this repository. The Docker image and a build from source keep it.
+embedder='^(@huggingface/transformers|onnxruntime-.+|sharp|@img/sharp-.+)$'
+named="$(tar -xzOf "$tarball" package/package.json \
+  | jq -r '.dependencies, .optionalDependencies, .peerDependencies, .bundleDependencies | if type == "object" then keys[] elif type == "array" then .[] else empty end' \
+  | grep -E "$embedder" || true)"
+if [ -n "$named" ]; then
+  echo "::error::the package.json in the package names embedder packages:" >&2
+  printf '%s\n' "$named" >&2
+  exit 1
+fi
+
 # Installing runs the lifecycle scripts of the dependencies, as on a user's machine; with --ignore-scripts the check
 # would start a package no user gets. Those scripts can rewrite files and job outputs, so this script runs only after
 # the tarball's sha256 is fixed and only in a job without id-token and without a publish token.
@@ -32,6 +45,15 @@ done
 # that loads one fails to start below.
 prefix="$(mktemp -d)"
 npm install --global --prefix "$prefix" --no-audit --no-fund "$tarball"
+echo "installed size: $(du -sk "$prefix" | cut -f 1) KiB"
+
+# A dependency that pulls the embedder in on its own would bring it back without any line in our package.json.
+installed="$(find "$prefix" -type d \( -name 'onnxruntime-*' -o -name sharp -o -name 'sharp-*' -o -path '*/@huggingface/transformers' \) || true)"
+if [ -n "$installed" ]; then
+  echo "::error::the installed package holds embedder packages:" >&2
+  printf '%s\n' "$installed" >&2
+  exit 1
+fi
 
 # The runners get a configured environment: --help must win over it and never start a run against the server.
 for bin in groundnote-runner groundnote-judge-runner; do
