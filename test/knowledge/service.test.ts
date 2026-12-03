@@ -48,7 +48,7 @@ function world(options: { summary?: SummaryWriter; summaryOn?: boolean; sectionL
     identity,
     links: (scope) => new Map(scope === SCOPE ? [["hubspot", new FakeLinkConnector()]] : []),
     scopes: f.stores.scopes,
-    config: { feeders: [], connectors: ConnectorsConfig.parse([]), scopes: [{ name: SCOPE, providers_allowed: [], reranker: false, connected_externally: [] }], memory, zone: "Europe/Berlin" },
+    config: { feeders: [], connectors: ConnectorsConfig.parse([]), scopes: [{ name: SCOPE, providers_allowed: [], reranker: false, accept_mcp_sources: false, connected_externally: [] }], memory, zone: "Europe/Berlin" },
     now: () => NOW,
     ...(options.summary === undefined ? {} : { summary: options.summary }),
   };

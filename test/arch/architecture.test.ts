@@ -130,6 +130,8 @@ describe("architecture", () => {
     expect(reached.filter((file) => isStructure(file) && !isStructurePolicy(file))).toEqual([]);
     expect(reached.filter(inDir("src/redaction"))).toEqual([]);
     expect(reached.filter(inDir("src/keys"))).toEqual([]);
+    // #530: `source_store` stores through src/feeders/caller-source.ts, never through the route.
+    expect(reached.filter(inDir("src/http"))).toEqual([]);
   });
 
   it("AT2c, D455: the approval rerun is reached from the ops wiring in src/main.ts alone, never from src/mcp/** or src/http/**", () => {
@@ -327,7 +329,8 @@ describe("architecture", () => {
     const allowed = new Set([
       "src/http/routes/proposals.ts",
       "src/http/routes/retract.ts",
-      "src/http/routes/sources.ts",
+      // #530: the store path `POST /v1/sources` and `source_store` share, outside src/http/** so src/mcp/** reaches it.
+      "src/feeders/caller-source.ts",
       // D490: the external sample judge's fetch and delivery, which measure only (AT2c, D479).
       "src/http/routes/sample-judge.ts",
       "src/feeders/ingest.ts",
@@ -360,12 +363,14 @@ describe("architecture", () => {
     expect((graph.get(sealedOperations) ?? []).filter(isPolicy)).toEqual(["src/decision/policy/secrets.ts"]);
     expect([...closure(graph, [sealedOperations])].filter((file) => isDecision(file) && !allowedDecision.has(file))).toEqual([]);
     expect(importers.filter((file) => file !== sealedOperations && !allowed.has(file) && !isApproval(file) && !isStructurePolicy(file))).toEqual([]);
-    expect(importers).toEqual(expect.arrayContaining(["src/http/routes/sources.ts", "src/domain/kinds/proposal-port.ts"]));
+    expect(importers).toEqual(expect.arrayContaining(["src/feeders/caller-source.ts", "src/domain/kinds/proposal-port.ts"]));
     // Package 7: both agent surfaces reach intake through the proposal port, which adds the hold of quote support.
     for (const surface of ["src/http/routes/proposals.ts", "src/mcp/tools/propose-rule.ts"]) {
       expect(graph.get(surface) ?? [], surface).toContain("src/domain/kinds/proposal-port.ts");
     }
-    for (const surface of ["src/http/routes/sources.ts", "src/feeders/ingest.ts"]) {
+    // #530: the route stores through caller-source.ts, which `source_store` shares, and no longer imports the policy.
+    expect((graph.get("src/http/routes/sources.ts") ?? []).filter(isPolicy)).toEqual([]);
+    for (const surface of ["src/feeders/caller-source.ts", "src/feeders/ingest.ts"]) {
       expect((graph.get(surface) ?? []).filter(isPolicy), surface).toEqual(files.includes(surface) ? ["src/decision/policy/source-refresh.ts"] : []);
     }
   });

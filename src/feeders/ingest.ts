@@ -80,13 +80,14 @@ export type StoreOutcome =
 /**
  * Tells the extractor about a new own version, inside the caller's transaction, so a version and its job
  * exist together or not at all. A copy on a foreign lane is no version of the source and reaches no one.
+ * True only when the listener queued a job for it.
  */
-export function notifyStored(listener: SourceVersionListener | undefined, db: Db, event: { scope: string; result: StoreAndRefreshResult; extract: boolean }): void {
+export function notifyStored(listener: SourceVersionListener | undefined, db: Db, event: { scope: string; result: StoreAndRefreshResult; extract: boolean }): boolean {
   const { result } = event;
-  if (listener === undefined || !result.ok || result.foreignCopy || !result.stored.created) return;
+  if (listener === undefined || !result.ok || result.foreignCopy || !result.stored.created) return false;
   // A version that only gained heading paths says nothing new (D402): the text it would extract from is the one before.
-  if (result.refresh?.changes.every((change) => change === "headings") === true) return;
-  listener.stored(db, { scope: event.scope, source_id: result.stored.id, version: result.stored.version, extract: event.extract });
+  if (result.refresh?.changes.every((change) => change === "headings") === true) return false;
+  return listener.stored(db, { scope: event.scope, source_id: result.stored.id, version: result.stored.version, extract: event.extract });
 }
 
 /** Store, refresh and notify in one transaction: the one way a feeder or connector writes a source. */

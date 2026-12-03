@@ -20,7 +20,7 @@ type External = Config["scopes"][number]["connected_externally"];
 
 /** `acme` and `beta` with what each declares as read from outside; nothing by default. */
 function scopes(external: { acme?: External; beta?: External } = {}): Config["scopes"] {
-  return (["acme", "beta"] as const).map((name) => ({ name, providers_allowed: [], reranker: false, connected_externally: external[name] ?? [] }));
+  return (["acme", "beta"] as const).map((name) => ({ name, providers_allowed: [], reranker: false, accept_mcp_sources: false, connected_externally: external[name] ?? [] }));
 }
 
 describe("not_connected (docs/memory.md §9)", () => {

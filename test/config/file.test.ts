@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -62,6 +62,16 @@ describe("parseConfig", () => {
     expect(parsed.search.reranker).toEqual({ enabled: false });
     expect(parsed.search.passage_check).toEqual({ heads: 3, timeout_ms: 1000 });
     expect(parsed.scopes.map((s) => s.reranker)).toEqual([false, false]);
+  });
+
+  it("defaults accept_mcp_sources to false, refuses a non-boolean and takes the scopes example of docs/configuration.md", () => {
+    expect(parseConfig(validConfig()).scopes.map((s) => s.accept_mcp_sources)).toEqual([false, false]);
+    expect(refusalOf({ ...validConfig(), scopes: [{ name: "acme", providers_allowed: [], accept_mcp_sources: "yes" }] }).message).toContain("accept_mcp_sources");
+    const doc = readFileSync(join(import.meta.dirname, "../../docs/configuration.md"), "utf8");
+    const block = /```json\n("scopes": \[[^`]*?accept_mcp_sources[^`]*?\])\n```/.exec(doc)?.[1];
+    expect(block).toBeDefined();
+    const example = JSON.parse(`{${block ?? ""}}`) as Record<string, unknown>;
+    expect(parseConfig({ ...validConfig(), ...example }).scopes.map((s) => [s.name, s.accept_mcp_sources])).toEqual([["sales", true], ["board", false]]);
   });
 
   it("fills the defaults of an enabled semantic stage and reranker", () => {

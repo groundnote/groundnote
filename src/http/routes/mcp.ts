@@ -12,6 +12,7 @@ const ADVICE: Readonly<Record<McpBucket, string>> = {
   proposals: "propose_rule has a budget of its own, shared with POST /v1/proposals, and failed quotes spend a smaller one.",
   "batch-size": "A batch holds at most 100 messages, so split it; waiting alone does not help.",
   "batch-proposals": "One POST holds at most 10 propose_rule calls, so send the rest in later ones; waiting alone does not help.",
+  "batch-sources": "One POST holds at most 10 source_store calls, so send the rest in later ones; waiting alone does not help.",
 };
 
 /**

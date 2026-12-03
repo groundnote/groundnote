@@ -26,12 +26,12 @@ export class ExtractionListener implements SourceVersionListener {
     private readonly now: () => Date,
   ) {}
 
-  stored(tx: WriteConnection, event: SourceVersionStored, lane: "live" | "batch" = "live"): void {
+  stored(tx: WriteConnection, event: SourceVersionStored, lane: "live" | "batch" = "live"): boolean {
     const hash = currentProfileHash(this.settings);
-    if (hash === null) return;
+    if (hash === null) return false;
     const outcome = initialOutcome(this.settings, event);
     const at = this.now().toISOString();
-    tx.prepare(INSERT_JOB).run(
+    const written = tx.prepare(INSERT_JOB).run(
       event.scope,
       event.source_id,
       event.version,
@@ -42,5 +42,6 @@ export class ExtractionListener implements SourceVersionListener {
       at,
       at,
     );
+    return outcome === null && written.changes > 0;
   }
 }

@@ -15,6 +15,8 @@ const FREE_METHODS: ReadonlySet<string> = new Set([
 const MAX_BATCH_ENTRIES = MAX_BATCH_SIZE;
 /** A batch shares one event-loop turn, so its proposals must stay a small part of the `propose_rule` bucket. */
 const MAX_PROPOSALS_PER_POST = 10;
+/** A stored source parses, checks and writes up to 256 KiB of one body, so a POST holds as few of them as proposals. */
+const MAX_SOURCES_PER_POST = 10;
 /** Waiting does not help a body refused for its shape, so the client gets a full window to change it. */
 const SHAPE_RETRY_S = 60;
 
@@ -24,9 +26,10 @@ const STARTS_AS_BATCH = /^[ \t\r\n]*\[/u;
 interface Message {
   method: string | null;
   proposes: boolean;
+  stores: boolean;
 }
 
-const JUNK: Message = { method: null, proposes: false };
+const JUNK: Message = { method: null, proposes: false, stores: false };
 
 /** Plain checks: these run per entry of a batch, and a refused schema builds an error for each. */
 function messageOf(item: unknown): Message {
@@ -34,7 +37,7 @@ function messageOf(item: unknown): Message {
   const { method, params } = item as { method?: unknown; params?: unknown };
   if (typeof method !== "string") return JUNK;
   const tool = typeof params === "object" && params !== null ? (params as { name?: unknown }).name : undefined;
-  return { method, proposes: method === "tools/call" && tool === "propose_rule" };
+  return { method, proposes: method === "tools/call" && tool === "propose_rule", stores: method === "tools/call" && tool === "source_store" };
 }
 
 /** Null over `MAX_BATCH_ENTRIES`: the entries stay untouched. */
@@ -56,7 +59,7 @@ function isFree(message: Message | undefined): boolean {
 }
 
 /** Which limit refused a POST: the bucket that ran out, or the shape of the batch. */
-export type McpBucket = "calls" | "batch" | "free" | "proposals" | "batch-size" | "batch-proposals";
+export type McpBucket = "calls" | "batch" | "free" | "proposals" | "batch-size" | "batch-proposals" | "batch-sources";
 
 export interface McpRefusal {
   bucket: McpBucket;
@@ -102,6 +105,7 @@ export class McpLimiter {
     const messages = messagesOf(body);
     if (messages === null) return { bucket: "batch-size", retryAfter: SHAPE_RETRY_S };
     if (messages.filter((m) => m.proposes).length > MAX_PROPOSALS_PER_POST) return { bucket: "batch-proposals", retryAfter: SHAPE_RETRY_S };
+    if (messages.filter((m) => m.stores).length > MAX_SOURCES_PER_POST) return { bucket: "batch-sources", retryAfter: SHAPE_RETRY_S };
     if (!batch && isFree(messages[0])) {
       const waited = this.free.take(grantId);
       return waited > 0 ? { bucket: "free", retryAfter: waited } : null;
