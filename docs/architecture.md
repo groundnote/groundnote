@@ -160,7 +160,8 @@ const Config = z.object({
   zone: z.string().refine(isIanaZone),                  // e.g. "Europe/Berlin"
   public_url: z.string().url(),                         // no trailing slash; https in cloudflare-access mode
   scopes: z.array(z.object({ name: ScopeName, providers_allowed: z.array(Provider),
-                         reranker: z.boolean().default(false) }).strict())   // c needs reranker + "typesafe"
+                         reranker: z.boolean().default(false),             // c needs reranker + "typesafe"
+                         connected_externally: z.array(z.enum(CHANNELS)).default([]) }).strict())  // display only: not in not_connected, no right (D493)
            .min(1).refine(uniqueNames),                 // what MAY exist; files come from `groundnote scope create`
   access: z.object({                                    // required in cloudflare-access mode
     team_domain: z.string().url(),                      // https://<team>.cloudflareaccess.com; JWKS = <team_domain>/cdn-cgi/access/certs
