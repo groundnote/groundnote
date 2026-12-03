@@ -15,7 +15,8 @@ Server mit dem `setup-token` des Nutzers über ein Startskript, auf das das scho
 Kanäle bindet der Nutzer selbst an ([channel-interface.md](channel-interface.md)): für Microsoft 365 der offizielle
 Claude-Connector (einmal ein Global Admin im Tenant) oder ein M365-MCP des Arbeitgebers, in einer Claude-Routine, die über
 das MCP-Werkzeug `source_store` einliefert, und kleine PRs: Kostenwiderspruch, Lieferweg des Läufers, systemd-Einheiten,
-`groundnote setup`, Anleitung „In einer Stunde zum ersten Treffer“; die Token-Durchreichung im Code nur, wenn O2 sie wählt.**
+`groundnote setup`, Anleitung „In einer Stunde zum ersten Treffer“; die Token-Durchreichung im Code entfällt, weil O2 = B
+entschieden ist.**
 
 Die Empfehlung stand unter den Entscheidungen O1 (Verteilweg des Läufers), O2 (Abo-Token im Läufer), O3
 (Plattenverschlüsselung auf dem VPS) und O4 (Umfang von `groundnote setup`); sie sind entschieden, §6.
@@ -225,9 +226,9 @@ PR 1 korrigiert die Zeile.
 |---|---|---|---|
 | Gebaut | ja: `graph-delegated` (`src/config/feeders.ts:76-90`, `src/feeders/graph-delegated.ts`) | ja, als Prompt `import_from_connector` (`src/mcp/prompts.ts:181`, `:264`) | wie (b): der Agent liest den Server als Custom Connector; Groundnote braucht keinen MCP-Client (kein `@modelcontextprotocol/sdk/client` in `src/`) |
 | Client-ID | keine eingebaute; eine App des Tenants mit „Allow public client flows“ (`docs/m365.md:111-113`); Microsoft-Erstanbieter-Clients rät die Doku ab (`:117-122`), Microsoft rät zur eigenen Registrierung [Q20] | die App von Anthropic | die des Betreibers des MCP-Servers |
-| Admin-Zustimmung im Standard-Tenant | ja, einmal für `Mail.Read`, `offline_access`, optional `Chat.Read` (§3.1) | ja: „A Microsoft Entra Global Administrator in your tenant needs to authorize the integration before anyone can connect“ [Q21] | ja, für die App hinter dem MCP-Server |
+| Admin-Zustimmung im Standard-Tenant | ja, einmal für `Mail.Read`, `offline_access`, optional `Chat.Read` (§3.1) | ja: „A Microsoft Entra Global Administrator in your tenant needs to authorize the integration before anyone can connect“ [Q21] | nicht belegt: legt der Betreiber des MCP-Servers fest |
 | Unbeaufsichtigt | ja: Abruf alle `poll_minutes` per Delta (`docs/m365.md:151-155`), Refresh-Token rotiert (`:151`), Neuanmeldung per `groundnote feeders login` über SSH, Code im Browser eines beliebigen Geräts (`docs/m365.md:133-135`, `docs/cli.md:694`) | nein: nur auf Anfrage (`docs/m365.md:14`). Cloud Scheduled Tasks laufen in der Anthropic-Cloud mit Connectors, höchstens stündlich, Research Preview [Q22]; sie können heute nicht speichern: MCP hat kein Werkzeug für Quellen (`docs/m365.md:172`), Speichern verlangt das Credential der Person (`:174-176`), hinter Access ein JWT aus dem Login (`src/ops/cli-credentials.ts:25-26`, `docs/cli.md:183-185`); mit `source_store` ([channel-interface.md](channel-interface.md) §2.9, PR C2) speichert die Routine als die Person | wie (b), in derselben Routine |
-| Auf dem Server mit `setup-token` | entfällt (kein Claude im Spiel) | nein: Connectors nur mit claude.ai-Login, nicht mit `CLAUDE_CODE_OAUTH_TOKEN` [Q15] | entfällt |
+| Auf dem Server mit `setup-token` | entfällt (kein Claude im Spiel) | nein: Connectors nur mit claude.ai-Login, nicht mit `CLAUDE_CODE_OAUTH_TOKEN` [Q15] | wie (b) [Q15] |
 | Teams | Chats (`Chat.Read`), keine Kanäle, keine Transkripte (`src/feeders/graph-client.ts:147-149`) | Chats und Kanäle; Transkripte brauchen den Teams-Admin [Q21] | je nach Server |
 | Was fehlt | nichts im Code; die Zustimmung | das MCP-Werkzeug `source_store` für Personen-Grants (channel-interface.md §2.9, PR C2; Issue vorab, berührt Scope-Isolation und den Eingang der Absenderregel) | dasselbe wie (b), sonst nichts in Groundnote |
 | Kosten | keine über den Server hinaus (`docs/m365.md:13`) | Token für jede gelesene Nachricht (`docs/m365.md:14`), aus dem Abo | wie (b) |
@@ -237,7 +238,8 @@ PR 1 korrigiert die Zeile.
 Ersetzt durch [channel-interface.md](channel-interface.md) §5 nach der Entscheidung des Projektverantwortlichen vom
 2026-12-03 (sinngemäß): Jeder Nutzer bindet seine Kanäle selbst an, Groundnote stellt nur die Schnittstelle.
 
-**(b) oder (c), in einer stündlichen Claude-Routine, die über `source_store` einliefert.** Für (b) ist keine
+**(b) oder (c), in einer stündlichen Claude-Routine, die über `source_store` einliefert**, unter dem Vorbehalt der
+Vorprüfung V0 (liefert der Connector die Internet-Message-ID?, channel-interface.md §6). Für (b) ist keine
 App-Registrierung durch den Nutzer oder das Projekt nötig, aber einmal ein Global Admin, der den Claude-Connector im
 Tenant autorisiert, falls er noch nicht freigegeben ist [Q21]. (c) ist die Alternative, wenn der Arbeitgeber ein M365-MCP
 betreibt; was der Nutzer dafür braucht, legt dessen Betreiber fest (nicht belegt). Beide brauchen PR C2 aus
@@ -320,7 +322,7 @@ die Anbindung wählt der Nutzer selbst ([channel-interface.md](channel-interface
   Digest und Attestierung geprüft werden (`docs/guide/install-docker.md:24-29`, `docs/releasing.md:232`).
 - **Tailscale statt Cloudflare**: §2.2; claude.ai braucht OAuth, das nur `cloudflare-access` trägt.
 
-## 6. Offene Entscheidungen
+## 6. Entscheidungen
 
 | Nr. | Frage | Optionen | Empfehlung |
 |---|---|---|---|
