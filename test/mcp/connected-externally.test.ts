@@ -33,12 +33,15 @@ async function entityIn(mcp: Client, scope: string): Promise<string> {
 }
 
 describe("connected_externally over MCP (channel interface C3)", () => {
-  it("leaves a declared channel out of not_connected in search_rules and entity_knowledge of its scope", async () => {
+  it("leaves a declared channel out of not_connected in search_rules, entity_knowledge, timeline and open_items of its scope", async () => {
     const mcp = await setup();
     const query = { text: "Lieferzeit schwarze Haken", detail: "full" };
     const rest = ["jamie", "teams", "gmail", "proton", "notion", "clickup"];
     expect(await notConnectedOf(mcp, "search_rules", { ...query, scopes: ["acme"] })).toEqual(rest);
-    expect(await notConnectedOf(mcp, "entity_knowledge", { id: await entityIn(mcp, "acme") })).toEqual(rest);
+    const entity = await entityIn(mcp, "acme");
+    expect(await notConnectedOf(mcp, "entity_knowledge", { id: entity })).toEqual(rest);
+    expect(await notConnectedOf(mcp, "timeline", { entity })).toEqual(rest);
+    expect(await notConnectedOf(mcp, "open_items", { scope: "acme" })).toEqual(rest);
   });
 
   it("changes nothing in a scope without the key, also in a search over both scopes", async () => {
@@ -47,6 +50,9 @@ describe("connected_externally over MCP (channel interface C3)", () => {
     const all = ["jamie", "outlook", "teams", "gmail", "proton", "notion", "clickup"];
     expect(await notConnectedOf(mcp, "search_rules", { ...query, scopes: ["beta"] })).toEqual(all);
     expect(await notConnectedOf(mcp, "search_rules", { ...query, scopes: ["acme", "beta"], cross_scope: true })).toEqual(all);
-    expect(await notConnectedOf(mcp, "entity_knowledge", { id: await entityIn(mcp, "beta") })).toEqual(all);
+    const entity = await entityIn(mcp, "beta");
+    expect(await notConnectedOf(mcp, "entity_knowledge", { id: entity })).toEqual(all);
+    expect(await notConnectedOf(mcp, "timeline", { entity })).toEqual(all);
+    expect(await notConnectedOf(mcp, "open_items", { scope: "beta" })).toEqual(all);
   });
 });
