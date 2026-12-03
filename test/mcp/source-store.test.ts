@@ -156,6 +156,20 @@ describe("source_store: refused kinds, auth, rights and scopes", () => {
     expect(foreign).toEqual(unknown);
     expect(counts(s.f, "beta").sources).toBe(0);
   });
+
+  it("answers scope-not-allowed alike on the route and the tool, for a foreign and an unknown scope", async () => {
+    const s = await setup();
+    const ben = await s.other("ben@example.org");
+    const api = await s.f.sign({ email: "ben@example.org" }, { aud: AUD.api });
+    for (const scope of ["beta", "delta"]) {
+      const request = mailRequest({ scope });
+      const route = await s.f.app.request("/v1/sources", { method: "POST", headers: { "cf-access-jwt-assertion": api, "content-type": "application/json" }, body: JSON.stringify(request) });
+      expect(route.status, scope).toBe(403);
+      expect(await body(route), scope).toEqual({ error: "scope-not-allowed" });
+      expect(structured(await store(ben, request)), scope).toEqual({ error: "scope-not-allowed" });
+    }
+    expect(counts(s.f, "beta").sources).toBe(0);
+  });
 });
 
 describe("source_store: accept_mcp_sources", () => {
@@ -261,6 +275,17 @@ describe("source_store: sender rule and limits", () => {
     expect(counts(s.f, "acme").sources).toBe(0);
     expect((await s.f.app.request("/mcp", { method: "POST", headers, body: batch(10, "ok") })).status).toBe(200);
     expect(counts(s.f, "acme").sources).toBe(10);
+  });
+
+  it("answers 413 payload-too-large for a POST /mcp over 256 KiB, before any tool, and stores nothing", async () => {
+    const s = await setup();
+    const headers = { "cf-access-jwt-assertion": await s.f.sign({ email: "anna@example.org" }, { aud: AUD.mcp }), "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const payload = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "source_store", arguments: mailRequest({ text: "Lieferzeit ".repeat(30 * 1024) }) } });
+    expect(Buffer.byteLength(payload)).toBeGreaterThan(256 * 1024);
+    const response = await s.f.app.request("/mcp", { method: "POST", headers, body: payload });
+    expect(response.status).toBe(413);
+    expect(await body(response)).toEqual({ error: "payload-too-large" });
+    expect(counts(s.f, "acme").sources).toBe(0);
   });
 });
 
