@@ -16,6 +16,7 @@ AGENTS.md. Commands in the guides assume a Docker container called `groundnote`;
 - [Install with Docker](docs/guide/install-docker.md): production with volumes, Cloudflare Access and the nightly backup
 - [Install without Docker](docs/guide/install-bare-metal.md): Node.js, a service unit, hardware and disk encryption
 - [Connect MCP clients](docs/guide/mcp-clients.md): Claude Code, Claude Desktop and web, Cursor, VS Code
+- [Connect your channels](docs/guide/connect-channels.md): mail and chats in through a Claude connector, your own MCP server, a script or a feeder; Microsoft 365 on two ways, the scheduled routine
 - [Sources overview](docs/guide/connectors/README.md): which source comes in how
 - [Microsoft 365](docs/m365.md), [Gmail](docs/guide/connectors/gmail.md), [IMAP](docs/guide/connectors/imap.md), [Jamie](docs/guide/connectors/jamie.md), [Notion](docs/guide/connectors/notion.md), [Paperless](docs/guide/connectors/paperless.md), [ClickUp and HubSpot](docs/guide/connectors/clickup-hubspot.md): one guide per source
 - [Extraction](docs/guide/extraction.md): internal API runner or external subscription runner, models, cost, caps
