@@ -99,12 +99,14 @@ reach of its user.
 
 **How the runners reach the service.** `GROUNDNOTE_URL` is the public HTTPS address of your instance, as for a runner
 on another machine, never a port on `127.0.0.1`: while the service restarts, any local user could take that port, receive
-the grant token and hand the runner prompts of their own; over TLS the runner knows it talks to the service. The runners
-send only the grant's bearer token (`Authorization: Bearer`), no Cloudflare Access service token
-(`src/extraction/http-jobs.ts`, `src/extraction/judge-runner.ts`). The service accepts a service bearer on `/v1/*`
-([docs/architecture.md](../../docs/architecture.md) §5.1), so your Access application in front of `/v1/*` must let the
-requests to `/v1/extraction/jobs/*` and `/v1/approval/*/sample/*` through to it. The guides do not describe that policy
-yet (see [Open checks](#open-checks)).
+the grant token and hand the runner prompts of their own. TLS proves only the endpoint that terminates it for your
+address (an edge or a proxy), not the service behind it.
+
+> [!WARNING]
+> Behind Cloudflare Access the runners do not run yet. They send only the grant's bearer token
+> (`Authorization: Bearer`), no Access service token (`src/extraction/http-jobs.ts`, `src/extraction/judge-runner.ts`),
+> so Access stops their requests to `/v1/extraction/jobs/*` and `/v1/approval/*/sample/*` before they reach the service.
+> Sending an Access service token is open in [#538](https://github.com/groundnote/groundnote/issues/538).
 
 > [!IMPORTANT]
 > A token from `claude setup-token` is meant for scripts and pipelines and lasts one year. Whether the subscription
@@ -116,7 +118,9 @@ yet (see [Open checks](#open-checks)).
 
 ### Install
 
-Debian or Ubuntu with systemd 247 or newer and Node.js 22.13 or newer from the distribution or NodeSource (not from nvm:
+Debian or Ubuntu with systemd 250 or newer (`LoadCredential=` needs 247, `ProcSubset=pid` together with
+`ProtectKernelTunables=yes` and `ProtectKernelLogs=yes` 250,
+[systemd NEWS](https://github.com/systemd/systemd/blob/main/NEWS), retrieved 2026-12-04) and Node.js 22.13 or newer from the distribution or NodeSource (not from nvm:
 the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. Replace `sales` by your scopes and
 `https://groundnote.example.org` by your address.
 
@@ -199,7 +203,12 @@ the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. 
 Run these on the server after the install; together they are the check of a fresh server.
 
 ```sh
-sudo -u groundnote-runner -H /usr/local/lib/groundnote/claude-with-token --version
+sudo systemd-run --wait --pipe --quiet -p User=groundnote-runner -p SupplementaryGroups=groundnote-claude \
+  -p StateDirectory=groundnote-runner -p StateDirectoryMode=0700 -E HOME=/var/lib/groundnote-runner \
+  /usr/local/lib/groundnote/claude-with-token --version
+sudo systemd-run --wait --pipe --quiet -p User=groundnote-judge -p SupplementaryGroups=groundnote-claude \
+  -p StateDirectory=groundnote-judge -p StateDirectoryMode=0700 -E HOME=/var/lib/groundnote-judge \
+  /usr/local/lib/groundnote/claude-with-token --version
 systemctl list-timers 'groundnote-*'
 sudo systemctl start groundnote-runner.service
 systemctl show -p Result -p ExecMainStatus groundnote-runner.service
@@ -208,11 +217,14 @@ sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a; groundnote 
 sudo ls -A /var/lib/groundnote-runner
 ```
 
-1. The start script prints the version of `claude`. It is the only place where its messages show: the runners discard
-   the stderr of `claude` and so of the script (`src/extraction/claude-cli.ts`), and in the journal a wrong token file
-   shows only as a failed call. `claude-with-token: … must belong to root`, `… must have the group …` or `… has mode …`
-   names the fix of step 4; `cannot read … is groundnote-runner in the group groundnote-claude?` the group of step 3.
-   Run it as `groundnote-judge` too.
+1. The start script prints the version of `claude`, once as each runner user, with the user, group, state directory and
+   `HOME` of its unit. Before the first tick `/var/lib/groundnote-runner` does not exist yet: `useradd` in step 3 creates
+   no home, and systemd creates the `StateDirectory=` only when a unit starts (`systemd.exec(5)`); `systemd-run` with the
+   same settings creates it, `sudo -u` would not. This is the only place where the script's messages show: the runners
+   discard the stderr of `claude` and so of the script (`src/extraction/claude-cli.ts`), and in the journal a wrong token
+   file shows only as a failed call. `claude-with-token: … must belong to root`, `… must have the group …` or `… has
+   mode …` names the fix of step 4; `cannot read … is groundnote-runner in the group groundnote-claude?` the group of
+   step 3.
 2. `list-timers` shows both timers with their next run; the runner's is at most 5 minutes away.
 3. The start returns after the tick; `Result=success` and `ExecMainStatus=0`. The journal holds the runner's line of
    counts, never a window, an answer or a token.
@@ -239,9 +251,11 @@ sudo ls -A /var/lib/groundnote-runner
   signs in with `CLAUDE_CODE_OAUTH_TOKEN`, and what it then keeps in its `HOME`. The units were checked in a Debian 13
   container with systemd 257 and `claude` 2.1.336 up to an answer `401` of the API with an invalid token.
 - `LoadCredential=` could not run in that container (the credentials directory stayed missing); it follows the systemd
-  documentation (`systemd.exec(5)`, Credentials; `%d` in `systemd.unit(5)`). Step 3 of the check proves it on the server:
-  without the grant token the tick ends with an error, not with `Result=success`.
-- The Cloudflare Access policy that lets the runners' bearer requests through to `/v1/*`.
+  documentation (`systemd.exec(5)`, Credentials: for a system service the directory is
+  `/run/credentials/<unit name>`). Step 3 of the check proves it on the server: without the grant token the tick ends
+  with an error, not with `Result=success`.
+- Behind Cloudflare Access the runners do not run until [#538](https://github.com/groundnote/groundnote/issues/538)
+  (see [How the runners reach the service](#linux-with-systemd)).
 
 ### Way back
 

@@ -10,8 +10,11 @@
 # LOGNAME, LANG, TMPDIR and SHELL on (src/extraction/claude-cli.ts, CHILD_ENV). Linux only (GNU stat).
 #
 # The runners discard the stderr of this script (claude-cli.ts, stdio "ignore"): its messages never reach the journal,
-# a failure shows there only as a failed call. To read them, start it by hand as a runner user:
-#   sudo -u groundnote-runner -H /usr/local/lib/groundnote/claude-with-token --version
+# a failure shows there only as a failed call. To read them, start it by hand with the user, group and HOME of a runner
+# unit, as in check 1 of examples/runner/README.md:
+#   sudo systemd-run --wait --pipe --quiet -p User=groundnote-runner -p SupplementaryGroups=groundnote-claude \
+#     -p StateDirectory=groundnote-runner -p StateDirectoryMode=0700 -E HOME=/var/lib/groundnote-runner \
+#     /usr/local/lib/groundnote/claude-with-token --version
 # Never add `set -x` or an echo of the token.
 set -eu
 

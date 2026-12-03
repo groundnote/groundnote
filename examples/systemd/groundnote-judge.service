@@ -32,7 +32,8 @@ LoadCredential=judge.token:/etc/groundnote/judge.token
 Environment=HOME=/var/lib/groundnote-judge
 Environment=GROUNDNOTE_CLAUDE=/usr/local/lib/groundnote/claude-with-token
 Environment=GROUNDNOTE_URL=https://groundnote.example.org
-Environment=GROUNDNOTE_TOKEN_FILE=%d/judge.token
+# Fixed path instead of %d, as in groundnote-runner.service; it holds the unit's file name.
+Environment=GROUNDNOTE_TOKEN_FILE=/run/credentials/groundnote-judge.service/judge.token
 ExecStart=/opt/groundnote-runner/bin/groundnote-judge-runner sales
 
 # Hardening as in groundnote-runner.service; the reasons stand there.

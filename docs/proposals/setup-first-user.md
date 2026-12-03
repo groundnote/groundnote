@@ -157,16 +157,20 @@ Einheiten (Vertrag, Owner je Datei):
 | `/etc/groundnote/claude-token` (root:`groundnote-claude`, 0440) | das Token aus `claude setup-token` | der Nutzer, von Hand; `groundnote setup` schreibt diese Datei nie; bei O2 = A stattdessen `EnvironmentFile=/etc/groundnote/claude-token.env` (root, 0600) mit `CLAUDE_CODE_OAUTH_TOKEN=…`, ebenfalls nur von Hand |
 | `/usr/local/lib/groundnote/claude-with-token` (root, 0755) | das Startskript oben, Pfade fest, ruft `/opt/groundnote-runner/bin/claude` | Beispiel aus PR 4, vom Betreiber unverändert kopiert |
 | `/opt/groundnote-runner` (root, 0755) | npm-Präfix mit `groundnote@<Dienstversion>` und `@anthropic-ai/claude-code@<Version>`; eigenes Präfix, weil das Paket auch ein `groundnote` mitbringt, das die Dienst-CLI in `/usr/local/bin` verdecken würde | der Betreiber |
-| `/etc/groundnote/runner.token`, `judge.token` (root:root, 0600) | Ausgabe von `grants add --kind service --rights extract` bzw. `judge`; systemd reicht jedes nur an seine Einheit (`LoadCredential=`, `GROUNDNOTE_TOKEN_FILE=%d/…`) | `groundnote setup` (O4 B) oder der Betreiber |
+| `/etc/groundnote/runner.token`, `judge.token` (root:root, 0600) | Ausgabe von `grants add --kind service --rights extract` bzw. `judge`; systemd reicht jedes nur an seine Einheit (`LoadCredential=`, `GROUNDNOTE_TOKEN_FILE=/run/credentials/<Einheit>.service/…`; fester Pfad statt `%d`, weil `%d` erst systemd 251 kennt) | `groundnote setup` (O4 B) oder der Betreiber |
 | `groundnote-runner.service` + `.timer` | `Type=oneshot`, `User=groundnote-runner`, `SupplementaryGroups=groundnote-claude`, `UMask=0077`, `StateDirectory=groundnote-runner`, `Environment=HOME=/var/lib/groundnote-runner`, `GROUNDNOTE_CLAUDE=/usr/local/lib/groundnote/claude-with-token`, `GROUNDNOTE_URL=https://<öffentliche Adresse>`, `LoadCredential=runner.token:/etc/groundnote/runner.token`, `ExecStart=/opt/groundnote-runner/bin/groundnote-runner …`, Härtung; Timer `OnCalendar=*:0/5`, `Persistent=true` | Beispiel aus PR 4, unverändert kopiert |
 | `groundnote-judge.service` + `.timer` | wie oben mit eigenem Nutzer `groundnote-judge`, eigenem `StateDirectory` und `judge.token`; Timer `OnCalendar=*-*-* 04:30:00 Europe/Berlin`, `RandomizedDelaySec=15min` | Beispiel aus PR 4 |
 
 `GROUNDNOTE_URL` ist die öffentliche HTTPS-Adresse wie bei einem Läufer auf einer anderen Maschine, kein Loopback-Port
 (geändert nach Befund B1 in PR 4): Ein Port auf `127.0.0.1` kann in einer Lücke (Neustart, Upgrade, Boot) von jedem
-lokalen Nutzer belegt werden, der dann das Grant-Token erhält und dem Läufer eigene Prompts unterschiebt; über TLS ist
-die Gegenstelle belegt. Die Läufer senden nur das Grant-Token als Bearer, kein Access-Service-Token
-(`src/extraction/http-jobs.ts:19`, `judge-runner.ts:49`); welche Access-Policy diese Anfragen zu `/v1/*` durchlässt,
-beschreiben die Anleitungen noch nicht (§7).
+lokalen Nutzer belegt werden, der dann das Grant-Token erhält und dem Läufer eigene Prompts unterschiebt. TLS belegt nur
+den Endpunkt, der TLS für die Adresse beendet (Edge oder Proxy), nicht den Dienst dahinter. Die Läufer senden nur das
+Grant-Token als Bearer, kein Access-Service-Token (`src/extraction/http-jobs.ts:19`, `judge-runner.ts:49`); hinter
+Cloudflare Access laufen sie deshalb bis [#538](https://github.com/groundnote/groundnote/issues/538) nicht.
+
+Mindestversion der Einheiten ist systemd 250: `LoadCredential=` gibt es ab 247, `ProcSubset=pid` zusammen mit
+`ProtectKernelTunables=yes` und `ProtectKernelLogs=yes` ab 250, `%d` erst ab 251
+([systemd-NEWS](https://github.com/systemd/systemd/blob/main/NEWS), abgerufen 2026-12-04).
 
 `HOME` muss schreibbar sein: Der Läufer-Nutzer ist ein Systemnutzer ohne eigenes Verzeichnis, und `claude` bekommt `HOME`
 durchgereicht (`claude-cli.ts:56`). **Vermutung, nicht belegt:** `claude` schreibt auch mit `--no-session-persistence`
@@ -352,8 +356,8 @@ und bezahlt der Erstnutzer den Server selbst.
 - Was `claude` mit `--no-session-persistence` und echtem Token in `~/.claude.json` und `~/.claude/` ablegt (Vermutung in
   §2.3). Im Container von PR 4 legte `claude -p` 2.1.336 mit ungültigem Token beide an; der Lauf mit echtem Token ist
   P-7125.
-- Welche Cloudflare-Access-Policy die Bearer-Anfragen der Läufer zu `/v1/extraction/jobs/*` und
-  `/v1/approval/*/sample/*` durchlässt; die Anleitungen nennen nur die Bypass-Policy für `/v1/events/*`.
+- Wie die Läufer hinter Cloudflare Access `/v1/extraction/jobs/*` und `/v1/approval/*/sample/*` erreichen: offen in
+  [#538](https://github.com/groundnote/groundnote/issues/538) (Access-Service-Token).
 - Offizieller unbeaufsichtigter Graph-Betrieb über die 90-Tage-Regel hinaus (nur Weg (a)); ob externe Weiterleitung im
   Tenant erlaubt ist. Was für Routinen und Connectoren nicht belegt ist, steht in [channel-interface.md](channel-interface.md) §8.
 - Dass claude.ai eine Tailnet-Adresse nicht erreicht (folgt aus Q10, ist aber nicht eigens belegt); eigene Domain bei Funnel.
