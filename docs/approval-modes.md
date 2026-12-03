@@ -299,6 +299,13 @@ pattern scan of the source text (S) in every mode, so its doubts and `attachment
 warning names the classes only, because those are what a configuration turns into adoption; `groundnote doctor` warns with
 `approval-participants` and names scope and classes. Keep those classes on `review` where participants are listed.
 
+**Mediated sources (threat model FE22, D494).** A source an agent or a person sent itself (`source_store`, a person's
+`POST /v1/sources`) is never internal, whatever its `sender`, date, title, participants or text claim: §4 row 0 judges it
+external with `sender-mediated` before any other row, so no internal speaker or internal sender lifts `external-sensitive`
+for it, and the sensitive classes go to approval as for any foreign mail while unremarkable statements stay automatic. It
+is no operator's own (`operator-self`, architecture.md §17.3) and no author for `two-sources` (§17.4), with another
+mediated source as little as with a feeder's.
+
 `effectivePolicy(config, scope): {mode, classes}` lives next to the schema; nothing else reads
 `approval.scopes`. The validator is `checkApproval` in `src/config/approval.ts`, applied by
 `ConfigFile.superRefine`; `approval.ts` imports nothing of the project (§14), so scope keys are
@@ -326,8 +333,9 @@ the approval channel and never in a bundle.
 
 | # | Condition | Basis id when it fails |
 |---|---|---|
-| 1 | the source is `mail` | jamie: the table below · `sender-chat` (chat, always external) · `sender-manual` (manual: `sender = "none"`) |
-| 2 | the source was stored by a `service:*` grant or a feeder (`source.feeder` `feeder:*`, slice F) | `sender-feeder-not-service` |
+| 0 | a source other than `manual` is not mediated: its owner (`source.feeder`) is `feeder:*`, `connector:*` or `service:*`, not a person grant that sent the text itself through `source_store` or `POST /v1/sources` (D494, `isMediated`); checked for every kind before rows 1–6 and the jamie table | `sender-mediated` |
+| 1 | the source is `mail` | jamie: the table below · `sender-chat` (chat, always external) · `sender-manual` (manual: `sender = "none"`, before row 0) |
+| 2 | the source was stored by a `service:*` grant or a feeder (`source.feeder` `feeder:*`, slice F) | `sender-feeder-not-service` (since D494 only a `connector:*` mail) |
 | 3 | a `source_auth` row exists | `sender-no-auth` |
 | 4 | `from` equals an address of `internal_senders`, or its domain equals a domain entry (exact, no subdomains) | `sender-not-listed` |
 | 5 | the **first** `authentication_results` value whose authserv-id (RFC 8601: the token before the first `;`, comments removed, lowercased, version ignored) is in `authserv_ids` | `sender-authserv-untrusted` |
@@ -585,7 +593,7 @@ carries no ground either.
 
 `external-sensitive` and `attachment-unreadable` read the sender of §4, so for a meeting they rest on the basis ids of its speakers table
 (`sender-jamie`, `sender-jamie-no-participants`, `sender-jamie-quote-unlocated`, `sender-jamie-speaker-missing`, `-unmatched`, `-ambiguous`,
-`-no-address`, `-not-listed`; internal: `sender-jamie-internal`); a chat always counts as external (`sender-chat`).
+`-no-address`, `-not-listed`; internal: `sender-jamie-internal`); a chat always counts as external (`sender-chat`); a mediated source of any kind is external before these rows (`sender-mediated`, §4 row 0, D494).
 
 ### 5.5 Outward reasons (`ProposalCreated.reasons`, pages, read routes)
 
@@ -996,7 +1004,7 @@ of a short PIN could be brute-forced.
 | `src/config/approval.ts` | `ApprovalConfig`, `MODES`, `SENSITIVE_CLASSES`, `MANDATORY_EXCEPTIONS`, `effectivePolicy` | — |
 | `src/decision/policy/ruleset.ts` | `RULESET`, `RULESET_SHA256`, pattern and keyword tables, normalizer | only `src/text/skeleton.ts`, whose folding tables it re-exports and hashes (D251) |
 | `src/decision/policy/iban.ts` · `amount.ts` · `digits.ts` · `secrets.ts` · `one-off.ts` | mod 97, amount parser, digit-run stream, secret scan, one-off anchor (r11) | ruleset |
-| `src/decision/policy/sender.ts` | §4 internal/external | config, ruleset |
+| `src/decision/policy/sender.ts` | §4 internal/external | config, ruleset, `src/domain/source-origin.ts` (`isMediated`, a leaf without imports, D494) |
 | `src/decision/policy/classify.ts` · `resolve.ts` | §5 (pure) · §2 | db (read), domain, search (duplicates), security (injection signals, combining marks), config |
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13), `src/trust/grounds.ts` and `src/config/feeders.ts` (the trust ground `operator-self`, architecture.md §17.3, V7b) |
 | `src/decision/policy/adopt.ts` · `retract.ts` | §7.2 · §8 writers | db, domain, search (`reindexRule` via db/fts); `adopt.ts` also `src/trust/asks.ts` (closes an open ask as `adopted`, architecture.md §17.6) |

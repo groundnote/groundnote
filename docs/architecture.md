@@ -1272,7 +1272,8 @@ const Head = EntryBase.extend({
   last_reviewed_at: Instant, age_days: z.number().int(),
   recheck: z.literal("still valid?").nullable(),
   source: z.object({ kind: z.enum(["jamie", "mail", "manual"]), id: z.string(), quote: z.string(),
-                     timestamp: z.string().nullable(), link: z.string().nullable() }),  // timestamp "m:ss" / "h:mm:ss"
+                     timestamp: z.string().nullable(), link: z.string().nullable(),   // timestamp "m:ss" / "h:mm:ss"
+                     mediated: z.literal(true).optional() }),  // a caller sent the text itself, absent otherwise (17.2, D494)
   speaker: z.string().nullable(), relations: z.array(Relation),
   rank: z.object({ a: z.number().nullable(), b: z.number().nullable(),
                    rrf: z.number().nullable(), reranker: z.number().min(0).max(1).nullable() }),
@@ -1334,7 +1335,7 @@ const CompactGroup = z.object({ kind: Group.shape.kind, count: z.number().int(),
   auto_adopted_refs: z.array(z.string()).min(1).max(5).optional() }); // refs whose link the approval mode adopted; absent when none
 const CompactHead = z.object({ ref, kind, status, scope, title, quote,   // quote = head.source.quote
   date, valid_from, valid_until, recheck,
-  source: z.object({ kind, id, timestamp, link }), coverage, trust });   // types as in Head
+  source: z.object({ kind, id, timestamp, link, mediated }), coverage, trust });   // types as in Head
 const CompactBundle = z.object({ head: CompactHead, groups: z.array(CompactGroup), line: z.string() });
 const RelatedEntry = EntryBase.pick({ ref: true, kind: true, date: true, title: true });
 const CompactSearchResponse = z.object({ search_id, scopes, stages,      // stages complete, as in SearchResponse
@@ -1633,8 +1634,9 @@ The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4;
 **Sources over MCP** (#530). `source_store` (operation `store_source`) and `source_known` (operation `read_source`), right
 `propose`, are served to person grants only: `AGENT_OPERATIONS` stays unchanged, so an agent grant does not see them.
 `source_store` is a narrow subset of `POST /v1/sources`: kinds `mail` and `chat` only (`jamie` and `notion` stay with their
-feeders), no `auth` (a sent one is an input error, so every source stored this way is external by
-`sender-feeder-not-service`), and no corrections: it stores as the route with `new_version=refuse`, so the same content is
+feeders), no `auth` (a sent one is an input error), a mediated origin (D494: every source stored this way is external by
+`sender-mediated` whatever its `sender`, date or text claim, is no operator's own and no author for `two-sources`, and
+carries `mediated: true` on its search head and its provenance; 17.2), and no corrections: it stores as the route with `new_version=refuse`, so the same content is
 an idempotent repeat and other content under an id the grant stored, on its source or its lane, is `409 source-conflict`,
 nothing stored; otherwise an injected "correction" under a known id would become a new version and send the rules that
 quote the old text back to a person (feeders.md §13). Corrections stay with `POST /v1/sources` and the feeders. Both surfaces store through
@@ -10792,6 +10794,16 @@ export const Trust = z.object({
 | `person` | origin `grant`, `person:*`, neither of the two |
 | `operator_self` · `two_sources` | origin `auto`, its classification has `trust` `operator-self` · `two-sources` (17.5) |
 | `policy` | origin `auto`, classification without `trust` (modes A and B) |
+
+**Mediated sources** (D494, threat model FE22). A source whose text a caller sent itself, `source_store` and a person's
+`POST /v1/sources`, is mediated: `isMediated` (`src/domain/source-origin.ts`) reads it from `source.feeder`, which version 1
+fixes, so it lasts as long as the source; only `feeder:*`, `connector:*` and `service:*` owners are not mediated (fail
+closed), and a `manual` source never is. Its statements reach no level a foreign, unconfirmed mail on a feeder could not:
+the sender rule judges it external with `sender-mediated` before any rule of its kind (approval-modes.md §4), a feeder's
+sighting of the same id lands on its lane and never names the stored text (`recordSighting`, owner only), so
+`operator-self` fails with `self-no-sighting`, and it is no author for `two-sources` (`indep-author-unknown`, also between
+two mediated sources). The answer marks it: `mediated: true` on the search head's `source` and on the provenance's `source`,
+absent otherwise; the grant id stays out of every answer.
 
 **Open conflict** of head H with a statement X of the same scope (X current, not rejected, not redacted, confirmed or
 an open proposal): (c1) a `contradicts` link between them with `valid_to IS NULL`, not rejected by a review, not

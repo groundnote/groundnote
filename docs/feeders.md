@@ -1051,7 +1051,7 @@ The standing of a link never improves here (invariant 10). A link a person rejec
 | 9 | and is in `approval.scopes.<s>.internal_participants` | `sender-jamie-speaker-not-listed` |
 | — | all hold | `sender = internal`, `sender-jamie-internal` |
 
-Chat: always external, `sender-chat`. Mail: approval-modes.md §4, condition 2 accepts `service:*` and `feeder:*`. S gains the labels of the touched
+Chat: always external, `sender-chat` (`sender-mediated` when a person stored it, D494). Mail: approval-modes.md §4, condition 2 accepts `service:*` and `feeder:*`. S gains the labels of the touched
 segments as field `speaker-label`, for the injection detector only.
 
 A label proves less than DMARC: nothing authenticates who spoke, only that the name equals a participant the provider lists with that address, and that the invitation carries the address (§9.4, threat model FE6). So the mandatory exceptions and modes stay in force.

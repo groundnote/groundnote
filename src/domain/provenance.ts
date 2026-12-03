@@ -6,7 +6,8 @@ import { chatContext } from "./quote-check.js";
 import { redactedRead } from "./redacted.js";
 import { findVisibleVersion } from "./rules.js";
 import type { Redacted } from "./schemas.js";
-import { latestSourceVersion, readSourceVersion, type VersionSegment } from "./source-read.js";
+import { isMediated } from "./source-origin.js";
+import { latestSourceVersion, readSourceVersion, sourceOwner, type VersionSegment } from "./source-read.js";
 import { formatOffset } from "./time.js";
 
 /** Seconds around the quote's `timestamp_s` that form the jamie context window (section 6.3). */
@@ -26,6 +27,8 @@ export interface ProvenanceSource {
   link: string | null;
   fulltext_sha256: string | null;
   fetched_at: string;
+  /** A caller sent the text itself (D494): `title`, `occurred_at` and `sender` are its claims. Absent otherwise. */
+  mediated?: true;
 }
 
 export interface SegmentOut {
@@ -166,7 +169,9 @@ export function provenance(
   const resting = restingOn(db, row.rule_id, row.version);
   const source = readSourceVersion(db, row.source_id, resting.version);
   const currentVersion = latestSourceVersion(db, row.source_id);
-  if (source === undefined || currentVersion === undefined) throw new Error(`source of ${row.rule_id} is missing`);
+  const owner = sourceOwner(db, row.source_id);
+  if (source === undefined || currentVersion === undefined || owner === undefined) throw new Error(`source of ${row.rule_id} is missing`);
+  const mediated = isMediated(owner);
 
   let excerpt: string | null = null;
   let segments: SegmentOut[] | null = null;
@@ -198,6 +203,7 @@ export function provenance(
         link: source.link,
         fulltext_sha256: source.fulltext_sha256,
         fetched_at: source.fetched_at,
+        ...(mediated ? { mediated: true as const } : {}),
       },
       quote: row.quote,
       timestamp_s: row.timestamp_s,
