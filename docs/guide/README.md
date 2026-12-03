@@ -16,6 +16,7 @@ the CLI runs as `docker exec groundnote groundnote …`. On a machine without Do
 | Run it in production with Docker | [Install with Docker](install-docker.md) |
 | Run it without Docker, choose hardware, encrypt the disk | [Install without Docker](install-bare-metal.md) |
 | Connect Claude, Cursor or VS Code | [Connect MCP clients](mcp-clients.md) |
+| Bring mail and chats in through a Claude connector, your own MCP server, a script or a feeder | [Connect your channels](connect-channels.md) |
 
 ## Connect sources
 
