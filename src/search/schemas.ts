@@ -100,6 +100,8 @@ export const Entry = EntryBase.extend({
   /** The link was adopted by the approval mode, no person looked at it; absent otherwise. */
   auto_adopted: z.literal(true).optional(),
   adoption: Adoption.nullable(),
+  /** A source or thread mail whose text a caller sent itself (D494); absent otherwise and for every other entry. */
+  mediated: z.literal(true).optional(),
 });
 export type Entry = z.infer<typeof Entry>;
 

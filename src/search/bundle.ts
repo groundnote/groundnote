@@ -179,6 +179,7 @@ function sourceEntry(db: Db, source: SourceRow & { kind: keyof typeof SOURCE_ENT
     link: source.link,
     ...COMPUTED,
     ...NOT_ADOPTED,
+    ...(isMediated(source) ? { mediated: true as const } : {}),
   };
 }
 

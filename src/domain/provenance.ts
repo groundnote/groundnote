@@ -59,8 +59,8 @@ export interface Provenance {
   excerpt: string | null;
   /** Jamie: the window segments; chat: the quoted span with its context; else null. */
   segments: SegmentOut[] | null;
-  /** Other mails of the same thread, oldest first. */
-  thread: (EntryBase | Redacted)[];
+  /** Other mails of the same thread, oldest first; `mediated` as on `source` (D494). */
+  thread: ((EntryBase & { mediated?: true }) | Redacted)[];
   attachments: AttachmentOut[];
   /** Why and by what the proposal was replaced (D393, D410); `null` while nothing replaced it. */
   replaced: ReplacedView | null;
@@ -92,13 +92,15 @@ interface ThreadRow {
   link: string | null;
   excerpt: string | null;
   fetched_at: string;
+  kind: "mail";
+  feeder: string;
 }
 
-function threadEntries(db: Db, source: { id: string; kind: string; thread: string | null }): (EntryBase | Redacted)[] {
+function threadEntries(db: Db, source: { id: string; kind: string; thread: string | null }): Provenance["thread"] {
   if (source.kind !== "mail" || source.thread === null) return [];
   const rows = db
     .prepare(
-      `SELECT id, title, occurred_at, link, excerpt, fetched_at FROM current_source WHERE kind = 'mail' AND thread = ? AND id <> ?
+      `SELECT id, kind, feeder, title, occurred_at, link, excerpt, fetched_at FROM current_source WHERE kind = 'mail' AND thread = ? AND id <> ?
        ORDER BY occurred_at, id`,
     )
     .all(source.thread, source.id) as ThreadRow[];
@@ -111,6 +113,7 @@ function threadEntries(db: Db, source: { id: string; kind: string; thread: strin
         title: mail.title ?? mail.id,
         excerpt: mail.excerpt,
         link: mail.link,
+        ...(isMediated(mail) ? { mediated: true as const } : {}),
       },
   );
 }

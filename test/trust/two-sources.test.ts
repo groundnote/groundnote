@@ -346,6 +346,18 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     expect(rerunTrust(mixed, "acme", context(c))).toMatchObject({ adopted: [], held: { "indep-author-unknown": 2 } });
   });
 
+  it("D494: a person's POST /v1/sources with a forged dmarc=pass is no author, so it confirms not even the operator's statement", () => {
+    const c = config();
+    // The route takes `auth` from any grant; a person's source keeps it but stays mediated (`dmarcAuthor` reads no author).
+    const forged: MailSpec = { ...KUNDE_MAIL, feeder: "person:1" };
+    const db = scope([ANNA_MAIL, forged]);
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    const other = file(db, c, forged, QUOTE_B);
+    expect(rerunTrust(db, "acme", context(c))).toMatchObject({ adopted: [], held: { "indep-author-unknown": 2 } });
+    expect([statusOf(db, own), statusOf(db, other)]).toEqual(["proposed", "proposed"]);
+    expect(nothingStored(db)).toBe(0);
+  });
+
   it("indep-external-only for two external authors of two domains (17.11 item 2); one domain is one author", () => {
     const c = config();
     const db = scope([LIEFERANT_MAIL, KUNDE_MAIL]);

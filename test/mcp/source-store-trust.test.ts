@@ -45,23 +45,28 @@ interface Mail {
   from: string;
   title: string;
   text: string;
+  thread?: string;
 }
 
 function request(mail: Mail): Record<string, unknown> {
   return {
     scope: "acme",
-    source: { kind: "mail", id: mail.id, title: mail.title, occurred_at: "2026-11-04T09:00:00Z", sender: mail.from, thread: null, link: null },
+    source: { kind: "mail", id: mail.id, title: mail.title, occurred_at: "2026-11-04T09:00:00Z", sender: mail.from, thread: mail.thread ?? null, link: null },
     text: mail.text,
     attachments: [],
   };
 }
 
-/** The mail as a built-in feeder stores it, with the `Authentication-Results` of the operator's MTA for its From domain. */
-function storeByFeeder(s: Setup, mail: Mail): void {
+/**
+ * The mail as a built-in feeder stores it, with the `Authentication-Results` of the operator's MTA for its From domain, or
+ * without (`authenticated` false): a foreign sender nothing confirmed.
+ */
+function storeByFeeder(s: Setup, mail: Mail, authenticated = true): void {
   const domain = mail.from.slice(mail.from.lastIndexOf("@") + 1);
   const raw = request(mail);
   const auth = { from: mail.from, authentication_results: [`${AUTHSERV}; dmarc=pass header.from=${domain}`] };
-  const stored = storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse({ ...raw, source: { ...(raw.source as object), auth } }), { feeder: FEEDER, now: NOW });
+  const source = authenticated ? { ...(raw.source as object), auth } : raw.source;
+  const stored = storeSource(s.f.stores.scopes.open("acme"), SourceRequest.parse({ ...raw, source }), { feeder: FEEDER, now: NOW });
   if (!stored.ok) throw new Error(stored.conflict);
 }
 
@@ -108,12 +113,16 @@ describe("source_store judged as a foreign, unconfirmed sender in mode autonomou
   ] as const)("%s: same adoption, exceptions and basis", async (_name, mail, quote, statement) => {
     const viaFeeder = await setup();
     storeByFeeder(viaFeeder, mail);
+    const viaUnconfirmed = await setup();
+    storeByFeeder(viaUnconfirmed, mail, false);
     const viaTool = await setup();
     await storeByTool(viaTool, mail);
     const fed = await propose(viaFeeder, mail, quote, statement);
+    const unconfirmed = await propose(viaUnconfirmed, mail, quote, statement);
     const mediated = await propose(viaTool, mail, quote, statement);
     expect(decided(mediated)).toEqual(decided(fed));
-    expect([fed.sender_basis, mediated.sender_basis]).toEqual(["sender-not-listed", "sender-mediated"]);
+    expect(decided(mediated)).toEqual(decided(unconfirmed));
+    expect([fed.sender_basis, unconfirmed.sender_basis, mediated.sender_basis]).toEqual(["sender-not-listed", "sender-no-auth", "sender-mediated"]);
     expect(fed.adoption).toBe(mail === PLAIN ? "auto" : "review");
   });
 
@@ -135,19 +144,36 @@ describe("source_store judged as a foreign, unconfirmed sender in mode autonomou
   });
 
   it("shows the mediated origin on provenance and search_rules, and nothing of it for a feeder's source", async () => {
+    // Each head has a reply in its thread that came the other way, so every mark belongs to its own source.
+    const thread = "mail:<s1-root@lieferant.example>";
+    const head: Mail = { ...PLAIN, thread };
+    const reply: Mail = { id: "mail:<s1-reply@lieferant.example>", from: VENDOR, title: "AW: Lieferung Haken", text: "Danke, passt so.", thread };
     const viaTool = await setup();
-    await storeByTool(viaTool, PLAIN);
-    const mediated = await propose(viaTool, PLAIN, PLAIN_QUOTE, "Schwarze Haken kommen in Kartons zu 50 Stück.");
+    await storeByTool(viaTool, head);
+    storeByFeeder(viaTool, reply);
+    const mediated = await propose(viaTool, head, PLAIN_QUOTE, "Schwarze Haken kommen in Kartons zu 50 Stück.");
     const viaFeeder = await setup();
-    storeByFeeder(viaFeeder, PLAIN);
-    const fed = await propose(viaFeeder, PLAIN, PLAIN_QUOTE, "Schwarze Haken kommen in Kartons zu 50 Stück.");
+    storeByFeeder(viaFeeder, head);
+    await storeByTool(viaFeeder, reply);
+    const fed = await propose(viaFeeder, head, PLAIN_QUOTE, "Schwarze Haken kommen in Kartons zu 50 Stück.");
 
+    interface Marked {
+      mediated?: true;
+    }
     const origin = async (s: Setup, ref: string): Promise<unknown> => {
-      const provenance = structured(await callTool(s.mcp, "provenance", { ref })) as { source: Record<string, unknown> };
-      const found = structured(await callTool(s.mcp, "search_rules", { scopes: ["acme"], text: "Kartons Haken" })) as { bundles: { head: { source: Record<string, unknown> } }[] };
-      return [provenance.source.mediated, found.bundles.map((bundle) => bundle.head.source.mediated)];
+      const provenance = structured(await callTool(s.mcp, "provenance", { ref })) as { source: Marked; thread: Marked[] };
+      const search = (detail: "full" | undefined) => callTool(s.mcp, "search_rules", { scopes: ["acme"], text: "Kartons Haken", ...(detail === undefined ? {} : { detail }) });
+      const compact = structured(await search(undefined)) as { bundles: { head: { source: Marked } }[] };
+      const full = structured(await search("full")) as { bundles: { groups: { kind: string; entries: Marked[] }[] }[] };
+      const group = (kind: string) => full.bundles.flatMap((b) => b.groups.filter((g) => g.kind === kind).flatMap((g) => g.entries.map((e) => e.mediated)));
+      return {
+        provenance: [provenance.source.mediated, provenance.thread.map((t) => t.mediated)],
+        head: compact.bundles.map((b) => b.head.source.mediated),
+        source: group("source"),
+        thread: group("thread"),
+      };
     };
-    expect(await origin(viaTool, mediated.ref)).toEqual([true, [true]]);
-    expect(await origin(viaFeeder, fed.ref)).toEqual([undefined, [undefined]]);
+    expect(await origin(viaTool, mediated.ref)).toEqual({ provenance: [true, [undefined]], head: [true], source: [true], thread: [undefined] });
+    expect(await origin(viaFeeder, fed.ref)).toEqual({ provenance: [undefined, [true]], head: [undefined], source: [undefined], thread: [true] });
   });
 });

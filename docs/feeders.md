@@ -1040,7 +1040,8 @@ The standing of a link never improves here (invariant 10). A link a person rejec
 
 | # | Condition for internal | Basis id when it fails |
 |---|---|---|
-| 1 | `source.feeder` is `feeder:*` | `sender-jamie` (D75 stands for anything a grant stored, also an import) |
+| 0 | the source is not mediated: `source.feeder` is `feeder:*`, `connector:*` or `service:*` (approval-modes.md §4 row 0, D494) | `sender-mediated` (a person grant's source, also an import) |
+| 1 | `source.feeder` is `feeder:*` | `sender-jamie` (D75 stands for anything a service grant stored) |
 | 2 | the current version has participants | `sender-jamie-no-participants` |
 | 3 | the quote is located | `sender-jamie-quote-unlocated` |
 | 4 | every touched segment has a label | `sender-jamie-speaker-missing` |
@@ -1118,7 +1119,7 @@ groundnote feeders status [--json]
 
 **Import** picks the format by extension: `.eml`, `.mbox` (`From ` lines, `>From ` unescaped), `.json` (exactly a `meetings.get` body); anything else is exit 2.
 It parses locally, then sends one `POST /v1/sources` per message with the caller's credential, waits on `Retry-After`, and goes on after a failed
-message. **An import never makes a new version:** it sends `POST /v1/sources?new_version=refuse`, so an identical repeat counts as `unchanged`, and a differing message under an id already stored for this grant, on its source or its lane, is `409 source-conflict`, that message's failure, nothing stored. Otherwise a mail with a copied `Message-ID` would become version 2 of the real one and run §13 on its rules; the principle of `duplicate-copy` (§10.4). **No `auth` from a file, ever**, so `sender-no-auth`, and a jamie import stays `sender-jamie`. Missing `Message-ID`: `import-no-message-id`, never an
+message. **An import never makes a new version:** it sends `POST /v1/sources?new_version=refuse`, so an identical repeat counts as `unchanged`, and a differing message under an id already stored for this grant, on its source or its lane, is `409 source-conflict`, that message's failure, nothing stored. Otherwise a mail with a copied `Message-ID` would become version 2 of the real one and run §13 on its rules; the principle of `duplicate-copy` (§10.4). **No `auth` from a file, ever**; with a person's credential every imported source is mediated, `sender-mediated` (D494), with a service token a mail is `sender-no-auth` and a jamie import `sender-jamie`. Missing `Message-ID`: `import-no-message-id`, never an
 invented id; a value that is no `msg-id` is `mail-id-invalid`. Attachments as in §10.3 with `external` NULL. Answer per file: `{created, unchanged, failed: [{index, code}], replaced: [{index, count}]}` (`index` from 0; `replaced`: §6.1a); exit 1 if any
 failed. Codes only, no text of the mail. Per message also: `mail-no-text` (an import reads no attachment text, so a mail without readable text stays refused), `source-invalid` before sending; `source-too-large`, `payload-too-large` or another code from the answer; `rate-limited` after five waits (each at most 300 s). A `.json` also: `meeting-locked`, `meeting-not-ready`, `transcript-blank`, `meeting-no-title`, `transcript-*`. A file that cannot be read is exit 1, `import-unreadable`.
 

@@ -78,7 +78,7 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 |---|---|---|
 | `src/config/` | env schema (`env.ts`), `groundnote.json` schema (`file.ts`, `approval.ts`), startup refusals | — |
 | `src/db/` | connection + pragmas, migration runner, `migrations/scope/*.ts`, `migrations/ops/*.ts` (SQL as exported strings), `scope-store.ts` (open, verify meta, lock, handle cache), `ops-store.ts` (grants, backup_state), `fts.ts` (`reindexRule`) | config |
-| `src/domain/` | `schemas.ts` (shared Zod), `ids.ts` (ids, refs, scope from id), `time.ts` (zone, today, age), `sources.ts`, `quote-check.ts`, `proposals.ts` (only writer of `status='proposed'`), `rules.ts` (read paths, visibility), `provenance.ts` | db, config, search |
+| `src/domain/` | `schemas.ts` (shared Zod), `ids.ts` (ids, refs, scope from id), `time.ts` (zone, today, age), `sources.ts`, `source-origin.ts` (`isMediated`, a leaf, D494), `quote-check.ts`, `proposals.ts` (only writer of `status='proposed'`), `rules.ts` (read paths, visibility), `provenance.ts` | db, config, search |
 | `src/decision/` | `decide.ts` — the person path, only writer of `rejected` and `rejected_fts`; `rejected-similar.ts`; `policy/**` — the policy path (approval-modes.md §14): `intake.ts`, `classify.ts`, `resolve.ts`, `sender.ts`, `ruleset.ts`, `adopt.ts`, `retract.ts`, `source-refresh.ts` (feeders.md §13). Together the only writers of `confirmed`/`superseded` and of `decision` rows | db, domain, search, config; `policy/**` also security |
 | `src/search/` | `schemas.ts` (search request/response), `stage-a.ts` (wires the lexical module), `lexical/` (the stage a module, `docs/search/lexical.md`), `stage.ts` (`SearchStage`), `filter.ts`, `duplicates.ts` (duplicate lookup of proposals, approval and decision), `graph-links.ts` (counted links), `bundle.ts`, `line.ts`, `excerpt.ts`, `search.ts`, `feedback.ts`; `rows.ts`, `terms.ts`, `variants.ts`, `fts-query.ts`, `stopwords.ts` are the single-index helpers | db, domain/schemas, domain/ids, domain/time, graph (read) |
 | `src/text/` | `skeleton.ts`: `skeleton()` (its steps and tables are part of the ruleset since `r9`, now `r11`, hashed through `src/decision/policy/ruleset.ts`), `nameSkeleton()` (the case-closed key of names in the graph), the look-alike and invisible-format tables, `hasMixedScript`, `hasUnusualCharacter` (D251, D256) | — |
@@ -1261,7 +1261,8 @@ const EntryBase = z.object({ ref: z.string(), kind: EntryKind, date: Instant, ti
   excerpt: z.string().nullable(), link: z.string().nullable() });
 const Entry = EntryBase.extend({                       // a group entry
   origin: z.enum(["deterministic", "proposed", "human"]),   // of the link it hangs on
-  proposed: z.boolean() });                            // proposed and not yet confirmed (graph.md G5)
+  proposed: z.boolean(),                               // proposed and not yet confirmed (graph.md G5)
+  mediated: z.literal(true).optional() });             // a source or thread mail a caller sent itself (17.2, D494)
 const PathItem = z.object({ ref: z.string(), name: z.string(), type: z.string() });
 const HeadEntity = PathItem.extend({ path: z.array(PathItem), proposed: z.boolean() });  // path root first
 
@@ -1373,8 +1374,8 @@ query.
 `{kind, id, quote, timestamp_s, link}`). `DecisionOut` = `{kind, version, decided_by, decided_at,
 reason, new_version, discard_policy}` (the identity email is shown only in the approval UI; `discard_policy` is the id
 of the discard policy whose journal names the rejection, D465, else null). `Provenance` =
-`{ref, source: {id, kind, title, occurred_at, sender, thread, link, fulltext_sha256, fetched_at},
-quote, timestamp_s, excerpt, segments, thread: Entry[], attachments: [{ref, filename, media_type,
+`{ref, source: {id, kind, title, occurred_at, sender, thread, link, fulltext_sha256, fetched_at, mediated?: true},
+quote, timestamp_s, excerpt, segments, thread: Entry[] (each with `mediated?: true`), attachments: [{ref, filename, media_type,
 size, external, text_origin, text}]}`; `excerpt` is the mail text or the jamie window
 (`[m:ss] speaker: text` lines), `segments` the window for jamie, else null.
 
@@ -10802,8 +10803,9 @@ closed), and a `manual` source never is. Its statements reach no level a foreign
 the sender rule judges it external with `sender-mediated` before any rule of its kind (approval-modes.md §4), a feeder's
 sighting of the same id lands on its lane and never names the stored text (`recordSighting`, owner only), so
 `operator-self` fails with `self-no-sighting`, and it is no author for `two-sources` (`indep-author-unknown`, also between
-two mediated sources). The answer marks it: `mediated: true` on the search head's `source` and on the provenance's `source`,
-absent otherwise; the grant id stays out of every answer.
+two mediated sources). The answer marks it: `mediated: true` on the search head's `source`, on the `source` and `thread`
+entries of a full bundle, and on the provenance's `source` and `thread` entries, absent otherwise; the grant id stays out of
+every answer. The approval page does not show it yet.
 
 **Open conflict** of head H with a statement X of the same scope (X current, not rejected, not redacted, confirmed or
 an open proposal): (c1) a `contradicts` link between them with `valid_to IS NULL`, not rejected by a review, not
