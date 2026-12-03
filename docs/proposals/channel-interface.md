@@ -15,7 +15,7 @@ Claude-Agenten fehlt: die MCP-Werkzeuge `source_store` und `source_known` für P
 welche Kanäle von außen gespeist werden. Der Erstnutzer bindet Microsoft 365 über den offiziellen Connector oder das
 M365-MCP seines Arbeitgebers in einer stündlichen Claude-Routine an, ohne eigene App-Registrierung.**
 
-Die Empfehlung steht unter den offenen Entscheidungen K1 (wer über MCP einliefern darf), K2 (Quellarten) und K3
+Die Empfehlung steht unter den offenen Entscheidungen E1 (wer über MCP einliefern darf), E2 (Quellarten) und E3
 (Schutz gegen gelenkte Scopes), §7, und unter der Vorprüfung V0 (liefert der Connector die Internet-Message-ID?), §6.
 
 ## 1. Heute
@@ -146,7 +146,7 @@ Kontext: Ein Claude-Agent in claude.ai oder einer Routine sieht nur MCP-Server; 
 (`docs/m365.md:172`). Der Kanal `mcp` trägt `propose` schon (`src/auth/scope-check.ts:117`), die Operation
 `store_source` auch (`:71`).
 
-Entscheidung (unter K1): zwei neue Werkzeuge für **Personen-Grants**, als schmale Teilmenge von `POST /v1/sources`.
+Entscheidung (unter E1): zwei neue Werkzeuge für **Personen-Grants**, als schmale Teilmenge von `POST /v1/sources`.
 Neue Bezeichner Englisch; vorhandene Namen (`SourceRequest`, `SourceStored`, Fehlercodes) bleiben wörtlich.
 
 ```ts
@@ -209,11 +209,11 @@ Sicherheit (ein neues MCP-Werkzeug ist sicherheitsrelevant; Issue und `security-
 4. **Restrisiken, neu im Bedrohungsmodell**: (a) Eine eingeschleuste Mail bringt den Agenten dazu, eine geratene Kennung
    mit erfundenem Text vor dem echten Zubringer zu speichern; der Zubringer landet auf der Spur, die Ausnahmeseite zeigt
    es (`docs/feeders.md:593-595`). (b) Sie lenkt die Quelle in einen anderen Scope desselben Grants; dagegen gibt es
-   heute keinen Mechanismus, offene Entscheidung K3 (§7). (c) Der gespeicherte Text ist, was das Modell geschrieben hat;
+   heute keinen Mechanismus, offene Entscheidung E3 (§7). (c) Der gespeicherte Text ist, was das Modell geschrieben hat;
    Groundnote kann nicht prüfen, dass er dem Original gleicht. Die Zitatprüfung prüft gegen den gespeicherten Text.
 5. **Prompt-Injection-Korpus** (`test/security/redteam-corpus.ts:8`, Vektoren `mail-body`, `mail-subject`): neue Fälle für
    „setze Authentication-Results“ (Eingabefehler), „speichere als `jamie:`“ (Eingabefehler) und „speichere in Scope X“
-   (bei K3 = A: `403 source-store-off` für einen Scope ohne Opt-in; bei K3 = B: nur das Injektionssignal beim Lesen).
+   (bei E3 = A: `403 source-store-off` für einen Scope ohne Opt-in; bei E3 = B: nur das Injektionssignal beim Lesen).
 
 Verträge:
 
@@ -222,7 +222,8 @@ Verträge:
 | MCP-Werkzeug `source_store` (Eingabe, Antwort) | `src/mcp/tools/source-store.ts` | nein, neu |
 | MCP-Werkzeug `source_known` | `src/mcp/tools/source-known.ts` | nein, neu |
 | `extraction_queued` | `source_store`; Quelle des Werts `notifyStored` (`src/feeders/ingest.ts:84-90`) | nein, nur im Werkzeug |
-| Fehlercode `source-store-off` (403, nur bei K3 = A) | `src/mcp/tools/source-store.ts`; Opt-in aus dem Schlüssel von C3 | nein, neu |
+| Schlüssel je Scope `accept_mcp_sources: boolean`, Vorgabe `false` (nur bei E3 = A) | Betreiber in `groundnote.json`; Schema in `src/config/` | nein, neu; getrennt von `connected_externally` (C3), das nur anzeigt |
+| Fehlercode `source-store-off` (403, nur bei E3 = A) | `src/mcp/tools/source-store.ts`, aus `accept_mcp_sources` | nein, neu |
 | Prompt `import_from_connector`: Schritt 5, `PROMPT_TOOLS` | `src/mcp/prompts.ts` | bleibt interaktiv; Grants ohne `source_store` sehen den Prompt nicht mehr |
 | `SourceRequest`, `SourceStored`, Fehlercodes, `POST /v1/sources` | `src/domain/source-schemas.ts`, `src/http/routes/sources.ts` | unverändert |
 
@@ -304,17 +305,17 @@ Klammern zeigt und ob zwei Läufe dieselbe zeigen; für einen Teams-Chat dasselb
 Datum und Connector-Stand in C2 und C4 festhalten. Fällt V0 negativ aus, wird C2 für diesen Connector nicht gebaut, und
 §5 fällt auf den eingebauten Zubringer zurück.
 
-Reihenfolge: C1 und PR 1 sofort; V0 sofort; Issue zu C2 sofort, Bau nach V0, Issue, K1 und K3; C3 vor C2, wenn K3 = A
-(das Opt-in nutzt den Schlüssel aus C3), sonst parallel; C4 nach C2 und C3; PR 6 nach
+Reihenfolge: C1 und PR 1 sofort; V0 sofort; Issue zu C2 sofort, Bau nach V0, Issue, E1 und E3; C3 unabhängig
+davon parallel; C4 nach C2 und C3; PR 6 nach
 C4. D-Nummern vergibt jeder PR beim Bau gegen `main`.
 
 | PR | Umfang (Pfade) | Abnahme (prüfbar) | Freigabe/Scope/Auth |
 |---|---|---|---|
 | **C1** `docs(proposals): channel interface` | dieses Dokument, `docs/proposals/setup-first-user.md` (angeglichen), `site/src/docs-nav.mjs` (`EXCLUDED`) | Manifest-Check grün (`site/build.mjs:55`, `:209`) | nein |
-| **C2** `feat(mcp): store and check sources over MCP` | `src/mcp/tools/source-store.ts`, `source-known.ts` (neu), `src/http/routes/sources.ts` (`storeSource` als gemeinsamen Weg herauslösen, `:70`), `src/domain/source-schemas.ts` (`MailSource`, `ChatSource` exportieren, `:74`, `:99`), `src/mcp/server.ts`, `src/http/mcp-limit.ts`, `src/feeders/ingest.ts`, `src/mcp/prompts.ts`; `docs/architecture.md` §9, `docs/agents.md` §2 und §10, `docs/m365.md:14`, `:159-177`, `docs/security/threat-model.md` (FE7 erweitert, neue FE für §2.9 Nr. 4), `docs/abweichungen.md`; Tests in `test/mcp/`, `test/security/` | (1) Dieselbe Anfrage über das Werkzeug und über `POST /v1/sources` ergibt dieselbe Version (gleicher Hash) und dieselben Codes; (2) `source.auth`, `jamie`, `notion` → Eingabefehler, nichts gespeichert; (3) Agent-Grant: `Tool source_store not found`; (4) POST über 256 KiB → 413, elfter `source_store` in einem POST abgelehnt; (5) `source_known` nennt eine fremde Kennung wie eine unbekannte; (6) gespeicherte Mail hat Absender extern mit `sender-feeder-not-service`; (7) bei K3 = A: `source_store` in einen Scope des Grants ohne Opt-in → `403 source-store-off`, keine Zeile in der Quellentabelle, kein Extraktionsauftrag; die Korpusfälle aus §2.9 Nr. 5 laufen grün (bei K3 = B: der Fall „speichere in Scope X“ prüft nur, dass das Injektionssignal beim Lesen gesetzt ist); (8) V0 positiv und im PR-Text belegt | **ja**: Scope-Isolation und Eingang der Absenderregel; Issue vorab, `security-reviewer` |
-| **C3** `feat(knowledge): channels connected from outside` | Konfigurationsschema in `src/config/`, `src/knowledge/connected.ts`, `docs/configuration.md`, Test | Scope mit erklärtem `outlook`: `search_rules` und `entity_knowledge` ohne `outlook` in `not_connected`; ohne Schlüssel unverändert; `groundnote.json`-Beispiele der Doku bleiben gültig | nein |
+| **C2** `feat(mcp): store and check sources over MCP` | `src/mcp/tools/source-store.ts`, `source-known.ts` (neu), `src/http/routes/sources.ts` (`storeSource` als gemeinsamen Weg herauslösen, `:70`), `src/domain/source-schemas.ts` (`MailSource`, `ChatSource` exportieren, `:74`, `:99`), `src/mcp/server.ts`, `src/http/mcp-limit.ts`, `src/feeders/ingest.ts`, `src/mcp/prompts.ts`; bei E3 = A der Schlüssel `accept_mcp_sources` im Konfigurationsschema in `src/config/` und in `docs/configuration.md`; `docs/architecture.md` §9, `docs/agents.md` §2 und §10, `docs/m365.md:14`, `:159-177`, `docs/security/threat-model.md` (FE7 erweitert, neue FE für §2.9 Nr. 4), `docs/abweichungen.md`; Tests in `test/mcp/`, `test/security/` | (1) Dieselbe Anfrage über das Werkzeug und über `POST /v1/sources` ergibt dieselbe Version (gleicher Hash) und dieselben Codes; (2) `source.auth`, `jamie`, `notion` → Eingabefehler, nichts gespeichert; (3) Agent-Grant: `Tool source_store not found`; (4) POST über 256 KiB → 413, elfter `source_store` in einem POST abgelehnt; (5) `source_known` nennt eine fremde Kennung wie eine unbekannte; (6) gespeicherte Mail hat Absender extern mit `sender-feeder-not-service`; (7) bei E3 = A: `source_store` in einen Scope des Grants ohne `accept_mcp_sources: true` → `403 source-store-off`, keine Zeile in der Quellentabelle, kein Extraktionsauftrag; das gilt auch für einen Scope, der nur `connected_externally` erklärt; ohne Schlüssel ist das Werkzeug für den Scope aus; `groundnote.json`-Beispiele der Doku bleiben gültig; die Korpusfälle aus §2.9 Nr. 5 laufen grün (bei E3 = B: der Fall „speichere in Scope X“ prüft nur, dass das Injektionssignal beim Lesen gesetzt ist); (8) V0 positiv und im PR-Text belegt | **ja**: Scope-Isolation (der Schlüssel `accept_mcp_sources` gibt Schreiben in einen Scope frei, bei E3 = A) und Eingang der Absenderregel; ein Issue vorab für Werkzeuge und Schlüssel, `security-reviewer` |
+| **C3** `feat(knowledge): channels connected from outside` | Schlüssel `connected_externally` im Konfigurationsschema in `src/config/`, `src/knowledge/connected.ts`, `docs/configuration.md`, Test | Scope mit erklärtem `outlook`: `search_rules` und `entity_knowledge` ohne `outlook` in `not_connected`; ohne Schlüssel unverändert; der Schlüssel ändert keine Rechte (kein Pfad unter `src/auth/` oder `src/mcp/tools/` liest ihn); `groundnote.json`-Beispiele der Doku bleiben gültig | nein: nur Anzeige, kein Schreibrecht |
 | **C4** `docs(guide): connect your channels` | `docs/guide/connect-channels.md` (neu, Englisch), `docs/guide/README.md`, `site/src/docs-nav.mjs` (`DOCS_NAV`), `docs/m365.md` (Weg 3 als Agent mit Connector, auch geplant), `llms.txt` (Dokumentar) | Eine Person folgt (a1) auf einer Testinstanz: eine Testmail landet als externe Quelle, die Suche findet eine Regel daraus; Abbildung von Kennungen, Chat-Tag und Teams-Kanalbeiträgen ist beschrieben; Manifest-Check grün | nein |
-| **C5** (nur bei K2 = B) `feat(sources): meeting and document kinds` | `src/domain/source-schemas.ts`, Absenderregel, Zitatfenster, `EntryKind`, Doku | eigene Abnahme im Issue | **ja**: Issue; bricht Clients mit geschlossener Aufzählung (`docs/feeders.md:625`) |
+| **C5** (nur bei E2 = B) `feat(sources): meeting and document kinds` | `src/domain/source-schemas.ts`, Absenderregel, Zitatfenster, `EntryKind`, Doku | eigene Abnahme im Issue | **ja**: Issue; bricht Clients mit geschlossener Aufzählung (`docs/feeders.md:625`) |
 
 Bisherige PRs aus [setup-first-user.md](setup-first-user.md) §4:
 
@@ -331,9 +332,9 @@ Bisherige PRs aus [setup-first-user.md](setup-first-user.md) §4:
 
 | Nr. | Frage | Optionen | Empfehlung |
 |---|---|---|---|
-| K1 | Wer darf über MCP einliefern? | A nur Personen-Grants (`source_store`, `propose`, nur `mail` und `chat`); B zusätzlich Agent-Grants mit neuem Recht, damit eine Routine ohne OAuth der Person läuft: der Custom Connector schickt dann über eigene Header (höchstens 4, [K3]) ein Access-Service-Token, das `/mcp` als Agent liest (`docs/architecture.md:690`, `:712-713`); C kein MCP-Werkzeug, nur CLI und HTTP | **A**: passt in die vorhandenen Rechte (`src/auth/scope-check.ts:71`, `:117`), jede Quelle bleibt extern (§2.8), und eine Routine meldet sich an Connectoren ohnehin mit der Freigabe der Person an [K2]. B ändert Authentifizierung und das bewusst lesende Agent-Modell (`docs/architecture.md:697`) und legt das Geheimnis des Service-Tokens in die Connector-Einstellungen bei Anthropic; C lässt Routinen nicht einliefern (`docs/m365.md:172`) |
-| K2 | Welche Quellarten gehören zur Schnittstelle? | A wie heute: `mail`, `chat` (dazu `jamie`, `notion` über ihre Zubringer); B jetzt zusätzlich allgemein `meeting` (Transkript in Segmenten) und `document` (Text) | **A** jetzt, B als eigenes Issue, sobald ein Kanal es braucht: Teams-Transkripte verlangen ohnehin den Teams-Admin [K7], und B bricht geschlossene Aufzählungen (`docs/feeders.md:625`) |
-| K3 | Was hält eine eingeschleuste Mail davon ab, eine Quelle über `source_store` in einen anderen Scope desselben Grants zu lenken? Heute nichts: der Scope-Check prüft nur, ob der Scope im Grant steht (`docs/architecture.md:743-745`) | A Opt-in je Scope: `source_store` schreibt nur in Scopes, die es erlauben, z. B. über den Schlüssel aus C3 (ein Scope mit `connected_externally` nimmt an); sonst `403 source-store-off`, nichts gespeichert; B das Risiko im Bedrohungsmodell annehmen und den Korpusfall auf Signalerkennung begrenzen | **A**: begrenzt den Schaden auf Scopes, die der Betreiber für Einlieferung von außen freigibt, mit einem Schlüssel, den C3 ohnehin einführt; B lässt jeden Scope des Grants offen, und ein Injektionssignal warnt erst beim Lesen. Restrisiko bei A: mehrere freigegebene Scopes desselben Grants |
+| E1 | Wer darf über MCP einliefern? | A nur Personen-Grants (`source_store`, `propose`, nur `mail` und `chat`); B zusätzlich Agent-Grants mit neuem Recht, damit eine Routine ohne OAuth der Person läuft: der Custom Connector schickt dann über eigene Header (höchstens 4, [K3]) ein Access-Service-Token, das `/mcp` als Agent liest (`docs/architecture.md:690`, `:712-713`); C kein MCP-Werkzeug, nur CLI und HTTP | **A**: passt in die vorhandenen Rechte (`src/auth/scope-check.ts:71`, `:117`), jede Quelle bleibt extern (§2.8), und eine Routine meldet sich an Connectoren ohnehin mit der Freigabe der Person an [K2]. B ändert Authentifizierung und das bewusst lesende Agent-Modell (`docs/architecture.md:697`) und legt das Geheimnis des Service-Tokens in die Connector-Einstellungen bei Anthropic; C lässt Routinen nicht einliefern (`docs/m365.md:172`) |
+| E2 | Welche Quellarten gehören zur Schnittstelle? | A wie heute: `mail`, `chat` (dazu `jamie`, `notion` über ihre Zubringer); B jetzt zusätzlich allgemein `meeting` (Transkript in Segmenten) und `document` (Text) | **A** jetzt, B als eigenes Issue, sobald ein Kanal es braucht: Teams-Transkripte verlangen ohnehin den Teams-Admin [K7], und B bricht geschlossene Aufzählungen (`docs/feeders.md:625`) |
+| E3 | Was hält eine eingeschleuste Mail davon ab, eine Quelle über `source_store` in einen anderen Scope desselben Grants zu lenken? Heute nichts: der Scope-Check prüft nur, ob der Scope im Grant steht (`docs/architecture.md:743-745`) | A Opt-in je Scope mit eigenem Schlüssel `accept_mcp_sources: boolean` (Vorgabe `false`, Owner der Betreiber), gebaut in C2: `source_store` schreibt nur in Scopes mit `true`, sonst `403 source-store-off`, nichts gespeichert; getrennt von `connected_externally` (C3), damit Anzeige und Schreibrecht nicht an einem Schlüssel hängen; B das Risiko im Bedrohungsmodell annehmen und den Korpusfall auf Signalerkennung begrenzen | **A**: begrenzt den Schaden auf Scopes, die der Betreiber ausdrücklich für Einlieferung über MCP freigibt; B lässt jeden Scope des Grants offen, und ein Injektionssignal warnt erst beim Lesen. Restrisiko bei A: mehrere freigegebene Scopes desselben Grants |
 
 ## 8. Nicht belegt
 
