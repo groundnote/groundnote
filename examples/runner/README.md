@@ -9,8 +9,9 @@ runner does. A crash leaves the lease to run out; the server then counts a trans
 the job out again later.
 
 - **Grant:** a service grant with the right `extract` and the scopes it serves, nothing else.
-- **Cost:** a subscription has no price per call, so `cost_usd` is `null` and nothing counts against
-  `extraction_usd_month`; the token limit of each claim still holds.
+- **Cost:** a subscription has no price per call, so the runner reports `cost_usd: null` and the server books the
+  configured or built-in list price of the model against `extraction_usd_month` (`src/extraction/service.ts`); the
+  token limit of each claim holds as well. The list price is a measure for the cap, not what the subscription is billed.
 - **Data terms:** a subscription has other data terms than an API with zero data retention. Settle them
   before a scope is switched on (§11).
 - **Schedule:** run it every few minutes, for example with `launchd.plist` in this directory
