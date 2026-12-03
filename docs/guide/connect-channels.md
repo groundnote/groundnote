@@ -62,7 +62,8 @@ Run it twice, in two separate conversations. Two things can fail, and they mean 
 
 **Pass:** both runs print the same ids, each in angle brackets, such as `<abc123@example.org>`.
 
-Optional comparison: open the headers of one of the two mails in Outlook and compare the `Message-ID` header with the printed id.
+Optional comparison: open the headers of one of the two mails in Outlook and compare the `Message-ID` header with the
+printed id.
 
 For Teams, ask the same for one chat: print the chat id and the message id of the first message of a day, verbatim,
 twice. Both must be identical across runs.
@@ -117,8 +118,8 @@ twice. Both must be identical across runs.
    `groundnote doctor`.
 
 3. **Know how the source is rated.** Everything stored with `source_store` comes from a person grant and carries no
-   `auth`. Its origin is **mediated** (a caller sent the text itself, as `POST /v1/sources` of a person does too): here a model read the text and wrote it again, and Groundnote cannot prove that the text
-   equals the original. Such a source is always external (sender basis `sender-mediated`, before every other row of the
+   `auth`. Its origin is **mediated** (a caller sent the text itself, as `POST /v1/sources` of a person does too):
+   here a model read the text and wrote it again, and Groundnote cannot prove that the text equals the original. Such a source is always external (sender basis `sender-mediated`, before every other row of the
    sender rule), whatever its sender, date or text claims, so it is never rated better than a mail from a stranger. It
    is no author for `two-sources`. Search heads and `provenance` mark it with `mediated: true` on `source`. Uncritical
    statements are adopted automatically in a scope whose [approval mode](approval-and-autonomy.md) allows it; anything
@@ -162,8 +163,10 @@ laptop is closed. How to create one, which plans have it and what an Owner must 
       sender by a space, then call `source_store` with scope `<scope>`, kind `mail`, id `mail:<Message-ID>`, title,
       occurred_at in UTC, sender, and the body as text. Never set `auth`. Never store a source that was already
       known, and never send a corrected version of one.
-   5. Chats, once a day: only when the time in <zone> is between 02:00 and 03:00 (with an hourly rhythm exactly one run), otherwise skip this step: take the previous calendar day in <zone>
-      (00:00 to 24:00, closed) and read every message of every chat of that day completely, in order. For each chat
+   5. Chats, once a day: only when the time in <zone> is between 04:00 and 05:00, otherwise skip this step (this hour
+      exists on every day, also when the clocks change; with an hourly rhythm it is exactly one run, a slower rhythm
+      may miss it): take the previous calendar day in <zone> (00:00 to 24:00, closed) and read every message of
+      every chat of that day completely, in order. For each chat
       build the id `chat:<chat id>:<id of the first message of that day>` (also the form for `source_known`, check it
       first), replace control characters as in step 4, and call `source_store` with kind `chat` and one segment per
       message (`start_s` in whole seconds since the first message, `speaker`, `text`). Never store a day that is not
@@ -209,8 +212,8 @@ mails and ends with `stored 0`.
 3. Ask a question that a sentence of the test mail answers. `search_rules` returns a rule from it with quote, source and
    date, if extraction is set up ([Extraction](extraction.md)); without extraction the agent proposes with
    `propose_rule`, as `extraction_queued: false` says. The `source` of that head carries `mediated: true`, so does
-   `provenance`: that proves a caller sent the text itself (`source_store` or `POST /v1/sources`), so the source counts as external. (`groundnote sources get`
-   reads only sources of the same grant and shows no sender rating.)
+   `provenance`: that proves a caller sent the text itself (`source_store` or `POST /v1/sources`), so the source
+   counts as external. (`groundnote sources get` reads only sources of the same grant and shows no sender rating.)
 4. `search_rules` for the scope no longer lists `outlook` in `not_connected`. Remove the channel from
    `connected_externally`, restart, and it reappears.
 
