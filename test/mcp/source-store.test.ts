@@ -280,12 +280,12 @@ describe("source_known", () => {
 });
 
 describe("source_store: sender rule and limits", () => {
-  it("judges a mail stored through source_store external, as stored by a person grant", async () => {
+  it("judges a mail stored through source_store external, as a mediated source (D494)", async () => {
     const s = await setup();
     await store(s.mcp, mailRequest());
     const proposed = structured(await callTool(s.mcp, "propose_rule", proposalBody({ source: { kind: "mail", id: "mail:<abc@example.org>", quote: MAIL_QUOTE }, speaker: null })));
     expect(proposed.error).toBeUndefined();
-    expect(s.f.stores.scopes.open("acme").prepare("SELECT sender, sender_basis FROM classification").all()).toEqual([{ sender: "external", sender_basis: "sender-feeder-not-service" }]);
+    expect(s.f.stores.scopes.open("acme").prepare("SELECT sender, sender_basis FROM classification").all()).toEqual([{ sender: "external", sender_basis: "sender-mediated" }]);
   });
 
   it("takes ten source_store calls in one POST and refuses eleven as a whole", async () => {

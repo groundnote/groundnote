@@ -679,7 +679,7 @@ describe("architecture", () => {
     const reached = [...closure(staticGraph, cliRoots)];
     expect(reached.filter(inDir("src/feeders")).sort()).toEqual(["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"]);
     const parsers = [...closure(staticGraph, ["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"])].filter((file) => !file.startsWith("src/feeders/"));
-    const schemaModules = /^src\/(?:config\/(?:approval|errors|feeders|file|lexical|memory\/\w+|scope-name|sealed)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
+    const schemaModules = /^src\/(?:config\/(?:approval|channels|errors|feeders|file|lexical|memory\/\w+|scope-name|sealed)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
     expect(parsers.filter((file) => !schemaModules.test(file))).toEqual([]);
     expect(CLI_ROUTES.feedersStatus).toEqual({ method: "GET", path: "/ops/feeders", channel: "ops" });
     expect(CLI_ROUTES.sourceRefresh).toEqual({ method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" });
@@ -712,7 +712,9 @@ describe("architecture", () => {
       [policy("digits")]: only(policy("ruleset")),
       [policy("one-off")]: only(policy("ruleset")),
       [policy("secrets")]: only(policy("ruleset")),
-      [policy("sender")]: only("src/config/approval.ts", policy("ruleset")),
+      // D494: the mediated origin is a leaf the sender rule, the search heads and the provenance share.
+      "src/domain/source-origin.ts": only(),
+      [policy("sender")]: only("src/config/approval.ts", "src/domain/source-origin.ts", policy("ruleset")),
       [policy("classify")]: classifyMay,
       [policy("resolve")]: only("src/config/approval.ts", "src/domain/proposals.ts", policy("classify")),
       [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts", "src/trust/asks.ts"),

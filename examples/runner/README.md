@@ -18,6 +18,9 @@ Each prints one line starting with `usage:` and exits 0. `npm error code EACCES`
 installs into the home already. `npx --package groundnote groundnote-runner …` runs a runner without a global install.
 Way back: `npm uninstall --global groundnote`.
 
+The package holds no embedder (about 145 MB installed instead of about 520 MB); the runners do not need one. The server
+with the embedder for search stages b and c runs from the Docker image ([install with Docker](../../docs/guide/install-docker.md)).
+
 For development from a checkout, `pnpm build` writes the same programs to `dist/extraction/external-main.js` and
 `dist/extraction/judge-external-main.js`; `run.sh` and `judge.sh` in this directory start them from
 `GROUNDNOTE_HOME` (default `/opt/groundnote`), as does `launchd.plist`.

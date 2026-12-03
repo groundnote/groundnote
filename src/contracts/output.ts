@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CHANNELS } from "../config/channels.js";
 import { ENTITY_ID } from "../graph/ids.js";
 import { Day, Instant, ScopeName } from "../domain/schemas.js";
 import { Trust } from "../trust/schemas.js";
@@ -39,8 +40,6 @@ export type EntryOrigin = z.infer<typeof EntryOrigin>;
 export const SOURCE_KINDS = ["jamie", "mail", "chat", "manual", "notion", "clickup"] as const;
 export const SourceKind = z.enum(SOURCE_KINDS);
 export type SourceKind = z.infer<typeof SourceKind>;
-/** What can be connected to a scope; `not_connected` names what is not. */
-export const CHANNELS = ["jamie", "outlook", "teams", "gmail", "proton", "notion", "clickup"] as const;
 export const Channel = z.enum(CHANNELS);
 export type Channel = z.infer<typeof Channel>;
 

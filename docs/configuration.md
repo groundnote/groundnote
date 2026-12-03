@@ -96,6 +96,21 @@ exceptions are never configurable ([approval-modes.md](approval-modes.md) §3). 
 fail the start. The file in the example must match your auth mode: `access` is required in
 `cloudflare-access` mode, together with an `https` `public_url`.
 
+`connected_externally` (default `[]`) in a scope entry lists the channels that scope reads through something outside
+Groundnote: a connector of the client, an MCP server of your own, a script that stores over `POST /v1/sources`. Values
+are those of `not_connected`: `jamie`, `outlook`, `teams`, `gmail`, `proton`, `notion`, `clickup`. A declared channel no
+longer appears in `not_connected` of that scope, in `search_rules`, `entity_knowledge`, `timeline`, `open_items` and
+`POST /v1/search` alike; a search over several scopes still names it while one of them neither declares nor reads it.
+The key only changes what the answers show: it grants no right, opens no write path and is read by no check of
+`src/auth/` or of an MCP tool. Declare only what really reaches the scope, since an agent takes a channel missing from
+`not_connected` as read:
+
+```json
+"scopes": [
+  { "name": "sales", "providers_allowed": ["local"], "connected_externally": ["outlook"] }
+]
+```
+
 | Variable | Meaning |
 |---|---|
 | `GROUNDNOTE_AUTH_MODE` | `cloudflare-access` or `dev-token`. No default: without it the server refuses to start. |

@@ -1,4 +1,5 @@
 import type { ApprovalConfig } from "../../config/approval.js";
+import { isMediated } from "../../domain/source-origin.js";
 
 /**
  * Internal or external sender of a source (docs/approval-modes.md §4). A mail is internal only when
@@ -6,6 +7,7 @@ import type { ApprovalConfig } from "../../config/approval.js";
  * `Authentication-Results` value from a trusted authserv-id says `dmarc=pass` for the From domain.
  * A meeting is internal only when a feeder stored it and every segment the quote touches has a
  * listed speaker (docs/feeders.md §14), read from the source and never from the agent's `speaker`.
+ * A mediated source (`source_store`, a person's `POST /v1/sources`, D494) is external whatever it claims.
  * Everything else is external or `none` (manual), with the first failing basis id.
  */
 
@@ -25,6 +27,7 @@ export type SenderBasis =
   | "sender-chat"
   | "sender-notion"
   | "sender-manual"
+  | "sender-mediated"
   | "sender-feeder-not-service"
   | "sender-no-auth"
   | "sender-not-listed"
@@ -266,6 +269,8 @@ export function dmarcAuthor(facts: Extract<SenderFacts, { kind: "mail" }>, confi
 /** §4: the sender of a source and the basis id stored as `classification.sender_basis`. */
 export function classifySender(facts: SenderFacts, config: SenderConfig | undefined): SenderVerdict {
   if (facts.kind === "manual") return { sender: "none", basis: "sender-manual" };
+  // Before every kind's own rule: what a caller wrote names its sender, date and speakers itself (threat model FE22).
+  if (isMediated(facts)) return external("sender-mediated");
   if (facts.kind === "chat") return external("sender-chat");
   if (facts.kind === "notion") return external("sender-notion");
   if (facts.kind !== "mail") return meetingVerdict(facts, config?.internalParticipants ?? []);

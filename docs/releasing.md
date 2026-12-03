@@ -163,6 +163,17 @@ The npm package `groundnote` carries the `groundnote` CLI and both runners, `gro
 ([examples/runner](../examples/runner/README.md)). It holds `dist/`, `package.json`, the READMEs, `LICENSE` and
 `NOTICE`, nothing else.
 
+The package carries no embedder. The hook `beforePacking` in [`.pnpmfile.mjs`](../.pnpmfile.mjs) drops
+`@huggingface/transformers` from the `package.json` that `pnpm pack` writes into the tarball; the `package.json` of the
+repository keeps it as an optional dependency, so the Docker image and a build from source run stages b and c. With
+the embedder, `npm install --global groundnote` took about 520 MB, CUDA binaries of `onnxruntime-node` included, and
+installed a `sharp` that the overrides of `pnpm-workspace.yaml` do not pin outside this repository; without it about
+145 MB. `publishConfig` cannot do this: pnpm overrides only entry points, `engines`, `type`, `os`, `cpu` and `libc` from
+it, never a dependency field (`PUBLISH_CONFIG_WHITELIST` in pnpm 11.10). pnpm records the checksum of `.pnpmfile.mjs`
+in `pnpm-lock.yaml`, so the Docker build copies the file as well. A server whose search uses stage b runs the Docker
+image; without the package, stage b reports `package @huggingface/transformers not installed` and search answers from
+stage a.
+
 **Before the first release** (once):
 
 1. An npm organisation `groundnote` that owns the package, with at least two maintainers from
@@ -194,8 +205,10 @@ or published:
   packs it with `pnpm pack`, takes its sha256 and uploads the tarball as the artifact `npm-package`. It never installs
   the tarball.
 - `npm-check` downloads the artifact, compares its sha256 with the one `npm-pack` handed on, and then runs
-  [`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh): only `dist/` and the metadata, installs
-  into an empty prefix without devDependencies, the CLI and both runners answer `--help` with exit 0. That install
+  [`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh): only `dist/` and the metadata, no
+  embedder package named in its `package.json`, installs into an empty prefix without devDependencies, no
+  `onnxruntime-*`, `sharp` or `@huggingface/transformers` in the install, the CLI and both runners answer `--help`
+  with exit 0. That install
   resolves the dependencies afresh and runs their lifecycle scripts, so this job has no rights beyond reading the
   repository.
 - `npm` (after `create GitHub Release` and `npm-check`, with the second approval) is the only job with

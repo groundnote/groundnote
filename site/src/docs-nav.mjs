@@ -42,6 +42,13 @@ export const DOCS_NAV = [
         summary: "Claude Code, Claude Desktop and web, Cursor and VS Code against your instance.",
         summaryDe: "Claude Code, Claude Desktop und Web, Cursor und VS Code mit deiner Instanz.",
       },
+      {
+        file: "guide/connect-channels.md",
+        label: "Connect your channels",
+        labelDe: "Kanäle anbinden",
+        summary: "Mail and chats in through a Claude connector, an MCP server of your own, a script or a feeder.",
+        summaryDe: "Mail und Chats über einen Claude-Connector, einen eigenen MCP-Server, ein Skript oder einen Zubringer hinein.",
+      },
     ],
   },
   {

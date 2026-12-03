@@ -100,6 +100,8 @@ export const Entry = EntryBase.extend({
   /** The link was adopted by the approval mode, no person looked at it; absent otherwise. */
   auto_adopted: z.literal(true).optional(),
   adoption: Adoption.nullable(),
+  /** A source or thread mail whose text a caller sent itself (D494); absent otherwise and for every other entry. */
+  mediated: z.literal(true).optional(),
 });
 export type Entry = z.infer<typeof Entry>;
 
@@ -141,6 +143,11 @@ export const Head = EntryBase.extend({
     link: z.string().nullable(),
     /** The source has a tombstone: `quote` is the marker, the statement stays (docs/redaction.md 5.6). */
     redacted: Redacted.shape.redacted.optional(),
+    /**
+     * A caller sent the source's text itself (`source_store`, D494): sender, date and speakers are its claims, and the
+     * statement is judged as from an external sender; absent for a source a feeder, connector or service stored.
+     */
+    mediated: z.literal(true).optional(),
   }),
   speaker: z.string().nullable(),
   relations: z.array(Relation),
