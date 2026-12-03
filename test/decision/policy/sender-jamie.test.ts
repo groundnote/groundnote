@@ -20,7 +20,7 @@ function facts(overrides: Partial<Meeting> = {}): SenderFacts {
 describe("classifySender: docs/feeders.md §14, each row", () => {
   it.each<[string, Partial<Meeting>, string]>([
     ["1 a grant's source, also an import", { feeder: "service:1" }, "sender-jamie"],
-    ["1 a person's grant", { feeder: "person:1" }, "sender-jamie"],
+    ["0 a person's grant: mediated (D494)", { feeder: "person:1" }, "sender-mediated"],
     ["2 no participants", { participants: [] }, "sender-jamie-no-participants"],
     ["3 quote not located", { speakers: [] }, "sender-jamie-quote-unlocated"],
     ["4 a touched segment without a label", { speakers: ["Anna", null] }, "sender-jamie-speaker-missing"],
@@ -55,7 +55,13 @@ describe("classifySender: docs/feeders.md §14, each row", () => {
     const mail = (feeder: string): SenderFacts => ({ kind: "mail", feeder, auth: null });
     expect(classifySender(mail(FEEDER), CONFIG).basis).toBe("sender-no-auth");
     expect(classifySender(mail("service:1"), CONFIG).basis).toBe("sender-no-auth");
-    expect(classifySender(mail("person:1"), CONFIG).basis).toBe("sender-feeder-not-service");
+    expect(classifySender(mail("person:1"), CONFIG).basis).toBe("sender-mediated");
+  });
+
+  it("D494: a mediated chat is external by its origin, whatever its participants and speakers claim", () => {
+    const chat = { kind: "chat", feeder: "person:1", speakers: ["Anna"], participants: [ANNA_ROW] } as const;
+    expect(classifySender(chat, CONFIG)).toEqual({ sender: "external", basis: "sender-mediated" });
+    expect(classifySender({ kind: "manual", feeder: "person:1" }, CONFIG)).toEqual({ sender: "none", basis: "sender-manual" });
   });
 });
 

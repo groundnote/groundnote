@@ -712,7 +712,9 @@ describe("architecture", () => {
       [policy("digits")]: only(policy("ruleset")),
       [policy("one-off")]: only(policy("ruleset")),
       [policy("secrets")]: only(policy("ruleset")),
-      [policy("sender")]: only("src/config/approval.ts", policy("ruleset")),
+      // D494: the mediated origin is a leaf the sender rule, the search heads and the provenance share.
+      "src/domain/source-origin.ts": only(),
+      [policy("sender")]: only("src/config/approval.ts", "src/domain/source-origin.ts", policy("ruleset")),
       [policy("classify")]: classifyMay,
       [policy("resolve")]: only("src/config/approval.ts", "src/domain/proposals.ts", policy("classify")),
       [policy("adopt")]: only("src/db/connection.ts", "src/db/fts.ts", "src/domain/ids.ts", "src/domain/release-links.ts", "src/search/lexical/options.ts", "src/trust/asks.ts"),

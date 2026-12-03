@@ -109,6 +109,7 @@ function compactBundle(bundle: Bundle, related: Map<string, RelatedEntry>, first
         timestamp: head.source.timestamp,
         link: head.source.link,
         ...(head.source.redacted === undefined ? {} : { redacted: head.source.redacted }),
+        ...(head.source.mediated === true ? { mediated: true as const } : {}),
       },
       coverage: head.coverage,
       ...(head.evidence.sources > 1 ? { evidence: head.evidence } : {}),

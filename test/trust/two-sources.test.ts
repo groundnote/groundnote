@@ -19,6 +19,8 @@ import { storeSource } from "../../src/domain/sources.js";
 import { jsonLogger } from "../../src/log.js";
 import { dismissAsk, openAsk } from "../../src/trust/asks.js";
 import { basisOf } from "../../src/trust/level.js";
+import { operatorSelf } from "../../src/trust/grounds.js";
+import { recordSighting } from "../../src/trust/sightings.js";
 import { recordSupported } from "../../src/trust/supported.js";
 import { decide } from "../../src/decision/decide.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
@@ -81,6 +83,8 @@ interface MailSpec {
   thread?: string | undefined;
   /** Sighted in the operator's Sent folder, read in this form. */
   sent?: "plain" | "html" | undefined;
+  /** The owner; the gmail feeder where absent, a `person:` grant for a mail stored through `source_store` (D494). */
+  feeder?: string | undefined;
 }
 
 const ANNA_MAIL: MailSpec = { id: MAIL_A, from: ANNA, dmarc: null, text: `${QUOTE_A}\nViele Grüße\nAnna`, sent: "plain" };
@@ -92,7 +96,14 @@ function sightSent(db: Db, mail: MailSpec, form: "plain" | "html" = "plain"): vo
 }
 
 function store(db: Db, mail: MailSpec): void {
-  const request = SourceRequest.parse({
+  const request = mailSource(mail);
+  const stored = storeSource(db, request, { feeder: mail.feeder ?? FEEDER, now: NOW });
+  if (!stored.ok) throw new Error(stored.conflict);
+  if (mail.sent !== undefined) sightSent(db, mail, mail.sent);
+}
+
+function mailSource(mail: MailSpec): SourceRequest {
+  return SourceRequest.parse({
     scope: "acme",
     source: {
       kind: "mail",
@@ -107,9 +118,6 @@ function store(db: Db, mail: MailSpec): void {
     text: mail.text,
     attachments: [],
   });
-  const stored = storeSource(db, request, { feeder: FEEDER, now: NOW });
-  if (!stored.ok) throw new Error(stored.conflict);
-  if (mail.sent !== undefined) sightSent(db, mail, mail.sent);
 }
 
 /** Files the statement through intake (no judge on that path) and records the judge's `supported` where asked. */
@@ -309,6 +317,44 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     expect(answer.adopted).toEqual([]);
     expect(answer.held[basis]).toBe(2);
     expect([statusOf(db, a), statusOf(db, b)]).toEqual(["proposed", "proposed"]);
+    expect(nothingStored(db)).toBe(0);
+  });
+
+  it("D494: mails stored through source_store confirm nothing, neither each other nor the operator's own statement", () => {
+    const c = config();
+    // What an injected mail can make an agent store: the operator's address as From, no `auth` (the tool refuses it).
+    const forged: MailSpec = { ...ANNA_MAIL, feeder: "person:1", sent: undefined };
+    const customer: MailSpec = { ...KUNDE_MAIL, feeder: "person:1", dmarc: null };
+    const db = scope([forged, customer]);
+    // The gmail feeder later finds the same id in Sent: a copy on its lane, never the Sent folder of the stored text.
+    expect(recordSighting(db, { request: mailSource(ANNA_MAIL), feeder: FEEDER, sighting: { mailbox: ANNA, folder: "sent", proof: "gmail-account", textForm: "plain" }, at: NOW })).toBe(false);
+    const a = file(db, c, forged, QUOTE_A);
+    const b = file(db, c, customer, QUOTE_B);
+    const answer = rerunTrust(db, "acme", context(c));
+    expect(answer.adopted).toEqual([]);
+    expect(answer.held["indep-author-unknown"]).toBe(2);
+    expect([statusOf(db, a), statusOf(db, b)]).toEqual(["proposed", "proposed"]);
+    expect(nothingStored(db)).toBe(0);
+    // Nor is the forged mail the operator's own (§17.3): no feeder sighted what the agent stored.
+    const self = config(["operator-self", "two-sources"]);
+    const question = { scope: "acme", ruleId: a, source: { id: MAIL_A, quote: QUOTE_A }, exceptions: [], supported: true };
+    expect(operatorSelf(db, question, { approval: self.approval, feeders: self.feeders })).toEqual({ holds: false, basis: "self-no-sighting" });
+
+    const mixed = scope([ANNA_MAIL, customer]);
+    file(mixed, c, ANNA_MAIL, QUOTE_A);
+    file(mixed, c, customer, QUOTE_B);
+    expect(rerunTrust(mixed, "acme", context(c))).toMatchObject({ adopted: [], held: { "indep-author-unknown": 2 } });
+  });
+
+  it("D494: a person's POST /v1/sources with a forged dmarc=pass is no author, so it confirms not even the operator's statement", () => {
+    const c = config();
+    // The route takes `auth` from any grant; a person's source keeps it but stays mediated (`dmarcAuthor` reads no author).
+    const forged: MailSpec = { ...KUNDE_MAIL, feeder: "person:1" };
+    const db = scope([ANNA_MAIL, forged]);
+    const own = file(db, c, ANNA_MAIL, QUOTE_A);
+    const other = file(db, c, forged, QUOTE_B);
+    expect(rerunTrust(db, "acme", context(c))).toMatchObject({ adopted: [], held: { "indep-author-unknown": 2 } });
+    expect([statusOf(db, own), statusOf(db, other)]).toEqual(["proposed", "proposed"]);
     expect(nothingStored(db)).toBe(0);
   });
 

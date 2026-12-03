@@ -4,6 +4,7 @@ import { REDACTED_TEXT } from "../db/redaction-columns.js";
 import { attachmentRef, ruleRef, sourceRef } from "../domain/ids.js";
 import { isRedacted, markOf, redactedRead, tombstoneOf } from "../domain/redacted.js";
 import type { Redacted } from "../domain/schemas.js";
+import { isMediated } from "../domain/source-origin.js";
 import { ageDays, daysBetween, formatOffset } from "../domain/time.js";
 import { entityRef } from "../graph/ids.js";
 import { pathOf } from "../graph/read.js";
@@ -71,6 +72,8 @@ interface SourceRow {
   link: string | null;
   excerpt: string | null;
   fetched_at: string;
+  /** The owner: read for `mediated` only, never shown. */
+  feeder: string;
 }
 
 interface AttachmentRow {
@@ -79,7 +82,7 @@ interface AttachmentRow {
   text: string | null;
 }
 
-const SOURCE_COLUMNS = "id, kind, title, occurred_at, thread, link, excerpt, fetched_at";
+const SOURCE_COLUMNS = "id, kind, title, occurred_at, thread, link, excerpt, fetched_at, feeder";
 
 /** The start of a mail or attachment text, so an entry never carries a whole mail. */
 export function shorten(text: string | null): string | null {
@@ -176,6 +179,7 @@ function sourceEntry(db: Db, source: SourceRow & { kind: keyof typeof SOURCE_ENT
     link: source.link,
     ...COMPUTED,
     ...NOT_ADOPTED,
+    ...(isMediated(source) ? { mediated: true as const } : {}),
   };
 }
 
@@ -325,6 +329,7 @@ export function buildBundle(db: Db, hit: HeadHit, ctx: BundleContext): Bundle {
       timestamp: row.timestamp_s === null ? null : formatOffset(row.timestamp_s),
       link: row.source_link ?? source.link,
       ...(sourceMark === undefined ? {} : { redacted: sourceMark }),
+      ...(isMediated(source) ? { mediated: true as const } : {}),
     },
     speaker: row.speaker,
     relations,
