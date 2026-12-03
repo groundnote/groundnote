@@ -165,27 +165,48 @@ The npm package `groundnote` carries the `groundnote` CLI and both runners, `gro
 
 **Before the first release** (once):
 
-1. An npm account of a maintainer with two-factor authentication; on 2026-12-03 the name `groundnote` was free
-   (`npm view groundnote` answered `E404`). npm reserves the name with the first publish.
-2. A granular access token of that account with read and write access. Before the first publish the package does not
-   exist, so the token needs all packages of the account; after it, replace it with one limited to `groundnote`. The
-   token's lifetime is limited: renew it before it expires, or the job `npm` fails with `E401`/`E403`.
+1. An npm organisation `groundnote` that owns the package, with at least two maintainers from
+   [MAINTAINERS.md](../MAINTAINERS.md) as members, each with two-factor authentication. On 2026-12-03 the name
+   `groundnote` was free (`npm view groundnote` answered `E404`); npm reserves it with the first publish.
+2. A granular access token of a member with read and write access. Before the first publish the package does not
+   exist, so the token needs all packages it may write; its lifetime is limited.
 3. In the repository, **Settings → Environments → release → Environment secrets**, add the token as `NPM_TOKEN`. An
    environment secret reaches only jobs of an approved run for a `v*` tag, never a pull request. Way back: delete the
    secret and revoke the token on npm.
 
-**In the release run** two jobs share the work. The job `npm-package` (after the tag check) builds `dist/` without the
-pnpm cache, packs it with `pnpm pack` and checks the tarball with
-[`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh): only `dist/` and the metadata, installs into
-an empty prefix without devDependencies, the CLI and both runners answer `--help` with exit 0. The install runs the
-lifecycle scripts of the dependencies, so this job has neither `id-token: write` nor the npm token. It uploads the
-tarball as the artifact `npm-package` and hands its sha256 on as a job output. The job `npm` (after
-`create GitHub Release`, with the second approval) is the only one with `id-token: write` and `NPM_TOKEN`: it downloads
-the artifact, compares its sha256 with that output and publishes exactly that tarball with
-`npm publish --provenance --access public --ignore-scripts`; it installs and runs nothing of the package. A
-pre-release (`vX.Y.Z-rc.1`) goes under the dist-tag `next`, every other version under `latest`. The provenance
-statement is signed with a Sigstore certificate issued to `release.yml` at the tag, the same way as the image's
-attestation. The job `npm package` of `ci.yml` runs the same check and `npm publish --dry-run` on every pull request.
+**After the first release** (required, once): switch to trusted publishing and retire the token.
+
+1. On npmjs.com, **Packages → groundnote → Settings → Trusted publishing**, add GitHub Actions with the organisation
+   `groundnote`, the repository `groundnote`, the workflow `release.yml` and the environment `release`. The npm
+   documentation places this setting in the settings of an existing package
+   ([Trusted publishing](https://docs.npmjs.com/trusted-publishers), read 2026-12-03); that the first publish
+   therefore needs a token is our reading, the page does not say so in a sentence. A new configuration must publish
+   successfully within two days, or it expires.
+2. In a pull request, remove `NODE_AUTH_TOKEN` from the job `npm` of `release.yml`; trusted publishing needs npm CLI
+   11.5.1 or later and Node.js 22.14.0 or later, so the job must bring such an npm.
+3. After the next release published through trusted publishing, delete the secret `NPM_TOKEN`, revoke the token on
+   npm, and under **Settings → Publishing access** select "Require two-factor authentication and disallow tokens".
+
+**In the release run** three jobs share the work, so that nothing outside the lockfile runs where the package is fixed
+or published:
+
+- `npm-pack` (after the tag check) installs only what `pnpm-lock.yaml` pins, without the pnpm cache, builds `dist/`,
+  packs it with `pnpm pack`, takes its sha256 and uploads the tarball as the artifact `npm-package`. It never installs
+  the tarball.
+- `npm-check` downloads the artifact, compares its sha256 with the one `npm-pack` handed on, and then runs
+  [`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh): only `dist/` and the metadata, installs
+  into an empty prefix without devDependencies, the CLI and both runners answer `--help` with exit 0. That install
+  resolves the dependencies afresh and runs their lifecycle scripts, so this job has no rights beyond reading the
+  repository.
+- `npm` (after `create GitHub Release` and `npm-check`, with the second approval) is the only job with
+  `id-token: write` and `NPM_TOKEN`. It downloads the artifact, compares its sha256 with the one from `npm-pack` and
+  publishes exactly that tarball with `npm publish --provenance --access public --ignore-scripts`; it installs and
+  runs nothing of the package. A pre-release (`vX.Y.Z-rc.1`) goes under the dist-tag `next`, every other version
+  under `latest`.
+
+The provenance statement is signed with a Sigstore certificate issued to `release.yml` at the tag, the same way as the
+image's attestation. The jobs `npm package (pack)` and `npm package` of `ci.yml` do the same on every pull request,
+with `npm publish --dry-run` instead of the publish.
 
 A version on npm can never be published again, also not after `npm unpublish`. If the job `npm` fails after the
 release exists, fix the cause (token, network) and rerun it with `gh run rerun <run id> --failed --repo

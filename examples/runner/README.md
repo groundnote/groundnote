@@ -12,8 +12,11 @@ groundnote-runner --help
 groundnote-judge-runner --help
 ```
 
-Each prints one line starting with `usage:` and exits 0. `npx --package groundnote groundnote-runner …` runs a runner without a global install. Way back:
-`npm uninstall --global groundnote`.
+Each prints one line starting with `usage:` and exits 0. `npm error code EACCES` means the global prefix is `/usr`
+(Node.js from the distribution or from NodeSource): instead of `sudo`, run `npm config set prefix ~/.local`, put
+`$HOME/.local/bin` on `PATH` (also in `~/.profile` and the scheduler's `PATH`) and install again; a Node.js from nvm
+installs into the home already. `npx --package groundnote groundnote-runner …` runs a runner without a global install.
+Way back: `npm uninstall --global groundnote`.
 
 For development from a checkout, `pnpm build` writes the same programs to `dist/extraction/external-main.js` and
 `dist/extraction/judge-external-main.js`; `run.sh` and `judge.sh` in this directory start them from

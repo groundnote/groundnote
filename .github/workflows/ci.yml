@@ -185,12 +185,17 @@ jobs:
       - run: pnpm check
         working-directory: site
 
-  # The npm package release.yml publishes: only dist/ and the metadata, installed from the tarball into an empty
-  # prefix without devDependencies, the CLI and both runners start with --help (docs/releasing.md, npm package).
-  package:
-    name: npm package
+  # The npm package release.yml publishes, split as there (docs/releasing.md, npm package): package-pack packs from the
+  # lockfile and lists what a release would publish; package installs that tarball, whose fresh resolution runs
+  # lifecycle scripts of dependencies, and starts the CLI and both runners with --help. No pnpm cache: main writes it,
+  # and a poisoned entry would reach the tarball.
+  package-pack:
+    name: npm package (pack)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      tarball: ${{ steps.pack.outputs.tarball }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,22 +204,63 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Pack, install and start the runners
+      - name: Pack
+        id: pack
         run: |
+          name="groundnote-$(jq -r .version package.json).tgz"
           pnpm pack --pack-destination "$RUNNER_TEMP/pack"
-          .github/scripts/check-package.sh "$RUNNER_TEMP/pack/groundnote-$(jq -r .version package.json).tgz"
+          echo "tarball=$name" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/pack/$name" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       # Without a token and without --provenance: lists what a release would publish and contacts no account.
       - name: Publish dry run
-        run: npm publish --dry-run "$RUNNER_TEMP/pack/groundnote-$(jq -r .version package.json).tgz"
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: npm publish --dry-run --ignore-scripts "$RUNNER_TEMP/pack/$TARBALL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack/
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    name: npm package
+    needs: package-pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack
+      - name: Tarball is the one package-pack packed
+        env:
+          SHA256: ${{ needs.package-pack.outputs.sha256 }}
+          TARBALL: ${{ needs.package-pack.outputs.tarball }}
+        run: |
+          if [[ ! $SHA256 =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::package-pack handed on no sha256"
+            exit 1
+          fi
+          echo "$SHA256  $RUNNER_TEMP/pack/$TARBALL" | sha256sum --strict -c -
+      - name: Install and start the runners
+        env:
+          TARBALL: ${{ needs.package-pack.outputs.tarball }}
+        run: .github/scripts/check-package.sh "$RUNNER_TEMP/pack/$TARBALL"
 
   # The one check the main branch ruleset requires: the job names above can change, this one stays.
   ci:
     name: ci
     if: always()
-    needs: [lint, typecheck, test, docker, site, package]
+    needs: [lint, typecheck, test, docker, site, package-pack, package]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

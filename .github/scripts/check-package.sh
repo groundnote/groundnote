@@ -26,8 +26,8 @@ for required in package/dist/ops/cli.js package/dist/extraction/external-main.js
 done
 
 # Installing runs the lifecycle scripts of the dependencies, as on a user's machine; with --ignore-scripts the check
-# would start a package no user gets. So this script runs only in a job without id-token and without a publish token,
-# and release.yml publishes the checked tarball from a separate job that installs nothing.
+# would start a package no user gets. Those scripts can rewrite files and job outputs, so this script runs only after
+# the tarball's sha256 is fixed and only in a job without id-token and without a publish token.
 # A fresh prefix, never the user's global one; an install from a tarball never brings devDependencies, so a runner
 # that loads one fails to start below.
 prefix="$(mktemp -d)"

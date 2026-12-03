@@ -221,8 +221,17 @@ refuses the start.
    ```
 
    Expected: one line that starts with `usage:` and ends with `groundnote-runner <scope> [<scope> …]`, exit code 0.
-   `command not found` means npm's global `bin` directory is not on `PATH`: `npm prefix --global` names the
-   directory, the command lies in its `bin`. Way back: `npm uninstall --global groundnote`.
+   `npm error code EACCES` means the global prefix is `/usr`, as with Node.js from the distribution or from
+   NodeSource. Do not use `sudo`; install into the runner user's home instead, then repeat the two commands:
+
+   ```sh
+   npm config set prefix ~/.local
+   export PATH="$HOME/.local/bin:$PATH"   # also in the user's ~/.profile, and in the service's PATH
+   ```
+
+   A Node.js from nvm installs into the home already. `command not found` means npm's global `bin` directory is not on
+   `PATH`: `npm prefix --global` names the directory, the command lies in its `bin`. Way back:
+   `npm uninstall --global groundnote`.
 
 5. Run one tick. `GROUNDNOTE_URL` is the public address of your instance, and the last arguments are the scope
    names to serve. One tick claims up to `GROUNDNOTE_LIMIT` jobs (default 2, at most 10) and ends.
