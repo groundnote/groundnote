@@ -195,8 +195,10 @@ describe("source_store: accept_mcp_sources", () => {
 
   it("is read only by src/config and the source_store tool", () => {
     const root = join(import.meta.dirname, "../../src");
+    // Every form counts (`.key`, `?.key`, `["key"]`, `{ key }`, `key:`); only comments, which name it, are left out.
+    const code = (file: string): string => readFileSync(join(root, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
     const readers = readdirSync(root, { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".ts") && /[.?]accept_mcp_sources\b|\baccept_mcp_sources\s*:/.test(readFileSync(join(root, file), "utf8")))
+      .filter((file) => file.endsWith(".ts") && /\baccept_mcp_sources\b/.test(code(file)))
       .sort();
     expect(readers).toEqual(["config/file.ts", "mcp/tools/source-store.ts"]);
   });
