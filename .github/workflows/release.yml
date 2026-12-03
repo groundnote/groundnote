@@ -6,7 +6,8 @@ name: Release image
 # provenance attestation of its index digest (skipped only on a private repository, then
 # marked by attestation.txt), then creates the
 # GitHub Release with the notes from CHANGELOG.md and the image index digest,
-# which it also attaches as image-digest.txt. See docs/releasing.md.
+# which it also attaches as image-digest.txt, and last publishes the npm package with
+# provenance. See docs/releasing.md.
 # Publishes only for version tags (v*); a manual run must select a tag as ref, a
 # branch run is skipped.
 on:
@@ -192,3 +193,124 @@ jobs:
           case "$version" in *-*) prerelease=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Groundnote $version" --notes-file release-notes.md "${prerelease[@]}" image-digest.txt "${attestation[@]}"
+
+  # The CLI and both runners as the npm package `groundnote`, so a server installs them without a checkout
+  # (docs/releasing.md, npm package). Three jobs: npm-pack packs from the lockfile and fixes the sha256 before anything
+  # outside the lockfile runs; npm-check installs that tarball, whose fresh resolution runs lifecycle scripts of
+  # dependencies, without any right; npm publishes the tarball with that sha256 and runs nothing.
+  npm-pack:
+    name: pack npm package
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      # Handed to npm-check and npm outside the artifact, so a changed artifact is never checked or published.
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No pnpm cache: every ci run on main writes it, so a poisoned package there would be published with a genuine
+      # provenance, as for the image (no-cache above).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # No install of the tarball here: only what the lockfile pins has run before the sha256 is taken.
+      - name: Pack
+        id: pack
+        run: |
+          tarball="$RUNNER_TEMP/pack/groundnote-${GITHUB_REF_NAME#v}.tgz"
+          pnpm pack --pack-destination "$RUNNER_TEMP/pack"
+          echo "sha256=$(sha256sum "$tarball" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack/
+          if-no-files-found: error
+          retention-days: 7
+
+  npm-check:
+    name: check npm package
+    needs: npm-pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack
+      - name: Tarball is the one npm-pack packed
+        env:
+          SHA256: ${{ needs.npm-pack.outputs.sha256 }}
+        run: |
+          tarball="$RUNNER_TEMP/pack/groundnote-${GITHUB_REF_NAME#v}.tgz"
+          # An empty or malformed output would be a line sha256sum skips; only 64 hex digits are compared.
+          if [[ ! $SHA256 =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::npm-pack handed on no sha256"
+            exit 1
+          fi
+          echo "$SHA256  $tarball" | sha256sum --strict -c -
+      - name: Install and start the runners
+        run: .github/scripts/check-package.sh "$RUNNER_TEMP/pack/groundnote-${GITHUB_REF_NAME#v}.tgz"
+
+  # Last, after the release exists: a version on npm cannot be published twice. The only job with id-token and the npm
+  # token; it installs and runs nothing of the package or its dependencies.
+  npm:
+    name: publish npm package
+    needs: [npm-pack, npm-check, github-release]
+    # NPM_TOKEN is a secret of this environment, so only an approved run for a v* tag can read it; the run asks for
+    # approval a second time here.
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # OIDC token for the Sigstore certificate of the npm provenance statement
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .nvmrc
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/pack
+      - name: Tarball is the one npm-pack packed
+        env:
+          SHA256: ${{ needs.npm-pack.outputs.sha256 }}
+        run: |
+          tarball="$RUNNER_TEMP/pack/groundnote-${GITHUB_REF_NAME#v}.tgz"
+          # An empty or malformed output would be a line sha256sum skips; only 64 hex digits are compared.
+          if [[ ! $SHA256 =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::npm-pack handed on no sha256"
+            exit 1
+          fi
+          echo "$SHA256  $tarball" | sha256sum --strict -c -
+      # --ignore-scripts: nothing of the package runs here, not even a lifecycle script of its package.json.
+      - name: Publish with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # A pre-release goes under the dist-tag next, so `npm install groundnote` keeps the newest stable version.
+          tag=latest
+          case "$version" in *-*) tag=next ;; esac
+          npm publish "$RUNNER_TEMP/pack/groundnote-$version.tgz" --provenance --access public --tag "$tag" --ignore-scripts

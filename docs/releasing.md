@@ -1,6 +1,6 @@
 # Releasing
 
-How a Groundnote version gets from `main` to the image and the release page.
+How a Groundnote version gets from `main` to the image, the npm package and the release page.
 
 ## Versions
 
@@ -103,7 +103,8 @@ holds the image and the release page until a maintainer approves the run.
    attestations, asks the API for the repository's visibility and, unless the answer is
    `private`, attests the build provenance of the image index digest
    ([`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)).
-   Then it creates the GitHub Release with the notes from the changelog. The release names the
+   Then it creates the GitHub Release with the notes from the changelog; last, the job `npm` publishes the npm
+   package ([npm package](#npm-package)). The release names the
    image index digest of the push in its notes and attaches it as `image-digest.txt` (one line
    `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
    (architecture.md §16.16, b6). A release without attestation also gets `attestation.txt`.
@@ -111,6 +112,9 @@ holds the image and the release page until a maintainer approves the run.
    The image tags `X.Y.Z`, `X.Y` and `sha-…` are in GHCR as soon as the push is done, before the
    attestation. If the attestation fails, an image without attestation stays under these tags and
    there is no release. Only a digest from a release counts; never take one from a tag.
+
+   After the release, the run waits a second time for approval of the `release` environment: the
+   job `npm` reads the secret `NPM_TOKEN` of that environment. Approve it as well.
 6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
    image label. If "Public" is disabled in the dialog, the organisation does not allow public
@@ -127,7 +131,8 @@ holds the image and the release page until a maintainer approves the run.
    a table `Assets` with `image-digest.txt` (and `attestation.txt` on a release without
    attestation). An error such as `no attestations found for release vX.Y.Z` means the release is
    not immutable: check step 2. Then check the digest as described in
-   [Checking the image digest](#checking-the-image-digest).
+   [Checking the image digest](#checking-the-image-digest), and the npm package as described in
+   [npm package](#npm-package).
 
 8. Publish the new version to the MCP Registry:
 
@@ -150,6 +155,88 @@ holds the image and the release page until a maintainer approves the run.
    The name `dev.groundnote/groundnote` is proved through a DNS TXT record on `groundnote.dev`
    (`v=MCPv1; k=ed25519; p=…`). The private key stays with the maintainer. The image carries the
    same name in its `io.modelcontextprotocol.server.name` label, which the registry checks.
+
+## npm package
+
+The npm package `groundnote` carries the `groundnote` CLI and both runners, `groundnote-runner` and
+`groundnote-judge-runner`, so a server installs them without a checkout and without a build
+([examples/runner](../examples/runner/README.md)). It holds `dist/`, `package.json`, the READMEs, `LICENSE` and
+`NOTICE`, nothing else.
+
+The package carries no embedder. The hook `beforePacking` in [`.pnpmfile.mjs`](../.pnpmfile.mjs) drops
+`@huggingface/transformers` from the `package.json` that `pnpm pack` writes into the tarball; the `package.json` of the
+repository keeps it as an optional dependency, so the Docker image and a build from source run stages b and c. With
+the embedder, `npm install --global groundnote` took about 520 MB, CUDA binaries of `onnxruntime-node` included, and
+installed a `sharp` that the overrides of `pnpm-workspace.yaml` do not pin outside this repository; without it about
+145 MB. `publishConfig` cannot do this: pnpm overrides only entry points, `engines`, `type`, `os`, `cpu` and `libc` from
+it, never a dependency field (`PUBLISH_CONFIG_WHITELIST` in pnpm 11.10). pnpm records the checksum of `.pnpmfile.mjs`
+in `pnpm-lock.yaml`, so the Docker build copies the file as well. A server whose search uses stage b runs the Docker
+image; without the package, stage b reports `package @huggingface/transformers not installed` and search answers from
+stage a.
+
+**Before the first release** (once):
+
+1. An npm organisation `groundnote` that owns the package, with at least two maintainers from
+   [MAINTAINERS.md](../MAINTAINERS.md) as members, each with two-factor authentication. On 2026-12-03 the name
+   `groundnote` was free (`npm view groundnote` answered `E404`); npm reserves it with the first publish.
+2. A granular access token of a member with read and write access. Before the first publish the package does not
+   exist, so the token needs all packages it may write; its lifetime is limited.
+3. In the repository, **Settings → Environments → release → Environment secrets**, add the token as `NPM_TOKEN`. An
+   environment secret reaches only jobs of an approved run for a `v*` tag, never a pull request. Way back: delete the
+   secret and revoke the token on npm.
+
+**After the first release** (required, once): switch to trusted publishing and retire the token.
+
+1. On npmjs.com, **Packages → groundnote → Settings → Trusted publishing**, add GitHub Actions with the organisation
+   `groundnote`, the repository `groundnote`, the workflow `release.yml` and the environment `release`. The npm
+   documentation places this setting in the settings of an existing package
+   ([Trusted publishing](https://docs.npmjs.com/trusted-publishers), read 2026-12-03); that the first publish
+   therefore needs a token is our reading, the page does not say so in a sentence. A new configuration must publish
+   successfully within two days, or it expires.
+2. In a pull request, remove `NODE_AUTH_TOKEN` from the job `npm` of `release.yml`; trusted publishing needs npm CLI
+   11.5.1 or later and Node.js 22.14.0 or later, so the job must bring such an npm.
+3. After the next release published through trusted publishing, delete the secret `NPM_TOKEN`, revoke the token on
+   npm, and under **Settings → Publishing access** select "Require two-factor authentication and disallow tokens".
+
+**In the release run** three jobs share the work, so that nothing outside the lockfile runs where the package is fixed
+or published:
+
+- `npm-pack` (after the tag check) installs only what `pnpm-lock.yaml` pins, without the pnpm cache, builds `dist/`,
+  packs it with `pnpm pack`, takes its sha256 and uploads the tarball as the artifact `npm-package`. It never installs
+  the tarball.
+- `npm-check` downloads the artifact, compares its sha256 with the one `npm-pack` handed on, and then runs
+  [`.github/scripts/check-package.sh`](../.github/scripts/check-package.sh): only `dist/` and the metadata, no
+  embedder package named in its `package.json`, installs into an empty prefix without devDependencies, no
+  `onnxruntime-*`, `sharp` or `@huggingface/transformers` in the install, the CLI and both runners answer `--help`
+  with exit 0. That install
+  resolves the dependencies afresh and runs their lifecycle scripts, so this job has no rights beyond reading the
+  repository.
+- `npm` (after `create GitHub Release` and `npm-check`, with the second approval) is the only job with
+  `id-token: write` and `NPM_TOKEN`. It downloads the artifact, compares its sha256 with the one from `npm-pack` and
+  publishes exactly that tarball with `npm publish --provenance --access public --ignore-scripts`; it installs and
+  runs nothing of the package. A pre-release (`vX.Y.Z-rc.1`) goes under the dist-tag `next`, every other version
+  under `latest`.
+
+The provenance statement is signed with a Sigstore certificate issued to `release.yml` at the tag, the same way as the
+image's attestation. The jobs `npm package (pack)` and `npm package` of `ci.yml` do the same on every pull request,
+with `npm publish --dry-run` instead of the publish.
+
+A version on npm can never be published again, also not after `npm unpublish`. If the job `npm` fails after the
+release exists, fix the cause (token, network) and rerun it with `gh run rerun <run id> --failed --repo
+groundnote/groundnote` within seven days, while the artifact is kept; if the package itself is wrong, release the next
+patch version.
+
+**Check** after the release:
+
+```sh
+npm view groundnote@X.Y.Z bin dist.attestations.provenance.predicateType
+npm install --global groundnote@X.Y.Z && groundnote-runner --help
+```
+
+Expected: the three commands under `bin` and `https://slsa.dev/provenance/v1`; then one line `usage: …
+groundnote-runner <scope> [<scope> …]`. An empty `dist.attestations` means the version was published without
+provenance: deprecate it (`npm deprecate groundnote@X.Y.Z "published without provenance"`) and release the next
+patch version.
 
 ## Signing and provenance
 
@@ -273,12 +360,12 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 
 | Workflow        | Runs on                              | Purpose                                                                                                    |
 | --------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build; the job `ci` sums them up |
+| `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build, npm package check with `npm publish --dry-run`; the job `ci` sums them up |
 | `dco.yml`       | pull request                         | every commit has a `Signed-off-by` line for its author                                                     |
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt` |
+| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful

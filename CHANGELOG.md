@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The npm package `groundnote` with the commands `groundnote`, `groundnote-runner` and `groundnote-judge-runner`, so a
+  runner machine installs both runners without a checkout (`npm install --global groundnote`); `release.yml` publishes
+  it with provenance after the GitHub Release, and the `ci` job `npm package` installs the packed tarball and starts the
+  runners on every pull request. The package carries no embedder: `.pnpmfile.mjs` drops `@huggingface/transformers`
+  from its `package.json`, so the install takes about 145 MB instead of about 520 MB and brings neither
+  `onnxruntime-node` with its CUDA binaries nor `sharp`; `check-package.sh` fails when one of them comes back. The Docker
+  image and a build from source keep the embedder for stages b and c.
+
+### Fixed
+
+- `groundnote-runner --help` and `groundnote-judge-runner --help` (and `-h`) print the usage on stdout and exit 0; with
+  `GROUNDNOTE_URL` and a token set, the flag was taken as a scope and started a run.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

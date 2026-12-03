@@ -20,7 +20,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 make \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# .pnpmfile.mjs only shapes the npm package, but its checksum is in the lockfile: without it --frozen-lockfile fails.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.mjs ./
 RUN corepack enable && corepack install
 
 FROM toolchain AS build
