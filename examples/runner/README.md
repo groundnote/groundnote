@@ -75,24 +75,36 @@ From a checkout: `GROUNDNOTE_HOME=/opt/groundnote sh examples/runner/judge.sh ac
 
 ## Linux with systemd
 
-Both runners on the server of the service, each as a `Type=oneshot` unit with a timer, under their own system user
-`groundnote-runner` without a login shell, separate from the service user `groundnote`. The units and the start script
-are in [`../systemd`](../systemd) and in this directory:
+Both runners on a Linux server, each as a `Type=oneshot` unit with a timer and its own system user without a login
+shell: `groundnote-runner` for extraction, `groundnote-judge` for the sample judge, both separate from the service user
+`groundnote`. Each user reads only its own grant token; both read the subscription token through the group
+`groundnote-claude`.
 
 | File on the server | Owner, mode | From |
 |---|---|---|
+| `/opt/groundnote-runner` | root, 0755 | npm prefix of `groundnote` and `claude`, fixed versions; nothing else is installed there |
 | `/etc/systemd/system/groundnote-runner.service`, `.timer` | root, 0644 | [`groundnote-runner.service`](../systemd/groundnote-runner.service), [`.timer`](../systemd/groundnote-runner.timer): a tick every 5 minutes |
 | `/etc/systemd/system/groundnote-judge.service`, `.timer` | root, 0644 | [`groundnote-judge.service`](../systemd/groundnote-judge.service), [`.timer`](../systemd/groundnote-judge.timer): daily at 04:30 Europe/Berlin |
 | `/usr/local/lib/groundnote/claude-with-token` | root, 0755 | [`claude-with-token.sh`](claude-with-token.sh), unchanged |
-| `/etc/groundnote/claude-token` | `groundnote-runner`, 0400 | the token of `claude setup-token`, written by you, by hand |
-| `/etc/groundnote/runner.token`, `judge.token` | `groundnote-runner`, 0600 | `groundnote grants add`, rights `extract` and `judge` |
-| `/var/lib/groundnote-runner` | `groundnote-runner`, 0700 | created by systemd (`StateDirectory=`); `HOME` of `claude` |
+| `/etc/groundnote/claude-token` | root:`groundnote-claude`, 0440 | the token of `claude setup-token`, written by you, by hand |
+| `/etc/groundnote/runner.token`, `judge.token` | root:root, 0600 | `groundnote grants add`, rights `extract` and `judge`; systemd hands each to its unit alone (`LoadCredential=`) |
+| `/var/lib/groundnote-runner`, `/var/lib/groundnote-judge` | the unit's user, 0700 | created by systemd (`StateDirectory=`); `HOME` of `claude` |
 
 **How the subscription token reaches `claude`.** Both units set `GROUNDNOTE_CLAUDE` to the start script. The runner calls
-it in place of `claude`; the script checks that the token file belongs to the runner user and has no rights for group or
-others, reads it, exports `CLAUDE_CODE_OAUTH_TOKEN` and replaces itself with `claude`. The token stands neither in a
-unit nor in the environment of the runner process, only in that of `claude`. Groundnote never reads or stores it. The
-same user can read the file, so this keeps the token out of the runner's memory, not out of reach of its user.
+it in place of `claude`; the script checks that the token file belongs to root and the group `groundnote-claude` with
+mode 0440, reads it, exports `CLAUDE_CODE_OAUTH_TOKEN` and replaces itself with `/opt/groundnote-runner/bin/claude`. The
+token stands neither in a unit nor in the environment of the runner process, only in that of `claude`. Groundnote never
+reads or stores it. The runner user can read the file, so this keeps the token out of the runner's memory, not out of
+reach of its user.
+
+**How the runners reach the service.** `GROUNDNOTE_URL` is the public HTTPS address of your instance, as for a runner
+on another machine, never a port on `127.0.0.1`: while the service restarts, any local user could take that port, receive
+the grant token and hand the runner prompts of their own; over TLS the runner knows it talks to the service. The runners
+send only the grant's bearer token (`Authorization: Bearer`), no Cloudflare Access service token
+(`src/extraction/http-jobs.ts`, `src/extraction/judge-runner.ts`). The service accepts a service bearer on `/v1/*`
+([docs/architecture.md](../../docs/architecture.md) §5.1), so your Access application in front of `/v1/*` must let the
+requests to `/v1/extraction/jobs/*` and `/v1/approval/*/sample/*` through to it. The guides do not describe that policy
+yet (see [Open checks](#open-checks)).
 
 > [!IMPORTANT]
 > A token from `claude setup-token` is meant for scripts and pipelines and lasts one year. Whether the subscription
@@ -104,61 +116,77 @@ same user can read the file, so this keeps the token out of the runner's memory,
 
 ### Install
 
-The commands run on a Debian or Ubuntu server where the service runs bare metal
-([Install without Docker](../../docs/guide/install-bare-metal.md)), as a user with `sudo`. Replace `sales` by your scopes.
+Debian or Ubuntu with systemd 247 or newer and Node.js 22.13 or newer from the distribution or NodeSource (not from nvm:
+the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. Replace `sales` by your scopes and
+`https://groundnote.example.org` by your address.
 
-1. Node.js 22.13 or newer, the runners and `claude`, all outside `/home` and `/root`: the units hide both
-   (`ProtectHome=yes`). A Node.js from nvm lives in a home and does not work here; use the distribution's or NodeSource's.
+1. Versions and the files of the units, from the release tag of your service. Release tags `v*` cannot be moved or
+   deleted ([docs/releasing.md](../../docs/releasing.md)); there are no separate checksums for these files, so read
+   them before you install them (step 5 checks them with systemd).
 
    ```sh
-   sudo npm install --global --prefix /usr/local groundnote @anthropic-ai/claude-code
-   command -v groundnote-runner groundnote-judge-runner claude
+   GN_VERSION=0.2.0              # the version of your service: groundnote version
+   CLAUDE_VERSION=2.1.336        # the version of claude these units were checked with
+   cd "$(mktemp -d)"
+   for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-runner.timer \
+     examples/systemd/groundnote-judge.service examples/systemd/groundnote-judge.timer examples/runner/claude-with-token.sh; do
+     curl -fsSLO "https://raw.githubusercontent.com/groundnote/groundnote/v$GN_VERSION/$f"
+   done
+   ls
    ```
 
-   Expected: `/usr/local/bin/groundnote-runner`, `/usr/local/bin/groundnote-judge-runner`, `/usr/local/bin/claude`.
+   Expected: the five files. `curl: (22) … 404` means that tag does not have them yet; take the first release that does.
 
-2. The user and the start script:
+2. The runners and `claude` in their own prefix, so that the package's `groundnote` command never shadows the CLI of
+   the service in `/usr/local/bin`:
 
    ```sh
-   sudo useradd --system --no-create-home --home-dir /var/lib/groundnote-runner --shell /usr/sbin/nologin groundnote-runner
+   sudo npm install --global --prefix /opt/groundnote-runner "groundnote@$GN_VERSION" "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+   ls /opt/groundnote-runner/bin
+   ```
+
+   Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`.
+
+3. The group, the users and the start script, in the directory of step 1:
+
+   ```sh
+   sudo groupadd --system groundnote-claude
+   sudo useradd --system --no-create-home --home-dir /var/lib/groundnote-runner --shell /usr/sbin/nologin \
+     --groups groundnote-claude groundnote-runner
+   sudo useradd --system --no-create-home --home-dir /var/lib/groundnote-judge --shell /usr/sbin/nologin \
+     --groups groundnote-claude groundnote-judge
    sudo install -d -o root -g root -m 0755 /usr/local/lib/groundnote
-   sudo install -o root -g root -m 0755 examples/runner/claude-with-token.sh /usr/local/lib/groundnote/claude-with-token
+   sudo install -o root -g root -m 0755 claude-with-token.sh /usr/local/lib/groundnote/claude-with-token
    ```
 
-   Without a checkout, take the file from the repository at the tag of your version. `/etc/groundnote` must stay
-   `root:root 0755` (as in the install guide), so that the runner user reaches its files there.
+   `/etc/groundnote` must stay `root:root 0755`, as in [Install without Docker](../../docs/guide/install-bare-metal.md).
 
-3. The subscription token, only by hand. Run `claude setup-token` where you can sign in with a browser; it prints the
-   token once and stores it nowhere. Paste it on the server, then press Enter and Ctrl-D; it never enters the shell
-   history:
+4. The tokens. The subscription token only by hand: run `claude setup-token` where you can sign in with a browser; it
+   prints the token once and stores it nowhere. Paste it on the server, then press Enter and Ctrl-D; it never enters the
+   shell history. The grant tokens go straight from `grants add` into their files (on a bare-metal service as below; with
+   Docker, `docker exec groundnote groundnote grants add …`):
 
    ```sh
    sudo sh -c 'umask 077; cat > /etc/groundnote/claude-token'
-   sudo chown groundnote-runner:groundnote-runner /etc/groundnote/claude-token
-   sudo chmod 0400 /etc/groundnote/claude-token
-   ```
-
-4. The grant tokens. Each grant has only its right and the scopes its runner serves; the token is printed once and goes
-   straight into its file:
-
-   ```sh
+   sudo chown root:groundnote-claude /etc/groundnote/claude-token
+   sudo chmod 0440 /etc/groundnote/claude-token
    sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a
      groundnote grants add --kind service --scope sales --rights extract --label "extraction runner"' \
-     | sudo install -m 0600 -o groundnote-runner -g groundnote-runner /dev/stdin /etc/groundnote/runner.token
+     | sudo install -m 0600 -o root -g root /dev/stdin /etc/groundnote/runner.token
    sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a
      groundnote grants add --kind service --scope sales --rights judge --label "sample judge"' \
-     | sudo install -m 0600 -o groundnote-runner -g groundnote-runner /dev/stdin /etc/groundnote/judge.token
+     | sudo install -m 0600 -o root -g root /dev/stdin /etc/groundnote/judge.token
    ```
 
    The extraction runner needs `"runner": "external"` in `memory.extraction` ([Extraction](../../docs/guide/extraction.md),
    option B), the judge the external sample judge of the scope ([docs/approval-modes.md](../../docs/approval-modes.md) §2).
-   Both units reach the service at `GROUNDNOTE_URL=http://127.0.0.1:8794`; change it in the unit if yours listens elsewhere.
 
-5. The units. Put your scopes into `ExecStart=` of both services, then:
+5. The units. Put your address into `GROUNDNOTE_URL=` and your scopes into `ExecStart=` of both services (in the
+   directory of step 1), then:
 
    ```sh
-   sudo install -m 0644 examples/systemd/groundnote-runner.service examples/systemd/groundnote-runner.timer \
-     examples/systemd/groundnote-judge.service examples/systemd/groundnote-judge.timer /etc/systemd/system/
+   sudo install -m 0644 groundnote-runner.service groundnote-runner.timer groundnote-judge.service groundnote-judge.timer \
+     /etc/systemd/system/
    sudo systemd-analyze verify /etc/systemd/system/groundnote-runner.service /etc/systemd/system/groundnote-judge.service
    sudo systemctl daemon-reload
    sudo systemctl enable --now groundnote-runner.timer groundnote-judge.timer
@@ -171,6 +199,7 @@ The commands run on a Debian or Ubuntu server where the service runs bare metal
 Run these on the server after the install; together they are the check of a fresh server.
 
 ```sh
+sudo -u groundnote-runner -H /usr/local/lib/groundnote/claude-with-token --version
 systemctl list-timers 'groundnote-*'
 sudo systemctl start groundnote-runner.service
 systemctl show -p Result -p ExecMainStatus groundnote-runner.service
@@ -179,13 +208,18 @@ sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a; groundnote 
 sudo ls -A /var/lib/groundnote-runner
 ```
 
-1. `list-timers` shows both timers with their next run; the runner's is at most 5 minutes away.
-2. The start returns after the tick; `Result=success` and `ExecMainStatus=0`. The journal holds the runner's line of
+1. The start script prints the version of `claude`. It is the only place where its messages show: the runners discard
+   the stderr of `claude` and so of the script (`src/extraction/claude-cli.ts`), and in the journal a wrong token file
+   shows only as a failed call. `claude-with-token: … must belong to root`, `… must have the group …` or `… has mode …`
+   names the fix of step 4; `cannot read … is groundnote-runner in the group groundnote-claude?` the group of step 3.
+   Run it as `groundnote-judge` too.
+2. `list-timers` shows both timers with their next run; the runner's is at most 5 minutes away.
+3. The start returns after the tick; `Result=success` and `ExecMainStatus=0`. The journal holds the runner's line of
    counts, never a window, an answer or a token.
-3. `extraction status`: after a tick with open work, `states.done` (or `empty`) has grown by the claimed jobs and
+4. `extraction status`: after a tick with open work, `states.done` (or `empty`) has grown by the claimed jobs and
    `overdue` is 0. With nothing queued, the tick claims nothing and the counts stay.
-4. `/var/lib/groundnote-runner` holds what `claude` wrote into its `HOME`.
-5. The token stands only in the `claude` process. While a tick runs (start it and run this within a few seconds), the
+5. `/var/lib/groundnote-runner` holds what `claude` wrote into its `HOME` (`.claude.json`, `.claude/`).
+6. The token stands only in the `claude` process. While a tick runs (start it and run this within a few seconds), the
    lines print only variable names, never a value:
 
    ```sh
@@ -195,10 +229,19 @@ sudo ls -A /var/lib/groundnote-runner
    done
    ```
 
-   Expected: `none` for the `node` process of the runner, `CLAUDE_CODE_OAUTH_TOKEN` for the `claude` process.
+   Expected: `none` for the `node` process of the runner, `CLAUDE_CODE_OAUTH_TOKEN` for the process `claude`.
 
-A failing tick names its cause in the journal: `claude-with-token: … must belong to …` or `… has mode …` means the token
-file of step 3; `Permission denied` on an executable means a program in `/home` or `/root`.
+`Permission denied` on an executable in the journal means a program in `/home` or `/root`.
+
+### Open checks
+
+- Not yet checked with a real `claude setup-token`: that `claude -p` with the runner's flags (`--safe-mode` among them)
+  signs in with `CLAUDE_CODE_OAUTH_TOKEN`, and what it then keeps in its `HOME`. The units were checked in a Debian 13
+  container with systemd 257 and `claude` 2.1.336 up to an answer `401` of the API with an invalid token.
+- `LoadCredential=` could not run in that container (the credentials directory stayed missing); it follows the systemd
+  documentation (`systemd.exec(5)`, Credentials; `%d` in `systemd.unit(5)`). Step 3 of the check proves it on the server:
+  without the grant token the tick ends with an error, not with `Result=success`.
+- The Cloudflare Access policy that lets the runners' bearer requests through to `/v1/*`.
 
 ### Way back
 
@@ -210,10 +253,12 @@ sudo systemctl daemon-reload
 sudo rm /etc/groundnote/claude-token /etc/groundnote/runner.token /etc/groundnote/judge.token \
   /usr/local/lib/groundnote/claude-with-token
 sudo userdel groundnote-runner
-sudo rm -r /var/lib/groundnote-runner
-sudo npm uninstall --global --prefix /usr/local groundnote @anthropic-ai/claude-code
+sudo userdel groundnote-judge
+sudo groupdel groundnote-claude
+sudo rm -r /var/lib/groundnote-runner /var/lib/groundnote-judge /opt/groundnote-runner
 ```
 
-Then disable both grants (`groundnote grants disable <grant-id>`, as in step 4). The token of `claude setup-token` stays
-valid until it expires; deleting the file only takes it off the server. Open jobs that a tick claimed run out with
-their lease and go back into the queue.
+`/opt/groundnote-runner` holds only what step 2 installed; the CLI of the service in `/usr/local/bin` stays. Then
+disable both grants (`groundnote grants disable <grant-id>`, as in step 4). The token of `claude setup-token` stays valid
+until it expires; deleting the file only takes it off the server. Jobs that a tick claimed run out with their lease and
+go back into the queue.
