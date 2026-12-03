@@ -1,7 +1,8 @@
+import { CHANNELS } from "../config/channels.js";
 import type { Config } from "../config/file.js";
-import { CHANNELS, type Channel } from "../contracts/output.js";
+import type { Channel } from "../contracts/output.js";
 
-type Sources = Pick<Config, "feeders" | "connectors">;
+type Sources = Pick<Config, "feeders" | "connectors" | "scopes">;
 
 /** A mailbox reads mail and, where switched on, chats; `sentitems` alone still is the channel. Paperless only adds attachment text. */
 function feederChannels(config: Sources, scope: string): Channel[] {
@@ -28,11 +29,16 @@ function connectorChannels(config: Sources, scope: string): Channel[] {
   return config.connectors.flatMap((connector): Channel[] => (connector.scope === scope && connector.kind === "ingest" ? [connector.system] : []));
 }
 
+/** What the operator declared as read from outside; the key only shows, it opens no write path. */
+function externalChannels(config: Sources, scope: string): readonly Channel[] {
+  return config.scopes.find((entry) => entry.name === scope)?.connected_externally ?? [];
+}
+
 /** The channels a scope does not read. */
 export function notConnected(config: Sources, scopes: readonly string[]): Channel[] {
   const missing = new Set<Channel>();
   for (const scope of scopes) {
-    const connected = new Set([...feederChannels(config, scope), ...connectorChannels(config, scope)]);
+    const connected = new Set([...feederChannels(config, scope), ...connectorChannels(config, scope), ...externalChannels(config, scope)]);
     for (const channel of CHANNELS) if (!connected.has(channel)) missing.add(channel);
   }
   return CHANNELS.filter((channel) => missing.has(channel));

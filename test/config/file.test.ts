@@ -139,6 +139,16 @@ describe("parseConfig", () => {
     expect(refusalOf(config).message).toContain("scopes.0.reranker");
   });
 
+  it("defaults connected_externally to none, takes the channels of not_connected and refuses any other", () => {
+    expect(parseConfig(validConfig()).scopes.map((s) => s.connected_externally)).toEqual([[], []]);
+    const declared = { ...validConfig(), scopes: [{ name: "acme", providers_allowed: [], connected_externally: ["outlook", "teams"] }] };
+    expect(parseConfig(declared).scopes[0]?.connected_externally).toEqual(["outlook", "teams"]);
+    for (const value of [["hubspot"], ["slack"], "outlook", [""]]) {
+      const config = { ...validConfig(), scopes: [{ name: "acme", providers_allowed: [], connected_externally: value }] };
+      expect(refusalOf(config).message, JSON.stringify(value)).toContain("scopes.0.connected_externally");
+    }
+  });
+
   it("names the scopes where stage c can run and resolves the model directory", () => {
     const parsed = parseConfig({
       ...validConfig(),

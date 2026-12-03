@@ -161,7 +161,8 @@ const Config = z.object({
   public_url: z.string().url(),                         // no trailing slash; https in cloudflare-access mode
   scopes: z.array(z.object({ name: ScopeName, providers_allowed: z.array(Provider),
                          reranker: z.boolean().default(false),               // c needs reranker + "typesafe"
-                         accept_mcp_sources: z.boolean().default(false) }).strict())   // source_store may write (§9, #530)
+                         accept_mcp_sources: z.boolean().default(false),     // source_store may write (§9, #530)
+                         connected_externally: z.array(z.enum(CHANNELS)).default([]) }).strict())  // display only: not in not_connected, no right (D493)
            .min(1).refine(uniqueNames),                 // what MAY exist; files come from `groundnote scope create`
   access: z.object({                                    // required in cloudflare-access mode
     team_domain: z.string().url(),                      // https://<team>.cloudflareaccess.com; JWKS = <team_domain>/cdn-cgi/access/certs
