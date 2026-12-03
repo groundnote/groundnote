@@ -674,7 +674,7 @@ describe("architecture", () => {
     const reached = [...closure(staticGraph, cliRoots)];
     expect(reached.filter(inDir("src/feeders")).sort()).toEqual(["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"]);
     const parsers = [...closure(staticGraph, ["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"])].filter((file) => !file.startsWith("src/feeders/"));
-    const schemaModules = /^src\/(?:config\/(?:approval|errors|feeders|file|lexical|memory\/\w+|scope-name|sealed)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
+    const schemaModules = /^src\/(?:config\/(?:approval|channels|errors|feeders|file|lexical|memory\/\w+|scope-name|sealed)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
     expect(parsers.filter((file) => !schemaModules.test(file))).toEqual([]);
     expect(CLI_ROUTES.feedersStatus).toEqual({ method: "GET", path: "/ops/feeders", channel: "ops" });
     expect(CLI_ROUTES.sourceRefresh).toEqual({ method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" });

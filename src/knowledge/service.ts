@@ -26,7 +26,7 @@ export interface KnowledgeDeps {
   identity: IdentityPort;
   links: LinkConnectors;
   scopes: { open(scope: string): Db };
-  config: Pick<Config, "feeders" | "connectors" | "memory" | "zone">;
+  config: Pick<Config, "feeders" | "connectors" | "scopes" | "memory" | "zone">;
   now: () => Date;
   /** Absent: no summary, whatever the config says. */
   summary?: SummaryWriter;
