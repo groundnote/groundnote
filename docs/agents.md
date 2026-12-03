@@ -61,10 +61,12 @@ sections 6 to 9. Example ids (`acme-e0001`) and answers below are shortened; fie
 | `entity_path` | read | the full path and version history of one entity |
 | `entity_create`, `entity_move`, `entity_update` | propose | create under a parent, move a subtree, rename or change aliases |
 | `link_propose`, `link_list` | propose, read | connect a rule, source, attachment or entity to an entity; list links |
+| `source_store` | propose (person grants only) | store a mail or chat day you read elsewhere, by its provider id; only in scopes the operator opened (`accept_mcp_sources`); never with `auth` |
+| `source_known` | propose (person grants only) | which of up to 100 mail or chat ids you stored already, with their current version |
 
 Seven prompts give a ready-made procedure: `prepare_reply` (starts with `search_rules` and `entity_knowledge` of the sender), `create_level`, `file_incoming_mail`, `assign_document`,
-`restructure`, `where_does_this_belong`, and `import_from_connector`, the token-costly one-off import of named Microsoft 365
-mails or chats through a connector ([m365.md](m365.md), way 3). In a client that supports prompts, start with the prompt
+`restructure`, `where_does_this_belong`, and `import_from_connector`, the token-costly one-off import of named mails or
+chats through a mail or chat connector such as Microsoft 365, stored with `source_store` ([m365.md](m365.md), way 3). In a client that supports prompts, start with the prompt
 instead of improvising the call order. A grant with only `propose` cannot read; the tools that
 read answer `channel-not-allowed` for it. An agent grant sees fewer of them (below).
 
@@ -308,9 +310,12 @@ confirms, and you cannot change the mode. Check `possible_duplicates` before pro
 | `ask-cooling` | the operator dismissed an ask of this rule less than 7 days ago (409), `retry_after_days` | do not ask again before then; tell the person |
 | `ask-limit` | too many asks (429): `limit` `open` (an agent 10, a person 20 open asks in the scope), `day` (10 or 50 a day, `retry_after_s` to midnight in the instance zone) or `scope` (200 open asks) | do not retry in a loop; tell the person that requests wait on the approval page |
 | `scope-not-allowed`, `channel-not-allowed` | the grant lacks the scope or right | tell the person; do not retry |
+| `source-store-off` | `source_store` into a scope the operator did not open for it (403); nothing stored | tell the person to ask the operator; do not retry |
+| `source-control-char`, `mail-no-text`, `source-too-large` | `source_store`: a control character in the text, a mail without text, or a source over the instance's limits (422); nothing stored | replace the characters, or skip the source and report it; never cut it to fit |
+| `source-conflict` | `source_store`: the id was erased, or its `thread` changed (409) | report it; do not retry |
 | `source-unknown` | no such source, or, without `read`, a source you did not store yourself | do not guess ids; tell the person |
 | `source-rule-limit` | this source already carries 100 open proposals (422), expired ones counted; nothing stored | ask a person to confirm or reject them (expired ones are on `/approval/expired`), then file again |
-| `rate-limited` | too many calls from this grant, all its sessions together; a POST holds at most 100 messages and 10 `propose_rule`, and 60 quotes a minute may fail; connecting and listing tools has a far larger limit | wait for `retry_after_s`, split a large batch, then repeat the call once; do not retry in a loop. In a batch `propose_rule` runs after the other tools, so read its result before you rely on it |
+| `rate-limited` | too many calls from this grant, all its sessions together; a POST holds at most 100 messages, 10 `propose_rule` and 10 `source_store`, and 60 quotes a minute may fail; connecting and listing tools has a far larger limit | wait for `retry_after_s`, split a large batch, then repeat the call once; do not retry in a loop. In a batch `propose_rule` runs after the other tools, so read its result before you rely on it |
 | `scope-locked` | the scope file failed its checks | tell the operator; nothing can be read or written |
 
 "Input validation error" (a tool-schema rejection) is not one of these codes; fix the input from

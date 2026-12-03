@@ -39,6 +39,7 @@ keys you choose (a scope name, a status name).
 | `scopes[].name` | string | yes |  | pattern `^[a-z][a-z0-9-]{1,39}$` | Name of the scope; `groundnote scope create <name>` creates its file. |
 | `scopes[].providers_allowed` | array of string | yes |  | each: one of `"local"`, `"voyage"`, `"openai"`, `"jina"`, `"typesafe"`, `"anthropic"` | Providers that may process this scope's data, such as `local` for stage b, `typesafe` for stage c and the extraction provider; empty allows none. |
 | `scopes[].reranker` | boolean | no | `false` |  | `true` lets stage c run in this scope when `search.reranker` is on and `typesafe` is allowed. |
+| `scopes[].accept_mcp_sources` | boolean | no | `false` |  | `true` lets the MCP tool `source_store` write mail and chat sources into this scope. |
 
 ## access
 

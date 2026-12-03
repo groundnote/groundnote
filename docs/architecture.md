@@ -160,7 +160,8 @@ const Config = z.object({
   zone: z.string().refine(isIanaZone),                  // e.g. "Europe/Berlin"
   public_url: z.string().url(),                         // no trailing slash; https in cloudflare-access mode
   scopes: z.array(z.object({ name: ScopeName, providers_allowed: z.array(Provider),
-                         reranker: z.boolean().default(false) }).strict())   // c needs reranker + "typesafe"
+                         reranker: z.boolean().default(false),               // c needs reranker + "typesafe"
+                         accept_mcp_sources: z.boolean().default(false) }).strict())   // source_store may write (§9, #530)
            .min(1).refine(uniqueNames),                 // what MAY exist; files come from `groundnote scope create`
   access: z.object({                                    // required in cloudflare-access mode
     team_domain: z.string().url(),                      // https://<team>.cloudflareaccess.com; JWKS = <team_domain>/cdn-cgi/access/certs
@@ -1398,6 +1399,7 @@ Body `ErrorBody`. Codes are stable API.
 | 409 | `other-scope` | a bulk revoke names a rule of another scope; named in `message`, without `current` (approval-modes.md §10, D478) |
 | 422 | `secret-detected` | the proposal contains credentials; nothing stored, nothing of the value in the answer (approval-modes.md §5.2) |
 | 409 | `source-conflict` | repeat whose `thread` or `auth` differs, or an id with a tombstone; one generic `message`, reason only in the process log (6.2, feeders.md §6.1) |
+| 403 | `source-store-off` | MCP `source_store` into a scope of the grant without `accept_mcp_sources: true`; nothing stored (section 9, #530) |
 | 413 | `payload-too-large` | body limit |
 | 429 | `rate-limited` | over a `limits` budget (section 3); header `Retry-After` in seconds |
 | 422 | `quote-not-found` · `source-unknown` · `reference-unknown` · `source-rule-limit` | 6.3, 15.4a |
@@ -1622,10 +1624,33 @@ names are foreign text. The CLI prints through the same renderer.
 | `sealed_operation_propose` | sealed-release | `{scope, purpose, refs, requesters, sinks, max_releases, not_after}` | `{op, scope, refs, not_after, created_at}`, refs without labels (16.15 5d) |
 | `sealed_list`, `sealed_resolve` | read | `{scope, subject?, kind?, after?}` · `{ref}` (the scope from the ref) | as `GET /v1/sealed` and `GET /v1/sealed/resolve` (16.15 5c) |
 | `sealed_release`, `sealed_release_status` | sealed-release and sealed-release-mcp | `{ref, operation, sink, version?}` · `{ref, release_id, wait?}` (the scope from the ref) | as `POST /v1/sealed/:scope/:sid/releases` and `GET /v1/sealed/releases/:rid`; a `caller` value only in the `sealed-value` block, never a document (16.15 5e, 5g) |
+| `source_store` | propose (person grants) | `SourceStoreInput`: `{scope, source, text?, segments?, attachments, participants?}` strict, `source` a `mail` without `auth` or a `chat` | `SourceStored` plus `extraction_queued` (#530, below) |
+| `source_known` | propose (person grants) | `{scope, ids}`, 1 to 100 `mail:` or `chat:` ids | `{known: [{id, version}]}` (#530, below) |
 
-That is **27 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d, 22 with 5c, 24 with 5e, 25 with `rule_ask_operator`, V3a-1, 26 with `rule_attest`, V3c, 27 with `trust_weekly`, V4); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
+That is **29 tools** (14 before slice A, 15 after it, 18 with the three knowledge tools, 20 with 5d, 22 with 5c, 24 with 5e, 25 with `rule_ask_operator`, V3a-1, 26 with `rule_attest`, V3c, 27 with `trust_weekly`, V4, 29 with `source_store` and `source_known`, #530); no name matches `/confirm|reject|revoke|review|decide|approve|archive|revert/` (AT4).
 An agent grant (D433, slice G4) is served only the thirteen tools of `AGENT_OPERATIONS` and only the prompts whose text names none other, today `prepare_reply` (section 5.4); another tool is unknown to it, and step 4 of the scope check stays the guard behind.
 The sealed store adds seven `sealed_*` tools (section 16.10), none matching AT4; six are built, `sealed_create` and `sealed_operation_propose` (16.15 5d), `sealed_list` and `sealed_resolve` (16.15 5c), `sealed_release` and `sealed_release_status` (16.15 5e); `sealed_dms_report` (PR 12) is not.
+**Sources over MCP** (#530). `source_store` (operation `store_source`) and `source_known` (operation `read_source`), right
+`propose`, are served to person grants only: `AGENT_OPERATIONS` stays unchanged, so an agent grant does not see them.
+`source_store` is a narrow subset of `POST /v1/sources`: kinds `mail` and `chat` only (`jamie` and `notion` stay with their
+feeders), no `auth` (a sent one is an input error, so every source stored this way is external by
+`sender-feeder-not-service`), corrections allowed as on the route without `new_version=refuse`. Both surfaces store through
+one function without Hono, `storeCallerSource` (`src/feeders/caller-source.ts`): shape (`checkSourceShape`), access check
+(`store_source`, one scope), the surface's own check, attachment text, `checkSourceContent`, one transaction
+(`storeAndRefresh`, `notifyStored`, `logAccess` with channel `mcp`, `recordWrite`); the route maps its closed result to
+`ApiError`, the tool to `toolError`, so no file under `src/mcp/**` imports `src/http/**` (AT1). The tool's own check is the
+per-scope key `accept_mcp_sources` (section 3, default `false`): after the access check, so the answer never says whether
+a scope outside the grant exists, and before the attachment text, so a refused scope never makes Groundnote ask the
+document store; without it `source-store-off` (403), nothing stored, no job, no access row. `extraction_queued` is `true`
+only when this call wrote an extraction job in state `queued` (`SourceVersionListener.stored` reports it): `false` for a
+repeat, a scope without the extraction provider (job `skipped`) and an instance without extraction. `source_known` lists
+the ids this grant stored, on the source or on its own lane, with their current version, by the rule of
+`GET /v1/sources/:id` (an id only another grant stored is absent like an unknown one, a redacted one too); it reads, so
+the key does not gate it. Refusals: `validation-failed` (the cross-field rules of `SourceRequest`), `source-control-char`,
+`mail-no-text`, `source-too-large` (422), `source-conflict` (409), each with a fixed `remedy`; what the input schema
+already refuses (an id out of form, `auth`, kind `jamie` or `notion`, a control character in a checked field, more than
+100 ids) is the SDK's "Input validation error" (D45). One `POST /mcp` holds at most 10 `source_store` calls (bucket
+`batch-sources`, 6.6) and 256 KiB; larger sources use `POST /v1/sources`.
 Trust levels (section 17, D445) add `rule_ask_operator` (right `read`, in `AGENT_OPERATIONS`), `rule_attest` (right `decide` for person grants only, with MCP session and elicitation, built V3c) and `trust_weekly` (right `read`, not in `AGENT_OPERATIONS`), none matching AT4, and the sentence `TRUST_LIMIT` (17.6) in the descriptions of every tool that returns statements.
 `search_rules` description, verbatim six sentences followed by `TRUST_LIMIT` (17.6; `read_rule`: "Read one rule by ref:
 its bundle, every version and every decision." followed by `TRUST_LIMIT`): "Cite every bundle with its date and source.

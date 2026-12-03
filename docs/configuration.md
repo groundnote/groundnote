@@ -69,6 +69,19 @@ stage b for every scope whose `providers_allowed` names `local`; fetch the model
 `groundnote model fetch` and check it with `groundnote doctor`. `search.reranker` (`{enabled,
 monthly_cap_usd, monthly_cap_usd_per_grant, monthly_cap_usd_agents, timeout_ms, threshold, threshold_proactive}`) switches on stage c for scopes with `reranker: true`
 and `typesafe` allowed; a search over several scopes reranks only when every one of them allows it. `monthly_cap_usd_agents` (default 1) caps all agent grants together, so agents cannot use up the month's stage c for persons (D435). Keys and defaults: [search/stages-b-c.md](search/stages-b-c.md) §8.
+`accept_mcp_sources` (default `false`) in a scope entry lets the MCP tool `source_store` write mail and chat sources into
+that scope, for person grants with `propose` ([agents.md](agents.md) §2, [architecture.md](architecture.md) §9). Without
+it the tool answers `source-store-off` and stores nothing; `POST /v1/sources`, `source_known` and search do not read it.
+An injected mail can ask the agent to store into another scope of the same grant, so open only the scopes a connector
+import should reach:
+
+```json
+"scopes": [
+  { "name": "sales", "providers_allowed": ["local"], "accept_mcp_sources": true },
+  { "name": "board", "providers_allowed": [] }
+]
+```
+
 `search.passage_check` (`{heads, timeout_ms}`) is the check before quoting (D408): a search over MCP or the API asks
 Notion for the edit time of its first `heads` passage heads (0 to 10, default 3, `0` = off) within `timeout_ms` (200 to
 5000, default 1000), with the token of each head's own ingest connector. A head beyond `heads` stays `unchecked`
