@@ -24,8 +24,8 @@ export function settingsWith(memory: Record<string, unknown> = {}, providers: st
     graph: GraphConfig.parse({}),
     zone: "Europe/Berlin",
     scopes: [
-      { name: "acme", providers_allowed: providers as ExtractionSettings["scopes"][number]["providers_allowed"], reranker: true, accept_mcp_sources: false },
-      { name: "beta", providers_allowed: ["anthropic"], reranker: false, accept_mcp_sources: false },
+      { name: "acme", providers_allowed: providers as ExtractionSettings["scopes"][number]["providers_allowed"], reranker: true, accept_mcp_sources: false, connected_externally: [] },
+      { name: "beta", providers_allowed: ["anthropic"], reranker: false, accept_mcp_sources: false, connected_externally: [] },
     ],
     memory: MemoryConfig.parse({
       extraction: { enabled: true, model: MODEL },

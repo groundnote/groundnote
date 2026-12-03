@@ -110,7 +110,7 @@ const NO_OUTPUT: SearchOutput = {
  * The output of a configured instance: thresholds from `memory.output`, the channels the config does not
  * read. Live hints need the identity and link ports, which only the integration holds; without them none is claimed.
  */
-export function searchOutputOf(config: Pick<Config, "feeders" | "connectors" | "memory">, live: SearchOutput["live"] = () => Promise.resolve([]), check?: PassageCheck): SearchOutput {
+export function searchOutputOf(config: Pick<Config, "feeders" | "connectors" | "scopes" | "memory">, live: SearchOutput["live"] = () => Promise.resolve([]), check?: PassageCheck): SearchOutput {
   return { thresholds: config.memory.output, notConnected: (scopes) => notConnected(config, scopes), live, ...(check === undefined ? {} : { check }) };
 }
 
