@@ -119,8 +119,8 @@ twice. Both must be identical across runs.
 
 3. **Know how the source is rated.** Everything stored with `source_store` comes from a person grant and carries no
    `auth`. Its origin is **mediated** (a caller sent the text itself, as `POST /v1/sources` of a person does too):
-   here a model read the text and wrote it again, and Groundnote cannot prove that the text equals the original. Such a source is always external (sender basis `sender-mediated`, before every other row of the
-   sender rule), whatever its sender, date or text claims, so it is never rated better than a mail from a stranger. It
+   here a model read the text and wrote it again, and Groundnote cannot prove that the text equals the original.
+   Such a source is always external (sender basis `sender-mediated`, before every other row of the sender rule), whatever its sender, date or text claims, so it is never rated better than a mail from a stranger. It
    is no author for `two-sources`. Search heads and `provenance` mark it with `mediated: true` on `source`. Uncritical
    statements are adopted automatically in a scope whose [approval mode](approval-and-autonomy.md) allows it; anything
    sensitive (payment data, a contradiction, an injection signal) goes to the approval page.
