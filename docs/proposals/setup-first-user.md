@@ -12,12 +12,14 @@ administriert. Er hat ein Claude-Abo.
 Empfehlung in einer Zeile: **ein x86-VPS mit 2 vCPU und 4 GB, Zugang über Cloudflare Tunnel plus Access mit Managed
 OAuth (der einzige Produktionsmodus, den der Code trägt), Extraktions- und Richter-Läufer als systemd-Timer auf demselben
 Server mit dem `setup-token` des Nutzers über ein Startskript, auf das das schon gebaute `GROUNDNOTE_CLAUDE` zeigt,
-Microsoft 365 über den eingebauten delegierten Graph-Zubringer (Weg 2) nach einer einmaligen Zustimmung des
-Tenant-Betreibers, und kleine PRs: Kostenwiderspruch, Lieferweg des Läufers, systemd-Einheiten, `groundnote setup`,
-Anleitung „In einer Stunde zum ersten Treffer“; die Token-Durchreichung im Code nur, wenn O2 sie wählt.**
+Kanäle bindet der Nutzer selbst an ([channel-interface.md](channel-interface.md)): für Microsoft 365 der offizielle
+Claude-Connector (einmal ein Global Admin im Tenant) oder ein M365-MCP des Arbeitgebers, in einer Claude-Routine, die über
+das MCP-Werkzeug `source_store` einliefert, und kleine PRs: Kostenwiderspruch, Lieferweg des Läufers, systemd-Einheiten,
+`groundnote setup`, Anleitung „In einer Stunde zum ersten Treffer“; die Token-Durchreichung im Code entfällt, weil O2 = B
+entschieden ist.**
 
-Die Empfehlung steht unter den offenen Entscheidungen O1 (Verteilweg des Läufers), O2 (Abo-Token im Läufer), O3
-(Plattenverschlüsselung auf dem VPS) und O4 (Umfang von `groundnote setup`), §6.
+Die Empfehlung stand unter den Entscheidungen O1 (Verteilweg des Läufers), O2 (Abo-Token im Läufer), O3
+(Plattenverschlüsselung auf dem VPS) und O4 (Umfang von `groundnote setup`); sie sind entschieden, §6.
 
 ## 1. Heute
 
@@ -49,14 +51,15 @@ Die Empfehlung steht unter den offenen Entscheidungen O1 (Verteilweg des Läufer
 | Delegierter Zubringer | keine eingebaute Client-ID: `tenant_id` und `client_id` (UUID) setzt der Betreiber; Scopes `openid offline_access Mail.Read` und optional `Chat.Read` | `src/config/feeders.ts:76-90`, `src/feeders/graph-client.ts:230-232`, `:320-322` |
 | Tenant-Bindung | der Code prüft, dass Token und ID-Token den konfigurierten Tenant und dieselbe Person nennen | `src/feeders/graph-delegated.ts:100`, `:126`, `:322` |
 | Teams | gelesen werden nur Chats (`/me/chats`), keine Kanäle, keine Transkripte | `src/feeders/graph-client.ts:147-149`, `docs/m365.md:154-157` |
-| Connector-Import | nur auf Anfrage einer Person; MCP hat kein Werkzeug zum Speichern von Quellen, Speichern nur per CLI oder `POST /v1/sources` mit dem Credential der Person | `docs/m365.md:14`, `:159-176`; `src/mcp/prompts.ts:181`, `:264` |
+| Connector-Import | nur auf Anfrage einer Person; MCP hat kein Werkzeug zum Speichern von Quellen, Speichern nur per CLI oder `POST /v1/sources` mit dem Credential der Person (Lücke geschnitten in [channel-interface.md](channel-interface.md) §2.9) | `docs/m365.md:14`, `:159-176`; `src/mcp/prompts.ts:181`, `:264` |
 | MCP-Client-Zubringer | keiner: `src/` importiert `@modelcontextprotocol/sdk/client` nirgends | `rg "modelcontextprotocol/sdk/client" src` ohne Treffer |
 | Einrichtungsbefehl | keiner; es gibt `config init` (nur `cli.json` mit einem Credential), `scope create`, `key create`, `grants add`, `doctor` | `docs/cli.md:42-122`, `:170-185`, `:573-617` |
 
 Folgen: (a) Ohne Mac und ohne Klon kommt der Erstnutzer heute nicht zu einem Abo-Läufer, der ohne Zutun weiterläuft.
 (b) Ein `setup-token` in der Umgebung des Läufers erreicht `claude` nicht; heute setzt es nur ein Startskript des
 Betreibers, auf das `GROUNDNOTE_CLAUDE` zeigt (§2.3). (c) Der einzige Weg zu claude.ai ist Cloudflare
-Access. (d) Für Microsoft 365 im fremden Tenant hängt jeder Weg an einer Entscheidung des Tenant-Betreibers (§3).
+Access. (d) Für Microsoft 365 im fremden Tenant hängt jeder Weg an einer Entscheidung des Tenant-Betreibers (§3,
+[channel-interface.md](channel-interface.md) §5).
 
 ## 2. Zielbild Serverbetrieb
 
@@ -191,7 +194,8 @@ Kopie bei Verlust des Servers wertlos. `groundnote setup` fragt `directory`, `de
   (`docs/configuration.md:91`), `groundnote key create` legt sie an (`docs/cli.md:618`). Auf dem VPS liegt das Verzeichnis
   auf dem LUKS-Volume (§2.4), außerhalb des Datenverzeichnisses (`key-dir-invalid`, `docs/configuration.md:91`; das
   Datenverzeichnis selbst `:90`).
-- Token-Tresor des Graph-Zubringers: Refresh-Token age-verschlüsselt an den Instanzschlüssel
+- Token-Tresor des Graph-Zubringers, nur wenn der Nutzer den eingebauten Zubringer wählt (Weg (d) in
+  [channel-interface.md](channel-interface.md) §4): Refresh-Token age-verschlüsselt an den Instanzschlüssel
   (`src/feeders/token-vault.ts:6-11`, `docs/m365.md:145-146`); braucht nur `GROUNDNOTE_KEY_DIR` und eine Instanz-Identität.
 - Versiegelter Speicher: **bleibt aus.** Er ist nicht für Produktivdaten freigegeben (`docs/guide/holder-release.md:3-5`),
   `strict` verlangt Secure Enclave und Touch ID eines Macs (`docs/guide/keyholder-channel.md:177`), und der Dauer-Halter
@@ -218,25 +222,29 @@ PR 1 korrigiert die Zeile.
 
 ### 3.2 Drei Wege gegeneinander
 
-| | (a) Eingebauter Graph-Zubringer, delegiert per Device-Login | (b) Import über den M365-Connector in Claude | (c) Externer MCP-Server als Quelle |
+| | (a) Eingebauter Graph-Zubringer, delegiert per Device-Login | (b) Import über den M365-Connector in Claude | (c) M365-MCP des Arbeitgebers über denselben Claude-Agenten |
 |---|---|---|---|
-| Gebaut | ja: `graph-delegated` (`src/config/feeders.ts:76-90`, `src/feeders/graph-delegated.ts`) | ja, als Prompt `import_from_connector` (`src/mcp/prompts.ts:181`, `:264`) | **nein**: kein MCP-Client in `src/` |
+| Gebaut | ja: `graph-delegated` (`src/config/feeders.ts:76-90`, `src/feeders/graph-delegated.ts`) | ja, als Prompt `import_from_connector` (`src/mcp/prompts.ts:181`, `:264`) | wie (b): der Agent liest den Server als Custom Connector; Groundnote braucht keinen MCP-Client (kein `@modelcontextprotocol/sdk/client` in `src/`) |
 | Client-ID | keine eingebaute; eine App des Tenants mit „Allow public client flows“ (`docs/m365.md:111-113`); Microsoft-Erstanbieter-Clients rät die Doku ab (`:117-122`), Microsoft rät zur eigenen Registrierung [Q20] | die App von Anthropic | die des Betreibers des MCP-Servers |
-| Admin-Zustimmung im Standard-Tenant | ja, einmal für `Mail.Read`, `offline_access`, optional `Chat.Read` (§3.1) | ja: „A Microsoft Entra Global Administrator in your tenant needs to authorize the integration before anyone can connect“ [Q21] | ja, für die App hinter dem MCP-Server |
-| Unbeaufsichtigt | ja: Abruf alle `poll_minutes` per Delta (`docs/m365.md:151-155`), Refresh-Token rotiert (`:151`), Neuanmeldung per `groundnote feeders login` über SSH, Code im Browser eines beliebigen Geräts (`docs/m365.md:133-135`, `docs/cli.md:694`) | nein: nur auf Anfrage (`docs/m365.md:14`). Cloud Scheduled Tasks laufen in der Anthropic-Cloud mit Connectors, höchstens stündlich, Research Preview [Q22]; sie können aber nicht speichern: MCP hat kein Werkzeug für Quellen (`docs/m365.md:172`), Speichern verlangt das Credential der Person (`:174-176`), hinter Access ein JWT aus dem Login (`src/ops/cli-credentials.ts:25-26`, `docs/cli.md:183-185`) | wäre ein neuer Zubringer |
-| Auf dem Server mit `setup-token` | entfällt (kein Claude im Spiel) | nein: Connectors nur mit claude.ai-Login, nicht mit `CLAUDE_CODE_OAUTH_TOKEN` [Q15] | entfällt |
+| Admin-Zustimmung im Standard-Tenant | ja, einmal für `Mail.Read`, `offline_access`, optional `Chat.Read` (§3.1) | ja: „A Microsoft Entra Global Administrator in your tenant needs to authorize the integration before anyone can connect“ [Q21] | nicht belegt: legt der Betreiber des MCP-Servers fest |
+| Unbeaufsichtigt | ja: Abruf alle `poll_minutes` per Delta (`docs/m365.md:151-155`), Refresh-Token rotiert (`:151`), Neuanmeldung per `groundnote feeders login` über SSH, Code im Browser eines beliebigen Geräts (`docs/m365.md:133-135`, `docs/cli.md:694`) | nein: nur auf Anfrage (`docs/m365.md:14`). Cloud Scheduled Tasks laufen in der Anthropic-Cloud mit Connectors, höchstens stündlich, Research Preview [Q22]; sie können heute nicht speichern: MCP hat kein Werkzeug für Quellen (`docs/m365.md:172`), Speichern verlangt das Credential der Person (`:174-176`), hinter Access ein JWT aus dem Login (`src/ops/cli-credentials.ts:25-26`, `docs/cli.md:183-185`); mit `source_store` ([channel-interface.md](channel-interface.md) §2.9, PR C2) speichert die Routine als die Person | wie (b), in derselben Routine |
+| Auf dem Server mit `setup-token` | entfällt (kein Claude im Spiel) | nein: Connectors nur mit claude.ai-Login, nicht mit `CLAUDE_CODE_OAUTH_TOKEN` [Q15] | wie (b) [Q15] |
 | Teams | Chats (`Chat.Read`), keine Kanäle, keine Transkripte (`src/feeders/graph-client.ts:147-149`) | Chats und Kanäle; Transkripte brauchen den Teams-Admin [Q21] | je nach Server |
-| Was fehlt | nichts im Code; die Zustimmung | ein Speicherweg aus der Cloud, der Freigabe und Auth berührt (Absenderregel, `docs/m365.md:174-176`) | MCP-Client, OAuth gegen Fremdserver, Abbildung Werkzeug → `SourceRequest`, Herkunftsregel: berührt Auth und Freigabe, nur nach Issue |
-| Kosten | keine über den Server hinaus (`docs/m365.md:13`) | Token für jede gelesene Nachricht (`docs/m365.md:14`), aus dem Abo | offen |
+| Was fehlt | nichts im Code; die Zustimmung | das MCP-Werkzeug `source_store` für Personen-Grants (channel-interface.md §2.9, PR C2; Issue vorab, berührt Scope-Isolation und den Eingang der Absenderregel) | dasselbe wie (b), sonst nichts in Groundnote |
+| Kosten | keine über den Server hinaus (`docs/m365.md:13`) | Token für jede gelesene Nachricht (`docs/m365.md:14`), aus dem Abo | wie (b) |
 
 ### 3.3 Empfehlung
 
-**(a), Weg 2.** Er ist gebaut, läuft ohne Zutun, liest nur Postfach und Chats der angemeldeten Person
-(`docs/m365.md:13`, Bindung `src/feeders/graph-delegated.ts:322`) und braucht weder eine öffentliche Adresse noch Claude.
-Jeder der drei Wege braucht im Standard-Tenant eine Admin-Entscheidung (§3.2, Zeile „Admin-Zustimmung“); (a) braucht die
-kleinste. (b) bleibt Notbehelf für einzelne Nachrichten, nur wenn der Tenant-Betreiber den Claude-Connector schon
-freigegeben hat, interaktiv über Claude Code mit claude.ai-Login und einem Access-JWT der Person. (c) baut dieser
-Vorschlag nicht.
+Ersetzt durch [channel-interface.md](channel-interface.md) §5 nach der Entscheidung des Projektverantwortlichen vom
+2026-12-03 (sinngemäß): Jeder Nutzer bindet seine Kanäle selbst an, Groundnote stellt nur die Schnittstelle.
+
+**(b) oder (c), in einer stündlichen Claude-Routine, die über `source_store` einliefert**, unter dem Vorbehalt der
+Vorprüfung V0 (liefert der Connector die Internet-Message-ID?, channel-interface.md §6). Für (b) ist keine
+App-Registrierung durch den Nutzer oder das Projekt nötig, aber einmal ein Global Admin, der den Claude-Connector im
+Tenant autorisiert, falls er noch nicht freigegeben ist [Q21]. (c) ist die Alternative, wenn der Arbeitgeber ein M365-MCP
+betreibt; was der Nutzer dafür braucht, legt dessen Betreiber fest (nicht belegt). Beide brauchen PR C2 aus
+channel-interface.md §6. (a) bleibt eine gleichrangige Option für Nutzer, die ohne Claude einliefern wollen; im
+Standard-Tenant braucht er eine Admin-Zustimmung für eine App des Tenants (§3.1).
 
 Verworfen außerdem: eine vom Projekt veröffentlichte Multi-Tenant-App, weil `Mail.Read` auch dann im Standard-Tenant eine
 Admin-Zustimmung braucht [Q17] und das Projekt zum Herausgeber einer App mit Zugriff auf fremde Postfächer würde;
@@ -247,19 +255,25 @@ nicht belegt ist, dass externe Weiterleitung im Tenant erlaubt ist.
 
 Der Erstnutzer bittet den Betreiber des Tenants um eine der beiden Varianten; die Anleitung nennt nur, was er braucht:
 
-1. Eine schmale App-Registrierung im Arbeitgeber-Tenant (Single-Tenant), „Allow public client flows“ an, delegiert
-   `Mail.Read`, `offline_access`, optional `Chat.Read`, einmal Admin-Zustimmung. Oder: Zustimmung zu einer vorhandenen
-   App, die `docs/m365.md:111-122` erfüllt.
-2. Falls Conditional Access den Device-Code-Flow sperrt: eine Ausnahme für diese App (`docs/m365.md:194`).
-3. Ob Arbeitspost überhaupt auf einem privat betriebenen Server verarbeitet werden darf, und mit welchem Anbieter
-   (Extraktion über das Claude-Abo, §2.3). Das entscheidet der Tenant-Betreiber; Groundnote kann es nicht prüfen.
+1. Ein Global Admin autorisiert den Microsoft-365-Connector von Claude einmal im Tenant, falls er noch nicht freigegeben
+   ist [Q21]; Transkripte bräuchten zusätzlich den Teams-Admin [Q21]. Oder: Der Arbeitgeber stellt ein M365-MCP bereit,
+   das der Nutzer als Custom Connector verbindet.
+2. Ob Arbeitspost überhaupt über ein privates Claude-Abo und auf einem privat betriebenen Server verarbeitet werden darf
+   (Routine, Extraktion über das Claude-Abo, §2.3). Das entscheidet der Tenant-Betreiber; Groundnote kann es nicht prüfen.
 
-Lehnt er ab, gibt es kein automatisches Postfach. Der erste Treffer (§4, PR 6) hängt deshalb nicht an Microsoft 365.
+Wählt der Nutzer stattdessen den eingebauten Zubringer (a), braucht er die schmale App-Registrierung mit einmaliger
+Admin-Zustimmung (`docs/m365.md:111-122`) und gegebenenfalls eine Ausnahme vom Conditional Access für den
+Device-Code-Flow (`docs/m365.md:194`).
+
+Lehnt der Tenant-Betreiber ab, gibt es kein automatisches Postfach. Der erste Treffer (§4, PR 6) hängt deshalb nicht an
+Microsoft 365.
 
 ## 4. Schnitt in PRs
 
 Reihenfolge: PR 1 sofort; PR 2 nur, wenn O2 = A; PR 3 nach O1; PR 4 nach PR 3 (und PR 2, falls gebaut); PR 5 nach
-Issue und O4; PR 6 zuletzt. D-Nummern vergibt jeder PR beim Bau gegen `main` (zuletzt D491, `git log`).
+Issue und O4; PR 6 zuletzt. Mit O2 = B (§6) entfällt PR 2. Die Kanal-PRs C1 bis C4 aus
+[channel-interface.md](channel-interface.md) §6 laufen daneben; PR 6 verweist auf die Anleitung aus C4. D-Nummern vergibt
+jeder PR beim Bau gegen `main` (zuletzt D491, `git log`).
 
 | PR | Umfang (Pfade) | Abnahme (prüfbar) | Abhängig von | Freigabe/Scope/Auth |
 |---|---|---|---|---|
@@ -268,12 +282,11 @@ Issue und O4; PR 6 zuletzt. D-Nummern vergibt jeder PR beim Bau gegen `main` (zu
 | **3** `ci(release): publish the runners without a checkout` | `package.json` (`bin`: `groundnote-runner`, `groundnote-judge-runner`, `files`), Lieferweg nach O1 (`.github/workflows/`, `docs/releasing.md`) | Das Paket aus dem PR-Build (`pnpm pack`) installiert sich in einem leeren Verzeichnis und startet beide Läufer mit Hilfetext (`external-main.ts:23`, `judge-external-main.ts:39`); `npm publish --dry-run` listet nur `dist` und die Metadaten; der Release-Workflow veröffentlicht mit Provenienz | O1 | nein |
 | **4** `feat(runner): systemd units for the runners on Linux` | `examples/systemd/groundnote-runner.{service,timer}`, `groundnote-judge.{service,timer}`, `examples/runner/claude-with-token.sh`, `examples/runner/README.md` | Auf einem frischen Debian-VPS ohne Klon: Installation aus PR 3, Einheiten und Startskript kopieren, `systemctl enable --now`; `systemd-analyze verify` ohne Fehler; `systemctl list-timers` zeigt beide; `extraction status` zählt einen geholten Auftrag; bei O2 = B hat der Läufer-Prozess kein `CLAUDE_CODE_OAUTH_TOKEN` in `/proc/<pid>/environ`, nur der `claude`-Prozess; `/var/lib/groundnote-runner` ist danach belegt (prüft die Vermutung aus §2.3) | PR 3; PR 2, falls gebaut | **ja bei derselben strengen Lesart wie PR 2**: legt fest, wie das Abo-Token zu `claude` kommt (Token-Datei, Startskript, `GROUNDNOTE_CLAUDE` in den Einheiten), daher Issue vorab und `security-reviewer` |
 | **5** `feat(ops): groundnote setup` | `src/ops/cli-setup.ts` (neu), `src/ops/cli-commands.ts`, `src/ops/cli-help.ts`, `docs/cli.md`, Tests in `test/ops/` | Siehe Vertrag unten; ein Lauf auf leerem Verzeichnis erzeugt eine `groundnote.json`, die das Schema (`src/config/file.ts`) ohne Fehler lädt, eine `ops.env` (0600) mit zwei verschiedenen Geheimnissen ≥ 32 Zeichen, nie auf stdout; ein zweiter Lauf überschreibt nichts (`target-exists`); `doctor` danach ohne `fail` außer den genannten Handschritten | Issue, O4 | **ja**: schreibt den `access`-Block und legt Personen- und Dienst-Grants an. Issue vorab (AGENTS.md); der Code von `src/auth/` und `src/approval/` bleibt unberührt |
-| **6** `docs(guide): first hit within an hour on a Linux server` | `docs/guide/server-first-hour.md` (neu, Englisch wie alle Anleitungen), `docs/guide/README.md`, `site/src/docs-nav.mjs` (Eintrag in `DOCS_NAV`, sonst bricht der Manifest-Check `site/build.mjs:55`, `:209`), `llms.txt` (Dokumentar) | Eine Person ohne Vorwissen folgt ihr auf einem frischen VPS; gemessen: von SSH-Login bis zur ersten freigegebenen Regel, die `search` findet, ≤ 60 Minuten, ohne Microsoft 365 im Pfad; Microsoft 365 als eigener Abschnitt danach; der Manifest-Check läuft grün | PR 4, PR 5 | nein |
+| **6** `docs(guide): first hit within an hour on a Linux server` | `docs/guide/server-first-hour.md` (neu, Englisch wie alle Anleitungen), `docs/guide/README.md`, `site/src/docs-nav.mjs` (Eintrag in `DOCS_NAV`, sonst bricht der Manifest-Check `site/build.mjs:55`, `:209`), `llms.txt` (Dokumentar) | Eine Person ohne Vorwissen folgt ihr auf einem frischen VPS; gemessen: von SSH-Login bis zur ersten freigegebenen Regel, die `search` findet, ≤ 60 Minuten, ohne Microsoft 365 im Pfad; danach ein Abschnitt „Kanäle anbinden“, der auf die Anleitung aus PR C4 verweist; der Manifest-Check läuft grün | PR 4, PR 5, C4 | nein |
 
 Vertrag von `groundnote setup` (Skizze, PR 5). Neue Bezeichner Englisch; vorhandene Schlüssel sind Vertrag und bleiben
 wörtlich (`public_url`, `access.team_domain`, `access.aud_mcp`, `access.aud_approval`, `access.aud_api`, `at_rest`,
-`backup.kind`, `backup.directory`, `backup.deadman_url`, `backup.retention_days`, Zubringer `graph-delegated` mit
-`tenant_id`, `client_id`, `mailbox`, `scope`, `chats`, `poll_minutes`):
+`backup.kind`, `backup.directory`, `backup.deadman_url`, `backup.retention_days`):
 
 ```ts
 // Eingaben als Flags oder Rückfragen; Owner: der Betreiber. Der Assistent schreibt jede Zieldatei einmal (`wx`).
@@ -286,7 +299,6 @@ const SetupInput = z.strictObject({
   personEmail: z.email(),                   // → grants add --kind person (read, propose, decide)
   atRest: z.enum(["luks", "attested"]),     // → at_rest {kind: "volume"[, attested_at]}
   backup: z.strictObject({ directory: AbsPath, deadmanUrl: HttpsUrl, retentionDays: z.number().int().min(1) }),
-  m365: z.strictObject({ tenantId: z.uuid(), clientId: z.uuid(), mailbox: z.email(), chats: z.boolean() }).optional(),
   runners: z.strictObject({ extraction: z.boolean(), judge: z.boolean() }),
 });
 // Ausgaben und ihr einziger Schreiber:
@@ -297,7 +309,8 @@ const SetupInput = z.strictObject({
 ```
 
 Der Assistent legt keine Cloudflare-Objekte an (kein Cloudflare-API-Token auf dem Server) und setzt keinen
-`approval`-Block: ohne ihn läuft jeder Scope `manual` (`docs/configuration.md:80-81`).
+`approval`-Block: ohne ihn läuft jeder Scope `manual` (`docs/configuration.md:80-81`). Kanäle richtet er nicht ein:
+die Anbindung wählt der Nutzer selbst ([channel-interface.md](channel-interface.md)).
 
 ## 5. Verworfene Alternativen (je ein Satz)
 
@@ -309,7 +322,7 @@ Der Assistent legt keine Cloudflare-Objekte an (kein Cloudflare-API-Token auf de
   Digest und Attestierung geprüft werden (`docs/guide/install-docker.md:24-29`, `docs/releasing.md:232`).
 - **Tailscale statt Cloudflare**: §2.2; claude.ai braucht OAuth, das nur `cloudflare-access` trägt.
 
-## 6. Offene Entscheidungen
+## 6. Entscheidungen
 
 | Nr. | Frage | Optionen | Empfehlung |
 |---|---|---|---|
@@ -318,6 +331,9 @@ Der Assistent legt keine Cloudflare-Objekte an (kein Cloudflare-API-Token auf de
 | O3 | Welche Plattenverschlüsselung empfiehlt die Anleitung auf einem VPS? | A LUKS-Datenvolume, Entsperren per SSH nach jedem Neustart; B Verschlüsselung des Anbieters mit `attested_at`; C LUKS mit Schlüsseldatei auf der Systemplatte | **A**: `doctor` erkennt es (`install-bare-metal.md:169`); B ist nur bezeugt, C schützt nur gegen ausgemusterte Platten |
 | O4 | Wie weit geht `groundnote setup`? | A nur Dateien erzeugen und die nächsten Befehle nennen; B zusätzlich nach dem Start `scope create`, `key create --instance`, Schlüssel je Scope, Grants über die Ops-Endpunkte; C zusätzlich Cloudflare-Objekte per API | **B**: nimmt die fehleranfälligen Handschritte ab, ohne neue externe Zugangsdaten auf dem Server |
 
+Notiz: O1 = A, O2 = B, O3 = A und O4 = B sind vom Projektverantwortlichen am 2026-12-03 entschieden. Außerdem betreibt
+und bezahlt der Erstnutzer den Server selbst.
+
 ## 7. Nicht belegt
 
 - Ausdrückliche Erlaubnis, das Abo per cron oder systemd zu nutzen (Q12 nennt nur „scripts“, „CI pipelines“).
@@ -325,7 +341,8 @@ Der Assistent legt keine Cloudflare-Objekte an (kein Cloudflare-API-Token auf de
 - Speicherbedarf von `claude -p`; Verfügbarkeit von `claude` auf Linux arm64.
 - Dass `claude` mit `--no-session-persistence` trotzdem nach `~/.claude.json` und `~/.claude/` schreibt (Vermutung in
   §2.3, Abnahme PR 4).
-- Offizieller unbeaufsichtigter Graph-Betrieb über die 90-Tage-Regel hinaus; ob externe Weiterleitung im Tenant erlaubt ist.
+- Offizieller unbeaufsichtigter Graph-Betrieb über die 90-Tage-Regel hinaus (nur Weg (a)); ob externe Weiterleitung im
+  Tenant erlaubt ist. Was für Routinen und Connectoren nicht belegt ist, steht in [channel-interface.md](channel-interface.md) §8.
 - Dass claude.ai eine Tailnet-Adresse nicht erreicht (folgt aus Q10, ist aber nicht eigens belegt); eigene Domain bei Funnel.
 - Preise für Domain, Zusatz-Volume und Sicherungsziel außerhalb des Servers.
 
