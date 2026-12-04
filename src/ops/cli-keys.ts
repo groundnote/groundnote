@@ -4,7 +4,7 @@ import { generateKey } from "../keys/age.js";
 import { INSTANCE_KEY, KeyDirectory, removeIdentity, writeIdentity } from "../keys/directory.js";
 import { JSON_FLAG, none } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
-import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, visible } from "./cli-io.js";
+import { CommandError, CommandUsageError, emit, EXIT, type CommandIo, type OpsCall, visible } from "./cli-io.js";
 import { KeyDiscarded, KeyList, KeyRegistered } from "./schemas.js";
 
 /** `groundnote key create|rotate|list|discard` (docs/redaction.md section 9). No command ever prints an identity. */
@@ -18,7 +18,7 @@ function ownerOf(values: { scope?: string | undefined; instance?: boolean | unde
   return values.scope ?? "";
 }
 
-function keyDirectory(io: CommandIo): KeyDirectory {
+export function keyDirectory(io: CommandIo): KeyDirectory {
   const root = io.env.GROUNDNOTE_KEY_DIR;
   if (root === undefined || root === "") throw new CommandError("key-missing", "GROUNDNOTE_KEY_DIR is not set");
   return new KeyDirectory(root);
@@ -36,26 +36,29 @@ function parsed<T>(schema: { safeParse(v: unknown): { success: true; data: T } |
  * again, so no identity lies around that no copy will ever be encrypted to. Anything else, a lost answer
  * above all, may have committed: that identity may be the current key, so it stays and the person is told.
  */
+export async function registerKey(io: CommandIo, ops: () => OpsCall, keys: KeyDirectory, owner: string, rotate: boolean): Promise<{ registered: KeyRegistered; file: string }> {
+  const key = await generateKey();
+  const file = writeIdentity(keys, owner, key);
+  let answer: unknown;
+  try {
+    answer = await callOps(ops, "keysRegister", { body: { scope: owner, key_id: key.keyId, recipient: key.recipient, ...(rotate ? { rotate: true } : {}) } });
+  } catch (error) {
+    if (error instanceof CommandError && error.status !== undefined && error.status >= 400 && error.status < 500) {
+      removeIdentity(keys, owner, key.keyId);
+      throw error;
+    }
+    io.stderr(`no clear answer from the service; ${key.keyId} may be registered, so its identity stays in ${file}: check with key list, and delete the file only if it is not listed\n`);
+    throw error;
+  }
+  return { registered: parsed(KeyRegistered, answer, "key"), file };
+}
+
 function register(rotate: boolean): OpsHandler {
   return async (args, io, ops) => {
     const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: OWNER_FLAGS });
     none(positionals);
     const owner = ownerOf(values);
-    const keys = keyDirectory(io);
-    const key = await generateKey();
-    const file = writeIdentity(keys, owner, key);
-    let answer: unknown;
-    try {
-      answer = await callOps(ops, "keysRegister", { body: { scope: owner, key_id: key.keyId, recipient: key.recipient, ...(rotate ? { rotate: true } : {}) } });
-    } catch (error) {
-      if (error instanceof CommandError && error.status !== undefined && error.status >= 400 && error.status < 500) {
-        removeIdentity(keys, owner, key.keyId);
-        throw error;
-      }
-      io.stderr(`no clear answer from the service; ${key.keyId} may be registered, so its identity stays in ${file}: check with key list, and delete the file only if it is not listed\n`);
-      throw error;
-    }
-    const registered = parsed(KeyRegistered, answer, "key");
+    const { registered, file } = await registerKey(io, ops, keyDirectory(io), owner, rotate);
     emit(io, values.json, { ...registered, file }, () => {
       io.stderr(`${rotate ? "rotated" : "created"} ${visible(registered.key_id)} for ${owner}: ${visible(registered.recipient)}\n`);
       io.stderr(`identity file: ${file}\nkeep a second copy of it in a vault: without it every backup under this key is unreadable\n`);

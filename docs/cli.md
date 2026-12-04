@@ -80,6 +80,8 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `status` | `GET /v1/status` | api | read |
 | `export` | `GET /v1/export/:scope` | approval (person Access JWT) | decide |
 | `approvals open` | none (prints a link) | url only | — |
+| `setup files` | local files only: writes `groundnote.json` and the ops environment file once | — | — |
+| `setup service` | `POST /ops/scopes` per configured scope, `POST /ops/keys` for the instance and per scope, `POST /ops/grants` for the person and per runner | ops token | ops |
 | `scope create` | `POST /ops/scopes` | ops token | ops |
 | `grants list` | `GET /ops/grants` (new) | ops token | ops |
 | `grants add` | `POST /ops/grants` | ops token | ops |
@@ -569,6 +571,64 @@ the data directory, on the host or with `docker exec`. A missing or short `GROUN
 the removed `GROUNDNOTE_OPS_PORT`, and an `ops.sock` path longer than the platform's `sun_path`
 (104 bytes on macOS, 108 on Linux, null byte included; `ops-socket-path-too-long`, the same
 refusal as at service start) are exit 1 with that code; the token is not sent.
+
+### `setup files`, `setup service`
+
+```
+groundnote setup files --config <file> --ops-env <file> --instance <name> --zone <iana> --public-url <https-url>
+                       --team-domain <https-url> --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> --scope <s>...
+                       --at-rest luks|attested --data-dir <abs> --key-dir <abs> --backup-directory <abs>
+                       --deadman-url <https-url> --retention-days <n> [--json]
+groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>] [--json]
+```
+
+The hand steps of a new instance in `cloudflare-access` mode, in two runs: `setup files` before the service starts,
+`setup service` after. Neither sets an `approval` block (every scope runs `manual`), creates a Cloudflare object, sets up
+a channel or writes the Claude subscription token: the Access applications and their audience tags come from the
+Cloudflare console, the token from `claude setup-token` is put in place by the person.
+
+**`setup files`** needs no service and no credential. Inputs: every flag above; at a terminal it asks for a missing
+one (`--scope` then as a comma-separated list), without a terminal a missing flag is exit 2. Before anything is
+written it refuses with exit 2: an `http:` URL for `--public-url`, `--team-domain` or `--deadman-url`; an empty or
+repeated audience; an `--at-rest` other than `luks` or `attested`; a `--data-dir`, `--key-dir` or `--config` that is
+not absolute or holds a blank, quote, `$`, backslash or `#`; and everything the schema of `groundnote.json` refuses
+(instance name, zone, scope names, `--retention-days` from 1 to 3650). Both targets must be new and their directory
+must exist (`target-exists`, `target-dir-missing`, exit 1); neither is written then. Outputs:
+
+| File | Content | Mode |
+|---|---|---|
+| `--config` | `groundnote.json`: `instance`, `zone`, `public_url`, `scopes` (each with `providers_allowed: ["anthropic"]`), `access` (`team_domain`, `aud_mcp`, `aud_approval`, `aud_api`), `search: {}`, `backup` of kind `copy` (`directory`, `deadman_url`, `retention_days`), `at_rest: {"kind": "volume"}` for `luks`, with `attested_at` of today in `--zone` for `attested` | 644 |
+| `--ops-env` | `GROUNDNOTE_AUTH_MODE=cloudflare-access`, `GROUNDNOTE_CONFIG`, `GROUNDNOTE_DATA_DIR`, `GROUNDNOTE_KEY_DIR`, and two new random secrets of 43 characters, `GROUNDNOTE_OPS_TOKEN` and `GROUNDNOTE_SESSION_SECRET`; read as `EnvironmentFile=` by systemd or `--env-file` by Docker | 600 |
+
+The secrets are never printed: stderr names the two paths and the next step, `--json` prints `{config, ops_env}`.
+
+**`setup service`** runs against the started service with the variables of the ops environment file (`GROUNDNOTE_CONFIG`,
+`GROUNDNOTE_DATA_DIR`, `GROUNDNOTE_OPS_TOKEN`, `GROUNDNOTE_KEY_DIR`), as the user that owns the data directory. In this
+order it runs `scope create` for every scope of `groundnote.json`, `key create --instance`, `key create --scope` for every
+scope, `grants add --kind person --email <email> --rights read,propose,decide` on every scope, and per `--runner` a
+service grant on every scope: `extraction` with the right `extract` (label `extraction runner`) into
+`<token-dir>/runner.token`, `judge` with the right `judge` (label `sample judge`) into `<token-dir>/judge.token`. Each
+token file is new, mode 600, and holds the bearer token and a newline; the token goes nowhere else. An invalid
+`--person-email`, an unknown `--runner` or `--runner` without `--token-dir` is exit 2, an existing token file
+`target-exists` and a missing `GROUNDNOTE_KEY_DIR` `key-missing` (exit 1), all before the first ops call. stderr names
+each scope, key id with its identity file, grant id and token file; `--json` prints `{scopes, keys: [{owner, key_id,
+file}], grants, token_files}`. Then run `groundnote doctor`; the Claude token of the runners and the Cloudflare side
+stay hand steps.
+
+Way back: `setup files` wrote only the two files; delete them and run it again. `setup service` stops at the first
+refusal and names it (a scope that exists answers `scope-exists`, a key `key-exists`); what it created before stays and
+is undone with the single commands: `grants disable <id>` for every grant it named, then delete its token file;
+`key list` shows the keys it registered. A second `setup service` stops at the first `scope-exists`: run the remaining
+steps with `key create`, `grants add` and the token redirect of section `grants add` by hand.
+
+```sh
+groundnote setup files --config /etc/groundnote/groundnote.json --ops-env /etc/groundnote/ops.env --instance werkstatt \
+  --zone Europe/Berlin --public-url https://groundnote.example.org --team-domain https://werkstatt.cloudflareaccess.com \
+  --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> --scope acme --at-rest luks --data-dir /var/lib/groundnote/data \
+  --key-dir /var/lib/groundnote/keys --backup-directory /var/backups/groundnote \
+  --deadman-url https://hc.example.org/ping/abc --retention-days 30
+groundnote setup service --person-email anna@example.org --runner extraction --runner judge --token-dir /etc/groundnote
+```
 
 ### `scope create`
 
