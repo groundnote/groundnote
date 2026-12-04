@@ -10,13 +10,12 @@ and grants from `groundnote setup`, a first backup, the extraction runner as a s
 page, `search`.
 
 > [!NOTE]
-> The duration of the whole path has not been measured, and no step states a time. Two pieces are on their way into a
-> release, and the steps that use them name the version they need: `groundnote setup files` and `setup service`
-> ([CLI](../cli.md)) and the Cloudflare Access login of the runners
+> The duration of the path has not been measured, no step states a time, and the path has not been run from start to
+> end: the expected outputs of steps 7 to 10 follow the CLI reference, not a run. Steps 4 and 7 need `groundnote setup`
+> ([CLI](../cli.md)) and step 9.4 the Access login of the runners
 > ([#538](https://github.com/groundnote/groundnote/issues/538), [runner README](../../examples/runner/README.md#behind-cloudflare-access)).
-> Use a release that contains both; until then follow [Install with Docker](install-docker.md) and
-> [Install without Docker](install-bare-metal.md) for the same steps by hand, and expect the runner not to reach the
-> service behind Access.
+> If `setup files` answers with an unknown command, your release is older: write the files by hand as in
+> [Install with Docker](install-docker.md), and the runner then cannot reach the service behind Access.
 
 ## What you need
 
@@ -36,45 +35,68 @@ Every command runs as root: start with `sudo -i`.
 ## 1. Encrypt the data disk and install Docker
 
 Groundnote does not encrypt its SQLite files; the disk under them must be encrypted and `at_rest` must say so
-([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). Docker keeps the named volumes
-under `/var/lib/docker`, so that directory goes on the encrypted disk, before Docker is installed.
+([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). Docker keeps its named volumes
+and, with the containerd image store that is the default on fresh installations of Docker Engine 29 and later, the
+image contents and container snapshots in `/var/lib/containerd`; the volumes stay in `/var/lib/docker`
+([Docker: daemon, data directory](https://docs.docker.com/engine/daemon/) and
+[containerd image store](https://docs.docker.com/engine/storage/containerd/), retrieved 2026-12-04). Both directories go
+on the encrypted disk, before Docker is installed, so that a file copied into a container with `docker cp` is
+encrypted too.
 
 ```sh
 apt-get update && apt-get install -y cryptsetup curl openssl
 cryptsetup luksFormat /dev/<device>
 cryptsetup open /dev/<device> groundnote-data
 mkfs.ext4 /dev/mapper/groundnote-data
-mkdir -p /var/lib/docker && mount /dev/mapper/groundnote-data /var/lib/docker
+mkdir -p /mnt/groundnote-data /var/lib/docker /var/lib/containerd
+mount /dev/mapper/groundnote-data /mnt/groundnote-data
+mkdir -p /mnt/groundnote-data/docker /mnt/groundnote-data/containerd
+mount --bind /mnt/groundnote-data/docker /var/lib/docker
+mount --bind /mnt/groundnote-data/containerd /var/lib/containerd
 ```
 
 `<device>` is the empty disk (`lsblk` lists it); `luksFormat` asks for a passphrase and erases the disk. Then install
-Docker Engine as Docker describes for your distribution ([Docker: install Engine](https://docs.docker.com/engine/install/)),
-and stop it from starting before the disk is unlocked:
+Docker Engine as Docker describes for your distribution ([Docker: install Engine](https://docs.docker.com/engine/install/)).
+A package update could start Docker while the disk is locked and write to the unencrypted system disk, so give both
+services a condition that they start only on a mount point (`ConditionPathIsMountPoint=`,
+`systemd.unit(5)`; a failed condition skips the start without an error):
 
 ```sh
-systemctl disable docker.service docker.socket
+for u in docker containerd; do
+  install -d "/etc/systemd/system/$u.service.d"
+  printf '[Unit]\nConditionPathIsMountPoint=/var/lib/docker\nConditionPathIsMountPoint=/var/lib/containerd\n' \
+    > "/etc/systemd/system/$u.service.d/10-encrypted-disk.conf"
+done
+systemctl daemon-reload
 ```
 
 Check:
 
 ```sh
 lsblk -o NAME,TYPE,MOUNTPOINT
+findmnt /var/lib/docker /var/lib/containerd
 docker info --format '{{.DockerRootDir}}'
 ```
 
-Expected: a `crypt` line with the mount point `/var/lib/docker`, and `/var/lib/docker` from `docker info`.
+Expected: a `crypt` line, both directories listed by `findmnt` with a source on `/dev/mapper/groundnote-data`, and
+`/var/lib/docker` from `docker info`. The condition itself is proven after the first reboot: before unlocking,
+`systemctl start docker` returns and `systemctl is-active docker` prints `inactive`.
 
 After every reboot the service is off until you unlock the disk over SSH:
 
 ```sh
-cryptsetup open /dev/<device> groundnote-data && mount /dev/mapper/groundnote-data /var/lib/docker
+cryptsetup open /dev/<device> groundnote-data && mount /dev/mapper/groundnote-data /mnt/groundnote-data
+mount --bind /mnt/groundnote-data/docker /var/lib/docker
+mount --bind /mnt/groundnote-data/containerd /var/lib/containerd
 systemctl start docker
 ```
 
 Docker then restarts the containers of steps 5 and 6 by itself (`--restart unless-stopped`). No backup ping arrives
-while the service is off, which is what the dead-man switch is for ([Operations](operations.md)).
+while the service is off, which is what the dead-man switch is for ([Operations](operations.md)). The `mount` lines
+are not persistent; do not add them to `/etc/fstab`, a boot would wait for the passphrase.
 
-Way back: `umount /var/lib/docker`, `cryptsetup close groundnote-data`; the disk stays encrypted until you wipe it.
+Way back: `systemctl stop docker containerd`, `umount /var/lib/docker /var/lib/containerd /mnt/groundnote-data`,
+`cryptsetup close groundnote-data`, and remove the two drop-in files; the disk stays encrypted until you wipe it.
 
 ## 2. Pull the image by its digest
 
@@ -106,9 +128,13 @@ Why not `http://127.0.0.1:8794`: a tunnel that forwards to a host port lets any 
 service restarts receive every request, including the bearer tokens of the runners. The service listens on TCP only
 (`src/main.ts`, `listen(app.fetch, env.host, env.port)`; the Unix socket there is the ops listener of the CLI, not the
 public one), so a Unix socket origin, which Cloudflare supports ([protocols for published applications](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/),
-retrieved 2026-12-04), is not available. Without a published port, the service is reachable only from containers on one
-Docker network, and `cloudflared` is the only other member (user-defined bridge networks resolve container names:
-[Docker: bridge networks](https://docs.docker.com/engine/network/drivers/bridge/), retrieved 2026-12-04).
+retrieved 2026-12-04), is not available. Without a published port there is no host port to take: nobody can claim
+the service's port, because it is not on the host's addresses. The container's own address on the Docker bridge stays
+reachable for local processes of the host, and for the containers on that network, which is only `cloudflared`
+(user-defined bridge networks resolve container names:
+[Docker: bridge networks](https://docs.docker.com/engine/network/drivers/bridge/), retrieved 2026-12-04). What protects
+a request there is what protected it before: the service accepts only a valid Access JWT or a grant bearer on its API
+channel (`src/auth/credentials.ts`), and `cloudflared` adds nothing to that.
 
 Check: the tunnel shows as inactive until step 6; nothing else to check yet. Way back: delete the tunnel and the
 applications in the console.
@@ -182,7 +208,7 @@ Paste the tunnel token of step 3 when it asks; it does not enter the shell histo
 ```sh
 read -rs TUNNEL_TOKEN; export TUNNEL_TOKEN
 docker run -d --name cloudflared --network groundnote-net --restart unless-stopped -e TUNNEL_TOKEN \
-  cloudflare/cloudflared:latest tunnel --no-autoupdate run
+  cloudflare/cloudflared:2026.12.0 tunnel --no-autoupdate run
 unset TUNNEL_TOKEN
 ```
 
@@ -248,7 +274,8 @@ docker restart groundnote
 docker exec groundnote groundnote doctor
 ```
 
-Expected: `doctor` still exits 0.
+Expected: `doctor` still exits 0. Way back: remove the `memory` block again and `docker restart groundnote`; sources
+that arrive later are then not extracted.
 
 **9.2 Install the runner**, without a checkout. Needs Node.js 22.13 or newer from the distribution or NodeSource, not
 from nvm ([runner README, Install](../../examples/runner/README.md#install), steps 1 to 3 in full):
@@ -279,7 +306,10 @@ once. Paste it on the server, then Enter and Ctrl-D:
 ```sh
 sh -c 'umask 077; cat > /etc/groundnote/claude-token'
 chown root:groundnote-claude /etc/groundnote/claude-token && chmod 0440 /etc/groundnote/claude-token
+ls -l /etc/groundnote/claude-token
 ```
+
+Expected: `-r--r----- 1 root groundnote-claude`, a size above 0. Do not print the file. Way back: `rm /etc/groundnote/claude-token`.
 
 **9.4 Access for the runner.** Behind Cloudflare Access the runner logs in with a service token of its own, not with a
 grant token. Create a service token named `groundnote-runner` in Cloudflare Zero Trust, write its Client ID and Client
@@ -355,8 +385,12 @@ names the failure; `claim answered 403` is Access or the grant of step 9.4.
 the proposal about the delivery time:
 
 ```sh
-docker exec groundnote groundnote approvals open
+docker exec -e GROUNDNOTE_URL=https://groundnote.example.org groundnote groundnote approvals open
 ```
+
+`approvals open` only prints a link and needs `GROUNDNOTE_URL`, the public address, since the link is for your browser
+(`src/ops/cli-credentials.ts`, `baseUrl`). The other `docker exec` commands of this guide use the ops socket in the
+container and need no address; `search` and `sources import` get the loopback address and a token.
 
 Expected: one open proposal with the sentence of the mail as its quote. If the page shows none, the model proposed
 nothing from this mail: send a mail with one plain, checkable sentence and run the extraction again.
@@ -370,7 +404,7 @@ GROUNDNOTE_API_TOKEN="$(cat /etc/groundnote/first-hit.token)" docker exec \
 ```
 
 Expected: one bundle with the approved rule, its quote and its source, the mail of 3 December 2026. That is the first
-hit. Way back: `docker exec groundnote groundnote grants list --scope sales`, then `groundnote grants disable <id>` for
+hit. Way back: `docker exec groundnote groundnote grants list --scope sales`, then `docker exec groundnote groundnote grants disable <id>` for
 the grant `first hit`, and `rm /etc/groundnote/first-hit.token /tmp/first-mail.eml`. The approved rule stays in the
 scope; on an instance without data worth keeping, start over as in the way back of [CLI, `setup service`](../cli.md).
 
@@ -390,5 +424,13 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
 - A host without Docker cannot hand the tunnel a socket or a closed port: the service has no Unix socket for its public
   listener, so [Install without Docker](install-bare-metal.md) leaves the host-port gap that step 3 describes open.
   Use the Docker path for a tunnel until the service can listen on a socket.
+- The whole path has never run from start to end. The expected outputs of steps 7 to 10 (grant lines, the counts of
+  `sources import`, the `extraction status` states, the proposal on the approval page) follow the CLI reference and the
+  code, not a run.
+- The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker` and `containerd`) and the bind mounts follow
+  `systemd.unit(5)` and Docker's documentation; neither was tried across a reboot or a package update.
+- `cloudflared` is pinned to `2026.12.0`, the newest version tag on the
+  [Docker Hub page](https://hub.docker.com/r/cloudflare/cloudflared/tags) on 2026-12-04, without a digest. Look for a
+  newer tag before you start.
 - Whether `claude -p` with the runner's flags signs in with the token of `claude setup-token`
   ([runner README, Open checks](../../examples/runner/README.md#open-checks)).
