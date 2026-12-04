@@ -1,0 +1,62 @@
+# One run of the external sample judge of Groundnote (docs/approval-modes.md §2).
+# Started by groundnote-judge.timer once a day; a run judges at most GROUNDNOTE_LIMIT items (default 60) and ends.
+# Setup and checks: examples/runner/README.md, "Linux with systemd".
+#
+# Its own user and state directory, separate from groundnote-runner.service (docs/proposals/setup-first-user.md §2.3):
+#   /etc/groundnote/judge.token                   root:root, 0600               grant with the right judge
+#   /etc/groundnote/claude-token                  root:groundnote-claude, 0440  token of `claude setup-token`, by hand
+#   /usr/local/lib/groundnote/claude-with-token   root, 0755                    examples/runner/claude-with-token.sh
+#   /opt/groundnote-runner                        root, 0755                    npm prefix of groundnote and claude
+# systemd hands the grant token to this unit alone (LoadCredential=); the extraction runner's user cannot read it, and
+# the judge never sees the subscription token. GROUNDNOTE_URL is the public HTTPS address, never a loopback port (the
+# reason stands in groundnote-runner.service).
+#
+# Replace the address and `sales` by yours. A run writes one JSON line of counts to the journal, never a statement or an
+# answer (journalctl -u groundnote-judge). Exit 3: two calls without an answer; exit 4: grant refused.
+
+[Unit]
+Description=Groundnote external sample judge, one run
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=groundnote-judge
+Group=groundnote-judge
+SupplementaryGroups=groundnote-claude
+UMask=0077
+# /var/lib/groundnote-judge, mode 0700: HOME of `claude`.
+StateDirectory=groundnote-judge
+StateDirectoryMode=0700
+LoadCredential=judge.token:/etc/groundnote/judge.token
+Environment=HOME=/var/lib/groundnote-judge
+Environment=GROUNDNOTE_CLAUDE=/usr/local/lib/groundnote/claude-with-token
+Environment=GROUNDNOTE_URL=https://groundnote.example.org
+# Fixed path instead of %d, as in groundnote-runner.service; it holds the unit's file name.
+Environment=GROUNDNOTE_TOKEN_FILE=/run/credentials/groundnote-judge.service/judge.token
+ExecStart=/opt/groundnote-runner/bin/groundnote-judge-runner sales
+
+# Hardening as in groundnote-runner.service; the reasons stand there.
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

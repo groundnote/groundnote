@@ -1,0 +1,74 @@
+# One tick of the external extraction runner of Groundnote (docs/memory.md §2).
+# Started by groundnote-runner.timer every 5 minutes; one tick claims at most GROUNDNOTE_LIMIT jobs (default 2) and ends.
+# A tick still running when the timer fires again is not started a second time. Setup and checks:
+# examples/runner/README.md, "Linux with systemd".
+#
+# Files (owner, mode; docs/proposals/setup-first-user.md §2.3):
+#   /etc/groundnote/runner.token                  root:root, 0600               grant with the right extract
+#   /etc/groundnote/claude-token                  root:groundnote-claude, 0440  token of `claude setup-token`, by hand
+#   /usr/local/lib/groundnote/claude-with-token   root, 0755                    examples/runner/claude-with-token.sh
+#   /opt/groundnote-runner                        root, 0755                    npm prefix of groundnote and claude
+# systemd reads the grant token as root and hands it to this unit alone (LoadCredential=); the judge's user cannot read
+# it. The runner never sees the subscription token: only the start script that GROUNDNOTE_CLAUDE names reads it and
+# hands it to the `claude` process.
+#
+# GROUNDNOTE_URL is the public HTTPS address of the service, never a loopback port: a port on 127.0.0.1 can be taken by
+# any local user while the service is down, who would then receive the grant token and hand the runner prompts of their
+# own. TLS proves only the endpoint that terminates it for that address (an edge or a proxy), not the service behind it.
+# Behind Cloudflare Access the runners do not run yet (examples/runner/README.md, #538).
+#
+# Replace the address and `sales` by yours. The runner writes one JSON line of counts per tick to the journal, never a
+# window or an answer (journalctl -u groundnote-runner).
+
+[Unit]
+Description=Groundnote external extraction runner, one tick
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=groundnote-runner
+Group=groundnote-runner
+SupplementaryGroups=groundnote-claude
+UMask=0077
+# /var/lib/groundnote-runner, mode 0700: HOME of `claude`, which keeps its settings and state there
+# (claude-cli.ts passes HOME on). The runner user has no home of its own.
+StateDirectory=groundnote-runner
+StateDirectoryMode=0700
+LoadCredential=runner.token:/etc/groundnote/runner.token
+Environment=HOME=/var/lib/groundnote-runner
+Environment=GROUNDNOTE_CLAUDE=/usr/local/lib/groundnote/claude-with-token
+Environment=GROUNDNOTE_URL=https://groundnote.example.org
+# The fixed path of the credentials directory of a system service (systemd.exec(5), Credentials), not the specifier %d:
+# %d needs systemd 251. It holds the unit's file name; rename the unit and this path changes with it.
+Environment=GROUNDNOTE_TOKEN_FILE=/run/credentials/groundnote-runner.service/runner.token
+ExecStart=/opt/groundnote-runner/bin/groundnote-runner sales
+
+# Hardening. Everything is read-only but the state directory (StateDirectory= makes it writable under
+# ProtectSystem=strict, so no ReadWritePaths= is needed) and a private /tmp for the empty working directory of each
+# `claude` call. Node.js, the runner and `claude` must lie outside /home and /root (ProtectHome=).
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Not set: MemoryDenyWriteExecute=yes. The runner is Node.js, whose JIT needs writable executable memory: with it, the
+# tick aborts in V8 (SIGTRAP, seen on Debian 13 with systemd 257 and Node.js 22).

@@ -244,7 +244,9 @@ refuses the start.
    Optional variables: `GROUNDNOTE_MODEL` (passed to `claude`), `GROUNDNOTE_CLAUDE` (path of the `claude`
    tool), `GROUNDNOTE_RUNNER` (name in the logs).
 
-6. Schedule the tick every few minutes, for example with cron. The launchd example in
+6. Schedule the tick every few minutes. On a Linux server, use the systemd units with their timers, their own system
+   user and a start script that hands the subscription token to `claude`:
+   [Linux with systemd](../../examples/runner/README.md#linux-with-systemd). On macOS, the launchd example in
    [../../examples/runner](../../examples/runner/README.md) (`run.sh` and `launchd.plist`) starts the runner from a
    checkout.
 

@@ -1,0 +1,17 @@
+# Starts groundnote-runner.service every 5 minutes (docs/proposals/setup-first-user.md §2.3).
+# The 5-minute grid is the same in every time zone with whole-hour offsets, so this timer names no zone; a daily
+# timer names its zone, as groundnote-judge.timer does.
+#
+# Check the next runs:  systemd-analyze calendar --iterations=3 "*:0/5"
+# Enable: systemctl enable --now groundnote-runner.timer
+
+[Unit]
+Description=Groundnote external extraction runner every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+# Catches up one tick missed while the host was off.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
