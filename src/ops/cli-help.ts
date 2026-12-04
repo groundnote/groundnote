@@ -168,7 +168,8 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     usage: [
       "groundnote setup files --config <file> --ops-env <file> --instance <name> --zone <iana> --public-url <https-url>",
       "                       --team-domain <https-url> --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> --scope <s>...",
-      "                       --at-rest luks|attested --data-dir <abs> --key-dir <abs> --backup-directory <abs>",
+      "                       (--at-rest luks | --at-rest attested --attested-at <YYYY-MM-DD>) --data-dir <abs> --key-dir <abs>",
+      "                       --backup-directory <abs>",
       "                       --deadman-url <https-url> --retention-days <n> [--json]",
     ],
     about:
@@ -181,7 +182,7 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     usage: ["groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>] [--json]"],
     about:
       "Creates, over the ops socket of the started service, every configured scope, the instance key, a key per scope, a person grant (read, propose, decide) and per --runner a service grant whose token goes to <token-dir>/runner.token or judge.token (mode 600), never to the screen. --json: {scopes, keys, grants, token_files}.",
-    examples: ["groundnote setup service --person-email anna@example.org --runner extraction --runner judge --token-dir /etc/groundnote"],
+    examples: ["groundnote setup service --person-email anna@example.org --runner extraction --runner judge --token-dir /var/lib/groundnote/setup-tokens"],
   },
   "scope create": { usage: ["groundnote scope create <name> [--json]"], about: "Creates a configured scope (ops socket).", examples: ["groundnote scope create acme"] },
   "grants list": {

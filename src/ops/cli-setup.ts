@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { parseEnv } from "../config/env.js";
 import { StartupError } from "../config/errors.js";
-import { ConfigFile, isIanaZone, loadConfigFile, type Config } from "../config/file.js";
+import { ConfigFile, loadConfigFile, type Config } from "../config/file.js";
 import { INSTANCE_KEY } from "../keys/directory.js";
 import { intFlag, JSON_FLAG, none, validate } from "./cli-args.js";
 import { writeOnce } from "./cli-config.js";
@@ -75,13 +75,16 @@ async function fileInputs(io: CommandIo, values: Partial<Record<FileFlag, string
   return { inputs, scopes: names };
 }
 
-/** Today in the instance's zone as `YYYY-MM-DD`; an unknown zone is left to the schema, which names it. */
-function today(zone: string): string | undefined {
-  if (!isIanaZone(zone)) return undefined;
-  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+/** `--attested-at` belongs to `--at-rest attested` alone: the day the person checked the volume, never filled in. */
+async function attestedAt(io: CommandIo, atRest: string, value: string | undefined): Promise<string | undefined> {
+  if (atRest !== "attested") {
+    if (value !== undefined) throw new CommandUsageError("--attested-at is only for --at-rest attested");
+    return undefined;
+  }
+  return given(io, "attested-at", value);
 }
 
-function configJson(inputs: Record<FileFlag, string>, scopes: readonly string[]): Record<string, unknown> {
+function configJson(inputs: Record<FileFlag, string>, scopes: readonly string[], attested: string | undefined): Record<string, unknown> {
   return {
     instance: inputs.instance,
     zone: inputs.zone,
@@ -90,16 +93,31 @@ function configJson(inputs: Record<FileFlag, string>, scopes: readonly string[])
     access: { team_domain: inputs["team-domain"], aud_mcp: inputs["aud-mcp"], aud_approval: inputs["aud-approval"], aud_api: inputs["aud-api"] },
     search: {},
     backup: { kind: "copy", directory: inputs["backup-directory"], deadman_url: inputs["deadman-url"], retention_days: intFlag(inputs["retention-days"], "--retention-days") },
-    at_rest: inputs["at-rest"] === "luks" ? { kind: "volume" } : { kind: "volume", attested_at: today(inputs.zone) },
+    at_rest: attested === undefined ? { kind: "volume" } : { kind: "volume", attested_at: attested },
   };
 }
 
-/** Every target must be new and its directory must exist, before the first byte is written. */
-function checkTargets(paths: readonly string[], command: string): void {
+function writable(dir: string): boolean {
+  try {
+    accessSync(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every target must be new and its directory must exist and be writable for this user, before the first byte is written
+ * and before the first ops call: a grant whose token file cannot be written would exist without its token. A file with a
+ * secret also needs a directory no group or other user may write to, where nobody else can place or swap it.
+ */
+function checkTargets(paths: readonly string[], command: string, secret: boolean): void {
   for (const path of paths) {
     if (existsSync(path)) throw new CommandError("target-exists", `${path} exists; ${command} never overwrites (delete it first)`);
     const dir = dirname(path);
     if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new CommandError("target-dir-missing", `${dir} is no directory; create it first`);
+    if (!writable(dir)) throw new CommandError("target-dir-unwritable", `${dir} is not writable for this user; run as its owner or choose another directory`);
+    if (secret && (statSync(dir).mode & 0o022) !== 0) throw new CommandError("target-dir-unsafe", `${dir} is writable by its group or by others; a file with a secret needs a directory only its owner writes to (chmod go-w)`);
   }
 }
 
@@ -115,13 +133,18 @@ function checkedEnv(raw: Record<string, string>): void {
 
 const setupFiles: OpsHandler = async (args, io) => {
   const options = Object.fromEntries(FILE_FLAGS.map((flag) => [flag, { type: "string" }])) as Record<FileFlag, { type: "string" }>;
-  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, ...options, scope: { type: "string", multiple: true } } });
+  const { values, positionals } = parseArgs({
+    args,
+    strict: true,
+    allowPositionals: true,
+    options: { ...JSON_FLAG, ...options, scope: { type: "string", multiple: true }, "attested-at": { type: "string" } },
+  });
   none(positionals);
   const { inputs, scopes } = await fileInputs(io, values, values.scope);
-  inputs.config = resolve(io.cwd, inputs.config);
+  const attested = await attestedAt(io, inputs["at-rest"], values["attested-at"]);
   inputs["ops-env"] = resolve(io.cwd, inputs["ops-env"]);
   validate(FileInputs, inputs, "the setup input");
-  const config = configJson(inputs, scopes);
+  const config = configJson(inputs, scopes, attested);
   validate(ConfigFile, config, "groundnote.json");
   const env = {
     GROUNDNOTE_AUTH_MODE: "cloudflare-access",
@@ -132,13 +155,14 @@ const setupFiles: OpsHandler = async (args, io) => {
     GROUNDNOTE_SESSION_SECRET: secret(),
   };
   checkedEnv(env);
-  checkTargets([inputs.config, inputs["ops-env"]], "setup files");
+  checkTargets([inputs.config], "setup files", false);
+  checkTargets([inputs["ops-env"]], "setup files", true);
   writeOnce(inputs.config, `${JSON.stringify(config, null, 2)}\n`, 0o644, "setup files");
   const lines = Object.entries(env).map(([key, value]) => `${key}=${value}`);
   writeOnce(inputs["ops-env"], `# Written once by groundnote setup files. Holds the ops token and the session secret: never print or commit it.\n${lines.join("\n")}\n`, 0o600, "setup files");
   emit(io, values.json, { config: inputs.config, ops_env: inputs["ops-env"] }, () => {
     io.stderr(`wrote ${inputs.config}\nwrote ${inputs["ops-env"]} (mode 600) with GROUNDNOTE_OPS_TOKEN and GROUNDNOTE_SESSION_SECRET\n`);
-    io.stderr("next: start the service with this environment, then run groundnote setup service with the same environment\n");
+    io.stderr("next: start the service with this environment, then run groundnote setup service as the user that owns the data directory\n");
   });
   return EXIT.ok;
 };
@@ -194,7 +218,7 @@ const setupService: OpsHandler = async (args, io, ops) => {
   if (chosen.length > 0 && values["token-dir"] === undefined) throw new CommandUsageError("--token-dir is required with --runner");
   const tokenDir = values["token-dir"] === undefined ? "" : resolve(io.cwd, values["token-dir"]);
   const tokenFiles = chosen.map((r) => join(tokenDir, RUNNERS[r].file));
-  checkTargets(tokenFiles, "setup service");
+  checkTargets(tokenFiles, "setup service", true);
   const keys = keyDirectory(io);
   const scopes = configOf(io).scopes.map((s) => s.name);
   for (const name of scopes) {
@@ -218,7 +242,7 @@ const setupService: OpsHandler = async (args, io, ops) => {
     io.stderr(`created grant ${visible(id)} (${RUNNERS[runner].label}), token in ${path} (mode 600)\n`);
   }
   emit(io, values.json, { scopes, keys: created, grants: [person.id, ...services], token_files: tokenFiles }, () => {
-    io.stderr("next: groundnote doctor\n");
+    io.stderr("next: groundnote backup run, groundnote backup probe, then groundnote doctor\n");
   });
   return EXIT.ok;
 };

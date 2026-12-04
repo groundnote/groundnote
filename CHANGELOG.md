@@ -20,7 +20,9 @@ All notable changes to this project are documented here. The format follows
   (mode 600, a new `GROUNDNOTE_OPS_TOKEN` and `GROUNDNOTE_SESSION_SECRET`, never printed) once, `target-exists`
   otherwise; `setup service` creates the configured scopes, the instance key, a key per scope, a person grant (read,
   propose, decide) and, per `--runner`, the service grant of the extraction runner or the sample judge with its token in
-  a new file of mode 600. Neither sets an `approval` block, touches Cloudflare or writes the Claude token.
+  a new file of mode 600; every target directory is checked before the first write and the first ops call. Neither sets an
+  `approval` block, touches Cloudflare, runs a backup or writes the Claude token; `--at-rest attested` needs the day of
+  `--attested-at`.
 
 ### Fixed
 
