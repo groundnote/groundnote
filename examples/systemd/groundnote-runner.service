@@ -25,8 +25,10 @@
 Description=Groundnote external extraction runner, one tick
 After=network-online.target
 Wants=network-online.target
-# Optional, with the Access lines below: run only while /etc/groundnote is the bind mount from the encrypted volume
-# (examples/runner/README.md, "Behind Cloudflare Access", step 1); otherwise systemd skips the run (systemd.unit(5)).
+# Optional, with the Access lines below: run only while the encrypted volume is mounted on its root-owned point and
+# /etc/groundnote is the bind mount from it (examples/runner/README.md, "Behind Cloudflare Access", step 1); otherwise
+# systemd skips the run (systemd.unit(5)).
+#ConditionPathIsMountPoint=/mnt/groundnote-data
 #ConditionPathIsMountPoint=/etc/groundnote
 
 [Service]

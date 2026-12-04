@@ -213,30 +213,44 @@ paths is no way out: the grant token would be the only protection left on authen
 1. **`/etc/groundnote` on the encrypted volume.** Client ID and Client Secret take anyone who holds them through Access
    to your public address, and with the right `extract` they fetch jobs with their source text. A bearer alone could
    not do that, since Access refuses it. So the two files lie where the data of the instance lies: on its encrypted
-   volume, mounted on `/var/lib/groundnote` in [Install without Docker](../../docs/guide/install-bare-metal.md) (if
-   yours is mounted elsewhere, take its mount point). A bind mount puts all of `/etc/groundnote` there, so the paths in
-   the units stay as they are:
+   volume. A bind mount puts all of `/etc/groundnote` there, so the paths in the units stay as they are.
+
+   The source of the bind mount must lie in directories that only root owns, all the way up. It must **not** lie under
+   `/var/lib/groundnote`: that directory belongs to the service user (`groundnote:groundnote 0700`,
+   [Install without Docker](../../docs/guide/install-bare-metal.md) step 1), and the owner of a directory may rename a
+   root-owned directory in it and put one of its own in its place (no sticky bit helps the owner's own directory). The
+   next `mount /etc/groundnote` would then hand root, through `EnvironmentFile=` and `LoadCredential=`, files or
+   symlinks of the service user. This step therefore needs the volume mounted at a point that root owns, here
+   `/mnt/groundnote-data` (root, 0755), with the data of the instance in a subdirectory of it, mounted on
+   `/var/lib/groundnote` by a bind mount of its own. Install without Docker mounts the volume on `/var/lib/groundnote`
+   itself; that layout does not meet this condition, and this guide does not move it.
 
    ```sh
-   sudo install -d -o root -g root -m 0755 /var/lib/groundnote/etc
-   sudo cp -a /etc/groundnote/. /var/lib/groundnote/etc/
+   findmnt /mnt/groundnote-data
+   sudo stat -c '%U:%G %a %n' /mnt/groundnote-data
+   sudo install -d -o root -g root -m 0755 /mnt/groundnote-data/etc-groundnote
+   sudo cp -a /etc/groundnote/. /mnt/groundnote-data/etc-groundnote/
    sudo find /etc/groundnote -mindepth 1 -delete
-   echo '/var/lib/groundnote/etc /etc/groundnote none bind,noauto 0 0' | sudo tee -a /etc/fstab
+   echo '/mnt/groundnote-data/etc-groundnote /etc/groundnote none bind,noauto 0 0' | sudo tee -a /etc/fstab
    sudo mount /etc/groundnote
    findmnt /etc/groundnote
    sudo ls -A /etc/groundnote
    ```
 
-   Expected: `findmnt` shows the target `/etc/groundnote` with the device of the volume as source
-   (`/dev/mapper/groundnote[/etc]` with LUKS), `ls` the files from before. With `noauto` nothing mounts at boot: after a
-   restart, unlock and mount the volume first, then `sudo mount /etc/groundnote`, then start the service. Until then the
-   runner units do not start (`ConditionPathIsMountPoint=` of step 4). Write the files of step 2 only after this step:
+   Expected: the first `findmnt` shows the device of the volume (with LUKS `/dev/mapper/<name>`) on
+   `/mnt/groundnote-data`; if it prints nothing, stop there, since `cp` would write to the system disk. `stat` prints
+   `root:root 755 /mnt/groundnote-data`. The second `findmnt` shows the same device with `[/etc-groundnote]` as source of
+   `/etc/groundnote`, `ls` the files from before. With `noauto` nothing mounts at boot: after a restart, unlock the
+   volume, mount it on `/mnt/groundnote-data`, then the data on `/var/lib/groundnote` and `sudo mount /etc/groundnote`,
+   then start the service. Until then the runner units do not start (the two `ConditionPathIsMountPoint=` lines of
+   step 4). Write the files of step 2 only after this step:
    what was once written to the system disk stays readable on a copy of it, also after `rm`. That holds for what lay in
    `/etc/groundnote` before as well (grant tokens, `claude-token`): from now on the volume protects them too, the old
    blocks on the system disk it does not.
 
    Way back of this step: `sudo umount /etc/groundnote`, delete the line in `/etc/fstab`, then
-   `sudo cp -a /var/lib/groundnote/etc/. /etc/groundnote/` and `sudo rm -r /var/lib/groundnote/etc`; do it only after
+   `sudo cp -a /mnt/groundnote-data/etc-groundnote/. /etc/groundnote/` and
+   `sudo rm -r /mnt/groundnote-data/etc-groundnote`; do it only after
    the way back below, so that no Access file comes back to the system disk.
 
 2. **One service token per runner.** In Cloudflare Zero Trust, under Access controls → Service credentials → Service
@@ -271,7 +285,8 @@ paths is no way out: the grant token would be the only protection left on authen
 
 4. **The units.** In both services, put a `#` before `LoadCredential=…token` and `Environment=GROUNDNOTE_TOKEN_FILE=…`
    and remove the `#` before the two `LoadCredential=` and the two `Environment=GROUNDNOTE_ACCESS_…` lines below them,
-   and before `ConditionPathIsMountPoint=/etc/groundnote` under `[Unit]`: while the bind mount of step 1 is missing,
+   and before the two `ConditionPathIsMountPoint=` lines (`/mnt/groundnote-data`, `/etc/groundnote`) under `[Unit]`:
+   while the volume or the bind mount of step 1 is missing,
    systemd skips the run instead of starting it ([systemd.unit(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#ConditionPathIsMountPoint=),
    retrieved 2026-12-04). Then, in the directory of step 1 of [Install](#install), as in step 5 there:
 
@@ -296,7 +311,7 @@ paths is no way out: the grant token would be the only protection left on authen
    Expected, for each: `created grant service:<n>` on the error stream and nothing on standard output.
 
 6. **Check** as in [Check](#check) 3: `Result=success` and `ExecMainStatus=0`; `ConditionResult=no` in
-   `systemctl show -p ConditionResult groundnote-runner.service` means the bind mount of step 1 is missing. In the
+   `systemctl show -p ConditionResult groundnote-runner.service` means the volume or the bind mount of step 1 is missing. In the
    journal, `GROUNDNOTE_ACCESS_CLIENT_ID_FILE and GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE go together` means one of the lines
    of step 4 is still commented out, `with an Access service token the runner sends no grant token` that a grant token line
    is still active, `… names an empty file or one with a character a header cannot carry` that a file holds more than
@@ -310,7 +325,7 @@ paths is no way out: the grant token would be the only protection left on authen
    with `extraction-runner-tick-failed`. Then the Client ID of the grant, the file and the token in Cloudflare must be
    the same, and the policy of step 3 must include that token (and the server's address, with the Require rule).
 
-**Way back:** put the `#` back before the five lines of step 4, remove it before the two grant token lines, create the
+**Way back:** put the `#` back before the six lines of step 4, remove it before the two grant token lines, create the
 bearer grants of step 4 of [Install](#install), install the units and `daemon-reload` as in step 4; then
 `groundnote grants disable service:<n>` for the two grants of step 5 here, remove the Service Auth policy of step 3 and
 the two service tokens in Cloudflare, and
