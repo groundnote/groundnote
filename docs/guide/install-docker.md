@@ -85,8 +85,8 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
 5. Start the container, from the directory that holds `image-digest.txt` of step 1. Do not set any `GROUNDNOTE_DEV_*` variable: in this mode they refuse the start.
 
    ```sh
-   docker run -d --name groundnote --restart unless-stopped --ulimit core=0 \
-     -p 127.0.0.1:8794:8794 \
+   docker network create groundnote-net
+   docker run -d --name groundnote --network groundnote-net --restart unless-stopped --ulimit core=0 \
      -v groundnote-data:/data -v groundnote-backups:/backups -v groundnote-keys:/keys \
      -v /srv/groundnote/groundnote.json:/app/groundnote.json:ro \
      --env-file /srv/groundnote/groundnote.env \
@@ -99,8 +99,11 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
    `caller` waits there in memory for its one fetch. In a compose file the same is `ulimits: { core: 0 }` under the
    service. Run the host without swap, or with encrypted swap only; Node cannot lock its memory against either.
 
-   Point your Cloudflare route (for example a Cloudflare Tunnel) at `http://127.0.0.1:8794`. The tunnel
-   setup itself is Cloudflare's and is not described here.
+   The container publishes no host port. A port on `127.0.0.1` could be taken by any local user while the service
+   restarts, and that user would then receive every request. Run `cloudflared` on the same network and point the
+   route of the Cloudflare Tunnel at `http://groundnote:8794`; the tunnel setup itself is Cloudflare's
+   ([create a remote tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)).
+   [First hit on a Linux server](server-first-hour.md) shows the commands for `cloudflared`.
 
 6. Create the scope, the keys and the first grant. `key create` needs the scope to exist.
    `anna@example.org` is the person who may read, propose and decide.
