@@ -15,6 +15,7 @@ AGENTS.md. Commands in the guides assume a Docker container called `groundnote`;
 - [Quickstart](docs/guide/quickstart.md): a local test instance in Docker, from the published image to the first approved rule
 - [Install with Docker](docs/guide/install-docker.md): production with volumes, Cloudflare Access and the nightly backup
 - [Install without Docker](docs/guide/install-bare-metal.md): Node.js, a service unit, hardware and disk encryption
+- [First hit on a Linux server](docs/guide/server-first-hour.md): from SSH login to the first approved rule that `search` finds, with an encrypted disk, a Cloudflare Tunnel without a host port and the extraction runner
 - [Connect MCP clients](docs/guide/mcp-clients.md): Claude Code, Claude Desktop and web, Cursor, VS Code
 - [Connect your channels](docs/guide/connect-channels.md): mail and chats in through a Claude connector, your own MCP server, a script or a feeder; Microsoft 365 on two ways, the scheduled routine
 - [Sources overview](docs/guide/connectors/README.md): which source comes in how

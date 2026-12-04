@@ -96,7 +96,9 @@ Choose x86-64 or arm64 (the Docker image is built for these two).
    the session secret, so a CLI call never needs the full secret set.
    `/etc/groundnote/ops.env` is also the file name that [`examples/systemd/groundnote-nightly.service`](../../examples/systemd/groundnote-nightly.service) expects.
    `GROUNDNOTE_HOST` defaults to `127.0.0.1`; keep it when a tunnel or reverse proxy on the same host
-   forwards to port 8794.
+   forwards to port 8794. Know the limit: while the service restarts, any local user can take that port and receive
+   what the tunnel forwards, and the public listener has no Unix socket to use instead. On a host with other login
+   users prefer [Install with Docker](install-docker.md), where the tunnel reaches the container on a network of its own.
 
 5. Run the server as a system service. The repository ships no unit for the server itself, only for
    the nightly backup. Create `/etc/systemd/system/groundnote.service`:

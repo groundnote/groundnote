@@ -90,7 +90,7 @@ The `paperless` feeder lets Groundnote take over the text that Paperless-ngx rec
    docker exec -i -e GROUNDNOTE_URL=http://127.0.0.1:8794 -e GROUNDNOTE_API_TOKEN=<token of the service grant> groundnote groundnote sources add --body - < source.json
    ```
 
-   Or with curl. Set both variables on the host first: `GROUNDNOTE_URL` is the address of your instance (for example `http://127.0.0.1:8794`), `GROUNDNOTE_API_TOKEN` is the grant's token:
+   Or with curl, on a host without Docker where the service listens on `127.0.0.1:8794`. Behind Cloudflare Access a bearer alone is stopped at the edge, and a Docker setup publishes no host port ([Install with Docker](../install-docker.md)), so use the command above there. Set both variables first: `GROUNDNOTE_URL` is the address of your instance (for example `http://127.0.0.1:8794`), `GROUNDNOTE_API_TOKEN` is the grant's token:
 
    ```sh
    curl -sf -X POST "$GROUNDNOTE_URL/v1/sources" -H "Authorization: Bearer $GROUNDNOTE_API_TOKEN" -H "Content-Type: application/json" --data @source.json

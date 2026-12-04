@@ -134,7 +134,8 @@ The status columns follow `docs/cli.md` §6 (full conditions there). "Fix" is wh
 ## Expected output
 
 A healthy instance: `doctor` exits 0. Right after install it shows `fail` for `backup-age` and
-`restore-probe` until the first `backup nightly`; afterwards, `ok` on all lines that apply.
+`restore-probe` until a backup copy and a restore probe exist (`groundnote backup run` and `groundnote backup probe`, or
+the first `backup nightly`, which does both: `src/ops/doctor/service-checks.ts`); afterwards, `ok` on all lines that apply.
 
 ## Check
 
@@ -143,7 +144,9 @@ groundnote doctor; echo "exit $?"
 curl -sf http://127.0.0.1:8794/health
 ```
 
-Exit 0 and a `/health` answer mean the service runs and nothing fails.
+Exit 0 and a `/health` answer mean the service runs and nothing fails. In a Docker setup the container publishes no host
+port: run `docker exec groundnote groundnote doctor` and read the health with
+`docker inspect --format '{{.State.Health.Status}}' groundnote` (`healthy`), or `curl -sf https://<public address>/health`.
 
 ## Roll back
 
