@@ -36,8 +36,8 @@ Every command runs as root: start with `sudo -i`.
 
 Groundnote does not encrypt its SQLite files; the disk under them must be encrypted and `at_rest` must say so
 ([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). Docker keeps its named volumes
-and, with the containerd image store that is the default on fresh installations of Docker Engine 29 and later, the
-image contents and container snapshots in `/var/lib/containerd`; the volumes stay in `/var/lib/docker`
+in `/var/lib/docker`. With the containerd image store, the default on fresh installations of Docker Engine 29 and
+later, the image contents and the writable container layers lie in `/var/lib/containerd`
 ([Docker: daemon, data directory](https://docs.docker.com/engine/daemon/) and
 [containerd image store](https://docs.docker.com/engine/storage/containerd/), retrieved 2026-12-04). Both directories go
 on the encrypted disk, before Docker is installed, so that a file copied into a container with `docker cp` is
@@ -74,12 +74,15 @@ Check:
 
 ```sh
 lsblk -o NAME,TYPE,MOUNTPOINT
-findmnt /var/lib/docker /var/lib/containerd
+findmnt /var/lib/docker
+findmnt /var/lib/containerd
+swapon --show
 docker info --format '{{.DockerRootDir}}'
 ```
 
-Expected: a `crypt` line, both directories listed by `findmnt` with a source on `/dev/mapper/groundnote-data`, and
-`/var/lib/docker` from `docker info`. The condition itself is proven after the first reboot: before unlocking,
+Expected: a `crypt` line, each `findmnt` call printing one line whose source is `/dev/mapper/groundnote-data[/docker]` or `…[/containerd]`
+(exit 1 and no output means the directory is not a mount), no output from `swapon --show`, and `/var/lib/docker`
+from `docker info`. The condition itself is proven after the first reboot: before unlocking,
 `systemctl start docker` returns and `systemctl is-active docker` prints `inactive`.
 
 After every reboot the service is off until you unlock the disk over SSH:
@@ -90,6 +93,15 @@ mount --bind /mnt/groundnote-data/docker /var/lib/docker
 mount --bind /mnt/groundnote-data/containerd /var/lib/containerd
 systemctl start docker
 ```
+
+Swap: a node cannot lock its memory against swap, so a released value that waits in memory could reach the
+system disk ([Install with Docker, step 5](install-docker.md)). `swapon --show` must print nothing, or only a device
+that is itself encrypted. If it lists a device or file, switch swap off for good: `swapoff -a`, then comment out every
+swap line in `/etc/fstab` (Ubuntu cloud images use `/swap.img`) and check `swapon --show` again after a reboot. The
+service container needs no `--memory-swap` here: this guide sets no `--memory` and the host has no swap; if you add
+`--memory` later (stage b, [Install with Docker](install-docker.md)), set `--memory-swap` to the same value, which
+gives the container no swap ([Docker: resource constraints](https://docs.docker.com/engine/containers/resource_constraints/),
+retrieved 2026-12-04).
 
 Docker then restarts the containers of steps 5 and 6 by itself (`--restart unless-stopped`). No backup ping arrives
 while the service is off, which is what the dead-man switch is for ([Operations](operations.md)). The `mount` lines
@@ -144,22 +156,26 @@ applications in the console.
 `groundnote setup files` writes `groundnote.json` and the environment file once, with two new random secrets that it
 never prints ([CLI, `setup files`](../cli.md)). It runs in a throwaway container as root, so that the files are
 root-owned like those of [Install with Docker](install-docker.md). `<team>` is your Cloudflare team name, the three
-`<aud …>` values are the audience tags of step 3, `<dead-man ping URL>` is from the prerequisites. `--at-rest attested`
+`<aud …>` values are the audience tags of step 3, the dead-man ping URL from the prerequisites is not a flag here: at a terminal (`-it`) the command asks for it, so it
+stays out of the shell history and the process list. `--at-rest attested`
 with today's date is your statement that you checked the encrypted disk of step 1: inside a container `doctor` cannot
 see it ([Install with Docker, step 3](install-docker.md)); renew it at least yearly.
 
 ```sh
 cd /srv/groundnote
-docker run --rm --user 0:0 -v /srv/groundnote:/srv/groundnote \
+docker run --rm -it --user 0:0 -v /srv/groundnote:/srv/groundnote \
   "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)" setup files \
   --config /srv/groundnote/groundnote.json --ops-env /srv/groundnote/groundnote.env \
   --instance example --zone Europe/Berlin --public-url https://groundnote.example.org \
   --team-domain https://<team>.cloudflareaccess.com \
   --aud-mcp <aud mcp> --aud-approval <aud approval> --aud-api <aud api> \
   --scope sales --at-rest attested --attested-at "$(date -u +%F)" \
-  --data-dir /data --key-dir /keys --backup-directory /backups \
-  --deadman-url "<dead-man ping URL>" --retention-days 30
+  --data-dir /data --key-dir /keys --backup-directory /backups --retention-days 30
+chown 0:10001 /srv/groundnote/groundnote.json && chmod 0640 /srv/groundnote/groundnote.json
 ```
+
+The last line closes the file to other local users: the service runs as uid and gid 10001 in the image
+(`Dockerfile`), and `setup files` writes the file readable for everyone.
 
 Expected: standard error names the two paths and the next step, exit 0, no secret on screen. Check:
 
@@ -167,7 +183,7 @@ Expected: standard error names the two paths and the next step, exit 0, no secre
 ls -l /srv/groundnote/groundnote.json /srv/groundnote/groundnote.env
 ```
 
-`groundnote.json` is `-rw-r--r--`, `groundnote.env` is `-rw-------` and owned by root. `target-exists` means a file is
+`groundnote.json` is `-rw-r-----` (root, group 10001), `groundnote.env` is `-rw-------` and owned by root. `target-exists` means a file is
 already there from an earlier try. Way back: `rm /srv/groundnote/groundnote.json /srv/groundnote/groundnote.env` and run
 the step again. The command sets no `approval` block: every proposal waits for a person
 ([Approval and autonomy](approval-and-autonomy.md)).
@@ -208,7 +224,7 @@ Paste the tunnel token of step 3 when it asks; it does not enter the shell histo
 ```sh
 read -rs TUNNEL_TOKEN; export TUNNEL_TOKEN
 docker run -d --name cloudflared --network groundnote-net --restart unless-stopped -e TUNNEL_TOKEN \
-  cloudflare/cloudflared:2026.12.0 tunnel --no-autoupdate run
+  cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 tunnel --no-autoupdate run
 unset TUNNEL_TOKEN
 ```
 
@@ -241,7 +257,8 @@ docker exec groundnote groundnote grants list --scope sales
 
 Copy each key identity to your vault now (`docker exec groundnote groundnote key list`), as in
 [Install with Docker, step 7](install-docker.md): a lost key volume without a second copy makes every backup unreadable.
-Way back: see the end of this guide; no command removes a scope.
+Way back: no command removes a scope; on an instance without data, start over as in the way back of
+[CLI, `setup service`](../cli.md).
 
 ## 8. First backup and `doctor`
 
@@ -350,7 +367,8 @@ reads the result back; its token goes straight into a file.
 ```sh
 docker exec groundnote groundnote grants add --kind service --scope sales --rights read,propose \
   --label "first hit" | install -m 0600 -o root -g root /dev/stdin /etc/groundnote/first-hit.token
-cat > /tmp/first-mail.eml <<'EOF'
+d="$(mktemp -d)"
+cat > "$d/first-mail.eml" <<'EOF'
 From: Anna <anna@example.org>
 To: team@example.org
 Subject: Delivery times
@@ -360,7 +378,8 @@ Content-Type: text/plain; charset=utf-8
 
 From 1 December 2026 an order for the Berlin site is delivered in 5 working days.
 EOF
-docker cp /tmp/first-mail.eml groundnote:/tmp/first-mail.eml
+docker cp "$d/first-mail.eml" groundnote:/tmp/first-mail.eml
+rm -r "$d"
 GROUNDNOTE_API_TOKEN="$(cat /etc/groundnote/first-hit.token)" docker exec \
   -e GROUNDNOTE_API_TOKEN -e GROUNDNOTE_URL=http://127.0.0.1:8794 \
   groundnote groundnote sources import /tmp/first-mail.eml --scope sales --json
@@ -404,9 +423,20 @@ GROUNDNOTE_API_TOKEN="$(cat /etc/groundnote/first-hit.token)" docker exec \
 ```
 
 Expected: one bundle with the approved rule, its quote and its source, the mail of 3 December 2026. That is the first
-hit. Way back: `docker exec groundnote groundnote grants list --scope sales`, then `docker exec groundnote groundnote grants disable <id>` for
-the grant `first hit`, and `rm /etc/groundnote/first-hit.token /tmp/first-mail.eml`. The approved rule stays in the
-scope; on an instance without data worth keeping, start over as in the way back of [CLI, `setup service`](../cli.md).
+hit.
+
+**End the test grant.** Its token stays valid until you disable the grant:
+
+```sh
+docker exec groundnote groundnote grants list --scope sales
+docker exec groundnote groundnote grants disable <id of the grant first hit>
+rm /etc/groundnote/first-hit.token
+docker exec groundnote rm /tmp/first-mail.eml
+```
+
+Expected: the grant is no longer in `grants list` without `--all`. Way back for the whole step: the same commands; the
+approved rule stays in the scope. On an instance without data worth keeping, start over as in the way back of
+[CLI, `setup service`](../cli.md).
 
 ## Connect your channels
 
@@ -429,8 +459,9 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
   code, not a run.
 - The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker` and `containerd`) and the bind mounts follow
   `systemd.unit(5)` and Docker's documentation; neither was tried across a reboot or a package update.
-- `cloudflared` is pinned to `2026.12.0`, the newest version tag on the
-  [Docker Hub page](https://hub.docker.com/r/cloudflare/cloudflared/tags) on 2026-12-04, without a digest. Look for a
-  newer tag before you start.
+- `cloudflared` is pinned to the tag `2026.12.0`, the newest version tag on the
+  [Docker Hub page](https://hub.docker.com/r/cloudflare/cloudflared/tags) on 2026-12-04, and to the digest of its
+  multi-platform index (`docker buildx imagetools inspect cloudflare/cloudflared:2026.12.0`, same day). Look for a
+  newer tag before you start; then take its index digest the same way.
 - Whether `claude -p` with the runner's flags signs in with the token of `claude setup-token`
   ([runner README, Open checks](../../examples/runner/README.md#open-checks)).
