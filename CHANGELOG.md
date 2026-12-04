@@ -31,7 +31,8 @@ All notable changes to this project are documented here. The format follows
 - `groundnote setup service --runner-access-common-name extraction|judge=<client id>` creates the runner's service
   grant for a Cloudflare Access service token (`auth` `access-service`, the client id, only `extract` or only `judge`)
   and writes no token file; a client id that is empty, longer than 200 characters or holds a character outside visible
-  ASCII, and one runner given both with `--runner` and with a client id, are refused before the first ops call
+  ASCII, two client ids for one runner, one client id for both runners, and one runner given both with `--runner` and
+  with a client id, are refused before the first ops call
   (docs/cli.md §5). Without it, `--runner` works as before.
 
 ### Fixed

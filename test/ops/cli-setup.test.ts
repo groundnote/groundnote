@@ -327,7 +327,7 @@ describe("groundnote setup service", () => {
     ["an Access client id for an unknown runner", ["--person-email", "anna@example.org", "--runner-access-common-name", "mail=mail-client-0003"]],
     ["two Access client ids for one runner", ["--person-email", "anna@example.org", "--runner-access-common-name", "judge=judge-client-0002", "--runner-access-common-name", "judge=judge-client-0004"]],
     ["one Access client id for both runners", ["--person-email", "anna@example.org", "--runner-access-common-name", "extraction=shared-client-0005", "--runner-access-common-name", "judge=shared-client-0005"]],
-    ["one runner with a token and an Access client id",["--person-email", "anna@example.org", "--runner", "judge", "--token-dir", "/tmp", "--runner-access-common-name", "judge=judge-client-0002"]],
+    ["one runner with a token and an Access client id", ["--person-email", "anna@example.org", "--runner", "judge", "--token-dir", "/tmp", "--runner-access-common-name", "judge=judge-client-0002"]],
   ])("refuses %s before any ops call (exit 2)", async (_what, args) => {
     const { f, env, call, calls } = await prepared();
     const r = await cli(["setup", "service", ...args], { env, ops: call });
