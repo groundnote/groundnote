@@ -27,7 +27,8 @@ Security reports follow [SECURITY.md](SECURITY.md) and stay private until a fix 
 There is no fixed count of pull requests. A contributor is invited when they have, over several
 months, sent changes that needed little rework, reviewed other people's work with care and shown
 that they understand the three areas above. Any maintainer can propose someone, and the lead
-maintainer decides. New maintainers are added to [MAINTAINERS.md](MAINTAINERS.md) in a pull request.
+maintainer decides. New maintainers are added to [MAINTAINERS.md](MAINTAINERS.md) in a pull request
+and become owners of the npm organisation ([docs/releasing.md](docs/releasing.md#npm-package)).
 
 Maintainers who have been inactive for a year, or who ask to step down, move to an emeritus list in
 that file. Their commit rights end, and they are welcome back.
