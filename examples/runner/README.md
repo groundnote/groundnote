@@ -127,7 +127,7 @@ the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. 
    them before you install them (step 5 checks them with systemd).
 
    ```sh
-   GN_VERSION=0.2.0              # the version of your service: groundnote version
+   GN_VERSION=0.3.0              # the version of your service: groundnote version
    CLAUDE_VERSION=2.1.336        # the version of claude these units were checked with
    cd "$(mktemp -d)"
    for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-runner.timer \

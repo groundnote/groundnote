@@ -25,7 +25,7 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
    `sha256:<64 hex>`.
 
    ```sh
-   curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.2.0/image-digest.txt
+   curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.3.0/image-digest.txt
    docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
    ```
 
