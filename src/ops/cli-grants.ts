@@ -60,7 +60,7 @@ function agentBody(values: GrantFlags, base: Record<string, unknown>): Record<st
   return { kind: "agent", ...(cn === undefined ? { auth: "agent-bearer" } : { auth: "access-agent", common_name: cn }), ...base, expires_in_days: days };
 }
 
-function grantBody(values: GrantFlags): Record<string, unknown> {
+export function grantBody(values: GrantFlags): Record<string, unknown> {
   const base = {
     scopes: (values.scope ?? []).map((s) => scopeArg(s, "--scope")),
     ...(values.label === undefined ? {} : { label: values.label }),
@@ -77,6 +77,16 @@ function grantBody(values: GrantFlags): Record<string, unknown> {
   if (values.email !== undefined) throw new CommandUsageError("--email is for persons");
   const cn = values["access-common-name"];
   return { kind: "service", ...(cn === undefined ? { auth: "bearer" } : { auth: "access-service", common_name: cn }), ...common };
+}
+
+/** The answer of `POST /ops/grants`; a token is only ever handed on in the bearer format (§5.1), never other host text. */
+export function createdGrant(answer: unknown): z.infer<typeof Created> {
+  const parsed = Created.safeParse(answer);
+  if (!parsed.success) throw new CommandError("unexpected-response", "the grant answer has an unknown shape");
+  if (parsed.data.token !== undefined && !hasBearerFormat(parsed.data.token)) {
+    throw new CommandError("unexpected-response", `the grant answer holds a token outside the bearer format (gn_ or gna_ and 43 characters); grant ${visible(parsed.data.id)} exists: disable it with grants disable`);
+  }
+  return parsed.data;
 }
 
 const grantsAdd: OpsHandler = async (args, io, ops) => {
@@ -97,20 +107,15 @@ const grantsAdd: OpsHandler = async (args, io, ops) => {
   });
   none(rest);
   const answer = await callOps(ops, "grantsAdd", { body: grantBody(values) });
-  const parsed = Created.safeParse(answer);
-  if (!parsed.success) throw new CommandError("unexpected-response", "the grant answer has an unknown shape");
-  // The token is printed bare so it can be copied: only the bearer format (§5.1) is, never other host text.
-  if (parsed.data.token !== undefined && !hasBearerFormat(parsed.data.token)) {
-    throw new CommandError("unexpected-response", `the grant answer holds a token outside the bearer format (gn_ or gna_ and 43 characters); grant ${visible(parsed.data.id)} exists: disable it with grants disable`);
-  }
+  const created = createdGrant(answer);
   if (values.json === true) {
     io.stdout(`${jsonLine(answer)}\n`);
     return EXIT.ok;
   }
-  const expiry = parsed.data.expires_at === undefined ? "" : `, expires ${parsed.data.expires_at}`;
-  io.stderr(`created grant ${visible(parsed.data.id)}${expiry}\n`);
+  const expiry = created.expires_at === undefined ? "" : `, expires ${created.expires_at}`;
+  io.stderr(`created grant ${visible(created.id)}${expiry}\n`);
   // The bearer plaintext (`gn_` or `gna_`) exists only in this answer: stdout, once, alone (cli.md §1).
-  if (parsed.data.token !== undefined) io.stdout(`${parsed.data.token}\n`);
+  if (created.token !== undefined) io.stdout(`${created.token}\n`);
   return EXIT.ok;
 };
 

@@ -15,6 +15,7 @@ import { READ_COMMANDS } from "./cli-read.js";
 import { HOLDER_COMMANDS } from "./cli-holder.js";
 import { KEYHOLDER_COMMANDS } from "./cli-keyholder.js";
 import { SEALED_COMMANDS } from "./cli-sealed.js";
+import { SETUP_COMMANDS } from "./cli-setup.js";
 import { VECTOR_INDEX_COMMANDS } from "./cli-vector-index.js";
 import { processStdin } from "./cli-stdin.js";
 import { WRITE_COMMANDS } from "./cli-write.js";
@@ -44,6 +45,7 @@ const COMMANDS: Readonly<Record<string, OpsHandler>> = {
   ...WRITE_COMMANDS,
   ...LOCAL_COMMANDS,
   ...OPS_COMMANDS,
+  ...SETUP_COMMANDS,
   ...MAINTENANCE_COMMANDS,
   ...MODEL_COMMANDS,
   ...VECTOR_INDEX_COMMANDS,

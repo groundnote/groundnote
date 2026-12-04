@@ -164,6 +164,26 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     about: "Prints the link to the approval page (stdout). No request, no browser: the person decides there.",
     examples: ["groundnote approvals open --rule acme-0012"],
   },
+  "setup files": {
+    usage: [
+      "groundnote setup files --config <file> --ops-env <file> --instance <name> --zone <iana> --public-url <https-url>",
+      "                       --team-domain <https-url> --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> --scope <s>...",
+      "                       (--at-rest luks | --at-rest attested --attested-at <YYYY-MM-DD>) --data-dir <abs> --key-dir <abs>",
+      "                       --backup-directory <abs>",
+      "                       --deadman-url <https-url> --retention-days <n> [--json]",
+    ],
+    about:
+      "Writes groundnote.json and the ops environment file (mode 600, a new GROUNDNOTE_OPS_TOKEN and GROUNDNOTE_SESSION_SECRET, never shown) once; never overwrites (target-exists). At a terminal it asks for a missing flag. No approval block, no Cloudflare object. --json: {config, ops_env}.",
+    examples: [
+      "groundnote setup files --config /etc/groundnote/groundnote.json --ops-env /etc/groundnote/ops.env --instance werkstatt --zone Europe/Berlin --public-url https://groundnote.example.org --team-domain https://werkstatt.cloudflareaccess.com --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> --scope acme --at-rest luks --data-dir /var/lib/groundnote/data --key-dir /var/lib/groundnote/keys --backup-directory /var/backups/groundnote --deadman-url https://hc.example.org/ping/abc --retention-days 30",
+    ],
+  },
+  "setup service": {
+    usage: ["groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>] [--json]"],
+    about:
+      "Creates, over the ops socket of the started service, every configured scope, the instance key, a key per scope, a person grant (read, propose, decide) and per --runner a service grant whose token goes to <token-dir>/runner.token or judge.token (mode 600), never to the screen. --json: {scopes, keys, grants, token_files}.",
+    examples: ["groundnote setup service --person-email anna@example.org --runner extraction --runner judge --token-dir /var/lib/groundnote/setup-tokens"],
+  },
   "scope create": { usage: ["groundnote scope create <name> [--json]"], about: "Creates a configured scope (ops socket).", examples: ["groundnote scope create acme"] },
   "grants list": {
     usage: ["groundnote grants list [--scope <s>] [--all] [--json]"],
