@@ -62,7 +62,9 @@ mount --bind /mnt/groundnote-data/srv-groundnote /srv/groundnote
 of the runner and the test grant's token. It is on the encrypted disk from the start, so nothing is ever written under
 it on the system disk; write nothing there before this step. `/srv/groundnote` holds the environment file with the secrets of the service itself, the configuration and the image
 digest; it is on the encrypted disk for the same reason, and nothing is written there before this step. For the runner,
-see also the parallel note in the [runner README](../../examples/runner/README.md).
+the runner README makes the same point in step 1 of
+[Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access) (there the bind mount's source is
+`/var/lib/groundnote/etc` on a bare-metal host; this guide uses its own path, `/mnt/groundnote-data/etc-groundnote`).
 
 `<device>` is the empty disk (`lsblk` lists it); `luksFormat` asks for a passphrase and erases the disk. Then install
 Docker Engine as Docker describes for your distribution ([Docker: install Engine](https://docs.docker.com/engine/install/)).
@@ -74,7 +76,7 @@ point (`ConditionPathIsMountPoint=`,
 ```sh
 for u in docker containerd; do
   install -d "/etc/systemd/system/$u.service.d"
-  printf '[Unit]\nConditionPathIsMountPoint=/var/lib/docker\nConditionPathIsMountPoint=/var/lib/containerd\n' \
+  printf '[Unit]\nConditionPathIsMountPoint=/var/lib/docker\nConditionPathIsMountPoint=/var/lib/containerd\nConditionPathIsMountPoint=/srv/groundnote\n' \
     > "/etc/systemd/system/$u.service.d/10-encrypted-disk.conf"
 done
 install -d /etc/systemd/system/groundnote-runner.service.d
@@ -114,7 +116,7 @@ systemctl start docker
 Swap: a node cannot lock its memory against swap, so a released value that waits in memory could reach the
 system disk ([Install with Docker, step 5](install-docker.md)). `swapon --show` must print nothing, or only a device
 that is itself encrypted. If it lists a device or file, switch swap off for good: `swapoff -a`, then comment out every
-swap line in `/etc/fstab` (Ubuntu cloud images use `/swap.img`) and check `swapon --show` again after a reboot. The
+swap line in `/etc/fstab` (the Ubuntu Server installer creates `/swap.img`, cloud images usually have none) and check `swapon --show` again after a reboot. The
 service container needs no `--memory-swap` here: this guide sets no `--memory` and the host has no swap; if you add
 `--memory` later (stage b, [Install with Docker](install-docker.md)), set `--memory-swap` to the same value, which
 gives the container no swap ([Docker: resource constraints](https://docs.docker.com/engine/containers/resource_constraints/),
@@ -448,7 +450,7 @@ hit.
 docker exec groundnote groundnote grants list --scope sales
 docker exec groundnote groundnote grants disable <id of the grant first hit>
 rm /etc/groundnote/first-hit.token
-docker exec groundnote rm /tmp/first-mail.eml
+docker exec -u 0 groundnote rm /tmp/first-mail.eml
 ```
 
 Expected: the grant is no longer in `grants list` without `--all`. Way back for the whole step: the same commands; the
@@ -476,7 +478,7 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
   code, not a run.
 - The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker`, `containerd` and `groundnote-runner`) and the bind mounts, including `/etc/groundnote`, follow
   `systemd.unit(5)` and Docker's documentation; none of it was tried across a reboot or a package update. Before the first reboot check that no file lies under the
-  unmounted `/etc/groundnote` or `/srv/groundnote` (`umount` the directory, `ls -A` it, mount it again with the `mount --bind` line of
+  unmounted `/etc/groundnote` or `/srv/groundnote` (`cd /`, `umount` the directory, `ls -A` it, mount it again with the `mount --bind` line of
   step 1; it prints nothing).
 - `cloudflared` is pinned to the tag `2026.12.0`, the newest version tag on the
   [Docker Hub page](https://hub.docker.com/r/cloudflare/cloudflared/tags) on 2026-12-04, and to the digest of its
