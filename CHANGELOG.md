@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.3.0] - 2026-12-04
 
+### Breaking
+
+- The MCP prompt `import_from_connector` stores through the tool `source_store` in step 5 (#531); in 0.2.0 it named
+  `groundnote sources add` and `POST /v1/sources`. `source_store` refuses with `source-store-off` (403) in a scope
+  without `accept_mcp_sources: true`, and the default is `false`, so the prompt's import fails there after the update.
+  Set `accept_mcp_sources: true` in every scope the prompt imports into, or keep importing with `groundnote sources add`
+  or `POST /v1/sources`, which need no key.
+
 ### Added
 
 - The MCP tools `source_store` and `source_known` (#531): an agent that sees only MCP, such as claude.ai or a scheduled
@@ -56,11 +64,11 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - A source stored by a caller is judged by its origin first (#535, D494): an owner of `source.feeder` other than
-  `feeder:*`, `connector:*` or `service:*` makes it mediated, and its sender is external with the basis id
+  `feeder:*`, `connector:*` or `service:*` makes it mediated (every source other than `manual`), and its sender is external with the basis id
   `sender-mediated` whatever sender, date or speaker the text claims. That covers `source_store`, a person's
   `POST /v1/sources` and `groundnote sources import` with a person's credential. These sources were external before, so
   no verdict changes; only the stored `sender_basis` is `sender-mediated` instead of `sender-feeder-not-service`,
-  `sender-chat` or `sender-jamie`. A mediated source is no author for `two_sources` and no operator mailbox. Search
+  `sender-chat` or `sender-jamie`. A mediated source is no author for `two_sources` and no operator mailbox, as before. Search
   heads and `provenance` carry `mediated: true`; the grant id stays out.
 
 ### Fixed
