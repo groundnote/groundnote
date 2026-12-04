@@ -179,8 +179,13 @@ stage a.
 
 **Before the first release** (once):
 
-1. An npm organisation `groundnote` that owns the package, with at least two maintainers from
-   [MAINTAINERS.md](../MAINTAINERS.md) as members, each with two-factor authentication. On 2026-12-03 the name
+1. An npm organisation `groundnote` that owns the package. It has one owner, the npm user `rubensyv`, with two-factor
+   authentication for login and writes, and the organisation requires two-factor authentication of its members. This
+   departs from the two members this step first named; decided on 2026-12-04, because
+   [MAINTAINERS.md](../MAINTAINERS.md) lists one maintainer. One account is therefore the only way to manage the
+   package and the organisation, and trusted publishing after the first release removes the token but not this. It
+   closes with the second maintainer who joins as [GOVERNANCE.md](../GOVERNANCE.md) describes: the pull request that
+   adds them to MAINTAINERS.md also adds them as an owner of the npm organisation. On 2026-12-03 the name
    `groundnote` was free (`npm view groundnote` answered `E404`); npm reserves it with the first publish.
 2. A granular access token of a member with read and write access. Before the first publish the package does not
    exist, so the token needs all packages it may write; its lifetime is limited.
