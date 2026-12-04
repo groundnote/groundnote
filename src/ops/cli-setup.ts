@@ -175,10 +175,39 @@ const RUNNERS = {
 
 type RunnerName = keyof typeof RUNNERS;
 
+const Runner = z.enum(["extraction", "judge"]);
+
+/** The client id of an Access service token, as it travels in a header; at most the 200 characters `POST /ops/grants` takes. */
+const AccessCommonName = z
+  .string()
+  .regex(/^[\x21-\x7e]+$/u, "must be visible ASCII (! to ~): no blank, no line break")
+  .max(200);
+
 const ServiceInputs = z.object({
   email: z.email(),
-  runners: z.array(z.enum(["extraction", "judge"])),
+  runners: z.array(Runner),
+  access: z.array(z.object({ runner: Runner, client_id: AccessCommonName })),
 });
+
+/** `--runner-access-common-name <runner>=<client id>`, split at the first `=`; the schema checks both halves. */
+function accessPairs(values: readonly string[] | undefined): { runner: string; client_id: string }[] {
+  return (values ?? []).map((value) => {
+    const at = value.indexOf("=");
+    if (at < 0) throw new CommandUsageError("--runner-access-common-name takes <runner>=<client id>");
+    return { runner: value.slice(0, at), client_id: value.slice(at + 1) };
+  });
+}
+
+/** One grant per runner: a runner bound to an Access client id has no bearer token, so it cannot also be a `--runner`. */
+function accessRunners(pairs: readonly { runner: RunnerName; client_id: string }[], bearer: readonly RunnerName[]): Map<RunnerName, string> {
+  const bound = new Map<RunnerName, string>();
+  for (const { runner, client_id } of pairs) {
+    if (bound.has(runner)) throw new CommandUsageError(`--runner-access-common-name names ${runner} twice`);
+    if (bearer.includes(runner)) throw new CommandUsageError(`${runner} is given with --runner and with --runner-access-common-name; choose one`);
+    bound.set(runner, client_id);
+  }
+  return bound;
+}
 
 function configOf(io: CommandIo): Config {
   try {
@@ -203,21 +232,37 @@ async function serviceGrant(ops: () => OpsCall, scopes: string[], runner: Runner
   return created.id;
 }
 
+/** One service grant on the client id of an Access service token: the answer holds no token, nothing is written. */
+async function accessGrant(ops: () => OpsCall, scopes: string[], runner: RunnerName, clientId: string): Promise<string> {
+  const spec = RUNNERS[runner];
+  const body = grantBody({ kind: "service", scope: scopes, rights: spec.rights, label: spec.label, "access-common-name": clientId });
+  return createdGrant(await callOps(ops, "grantsAdd", { body })).id;
+}
+
 const setupService: OpsHandler = async (args, io, ops) => {
   const { values, positionals } = parseArgs({
     args,
     strict: true,
     allowPositionals: true,
-    options: { ...JSON_FLAG, "person-email": { type: "string" }, runner: { type: "string", multiple: true }, "token-dir": { type: "string" } },
+    options: {
+      ...JSON_FLAG,
+      "person-email": { type: "string" },
+      runner: { type: "string", multiple: true },
+      "token-dir": { type: "string" },
+      "runner-access-common-name": { type: "string", multiple: true },
+    },
   });
   none(positionals);
   const email = await given(io, "person-email", values["person-email"]);
-  const runners = [...new Set(values.runner ?? [])];
-  validate(ServiceInputs, { email, runners }, "the setup input");
-  const chosen = (Object.keys(RUNNERS) as RunnerName[]).filter((r) => runners.includes(r));
-  if (chosen.length > 0 && values["token-dir"] === undefined) throw new CommandUsageError("--token-dir is required with --runner");
+  const input = { email, runners: [...new Set(values.runner ?? [])], access: accessPairs(values["runner-access-common-name"]) };
+  validate(ServiceInputs, input, "the setup input");
+  const { runners, access: pairs } = ServiceInputs.parse(input);
+  const access = accessRunners(pairs, runners);
+  const chosen = (Object.keys(RUNNERS) as RunnerName[]).filter((r) => runners.includes(r) || access.has(r));
+  if (runners.length > 0 && values["token-dir"] === undefined) throw new CommandUsageError("--token-dir is required with --runner");
   const tokenDir = values["token-dir"] === undefined ? "" : resolve(io.cwd, values["token-dir"]);
-  const tokenFiles = chosen.map((r) => join(tokenDir, RUNNERS[r].file));
+  const tokenFile = (r: RunnerName): string => join(tokenDir, RUNNERS[r].file);
+  const tokenFiles = chosen.filter((r) => !access.has(r)).map(tokenFile);
   checkTargets(tokenFiles, "setup service", true);
   const keys = keyDirectory(io);
   const scopes = configOf(io).scopes.map((s) => s.name);
@@ -235,11 +280,17 @@ const setupService: OpsHandler = async (args, io, ops) => {
   const person = createdGrant(await callOps(ops, "grantsAdd", { body: grantBody({ kind: "person", email, scope: scopes, rights: "read,propose,decide" }) }));
   io.stderr(`created grant ${visible(person.id)} for ${email}\n`);
   const services: string[] = [];
-  for (const [at, runner] of chosen.entries()) {
-    const path = tokenFiles[at] ?? "";
-    const id = await serviceGrant(ops, scopes, runner, path);
+  for (const runner of chosen) {
+    const clientId = access.get(runner);
+    if (clientId !== undefined) {
+      const id = await accessGrant(ops, scopes, runner, clientId);
+      services.push(id);
+      io.stderr(`created grant ${visible(id)} (${RUNNERS[runner].label}), Access client id ${clientId}, no token file\n`);
+      continue;
+    }
+    const id = await serviceGrant(ops, scopes, runner, tokenFile(runner));
     services.push(id);
-    io.stderr(`created grant ${visible(id)} (${RUNNERS[runner].label}), token in ${path} (mode 600)\n`);
+    io.stderr(`created grant ${visible(id)} (${RUNNERS[runner].label}), token in ${tokenFile(runner)} (mode 600)\n`);
   }
   emit(io, values.json, { scopes, keys: created, grants: [person.id, ...services], token_files: tokenFiles }, () => {
     io.stderr("next: groundnote backup run, groundnote backup probe, then groundnote doctor\n");

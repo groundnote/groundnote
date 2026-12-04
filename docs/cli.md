@@ -579,7 +579,8 @@ groundnote setup files --config <file> --ops-env <file> --instance <name> --zone
                        --team-domain <https-url> --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> --scope <s>...
                        (--at-rest luks | --at-rest attested --attested-at <YYYY-MM-DD>) --data-dir <abs> --key-dir <abs>
                        --backup-directory <abs> --deadman-url <https-url> --retention-days <n> [--json]
-groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>] [--json]
+groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>]
+                         [--runner-access-common-name extraction|judge=<client id>]... [--json]
 ```
 
 The hand steps of a new instance in `cloudflare-access` mode, in two runs: `setup files` before the service starts,
@@ -621,6 +622,20 @@ not writable for this user or writable by its group or others (`target-dir-missi
 `target-dir-unsafe`) and a missing `GROUNDNOTE_KEY_DIR` (`key-missing`) are exit 1, all before the first ops call.
 stderr names each scope, key id with its identity file, grant id and token file; `--json` prints `{scopes, keys:
 [{owner, key_id, file}], grants, token_files}`.
+
+Behind Cloudflare Access a runner cannot use a bearer grant: Access stops a request with only a bearer token, and the
+service refuses a bearer beside the Access JWT. There each runner logs in with a Cloudflare service token of its own, and
+its grant names the token's client id ([Behind Cloudflare
+Access](../examples/runner/README.md#behind-cloudflare-access)). `--runner-access-common-name <runner>=<client id>`
+creates that grant in place of `--runner <runner>`, in the same order and with the same right and label, as `grants add
+--kind service --rights extract|judge --access-common-name <client id>` (`auth` `access-service`): there is no token, so
+no token file is written and `--token-dir` is needed only for the runners given with `--runner`. The client id is no
+secret and stderr names it beside the grant id; the client id and the client secret stay files you write by hand on the
+encrypted volume, as that section describes. Exit 2 before the first ops call: a value without `=`, a runner other than
+`extraction` or `judge`, a client id that is empty, longer than 200 characters or holds a character outside visible
+ASCII (`!` to `~`, so no blank and no line break), two client ids for one runner, and one runner given both with
+`--runner` and with a client id. The two ways mix: `--runner extraction --runner-access-common-name judge=<client id>`
+writes only `runner.token`.
 
 Then `groundnote backup run` and `groundnote backup probe`, as the same user: before the first copy and the first
 restore probe `doctor` fails `backup-age` and `restore-probe`. After them `groundnote doctor` shows no `fail` from the
