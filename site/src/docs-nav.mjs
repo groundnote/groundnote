@@ -36,6 +36,13 @@ export const DOCS_NAV = [
         summaryDe: "Node.js auf dem eigenen Server, Dienst-Unit, Hardware und Plattenverschlüsselung.",
       },
       {
+        file: "guide/server-first-hour.md",
+        label: "First hit on a Linux server",
+        labelDe: "Erster Treffer auf einem Linux-Server",
+        summary: "From SSH login on a fresh server to the first approved rule that search finds.",
+        summaryDe: "Vom SSH-Login auf einem frischen Server bis zur ersten freigegebenen Regel, die die Suche findet.",
+      },
+      {
         file: "guide/mcp-clients.md",
         label: "Connect MCP clients",
         labelDe: "MCP-Clients verbinden",
