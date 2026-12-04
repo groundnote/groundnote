@@ -65,7 +65,8 @@ the type checker.
 compare wall or CPU time with a fixed limit or ratio, and the other files would slow them down. A
 case that does so goes into a `*.timed.test.ts`, as a rule beside the `*.test.ts` of its subject;
 helpers both files need go into a `*-fixtures.ts` module. A timeout that only stops a hang stays in
-`unit`. `pnpm test --project timed` runs only the timed files.
+`unit`. `pnpm test --project timed` runs only the timed files. CI runs `unit` and `timed` side by
+side, each in a job of its own.
 
 Other sessions on the same machine slow the timed files too. The load probes, the MCP batch bodies
 and the hostile texts of practice test 2 sit close enough to their limits that this turned a load
