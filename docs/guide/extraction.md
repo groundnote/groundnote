@@ -242,7 +242,9 @@ refuses the start.
    ```
 
    Optional variables: `GROUNDNOTE_MODEL` (passed to `claude`), `GROUNDNOTE_CLAUDE` (path of the `claude`
-   tool), `GROUNDNOTE_RUNNER` (name in the logs).
+   tool), `GROUNDNOTE_RUNNER` (name in the logs). Behind Cloudflare Access the runner sends a service token of its own
+   in place of `GROUNDNOTE_TOKEN_FILE`: `GROUNDNOTE_ACCESS_CLIENT_ID_FILE` and `GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE`, as
+   in [examples/runner/README.md](../../examples/runner/README.md#behind-cloudflare-access).
 
 6. Schedule the tick every few minutes. On a Linux server, use the systemd units with their timers, their own system
    user and a start script that hands the subscription token to `claude`:

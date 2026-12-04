@@ -164,9 +164,17 @@ Einheiten (Vertrag, Owner je Datei):
 `GROUNDNOTE_URL` ist die öffentliche HTTPS-Adresse wie bei einem Läufer auf einer anderen Maschine, kein Loopback-Port
 (geändert nach Befund B1 in PR 4): Ein Port auf `127.0.0.1` kann in einer Lücke (Neustart, Upgrade, Boot) von jedem
 lokalen Nutzer belegt werden, der dann das Grant-Token erhält und dem Läufer eigene Prompts unterschiebt. TLS belegt nur
-den Endpunkt, der TLS für die Adresse beendet (Edge oder Proxy), nicht den Dienst dahinter. Die Läufer senden nur das
-Grant-Token als Bearer, kein Access-Service-Token (`src/extraction/http-jobs.ts:19`, `judge-runner.ts:49`); hinter
-Cloudflare Access laufen sie deshalb bis [#538](https://github.com/groundnote/groundnote/issues/538) nicht.
+den Endpunkt, der TLS für die Adresse beendet (Edge oder Proxy), nicht den Dienst dahinter.
+
+Hinter Cloudflare Access (#538, D495) sendet jeder Läufer statt des Grant-Tokens ein eigenes Access-Service-Token
+(`CF-Access-Client-Id`, `CF-Access-Client-Secret`) aus zwei Dateien, deren Pfade `GROUNDNOTE_ACCESS_CLIENT_ID_FILE` und
+`GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE` nennen (`src/extraction/runner-credential.ts`). Access macht daraus das JWT, dessen
+`common_name` der Grant nennt (`grants add --kind service --access-common-name <Client ID>`); einen Bearer daneben lehnt
+der Dienst ab (`src/auth/credentials.ts:103`). Die Einheiten tragen dafür je zwei auskommentierte `LoadCredential=`-Zeilen
+(`/etc/groundnote/runner-access-id`, `-secret` bzw. `judge-access-…`, root:root 0600) mit den festen Pfaden
+`/run/credentials/<Einheit>.service/…`. Die Policy „Service Auth“ sitzt auf der Access-Anwendung mit `aud_api`, nicht auf
+einer eigenen Anwendung für die Läuferpfade: Der Dienst prüft jedes JWT auf `/v1` gegen `aud_api`. Auf die Pfade begrenzt
+der Grant (`extract` bzw. `judge`). Einrichtung und Rückweg: `examples/runner/README.md`, „Behind Cloudflare Access“.
 
 Mindestversion der Einheiten ist systemd 250: `LoadCredential=` gibt es ab 247, `ProcSubset=pid` zusammen mit
 `ProtectKernelTunables=yes` und `ProtectKernelLogs=yes` ab 250, `%d` erst ab 251
@@ -356,8 +364,8 @@ und bezahlt der Erstnutzer den Server selbst.
 - Was `claude` mit `--no-session-persistence` und echtem Token in `~/.claude.json` und `~/.claude/` ablegt (Vermutung in
   §2.3). Im Container von PR 4 legte `claude -p` 2.1.336 mit ungültigem Token beide an; der Lauf mit echtem Token steht
   aus.
-- Wie die Läufer hinter Cloudflare Access `/v1/extraction/jobs/*` und `/v1/approval/*/sample/*` erreichen: offen in
-  [#538](https://github.com/groundnote/groundnote/issues/538) (Access-Service-Token).
+- Die Läufer mit Access-Service-Token hinter einem echten Cloudflare Access (§2.3, D495); belegt ist es nur mit einem
+  Stellvertreter der Edge im Test (`test/memory/extraction/judge-runner.test.ts`).
 - Offizieller unbeaufsichtigter Graph-Betrieb über die 90-Tage-Regel hinaus (nur Weg (a)); ob externe Weiterleitung im
   Tenant erlaubt ist. Was für Routinen und Connectoren nicht belegt ist, steht in [channel-interface.md](channel-interface.md) §8.
 - Dass claude.ai eine Tailnet-Adresse nicht erreicht (folgt aus Q10, ist aber nicht eigens belegt); eigene Domain bei Funnel.

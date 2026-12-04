@@ -4,6 +4,7 @@
 #
 # Its own user and state directory, separate from groundnote-runner.service (docs/proposals/setup-first-user.md §2.3):
 #   /etc/groundnote/judge.token                   root:root, 0600               grant with the right judge
+#   /etc/groundnote/judge-access-id, -secret      root:root, 0600               behind Cloudflare Access, in its place
 #   /etc/groundnote/claude-token                  root:groundnote-claude, 0440  token of `claude setup-token`, by hand
 #   /usr/local/lib/groundnote/claude-with-token   root, 0755                    examples/runner/claude-with-token.sh
 #   /opt/groundnote-runner                        root, 0755                    npm prefix of groundnote and claude
@@ -34,6 +35,12 @@ Environment=GROUNDNOTE_CLAUDE=/usr/local/lib/groundnote/claude-with-token
 Environment=GROUNDNOTE_URL=https://groundnote.example.org
 # Fixed path instead of %d, as in groundnote-runner.service; it holds the unit's file name.
 Environment=GROUNDNOTE_TOKEN_FILE=/run/credentials/groundnote-judge.service/judge.token
+# Optional, behind Cloudflare Access only: the judge's own service token in place of the grant token. Comment out the
+# two judge.token lines above and uncomment these four (examples/runner/README.md, "Behind Cloudflare Access").
+#LoadCredential=judge-access-id:/etc/groundnote/judge-access-id
+#LoadCredential=judge-access-secret:/etc/groundnote/judge-access-secret
+#Environment=GROUNDNOTE_ACCESS_CLIENT_ID_FILE=/run/credentials/groundnote-judge.service/judge-access-id
+#Environment=GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE=/run/credentials/groundnote-judge.service/judge-access-secret
 ExecStart=/opt/groundnote-runner/bin/groundnote-judge-runner sales
 
 # Hardening as in groundnote-runner.service; the reasons stand there.

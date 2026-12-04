@@ -5,6 +5,7 @@
 #
 # Files (owner, mode; docs/proposals/setup-first-user.md §2.3):
 #   /etc/groundnote/runner.token                  root:root, 0600               grant with the right extract
+#   /etc/groundnote/runner-access-id, -secret     root:root, 0600               behind Cloudflare Access, in its place
 #   /etc/groundnote/claude-token                  root:groundnote-claude, 0440  token of `claude setup-token`, by hand
 #   /usr/local/lib/groundnote/claude-with-token   root, 0755                    examples/runner/claude-with-token.sh
 #   /opt/groundnote-runner                        root, 0755                    npm prefix of groundnote and claude
@@ -15,7 +16,7 @@
 # GROUNDNOTE_URL is the public HTTPS address of the service, never a loopback port: a port on 127.0.0.1 can be taken by
 # any local user while the service is down, who would then receive the grant token and hand the runner prompts of their
 # own. TLS proves only the endpoint that terminates it for that address (an edge or a proxy), not the service behind it.
-# Behind Cloudflare Access the runners do not run yet (examples/runner/README.md, #538).
+# Behind Cloudflare Access the runner sends a service token of its own instead (the optional lines below).
 #
 # Replace the address and `sales` by yours. The runner writes one JSON line of counts per tick to the journal, never a
 # window or an answer (journalctl -u groundnote-runner).
@@ -42,6 +43,13 @@ Environment=GROUNDNOTE_URL=https://groundnote.example.org
 # The fixed path of the credentials directory of a system service (systemd.exec(5), Credentials), not the specifier %d:
 # %d needs systemd 251. It holds the unit's file name; rename the unit and this path changes with it.
 Environment=GROUNDNOTE_TOKEN_FILE=/run/credentials/groundnote-runner.service/runner.token
+# Optional, behind Cloudflare Access only: the runner's own service token in place of the grant token, which the service
+# would refuse beside it. Comment out the two runner.token lines above and uncomment these four
+# (examples/runner/README.md, "Behind Cloudflare Access").
+#LoadCredential=runner-access-id:/etc/groundnote/runner-access-id
+#LoadCredential=runner-access-secret:/etc/groundnote/runner-access-secret
+#Environment=GROUNDNOTE_ACCESS_CLIENT_ID_FILE=/run/credentials/groundnote-runner.service/runner-access-id
+#Environment=GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE=/run/credentials/groundnote-runner.service/runner-access-secret
 ExecStart=/opt/groundnote-runner/bin/groundnote-runner sales
 
 # Hardening. Everything is read-only but the state directory (StateDirectory= makes it writable under
