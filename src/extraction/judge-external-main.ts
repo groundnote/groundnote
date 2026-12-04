@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { jsonLogger } from "../log.js";
 import { claudeCall } from "./claude-cli.js";
 import { HttpJudgeSource, JUDGE_EXIT, runJudge } from "./judge-runner.js";
+import { runnerCredential } from "./runner-credential.js";
 
 /**
  * The external sample judge's runner as a program (D490, examples/runner): one run, then exit. The grant needs only the
- * right `judge`; its token comes from `GROUNDNOTE_TOKEN` or a file named by `GROUNDNOTE_TOKEN_FILE` and never reaches the
- * model CLI (`childEnv`). stdout stays empty; stderr carries one JSON line with counts.
+ * right `judge`; its token comes from `GROUNDNOTE_TOKEN` or a file named by `GROUNDNOTE_TOKEN_FILE`, behind Cloudflare
+ * Access a service token from the files of `GROUNDNOTE_ACCESS_CLIENT_ID_FILE` and `…_SECRET_FILE` (D495); neither
+ * reaches the model CLI (`childEnv`). stdout stays empty; stderr carries one JSON line with counts.
  */
 
 /** Model calls per run when `GROUNDNOTE_LIMIT` is not set: two weeks of a 30-item sample. */
@@ -29,7 +30,7 @@ function limitOf(raw: string | undefined): number | undefined {
   return limit >= 1 && limit <= MAX_LIMIT ? limit : undefined;
 }
 
-const USAGE = `usage: GROUNDNOTE_URL=… GROUNDNOTE_TOKEN[_FILE]=… [GROUNDNOTE_LIMIT=1-${String(MAX_LIMIT)}] groundnote-judge-runner <scope> [<scope> …]\n`;
+const USAGE = `usage: GROUNDNOTE_URL=… (GROUNDNOTE_TOKEN[_FILE]=… | GROUNDNOTE_ACCESS_CLIENT_ID_FILE=… GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE=…) [GROUNDNOTE_LIMIT=1-${String(MAX_LIMIT)}] groundnote-judge-runner <scope> [<scope> …]\n`;
 
 async function main(): Promise<number> {
   const scopes = process.argv.slice(2);
@@ -40,11 +41,11 @@ async function main(): Promise<number> {
     return JUDGE_EXIT.ok;
   }
   const base = env("GROUNDNOTE_URL");
-  const tokenFile = env("GROUNDNOTE_TOKEN_FILE");
-  const token = env("GROUNDNOTE_TOKEN") ?? (tokenFile === undefined ? undefined : readFileSync(tokenFile, "utf8").trim());
+  const credential = runnerCredential(env);
   const name = env("GROUNDNOTE_RUNNER") ?? "judge";
   const limit = limitOf(env("GROUNDNOTE_LIMIT"));
-  if (base === undefined || token === undefined || scopes.length === 0 || !RUNNER_NAME.test(name) || limit === undefined) {
+  if (base === undefined || !credential.ok || scopes.length === 0 || !RUNNER_NAME.test(name) || limit === undefined) {
+    if (!credential.ok && credential.message !== null) process.stderr.write(`${credential.message}\n`);
     process.stderr.write(USAGE);
     return JUDGE_EXIT.usage;
   }
@@ -53,7 +54,7 @@ async function main(): Promise<number> {
   const run = `${name}-${randomBytes(8).toString("hex")}`;
   try {
     const report = await runJudge({
-      source: new HttpJudgeSource(base, token, fetch),
+      source: new HttpJudgeSource(base, credential.credential, fetch),
       ask: async (call) => {
         const { text } = await claudeCall(cli, call);
         // The server parses and checks it; a text that is no JSON goes as it is and becomes `answer-invalid` there.

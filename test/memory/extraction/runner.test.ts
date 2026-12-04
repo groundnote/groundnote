@@ -209,7 +209,7 @@ describe("ModelRunner with the service as job source (internal runner)", () => {
     const long = (n: number) => ({ n, start_s: n * 60, speaker: "Anna Beispiel", text: `Teil ${String(n)} der Besprechung: ${"Abschlag Strom ".repeat(1900)}` });
     seedMeeting(w.db, SOURCE, [long(1), long(2), long(3)]);
     new ExtractionListener(w.settings, () => w.now.at).stored(w.db, { scope: "acme", source_id: SOURCE, version: 1, extract: true });
-    expect("withdrawnBeforeSend" in new HttpJobSource("https://groundnote.example.org", "t", fetch)).toBe(false);
+    expect("withdrawnBeforeSend" in new HttpJobSource("https://groundnote.example.org", { kind: "bearer", token: "t" }, fetch)).toBe(false);
     const prompts: RenderedPrompt[] = [];
     const model: ExtractionModel = {
       complete: (prompt) => {

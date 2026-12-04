@@ -143,7 +143,7 @@ describe("E2E memory: source → proposal → quote support → autonomous adopt
     // 2. The subscription runner claims the job over HTTP and delivers; the extractor proposes.
     const m = model(segmentOf(s, QUOTE));
     const viaApp = (input: string | URL | Request, init?: RequestInit): Promise<Response> => Promise.resolve(s.app.request(input instanceof Request ? input : input.toString(), init));
-    const runner = new ModelRunner({ jobs: new HttpJobSource("http://groundnote.test", runnerToken, viaApp), model: m, scopes: ["acme"], name: "external", log: jsonLogger(() => undefined) });
+    const runner = new ModelRunner({ jobs: new HttpJobSource("http://groundnote.test", { kind: "bearer", token: runnerToken }, viaApp), model: m, scopes: ["acme"], name: "external", log: jsonLogger(() => undefined) });
     expect(await runner.tick(2)).toBe(1);
     const proposals = async () => (await json(await s.app.request("/v1/proposals?scope=acme", { headers: { authorization: `Bearer ${reader}` } }))).proposals as unknown[];
     expect(await proposals()).toHaveLength(1);

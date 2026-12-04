@@ -1,4 +1,5 @@
 import { ClaimResponse, ResultResponse, type ClaimedJob, type ExtractionError, type ResultWindow, type Usage } from "../contracts/extraction.js";
+import { serviceHeaders, type ServiceCredential } from "./runner-credential.js";
 import type { JobSource } from "./runner.js";
 import type { DeliverAnswer } from "./service.js";
 
@@ -9,14 +10,16 @@ const ERRORS: readonly ExtractionError[] = ["job-not-found", "lease-expired", "l
 export class HttpJobSource implements JobSource {
   constructor(
     private readonly base: string,
-    private readonly token: string,
+    private readonly credential: ServiceCredential,
     private readonly fetchFn: typeof fetch,
   ) {}
 
   private async post(path: string, body: unknown): Promise<{ status: number; json: unknown }> {
     const res = await this.fetchFn(new URL(path, this.base), {
       method: "POST",
-      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+      headers: serviceHeaders(this.credential),
+      // A redirect would carry the token to another host.
+      redirect: "error",
       body: JSON.stringify(body),
     });
     const json: unknown = await res.json().catch(() => null);

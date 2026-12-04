@@ -99,7 +99,7 @@ const rows = (db: Db): { run: string; verdict: string; reason: string }[] => db.
 const RIGHT: JudgeAsk = () => Promise.resolve({ answer: { verdict: "right", reason: "stated" } });
 
 function deps(s: Setup, token: string, over: Partial<JudgeRunDeps> = {}): JudgeRunDeps {
-  return { source: new HttpJudgeSource("http://groundnote.test", token, s.fetchFn), ask: RIGHT, scopes: ["acme"], run: RUN, limit: 60, dryRun: false, ...over };
+  return { source: new HttpJudgeSource("http://groundnote.test", { kind: "bearer", token }, s.fetchFn), ask: RIGHT, scopes: ["acme"], run: RUN, limit: 60, dryRun: false, ...over };
 }
 
 /** A stand-in for `claude`: records its arguments, environment and stdin under `dir`, then answers or fails. */
@@ -160,7 +160,7 @@ describe("the external sample judge's runner (D490)", () => {
       }
       return response;
     }) as typeof fetch;
-    const report = await runJudge(deps(s, token, { source: new HttpJudgeSource("http://groundnote.test", token, fetchFn) }));
+    const report = await runJudge(deps(s, token, { source: new HttpJudgeSource("http://groundnote.test", { kind: "bearer", token }, fetchFn) }));
     expect(report).toMatchObject({ asked: 2, repeated: 1, stored: { right: 1 }, exit: JUDGE_EXIT.ok });
     expect(rows(s.acme)).toHaveLength(2);
   });
@@ -221,6 +221,57 @@ describe("the external sample judge's runner (D490)", () => {
       expect(err).not.toMatch(/Hoftore|Fahrräder|⟪gn/);
       expect(err).not.toContain(token);
       expect(rows(s.acme).map((r) => r.run)).toEqual([lines[0]?.run, lines[0]?.run]);
+    } finally {
+      server.close();
+    }
+  }, 30_000);
+
+  it("behind Access sends the service token alone on every request, and no value reaches the log or the CLI (#538)", async () => {
+    const s = await setup();
+    const id = "0123456789abcdef0123456789abcdef.access";
+    const secret = "invented-access-secret-0123456789abcdef";
+    s.f.service(id, ["acme"], ["judge"]);
+    const seen: Headers[] = [];
+    // A stand-in for the Access edge: it admits only this service token and hands the service its JWT in its place.
+    const edge = async (request: Request): Promise<Response> => {
+      seen.push(new Headers(request.headers));
+      if (request.headers.get("cf-access-client-id") !== id || request.headers.get("cf-access-client-secret") !== secret) return new Response(null, { status: 403 });
+      const headers = new Headers(request.headers);
+      headers.delete("cf-access-client-id");
+      headers.delete("cf-access-client-secret");
+      headers.set("cf-access-jwt-assertion", await s.f.sign({ common_name: id }, { expiresInS: (LATER.getTime() - NOW.getTime()) / 1000 + 300 }));
+      return s.f.app.fetch(new Request(request.url, { method: request.method, headers, body: await request.text() }));
+    };
+    const server = createAdaptorServer({ fetch: edge, hostname: "127.0.0.1" });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const dir = tempDir();
+      const command = fakeClaude(dir, "answer");
+      writeFileSync(join(dir, "access-client-id"), `${id}\n`);
+      writeFileSync(join(dir, "access-client-secret"), `${secret}\n`);
+      const env = {
+        PATH: process.env.PATH ?? "",
+        HOME: process.env.HOME ?? "",
+        GROUNDNOTE_URL: `http://127.0.0.1:${String(port)}`,
+        GROUNDNOTE_ACCESS_CLIENT_ID_FILE: join(dir, "access-client-id"),
+        GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE: join(dir, "access-client-secret"),
+        GROUNDNOTE_CLAUDE: command,
+      };
+      const child = spawn(process.execPath, ["--import", "tsx", join(ROOT, "src/extraction/judge-external-main.ts"), "acme"], { cwd: ROOT, env });
+      let err = "";
+      child.stderr.on("data", (c: Buffer) => (err += c.toString()));
+      const code = await new Promise<number | null>((done) => child.on("close", done));
+      expect(code).toBe(0);
+      expect((JSON.parse(err) as { stored: Record<string, number> }).stored.right).toBe(2);
+      expect(seen.length).toBeGreaterThanOrEqual(4);
+      for (const headers of seen) expect([headers.get("cf-access-client-id"), headers.get("cf-access-client-secret"), headers.get("authorization")]).toEqual([id, secret, null]);
+      const record = readFileSync(join(dir, "record.json"), "utf8");
+      for (const value of [id, secret]) {
+        expect(err).not.toContain(value);
+        expect(record).not.toContain(value);
+      }
+      expect(Object.keys((JSON.parse(record) as { env: Record<string, string> }).env).filter((name) => name.startsWith("GROUNDNOTE_"))).toEqual([]);
     } finally {
       server.close();
     }
