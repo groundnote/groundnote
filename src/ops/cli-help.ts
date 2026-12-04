@@ -179,10 +179,13 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
     ],
   },
   "setup service": {
-    usage: ["groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>] [--json]"],
+    usage: ["groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>] [--runner-access-common-name extraction|judge=<client id>]... [--json]"],
     about:
-      "Creates, over the ops socket of the started service, every configured scope, the instance key, a key per scope, a person grant (read, propose, decide) and per --runner a service grant whose token goes to <token-dir>/runner.token or judge.token (mode 600), never to the screen. --json: {scopes, keys, grants, token_files}.",
-    examples: ["groundnote setup service --person-email anna@example.org --runner extraction --runner judge --token-dir /var/lib/groundnote/setup-tokens"],
+      "Creates, over the ops socket of the started service, every configured scope, the instance key, a key per scope, a person grant (read, propose, decide) and per --runner a service grant whose token goes to <token-dir>/runner.token or judge.token (mode 600), never to the screen. Behind Cloudflare Access, --runner-access-common-name binds the runner's grant to the client id of its Access service token instead: no token, no token file. --json: {scopes, keys, grants, token_files}.",
+    examples: [
+      "groundnote setup service --person-email anna@example.org --runner extraction --runner judge --token-dir /var/lib/groundnote/setup-tokens",
+      "groundnote setup service --person-email anna@example.org --runner-access-common-name extraction=<client id> --runner-access-common-name judge=<client id>",
+    ],
   },
   "scope create": { usage: ["groundnote scope create <name> [--json]"], about: "Creates a configured scope (ops socket).", examples: ["groundnote scope create acme"] },
   "grants list": {

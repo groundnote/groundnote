@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -217,10 +217,10 @@ describe("groundnote setup service", () => {
     const keys = KeyList.parse(await (await f.get("/ops/keys")).json()).keys;
     expect(keys.filter((k) => k.current).map((k) => k.scope).sort()).toEqual(["@instance", "acme", "beta"]);
     const grants = GrantList.parse(await (await f.get("/ops/grants")).json()).grants;
-    expect(grants.map((g) => [g.kind, g.scopes, g.rights])).toEqual([
-      ["person", ["acme", "beta"], ["read", "propose", "decide"]],
-      ["service", ["acme", "beta"], ["extract"]],
-      ["service", ["acme", "beta"], ["judge"]],
+    expect(grants.map((g) => [g.kind, g.auth, g.scopes, g.rights])).toEqual([
+      ["person", "email", ["acme", "beta"], ["read", "propose", "decide"]],
+      ["service", "bearer", ["acme", "beta"], ["extract"]],
+      ["service", "bearer", ["acme", "beta"], ["judge"]],
     ]);
     for (const name of ["runner.token", "judge.token"]) {
       const file = join(tokens, name);
@@ -240,6 +240,42 @@ describe("groundnote setup service", () => {
     expect(r.code, r.err).toBe(0);
     const grants = GrantList.parse(await (await f.get("/ops/grants")).json()).grants;
     expect(grants.map((g) => g.kind)).toEqual(["person"]);
+    closeStores(f.stores);
+  });
+
+  it("binds a runner grant to an Access client id: exactly its one right, no token, no token file", async () => {
+    const { f, env, call } = await prepared();
+    const argv = ["setup", "service", "--person-email", "anna@example.org", "--runner-access-common-name", "judge=judge-client-0002.access", "--runner-access-common-name", "extraction=runner-client-0001.access", "--json"];
+    const r = await cli(argv, { env, ops: call });
+    expect(r.code, r.err).toBe(0);
+    const grants = GrantList.parse(await (await f.get("/ops/grants")).json()).grants;
+    expect(grants.map((g) => [g.kind, g.auth, g.identity, g.scopes, g.rights, g.label])).toEqual([
+      ["person", "email", "anna@example.org", ["acme", "beta"], ["read", "propose", "decide"], null],
+      ["service", "access-service", "runner-client-0001.access", ["acme", "beta"], ["extract"], "extraction runner"],
+      ["service", "access-service", "judge-client-0002.access", ["acme", "beta"], ["judge"], "sample judge"],
+    ]);
+    expect(JSON.parse(r.out)).toMatchObject({ grants: grants.map((g) => g.id), token_files: [] });
+    expect(r.out + r.err).not.toMatch(/gna?_/);
+    const human = await prepared();
+    const text = await cli(["setup", "service", "--person-email", "anna@example.org", "--runner-access-common-name", "judge=judge-client-0002.access"], { env: human.env, ops: human.call });
+    expect(text.code, text.err).toBe(0);
+    expect(text.out).toBe("");
+    expect(text.err).toContain("(sample judge), Access client id judge-client-0002.access, no token file");
+    closeStores(f.stores);
+    closeStores(human.f.stores);
+  });
+
+  it("mixes a bearer runner with a token file and an Access runner without one", async () => {
+    const { f, env, tokens, call } = await prepared();
+    const argv = ["setup", "service", "--person-email", "anna@example.org", "--runner", "extraction", "--runner-access-common-name", "judge=judge-client-0002.access", "--token-dir", tokens];
+    const r = await cli(argv, { env, ops: call });
+    expect(r.code, r.err).toBe(0);
+    const grants = GrantList.parse(await (await f.get("/ops/grants")).json()).grants;
+    expect(grants.filter((g) => g.kind === "service").map((g) => [g.auth, g.rights])).toEqual([
+      ["bearer", ["extract"]],
+      ["access-service", ["judge"]],
+    ]);
+    expect(readdirSync(tokens)).toEqual(["runner.token"]);
     closeStores(f.stores);
   });
 
@@ -282,11 +318,22 @@ describe("groundnote setup service", () => {
     ["an invalid e-mail", ["--person-email", "anna"]],
     ["an unknown runner", ["--person-email", "anna@example.org", "--runner", "mail", "--token-dir", "/tmp"]],
     ["a runner without a token directory", ["--person-email", "anna@example.org", "--runner", "judge"]],
+    ["an empty Access client id", ["--person-email", "anna@example.org", "--runner-access-common-name", "judge="]],
+    ["an Access client id with a blank", ["--person-email", "anna@example.org", "--runner-access-common-name", "judge=judge client"]],
+    ["an Access client id with a line break", ["--person-email", "anna@example.org", "--runner-access-common-name", "judge=judge-client\n0002"]],
+    ["an Access client id outside ASCII", ["--person-email", "anna@example.org", "--runner-access-common-name", "judge=jüdge-client"]],
+    ["an Access client id longer than the service takes", ["--person-email", "anna@example.org", "--runner-access-common-name", `judge=${"a".repeat(201)}`]],
+    ["an Access client id without a runner", ["--person-email", "anna@example.org", "--runner-access-common-name", "judge-client-0002"]],
+    ["an Access client id for an unknown runner", ["--person-email", "anna@example.org", "--runner-access-common-name", "mail=mail-client-0003"]],
+    ["two Access client ids for one runner", ["--person-email", "anna@example.org", "--runner-access-common-name", "judge=judge-client-0002", "--runner-access-common-name", "judge=judge-client-0004"]],
+    ["one Access client id for both runners", ["--person-email", "anna@example.org", "--runner-access-common-name", "extraction=shared-client-0005", "--runner-access-common-name", "judge=shared-client-0005"]],
+    ["one runner with a token and an Access client id", ["--person-email", "anna@example.org", "--runner", "judge", "--token-dir", "/tmp", "--runner-access-common-name", "judge=judge-client-0002"]],
   ])("refuses %s before any ops call (exit 2)", async (_what, args) => {
     const { f, env, call, calls } = await prepared();
     const r = await cli(["setup", "service", ...args], { env, ops: call });
     expect(r.code).toBe(2);
     expect(r.err).not.toContain("unknown command");
+    expect(r.err).not.toContain("Unknown option");
     expect(calls).toEqual([]);
     closeStores(f.stores);
   });

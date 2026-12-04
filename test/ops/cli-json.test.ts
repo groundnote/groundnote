@@ -402,7 +402,7 @@ const STDERR_ALLOWLIST: Readonly<Record<string, { count: number; source: string 
   "cli-sealed-revocations.ts": { count: 6, source: "holder ids of the pinned chains, state ids checked by StateId, the CLI's own counts, reasons and list hashes" },
   "cli-sealed-setup-check.ts": { count: 1, source: "the CLI's own lines; the forwardagent value, account and path through shown(), the host argument checked to hold no blank, control or format character" },
   "cli-sealed.ts": { count: 18, source: "instance, fingerprints, times and holders of the host after visible(); statements checked by the statement schemas" },
-  "cli-setup.ts": { count: 8, source: "the CLI's own paths and next steps; scope names of groundnote.json checked by ScopeName; key ids and grant ids of the host after visible(); the e-mail from argv checked by z.email()" },
+  "cli-setup.ts": { count: 9, source: "the CLI's own paths and next steps; scope names of groundnote.json checked by ScopeName; key ids and grant ids of the host after visible(); the e-mail from argv checked by z.email(); the Access client id from argv checked as visible ASCII by AccessCommonName" },
   "cli-vector-index.ts": { count: 3, source: "scope, model and last_error of the host after visible()" },
   "doctor/run.ts": { count: 4, source: "message and remedy of each finding after visible(); the CLI's own counts" },
 };
