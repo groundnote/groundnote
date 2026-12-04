@@ -48,17 +48,27 @@ apt-get update && apt-get install -y cryptsetup curl openssl
 cryptsetup luksFormat /dev/<device>
 cryptsetup open /dev/<device> groundnote-data
 mkfs.ext4 /dev/mapper/groundnote-data
-mkdir -p /mnt/groundnote-data /var/lib/docker /var/lib/containerd
+mkdir -p /mnt/groundnote-data /var/lib/docker /var/lib/containerd /etc/groundnote
 mount /dev/mapper/groundnote-data /mnt/groundnote-data
 mkdir -p /mnt/groundnote-data/docker /mnt/groundnote-data/containerd
+install -d -o root -g root -m 0755 /mnt/groundnote-data/etc-groundnote
 mount --bind /mnt/groundnote-data/docker /var/lib/docker
 mount --bind /mnt/groundnote-data/containerd /var/lib/containerd
+mount --bind /mnt/groundnote-data/etc-groundnote /etc/groundnote
 ```
+
+`/etc/groundnote` holds the secrets of the runner later in this guide: the subscription token, the Access service token
+of the runner and the test grant's token. It is on the encrypted disk from the start, so nothing is ever written under
+it on the system disk; write nothing there before this step. (The environment file and the configuration in
+`/srv/groundnote` hold the secrets of the service itself and stay on the system disk, as in
+[Install with Docker](install-docker.md).) The same step covers the runner: for it, see also the parallel note in the
+[runner README](../../examples/runner/README.md).
 
 `<device>` is the empty disk (`lsblk` lists it); `luksFormat` asks for a passphrase and erases the disk. Then install
 Docker Engine as Docker describes for your distribution ([Docker: install Engine](https://docs.docker.com/engine/install/)).
-A package update could start Docker while the disk is locked and write to the unencrypted system disk, so give both
-services a condition that they start only on a mount point (`ConditionPathIsMountPoint=`,
+A package update could start Docker while the disk is locked and write to the unencrypted system disk, and a timer
+could start the runner without its secrets, so give the three services a condition that they start only on a mount
+point (`ConditionPathIsMountPoint=`,
 `systemd.unit(5)`; a failed condition skips the start without an error):
 
 ```sh
@@ -67,6 +77,9 @@ for u in docker containerd; do
   printf '[Unit]\nConditionPathIsMountPoint=/var/lib/docker\nConditionPathIsMountPoint=/var/lib/containerd\n' \
     > "/etc/systemd/system/$u.service.d/10-encrypted-disk.conf"
 done
+install -d /etc/systemd/system/groundnote-runner.service.d
+printf '[Unit]\nConditionPathIsMountPoint=/etc/groundnote\n' \
+  > /etc/systemd/system/groundnote-runner.service.d/10-encrypted-disk.conf
 systemctl daemon-reload
 ```
 
@@ -76,11 +89,12 @@ Check:
 lsblk -o NAME,TYPE,MOUNTPOINT
 findmnt /var/lib/docker
 findmnt /var/lib/containerd
+findmnt /etc/groundnote
 swapon --show
 docker info --format '{{.DockerRootDir}}'
 ```
 
-Expected: a `crypt` line, each `findmnt` call printing one line whose source is `/dev/mapper/groundnote-data[/docker]` or `…[/containerd]`
+Expected: a `crypt` line, each `findmnt` call printing one line whose source is `/dev/mapper/groundnote-data[/docker]`, `…[/containerd]` or `…[/etc-groundnote]`
 (exit 1 and no output means the directory is not a mount), no output from `swapon --show`, and `/var/lib/docker`
 from `docker info`. The condition itself is proven after the first reboot: before unlocking,
 `systemctl start docker` returns and `systemctl is-active docker` prints `inactive`.
@@ -91,6 +105,7 @@ After every reboot the service is off until you unlock the disk over SSH:
 cryptsetup open /dev/<device> groundnote-data && mount /dev/mapper/groundnote-data /mnt/groundnote-data
 mount --bind /mnt/groundnote-data/docker /var/lib/docker
 mount --bind /mnt/groundnote-data/containerd /var/lib/containerd
+mount --bind /mnt/groundnote-data/etc-groundnote /etc/groundnote
 systemctl start docker
 ```
 
@@ -457,8 +472,10 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
 - The whole path has never run from start to end. The expected outputs of steps 7 to 10 (grant lines, the counts of
   `sources import`, the `extraction status` states, the proposal on the approval page) follow the CLI reference and the
   code, not a run.
-- The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker` and `containerd`) and the bind mounts follow
-  `systemd.unit(5)` and Docker's documentation; neither was tried across a reboot or a package update.
+- The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker`, `containerd` and `groundnote-runner`) and the bind mounts, including `/etc/groundnote`, follow
+  `systemd.unit(5)` and Docker's documentation; none of it was tried across a reboot or a package update. Before the first reboot check that no file lies under the
+  unmounted `/etc/groundnote` (`umount /etc/groundnote; ls -A /etc/groundnote; mount --bind /mnt/groundnote-data/etc-groundnote /etc/groundnote`
+  prints nothing).
 - `cloudflared` is pinned to the tag `2026.12.0`, the newest version tag on the
   [Docker Hub page](https://hub.docker.com/r/cloudflare/cloudflared/tags) on 2026-12-04, and to the digest of its
   multi-platform index (`docker buildx imagetools inspect cloudflare/cloudflared:2026.12.0`, same day). Look for a
