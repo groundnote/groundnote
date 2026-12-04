@@ -71,18 +71,17 @@ async function readSecretLine(io: CommandIo, key: SecretKey): Promise<string> {
   return line;
 }
 
-/** Writes `cli.json` once: directory 0700, file `wx` and 0600 (set on the descriptor, so no umask changes it). */
-function writeOnce(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+/** Writes a file once: `wx`, and `mode` set on the descriptor, so no umask changes it; an existing file is `target-exists`. */
+export function writeOnce(path: string, content: string, mode: number, command: string): void {
   let fd: number;
   try {
-    fd = openSync(path, "wx", 0o600);
+    fd = openSync(path, "wx", mode);
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new CommandError("target-exists", `${path} exists; config init never overwrites (delete it first)`);
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new CommandError("target-exists", `${path} exists; ${command} never overwrites (delete it first)`);
     throw error;
   }
   try {
-    fchmodSync(fd, 0o600);
+    fchmodSync(fd, mode);
     writeSync(fd, content);
   } finally {
     closeSync(fd);
@@ -108,7 +107,8 @@ const configInit: Handler = async (args, io) => {
   const secret = await readSecretLine(io, key);
   const file = CliFile.safeParse({ url, [key]: secret });
   if (!file.success) throw new CommandError("credentials-invalid", key === "token" ? "the token must be gn_ and 43 base64url characters" : "the JWT must be three base64url parts");
-  writeOnce(path, `${JSON.stringify(file.data, null, 2)}\n`);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeOnce(path, `${JSON.stringify(file.data, null, 2)}\n`, 0o600, "config init");
   emit(io, values.json, { path, credential: key }, () => {
     io.stderr(`wrote ${path} (mode 600) with ${key}\n`);
   });

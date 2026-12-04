@@ -15,6 +15,14 @@ All notable changes to this project are documented here. The format follows
   from its `package.json`, so the install takes about 145 MB instead of about 520 MB and brings neither
   `onnxruntime-node` with its CUDA binaries nor `sharp`; `check-package.sh` fails when one of them comes back. The Docker
   image and a build from source keep the embedder for stages b and c.
+- `groundnote setup files` and `groundnote setup service` for a new instance in `cloudflare-access` mode (docs/cli.md
+  §5): `setup files` checks every input before it writes, then writes `groundnote.json` and the ops environment file
+  (mode 600, a new `GROUNDNOTE_OPS_TOKEN` and `GROUNDNOTE_SESSION_SECRET`, never printed) once, `target-exists`
+  otherwise; `setup service` creates the configured scopes, the instance key, a key per scope, a person grant (read,
+  propose, decide) and, per `--runner`, the service grant of the extraction runner or the sample judge with its token in
+  a new file of mode 600; every target directory is checked before the first write and the first ops call. Neither sets an
+  `approval` block, touches Cloudflare, runs a backup or writes the Claude token; `--at-rest attested` needs the day of
+  `--attested-at`.
 
 ### Fixed
 

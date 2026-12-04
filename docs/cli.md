@@ -80,6 +80,8 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `status` | `GET /v1/status` | api | read |
 | `export` | `GET /v1/export/:scope` | approval (person Access JWT) | decide |
 | `approvals open` | none (prints a link) | url only | — |
+| `setup files` | local files only: writes `groundnote.json` and the ops environment file once | — | — |
+| `setup service` | `POST /ops/scopes` per configured scope, `POST /ops/keys` for the instance and per scope, `POST /ops/grants` for the person and per runner | ops token | ops |
 | `scope create` | `POST /ops/scopes` | ops token | ops |
 | `grants list` | `GET /ops/grants` (new) | ops token | ops |
 | `grants add` | `POST /ops/grants` | ops token | ops |
@@ -570,6 +572,101 @@ the removed `GROUNDNOTE_OPS_PORT`, and an `ops.sock` path longer than the platfo
 (104 bytes on macOS, 108 on Linux, null byte included; `ops-socket-path-too-long`, the same
 refusal as at service start) are exit 1 with that code; the token is not sent.
 
+### `setup files`, `setup service`
+
+```
+groundnote setup files --config <file> --ops-env <file> --instance <name> --zone <iana> --public-url <https-url>
+                       --team-domain <https-url> --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> --scope <s>...
+                       (--at-rest luks | --at-rest attested --attested-at <YYYY-MM-DD>) --data-dir <abs> --key-dir <abs>
+                       --backup-directory <abs> --deadman-url <https-url> --retention-days <n> [--json]
+groundnote setup service --person-email <email> [--runner extraction|judge]... [--token-dir <dir>] [--json]
+```
+
+The hand steps of a new instance in `cloudflare-access` mode, in two runs: `setup files` before the service starts,
+`setup service` after. Neither sets an `approval` block (every scope runs `manual`), creates a Cloudflare object, sets up
+a channel, runs a backup or writes the Claude subscription token: the Access applications and their audience tags come
+from the Cloudflare console, the token from `claude setup-token` is put in place by the person.
+
+**`setup files`** needs no service and no credential; it runs as the user that may write the two targets (root for
+`/etc/groundnote`). Inputs: every flag above; at a terminal it asks for a missing one (`--scope` then as a
+comma-separated list), without a terminal a missing flag is exit 2. `--attested-at` is the day you checked the
+encrypted volume yourself; it goes with `--at-rest attested` only and is never filled in. Before anything is written it
+refuses with exit 2: an `http:` URL for `--public-url`, `--team-domain` or `--deadman-url`; an empty or repeated
+audience; an `--at-rest` other than `luks` or `attested`, `attested` without `--attested-at` or `--attested-at` with
+`luks`; a `--config`, `--data-dir` or `--key-dir` that is not absolute or holds a blank, quote, `$`, backslash or `#`
+(`--ops-env` may be relative to the working directory); and everything the schema of `groundnote.json` refuses
+(instance name, zone, scope names, the day of `--attested-at`, `--retention-days` from 1 to 3650). Both targets must be
+new (`target-exists`), their directory must exist (`target-dir-missing`) and be writable for this user
+(`target-dir-unwritable`), and the directory of `--ops-env` must not be writable by its group or others
+(`target-dir-unsafe`); each is exit 1 and nothing is written. Outputs:
+
+| File | Content | Mode |
+|---|---|---|
+| `--config` | `groundnote.json`: `instance`, `zone`, `public_url`, `scopes` (each with `providers_allowed: ["anthropic"]`), `access` (`team_domain`, `aud_mcp`, `aud_approval`, `aud_api`), `search: {}`, `backup` of kind `copy` (`directory`, `deadman_url`, `retention_days`), `at_rest: {"kind": "volume"}`, with `attested_at` for `attested` | 644 |
+| `--ops-env` | `GROUNDNOTE_AUTH_MODE=cloudflare-access`, `GROUNDNOTE_CONFIG`, `GROUNDNOTE_DATA_DIR`, `GROUNDNOTE_KEY_DIR`, and two new random secrets of 43 characters, `GROUNDNOTE_OPS_TOKEN` and `GROUNDNOTE_SESSION_SECRET`; read as `EnvironmentFile=` by systemd (as root) or `--env-file` by Docker | 600, owner the user who ran it |
+
+The secrets are never printed: stderr names the two paths and the next step, `--json` prints `{config, ops_env}`.
+
+**`setup service`** runs against the started service as the user that owns the data directory (`groundnote` in
+[Install without Docker](guide/install-bare-metal.md)), with `GROUNDNOTE_CONFIG`, `GROUNDNOTE_DATA_DIR`,
+`GROUNDNOTE_OPS_TOKEN` and `GROUNDNOTE_KEY_DIR` in its environment, for example from `cli.env` as below. In this order it
+runs `scope create` for every scope of `groundnote.json`, `key create --instance`, `key create --scope` for every scope,
+`grants add --kind person --email <email> --rights read,propose,decide` on every scope, and per `--runner` a service
+grant on every scope: `extraction` with the right `extract` (label `extraction runner`) into `<token-dir>/runner.token`,
+`judge` with the right `judge` (label `sample judge`) into `<token-dir>/judge.token`. Each token file is new, mode 600,
+owned by the user who ran it, and holds the bearer token and a newline; the token goes nowhere else. So `--token-dir`
+is a directory this user may write and nobody else may: an invalid `--person-email`, an unknown `--runner` or
+`--runner` without `--token-dir` is exit 2; an existing token file (`target-exists`), a token directory that is missing,
+not writable for this user or writable by its group or others (`target-dir-missing`, `target-dir-unwritable`,
+`target-dir-unsafe`) and a missing `GROUNDNOTE_KEY_DIR` (`key-missing`) are exit 1, all before the first ops call.
+stderr names each scope, key id with its identity file, grant id and token file; `--json` prints `{scopes, keys:
+[{owner, key_id, file}], grants, token_files}`.
+
+Then `groundnote backup run` and `groundnote backup probe`, as the same user: before the first copy and the first
+restore probe `doctor` fails `backup-age` and `restore-probe`. After them `groundnote doctor` shows no `fail` from the
+setup; the Claude token of the runners and the Cloudflare side stay hand steps. The runners read their tokens from
+`/etc/groundnote/runner.token` and `judge.token`, `root:root` mode 600, which systemd hands to their units with
+`LoadCredential=` ([examples/runner/README.md](../examples/runner/README.md)); moving them there is a hand step, as below.
+
+On a server installed as in [Install without Docker](guide/install-bare-metal.md) (its steps 1 and 2 done, its steps 3
+and 4 replaced by `setup files`), with your values:
+
+```sh
+sudo groundnote setup files --config /etc/groundnote/groundnote.json --ops-env /etc/groundnote/ops.env \
+  --instance werkstatt --zone Europe/Berlin --public-url https://groundnote.example.org \
+  --team-domain https://werkstatt.cloudflareaccess.com --aud-mcp <tag> --aud-approval <tag> --aud-api <tag> \
+  --scope acme --at-rest luks --data-dir /var/lib/groundnote/data --key-dir /var/lib/groundnote/keys \
+  --backup-directory /var/lib/groundnote/backups --deadman-url https://hc.example.org/ping/abc --retention-days 30
+sudo chown root:groundnote /etc/groundnote/groundnote.json && sudo chmod 0640 /etc/groundnote/groundnote.json
+sudo grep -E '^GROUNDNOTE_(DATA_DIR|CONFIG|KEY_DIR|OPS_TOKEN)=' /etc/groundnote/ops.env \
+  | sudo install -m 0600 -o groundnote -g groundnote /dev/stdin /etc/groundnote/cli.env
+```
+
+`ops.env` stays `root:root` 600 for systemd, `cli.env` is the service user's copy without the session secret, as in
+that guide. Start the service (its step 5), then:
+
+```sh
+sudo -u groundnote install -d -m 0700 /var/lib/groundnote/setup-tokens
+sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a
+  groundnote setup service --person-email anna@example.org --runner extraction --runner judge \
+    --token-dir /var/lib/groundnote/setup-tokens'
+for t in runner judge; do
+  sudo install -m 0600 -o root -g root "/var/lib/groundnote/setup-tokens/$t.token" "/etc/groundnote/$t.token"
+done
+sudo rm -r /var/lib/groundnote/setup-tokens
+sudo -u groundnote sh -c 'set -a; . /etc/groundnote/cli.env; set +a
+  groundnote backup run && groundnote backup probe && groundnote doctor'
+```
+
+Way back. `setup files`: it wrote only the two files; delete them (and `cli.env`) and run it again. `setup service` stops
+at the first refusal and names it; what it created before stays, and a second run stops at the first `scope-exists`.
+A grant: `groundnote grants list --scope <s>` shows the person's grant by its e-mail and the runner grants by their
+labels `extraction runner` and `sample judge`; `groundnote grants disable <id>` ends each, then delete its token file.
+No command removes a scope or a current key (`key discard` only ends a key replaced by `key rotate`). On a fresh
+instance that holds no data yet, start over instead: stop the service, delete the contents of the data directory and the
+key directory, the two files and `cli.env`, and run `setup files` again. On an instance in use, run the remaining steps
+by hand with `scope create`, `key create` and `grants add`.
+
 ### `scope create`
 
 `groundnote scope create <name> [--json]` → `POST /ops/scopes`. Unchanged.
@@ -608,7 +705,7 @@ shows an agent grant with `expires <instant>`, or `expired <instant>` from that 
 `agent-bearer` grant shows its fingerprint as a service bearer does.
 
 ```sh
-groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token
+(umask 077; groundnote grants add --kind service --scope acme --rights propose --label "mail feeder" > feeder.token)
 groundnote grants add --kind agent --scope acme --expires-in 30 --access-common-name abc123.access
 groundnote grants list --scope acme
 groundnote grants disable service:3
