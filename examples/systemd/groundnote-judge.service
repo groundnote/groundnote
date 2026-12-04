@@ -19,6 +19,9 @@
 Description=Groundnote external sample judge, one run
 After=network-online.target
 Wants=network-online.target
+# Optional, with the Access lines below: run only while /etc/groundnote is the bind mount from the encrypted volume
+# (examples/runner/README.md, "Behind Cloudflare Access", step 1); otherwise systemd skips the run (systemd.unit(5)).
+#ConditionPathIsMountPoint=/etc/groundnote
 
 [Service]
 Type=oneshot
@@ -36,7 +39,8 @@ Environment=GROUNDNOTE_URL=https://groundnote.example.org
 # Fixed path instead of %d, as in groundnote-runner.service; it holds the unit's file name.
 Environment=GROUNDNOTE_TOKEN_FILE=/run/credentials/groundnote-judge.service/judge.token
 # Optional, behind Cloudflare Access only: the judge's own service token in place of the grant token. Comment out the
-# two judge.token lines above and uncomment these four (examples/runner/README.md, "Behind Cloudflare Access").
+# two judge.token lines above and uncomment these four and ConditionPathIsMountPoint= under [Unit]
+# (examples/runner/README.md, "Behind Cloudflare Access").
 #LoadCredential=judge-access-id:/etc/groundnote/judge-access-id
 #LoadCredential=judge-access-secret:/etc/groundnote/judge-access-secret
 #Environment=GROUNDNOTE_ACCESS_CLIENT_ID_FILE=/run/credentials/groundnote-judge.service/judge-access-id

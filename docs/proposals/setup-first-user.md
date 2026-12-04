@@ -177,7 +177,11 @@ der Dienst ab (`src/auth/credentials.ts:103`). Die Einheiten tragen dafür je zw
 (`/etc/groundnote/runner-access-id`, `-secret` bzw. `judge-access-…`, root:root 0600) mit den festen Pfaden
 `/run/credentials/<Einheit>.service/…`. Die Policy „Service Auth“ sitzt auf der Access-Anwendung mit `aud_api`, nicht auf
 einer eigenen Anwendung für die Läuferpfade: Der Dienst prüft jedes JWT auf `/v1` gegen `aud_api`. Auf die Pfade begrenzt
-der Grant (`extract` bzw. `judge`). Einrichtung und Rückweg: `examples/runner/README.md`, „Behind Cloudflare Access“.
+der Grant (`extract` bzw. `judge`). Weil Client-ID und Secret anders als ein Bearer durch Access kommen, liegt
+`/etc/groundnote` dann per Bind-Mount auf dem verschlüsselten Volume der Daten (§2.4), und `ConditionPathIsMountPoint=`
+überspringt die Läufer bei gesperrtem Volume; dieselbe Ablage schützt das Abo-Token `claude-token` (Bestand seit #539,
+es öffnet das Abo, nicht die Daten) mit. Einrichtung und Rückweg: `examples/runner/README.md`, „Behind Cloudflare
+Access“.
 
 Mindestversion der Einheiten ist systemd 250: `LoadCredential=` gibt es ab 247, `ProcSubset=pid` zusammen mit
 `ProtectKernelTunables=yes` und `ProtectKernelLogs=yes` ab 250, `%d` erst ab 251
@@ -368,7 +372,8 @@ und bezahlt der Erstnutzer den Server selbst.
   §2.3). Im Container von PR 4 legte `claude -p` 2.1.336 mit ungültigem Token beide an; der Lauf mit echtem Token steht
   aus.
 - Die Läufer mit Access-Service-Token hinter einem echten Cloudflare Access (§2.3, D495); belegt ist es nur mit einem
-  Stellvertreter der Edge im Test (`test/memory/extraction/judge-runner.test.ts`).
+  Stellvertreter der Edge im Test (`test/memory/extraction/judge-runner.test.ts`). Ebenso offen: der Bind-Mount von
+  `/etc/groundnote` auf das LUKS-Volume mit `ConditionPathIsMountPoint=` auf einem echten Server.
 - Offizieller unbeaufsichtigter Graph-Betrieb über die 90-Tage-Regel hinaus (nur Weg (a)); ob externe Weiterleitung im
   Tenant erlaubt ist. Was für Routinen und Connectoren nicht belegt ist, steht in [channel-interface.md](channel-interface.md) §8.
 - Dass claude.ai eine Tailnet-Adresse nicht erreicht (folgt aus Q10, ist aber nicht eigens belegt); eigene Domain bei Funnel.

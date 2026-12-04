@@ -182,7 +182,7 @@ the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. 
 
    The extraction runner needs `"runner": "external"` in `memory.extraction` ([Extraction](../../docs/guide/extraction.md),
    option B), the judge the external sample judge of the scope ([docs/approval-modes.md](../../docs/approval-modes.md) §2).
-   Behind Cloudflare Access the grants name a service token instead; take step 4 of
+   Behind Cloudflare Access the grants name a service token instead; take step 5 of
    [Behind Cloudflare Access](#behind-cloudflare-access) in place of the two `grants add` here.
 
 5. The units. Put your address into `GROUNDNOTE_URL=` and your scopes into `ExecStart=` of both services (in the
@@ -210,7 +210,36 @@ process. With only one of the two variables, or with `GROUNDNOTE_TOKEN` or `GROU
 does not start and exits 2 with a message that names the variables, never a value. A bypass policy on the runners'
 paths is no way out: the grant token would be the only protection left on authenticated paths.
 
-1. **One service token per runner.** In Cloudflare Zero Trust, under Access controls → Service credentials → Service
+1. **`/etc/groundnote` on the encrypted volume.** Client ID and Client Secret take anyone who holds them through Access
+   to your public address, and with the right `extract` they fetch jobs with their source text. A bearer alone could
+   not do that, since Access refuses it. So the two files lie where the data of the instance lies: on its encrypted
+   volume, mounted on `/var/lib/groundnote` in [Install without Docker](../../docs/guide/install-bare-metal.md) (if
+   yours is mounted elsewhere, take its mount point). A bind mount puts all of `/etc/groundnote` there, so the paths in
+   the units stay as they are:
+
+   ```sh
+   sudo install -d -o root -g root -m 0755 /var/lib/groundnote/etc
+   sudo cp -a /etc/groundnote/. /var/lib/groundnote/etc/
+   sudo find /etc/groundnote -mindepth 1 -delete
+   echo '/var/lib/groundnote/etc /etc/groundnote none bind,noauto 0 0' | sudo tee -a /etc/fstab
+   sudo mount /etc/groundnote
+   findmnt /etc/groundnote
+   sudo ls -A /etc/groundnote
+   ```
+
+   Expected: `findmnt` shows the target `/etc/groundnote` with the device of the volume as source
+   (`/dev/mapper/groundnote[/etc]` with LUKS), `ls` the files from before. With `noauto` nothing mounts at boot: after a
+   restart, unlock and mount the volume first, then `sudo mount /etc/groundnote`, then start the service. Until then the
+   runner units do not start (`ConditionPathIsMountPoint=` of step 4). Write the files of step 2 only after this step:
+   what was once written to the system disk stays readable on a copy of it, also after `rm`. That holds for what lay in
+   `/etc/groundnote` before as well (grant tokens, `claude-token`): from now on the volume protects them too, the old
+   blocks on the system disk it does not.
+
+   Way back of this step: `sudo umount /etc/groundnote`, delete the line in `/etc/fstab`, then
+   `sudo cp -a /var/lib/groundnote/etc/. /etc/groundnote/` and `sudo rm -r /var/lib/groundnote/etc`; do it only after
+   the way back below, so that no Access file comes back to the system disk.
+
+2. **One service token per runner.** In Cloudflare Zero Trust, under Access controls → Service credentials → Service
    Tokens, create `groundnote-runner` and `groundnote-judge`. Cloudflare shows each **Client Secret** once. Write the
    four values on the server, each by pasting it, then Enter and Ctrl-D; none enters the shell history:
 
@@ -224,22 +253,27 @@ paths is no way out: the grant token would be the only protection left on authen
 
    Expected: four files `-rw------- 1 root root`. A blank or a line end at the end is fine, the runners trim it.
 
-2. **Admit exactly these two tokens on the API application.** Open the Access application in front of `/v1` (the one
+3. **Admit exactly these two tokens on the API application.** Open the Access application in front of `/v1` (the one
    whose audience is `access.aud_api`) and add a policy with the action **Service Auth** that includes only these two
    service tokens. The runners call only `POST /v1/extraction/jobs/claim`, `POST /v1/extraction/jobs/:id/result`,
    `POST /v1/approval/:scope/sample/pending` and `POST /v1/approval/:scope/sample/judgements`
    (`src/extraction/http-jobs.ts`, `src/extraction/judge-runner.ts`). Narrow by the grant, not by a second Access
    application on these paths: Groundnote checks every JWT on `/v1` against `access.aud_api`, so an application with its
    own audience would make every runner request `401`. A grant with only `extract` or only `judge` reaches nothing else
-   (`403`).
+   (`403`). Harden the policy with a **Require** rule, selector **IP ranges**, with the outgoing addresses of the server
+   (IPv4 and IPv6, if it has both): a copy of the token used from elsewhere then does not pass. Access checks this
+   selector on every request, also for a Service Auth policy
+   ([Access policies](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/), retrieved 2026-12-04).
 
    > [!WARNING]
    > Groundnote tells a service token by its `common_name`, and a `common_name` from a client certificate (mTLS)
    > looks the same. Put no mTLS rule and no other rule that yields a `common_name` on this application.
 
-3. **The units.** In both services, put a `#` before `LoadCredential=…token` and `Environment=GROUNDNOTE_TOKEN_FILE=…`
-   and remove the `#` before the two `LoadCredential=` and the two `Environment=GROUNDNOTE_ACCESS_…` lines below them.
-   Then, in the directory of step 1 of [Install](#install), as in step 5 there:
+4. **The units.** In both services, put a `#` before `LoadCredential=…token` and `Environment=GROUNDNOTE_TOKEN_FILE=…`
+   and remove the `#` before the two `LoadCredential=` and the two `Environment=GROUNDNOTE_ACCESS_…` lines below them,
+   and before `ConditionPathIsMountPoint=/etc/groundnote` under `[Unit]`: while the bind mount of step 1 is missing,
+   systemd skips the run instead of starting it ([systemd.unit(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#ConditionPathIsMountPoint=),
+   retrieved 2026-12-04). Then, in the directory of step 1 of [Install](#install), as in step 5 there:
 
    ```sh
    sudo install -m 0644 groundnote-runner.service groundnote-judge.service /etc/systemd/system/
@@ -247,7 +281,7 @@ paths is no way out: the grant token would be the only protection left on authen
    sudo systemctl daemon-reload
    ```
 
-4. **The grants** on the Client IDs, in place of the bearer grants of step 4 of [Install](#install) (a bearer grant
+5. **The grants** on the Client IDs, in place of the bearer grants of step 4 of [Install](#install) (a bearer grant
    from there: `groundnote grants disable service:<n>`, and delete its token file):
 
    ```sh
@@ -261,20 +295,24 @@ paths is no way out: the grant token would be the only protection left on authen
 
    Expected, for each: `created grant service:<n>` on the error stream and nothing on standard output.
 
-5. **Check** as in [Check](#check) 3: `Result=success` and `ExecMainStatus=0`. In the journal,
-   `GROUNDNOTE_ACCESS_CLIENT_ID_FILE and GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE go together` means one of the lines of
-   step 3 is still commented out, `with an Access service token the runner sends no grant token` that a grant token line
+6. **Check** as in [Check](#check) 3: `Result=success` and `ExecMainStatus=0`; `ConditionResult=no` in
+   `systemctl show -p ConditionResult groundnote-runner.service` means the bind mount of step 1 is missing. In the
+   journal, `GROUNDNOTE_ACCESS_CLIENT_ID_FILE and GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE go together` means one of the lines
+   of step 4 is still commented out, `with an Access service token the runner sends no grant token` that a grant token line
    is still active, `… names an empty file or one with a character a header cannot carry` that a file holds more than
    the one value (both values in one file, a line break inside). A refused token shows, depending on the settings of the
-   Access application, as `401` or `403` or as a redirect to the login page. The runners follow no redirect, so that the
+   Access application, as `401` or `403` or as a redirect to the login page (with the organization setting **Strict
+   service token authentication** always `401` or `403`,
+   [Service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/),
+   retrieved 2026-12-04). The runners follow no redirect, so that the
    headers never reach another host: the extraction runner then logs `extraction-runner-tick-failed` and exits 1, the
    judge logs `judge-runner-failed` and exits 1; a `401` or `403` ends the judge with exit 4 and the extraction runner
    with `extraction-runner-tick-failed`. Then the Client ID of the grant, the file and the token in Cloudflare must be
-   the same, and the policy of step 2 must include that token.
+   the same, and the policy of step 3 must include that token (and the server's address, with the Require rule).
 
-**Way back:** put the `#` back before the four lines of step 3, remove it before the two grant token lines, create the
-bearer grants of step 4 of [Install](#install), install the units and `daemon-reload` as in step 3; then
-`groundnote grants disable service:<n>` for the two grants of step 4 here, remove the Service Auth policy of step 2 and
+**Way back:** put the `#` back before the five lines of step 4, remove it before the two grant token lines, create the
+bearer grants of step 4 of [Install](#install), install the units and `daemon-reload` as in step 4; then
+`groundnote grants disable service:<n>` for the two grants of step 5 here, remove the Service Auth policy of step 3 and
 the two service tokens in Cloudflare, and
 `sudo rm /etc/groundnote/runner-access-id /etc/groundnote/runner-access-secret /etc/groundnote/judge-access-id /etc/groundnote/judge-access-secret`.
 
@@ -338,7 +376,8 @@ sudo ls -A /var/lib/groundnote-runner
   with an error, not with `Result=success`.
 - Not yet checked against a real Cloudflare Access: the service token behind the API application. The tests put a
   stand-in for the edge in front of the service that admits the token and hands on a JWT
-  (`test/memory/extraction/judge-runner.test.ts`).
+  (`test/memory/extraction/judge-runner.test.ts`). Nor checked on a real server: the bind mount of `/etc/groundnote` and
+  `ConditionPathIsMountPoint=` of step 1 and 4 there.
 
 ### Way back
 
@@ -355,8 +394,8 @@ sudo groupdel groundnote-claude
 sudo rm -r /var/lib/groundnote-runner /var/lib/groundnote-judge /opt/groundnote-runner
 ```
 
-Behind Cloudflare Access, the four files, the policy and the service tokens go as in the way back of
-[Behind Cloudflare Access](#behind-cloudflare-access); leave `runner.token` and `judge.token` out of the `rm`, they do
+Behind Cloudflare Access, the four files, the policy, the service tokens and the bind mount go as in the way back of
+[Behind Cloudflare Access](#behind-cloudflare-access) and of its step 1; leave `runner.token` and `judge.token` out of the `rm`, they do
 not exist there.
 
 `/opt/groundnote-runner` holds only what step 2 installed; the CLI of the service in `/usr/local/bin` stays. Then

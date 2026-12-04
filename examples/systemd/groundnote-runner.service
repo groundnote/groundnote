@@ -25,6 +25,9 @@
 Description=Groundnote external extraction runner, one tick
 After=network-online.target
 Wants=network-online.target
+# Optional, with the Access lines below: run only while /etc/groundnote is the bind mount from the encrypted volume
+# (examples/runner/README.md, "Behind Cloudflare Access", step 1); otherwise systemd skips the run (systemd.unit(5)).
+#ConditionPathIsMountPoint=/etc/groundnote
 
 [Service]
 Type=oneshot
@@ -44,8 +47,8 @@ Environment=GROUNDNOTE_URL=https://groundnote.example.org
 # %d needs systemd 251. It holds the unit's file name; rename the unit and this path changes with it.
 Environment=GROUNDNOTE_TOKEN_FILE=/run/credentials/groundnote-runner.service/runner.token
 # Optional, behind Cloudflare Access only: the runner's own service token in place of the grant token, which the service
-# would refuse beside it. Comment out the two runner.token lines above and uncomment these four
-# (examples/runner/README.md, "Behind Cloudflare Access").
+# would refuse beside it. Comment out the two runner.token lines above and uncomment these four and
+# ConditionPathIsMountPoint= under [Unit] (examples/runner/README.md, "Behind Cloudflare Access").
 #LoadCredential=runner-access-id:/etc/groundnote/runner-access-id
 #LoadCredential=runner-access-secret:/etc/groundnote/runner-access-secret
 #Environment=GROUNDNOTE_ACCESS_CLIENT_ID_FILE=/run/credentials/groundnote-runner.service/runner-access-id
