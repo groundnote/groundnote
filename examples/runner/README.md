@@ -310,6 +310,10 @@ paths is no way out: the grant token would be the only protection left on authen
 
    Expected, for each: `created grant service:<n>` on the error stream and nothing on standard output.
 
+   Skip this step for a runner whose grant `groundnote setup service --runner-access-common-name` already created with
+   these Client IDs ([docs/cli.md](../../docs/cli.md) §5, `setup service`): a second grant on the same Client ID is
+   refused with `grant-exists`.
+
 6. **Check** as in [Check](#check) 3: `Result=success` and `ExecMainStatus=0`; `ConditionResult=no` in
    `systemctl show -p ConditionResult groundnote-runner.service` means the volume or the bind mount of step 1 is missing. In the
    journal, `GROUNDNOTE_ACCESS_CLIENT_ID_FILE and GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE go together` means one of the lines

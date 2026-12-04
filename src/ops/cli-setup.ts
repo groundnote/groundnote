@@ -198,12 +198,17 @@ function accessPairs(values: readonly string[] | undefined): { runner: string; c
   });
 }
 
-/** One grant per runner: a runner bound to an Access client id has no bearer token, so it cannot also be a `--runner`. */
+/**
+ * One grant per runner: a runner bound to an Access client id has no bearer token, so it cannot also be a `--runner`.
+ * One client id per runner as well: the service holds one active grant per `(auth, identity)`, so a second grant on the
+ * same id would stop the run at `grant-exists` after the first was created.
+ */
 function accessRunners(pairs: readonly { runner: RunnerName; client_id: string }[], bearer: readonly RunnerName[]): Map<RunnerName, string> {
   const bound = new Map<RunnerName, string>();
   for (const { runner, client_id } of pairs) {
     if (bound.has(runner)) throw new CommandUsageError(`--runner-access-common-name names ${runner} twice`);
     if (bearer.includes(runner)) throw new CommandUsageError(`${runner} is given with --runner and with --runner-access-common-name; choose one`);
+    if ([...bound.values()].includes(client_id)) throw new CommandUsageError(`${runner} has the Access client id of another runner; each runner needs a service token of its own`);
     bound.set(runner, client_id);
   }
   return bound;

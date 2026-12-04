@@ -633,7 +633,8 @@ no token file is written and `--token-dir` is needed only for the runners given 
 secret and stderr names it beside the grant id; the client id and the client secret stay files you write by hand on the
 encrypted volume, as that section describes. Exit 2 before the first ops call: a value without `=`, a runner other than
 `extraction` or `judge`, a client id that is empty, longer than 200 characters or holds a character outside visible
-ASCII (`!` to `~`, so no blank and no line break), two client ids for one runner, and one runner given both with
+ASCII (`!` to `~`, so no blank and no line break), two client ids for one runner, one client id for both runners (the
+service keeps one active grant per client id), and one runner given both with
 `--runner` and with a client id. The two ways mix: `--runner extraction --runner-access-common-name judge=<client id>`
 writes only `runner.token`.
 
@@ -642,6 +643,9 @@ restore probe `doctor` fails `backup-age` and `restore-probe`. After them `groun
 setup; the Claude token of the runners and the Cloudflare side stay hand steps. The runners read their tokens from
 `/etc/groundnote/runner.token` and `judge.token`, `root:root` mode 600, which systemd hands to their units with
 `LoadCredential=` ([examples/runner/README.md](../examples/runner/README.md)); moving them there is a hand step, as below.
+A runner set up with `--runner-access-common-name` has no token file: it reads the client id and the client secret of its
+Access service token from the files `GROUNDNOTE_ACCESS_CLIENT_ID_FILE` and `GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE` name,
+written by hand as in [Behind Cloudflare Access](../examples/runner/README.md#behind-cloudflare-access).
 
 On a server installed as in [Install without Docker](guide/install-bare-metal.md) (its steps 1 and 2 done, its steps 3
 and 4 replaced by `setup files`), with your values:
