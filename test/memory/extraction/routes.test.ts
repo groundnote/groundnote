@@ -109,7 +109,7 @@ describe("POST /v1/extraction/jobs/claim and /:id/result", () => {
     const a = app(w, caller(["extract"]));
     const fetchFn = ((url: URL, init: RequestInit) => Promise.resolve(a.request(url.pathname, init))) as unknown as typeof fetch;
     const runner = new ModelRunner({
-      jobs: new HttpJobSource("https://groundnote.example.org", "token", fetchFn),
+      jobs: new HttpJobSource("https://groundnote.example.org", { kind: "bearer", token: "token" }, fetchFn),
       model: new FakeExtractionModel([result()]),
       scopes: ["acme"],
       name: "mini",
@@ -142,7 +142,7 @@ describe("POST /v1/extraction/jobs/claim and /:id/result", () => {
         return Promise.resolve({ text: result([commitment({ quote: "das hat so niemand gesagt in diesem Meeting" })]), usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.001 } });
       },
     };
-    const runner = new ModelRunner({ jobs: new HttpJobSource("https://groundnote.example.org", "token", fetchFn), model, scopes: ["acme"], name: "mini", log: jsonLogger(() => undefined, () => w.now.at) });
+    const runner = new ModelRunner({ jobs: new HttpJobSource("https://groundnote.example.org", { kind: "bearer", token: "token" }, fetchFn), model, scopes: ["acme"], name: "mini", log: jsonLogger(() => undefined, () => w.now.at) });
     expect(await runner.tick(1)).toBe(0);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain(candidate.statement);

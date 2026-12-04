@@ -7,6 +7,7 @@ import {
 } from "../contracts/sample-judge.js";
 import type { SampleJudgeHalt, SampleJudgeVerdict } from "../trust/sample-judge-schemas.js";
 import type { ClaudeCall } from "./claude-cli.js";
+import { serviceHeaders, type ServiceCredential } from "./runner-credential.js";
 
 /*
  * The external sample judge's runner (D490): per scope it fetches one open item with the prompt the server rendered, asks
@@ -39,14 +40,16 @@ export interface JudgeSource {
 export class HttpJudgeSource implements JudgeSource {
   constructor(
     private readonly base: string,
-    private readonly token: string,
+    private readonly credential: ServiceCredential,
     private readonly fetchFn: typeof fetch,
   ) {}
 
   private async post(path: string, body: unknown): Promise<{ status: number; json: unknown }> {
     const res = await this.fetchFn(new URL(path, this.base), {
       method: "POST",
-      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+      headers: serviceHeaders(this.credential),
+      // A redirect would carry the token to another host.
+      redirect: "error",
       body: JSON.stringify(body),
     });
     const json: unknown = await res.json().catch(() => null);

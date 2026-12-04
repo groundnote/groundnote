@@ -93,7 +93,9 @@ GROUNDNOTE_URL=https://groundnote.example.org GROUNDNOTE_TOKEN_FILE=/opt/groundn
 
 Check: the dry run exits 0 and its line `judge-runner-run` on stderr names `"left"` for the scope without asking a model;
 without `GROUNDNOTE_DRY_RUN` it judges, and `groundnote approval sample judge-status acme` shows the run with its classes.
-Exit 3 means the model gave no answer twice in a row (quota, login), exit 4 that the server refused the grant.
+Exit 3 means the model gave no answer twice in a row (quota, login), exit 4 that the server refused the grant. Behind
+Cloudflare Access the runner sends a service token of its own in place of the grant token
+([examples/runner/README.md](../../examples/runner/README.md#behind-cloudflare-access)).
 `groundnote doctor` shows `approval-sample-judge` in yellow when a week stays unjudged for more than 8 days. Way back: set
 the switch to `false` and restart; the server then hands out nothing, and `groundnote grants revoke` ends the token.
 
