@@ -6,8 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
+### Breaking
+
+- The MCP prompt `import_from_connector` stores through the tool `source_store` in step 5 (#531); in 0.2.0 it named
+  `groundnote sources add` and `POST /v1/sources`. `source_store` refuses with `source-store-off` (403) in a scope
+  without `accept_mcp_sources: true`, and the default is `false`, so the prompt's import fails there after the update.
+  Set `accept_mcp_sources: true` in every scope the prompt imports into, or keep importing with `groundnote sources add`
+  or `POST /v1/sources`, which need no key.
+
 ### Added
 
+- The MCP tools `source_store` and `source_known` (#531): an agent that sees only MCP, such as claude.ai or a scheduled
+  Claude routine, stores a `mail` or a `chat` and asks which ids it stored. Only for person grants with the right
+  `propose`, and only in a scope with the new key `accept_mcp_sources` set to `true` (default `false`; otherwise
+  `source-store-off`, 403). The tool stores through the path of `POST /v1/sources` without `auth`, answers
+  `extraction_queued`, refuses a correction (a different text under a stored id is `409 source-conflict`), and one
+  `POST /mcp` holds at most 10 `source_store` calls. What the input schema refuses comes as the SDK's "Input validation
+  error".
+- The scope key `connected_externally` (#533), a list of the channels of `not_connected`, default `[]`: a channel the
+  operator declares there, because a connector of the client, an MCP server of their own or a script feeds it from
+  outside, is no longer named in `not_connected` of that scope (`search_rules`, `POST /v1/search`, `entity_knowledge`,
+  `timeline`, `open_items`). It only changes the display and grants no right.
+- Systemd units for the extraction runner and the sample judge on Linux (`examples/systemd/groundnote-runner.*` and
+  `groundnote-judge.*`, service and timer) with `examples/runner/claude-with-token.sh`; `examples/runner/README.md`
+  describes the setup (#539).
+- Operator guides for [connecting your channels](docs/guide/connect-channels.md) (#534) and for
+  [the first hour on a Linux server](docs/guide/server-first-hour.md) (#543).
 - The npm package `groundnote` with the commands `groundnote`, `groundnote-runner` and `groundnote-judge-runner`, so a
   runner machine installs both runners without a checkout (`npm install --global groundnote`); `release.yml` publishes
   it with provenance after the GitHub Release, and the `ci` job `npm package` installs the packed tarball and starts the
@@ -34,6 +60,16 @@ All notable changes to this project are documented here. The format follows
   ASCII, two client ids for one runner, one client id for both runners, and one runner given both with `--runner` and
   with a client id, are refused before the first ops call
   (docs/cli.md §5). Without it, `--runner` works as before.
+
+### Changed
+
+- A source stored by a caller is judged by its origin first (#535, D494): an owner of `source.feeder` other than
+  `feeder:*`, `connector:*` or `service:*` makes it mediated (every source other than `manual`), and its sender is
+  external with the basis id `sender-mediated` whatever sender, date or speaker the text claims. That covers
+  `source_store`, a person's `POST /v1/sources` and `groundnote sources import` with a person's credential. These
+  sources were external before, so no verdict changes; only the stored `sender_basis` is `sender-mediated` instead of
+  `sender-feeder-not-service`, `sender-chat` or `sender-jamie`. A mediated source is no author for `two_sources` and no
+  operator mailbox, as before. Search heads and `provenance` carry `mediated: true`; the grant id stays out.
 
 ### Fixed
 
@@ -1035,6 +1071,7 @@ The first release. Groundnote is early: the API may still change.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
 
-[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/groundnote/groundnote/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/groundnote/groundnote/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/groundnote/groundnote/releases/tag/v0.1.0

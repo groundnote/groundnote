@@ -132,11 +132,11 @@ Way back: `systemctl stop docker containerd`, `umount /var/lib/docker /var/lib/c
 
 ## 2. Pull the image by its digest
 
-[Install with Docker, step 1](install-docker.md) explains why. Replace `v0.2.0` by the release you use:
+[Install with Docker, step 1](install-docker.md) explains why. Replace the tag by the release you use:
 
 ```sh
 mkdir -p /srv/groundnote && cd /srv/groundnote
-curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.2.0/image-digest.txt
+curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.3.0/image-digest.txt
 docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
 ```
 
@@ -318,7 +318,7 @@ that arrive later are then not extracted.
 from nvm ([runner README, Install](../../examples/runner/README.md#install), steps 1 to 3 in full):
 
 ```sh
-GN_VERSION=0.2.0              # the version of your service
+GN_VERSION=0.3.0              # the version of your service
 CLAUDE_VERSION=2.1.336        # the version of claude the units were checked with
 cd "$(mktemp -d)"
 for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-runner.timer \

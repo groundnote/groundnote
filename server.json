@@ -8,11 +8,11 @@
     "url": "https://github.com/groundnote/groundnote",
     "source": "github"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/groundnote/groundnote:0.2.0",
+      "identifier": "ghcr.io/groundnote/groundnote:0.3.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "streamable-http",

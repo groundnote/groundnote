@@ -7,10 +7,11 @@ The working list with files, constraints and open questions is
 [docs/architecture.md §15](docs/architecture.md#15-next-slices). Search proposals backed by
 measurements are in [docs/roadmap.md](docs/roadmap.md).
 
-## Now: 0.2.0
+## Now: 0.3.0
 
-The second release, with the external judge of the weekly sample. What each release contains is in the
-[changelog](CHANGELOG.md); the steps are in [docs/releasing.md](docs/releasing.md).
+The third release, with sources stored over MCP, `groundnote setup`, the runner as an npm package and the
+guide for a Linux server. What each release contains is in the [changelog](CHANGELOG.md); the steps are
+in [docs/releasing.md](docs/releasing.md).
 
 Groundnote is early, and the API may still change.
 
