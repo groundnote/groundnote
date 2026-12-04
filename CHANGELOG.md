@@ -64,12 +64,12 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - A source stored by a caller is judged by its origin first (#535, D494): an owner of `source.feeder` other than
-  `feeder:*`, `connector:*` or `service:*` makes it mediated (every source other than `manual`), and its sender is external with the basis id
-  `sender-mediated` whatever sender, date or speaker the text claims. That covers `source_store`, a person's
-  `POST /v1/sources` and `groundnote sources import` with a person's credential. These sources were external before, so
-  no verdict changes; only the stored `sender_basis` is `sender-mediated` instead of `sender-feeder-not-service`,
-  `sender-chat` or `sender-jamie`. A mediated source is no author for `two_sources` and no operator mailbox, as before. Search
-  heads and `provenance` carry `mediated: true`; the grant id stays out.
+  `feeder:*`, `connector:*` or `service:*` makes it mediated (every source other than `manual`), and its sender is
+  external with the basis id `sender-mediated` whatever sender, date or speaker the text claims. That covers
+  `source_store`, a person's `POST /v1/sources` and `groundnote sources import` with a person's credential. These
+  sources were external before, so no verdict changes; only the stored `sender_basis` is `sender-mediated` instead of
+  `sender-feeder-not-service`, `sender-chat` or `sender-jamie`. A mediated source is no author for `two_sources` and no
+  operator mailbox, as before. Search heads and `provenance` carry `mediated: true`; the grant id stays out.
 
 ### Fixed
 

@@ -132,7 +132,7 @@ Way back: `systemctl stop docker containerd`, `umount /var/lib/docker /var/lib/c
 
 ## 2. Pull the image by its digest
 
-[Install with Docker, step 1](install-docker.md) explains why. Replace `v0.3.0` by the release you use:
+[Install with Docker, step 1](install-docker.md) explains why. Replace the tag by the release you use:
 
 ```sh
 mkdir -p /srv/groundnote && cd /srv/groundnote
