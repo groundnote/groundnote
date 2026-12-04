@@ -48,21 +48,21 @@ apt-get update && apt-get install -y cryptsetup curl openssl
 cryptsetup luksFormat /dev/<device>
 cryptsetup open /dev/<device> groundnote-data
 mkfs.ext4 /dev/mapper/groundnote-data
-mkdir -p /mnt/groundnote-data /var/lib/docker /var/lib/containerd /etc/groundnote
+mkdir -p /mnt/groundnote-data /var/lib/docker /var/lib/containerd /etc/groundnote /srv/groundnote
 mount /dev/mapper/groundnote-data /mnt/groundnote-data
 mkdir -p /mnt/groundnote-data/docker /mnt/groundnote-data/containerd
-install -d -o root -g root -m 0755 /mnt/groundnote-data/etc-groundnote
+install -d -o root -g root -m 0755 /mnt/groundnote-data/etc-groundnote /mnt/groundnote-data/srv-groundnote
 mount --bind /mnt/groundnote-data/docker /var/lib/docker
 mount --bind /mnt/groundnote-data/containerd /var/lib/containerd
 mount --bind /mnt/groundnote-data/etc-groundnote /etc/groundnote
+mount --bind /mnt/groundnote-data/srv-groundnote /srv/groundnote
 ```
 
 `/etc/groundnote` holds the secrets of the runner later in this guide: the subscription token, the Access service token
 of the runner and the test grant's token. It is on the encrypted disk from the start, so nothing is ever written under
-it on the system disk; write nothing there before this step. (The environment file and the configuration in
-`/srv/groundnote` hold the secrets of the service itself and stay on the system disk, as in
-[Install with Docker](install-docker.md).) The same step covers the runner: for it, see also the parallel note in the
-[runner README](../../examples/runner/README.md).
+it on the system disk; write nothing there before this step. `/srv/groundnote` holds the environment file with the secrets of the service itself, the configuration and the image
+digest; it is on the encrypted disk for the same reason, and nothing is written there before this step. For the runner,
+see also the parallel note in the [runner README](../../examples/runner/README.md).
 
 `<device>` is the empty disk (`lsblk` lists it); `luksFormat` asks for a passphrase and erases the disk. Then install
 Docker Engine as Docker describes for your distribution ([Docker: install Engine](https://docs.docker.com/engine/install/)).
@@ -90,11 +90,12 @@ lsblk -o NAME,TYPE,MOUNTPOINT
 findmnt /var/lib/docker
 findmnt /var/lib/containerd
 findmnt /etc/groundnote
+findmnt /srv/groundnote
 swapon --show
 docker info --format '{{.DockerRootDir}}'
 ```
 
-Expected: a `crypt` line, each `findmnt` call printing one line whose source is `/dev/mapper/groundnote-data[/docker]`, `…[/containerd]` or `…[/etc-groundnote]`
+Expected: a `crypt` line, each `findmnt` call printing one line whose source is `/dev/mapper/groundnote-data[/docker]`, `…[/containerd]`, `…[/etc-groundnote]` or `…[/srv-groundnote]`
 (exit 1 and no output means the directory is not a mount), no output from `swapon --show`, and `/var/lib/docker`
 from `docker info`. The condition itself is proven after the first reboot: before unlocking,
 `systemctl start docker` returns and `systemctl is-active docker` prints `inactive`.
@@ -106,6 +107,7 @@ cryptsetup open /dev/<device> groundnote-data && mount /dev/mapper/groundnote-da
 mount --bind /mnt/groundnote-data/docker /var/lib/docker
 mount --bind /mnt/groundnote-data/containerd /var/lib/containerd
 mount --bind /mnt/groundnote-data/etc-groundnote /etc/groundnote
+mount --bind /mnt/groundnote-data/srv-groundnote /srv/groundnote
 systemctl start docker
 ```
 
@@ -474,8 +476,8 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
   code, not a run.
 - The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker`, `containerd` and `groundnote-runner`) and the bind mounts, including `/etc/groundnote`, follow
   `systemd.unit(5)` and Docker's documentation; none of it was tried across a reboot or a package update. Before the first reboot check that no file lies under the
-  unmounted `/etc/groundnote` (`umount /etc/groundnote; ls -A /etc/groundnote; mount --bind /mnt/groundnote-data/etc-groundnote /etc/groundnote`
-  prints nothing).
+  unmounted `/etc/groundnote` or `/srv/groundnote` (`umount` the directory, `ls -A` it, mount it again with the `mount --bind` line of
+  step 1; it prints nothing).
 - `cloudflared` is pinned to the tag `2026.12.0`, the newest version tag on the
   [Docker Hub page](https://hub.docker.com/r/cloudflare/cloudflared/tags) on 2026-12-04, and to the digest of its
   multi-platform index (`docker buildx imagetools inspect cloudflare/cloudflared:2026.12.0`, same day). Look for a
