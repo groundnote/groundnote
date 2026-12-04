@@ -89,12 +89,21 @@ describe("runner credential (#538)", () => {
       runnerCredential(env({ GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE: files.secret, GROUNDNOTE_TOKEN: TOKEN })),
       runnerCredential(env({ ...both, GROUNDNOTE_TOKEN_FILE: files.id })),
       runnerCredential(env(both), (path) => (path === files.secret ? "" : ID)),
+      runnerCredential(env(both), (path) => (path === files.id ? `${ID}\n${SECRET}` : SECRET)),
+      runnerCredential(env(both), (path) => (path === files.secret ? `${SECRET} x` : ID)),
+      runnerCredential(env({ GROUNDNOTE_TOKEN_FILE: files.id }), () => `${TOKEN}\r\nx-injected: 1`),
+      runnerCredential(env({ GROUNDNOTE_TOKEN: `${TOKEN}\n` })),
     ];
+    const unusable = (name: string): string => `${name} names an empty file or one with a character a header cannot carry`;
     expect(refused.map((r) => (r.ok ? "ok" : r.message))).toEqual([
       "GROUNDNOTE_ACCESS_CLIENT_ID_FILE and GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE go together: set both or neither",
       "GROUNDNOTE_ACCESS_CLIENT_ID_FILE and GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE go together: set both or neither",
       "with an Access service token the runner sends no grant token: unset GROUNDNOTE_TOKEN and GROUNDNOTE_TOKEN_FILE",
-      "GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE names an empty file",
+      unusable("GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE"),
+      unusable("GROUNDNOTE_ACCESS_CLIENT_ID_FILE"),
+      unusable("GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE"),
+      unusable("GROUNDNOTE_TOKEN_FILE"),
+      "GROUNDNOTE_TOKEN holds a character a header cannot carry",
     ]);
   });
 });
@@ -109,8 +118,9 @@ describe("the HTTP clients of both runners (#538)", () => {
       "https://groundnote.example.org/v1/approval/acme/sample/judgements",
     ]);
     for (const s of sent) {
-      expect(Object.keys(s.init).sort()).toEqual(["body", "headers", "method"]);
-      expect(s.init.method).toBe("POST");
+      // `redirect` changes nothing on the wire; it only refuses to follow a redirect.
+      expect(Object.keys(s.init).sort()).toEqual(["body", "headers", "method", "redirect"]);
+      expect([s.init.method, s.init.redirect]).toEqual(["POST", "error"]);
       expect(s.init.headers).toEqual({ authorization: `Bearer ${TOKEN}`, "content-type": "application/json" });
     }
   });
@@ -163,4 +173,48 @@ describe("the runner programs behind Access (#538)", () => {
       server.close();
     }
   }, 30_000);
+
+  for (const [file, bin] of PROGRAMS) {
+    it(`${bin} does not start with a line break inside an Access value, and prints no value`, async () => {
+      const dir = tempDir("groundnote-access-");
+      const id = join(dir, "access-client-id");
+      const secret = join(dir, "access-client-secret");
+      // Both values in one file, as a paste of the two lines would leave them.
+      writeFileSync(id, `${ID}\n${SECRET}\n`);
+      writeFileSync(secret, `${SECRET}\n`);
+      const { code, out, err } = await run(file, { GROUNDNOTE_URL: "http://127.0.0.1:9", GROUNDNOTE_ACCESS_CLIENT_ID_FILE: id, GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE: secret });
+      expect([code, out]).toEqual([2, ""]);
+      expect(err).toMatch(/^GROUNDNOTE_ACCESS_CLIENT_ID_FILE names an empty file or one with a character a header cannot carry\nusage: /);
+      for (const value of [ID, SECRET]) expect(err).not.toContain(value);
+    }, 30_000);
+
+    it(`${bin} follows no redirect: the foreign origin gets no request, and the error carries no value`, async () => {
+      const foreign: IncomingHttpHeaders[] = [];
+      const elsewhere = createServer((req, res) => {
+        foreign.push(req.headers);
+        req.resume();
+        res.end("{}");
+      });
+      await new Promise<void>((done) => elsewhere.listen(0, "127.0.0.1", done));
+      const target = `http://127.0.0.1:${String((elsewhere.address() as AddressInfo).port)}/login`;
+      const edge = createServer((req, res) => {
+        req.resume();
+        res.writeHead(302, { location: target });
+        res.end();
+      });
+      await new Promise<void>((done) => edge.listen(0, "127.0.0.1", done));
+      try {
+        const files = accessFiles();
+        const url = `http://127.0.0.1:${String((edge.address() as AddressInfo).port)}`;
+        const { code, out, err } = await run(file, { GROUNDNOTE_URL: url, GROUNDNOTE_ACCESS_CLIENT_ID_FILE: files.id, GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE: files.secret });
+        expect([code, out, foreign]).toEqual([1, "", []]);
+        const events = err.trim().split("\n").map((line) => (JSON.parse(line) as { event: string; error?: string }).event);
+        expect(events).toEqual([bin === "groundnote-runner" ? "extraction-runner-tick-failed" : "judge-runner-failed"]);
+        for (const value of [ID, SECRET]) expect(err).not.toContain(value);
+      } finally {
+        edge.close();
+        elsewhere.close();
+      }
+    }, 30_000);
+  }
 });

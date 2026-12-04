@@ -42,9 +42,16 @@ async function main(): Promise<number> {
     name: env("GROUNDNOTE_RUNNER") ?? "external",
     log,
   });
-  const delivered = await runner.tick(Math.min(10, Math.max(1, Number(env("GROUNDNOTE_LIMIT") ?? "2"))));
-  log.info("extraction-runner-tick", { delivered });
-  return 0;
+  try {
+    const delivered = await runner.tick(Math.min(10, Math.max(1, Number(env("GROUNDNOTE_LIMIT") ?? "2"))));
+    log.info("extraction-runner-tick", { delivered });
+    return 0;
+  } catch (error) {
+    // A network or server error of the claim, a refused redirect among them: named by its class only, since a message
+    // may carry the URL, an answer or a header value.
+    log.error("extraction-runner-tick-failed", { error: error instanceof Error ? error.name : "unknown" });
+    return 1;
+  }
 }
 
 process.exitCode = await main();

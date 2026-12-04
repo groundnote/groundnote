@@ -93,9 +93,12 @@ eine eigene Domain, die bei Cloudflare liegt [Q7]. Quick Tunnels ohne Domain sin
 [Q8], scheiden also aus. Managed OAuth macht Access zum OAuth-2.0-Server mit Dynamic Client Registration, Groundnote
 prüft `Cf-Access-Jwt-Assertion` [Q9]; das baut der Code heute (`src/auth/credentials.ts:106-110`).
 
-Läufer und CLI auf demselben Server gehen **nicht** über Cloudflare, sondern an `http://127.0.0.1:8794` mit einem
-Dienst-Bearer: der Kanal `api` nimmt ihn hinter Access ohne JWT an (`src/auth/credentials.ts:113`). Der Tunnel braucht
-damit nur die drei Access-Anwendungen für Menschen und claude.ai.
+Die CLI auf demselben Server geht an `http://127.0.0.1:8794` mit einem Dienst-Bearer: der Kanal `api` nimmt ihn hinter
+Access ohne JWT an (`src/auth/credentials.ts:113`). Die Läufer auf demselben Server gehen wie ein Läufer auf einer anderen Maschine an die öffentliche HTTPS-Adresse, nie an
+einen Loopback-Port (§2.3): Ein Port auf `127.0.0.1` kann in einer Lücke von jedem lokalen Nutzer belegt werden. Hinter
+Access melden sie sich mit je einem eigenen Access-Service-Token an, das eine Policy „Service Auth“ auf der
+API-Anwendung (`aud_api`) zulässt (§2.3, D495). Der Tunnel braucht damit die drei Access-Anwendungen für Menschen und
+claude.ai, keine weitere; die API-Anwendung trägt zusätzlich die Policy für die Service-Tokens der Läufer.
 
 Alternativen:
 

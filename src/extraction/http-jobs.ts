@@ -18,6 +18,8 @@ export class HttpJobSource implements JobSource {
     const res = await this.fetchFn(new URL(path, this.base), {
       method: "POST",
       headers: serviceHeaders(this.credential),
+      // A redirect would carry the token to another host.
+      redirect: "error",
       body: JSON.stringify(body),
     });
     const json: unknown = await res.json().catch(() => null);

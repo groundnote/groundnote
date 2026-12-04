@@ -28,6 +28,14 @@ function readValue(path: string): string {
 }
 
 /**
+ * Visible ASCII only. A line break inside a file (both Access values in one, say) would otherwise end in the `TypeError`
+ * of `fetch`, whose message quotes the header value and would carry it into the journal.
+ */
+const HEADER_VALUE = /^[\x21-\x7e]+$/;
+
+const unusable = (name: string): string => `${name} names an empty file or one with a character a header cannot carry`;
+
+/**
  * Reads a runner's credential from its environment: the grant token from `GROUNDNOTE_TOKEN` or the file named by
  * `GROUNDNOTE_TOKEN_FILE`, or the Access service token from the two files named by `GROUNDNOTE_ACCESS_CLIENT_ID_FILE`
  * and `GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE`, never from a variable that holds it. The values stay in this process: the
@@ -39,8 +47,12 @@ export function runnerCredential(env: (name: string) => string | undefined, read
   const tokenFile = env("GROUNDNOTE_TOKEN_FILE");
   const token = env("GROUNDNOTE_TOKEN");
   if (idFile === undefined && secretFile === undefined) {
-    const value = token ?? (tokenFile === undefined ? undefined : read(tokenFile));
-    return value === undefined ? { ok: false, message: null } : { ok: true, credential: { kind: "bearer", token: value } };
+    if (token !== undefined) {
+      return HEADER_VALUE.test(token) ? { ok: true, credential: { kind: "bearer", token } } : { ok: false, message: "GROUNDNOTE_TOKEN holds a character a header cannot carry" };
+    }
+    if (tokenFile === undefined) return { ok: false, message: null };
+    const value = read(tokenFile);
+    return HEADER_VALUE.test(value) ? { ok: true, credential: { kind: "bearer", token: value } } : { ok: false, message: unusable("GROUNDNOTE_TOKEN_FILE") };
   }
   if (idFile === undefined || secretFile === undefined) {
     return { ok: false, message: `${ACCESS_ID_FILE} and ${ACCESS_SECRET_FILE} go together: set both or neither` };
@@ -50,7 +62,7 @@ export function runnerCredential(env: (name: string) => string | undefined, read
   }
   const clientId = read(idFile);
   const clientSecret = read(secretFile);
-  if (clientId === "") return { ok: false, message: `${ACCESS_ID_FILE} names an empty file` };
-  if (clientSecret === "") return { ok: false, message: `${ACCESS_SECRET_FILE} names an empty file` };
+  if (!HEADER_VALUE.test(clientId)) return { ok: false, message: unusable(ACCESS_ID_FILE) };
+  if (!HEADER_VALUE.test(clientSecret)) return { ok: false, message: unusable(ACCESS_SECRET_FILE) };
   return { ok: true, credential: { kind: "access", clientId, clientSecret } };
 }

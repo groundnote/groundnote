@@ -264,9 +264,13 @@ paths is no way out: the grant token would be the only protection left on authen
 5. **Check** as in [Check](#check) 3: `Result=success` and `ExecMainStatus=0`. In the journal,
    `GROUNDNOTE_ACCESS_CLIENT_ID_FILE and GROUNDNOTE_ACCESS_CLIENT_SECRET_FILE go together` means one of the lines of
    step 3 is still commented out, `with an Access service token the runner sends no grant token` that a grant token line
-   is still active. `claim answered 403` (extraction) or the judge's exit 4 means Access or the service refused: the
-   Client ID of the grant, the file and the token in Cloudflare must be the same, and the policy of step 2 must include
-   that token.
+   is still active, `… names an empty file or one with a character a header cannot carry` that a file holds more than
+   the one value (both values in one file, a line break inside). A refused token shows, depending on the settings of the
+   Access application, as `401` or `403` or as a redirect to the login page. The runners follow no redirect, so that the
+   headers never reach another host: the extraction runner then logs `extraction-runner-tick-failed` and exits 1, the
+   judge logs `judge-runner-failed` and exits 1; a `401` or `403` ends the judge with exit 4 and the extraction runner
+   with `extraction-runner-tick-failed`. Then the Client ID of the grant, the file and the token in Cloudflare must be
+   the same, and the policy of step 2 must include that token.
 
 **Way back:** put the `#` back before the four lines of step 3, remove it before the two grant token lines, create the
 bearer grants of step 4 of [Install](#install), install the units and `daemon-reload` as in step 3; then
@@ -354,6 +358,7 @@ sudo rm -r /var/lib/groundnote-runner /var/lib/groundnote-judge /opt/groundnote-
 Behind Cloudflare Access, the four files, the policy and the service tokens go as in the way back of
 [Behind Cloudflare Access](#behind-cloudflare-access); leave `runner.token` and `judge.token` out of the `rm`, they do
 not exist there.
+
 `/opt/groundnote-runner` holds only what step 2 installed; the CLI of the service in `/usr/local/bin` stays. Then
 disable both grants (`groundnote grants disable <grant-id>`, as in step 4). The token of `claude setup-token` stays valid
 until it expires; deleting the file only takes it off the server. Jobs that a tick claimed run out with their lease and
