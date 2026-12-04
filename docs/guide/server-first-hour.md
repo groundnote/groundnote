@@ -63,8 +63,9 @@ of the runner and the test grant's token. It is on the encrypted disk from the s
 it on the system disk; write nothing there before this step. `/srv/groundnote` holds the environment file with the secrets of the service itself, the configuration and the image
 digest; it is on the encrypted disk for the same reason, and nothing is written there before this step. For the runner,
 the runner README makes the same point in step 1 of
-[Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access) (there the bind mount's source is
-`/var/lib/groundnote/etc` on a bare-metal host; this guide uses its own path, `/mnt/groundnote-data/etc-groundnote`).
+[Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access), with the same source
+`/mnt/groundnote-data/etc-groundnote`: the source of a bind mount onto `/etc/groundnote` must sit in directories only
+root can write, never under a directory the service user owns.
 
 `<device>` is the empty disk (`lsblk` lists it); `luksFormat` asks for a passphrase and erases the disk. Then install
 Docker Engine as Docker describes for your distribution ([Docker: install Engine](https://docs.docker.com/engine/install/)).
