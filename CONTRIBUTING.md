@@ -60,7 +60,7 @@ pnpm test
 Run all three before opening a pull request. Do not disable lint rules or use `any` to silence
 the type checker.
 
-`pnpm test` runs two Vitest projects: `unit` with all other test files on four workers, then
+`pnpm test` runs two Vitest projects: `unit` with all other test files on two workers, then
 `timed` once `unit` has finished, on one worker, with every `test/**/*.timed.test.ts`: these files
 compare wall or CPU time with a fixed limit or ratio, and the other files would slow them down. A
 case that does so goes into a `*.timed.test.ts`, as a rule beside the `*.test.ts` of its subject;
