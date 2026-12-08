@@ -26,9 +26,9 @@ export default defineConfig({
     environment: "node",
     // Several sessions test on one machine at once (73 vitest processes, load 56–74 on 18 cores on
     // 09.11.2026). On test/backup, test/ops and test/search under that load, 4 workers took
-    // 126–148 s, 9 took 81–173 s and the default of 17 took 176–292 s. The Mac's test slot that
-    // used to cap concurrent runs is gone (dev-setup setup-zielbild, step 2), so each run keeps to a
-    // fixed 2; a fixed number rather than a percentage, so a small CI runner does not drop to 1.
+    // 126–148 s, 9 took 81–173 s and the default of 17 took 176–292 s. Nothing outside the run
+    // limits how many runs share a machine, so each run keeps to a fixed 2, in CI as well; a fixed
+    // number rather than a percentage, so a small runner does not drop to 1.
     maxWorkers: 2,
     passWithNoTests: true,
     // No test states anything about speed by its timeout, and load spikes on a shared machine reach
