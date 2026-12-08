@@ -26,9 +26,10 @@ export default defineConfig({
     environment: "node",
     // Several sessions test on one machine at once (73 vitest processes, load 56–74 on 18 cores on
     // 09.11.2026). On test/backup, test/ops and test/search under that load, 4 workers took
-    // 126–148 s, 9 took 81–173 s and the default of 17 took 176–292 s. A fixed 4 rather than a
-    // percentage, so a 4-core CI runner keeps 4 instead of 1.
-    maxWorkers: 4,
+    // 126–148 s, 9 took 81–173 s and the default of 17 took 176–292 s. Nothing outside the run
+    // limits how many runs share a machine, so each run keeps to a fixed 2, in CI as well; a fixed
+    // number rather than a percentage, so a small runner does not drop to 1.
+    maxWorkers: 2,
     passWithNoTests: true,
     // No test states anything about speed by its timeout, and load spikes on a shared machine reach
     // tens of seconds; work is bounded by counters instead (test/support/work-counters.ts).
