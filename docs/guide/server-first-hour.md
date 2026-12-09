@@ -14,7 +14,8 @@ page, `search`.
 > release 0.3.0) from step 1 to step 10 and across a reboot, without a Cloudflare account and without a Claude token:
 > steps 3 and 6, the Cloudflare side of 9.4, 9.3, the extraction by `claude` and the approval in the browser did not
 > run (see [Not checked](#not-checked)). The npm package `groundnote@0.3.0` was missing on npm that day, so step 9.2
-installed the same package from the release run's artifact. The rest of this guide states the outputs of that run. Steps 4 and 7 need `groundnote setup`
+> installed the same package from the release run's artifact. The rest of this guide states the outputs of that run.
+> Steps 4 and 7 need `groundnote setup`
 > ([CLI](../cli.md)) and step 9.4 the Access login of the runners
 > ([#538](https://github.com/groundnote/groundnote/issues/538), [runner README](../../examples/runner/README.md#behind-cloudflare-access)).
 > If `setup files` answers with an unknown command, your release is older: write the files by hand as in
@@ -35,7 +36,8 @@ installed the same package from the release run's artifact. The rest of this gui
 - A Claude subscription and a machine with a browser where you run `claude setup-token`. Read the note on the
   subscription terms in the [runner README](../../examples/runner/README.md#linux-with-systemd) before you rely on an
   unattended timer.
-- A second place outside the server for the backups and for the key identities.
+- A second place outside the server for the backups and for the key identities, and [`age`](https://age-encryption.org)
+  on the machine where your vault is (step 7 encrypts the key identities with it).
 
 Every command runs as root: start with `sudo -i`.
 
@@ -294,8 +296,9 @@ age -d groundnote-keys.tar.age | tar -tvf -
 ```
 
 Expected: `keys/instance/<key id>.key` and `keys/scopes/sales/<key id>.key`. Put `groundnote-keys.tar.age` and its
-passphrase into your vault. If you are root only through `sudo`, write `ssh <user>@<server> 'sudo docker cp
-groundnote:/keys -'`, without `-t`: a terminal would change the bytes of the tar stream.
+passphrase into your vault. If you are root only through `sudo`, write `ssh <user>@<server> 'sudo -n docker cp
+groundnote:/keys -'`, without `-t`: a terminal would change the bytes of the tar stream, and without one `sudo` cannot
+ask for a password, so `-n` needs a `sudo` rule without password for that command or a fresh `sudo` timestamp.
 Way back: no command removes a scope; on an instance without data, start over as in the way back of
 [CLI, `setup service`](../cli.md).
 
