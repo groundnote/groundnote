@@ -13,7 +13,8 @@ page, `search`.
 > The path ran once on 2026-12-09 on a fresh Hetzner Cloud server (Ubuntu 24.04, systemd 255, Docker Engine 29.10.1,
 > release 0.3.0) from step 1 to step 10 and across a reboot, without a Cloudflare account and without a Claude token:
 > steps 3 and 6, the Cloudflare side of 9.4, 9.3, the extraction by `claude` and the approval in the browser did not
-> run (see [Not checked](#not-checked)). The rest of this guide states the outputs of that run. Steps 4 and 7 need `groundnote setup`
+> run (see [Not checked](#not-checked)). The npm package `groundnote@0.3.0` was missing on npm that day, so step 9.2
+installed the same package from the release run's artifact. The rest of this guide states the outputs of that run. Steps 4 and 7 need `groundnote setup`
 > ([CLI](../cli.md)) and step 9.4 the Access login of the runners
 > ([#538](https://github.com/groundnote/groundnote/issues/538), [runner README](../../examples/runner/README.md#behind-cloudflare-access)).
 > If `setup files` answers with an unknown command, your release is older: write the files by hand as in
@@ -285,15 +286,16 @@ docker exec groundnote groundnote grants list --scope sales
 Copy each key identity to your vault now, as in [Install with Docker, step 7](install-docker.md): a lost key volume
 without a second copy makes every backup unreadable. `key list` names the keys and says `identity present`, but prints
 no identity. Fetch the identity files from the machine where your vault is, so that no copy is written to the server's
-unencrypted system disk:
+unencrypted system disk, and encrypt them there with a passphrase before they touch a disk (`age` asks for it twice):
 
 ```sh
-ssh root@<server> 'docker cp groundnote:/keys -' > groundnote-keys.tar
-tar -tvf groundnote-keys.tar
+ssh root@<server> 'docker cp groundnote:/keys -' | age -p -o groundnote-keys.tar.age
+age -d groundnote-keys.tar.age | tar -tvf -
 ```
 
-Expected: `keys/instance/<key id>.key` and `keys/scopes/sales/<key id>.key`. Put the archive into your vault and delete
-the local file.
+Expected: `keys/instance/<key id>.key` and `keys/scopes/sales/<key id>.key`. Put `groundnote-keys.tar.age` and its
+passphrase into your vault. If you are root only through `sudo`, write `ssh <user>@<server> 'sudo docker cp
+groundnote:/keys -'`, without `-t`: a terminal would change the bytes of the tar stream.
 Way back: no command removes a scope; on an instance without data, start over as in the way back of
 [CLI, `setup service`](../cli.md).
 
@@ -410,7 +412,9 @@ systemctl show -p Result -p ExecMainStatus groundnote-runner.service
 
 Expected: `verify` prints nothing, `list-timers` shows the timer with the next run within 5 minutes, `Result=success`
 and `ExecMainStatus=0`. The runner's own checks, including that the token stands only in the `claude` process, are in
-[Check](../../examples/runner/README.md#check). Way back: [runner README, Way back](../../examples/runner/README.md#way-back).
+[Check](../../examples/runner/README.md#check). Way back: [runner README, Way back](../../examples/runner/README.md#way-back),
+and the way back of [Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access) without the
+way back of its step 1: `/etc/groundnote` stays on the encrypted disk, as step 1 of this guide put it there.
 
 ## 10. The first rule
 
@@ -451,9 +455,11 @@ docker exec groundnote groundnote extraction status sales
 ```
 
 Expected: the job count under `states` moves to `done`. With nothing there, `journalctl -u groundnote-runner -n 20 --no-pager`
-names the failure; `claim answered 403` is Access or the grant of step 9.4. `extraction-runner-tick-failed` with
-`"error":"TypeError"` means the runner did not reach the address in `GROUNDNOTE_URL=` at all (name, TLS or network):
-the runner logs only the class of the error, since its message may carry the address or a header value.
+names the failure. The runner logs only the class of the error, since its message may carry the address or a header
+value. `extraction-runner-tick-failed` with `"error":"Error"` means the service or Access answered other than 200:
+Access or the grant of step 9.4. `"error":"TypeError"` means the runner did not reach the address in `GROUNDNOTE_URL=`
+(name, TLS or network) or got a redirect, which it refuses, for example to the Access login page for a refused service
+token ([runner README, Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access), step 6).
 
 **Approve.** Print the link, open it in a browser, sign in through Cloudflare Access as `anna@example.org`, and approve
 the proposal about the delivery time:

@@ -67,8 +67,8 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
 
    Before you write the date, check that the host disk under Docker's volumes is encrypted
    ([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). `doctor` in the container sees
-   a LUKS (dm-crypt) device under `/data` and then reports `ok`; any other encryption (a provider's encrypted volume, an
-   encrypted host disk below another layer) it cannot see, and there it fails `at-rest` without `attested_at`. `<today, YYYY-MM-DD>` is the day you checked, for example
+   a LUKS (dm-crypt) device under `/data`, also below LVM or RAID, and then reports `ok`; encryption by the provider of
+   a cloud volume it cannot see, and there it fails `at-rest` without `attested_at`. `<today, YYYY-MM-DD>` is the day you checked, for example
    `2026-11-09`. Renew it at least yearly (older than 365 days fails again).
 
    `zone` is an IANA time zone name. `scopes` lists the scopes that may exist; a scope file is only created in step 6.
@@ -118,7 +118,8 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
    ```
 
 7. Copy each key identity to a vault (password manager, offline medium). The identities are in the
-   volume `groundnote-keys`; list them with `docker exec groundnote groundnote key list`.
+   volume `groundnote-keys`; list them with `docker exec groundnote groundnote key list`, which prints no identity.
+   Copy them as in [First hit on a Linux server, step 7](server-first-hour.md#7-scope-keys-and-the-first-grants).
 
    > [!CAUTION]
    > A lost key volume without a second copy makes every backup unreadable. Never store the keys in
