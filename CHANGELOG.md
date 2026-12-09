@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- [First hit on a Linux server](docs/guide/server-first-hour.md) after a run on a fresh Ubuntu 24.04 server: step 9.4
+  no longer sends you through step 1 of the runner README's Access section, whose `find … -delete` would erase
+  `/etc/groundnote` on the encrypted disk; step 9.2 installs Node.js 22 from NodeSource where the distribution ships 18;
+  step 7 shows how to copy the key identities off the server; the `at-rest` line is `ok` on the LUKS disk, also in
+  [Install with Docker](docs/guide/install-docker.md); the guide names what runs without a Cloudflare account.
+
 ## [0.3.0] - 2026-12-07
 
 ### Breaking
