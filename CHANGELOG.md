@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Release 0.3.0 is not published on npm: `npm install groundnote` answers `404`. The runners now install without npm,
+  on Linux out of the release image by its digest, elsewhere from a checkout of the tag
+  ([runner README, Installation](examples/runner/README.md#installation),
+  [First hit on a Linux server](docs/guide/server-first-hour.md) step 9.2, [Extraction](docs/guide/extraction.md)).
+
 ### Fixed
 
 - [First hit on a Linux server](docs/guide/server-first-hour.md) after a run on a fresh Ubuntu 24.04 server: step 9.4

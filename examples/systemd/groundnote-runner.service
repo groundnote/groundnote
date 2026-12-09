@@ -8,7 +8,7 @@
 #   /etc/groundnote/runner-access-id, -secret     root:root, 0600               behind Cloudflare Access, in its place
 #   /etc/groundnote/claude-token                  root:groundnote-claude, 0440  token of `claude setup-token`, by hand
 #   /usr/local/lib/groundnote/claude-with-token   root, 0755                    examples/runner/claude-with-token.sh
-#   /opt/groundnote-runner                        root, 0755                    npm prefix of groundnote and claude
+#   /opt/groundnote-runner                        root, 0755                    runners from the image, claude from npm
 # systemd reads the grant token as root and hands it to this unit alone (LoadCredential=); the judge's user cannot read
 # it. The runner never sees the subscription token: only the start script that GROUNDNOTE_CLAUDE names reads it and
 # hands it to the `claude` process.

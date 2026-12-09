@@ -130,8 +130,9 @@ Anthropic's Message Batches API at half the price. Fresh source versions still t
   `{"name": "sales", "providers_allowed": ["anthropic"]}`.
 - A decision on data terms (see the warning above).
 - For `internal`: an Anthropic API key. For `external`: a machine with the `claude` command line tool signed in
-  to a subscription, Node.js 22.13 or newer, and the npm package `groundnote`, which brings the runner as the command
-  `groundnote-runner`; no checkout and no build.
+  to a subscription, Node.js 22.13 or newer, and the runner `groundnote-runner`. Release 0.3.0 is not published on
+  npm: the runner comes out of the release image or from a checkout of the tag
+  ([runner README, Installation](../../examples/runner/README.md#installation)).
 
 ## Steps
 
@@ -213,25 +214,17 @@ refuses the start.
    chmod 600 runner.token
    ```
 
-4. On the runner machine, install the package.
+4. On the runner machine, install the runner as in
+   [runner README, Installation](../../examples/runner/README.md#installation): on Linux out of the release image into a
+   directory of the runner user, elsewhere from a checkout of the tag. Put its `bin` on `PATH` (also in the user's
+   `~/.profile`, and in the service's `PATH`), then:
 
    ```sh
-   npm install --global groundnote
    groundnote-runner --help
    ```
 
    Expected: one line that starts with `usage:` and ends with `groundnote-runner <scope> [<scope> …]`, exit code 0.
-   `npm error code EACCES` means the global prefix is `/usr`, as with Node.js from the distribution or from
-   NodeSource. Do not use `sudo`; install into the runner user's home instead, then repeat the two commands:
-
-   ```sh
-   npm config set prefix ~/.local
-   export PATH="$HOME/.local/bin:$PATH"   # also in the user's ~/.profile, and in the service's PATH
-   ```
-
-   A Node.js from nvm installs into the home already. `command not found` means npm's global `bin` directory is not on
-   `PATH`: `npm prefix --global` names the directory, the command lies in its `bin`. Way back:
-   `npm uninstall --global groundnote`.
+   `command not found` means the `bin` directory is not on `PATH`. Way back: as in the runner README.
 
 5. Run one tick. `GROUNDNOTE_URL` is the public address of your instance, and the last arguments are the scope
    names to serve. One tick claims up to `GROUNDNOTE_LIMIT` jobs (default 2, at most 10) and ends.

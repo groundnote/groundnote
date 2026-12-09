@@ -7,7 +7,7 @@
 #   /etc/groundnote/judge-access-id, -secret      root:root, 0600               behind Cloudflare Access, in its place
 #   /etc/groundnote/claude-token                  root:groundnote-claude, 0440  token of `claude setup-token`, by hand
 #   /usr/local/lib/groundnote/claude-with-token   root, 0755                    examples/runner/claude-with-token.sh
-#   /opt/groundnote-runner                        root, 0755                    npm prefix of groundnote and claude
+#   /opt/groundnote-runner                        root, 0755                    runners from the image, claude from npm
 # systemd hands the grant token to this unit alone (LoadCredential=); the extraction runner's user cannot read it, and
 # the judge never sees the subscription token. GROUNDNOTE_URL is the public HTTPS address, never a loopback port (the
 # reason stands in groundnote-runner.service).

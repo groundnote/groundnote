@@ -2,28 +2,33 @@
 
 ## Installation
 
-Both runners come with the npm package `groundnote`, published with provenance by the release workflow
-([docs/releasing.md](../../docs/releasing.md)). On the runner machine, with Node.js 22.13 or newer and the `claude`
-command line tool, no checkout and no build:
+Release 0.3.0 is not published on npm (`npm install groundnote` answers `404`). The runners are in the release image
+on ghcr.io, the one the service runs; that is the way on Linux.
+
+**Linux with Docker**, with Node.js 22.13 or newer and the `claude` command line tool, no checkout and no build.
+`<dir>` is a directory that only its owner may write; on a server it is `/opt/groundnote-runner`, as in [Install](#install):
 
 ```sh
-npm install --global groundnote
-groundnote-runner --help
-groundnote-judge-runner --help
+GN_DIGEST="$(curl -fsSL https://github.com/groundnote/groundnote/releases/download/v0.3.0/image-digest.txt)"
+mkdir -p <dir>/bin
+docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$GN_DIGEST" -C / -cf - app | tar -xf - -C <dir>
+chmod 0755 <dir>/app/dist/extraction/external-main.js <dir>/app/dist/extraction/judge-external-main.js
+ln -s ../app/dist/extraction/external-main.js <dir>/bin/groundnote-runner
+ln -s ../app/dist/extraction/judge-external-main.js <dir>/bin/groundnote-judge-runner
+<dir>/bin/groundnote-runner --help
+<dir>/bin/groundnote-judge-runner --help
 ```
 
-Each prints one line starting with `usage:` and exits 0. `npm error code EACCES` means the global prefix is `/usr`
-(Node.js from the distribution or from NodeSource): instead of `sudo`, run `npm config set prefix ~/.local`, put
-`$HOME/.local/bin` on `PATH` (also in `~/.profile` and the scheduler's `PATH`) and install again; a Node.js from nvm
-installs into the home already. `npx --package groundnote groundnote-runner …` runs a runner without a global install.
-Way back: `npm uninstall --global groundnote`.
+Each prints one line starting with `usage:` and exits 0. `<dir>/app` is the image's `/app`: the programs under `dist`
+and the image's `node_modules` (about 306 MB with the embedder for search stages b and c, which the runners do not load).
+The image is pulled by the digest of the release, so the runner is the same build as the service. Way back:
+`rm -r <dir>`.
 
-The package holds no embedder (about 145 MB installed instead of about 520 MB); the runners do not need one. The server
-with the embedder for search stages b and c runs from the Docker image ([install with Docker](../../docs/guide/install-docker.md)).
-
-For development from a checkout, `pnpm build` writes the same programs to `dist/extraction/external-main.js` and
-`dist/extraction/judge-external-main.js`; `run.sh` and `judge.sh` in this directory start them from
-`GROUNDNOTE_HOME` (default `/opt/groundnote`), as does `launchd.plist`.
+**Without Docker**, for example on macOS: a checkout of the release tag, built as in
+[Install without Docker](../../docs/guide/install-bare-metal.md) step 2 (`git clone --branch v0.3.0 …`,
+`pnpm install --frozen-lockfile`, `pnpm build`). `pnpm build` writes the same programs to
+`dist/extraction/external-main.js` and `dist/extraction/judge-external-main.js`; `run.sh` and `judge.sh` in this
+directory start them from `GROUNDNOTE_HOME` (default `/opt/groundnote`), as does `launchd.plist`.
 
 ## Extraction runner
 
@@ -85,7 +90,7 @@ shell: `groundnote-runner` for extraction, `groundnote-judge` for the sample jud
 
 | File on the server | Owner, mode | From |
 |---|---|---|
-| `/opt/groundnote-runner` | root, 0755 | npm prefix of `groundnote` and `claude`, fixed versions; nothing else is installed there |
+| `/opt/groundnote-runner` | root, 0755 | the runners from the release image under `app/` with links in `bin/`, and `claude` from npm with a fixed version; nothing else is installed there |
 | `/etc/systemd/system/groundnote-runner.service`, `.timer` | root, 0644 | [`groundnote-runner.service`](../systemd/groundnote-runner.service), [`.timer`](../systemd/groundnote-runner.timer): a tick every 5 minutes |
 | `/etc/systemd/system/groundnote-judge.service`, `.timer` | root, 0644 | [`groundnote-judge.service`](../systemd/groundnote-judge.service), [`.timer`](../systemd/groundnote-judge.timer): daily at 04:30 Europe/Berlin |
 | `/usr/local/lib/groundnote/claude-with-token` | root, 0755 | [`claude-with-token.sh`](claude-with-token.sh), unchanged |
@@ -139,15 +144,27 @@ the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. 
 
    Expected: the five files. `curl: (22) … 404` means that tag does not have them yet; take the first release that does.
 
-2. The runners and `claude` in their own prefix, so that the package's `groundnote` command never shadows the CLI of
-   the service in `/usr/local/bin`:
+2. The runners and `claude` in their own prefix, so that their `groundnote` command never shadows the CLI of
+   the service in `/usr/local/bin`. Release 0.3.0 is not on npm: the runners come out of the release image of the
+   service (`image-digest.txt` of the release, as in [Install with Docker](../../docs/guide/install-docker.md) step 1),
+   `claude` from npm:
 
    ```sh
-   sudo npm install --global --prefix /opt/groundnote-runner "groundnote@$GN_VERSION" "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+   GN_DIGEST="$(curl -fsSL "https://github.com/groundnote/groundnote/releases/download/v$GN_VERSION/image-digest.txt")"
+   sudo install -d -o root -g root -m 0755 /opt/groundnote-runner /opt/groundnote-runner/bin
+   sudo docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$GN_DIGEST" -C / -cf - app \
+     | sudo tar -xf - -C /opt/groundnote-runner
+   sudo chmod 0755 /opt/groundnote-runner/app/dist/extraction/external-main.js \
+     /opt/groundnote-runner/app/dist/extraction/judge-external-main.js
+   sudo ln -s ../app/dist/extraction/external-main.js /opt/groundnote-runner/bin/groundnote-runner
+   sudo ln -s ../app/dist/extraction/judge-external-main.js /opt/groundnote-runner/bin/groundnote-judge-runner
+   sudo ln -s ../app/dist/ops/cli.js /opt/groundnote-runner/bin/groundnote
+   sudo npm install --global --prefix /opt/groundnote-runner "@anthropic-ai/claude-code@$CLAUDE_VERSION"
    ls /opt/groundnote-runner/bin
    ```
 
-   Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`.
+   Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`. A server without Docker builds the
+   runners from a checkout of the tag instead ([Installation](#installation)).
 
 3. The group, the users and the start script, in the directory of step 1:
 
