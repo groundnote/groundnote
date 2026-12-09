@@ -13,8 +13,9 @@ page, `search`.
 > The path ran once on 2026-12-09 on a fresh Hetzner Cloud server (Ubuntu 24.04, systemd 255, Docker Engine 29.10.1,
 > release 0.3.0) from step 1 to step 10 and across a reboot, without a Cloudflare account and without a Claude token:
 > steps 3 and 6, the Cloudflare side of 9.4, 9.3, the extraction by `claude` and the approval in the browser did not
-> run (see [Not checked](#not-checked)). The npm package `groundnote@0.3.0` was missing on npm that day, so step 9.2
-> installed the same package from the release run's artifact. The rest of this guide states the outputs of that run.
+> run (see [Not checked](#not-checked)). Release 0.3.0 is not published on npm; step 9.2 takes the runner out of the
+> release image instead, which was checked the same day in a fresh Ubuntu 24.04 container against the same image. The
+> rest of this guide states the outputs of that run.
 > Steps 4 and 7 need `groundnote setup`
 > ([CLI](../cli.md)) and step 9.4 the Access login of the runners
 > ([#538](https://github.com/groundnote/groundnote/issues/538), [runner README](../../examples/runner/README.md#behind-cloudflare-access)).
@@ -338,8 +339,9 @@ docker exec groundnote groundnote doctor
 Expected: `doctor` still exits 0. Way back: remove the `memory` block again and `docker restart groundnote`; sources
 that arrive later are then not extracted.
 
-**9.2 Install the runner**, without a checkout. Needs Node.js 22.13 or newer from the distribution or NodeSource, not
-from nvm ([runner README, Install](../../examples/runner/README.md#install), steps 1 to 3 in full). Ubuntu 24.04 and
+**9.2 Install the runner**, without a checkout and without npm: Groundnote is not published on npm, so the runner
+comes out of the image of step 2, the same digest as the service. Needs Node.js 22.13 or newer from the distribution or
+NodeSource, not from nvm ([runner README, Install](../../examples/runner/README.md#install), steps 1 to 3 in full). Ubuntu 24.04 and
 Debian 12 ship Node.js 18 (`apt-cache policy nodejs`), which is too old; take NodeSource there
 ([NodeSource distributions](https://github.com/nodesource/distributions), retrieved 2026-12-09) and read the script
 before you run it:
@@ -361,7 +363,17 @@ for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-
   examples/runner/claude-with-token.sh; do
   curl -fsSLO "https://raw.githubusercontent.com/groundnote/groundnote/v$GN_VERSION/$f"
 done
-npm install --global --prefix /opt/groundnote-runner "groundnote@$GN_VERSION" "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+set -o pipefail
+install -d -o root -g root -m 0755 /opt/groundnote-runner /opt/groundnote-runner/bin
+rm -rf /opt/groundnote-runner/app
+docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$(cat /srv/groundnote/image-digest.txt)" -C / -cf - app \
+  | tar -xf - -C /opt/groundnote-runner
+chmod 0755 /opt/groundnote-runner/app/dist/extraction/external-main.js \
+  /opt/groundnote-runner/app/dist/extraction/judge-external-main.js
+ln -sfn ../app/dist/extraction/external-main.js /opt/groundnote-runner/bin/groundnote-runner
+ln -sfn ../app/dist/extraction/judge-external-main.js /opt/groundnote-runner/bin/groundnote-judge-runner
+ln -sfn ../app/dist/ops/cli.js /opt/groundnote-runner/bin/groundnote
+npm install --global --prefix /opt/groundnote-runner "@anthropic-ai/claude-code@$CLAUDE_VERSION"
 groupadd --system groundnote-claude
 useradd --system --no-create-home --home-dir /var/lib/groundnote-runner --shell /usr/sbin/nologin \
   --groups groundnote-claude groundnote-runner
@@ -370,8 +382,11 @@ install -o root -g root -m 0755 claude-with-token.sh /usr/local/lib/groundnote/c
 ls /opt/groundnote-runner/bin
 ```
 
-Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`. A `404` from `curl` means that release
-lacks the files; take the first that has them. Read the downloaded files before you install them.
+Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`. The copy under
+`/opt/groundnote-runner/app` is the image's `/app` (about 306 MB with the embedder, which the runners do not load),
+owned by root; `npm` installs only `claude`. After the service moves to a new release, run the lines again with the
+new `GN_VERSION` ([runner README, Install](../../examples/runner/README.md#install), step 2). A `404` from `curl` means that release lacks the files; take the first that
+has them. Read the downloaded files before you install them.
 
 **9.3 The subscription token**, by hand only. Run `claude setup-token` on a machine with a browser; it prints the token
 once. Paste it on the server, then Enter and Ctrl-D:
@@ -516,6 +531,9 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
 - A host without Docker cannot hand the tunnel a socket or a closed port: the service has no Unix socket for its public
   listener, so [Install without Docker](install-bare-metal.md) leaves the host-port gap that step 3 describes open.
   Use the Docker path for a tunnel until the service can listen on a socket.
+- The runner from the image in 9.2 (in place of the npm package of the run) was checked in a fresh Ubuntu 24.04
+  container, not on the server: `--help` of both runners, `groundnote version` and one tick that claimed a job. The
+  units of 9.5 with this layout have not run under systemd; their paths are the same as in the run.
 - The run of 2026-12-09 had no Cloudflare account and no Claude token. Not run: steps 3 and 6, the Access login of the
   runner in 9.4 (its files held made-up values, the unit pointed at an address that does not resolve), 9.3, the
   extraction by `claude` (the job stayed `queued`), the approval page and with it the bundle that `search` should
