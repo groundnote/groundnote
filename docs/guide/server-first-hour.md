@@ -10,8 +10,12 @@ and grants from `groundnote setup`, a first backup, the extraction runner as a s
 page, `search`.
 
 > [!NOTE]
-> The duration of the path has not been measured, no step states a time, and the path has not been run from start to
-> end: the expected outputs of steps 7 to 10 follow the CLI reference, not a run. Steps 4 and 7 need `groundnote setup`
+> The path ran once on 2026-12-09 on a fresh Hetzner Cloud server (Ubuntu 24.04, systemd 255, Docker Engine 29.10.1,
+> release 0.3.0) from step 1 to step 10 and across a reboot, without a Cloudflare account and without a Claude token:
+> steps 3 and 6, the Cloudflare side of 9.4, 9.3, the extraction by `claude` and the approval in the browser did not
+> run (see [Not checked](#not-checked)). The npm package `groundnote@0.3.0` was missing on npm that day, so step 9.2
+> installed the same package from the release run's artifact. The rest of this guide states the outputs of that run.
+> Steps 4 and 7 need `groundnote setup`
 > ([CLI](../cli.md)) and step 9.4 the Access login of the runners
 > ([#538](https://github.com/groundnote/groundnote/issues/538), [runner README](../../examples/runner/README.md#behind-cloudflare-access)).
 > If `setup files` answers with an unknown command, your release is older: write the files by hand as in
@@ -23,12 +27,17 @@ page, `search`.
   second empty disk or volume for the data (everything below that touches it erases it). The repository states no
   minimum; the figures come from [Install without Docker, Hardware](install-bare-metal.md#hardware).
 - A domain whose DNS is at Cloudflare, and a Cloudflare account with Zero Trust. The hostname below is
-  `groundnote.example.org`, the person is `anna@example.org`, the scope is `sales`.
+  `groundnote.example.org`, the person is `anna@example.org`, the scope is `sales`. Without a Cloudflare account the
+  path does not reach a first hit: the service starts with made-up values for `--team-domain` and the three audiences,
+  and steps 5, 7, 8 and the import and `search` of step 10 work over the container's loopback, but nobody can sign in
+  to the approval page, so no rule gets approved. To try Groundnote without Cloudflare, use the
+  [Quickstart](quickstart.md) on your own machine.
 - An HTTPS ping URL from a dead-man switch service. `backup nightly` calls it only after a successful backup.
 - A Claude subscription and a machine with a browser where you run `claude setup-token`. Read the note on the
   subscription terms in the [runner README](../../examples/runner/README.md#linux-with-systemd) before you rely on an
   unattended timer.
-- A second place outside the server for the backups and for the key identities.
+- A second place outside the server for the backups and for the key identities, and [`age`](https://age-encryption.org)
+  on the machine where your vault is (step 7 encrypts the key identities with it).
 
 Every command runs as root: start with `sudo -i`.
 
@@ -177,9 +186,10 @@ applications in the console.
 never prints ([CLI, `setup files`](../cli.md)). It runs in a throwaway container as root, so that the files are
 root-owned like those of [Install with Docker](install-docker.md). `<team>` is your Cloudflare team name, the three
 `<aud …>` values are the audience tags of step 3, the dead-man ping URL from the prerequisites is not a flag here: at a terminal (`-it`) the command asks for it, so it
-stays out of the shell history and the process list. `--at-rest attested`
-with today's date is your statement that you checked the encrypted disk of step 1: inside a container `doctor` cannot
-see it ([Install with Docker, step 3](install-docker.md)); renew it at least yearly.
+stays out of the shell history and the process list. Without a terminal (a script, or `ssh` without `-t`) it does not
+ask and ends with `usage: --deadman-url is required`, exit 2. `--at-rest attested`
+with today's date is your statement that you checked the encrypted disk of step 1, for the case that `doctor` cannot
+see the encryption itself ([Install with Docker, step 3](install-docker.md)); renew it at least yearly.
 
 ```sh
 cd /srv/groundnote
@@ -275,8 +285,20 @@ Expected on standard error: the scope, the key ids with their identity files, th
 docker exec groundnote groundnote grants list --scope sales
 ```
 
-Copy each key identity to your vault now (`docker exec groundnote groundnote key list`), as in
-[Install with Docker, step 7](install-docker.md): a lost key volume without a second copy makes every backup unreadable.
+Copy each key identity to your vault now, as in [Install with Docker, step 7](install-docker.md): a lost key volume
+without a second copy makes every backup unreadable. `key list` names the keys and says `identity present`, but prints
+no identity. Fetch the identity files from the machine where your vault is, so that no copy is written to the server's
+unencrypted system disk, and encrypt them there with a passphrase before they touch a disk (`age` asks for it twice):
+
+```sh
+ssh root@<server> 'docker cp groundnote:/keys -' | age -p -o groundnote-keys.tar.age
+age -d groundnote-keys.tar.age | tar -tvf -
+```
+
+Expected: `keys/instance/<key id>.key` and `keys/scopes/sales/<key id>.key`. Put `groundnote-keys.tar.age` and its
+passphrase into your vault. If you are root only through `sudo`, write `ssh <user>@<server> 'sudo -n docker cp
+groundnote:/keys -'`, without `-t`: a terminal would change the bytes of the tar stream, and without one `sudo` cannot
+ask for a password, so `-n` needs a `sudo` rule without password for that command.
 Way back: no command removes a scope; on an instance without data, start over as in the way back of
 [CLI, `setup service`](../cli.md).
 
@@ -288,8 +310,10 @@ docker exec groundnote groundnote backup probe
 docker exec groundnote groundnote doctor
 ```
 
-Expected: `backup run` and `backup probe` exit 0; `doctor` exits 0 with no `fail`; the `at-rest` line stays `warn` because
-the attestation is your statement, not a measurement. Exit 3 names the failed line in
+Expected: `backup run` and `backup probe` exit 0; `doctor` exits 0 with no `fail`. The `at-rest` line is `ok` with
+`/data lies on dm-crypt (block device …)`: the volume lies in `/var/lib/docker` on the LUKS disk of step 1, and `doctor`
+sees that from inside the container. It is `warn` with your attestation date only where `doctor` cannot see the
+encryption. Exit 3 names the failed line in
 [Operations](operations.md#doctor-lines). Then set up the nightly timer on the host
 ([Install with Docker, step 8](install-docker.md)) and a copy of `/backups` outside the server (step 9 there): only
 ciphertext lies in it, and the key identities from step 7 are what opens it. Way back: [Backup, restore, upgrade](backup-restore-upgrade.md).
@@ -315,7 +339,19 @@ Expected: `doctor` still exits 0. Way back: remove the `memory` block again and 
 that arrive later are then not extracted.
 
 **9.2 Install the runner**, without a checkout. Needs Node.js 22.13 or newer from the distribution or NodeSource, not
-from nvm ([runner README, Install](../../examples/runner/README.md#install), steps 1 to 3 in full):
+from nvm ([runner README, Install](../../examples/runner/README.md#install), steps 1 to 3 in full). Ubuntu 24.04 and
+Debian 12 ship Node.js 18 (`apt-cache policy nodejs`), which is too old; take NodeSource there
+([NodeSource distributions](https://github.com/nodesource/distributions), retrieved 2026-12-09) and read the script
+before you run it:
+
+```sh
+curl -fsSL https://deb.nodesource.com/setup_22.x -o nodesource_setup.sh
+bash nodesource_setup.sh
+apt-get install -y nodejs
+node --version
+```
+
+Expected: `v22.` and a minor version of 13 or more. Then:
 
 ```sh
 GN_VERSION=0.3.0              # the version of your service
@@ -351,10 +387,12 @@ Expected: `-r--r----- 1 root groundnote-claude`, a size above 0. Do not print th
 **9.4 Access for the runner.** Behind Cloudflare Access the runner logs in with a service token of its own, not with a
 grant token. Create a service token named `groundnote-runner` in Cloudflare Zero Trust, write its Client ID and Client
 Secret on the server, admit it on the Access application of the API (policy action **Service Auth**), and put the two
-file lines into the unit. The exact clicks, the warning about mTLS rules and the unit edit are steps 1 to 3 of
+file lines into the unit. The exact clicks, the warning about mTLS rules and the unit edit are steps 2 to 4 of
 [Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access); follow them for the runner only.
-Skip the judge: it has nothing to do until a scope runs a sample. Then the grant on the Client ID (step 4 there, with
-Docker in front):
+Skip step 1 there: step 1 of this guide already put `/etc/groundnote` on the encrypted disk. Run again, its `cp` fails
+with `are the same file`, and its `find /etc/groundnote -mindepth 1 -delete` would erase the files you already wrote
+there, the subscription token of 9.3 among them, on the encrypted disk itself. Skip the judge: it has nothing to do
+until a scope runs a sample. Then the grant on the Client ID (step 5 there, with Docker in front):
 
 ```sh
 docker exec groundnote groundnote grants add --kind service --scope sales --rights extract \
@@ -377,7 +415,9 @@ systemctl show -p Result -p ExecMainStatus groundnote-runner.service
 
 Expected: `verify` prints nothing, `list-timers` shows the timer with the next run within 5 minutes, `Result=success`
 and `ExecMainStatus=0`. The runner's own checks, including that the token stands only in the `claude` process, are in
-[Check](../../examples/runner/README.md#check). Way back: [runner README, Way back](../../examples/runner/README.md#way-back).
+[Check](../../examples/runner/README.md#check). Way back: [runner README, Way back](../../examples/runner/README.md#way-back),
+and the way back of [Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access) without the
+way back of its step 1: `/etc/groundnote` stays on the encrypted disk, as step 1 of this guide put it there.
 
 ## 10. The first rule
 
@@ -418,7 +458,11 @@ docker exec groundnote groundnote extraction status sales
 ```
 
 Expected: the job count under `states` moves to `done`. With nothing there, `journalctl -u groundnote-runner -n 20 --no-pager`
-names the failure; `claim answered 403` is Access or the grant of step 9.4.
+names the failure. The runner logs only the class of the error, since its message may carry the address or a header
+value. `extraction-runner-tick-failed` with `"error":"Error"` means the service or Access answered other than 200:
+Access or the grant of step 9.4. `"error":"TypeError"` means the runner did not reach the address in `GROUNDNOTE_URL=`
+(name, TLS or network) or got a redirect, which it refuses, for example to the Access login page for a refused service
+token ([runner README, Behind Cloudflare Access](../../examples/runner/README.md#behind-cloudflare-access), step 6).
 
 **Approve.** Print the link, open it in a browser, sign in through Cloudflare Access as `anna@example.org`, and approve
 the proposal about the delivery time:
@@ -467,18 +511,19 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
 
 ## Not checked
 
-- The Docker one-off run of `setup files` in step 4 follows the options of the CLI reference, whose own example is a
-  server without Docker; it has not been run against a release image.
 - The container name `http://groundnote:8794` as the service URL of the tunnel follows Docker's and Cloudflare's
   documentation (linked in step 3), not a run of this guide.
 - A host without Docker cannot hand the tunnel a socket or a closed port: the service has no Unix socket for its public
   listener, so [Install without Docker](install-bare-metal.md) leaves the host-port gap that step 3 describes open.
   Use the Docker path for a tunnel until the service can listen on a socket.
-- The whole path has never run from start to end. The expected outputs of steps 7 to 10 (grant lines, the counts of
-  `sources import`, the `extraction status` states, the proposal on the approval page) follow the CLI reference and the
-  code, not a run.
-- The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker`, `containerd` and `groundnote-runner`) and the bind mounts, including `/etc/groundnote`, follow
-  `systemd.unit(5)` and Docker's documentation; none of it was tried across a reboot or a package update. Before the first reboot check that no file lies under the
+- The run of 2026-12-09 had no Cloudflare account and no Claude token. Not run: steps 3 and 6, the Access login of the
+  runner in 9.4 (its files held made-up values, the unit pointed at an address that does not resolve), 9.3, the
+  extraction by `claude` (the job stayed `queued`), the approval page and with it the bundle that `search` should
+  return. Their expected outputs follow the CLI reference and the code, not a run.
+- The start condition of step 1 (`ConditionPathIsMountPoint=` on `docker`, `containerd` and `groundnote-runner`) held
+  across one reboot on 2026-12-09: before unlocking, `systemctl start docker` returned 0, `docker` stayed `inactive`
+  with `ConditionResult=no`, the runner unit was skipped the same way, and nothing lay under the four mount points;
+  after the unlock lines the container came back `healthy`. It was not tried across a package update. Before the first reboot check that no file lies under the
   unmounted `/etc/groundnote` or `/srv/groundnote` (`cd /`, `umount` the directory, `ls -A` it, mount it again with the `mount --bind` line of
   step 1; it prints nothing).
 - `cloudflared` is pinned to the tag `2026.12.0`, the newest version tag on the

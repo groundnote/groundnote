@@ -171,7 +171,8 @@ and any other kind (such as `sqlcipher`) is refused. Background: [Security check
 | Linux, LUKS | Encrypt the partition that holds `/var/lib/groundnote`, for example `cryptsetup luksFormat /dev/<device>`, `cryptsetup open /dev/<device> groundnote`, `mkfs.ext4 /dev/mapper/groundnote`, mount it on `/var/lib/groundnote`. `<device>` is the empty partition; the commands erase it. | Yes: the device or a parent has a `CRYPT-` mapping (or ZFS `encryption` is on). |
 | macOS, FileVault | System Settings, Privacy & Security, FileVault. Check with `fdesetup status`. | Yes, for the boot or data volume (`fdesetup isactive`), or a volume that `diskutil` reports as encrypted. |
 | Windows, BitLocker | Not a documented host for Groundnote. If you run it in a Linux VM on a BitLocker drive, the VM cannot see the host encryption. | No. |
-| Cloud block volume, container, network file system | Encryption set up with the provider. | No (undetectable). |
+| Cloud block volume, network file system | Encryption set up with the provider. | No (undetectable). |
+| Container | The data volume lies on a LUKS disk of the host. | Yes, when `/sys` shows the `CRYPT-` mapping of the device under `/data` (Docker on Linux does). |
 
 Where `doctor` cannot see the encryption, check it yourself and put the day in the config. Renew it at least yearly:
 older than 365 days is a `fail` of the `at-rest` line. `attested_at` is a calendar day, `YYYY-MM-DD`.

@@ -66,8 +66,9 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
    ```
 
    Before you write the date, check that the host disk under Docker's volumes is encrypted
-   ([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). Inside a container `doctor`
-   cannot see it, so it fails `at-rest` without `attested_at`. `<today, YYYY-MM-DD>` is the day you checked, for example
+   ([Install without Docker, Encrypt the disk](install-bare-metal.md#encrypt-the-disk)). `doctor` in the container sees
+   a LUKS (dm-crypt) device under `/data`, also below LVM or RAID, and then reports `ok`; encryption by the provider of
+   a cloud volume it cannot see, and there it fails `at-rest` without `attested_at`. `<today, YYYY-MM-DD>` is the day you checked, for example
    `2026-11-09`. Renew it at least yearly (older than 365 days fails again).
 
    `zone` is an IANA time zone name. `scopes` lists the scopes that may exist; a scope file is only created in step 6.
@@ -117,7 +118,8 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
    ```
 
 7. Copy each key identity to a vault (password manager, offline medium). The identities are in the
-   volume `groundnote-keys`; list them with `docker exec groundnote groundnote key list`.
+   volume `groundnote-keys`; list them with `docker exec groundnote groundnote key list`, which prints no identity.
+   Copy them as in [First hit on a Linux server, step 7](server-first-hour.md#7-scope-keys-and-the-first-grants).
 
    > [!CAUTION]
    > A lost key volume without a second copy makes every backup unreadable. Never store the keys in
@@ -167,9 +169,9 @@ The result: one container behind Cloudflare Access, three volumes, and a nightly
 
 `docker ps` shows the container as `healthy` after about 20 seconds. Before the first nightly run `doctor`
 ends with exit code 3: `backup-age` and `restore-probe` fail until that run has happened. `at-rest` also fails
-until you set `at_rest.attested_at` (step 3): in a container `doctor` cannot see the host's disk encryption.
-After the first run and the attestation `doctor` ends with exit code 0; `at-rest` then stays `warn`, because
-the attestation is your statement, not a measurement.
+until you set `at_rest.attested_at` (step 3), unless `doctor` sees a dm-crypt device under `/data`.
+After the first run and the attestation `doctor` ends with exit code 0; `at-rest` is then `ok` with a dm-crypt device
+under `/data`, otherwise it stays `warn`, because the attestation is your statement, not a measurement.
 
 ## Check
 
