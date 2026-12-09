@@ -298,7 +298,7 @@ age -d groundnote-keys.tar.age | tar -tvf -
 Expected: `keys/instance/<key id>.key` and `keys/scopes/sales/<key id>.key`. Put `groundnote-keys.tar.age` and its
 passphrase into your vault. If you are root only through `sudo`, write `ssh <user>@<server> 'sudo -n docker cp
 groundnote:/keys -'`, without `-t`: a terminal would change the bytes of the tar stream, and without one `sudo` cannot
-ask for a password, so `-n` needs a `sudo` rule without password for that command or a fresh `sudo` timestamp.
+ask for a password, so `-n` needs a `sudo` rule without password for that command.
 Way back: no command removes a scope; on an instance without data, start over as in the way back of
 [CLI, `setup service`](../cli.md).
 
