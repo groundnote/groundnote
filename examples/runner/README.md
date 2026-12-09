@@ -31,10 +31,15 @@ under `dist` and the image's `node_modules` (about 306 MB with the embedder for 
 do not load). The image is pulled by the digest of the release, so the runner is the same build as the service. Way
 back: `sudo rm -r <dir>`.
 
-**Without Docker**, for example on macOS: a checkout of the release tag, built as in step 2 of
-[Install without Docker](../../docs/guide/install-bare-metal.md), but cloned with `git clone --branch "v$GN_VERSION" …`
-instead of `main`. `pnpm build` writes the programs with mode 0644, so make them executable and put
-them into a `bin` of the checkout:
+**Without Docker**, for example on macOS: a checkout of the release tag. First the version:
+
+```sh
+GN_VERSION=0.3.0              # the version of your service: groundnote version
+```
+
+Then build as in step 2 of [Install without Docker](../../docs/guide/install-bare-metal.md), but clone with
+`git clone --branch "v$GN_VERSION" …` instead of `main`. `pnpm build` writes the programs with mode 0644, so make them
+executable and put them into a `bin` of the checkout:
 
 ```sh
 cd /opt/groundnote

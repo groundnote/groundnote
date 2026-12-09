@@ -365,13 +365,14 @@ for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-
 done
 set -o pipefail
 install -d -o root -g root -m 0755 /opt/groundnote-runner /opt/groundnote-runner/bin
+rm -rf /opt/groundnote-runner/app
 docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$(cat /srv/groundnote/image-digest.txt)" -C / -cf - app \
   | tar -xf - -C /opt/groundnote-runner
 chmod 0755 /opt/groundnote-runner/app/dist/extraction/external-main.js \
   /opt/groundnote-runner/app/dist/extraction/judge-external-main.js
-ln -s ../app/dist/extraction/external-main.js /opt/groundnote-runner/bin/groundnote-runner
-ln -s ../app/dist/extraction/judge-external-main.js /opt/groundnote-runner/bin/groundnote-judge-runner
-ln -s ../app/dist/ops/cli.js /opt/groundnote-runner/bin/groundnote
+ln -sfn ../app/dist/extraction/external-main.js /opt/groundnote-runner/bin/groundnote-runner
+ln -sfn ../app/dist/extraction/judge-external-main.js /opt/groundnote-runner/bin/groundnote-judge-runner
+ln -sfn ../app/dist/ops/cli.js /opt/groundnote-runner/bin/groundnote
 npm install --global --prefix /opt/groundnote-runner "@anthropic-ai/claude-code@$CLAUDE_VERSION"
 groupadd --system groundnote-claude
 useradd --system --no-create-home --home-dir /var/lib/groundnote-runner --shell /usr/sbin/nologin \
@@ -383,7 +384,8 @@ ls /opt/groundnote-runner/bin
 
 Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`. The copy under
 `/opt/groundnote-runner/app` is the image's `/app` (about 306 MB with the embedder, which the runners do not load),
-owned by root; `npm` installs only `claude`. A `404` from `curl` means that release lacks the files; take the first that
+owned by root; `npm` installs only `claude`. After the service moves to a new release, run the lines again with the
+new `GN_VERSION` ([runner README, Install](../../examples/runner/README.md#install), step 2). A `404` from `curl` means that release lacks the files; take the first that
 has them. Read the downloaded files before you install them.
 
 **9.3 The subscription token**, by hand only. Run `claude setup-token` on a machine with a browser; it prints the token
