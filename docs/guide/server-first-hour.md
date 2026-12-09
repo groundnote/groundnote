@@ -339,7 +339,7 @@ docker exec groundnote groundnote doctor
 Expected: `doctor` still exits 0. Way back: remove the `memory` block again and `docker restart groundnote`; sources
 that arrive later are then not extracted.
 
-**9.2 Install the runner**, without a checkout and without npm: release 0.3.0 is not published on npm, so the runner
+**9.2 Install the runner**, without a checkout and without npm: Groundnote is not published on npm, so the runner
 comes out of the image of step 2, the same digest as the service. Needs Node.js 22.13 or newer from the distribution or
 NodeSource, not from nvm ([runner README, Install](../../examples/runner/README.md#install), steps 1 to 3 in full). Ubuntu 24.04 and
 Debian 12 ship Node.js 18 (`apt-cache policy nodejs`), which is too old; take NodeSource there
@@ -363,6 +363,7 @@ for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-
   examples/runner/claude-with-token.sh; do
   curl -fsSLO "https://raw.githubusercontent.com/groundnote/groundnote/v$GN_VERSION/$f"
 done
+set -o pipefail
 install -d -o root -g root -m 0755 /opt/groundnote-runner /opt/groundnote-runner/bin
 docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$(cat /srv/groundnote/image-digest.txt)" -C / -cf - app \
   | tar -xf - -C /opt/groundnote-runner
@@ -528,6 +529,9 @@ in the [sources overview](connectors/README.md); connect Claude, Cursor or VS Co
 - A host without Docker cannot hand the tunnel a socket or a closed port: the service has no Unix socket for its public
   listener, so [Install without Docker](install-bare-metal.md) leaves the host-port gap that step 3 describes open.
   Use the Docker path for a tunnel until the service can listen on a socket.
+- The runner from the image in 9.2 (in place of the npm package of the run) was checked in a fresh Ubuntu 24.04
+  container, not on the server: `--help` of both runners, `groundnote version` and one tick that claimed a job. The
+  units of 9.5 with this layout have not run under systemd; their paths are the same as in the run.
 - The run of 2026-12-09 had no Cloudflare account and no Claude token. Not run: steps 3 and 6, the Access login of the
   runner in 9.4 (its files held made-up values, the unit pointed at an address that does not resolve), 9.3, the
   extraction by `claude` (the job stayed `queued`), the approval page and with it the bundle that `search` should

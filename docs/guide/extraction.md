@@ -130,8 +130,8 @@ Anthropic's Message Batches API at half the price. Fresh source versions still t
   `{"name": "sales", "providers_allowed": ["anthropic"]}`.
 - A decision on data terms (see the warning above).
 - For `internal`: an Anthropic API key. For `external`: a machine with the `claude` command line tool signed in
-  to a subscription, Node.js 22.13 or newer, and the runner `groundnote-runner`. Release 0.3.0 is not published on
-  npm: the runner comes out of the release image or from a checkout of the tag
+  to a subscription, Node.js 22.13 or newer, and the runner `groundnote-runner`. Groundnote is not published on npm:
+  the runner comes out of the release image or from a checkout of the tag
   ([runner README, Installation](../../examples/runner/README.md#installation)).
 
 ## Steps
@@ -215,9 +215,9 @@ refuses the start.
    ```
 
 4. On the runner machine, install the runner as in
-   [runner README, Installation](../../examples/runner/README.md#installation): on Linux out of the release image into a
-   directory of the runner user, elsewhere from a checkout of the tag. Put its `bin` on `PATH` (also in the user's
-   `~/.profile`, and in the service's `PATH`), then:
+   [runner README, Installation](../../examples/runner/README.md#installation): an administrator installs it, on Linux
+   out of the release image, elsewhere from a checkout of the tag; the user that runs it needs no Docker. Put its
+   `bin` on that user's `PATH` (also in its `~/.profile`, and in the scheduler's `PATH`), then:
 
    ```sh
    groundnote-runner --help

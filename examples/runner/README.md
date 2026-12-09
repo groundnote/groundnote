@@ -2,33 +2,51 @@
 
 ## Installation
 
-Release 0.3.0 is not published on npm (`npm install groundnote` answers `404`). The runners are in the release image
-on ghcr.io, the one the service runs; that is the way on Linux.
+Groundnote is not published on npm (`npm install groundnote` answers `404`). The runners are in the release image on
+ghcr.io, the one the service runs; that is the way on Linux. Either way, the runner's own user only reads and runs the
+files: an administrator installs them, and that user never joins the group `docker`, which is as good as root, since
+it hands `claude` text from other people's mails.
 
-**Linux with Docker**, with Node.js 22.13 or newer and the `claude` command line tool, no checkout and no build.
-`<dir>` is a directory that only its owner may write; on a server it is `/opt/groundnote-runner`, as in [Install](#install):
+**Linux with Docker**, with Node.js 22.13 or newer and the `claude` command line tool, no checkout and no build. Run it
+as an administrator with `sudo`; `<dir>` is a directory that only root may write, on a server `/opt/groundnote-runner`
+as in [Install](#install). The same lines update the runner after the service moves to a new release: set
+`GN_VERSION`, run them again.
 
 ```sh
-GN_DIGEST="$(curl -fsSL https://github.com/groundnote/groundnote/releases/download/v0.3.0/image-digest.txt)"
-mkdir -p <dir>/bin
-docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$GN_DIGEST" -C / -cf - app | tar -xf - -C <dir>
-chmod 0755 <dir>/app/dist/extraction/external-main.js <dir>/app/dist/extraction/judge-external-main.js
-ln -s ../app/dist/extraction/external-main.js <dir>/bin/groundnote-runner
-ln -s ../app/dist/extraction/judge-external-main.js <dir>/bin/groundnote-judge-runner
+set -o pipefail
+GN_VERSION=0.3.0              # the version of your service: groundnote version
+GN_DIGEST="$(curl -fsSL "https://github.com/groundnote/groundnote/releases/download/v$GN_VERSION/image-digest.txt")"
+sudo install -d -o root -g root -m 0755 <dir> <dir>/bin
+sudo rm -rf <dir>/app
+sudo docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$GN_DIGEST" -C / -cf - app | sudo tar -xf - -C <dir>
+sudo chmod 0755 <dir>/app/dist/extraction/external-main.js <dir>/app/dist/extraction/judge-external-main.js
+sudo ln -sfn ../app/dist/extraction/external-main.js <dir>/bin/groundnote-runner
+sudo ln -sfn ../app/dist/extraction/judge-external-main.js <dir>/bin/groundnote-judge-runner
 <dir>/bin/groundnote-runner --help
 <dir>/bin/groundnote-judge-runner --help
 ```
 
-Each prints one line starting with `usage:` and exits 0. `<dir>/app` is the image's `/app`: the programs under `dist`
-and the image's `node_modules` (about 306 MB with the embedder for search stages b and c, which the runners do not load).
-The image is pulled by the digest of the release, so the runner is the same build as the service. Way back:
-`rm -r <dir>`.
+Each prints one line starting with `usage:` and exits 0. `<dir>/app` is the image's `/app`, owned by root: the programs
+under `dist` and the image's `node_modules` (about 306 MB with the embedder for search stages b and c, which the runners
+do not load). The image is pulled by the digest of the release, so the runner is the same build as the service. Way
+back: `sudo rm -r <dir>`.
 
-**Without Docker**, for example on macOS: a checkout of the release tag, built as in
-[Install without Docker](../../docs/guide/install-bare-metal.md) step 2 (`git clone --branch v0.3.0 …`,
-`pnpm install --frozen-lockfile`, `pnpm build`). `pnpm build` writes the same programs to
-`dist/extraction/external-main.js` and `dist/extraction/judge-external-main.js`; `run.sh` and `judge.sh` in this
-directory start them from `GROUNDNOTE_HOME` (default `/opt/groundnote`), as does `launchd.plist`.
+**Without Docker**, for example on macOS: a checkout of the release tag, built as in step 2 of
+[Install without Docker](../../docs/guide/install-bare-metal.md), but cloned with `git clone --branch "v$GN_VERSION" …`
+instead of `main`. `pnpm build` writes the programs with mode 0644, so make them executable and put
+them into a `bin` of the checkout:
+
+```sh
+cd /opt/groundnote
+chmod 0755 dist/extraction/external-main.js dist/extraction/judge-external-main.js
+mkdir -p bin
+ln -sfn ../dist/extraction/external-main.js bin/groundnote-runner
+ln -sfn ../dist/extraction/judge-external-main.js bin/groundnote-judge-runner
+bin/groundnote-runner --help
+```
+
+`run.sh` and `judge.sh` in this directory start the same programs from `GROUNDNOTE_HOME` (default `/opt/groundnote`),
+as does `launchd.plist`. This way was not run on macOS.
 
 ## Extraction runner
 
@@ -124,7 +142,8 @@ token of its own in place of the grant token ([Behind Cloudflare Access](#behind
 Debian or Ubuntu with systemd 250 or newer (`LoadCredential=` needs 247, `ProcSubset=pid` together with
 `ProtectKernelTunables=yes` and `ProtectKernelLogs=yes` 250,
 [systemd NEWS](https://github.com/systemd/systemd/blob/main/NEWS), retrieved 2026-12-04) and Node.js 22.13 or newer from the distribution or NodeSource (not from nvm:
-the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. Replace `sales` by your scopes and
+the units hide `/home` and `/root`), as a user with `sudo`, without a checkout, with Docker and the release image of the
+service on the same host (step 2 reads the runners out of it). Replace `sales` by your scopes and
 `https://groundnote.example.org` by your address.
 
 1. Versions and the files of the units, from the release tag of your service. Release tags `v*` cannot be moved or
@@ -145,26 +164,30 @@ the units hide `/home` and `/root`), as a user with `sudo`, without a checkout. 
    Expected: the five files. `curl: (22) … 404` means that tag does not have them yet; take the first release that does.
 
 2. The runners and `claude` in their own prefix, so that their `groundnote` command never shadows the CLI of
-   the service in `/usr/local/bin`. Release 0.3.0 is not on npm: the runners come out of the release image of the
+   the service in `/usr/local/bin`. Groundnote is not on npm: the runners come out of the release image of the
    service (`image-digest.txt` of the release, as in [Install with Docker](../../docs/guide/install-docker.md) step 1),
    `claude` from npm:
 
    ```sh
+   set -o pipefail
    GN_DIGEST="$(curl -fsSL "https://github.com/groundnote/groundnote/releases/download/v$GN_VERSION/image-digest.txt")"
    sudo install -d -o root -g root -m 0755 /opt/groundnote-runner /opt/groundnote-runner/bin
+   sudo rm -rf /opt/groundnote-runner/app
    sudo docker run --rm --entrypoint tar "ghcr.io/groundnote/groundnote@$GN_DIGEST" -C / -cf - app \
      | sudo tar -xf - -C /opt/groundnote-runner
    sudo chmod 0755 /opt/groundnote-runner/app/dist/extraction/external-main.js \
      /opt/groundnote-runner/app/dist/extraction/judge-external-main.js
-   sudo ln -s ../app/dist/extraction/external-main.js /opt/groundnote-runner/bin/groundnote-runner
-   sudo ln -s ../app/dist/extraction/judge-external-main.js /opt/groundnote-runner/bin/groundnote-judge-runner
-   sudo ln -s ../app/dist/ops/cli.js /opt/groundnote-runner/bin/groundnote
+   sudo ln -sfn ../app/dist/extraction/external-main.js /opt/groundnote-runner/bin/groundnote-runner
+   sudo ln -sfn ../app/dist/extraction/judge-external-main.js /opt/groundnote-runner/bin/groundnote-judge-runner
+   sudo ln -sfn ../app/dist/ops/cli.js /opt/groundnote-runner/bin/groundnote
    sudo npm install --global --prefix /opt/groundnote-runner "@anthropic-ai/claude-code@$CLAUDE_VERSION"
    ls /opt/groundnote-runner/bin
    ```
 
-   Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`. A server without Docker builds the
-   runners from a checkout of the tag instead ([Installation](#installation)).
+   Expected: `claude`, `groundnote`, `groundnote-judge-runner`, `groundnote-runner`. After the service moves to a new
+   release, run step 1 and this step again with the new `GN_VERSION`. A server without Docker builds the runners from a
+   checkout of the tag instead and links its `bin/groundnote-runner` and `bin/groundnote-judge-runner`
+   ([Installation](#installation)) into `/opt/groundnote-runner/bin`.
 
 3. The group, the users and the start script, in the directory of step 1:
 
