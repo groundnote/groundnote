@@ -8,14 +8,19 @@ const Some = z.number().int().positive();
 /**
  * Why a held duplicate is out of the measurement's duplicates (D481): what its head is, and the first reason; `unchecked`
  * where `SAME_HEADS` left a head unread or `HEAD_CLASSIFICATIONS` one unclassified and no other was fit. The bound
- * `SIMILAR_CANDIDATES` is no reason here, it counts in `truncated`.
+ * `SIMILAR_CANDIDATES` is no reason here, it counts in `truncated`. `same|pair` and `same|kept-original` are the standing
+ * policy's own (D480): only `same` is what it discards.
  */
 export const DUPLICATE_EXCLUSIONS = [
   "none|conflict-pattern", "none|no-original", "none|unread",
-  "same|commitment-due", "same|person-ask", "same|open-conflict", "same|foreign-original", "same|held-original", "same|unchecked",
+  "same|commitment-due", "same|person-ask", "same|open-conflict", "same|pair", "same|foreign-original", "same|held-original", "same|kept-original", "same|unchecked",
   "similar|commitment-due", "similar|person-ask", "similar|open-conflict", "similar|foreign-original", "similar|held-original", "similar|unchecked",
 ] as const;
 export type DuplicateExclusion = (typeof DUPLICATE_EXCLUSIONS)[number];
+
+/** Why a proposal with `volume` is out of `volume.first` and `volume.any` (D481, D480): a person's say, a debt, a replacement, rejections behind it. */
+export const VOLUME_EXCLUSIONS = ["commitment-due", "person-ask", "supersedes", "kept-original"] as const;
+export type VolumeExclusion = (typeof VOLUME_EXCLUSIONS)[number];
 
 /** The counters of `held_duplicates` (D481); numbers under fixed keys only. */
 export const HeldDuplicates = z
@@ -25,7 +30,7 @@ export const HeldDuplicates = z
     excluded: z.partialRecord(z.enum(DUPLICATE_EXCLUSIONS), Some),
     /** Held duplicates without an equal head whose search for a similar one had more heads than it reads; counted above too. */
     truncated: Count,
-    volume: z.object({ first: Count, any: Count, excluded: z.partialRecord(z.enum(["commitment-due", "person-ask"]), Some) }).strict(),
+    volume: z.object({ first: Count, any: Count, excluded: z.partialRecord(z.enum(VOLUME_EXCLUSIONS), Some) }).strict(),
     union: z.object({ same_or_volume_first: Count, same_or_volume_any: Count, duplicate_or_volume_first: Count, duplicate_or_volume_any: Count }).strict(),
   })
   .strict();

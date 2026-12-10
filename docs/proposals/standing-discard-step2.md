@@ -1,6 +1,6 @@
 # Standing discard policy to main: the cut into PRs
 
-Status: S1 built (#555), S2 to S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+Status: S1 built (#555), S2 built, S3 to S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
