@@ -55,7 +55,7 @@ interface StatementGroup {
  */
 interface StatementIndex {
   same: ReadonlyMap<string, StatementGroup>;
-  pairs: ReadonlyMap<string, readonly string[]> | null;
+  pairs: ReadonlyMap<string, ReadonlySet<string>> | null;
 }
 
 /**
@@ -123,7 +123,7 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
     .prepare(`SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`)
     .all(today, today, today) as Head[];
   const same = new Map<string, StatementGroup>();
-  const pairs = trustGroundsOf(page.context.approval, page.scope).includes("two-sources") ? new Map<string, string[]>() : null;
+  const pairs = trustGroundsOf(page.context.approval, page.scope).includes("two-sources") ? new Map<string, Set<string>>() : null;
   for (const row of rows) {
     if (!isOpenWhereStated(row)) continue;
     const key = keyOf(page.scope, row);
@@ -134,7 +134,9 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
     else group.open.set(row.rule_id, row.seq);
     if (pairs === null || row.status !== "proposed" || !row.source_id.startsWith("mail:")) continue;
     const pairKey = statementKey(row.kind, requestOf(page.scope, row));
-    if (pairKey !== null) pairs.set(pairKey, [...(pairs.get(pairKey) ?? []), row.source_id]);
+    if (pairKey === null) continue;
+    const sources = pairs.get(pairKey) ?? new Set<string>();
+    pairs.set(pairKey, sources.add(row.source_id));
   }
   return { same, pairs };
 }
@@ -196,13 +198,21 @@ function similarHeads(db: Db, row: Head, page: DuplicatePage): { heads: readonly
  * Whether `row` and another open proposal may still become a pair of the ground `two-sources` (architecture.md §17.4),
  * which a discard of `row` would end for good: the ground is on, both come from mails of no common thread and say the
  * same by the ground's own key, the other older or younger. What else the pair needs (the judge's answer, a sighting in
- * Sent, independence) can come later, so it is not read here. One query a proposal, however many partners.
+ * Sent, independence) can come later, so it is not read here. One query a proposal over at most {@link SAME_HEADS} other
+ * sources; where more say it, the bound fails closed: it counts as a pair and is never discarded (security review of S2).
  */
 function mayBePair(db: Db, row: Head, page: DuplicatePage): boolean {
   const { pairs } = indexOf(db, page);
   if (pairs === null || !row.source_id.startsWith("mail:")) return false;
   const key = statementKey(row.kind, requestOf(page.scope, row));
-  const others = key === null ? [] : [...new Set(pairs.get(key))].filter((source) => source !== row.source_id);
+  const sources = key === null ? undefined : pairs.get(key);
+  if (sources === undefined) return false;
+  const others: string[] = [];
+  for (const source of sources) {
+    if (source === row.source_id) continue;
+    if (others.length === SAME_HEADS) return true;
+    others.push(source);
+  }
   if (others.length === 0) return false;
   return (
     db

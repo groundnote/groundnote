@@ -638,6 +638,22 @@ describe("the standing policy's own exclusions in the measurement (D480, S2)", (
     expect(countedWith(one, row(one, filed(one)), PAIRED)).toEqual({ ...noDuplicates(), same: { confirmed: 0, open: 1 }, union: UNION });
   });
 
+  it("same|pair fails closed: more other sources than SAME_HEADS count as a pair, unread", () => {
+    const held = { exceptions: ["contradiction"], patterns: ["contra-duplicate"] } satisfies Partial<Classification>;
+    for (const [others, expected] of [
+      [SAME_HEADS, { ...noDuplicates(), same: { confirmed: 0, open: 1 }, union: UNION }],
+      [SAME_HEADS + 1, { ...noDuplicates(), excluded: { "same|pair": 1 } }],
+    ] as const) {
+      const db = scope();
+      for (let i = 0; i < others; i += 1) {
+        const id = `mail:<faden-${String(i)}@example.org>`;
+        storeIn(db, id, "mail:<root@example.org>");
+        addRule(db, { status: "proposed", statement: STATEMENT, sourceId: id, quote: LINE, timestampS: null });
+      }
+      expect(countedWith(db, row(db, filed(db)), PAIRED, held), String(others)).toEqual(expected);
+    }
+  });
+
   it("same|kept-original: a proposal others were rejected behind repeats only a confirmed rule", () => {
     const db = scope();
     const first = filed(db);

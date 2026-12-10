@@ -210,7 +210,8 @@ duplicate holds it), `unchecked` (no head read was fit and a bound left one unre
 `SAME_HEADS`, or the 400 open heads a page classifies at most, `HEAD_CLASSIFICATIONS`, `same` and `similar` together; never
 counted as `same` or `similar`); after `same|` alone, for the standing policy (17.8): `pair` (after `open-conflict`: the
 scope trusts `two-sources` and an open proposal of another mail of no common thread says the same by the key of D437, older
-or younger, so a discard could end a pair, architecture.md §17.4) and `kept-original` (proposals were rejected behind this
+or younger, so a discard could end a pair, architecture.md §17.4; more than 50 such sources count as a pair unread,
+`SAME_HEADS`) and `kept-original` (proposals were rejected behind this
 one and the only original read is open). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
 `commitment-due`, `person-ask`, `supersedes` (it replaces another) and `kept-original` (`volume.excluded`, first reason in
 this order). `union` counts each proposal once over both, for `same` alone or
