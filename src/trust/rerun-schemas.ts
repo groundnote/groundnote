@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef, ScopeName } from "../domain/schemas.js";
+import { STANDING_HITS } from "./standing-discard.js";
 
 const Count = z.number().int().nonnegative();
 const Some = z.number().int().positive();
@@ -132,6 +133,20 @@ export const ApprovalRerunAnswer = z
      * proposal of either once; `duplicate` is `same` or `similar`.
      */
     held_duplicates: HeldDuplicates,
+    /**
+     * D480, a real run: per hit, the held proposals the standing discard policy rejected. They count in no `held*` counter
+     * above; those count what stays held.
+     */
+    discarded: z.partialRecord(z.enum(STANDING_HITS), z.number().int().positive()),
+    /** D480, a dry run under an active policy: per hit, what the real run would reject (limit and attester read as there). */
+    would_discard: z.partialRecord(z.enum(STANDING_HITS), z.number().int().positive()),
+    /**
+     * D480, without an active policy, measured in a dry and a real run alike: per hit, what an attestation naming both would
+     * reject, a proposal matching both under `duplicate`; without the daily limit and the attester. Still counted as held.
+     */
+    would_discard_unattested: z.partialRecord(z.enum(STANDING_HITS), z.number().int().positive()),
+    /** D480: matches the policy left held, per reason: the scope's daily limit, an inactive attester, a trigger's refusal. */
+    discard_held: z.partialRecord(z.enum(["daily-limit", "attester-inactive", "refused"]), z.number().int().positive()),
     /** More open proposals than one run reads: the `after` of the next run, else null. */
     next_after: z.number().int().positive().nullable(),
   })

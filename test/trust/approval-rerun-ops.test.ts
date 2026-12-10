@@ -38,6 +38,10 @@ const ANSWER: ApprovalRerunAnswer = {
     volume: { first: 0, any: 1, excluded: { "person-ask": 1 } },
     union: { same_or_volume_first: 1, same_or_volume_any: 2, duplicate_or_volume_first: 1, duplicate_or_volume_any: 2 },
   },
+  discarded: { duplicate: 2 },
+  would_discard: {},
+  would_discard_unattested: {},
+  discard_held: { refused: 1 },
   next_after: null,
 };
 
@@ -119,12 +123,20 @@ describe("POST /ops/approval/:scope/rerun and groundnote approval rerun (D455)",
     expect(await runCommand(["approval", "rerun", "acme"], human.io, () => human.ops)).toBe(EXIT.ok);
     expect(human.err()).toBe("run 4: 3 open proposals read, 1 adopted\n");
     expect(human.out()).toBe(
-      "adopted rule/acme-0001@3\nby mode-autonomous: 1\nheld 2: mode-hold:due\nnow held 1: exception uncertain\nnow held 1: no exception\nnow held 1: pattern digit-run\nnow held 1: doubt site digit-run|mail|N|window\n" +
+      "adopted rule/acme-0001@3\nby mode-autonomous: 1\nheld 2: mode-hold:due\ndiscarded 2: duplicate\ndiscard halted 1: refused\nnow held 1: exception uncertain\nnow held 1: no exception\nnow held 1: pattern digit-run\nnow held 1: doubt site digit-run|mail|N|window\n" +
         "now held 1: exceptions uncertain\nnow held 1: digit-run rule window16\nnow held 1: digit-run field N|near\n" +
         "measured 1: duplicate same|confirmed\nmeasured 1: duplicate excluded similar|foreign-original\nmeasured 1: duplicate truncated\nmeasured 1: volume any\nmeasured 1: volume excluded person-ask\n" +
         "measured 1: union same_or_volume_first\nmeasured 2: union same_or_volume_any\nmeasured 1: union duplicate_or_volume_first\nmeasured 2: union duplicate_or_volume_any\n" +
         "r18 candidate (measured, not applied): 1 would lose digit-run, 1 of them no exception left\n",
     );
+  });
+
+  it("D480: a dry run names what the policy would discard, and apart what an attestation would", async () => {
+    const dry = { ...ANSWER, run: null, dry_run: true, discarded: {}, discard_held: {}, would_discard: { duplicate: 3 }, would_discard_unattested: { volume: 4 } };
+    const { f } = setup(dry);
+    const human = cli(f);
+    expect(await runCommand(["approval", "rerun", "acme", "--dry-run"], human.io, () => human.ops)).toBe(EXIT.ok);
+    expect(human.out()).toContain("held 2: mode-hold:due\nwould discard 3: duplicate\nwould discard once attested 4: volume\nnow held");
   });
 
   it("--dry-run asks for a dry run and says nothing was stored; --after is passed on and the next start named", async () => {

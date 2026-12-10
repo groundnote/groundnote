@@ -13,6 +13,7 @@ import { classifyRead, withKeptExceptions, type Classification, type ClassifiedR
 import { independence, recordIndependence, type IndependenceBasis } from "./independence.js";
 import { groundOf, insertClassification, resolveWithLimit, type IntakeContext, type ResolveNotes } from "./intake.js";
 import type { GroundAnswer, Resolution } from "./resolve.js";
+import type { RerunDiscard } from "./standing-match.js";
 
 /** Proposals one rerun reads at most; `next_after` names where the next run starts. */
 export const TRUST_RERUN_LIMIT = 200;
@@ -151,8 +152,12 @@ export interface StepAdoption {
  * `classified`: the classification under the current ruleset that decided the hold, as this step computed it and never
  * stored (way B of #404, D464), with the request and the source facts it read (D466): the proposal's own, or the pair's
  * with the partner excluded where `two-sources` held, which may be the partner's; absent where the proposal was no longer open.
+ * `discard`: what the standing discard policy did with the hold (D480), only where the step's `otherwise` held it on the
+ * proposal's own classification.
  */
-export type RerunOutcome = { ref: string; adoption: StepAdoption; reasons?: never; classified?: never } | { ref: null; reasons: string[]; classified?: ClassifiedRead };
+export type RerunOutcome =
+  | { ref: string; adoption: StepAdoption; reasons?: never; classified?: never; discard?: never }
+  | { ref: null; reasons: string[]; classified?: ClassifiedRead; discard?: RerunDiscard };
 
 /** Reason of the proposed copy a later classification writes: the trust follow-up's (0062) or the approval rerun's (0066). */
 export type CopyReason = "trust-refresh:reclassify" | "policy-rerun:reclassify";

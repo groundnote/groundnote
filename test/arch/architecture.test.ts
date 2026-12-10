@@ -192,6 +192,13 @@ describe("architecture", () => {
     expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(apply);
     expect(files.filter((file) => (graph.get(file) ?? []).includes(apply))).toEqual(["src/main.ts"]);
     expect(files.filter((file) => (graph.get(file) ?? []).includes(attest)).sort()).toEqual(["src/approval/discard-routes.ts", "src/main.ts"]);
+    // D480: the standing policy is wired in src/main.ts alone, never reachable from MCP or the HTTP API.
+    const standing = "src/decision/standing-discard.ts";
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(standing))).toEqual(["src/main.ts"]);
+    expect(closure(graph, files.filter(isMcp))).not.toContain(standing);
+    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(standing);
+    expect(graph.get(standing) ?? []).toContain("src/decision/decide.ts");
+    expect(filesContaining(/\badopt\(/).filter((file) => file === standing || file === "src/decision/policy/standing-match.ts")).toEqual([]);
     // The apply rejects through decide() as the attesting person; it never adopts (invariant 12).
     expect(graph.get(apply) ?? []).toContain("src/decision/decide.ts");
     expect(filesContaining(/\badopt\(/).filter((file) => file === apply || file === attest || file === "src/decision/policy/discard-match.ts")).toEqual([]);
@@ -311,7 +318,7 @@ describe("architecture", () => {
     // §17.6 V3c: so does rule_attest, after the person's own answer in the client (AT1).
     const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
     // D465: the composition root wires the discard policy (its attestation and its apply) and nothing else of the person path.
-    expect((graph.get("src/main.ts") ?? []).filter(isPersonPath).sort()).toEqual(["src/decision/discard-apply.ts", "src/decision/discard-attest.ts"]);
+    expect((graph.get("src/main.ts") ?? []).filter(isPersonPath).sort()).toEqual(["src/decision/discard-apply.ts", "src/decision/discard-attest.ts", "src/decision/standing-discard.ts"]);
     expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file) && file !== "src/main.ts")).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
     for (const attester of ["src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]) {
@@ -351,11 +358,18 @@ describe("architecture", () => {
       // D465: the discard policy's attestation and apply read its matching, a reader of the classification.
       "src/decision/discard-attest.ts",
       "src/decision/discard-apply.ts",
+      // D480: the standing policy's writer reads its matching and the classification it is handed.
+      "src/decision/standing-discard.ts",
     ]);
     const importers = files.filter((file) => !isPolicy(file) && (graph.get(file) ?? []).some(isPolicy));
     for (const discard of ["src/decision/discard-attest.ts", "src/decision/discard-apply.ts"]) {
       expect((graph.get(discard) ?? []).filter(isPolicy), discard).toEqual(["src/decision/policy/discard-match.ts"]);
     }
+    expect((graph.get("src/decision/standing-discard.ts") ?? []).filter(isPolicy).sort()).toEqual([
+      "src/decision/policy/classify.ts",
+      "src/decision/policy/duplicate-original.ts",
+      "src/decision/policy/standing-match.ts",
+    ]);
     // Structure's classifier reuses the pure secret scan only (AT1c); D434 (16.8 "note scanned"): the note of a sealed
     // operation passes the same scan, so `src/sealed/operations.ts` may reach `secrets.ts` and its ruleset, nothing else.
     const sealedOperations = "src/sealed/operations.ts";
@@ -519,7 +533,12 @@ describe("architecture", () => {
     for (const table of ["discard_policy_run", "discard_policy_rejection"]) {
       expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([discardApply]);
     }
-    for (const writer of [discardAttest, discardApply, "src/decision/policy/discard-match.ts"]) {
+    // D480: the standing policy, its revocation and its journal have one writer, which rejects through decide() too.
+    const standing = "src/decision/standing-discard.ts";
+    for (const table of ["standing_discard_policy", "standing_discard_revocation", "standing_discard_rejection"]) {
+      expect(filesContaining(changerOf(table)).filter((file) => !isMigration(file)), table).toEqual([standing]);
+    }
+    for (const writer of [discardAttest, discardApply, standing, "src/decision/policy/discard-match.ts", "src/decision/policy/standing-match.ts"]) {
       expect(filesContaining(writerOf("decision")), writer).not.toContain(writer);
       expect(filesContaining(writerOf("rule_version")), writer).not.toContain(writer);
     }

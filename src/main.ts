@@ -20,6 +20,7 @@ import { drawSample, releaseBrake } from "./decision/policy/sample.js";
 import { judgeStatus } from "./decision/policy/sample-judge.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
 import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
+import { standingDiscarder } from "./decision/standing-discard.js";
 import { personStillDecides } from "./auth/scope-check.js";
 import type { DiscardOps, OpsDeps } from "./ops/app.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
@@ -429,6 +430,12 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     ops,
     agentEmails: new Set([...agentEmailsOf(config), ...agentApplicationEmails(authSettings(env, config, keys))]),
   };
+  // D480: the standing discard policy, as the person who attested it while their grant still decides in the scope.
+  const standingDiscard = standingDiscarder({
+    lexical,
+    approval: config.approval,
+    attesterActive: (grant, on) => personStillDecides(ops.listGrants(), grant, on, now(), discardWiring.agentEmails),
+  });
   let opsListener;
   try {
     const opsApp = createOpsApp({
@@ -451,7 +458,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         publicUrl: config.public_url,
         agentApplicationEmails: agentApplicationEmails(authSettings(env, config, keys)),
         rerun: (db, scope, after) => rerunTrust(db, scope, followContext(), after),
-        approvalRerun: (db, scope, request) => rerunApproval(db, scope, followContext(), { ...request, startedBy: "ops" }),
+        approvalRerun: (db, scope, request) => rerunApproval(db, scope, { ...followContext(), discard: standingDiscard }, { ...request, startedBy: "ops" }),
         approvalRejudge: rejudgeOps(config, memory, ops, now),
         releaseBrake,
         agentEmails: agentEmailsOf(config),

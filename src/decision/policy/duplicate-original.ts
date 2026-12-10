@@ -21,8 +21,8 @@ import { classifyRow, SOURCE_NOT_REDACTED, TRUST_RERUN_LIMIT, type PairReading }
  *
  * What it assumes of its caller, as the approval rerun does it: `row` is a proposal of `FOLLOWED` (`trust-refresh.ts`:
  * open, never decided, not waiting for the judge), so a person's decision and the judge's wait are not read again here;
- * and `volume` counts only as the first exception, which `volumeExclusion` leaves to the caller (E-046). A writer (S3, S4)
- * hands in only such rows and checks the first exception itself.
+ * and `volume` counts only as the first exception, which `volumeExclusion` leaves to the caller (E-046). The writer's
+ * matcher (`standing-match.ts`) reads `FOLLOWED` again and checks the first exception itself.
  */
 
 /**
@@ -258,13 +258,22 @@ export type DuplicateVerdict = DuplicateOutcome & { truncated?: boolean };
 
 /** One held proposal whose patterns name `contra-duplicate`: what it repeats, or the first reason that keeps it out. */
 export function duplicateOriginal(db: Db, row: Head, classification: Classification, page: DuplicatePage): DuplicateVerdict {
-  const patterns = new Set(classification.patterns);
-  if (row.supersedes !== null || CONFLICTS.some((c) => patterns.has(c))) return { excluded: "none|conflict-pattern" };
-  const equal = sameHeads(db, row, page);
-  if (equal.heads.length > 0 || equal.unread) return originalOf(db, row, classification, "same", equal, page);
+  const same = sameOriginal(db, row, classification, page);
+  if (same !== null) return same;
   const { heads, truncated } = similarHeads(db, row, page);
   if (heads.length === 0) return { excluded: "none|no-original", truncated };
   return { ...originalOf(db, row, classification, "similar", { heads, unread: false }, page), truncated };
+}
+
+/**
+ * The first half of {@link duplicateOriginal}, all a writer needs, since the policy drops only `same` (§17.8 point 1): the
+ * verdict where a head says the same, else null without the search for a similar one, which costs a search per proposal.
+ */
+export function sameOriginal(db: Db, row: Head, classification: Classification, page: DuplicatePage): DuplicateOutcome | null {
+  const patterns = new Set(classification.patterns);
+  if (row.supersedes !== null || CONFLICTS.some((c) => patterns.has(c))) return { excluded: "none|conflict-pattern" };
+  const equal = sameHeads(db, row, page);
+  return equal.heads.length > 0 || equal.unread ? originalOf(db, row, classification, "same", equal, page) : null;
 }
 
 /**
