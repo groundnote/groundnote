@@ -5,11 +5,14 @@ import { sourceKindOf } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
 import type { Classification, ClassifiedRead, DoubtId } from "./classify.js";
-import { countDuplicates, duplicatePage, noDuplicates } from "./duplicate-measure.js";
+import { countDuplicates, measured, noDuplicates } from "./duplicate-measure.js";
+import { duplicatePage, type DuplicatePage, type Head } from "./duplicate-original.js";
 import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys, type DoubtSites } from "./doubt-sites.js";
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
+import { activeStandingPolicy, STANDING_HITS } from "../../trust/standing-discard.js";
+import { standingMatch, type RerunDiscard, type StandingDiscard } from "./standing-match.js";
 import { adoptOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
 
 /** The reason of the rerun's proposed copies (scope 0066); only this file names it outside the migrations. */
@@ -20,6 +23,9 @@ export interface ApprovalRerunRequest {
   dryRun: boolean;
   startedBy: "ops" | "tick";
 }
+
+/** The rerun's settings, and the standing discard policy's writer (D480), handed in by `src/main.ts` alone. */
+export type ApprovalRerunContext = TrustRerunContext & { discard?: StandingDiscard };
 
 const SILENT: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -38,7 +44,7 @@ class DryRunDone extends Error {
  * `adopt()` and the run's `approval_rerun_adoption` row. A dry run reads the same page in one transaction and rolls it
  * back, the process log silent, so its answer is what the real run of the page would adopt.
  */
-export function rerunApproval(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
+export function rerunApproval(db: Db, scope: string, context: ApprovalRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
   if (!request.dryRun) return page(db, scope, context, request);
   try {
     db.transaction(() => {
@@ -56,7 +62,7 @@ export function rerunApproval(db: Db, scope: string, context: TrustRerunContext,
   throw new Error("dry run ended without an answer");
 }
 
-function page(db: Db, scope: string, context: TrustRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
+function page(db: Db, scope: string, context: ApprovalRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
   const { mode } = effectivePolicy({ approval: context.approval }, scope);
   const run = request.dryRun ? null : startRun(db, request, mode, context.now);
   const answer: ApprovalRerunAnswer = {
@@ -76,6 +82,10 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     held_digit_runs: { by_trigger: {}, by_field: {} },
     digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 },
     held_duplicates: noDuplicates(),
+    discarded: {},
+    would_discard: {},
+    would_discard_unattested: {},
+    discard_held: {},
     next_after: null,
   };
   const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
@@ -101,7 +111,7 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
     },
     readBrake: () => (brake ??= brakeOf(db, context.now, context.agentEmails)),
   };
-  const step = byMode(db, scope, context, notes);
+  const step = byMode(db, scope, context, notes, duplicates);
   for (const row of read) {
     answer.examined += 1;
     const outcome = db.transaction(() => {
@@ -109,6 +119,7 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
       if (done.ref !== null && run !== null) recordAdoption(db, run, done.adoption);
       return done;
     })();
+    if (outcome.ref === null && outcome.discard !== undefined && countDiscard(answer, outcome.discard, request.dryRun)) continue;
     if (outcome.ref === null) {
       // One id each: the resolution's basis, a person's dismissal, or `not-open` for a proposal adopted earlier in the page.
       const [reason] = outcome.reasons;
@@ -127,6 +138,8 @@ function page(db: Db, scope: string, context: TrustRerunContext, request: Approv
   }
   if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
   if (braked.brake !== null) context.log.info("approval-brake", { scope, ...braked.brake });
+  // A halt of the standing discard policy is never silent: one line a run, the answer counts it per reason.
+  if (Object.keys(answer.discard_held).length > 0) context.log.warn("standing-discard-held", { scope, ...answer.discard_held });
   return answer;
 }
 
@@ -219,19 +232,49 @@ function countDigitRuns(sites: DoubtSites, classification: Classification, answe
  * engaged sample brake and the daily limit hold the proposal; a person's dismissed ask of any version stops it for good,
  * also after a newer source version, which lifts it for the grounds only (§17.3 1a).
  */
-function byMode(db: Db, scope: string, context: TrustRerunContext, notes: ResolveNotes): FollowStep {
+function byMode(db: Db, scope: string, context: ApprovalRerunContext, notes: ResolveNotes, duplicates: DuplicatePage): FollowStep {
   return {
     reason: RERUN_REASON,
     otherwise: (row, classification, ground): RerunOutcome => {
       if (everDismissedByPerson(db, row.rule_id)) return { ref: null, reasons: ["ask-dismissed"] };
       const resolution = resolveWithLimit(db, classification, scope, row.rule_id, { approval: context.approval, zone: context.search.zone, now: context.now, agentEmails: context.agentEmails, ...notes, ground });
-      if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis] };
+      if (resolution.outcome !== "auto") return { ref: null, reasons: [resolution.basis], ...discardHeld(db, row, classification, context, duplicates) };
       // resolve() yields auto in mode manual only with a ground, and a manual source always raises unchecked-quote.
       if (resolution.mode === "manual" || (sourceKindOf(row.source_id) ?? "manual") === "manual") throw new Error("auto outcome without a mode or a source");
       const adoption = adoptOn(db, row, classification, resolution, context, RERUN_REASON);
       return { ref: adoption.ref, adoption };
     },
   };
+}
+
+/**
+ * The standing discard policy on a proposal the rows of `resolve()` held, with the proposal's own classification (D480):
+ * the writer where a policy is active, which a dry run rolls back with the page; without one, measured as D481 in a real
+ * run too (its reads rolled back), the hit an attestation of both hits would discard it by, without limit and attester.
+ */
+function discardHeld(db: Db, row: Head, classification: Classification, context: ApprovalRerunContext, page: DuplicatePage): { discard?: RerunDiscard } {
+  if (activeStandingPolicy(db) !== undefined) {
+    const outcome = context.discard?.(db, row, classification, page, "rerun") ?? null;
+    return outcome === null ? {} : { discard: outcome };
+  }
+  const match = measured(db, page, () => standingMatch(db, row, classification, STANDING_HITS, page), null);
+  return match === null ? {} : { discard: { unattested: match.hit } };
+}
+
+/** Counts what the policy did; true where the proposal is gone from the held ones (discarded, or would be in a dry run). */
+function countDiscard(answer: ApprovalRerunAnswer, discard: RerunDiscard, dryRun: boolean): boolean {
+  if ("held" in discard) {
+    answer.discard_held[discard.held] = (answer.discard_held[discard.held] ?? 0) + 1;
+    return false;
+  }
+  if ("unattested" in discard) {
+    answer.would_discard_unattested[discard.unattested] = (answer.would_discard_unattested[discard.unattested] ?? 0) + 1;
+    return false;
+  }
+  // A dry run discards as the real one would and rolls it back with the page: it only counts.
+  const counts = dryRun ? answer.would_discard : answer.discarded;
+  counts[discard.discarded] = (counts[discard.discarded] ?? 0) + 1;
+  return true;
 }
 
 function startRun(db: Db, request: ApprovalRerunRequest, mode: string, now: Date): number {

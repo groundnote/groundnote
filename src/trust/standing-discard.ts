@@ -4,12 +4,21 @@ import { dayBoundsInZone, todayIn } from "../domain/time.js";
 
 /*
  * Reading the standing discard policy of one scope file (docs/approval-modes.md §17.8, D480, E-046): for the guards on
- * the automatic ways and the shared daily limit. Read only; no file writes `standing_discard_policy` yet (S6 attests).
+ * the automatic ways and the shared daily limit. Read only; the writer is `src/decision/standing-discard.ts`, which no
+ * person channel calls yet (S6 attests).
  */
 
 /** What a standing policy discards: a duplicate of an original that still stands, or a proposal held first by `volume`. */
 export const STANDING_HITS = ["duplicate", "volume"] as const;
 export type StandingHit = (typeof STANDING_HITS)[number];
+
+/**
+ * Why a match stayed held: the scope's daily limit, the attesting person's grant no longer active, or a trigger of the
+ * writing transaction refused it (the matcher and the database disagree: an original gone, a kept original, a revoked
+ * policy, a person's say). The rerun's answer and the matcher read this one list.
+ */
+export const STANDING_HOLDS = ["daily-limit", "attester-inactive", "refused"] as const;
+export type StandingHold = (typeof STANDING_HOLDS)[number];
 
 /**
  * Rejections by every discard policy of one scope file per zone day, set-bound (D465) and standing together. 1000 is the
@@ -75,9 +84,20 @@ export function activeStandingPolicy(db: Db): StandingDiscardState | undefined {
 /**
  * Proposals were rejected behind this one, or behind one it took the place of: it carries their statement (D480), so no
  * policy rejects it, it does not expire and no newer source version retires it without a successor.
+ *
+ * Membership of the view `discard_original`, walked back from `ruleId` along `proposal_replaced` (index of scope 0073)
+ * instead of reading the view, which builds the closure of the whole journal at each call: 1.3 ms a call at 3000
+ * rejections and 14 ms at 30000, so up to 8 s for one rerun page; walked back 0.002 ms (D480, S3).
  */
 export function isDiscardOriginal(db: Db, ruleId: string): boolean {
-  return db.prepare("SELECT 1 FROM discard_original WHERE rule_id = ?").get(ruleId) !== undefined;
+  return (
+    db
+      .prepare(
+        `WITH RECURSIVE back(id) AS (VALUES (?) UNION SELECT x.rule_id FROM proposal_replaced x JOIN back b ON x.by_rule_id = b.id)
+         SELECT 1 FROM back b WHERE EXISTS (SELECT 1 FROM standing_discard_rejection j WHERE j.original_rule_id = b.id) LIMIT 1`,
+      )
+      .get(ruleId) !== undefined
+  );
 }
 
 /** An original nothing holds any more (a person rejected, revoked or erased it), and what was rejected behind it. */

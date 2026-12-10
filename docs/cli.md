@@ -364,7 +364,15 @@ two letters; `would_leave_no_exception`: of these, those left without any except
 applied: the classification stays `r17`. Field names and counts only. `held_duplicates` measures duplicates and `volume`
 for a standing discard policy and applies nothing (D481, approval-modes.md §2): `same` and `similar` per original
 (`confirmed`, `open`), `excluded` per reason (`same|person-ask`, `none|no-original` …; `same|unchecked` and `similar|unchecked` where a bound left a
-head unchecked), `truncated`, `volume` (`first`, `any`, `excluded`) and `union`, each proposal once. Without `--json` these are the lines `now held
+head unchecked), `truncated`, `volume` (`first`, `any`, `excluded`) and `union`, each proposal once. Where a person
+attested a standing discard policy for the scope (approval-modes.md §17.8, D480), the run rejects its matches in that
+person's name: `discarded` per hit (`duplicate`, `volume`), which count in no `held` counter; a dry run names them as
+`would_discard`. Without a policy the run, dry or real, names apart what an attestation of both hits would reject
+(`would_discard_unattested`, without the daily limit) and rejects nothing. `discard_held` counts the matches left held: `daily-limit`,
+`attester-inactive` (the attester's grant no longer decides in the scope) and `refused` (the database refused the
+reject); the service log then has one `standing-discard-held` line. Without `--json` these are the lines
+`discarded <n>: <hit>`, `would discard <n>: <hit>`, `would discard once attested <n>: <hit>` and
+`discard halted <n>: <reason>`, then the lines `now held
 <n>: exception <id>`, `now held <n>: no exception`, `now held <n>: pattern <id>`, `now held <n>: doubt site <key>`,
 `now held <n>: exceptions <set>`, `now held <n>: digit-run rule <rule>`, `now held <n>: digit-run field <field>`,
 `measured <n>: duplicate|volume|union <key>` (only counts above 0) and

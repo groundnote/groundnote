@@ -1,6 +1,6 @@
 # Standing discard policy to main: the cut into PRs
 
-Status: S1 built (#555), S2 built, S3 to S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+Status: S1 built (#555), S2 built (#556), S3 built (deviations below its section), S4 to S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
@@ -111,6 +111,14 @@ must equal main's 0068 text apart from its `WHEN`.
   predicate does not read a person's decision or the judge's wait again; it checks `volume` as the first exception itself
   (`volumeExclusion` names only the exclusions, E-046); `isDiscardOriginal` reads the recursive view `discard_original`
   anew at each call, so S3 measures its cost on a full page and bounds or caches it per page if it shows.
+- **As built**: settled first by migration 0073 (point 3 of §17.8 as triggers on the reserved reason, `discarded_at` bound
+  to `decided_at`, a confirmed original valid within a day of the UTC day); `volume` first stays the writer's, named in
+  §17.8 with its bound. The writer runs in the rerun's `otherwise` step, on the proposal's own classification (never a
+  pair's), and asks the predicate only for `same` (`sameOriginal`). `left` counters of the branch are dropped: the
+  exclusions are D481's `held_duplicates.excluded`. `would_discard` under a policy, `would_discard_unattested` without one.
+  `isDiscardOriginal` measured 1.3 ms a call at 3000 rejections and 14 ms at 30000 (600 calls a page: up to 8 s) and walks
+  back from the proposal now (0.002 ms); a cache per page was not needed. The S4 item on `duplicatePage` imports is done
+  here.
 
 ### S4 — intake (settle) and source refresh
 
@@ -127,8 +135,8 @@ must equal main's 0068 text apart from its `WHEN`.
   first exception apply here too. The source refresh hands the predicate the classification with the kept exceptions
   (`withKeptExceptions`, as `trust-refresh.ts` does), else a proposal held earlier by another exception reads as `same`
   (security review of #556).
-- `approval-rerun.ts` and the tests import `duplicatePage` and the bounds from `duplicate-original.ts` directly;
-  `duplicate-measure.ts` stops passing them on (it did so in S2 only to keep the D481 test imports unchanged).
+- Done in S3 (#561): `approval-rerun.ts` and the tests import `duplicatePage` and the bounds from
+  `duplicate-original.ts` directly.
 - The answer of a discarded proposal: open question Q1.
 - Tests: intake discards a duplicate of a confirmed rule; the same after the judge (`settle`); refresh; a revoked policy
   discards nothing; the daily limit at intake; a refusal keeps the proposal stored and held; the MCP answer.
@@ -146,7 +154,13 @@ must equal main's 0068 text apart from its `WHEN`.
 ### S6 — attest and revoke (the switch)
 
 - Ops: `GET /ops/approval/:scope/standing-discard`, `POST …/attest` (`{ as, scope, hits }`), `POST …/:id/revoke`; refusals
-  `403 not-a-person`, `409 scope-mismatch | already-active | already-revoked`, `404 not-found`, logged as the D465 ones.
+  `400 no-hits`, `403 not-a-person`, `409 scope-mismatch | already-active | already-revoked`, `404 not-found`, logged as
+  the D465 ones.
+- **Condition from S3's security review (P-10574)**: the attest path checks the person's right to decide in the scope
+  (an active person grant with `decide` there, as `attesterActive` does for each discard) before `attestStandingDiscard`;
+  else a person without the right attests a policy that never discards (`attester-inactive`) and blocks the real
+  attestation with `already-active` until someone revokes it. `attestStandingDiscard` already refuses an empty `hits`
+  (`400 no-hits`, S3) instead of the CHECK's SqliteError.
 - CLI: `groundnote approval standing-discard list|attest|revoke`, attest and revoke only on a terminal on stdin, stdout and
   stderr with the scope typed again (as `discardPerson`, `src/ops/cli-approval.ts:214-240`); before the prompt it runs
   the paged dry run and shows the count per hit (S2's numbers).

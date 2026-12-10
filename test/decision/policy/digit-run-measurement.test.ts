@@ -395,7 +395,8 @@ describe("D474: by_field holds place and field name only (review R3, R6)", () =>
       held_exceptions: { uncertain: 1 }, held_without_exception: 0, held_patterns: { "digit-run": 1 }, held_doubt_sites: { "digit-run|mail|P|not-read": 1 },
       held_exception_sets: { uncertain: 1 }, held_digit_runs: { by_trigger: { run10: 1 }, by_field: { "P|statement": 1 } },
       digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 },
-      held_duplicates: { same: { confirmed: 0, open: 0 }, similar: { confirmed: 0, open: 0 }, excluded: {}, truncated: 0, volume: { first: 0, any: 0, excluded: {} }, union: { same_or_volume_first: 0, same_or_volume_any: 0, duplicate_or_volume_first: 0, duplicate_or_volume_any: 0 } }, next_after: null,
+      held_duplicates: { same: { confirmed: 0, open: 0 }, similar: { confirmed: 0, open: 0 }, excluded: {}, truncated: 0, volume: { first: 0, any: 0, excluded: {} }, union: { same_or_volume_first: 0, same_or_volume_any: 0, duplicate_or_volume_first: 0, duplicate_or_volume_any: 0 } },
+      discarded: {}, would_discard: {}, would_discard_unattested: {}, discard_held: {}, next_after: null,
     };
     expect(ApprovalRerunAnswer.safeParse(answer).success).toBe(true);
     const leaking = { ...answer, held_digit_runs: { by_trigger: { run10: 1 }, by_field: { "P|Auftrag 4500123456": 1 } } };

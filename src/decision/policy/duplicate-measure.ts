@@ -3,8 +3,6 @@ import type { HeldDuplicates } from "../../trust/rerun-schemas.js";
 import type { Classification } from "./classify.js";
 import { duplicateOriginal, volumeExclusion, type DuplicatePage, type DuplicateVerdict, type Head } from "./duplicate-original.js";
 
-export { duplicatePage, HEAD_CLASSIFICATIONS, SAME_HEADS, SIMILAR_CANDIDATES, type DuplicatePage } from "./duplicate-original.js";
-
 /*
  * The measurement of held duplicates and `volume` (D481), read only: counts of the approval rerun's page for a decision
  * on a standing discard policy (E-046), by the policy's own predicate (`duplicate-original.ts`). It decides nothing and
@@ -46,20 +44,27 @@ export function countDuplicates(db: Db, row: Head, classification: Classificatio
 }
 
 /** Carries what was read out of the transaction that is rolled back. */
-class Read extends Error {
-  constructor(readonly verdict: DuplicateVerdict) {
+class Read<T> extends Error {
+  constructor(readonly value: T) {
     super("read only");
   }
 }
 
-/** A failed read is counted, except where it cost the caller its transaction: then the run ends with that error (D482). */
-function readVerdict(db: Db, row: Head, classification: Classification, page: DuplicatePage): DuplicateVerdict {
-  const read = db.transaction((): DuplicateVerdict => {
-    throw new Read(duplicateOriginal(db, row, classification, page));
+/**
+ * `read` in a transaction that is rolled back, so the cache its classifications write (`source_reading`) is not stored;
+ * a failed read answers `failed`, except where it cost the caller its transaction: then the run ends with that error (D482).
+ */
+export function measured<T>(db: Db, page: DuplicatePage, read: () => T, failed: T): T {
+  const rolledBack = db.transaction((): T => {
+    throw new Read(read());
   });
-  return answerError<DuplicateVerdict>(db, read, (error) => {
-    if (error instanceof Read) return error.verdict;
+  return answerError<T>(db, rolledBack, (error) => {
+    if (error instanceof Read) return (error as Read<T>).value;
     page.context.log.error("duplicate-measure-error", { name: error instanceof Error ? error.name : "unknown" });
-    return { excluded: "none|unread" };
+    return failed;
   });
+}
+
+function readVerdict(db: Db, row: Head, classification: Classification, page: DuplicatePage): DuplicateVerdict {
+  return measured<DuplicateVerdict>(db, page, () => duplicateOriginal(db, row, classification, page), { excluded: "none|unread" });
 }

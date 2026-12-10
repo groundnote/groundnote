@@ -21,8 +21,8 @@ import { classifyRow, SOURCE_NOT_REDACTED, TRUST_RERUN_LIMIT, type PairReading }
  *
  * What it assumes of its caller, as the approval rerun does it: `row` is a proposal of `FOLLOWED` (`trust-refresh.ts`:
  * open, never decided, not waiting for the judge), so a person's decision and the judge's wait are not read again here;
- * and `volume` counts only as the first exception, which `volumeExclusion` leaves to the caller (E-046). A writer (S3, S4)
- * hands in only such rows and checks the first exception itself.
+ * and `volume` counts only as the first exception, which `volumeExclusion` leaves to the caller (E-046). The writer's
+ * matcher (`standing-match.ts`) reads `FOLLOWED` again and checks the first exception itself.
  */
 
 /**
@@ -81,9 +81,26 @@ export const duplicatePage = (scope: string, context: PairReading): DuplicatePag
 const CONFLICTS = ["contra-overlap", "contra-supersedes", "contra-key"];
 
 /** Why a person's own say or a debt keeps a proposal out of any discard, for a duplicate and for `volume` alike. */
-function keptForPerson(db: Db, row: Head): "commitment-due" | "person-ask" | null {
+function keptForPerson(db: Db, row: Head): "commitment-due" | "person-ask" | "predecessor-ask" | null {
   if (dueCommitment(row)) return "commitment-due";
-  return personAsked(db, row.rule_id) || everDismissedByPerson(db, row.rule_id) ? "person-ask" : null;
+  if (personAsked(db, row.rule_id) || everDismissedByPerson(db, row.rule_id)) return "person-ask";
+  return predecessorAsked(db, row.rule_id) ? "predecessor-ask" : null;
+}
+
+/**
+ * A person asked about, or dismissed an ask of, a proposal `ruleId` took the place of, along the whole chain of
+ * `proposal_replaced` back (fail closed, P-10575): a re-proposal after expiry or a newer source version must not lose the
+ * person's say. The trigger of scope 0073 reads the same through the view `discard_person_asked`.
+ */
+function predecessorAsked(db: Db, ruleId: string): boolean {
+  return (
+    db
+      .prepare(
+        `WITH RECURSIVE back(id) AS (SELECT rule_id FROM proposal_replaced WHERE by_rule_id = ? UNION SELECT x.rule_id FROM proposal_replaced x JOIN back b ON x.by_rule_id = b.id)
+         SELECT 1 FROM back b JOIN trust_ask a ON a.rule_id = b.id WHERE a.asked_by GLOB 'person:*' OR a.outcome = 'dismissed' LIMIT 1`,
+      )
+      .get(ruleId) !== undefined
+  );
 }
 
 /**
@@ -258,13 +275,22 @@ export type DuplicateVerdict = DuplicateOutcome & { truncated?: boolean };
 
 /** One held proposal whose patterns name `contra-duplicate`: what it repeats, or the first reason that keeps it out. */
 export function duplicateOriginal(db: Db, row: Head, classification: Classification, page: DuplicatePage): DuplicateVerdict {
-  const patterns = new Set(classification.patterns);
-  if (row.supersedes !== null || CONFLICTS.some((c) => patterns.has(c))) return { excluded: "none|conflict-pattern" };
-  const equal = sameHeads(db, row, page);
-  if (equal.heads.length > 0 || equal.unread) return originalOf(db, row, classification, "same", equal, page);
+  const same = sameOriginal(db, row, classification, page);
+  if (same !== null) return same;
   const { heads, truncated } = similarHeads(db, row, page);
   if (heads.length === 0) return { excluded: "none|no-original", truncated };
   return { ...originalOf(db, row, classification, "similar", { heads, unread: false }, page), truncated };
+}
+
+/**
+ * The first half of {@link duplicateOriginal}, all a writer needs, since the policy drops only `same` (§17.8 point 1): the
+ * verdict where a head says the same, else null without the search for a similar one, which costs a search per proposal.
+ */
+export function sameOriginal(db: Db, row: Head, classification: Classification, page: DuplicatePage): DuplicateOutcome | null {
+  const patterns = new Set(classification.patterns);
+  if (row.supersedes !== null || CONFLICTS.some((c) => patterns.has(c))) return { excluded: "none|conflict-pattern" };
+  const equal = sameHeads(db, row, page);
+  return equal.heads.length > 0 || equal.unread ? originalOf(db, row, classification, "same", equal, page) : null;
 }
 
 /**

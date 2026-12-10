@@ -33,6 +33,8 @@ const Version = z.number().int().positive();
 export const notAttest = (reason: string): boolean => !reason.startsWith("attest:");
 /** `discard-policy:<id>` marks a rejection by an attested discard policy (D465); only `discard-apply.ts` writes it (#432 R1). */
 export const DISCARD_REASON = "discard-policy:";
+/** `discard-policy:standing-<id>:<hit>` marks a rejection by the standing policy (D480); only `standing-discard.ts` writes it. */
+export const STANDING_DISCARD_REASON = `${DISCARD_REASON}standing-`;
 export const notDiscard = (reason: string): boolean => !reason.trimStart().startsWith(DISCARD_REASON);
 const Reason = z
   .string()

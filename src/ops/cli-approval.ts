@@ -31,6 +31,11 @@ const approvalRerun: OpsHandler = async (args, io, ops) => {
     for (const ref of answer.adopted) io.stdout(`${verb} ${visible(ref)}\n`);
     for (const [basis, count] of Object.entries(answer.adopted_by)) io.stdout(`by ${visible(basis)}: ${String(count)}\n`);
     for (const [basis, count] of Object.entries(answer.held)) io.stdout(`held ${String(count)}: ${visible(basis)}\n`);
+    // D480: what the standing discard policy rejected, would reject, would reject once attested, and where it halted.
+    for (const [hit, count] of Object.entries(answer.discarded)) io.stdout(`discarded ${String(count)}: ${hit}\n`);
+    for (const [hit, count] of Object.entries(answer.would_discard)) io.stdout(`would discard ${String(count)}: ${hit}\n`);
+    for (const [hit, count] of Object.entries(answer.would_discard_unattested)) io.stdout(`would discard once attested ${String(count)}: ${hit}\n`);
+    for (const [halt, count] of Object.entries(answer.discard_held)) io.stdout(`discard halted ${String(count)}: ${halt}\n`);
     // The held proposals' reasons under the current ruleset; their stored classification keeps the old ones (D464).
     for (const [exception, count] of Object.entries(answer.held_exceptions)) io.stdout(`now held ${String(count)}: exception ${visible(exception)}\n`);
     if (answer.held_without_exception > 0) io.stdout(`now held ${String(answer.held_without_exception)}: no exception\n`);
