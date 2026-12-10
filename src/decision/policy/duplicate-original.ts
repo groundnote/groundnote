@@ -4,13 +4,14 @@ import { isOpenWhereStated, sameStatementKey, statementKey } from "../../domain/
 import { requestOf, storedStatement, type StoredRow } from "../../domain/kinds/stored-request.js";
 import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
 import { todayIn } from "../../domain/time.js";
-import { duplicateCandidates, duplicateSearch } from "../../search/duplicates.js";
+import { duplicateCandidates } from "../../search/duplicates.js";
 import { everDismissedByPerson, hasOpenConflict } from "../../trust/grounds.js";
 import type { DuplicateExclusion, VolumeExclusion } from "../../trust/rerun-schemas.js";
 import { isDiscardOriginal } from "../../trust/standing-discard.js";
 import type { Classification } from "./classify.js";
 import { dueCommitment, personAsked } from "./discard-match.js";
 import { DUPLICATE_COVERAGE, normalize } from "./ruleset.js";
+import { keyHash, keyStatements } from "./statement-keys.js";
 import { classifyRow, SOURCE_NOT_REDACTED, TRUST_RERUN_LIMIT, type PairReading } from "./trust-refresh.js";
 
 /*
@@ -177,60 +178,28 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
 }
 
 /**
- * The index of one call's proposal (S4): of the heads its search finds, those with the pair key of `row`
- * ({@link statementKey}). The index serves only this proposal, and both of its uses need that key: a head of its
- * {@link sameStatementKey} group has it (that key contains it), and so has a partner of `two-sources`. Other heads the
- * search finds (an OR search, so any rule with a common word) can be neither and do not count against a bound.
- *
- * A head the search misses is no original, so the call holds what the scope's index might discard, never the reverse.
- * The partners of `two-sources` are read the same way, as the ground itself finds them (§17.4, `sameStatement` reads the
- * same search); a fact or trait with a key, whose pair key leaves the wording out, also by its key fields. Every other
- * partner says the proposal's normalised wording, so it holds every term the search asks for and is a match of it: the
- * search misses none while stage a's pool is not full (`truncated`). Where the pool is full, or the partners or the key
- * fields exceed {@link SAME_HEADS}, a partner may lie beyond what is read: it fails closed as a pair.
+ * The index of one call's proposal (S4): the rows of the scope's index ({@link statementIndex}) with the pair key of `row`
+ * ({@link statementKey}), read by that key (scope 0075, {@link keyStatements}). The index serves only this proposal, and
+ * both of its uses need that key: a head of its {@link sameStatementKey} group has it (that key contains it), and so has
+ * a partner of `two-sources`. So the call reads every head and partner the rerun reads for this proposal, up to the bound,
+ * and discards no more than the rerun (AM14). The lexical search could not promise that (P-10703): it cuts a long text to
+ * six key terms, codes and units first, and its code and unit tokens tell typographic dashes and repeated spaces apart,
+ * which the key does not. Where more than {@link SAME_HEADS} rows have the key, a partner may lie beyond them: it fails
+ * closed as a pair, and the youngest heads go unread, so the call holds what the rerun might discard, never the reverse.
  */
 function searchedIndex(db: Db, row: Head, page: DuplicatePage): StatementIndex {
   const today = todayIn(page.context.search.zone, page.context.now);
   const wanted = statementKey(row.kind, requestOf(page.scope, row));
   if (wanted === null) return indexed([], page, false);
-  const { candidates, truncated } = duplicateSearch(db, { statement: row.statement, keywords: [] }, [row.rule_id], page.context.search, page.context.now, Number.POSITIVE_INFINITY);
-  const read = db.prepare(
-    `SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id
-      WHERE r.id IN (SELECT value FROM json_each(?)) AND c.kind = ? AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`,
-  );
-  const found = read.all(JSON.stringify(candidates.map((d) => d.row.rule_id)), row.kind, today, today, today) as Head[];
-  const rows = found.filter((head) => statementKey(head.kind, requestOf(page.scope, head)) === wanted);
-  const keyed = keyedPartners(db, row, page);
-  const seen = new Set(rows.map((r) => r.rule_id));
-  const partners = keyed === null ? [] : keyed.filter((r) => !seen.has(r.rule_id));
-  const cut = truncated || rows.length > SAME_HEADS || keyed?.length === SAME_HEADS + 1;
-  return indexed([...rows, ...partners].sort((a, b) => a.seq - b.seq), page, cut);
-}
-
-/** Key fields of a fact or trait whose pair key leaves the wording out (`statementKey`, D437). */
-const KEY_FIELDS: Readonly<Partial<Record<string, readonly string[]>>> = { fact: ["subject", "key"], trait: ["person", "key"] };
-
-/**
- * The open mail proposals of other sources that share the key fields of `row`, a fact or trait with a key, up to one more
- * than {@link SAME_HEADS}; null where the ground is off or the pair key holds the wording, which the search reads.
- */
-function keyedPartners(db: Db, row: Head, page: DuplicatePage): Head[] | null {
-  const fields = KEY_FIELDS[row.kind];
-  if (fields === undefined || !row.source_id.startsWith("mail:") || !trustGroundsOf(page.context.approval, page.scope).includes("two-sources")) return null;
-  const details = row.details === null ? null : (JSON.parse(row.details) as Record<string, unknown> | null);
-  if (details?.key === null || details?.key === undefined) return null;
-  // Only string fields narrow the read; any other stays out of the filter, so the read is a superset of the key's partners.
-  const named = fields.filter((field) => typeof details[field] === "string");
-  const where = named.map((field) => `json_extract(c.details, '$.${field}') = ?`).join(" AND ");
-  const today = todayIn(page.context.search.zone, page.context.now);
-  return db
+  keyStatements(db, page.scope);
+  const found = db
     .prepare(
-      `SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id
-        WHERE c.kind = ? AND c.status = 'proposed' AND c.source_id GLOB 'mail:*' AND c.source_id <> ? AND r.id <> ?
-          ${where === "" ? "" : `AND ${where}`} AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON})
-        ORDER BY r.seq LIMIT ?`,
+      `SELECT c.*, r.seq AS seq FROM statement_key k JOIN current_version c ON c.rule_id = k.rule_id AND c.version = k.version JOIN rule r ON r.id = c.rule_id
+        WHERE k.key_hash = ? AND r.id <> ? AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq LIMIT ?`,
     )
-    .all(row.kind, row.source_id, row.rule_id, ...named.map((field) => details[field]), today, today, today, SAME_HEADS + 1) as Head[];
+    .all(keyHash(wanted), row.rule_id, today, today, today, SAME_HEADS + 1) as Head[];
+  const rows = found.filter((head) => statementKey(head.kind, requestOf(page.scope, head)) === wanted);
+  return indexed(rows, page, found.length > SAME_HEADS);
 }
 
 /** Statements by key, and the sources of open mail proposals by the pair key where `two-sources` is on. */

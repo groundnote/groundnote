@@ -12,6 +12,7 @@ import { intake, type IntakeContext } from "../../src/decision/policy/intake.js"
 import { storeAndRefresh } from "../../src/decision/policy/source-refresh.js";
 import { attestStandingDiscard, revokeStandingDiscard, standingCallDiscarder, type StandingDiscardContext } from "../../src/decision/standing-discard.js";
 import { intakeForSurface } from "../../src/domain/kinds/proposal-port.js";
+import { statementKey } from "../../src/domain/kinds/same-statement.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { ProposalCreated } from "../../src/domain/proposals.js";
 import { searchSettings } from "../../src/domain/rules.js";
@@ -427,8 +428,46 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
       return file(db, { approval: PAIRED, search, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
     };
     expect(run()).toMatchObject({ status: "rejected", adoption: "discarded" });
-    // A full pool may have cut a partner off: it fails closed as a pair.
-    expect(run({ ...SETTINGS, lexical: { ...SETTINGS.lexical, poolSize: 10 } })).toMatchObject({ status: "proposed", adoption: "review" });
+    // The partners are read by their key, not through the search: a full pool cuts none off.
+    expect(run({ ...SETTINGS, lexical: { ...SETTINGS.lexical, poolSize: 10 } })).toMatchObject({ status: "rejected", adoption: "discarded" });
+  });
+
+  it("finds a partner with the pair key however the search reads the statement: codes and units written another way (P-10703)", () => {
+    const PAIRED = ApprovalConfig.parse({ ...MANUAL_INPUT, scopes: { acme: { mode: "manual", trust: ["two-sources"] } } });
+    // More than 25 content words: the search asks for six key terms, codes and units first. Codes of few digits and no
+    // country letters, else `digit-run` holds the proposal before any pair is read.
+    const words =
+      "Elektroinstallation Neubau Hauptverteilung Zählerschrank Unterverteilung Fehlerstromschutzschalter Leitungsschutzschalter Potentialausgleich Erdungsanlage Fundamenterder Blitzschutz Überspannungsschutz Kabelverlegung Steckdosen Lichtschalter Beleuchtung Außenbereich Gartenhaus Garage Wallbox Photovoltaik Wechselrichter Batteriespeicher Netzanschluss Hausanschlusskasten Abnahmeprotokoll Messprotokoll";
+    const codes = (dash: string): string => `${words} gemäß ${["KFW-55", "WPX-12", "HVX-33", "SKU-30", "NR-50", "VDI-70"].map((c) => c.replace("-", dash)).join(" ")}`;
+    const units = (space: string): string => `${words} mit ${["11 kW", "12 kWh", "3 bar", "16 mm", "25 cm", "40 kg"].map((u) => u.replace(" ", space)).join(", ")}`;
+    const filedAs = (db: Db, statement: string, extra: Partial<IntakeContext>, mail = MAIL): ProposalCreated => {
+      const result = intake(db, ProposalRequest.parse({ ...request(LINE, mail), statement }), context([], extra));
+      if (!result.ok) throw new Error(result.refusal);
+      return result.created;
+    };
+    const run = (statement: string, partner: string | null, stock = false): ProposalCreated => {
+      const db = scope();
+      const other = mailRequest({ scope: "acme", text: `${LINE} ${OTHER}`, attachments: [] });
+      const stored = storeSource(db, SourceRequest.parse({ ...other, source: { ...(other.source as object), id: OTHER_MAIL, thread: "mail:<other-root@example.org>", auth: { from: "einkauf@example.org", authentication_results: [TRUSTED] } } }), { feeder: "service:1", now: NOW });
+      if (!stored.ok) throw new Error(stored.conflict);
+      confirm(db, idOf(filedAs(db, statement, { approval: PAIRED }).ref));
+      for (let i = 0; i < 40; i += 1) filedAs(db, `Füllregel Nummer ${String(i)} über Urlaubsplanung Reisekosten Fahrtenbuch Spesen`, { approval: PAIRED });
+      if (partner !== null) expect(filedAs(db, partner, { approval: PAIRED }, OTHER_MAIL).status).toBe("proposed");
+      // The stock as migration 0075 leaves it: nothing keyed, the mark at 0.
+      if (stock) db.exec("DELETE FROM statement_key; UPDATE statement_key_mark SET through_rowid = 0;");
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      return filedAs(db, statement, { approval: PAIRED, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
+    };
+    for (const [statement, partner] of [
+      [units(" "), units("  ")],
+      [codes("-"), codes("‑")],
+    ] as const) {
+      expect(statementKey("rule", { statement: partner, relations: [] })).toBe(statementKey("rule", { statement, relations: [] }));
+      expect(run(statement, null), statement).toMatchObject({ status: "rejected", adoption: "discarded" });
+      // U+2011 in the codes, two spaces before the units: the code and unit tokens differ, the pair key does not.
+      expect(run(statement, partner), partner).toMatchObject({ status: "proposed", adoption: "review" });
+      expect(run(statement, partner, true), `stock: ${partner}`).toMatchObject({ status: "proposed", adoption: "review" });
+    }
   });
 });
 

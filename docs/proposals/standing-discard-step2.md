@@ -144,8 +144,8 @@ must equal main's 0068 text apart from its `WHEN`.
 - Roles: `security-reviewer` (an agent's call now causes a person's reject; AM14 (a)–(c) against intake).
 - **As built**: the call form of the writer (`standingCallDiscarder`) takes the rule id and reads the row as `FOLLOWED`
   itself, so the policy modules import only its type, `StandingCallDiscard`, declared in `intake.ts` (the §14 cut lets
-  `intake.ts` reach no matcher). One key is read by the proposal's own search (`callPage`, `reach: "search"`), the
-  pair partners by the same search and, for a fact or trait with a key, by the key fields; `CALL_HEAD_CLASSIFICATIONS`
+  `intake.ts` reach no matcher). Heads and pair partners are read by the proposal's pair key (`callPage`, `reach: "search"`;
+  index of scope 0075, kept up to date by the reader, `keyStatements`, P-10703); `CALL_HEAD_CLASSIFICATIONS`
   2. The refresh discards after the source check (trigger of 0008: a check only on a current `proposed` or `confirmed`
   version). Not at intake for a proposal that takes over an expired or outdated one (its `proposal_replaced` row comes
   later, so `predecessorAsked` and `discard_person_asked` could not see a person's say). Q1 as recommended, plus
@@ -153,8 +153,9 @@ must equal main's 0068 text apart from its `WHEN`.
 - **From S4's security review**: the refresh classifies with the nightly gate as intake does (P-10644; closes A-8912: a
   red gate holds there too, and the discard reads `quality-gate` as another exception); intake and settle never discard
   a proposal of a grant without `read` (A-8913, AM14 (d)), the rerun takes it over; more than `SAME_HEADS` heads with
-  the proposal's pair key in the call's search, or a search that filled stage a's pool, count as a pair (fail closed);
-  heads with only a common word do not count (review R1).
+  the proposal's pair key count as a pair (fail closed); heads with only a common word are not read (review R1). The
+  first cut read them through the lexical search, which misses a partner of a long text whose codes or units are
+  written another way (P-10703); the read by the key replaced it.
 
 ### S5 — visibility
 

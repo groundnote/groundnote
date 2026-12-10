@@ -138,6 +138,8 @@ export const DERIVED_PURGES: readonly DerivedPurge[] = [
   { name: "source-reading", tables: ["source_reading"], purgeSource: (db, source) => db.prepare("DELETE FROM source_reading WHERE source_id = ?").run(source.id).changes },
   // Package kinds (docs/memory.md §2, "Quote support"): no text, but a hash of the quote and the wait.
   { name: "proposal-hold", tables: ["proposal_wait", "proposal_key"], purgeRule: removeProposalHold, purgeSource: removeSourceHold },
+  // Scope 0075 (P-10703): a hash of the pair key, which holds the wording; the mark holds a rowid only.
+  { name: "statement-keys", tables: ["statement_key", "statement_key_mark"], purgeRule: (db, rule) => db.prepare("DELETE FROM statement_key WHERE rule_id = ?").run(rule.id).changes },
   // The key of `IdentityPort.ensure` holds a normalized name: a later call makes a new entity instead (docs/memory/identity.md).
   {
     name: "identity-ensure",
