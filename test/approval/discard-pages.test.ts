@@ -7,8 +7,8 @@ import { DiscardFilter, type DiscardPolicyState } from "../../src/trust/discard-
 import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
 import { insert, jamieSource, NOW } from "../support/db.js";
 import { addRule } from "../search/support.js";
-import { FALLEN_LAST_PAGE, FALLEN_PAGE } from "../../src/trust/standing-discard.js";
-import { ANNA as STANDING_ANNA, attest, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
+import { FALLEN_COUNT_CAP, FALLEN_LAST_PAGE, FALLEN_PAGE, REJECTED_SHOWN } from "../../src/trust/standing-discard.js";
+import { ANNA as STANDING_ANNA, attest, fallenMany, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
 
 // The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests, revokes and
 // withdraws with CSRF; a grant without `decide`, a missing token and a foreign origin are refused. The list computes no
@@ -195,6 +195,56 @@ describe("/approval/discard-policies (§17, D465)", () => {
       expect((await s.get(`/approval/discard-policies?scope=acme&page=${page}`)).status).toBe(400);
     }
     expect((await s.get(`/approval/discard-policies?scope=acme&page=${String(FALLEN_LAST_PAGE)}`)).status).toBe(200);
+  });
+
+  it("links the rules behind a fallen original beyond the first to its own page, paged and read only (D11)", async () => {
+    const s = await setup();
+    const ids = seed(s.acme);
+    const original = ids[0] ?? "";
+    const policy = attest(s.acme, "duplicate");
+    const behind = Array.from({ length: FALLEN_PAGE + 1 }, (_, n) => {
+      const duplicate = file(s.acme, `Die Schrauben kommen wohl aus dem Lager Nord, Fach ${String(n)}.`, "rule", LINES[0]);
+      journal(s.acme, reject(s.acme, duplicate, `discard-policy:standing-${String(policy)}:duplicate`), policy, "duplicate", duplicate, original);
+      return duplicate;
+    });
+    reject(s.acme, original, "doch nicht");
+    const href = `/approval/discard-policies/fallen/${original}?scope=acme`;
+    const list = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(list).toContain(`<li><a href="${href}">${String(FALLEN_PAGE + 1 - REJECTED_SHOWN)} more</a></li>`);
+    const first = await s.get(href);
+    expect(first.status).toBe(200);
+    const page = await first.text();
+    expect(page).toContain(`<h1><a href="/approval/rules/${original}">${LINES[0] ?? ""}</a></h1><p class="meta">Rejected behind it: ${String(FALLEN_PAGE + 1)}</p>`);
+    expect(page.match(/<li><a href="\/approval\/rules\//g)).toHaveLength(FALLEN_PAGE);
+    expect(page).toContain(`<p class="meta pages">Page 1 <a href="${href}&amp;page=2">Next</a></p>`);
+    expect(formsBesidesSignOut(page)).toEqual([]);
+    const second = await (await s.get(`${href}&page=2`)).text();
+    expect(second).toContain(`<li><a href="/approval/rules/${behind.at(-1) ?? ""}">`);
+    expect(second).toContain(`<p class="meta pages">Page 2 <a href="${href}&amp;page=1">Previous</a></p>`);
+    for (const path of [`/approval/discard-policies/fallen/${behind[0] ?? ""}?scope=acme`, `/approval/discard-policies/fallen/${ids[1] ?? ""}?scope=acme`, "/approval/discard-policies/fallen/beta-0001?scope=acme"]) {
+      expect((await s.get(path)).status).toBe(404);
+    }
+    for (const path of ["/approval/discard-policies/fallen/x?scope=acme", `${href}&page=0`, `${href}&page=${String(FALLEN_LAST_PAGE + 1)}`, `${href}&other=1`]) {
+      expect((await s.get(path)).status).toBe(400);
+    }
+  });
+
+  it("shows at least 1000 fallen originals at the cap and no page beyond its last (review R1)", async () => {
+    const s = await setup();
+    fallenMany(s.acme, FALLEN_COUNT_CAP + 1);
+    const first = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(first).toContain(`<h2>Fallen originals <span class="meta">at least ${String(FALLEN_COUNT_CAP)}</span></h2>`);
+    const last = await (await s.get(`/approval/discard-policies?scope=acme&page=${String(FALLEN_LAST_PAGE)}`)).text();
+    expect(last).toContain(`<p class="meta pages">Page ${String(FALLEN_LAST_PAGE)} <a href="/approval/discard-policies?scope=acme&amp;page=${String(FALLEN_LAST_PAGE - 1)}">Previous</a></p>`);
+  });
+
+  it("aligns the facts of the discard policies only, leaving the exception lists of /approval as they were (D9)", async () => {
+    const s = await setup();
+    const css = await (await s.get("/approval/style.css")).text();
+    expect(css).not.toContain(".list > li > .facts");
+    expect(css).toContain(".policies > li > .facts {");
+    drafted(s.acme);
+    expect(await (await s.get("/approval/discard-policies?scope=acme")).text()).toContain('<ul class="list policies"><li><h2>Policy');
   });
 });
 

@@ -147,6 +147,11 @@ function fallenReader(db: Db): { candidates: Candidate[]; fell: (original: strin
   const candidates = db
     .prepare("SELECT original_rule_id AS original, count(*) AS behind FROM standing_discard_rejection WHERE original_rule_id IS NOT NULL GROUP BY original_rule_id ORDER BY min(decision_id)")
     .all() as Candidate[];
+  return { candidates, fell: fallTest(db) };
+}
+
+/** Whether an original fell: nothing along `proposal_replaced` holds it, and it was not rejected behind one that stands. */
+function fallTest(db: Db): (original: string) => boolean {
   const held = db.prepare(
     `WITH RECURSIVE holder(id) AS (VALUES (?) UNION SELECT x.by_rule_id FROM proposal_replaced x JOIN holder h ON x.rule_id = h.id WHERE x.by_rule_id IS NOT NULL)
      SELECT 1 FROM holder h JOIN current_version o ON o.rule_id = h.id
@@ -154,7 +159,7 @@ function fallenReader(db: Db): { candidates: Candidate[]; fell: (original: strin
         AND (o.status = 'confirmed' OR EXISTS (SELECT 1 FROM open_proposal q WHERE q.rule_id = o.rule_id)) LIMIT 1`,
   );
   const next = db.prepare("SELECT original_rule_id FROM standing_discard_rejection WHERE rule_id = ? AND original_rule_id IS NOT NULL").pluck();
-  return { candidates, fell: (original) => held.get(original) === undefined && !behindStanding(original, held, next) };
+  return (original) => held.get(original) === undefined && !behindStanding(original, held, next);
 }
 
 /** A fallen original that was itself rejected behind another one that stands: the statement is held there. */
@@ -197,6 +202,28 @@ function rejectedBehind(db: Db, shown: readonly Candidate[]): FallenOriginal[] {
   const behind = new Map(shown.map((c) => [c.original, { original: c.original, behind: c.behind, rejected: [] as string[] }]));
   for (const row of rows) behind.get(row.original)?.rejected.push(row.rule_id);
   return [...behind.values()];
+}
+
+/** One page of the rules rejected behind one fallen original, and their number up to {@link FALLEN_COUNT_CAP}. */
+export interface RejectedPage {
+  rejected: string[];
+  total: number;
+  capped: boolean;
+}
+
+/**
+ * Page `page` (1 to {@link FALLEN_LAST_PAGE}) of the rules rejected behind `original`, {@link FALLEN_PAGE} a page, oldest
+ * rejection first: the rest of what {@link fallenOriginals} names only its first {@link REJECTED_SHOWN} of. Read by the
+ * index on `original_rule_id`; `undefined` when nothing was rejected behind `original` or it did not fall.
+ */
+export function rejectedBehindPage(db: Db, original: string, page = 1): RejectedPage | undefined {
+  const total = db.prepare("SELECT count(*) FROM (SELECT 1 FROM standing_discard_rejection WHERE original_rule_id = ? LIMIT ?)").pluck().get(original, FALLEN_COUNT_CAP) as number;
+  if (total === 0 || !fallTest(db)(original)) return undefined;
+  const rejected = db
+    .prepare("SELECT rule_id FROM standing_discard_rejection WHERE original_rule_id = ? ORDER BY decision_id LIMIT ? OFFSET ?")
+    .pluck()
+    .all(original, FALLEN_PAGE, (page - 1) * FALLEN_PAGE) as string[];
+  return { rejected, total, capped: total === FALLEN_COUNT_CAP };
 }
 
 /** Rejections by every discard policy of this scope file in the zone day of `now` (see {@link DISCARD_DAILY_LIMIT}). */

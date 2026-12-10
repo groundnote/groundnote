@@ -105,3 +105,31 @@ export function seed(db: Db): string[] {
   if (!stored.ok) throw new Error(stored.conflict);
   return LINES.map((line) => file(db, line));
 }
+
+/** A copy of the filed rule `template` under the next id, written by SQL: filing 2002 rules by intake takes 138 s. */
+function copied(db: Db, template: string, statement: string): string {
+  const seq = db.prepare("SELECT max(seq) + 1 FROM rule").pluck().get() as number;
+  const id = `acme-${String(seq).padStart(4, "0")}`;
+  db.prepare("INSERT INTO rule (seq, id, created_at, created_by) SELECT ?, ?, created_at, created_by FROM rule WHERE id = ?").run(seq, id, template);
+  db.prepare(
+    "INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading) SELECT ?, 1, kind, ?, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading FROM rule_version WHERE rule_id = ? AND version = 1",
+  ).run(id, statement, template);
+  return id;
+}
+
+/** `count` fallen originals in a seeded scope, one rule rejected behind each, every original rejected by a person: their ids. */
+export function fallenMany(db: Db, count: number): string[] {
+  seed(db);
+  const policy = attest(db, "duplicate");
+  const reason = `discard-policy:standing-${String(policy)}:duplicate`;
+  const template = file(db, "Die Schrauben kommen aus dem Lager Nord, sagt die Vorlage.", "rule", LINES[0]);
+  return db.transaction(() =>
+    Array.from({ length: count }, (_, i) => {
+      const original = copied(db, template, `Die Schrauben Nr. ${String(i)} kommen aus dem Lager Nord.`);
+      const duplicate = copied(db, template, `Die Schrauben Nr. ${String(i)} kommen wohl aus dem Lager Nord.`);
+      journal(db, reject(db, duplicate, reason), policy, "duplicate", duplicate, original);
+      reject(db, original, "doch nicht");
+      return original;
+    }),
+  )();
+}

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { heldByBound } from "../../src/decision/policy/duplicate-original.js";
-import { FALLEN_PAGE, fallenOriginals, REJECTED_SHOWN, rejectedBehindFallen } from "../../src/trust/standing-discard.js";
+import { FALLEN_COUNT_CAP, FALLEN_LAST_PAGE, FALLEN_PAGE, fallenOriginals, REJECTED_SHOWN, rejectedBehindFallen, rejectedBehindPage } from "../../src/trust/standing-discard.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
-import { attest, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
+import { attest, fallenMany, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
 
 // The fallen originals on the approval page and in the ops count (D480, S5, P-10771): one page of fixed size, a capped
 // count, and per original lookups by key only, so a large journal costs neither originals times rejections nor an
@@ -77,5 +77,41 @@ describe("fallen originals, paged and counted (P-10771)", () => {
     const [plan = []] = plansOf(db, () => heldByBound(db, "Europe/Berlin", NOW));
     expect(plan.filter((d) => d.startsWith("SCAN "))).toEqual(["SCAN k USING COVERING INDEX statement_key_hash"]);
     expect(plan[0]).toBe("SEARCH k USING COVERING INDEX statement_key_hash (key_hash=?)");
+  });
+
+  it("stops counting at the cap: of 1001 fallen originals it tests 1000 and reports at least 1000 (review R1)", () => {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const db = stores.scopes.open("acme");
+    const originals = fallenMany(db, FALLEN_COUNT_CAP + 1);
+    let tested = 0;
+    const prepare = db.prepare.bind(db);
+    vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.includes("WITH RECURSIVE holder")) return statement;
+      const get = statement.get.bind(statement);
+      return Object.assign(statement, { get: (...args: unknown[]) => ((tested += 1), get(...args)) });
+    });
+    const last = fallenOriginals(db, FALLEN_LAST_PAGE);
+    vi.restoreAllMocks();
+    expect(last).toMatchObject({ total: FALLEN_COUNT_CAP, capped: true });
+    expect(last.fallen.map((f) => f.original)).toEqual(originals.slice(FALLEN_COUNT_CAP - FALLEN_PAGE, FALLEN_COUNT_CAP));
+    expect(tested).toBe(FALLEN_COUNT_CAP);
+  });
+
+  it("pages every rule behind one fallen original, and nothing behind one that stands or none (D11)", () => {
+    const { db, originals } = fallenScope();
+    const crowded = rejectedBehindPage(db, originals[0] ?? "");
+    expect(crowded).toMatchObject({ total: CROWDED, capped: false });
+    expect(crowded?.rejected).toHaveLength(CROWDED);
+    expect(crowded?.rejected.slice(0, REJECTED_SHOWN)).toEqual(fallenOriginals(db).fallen[0]?.rejected);
+    expect(rejectedBehindPage(db, originals[0] ?? "", 2)).toEqual({ rejected: [], total: CROWDED, capped: false });
+    const standing = file(db, "Die Muttern kommen aus dem Lager Nord.", "rule", LINES[0]);
+    const policy = db.prepare("SELECT max(id) FROM standing_discard_policy").pluck().get() as number;
+    const duplicate = file(db, "Die Muttern kommen wohl aus dem Lager Nord.", "rule", LINES[0]);
+    journal(db, reject(db, duplicate, `discard-policy:standing-${String(policy)}:duplicate`), policy, "duplicate", duplicate, standing);
+    expect(rejectedBehindPage(db, standing)).toBeUndefined();
+    expect(rejectedBehindPage(db, duplicate)).toBeUndefined();
   });
 });

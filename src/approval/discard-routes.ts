@@ -8,13 +8,14 @@ import { attestDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdra
 import type { DiscardReading } from "../decision/policy/discard-match.js";
 import { RULE_NOT_REDACTED } from "../domain/redacted.js";
 import { searchSettings } from "../domain/rules.js";
-import { ScopeName } from "../domain/schemas.js";
+import { scopeOfRuleId } from "../domain/ids.js";
+import { RuleId, ScopeName } from "../domain/schemas.js";
 import { callerOf } from "../http/route-context.js";
 import type { App, RouteDeps } from "../http/app.js";
 import { ApiError, validationFailed } from "../http/errors.js";
 import { discardPolicies, type PolicyOutcome } from "../trust/discard.js";
 import type { DiscardPolicyPreview, DiscardPolicyState } from "../trust/discard-schemas.js";
-import { FALLEN_LAST_PAGE, FALLEN_PAGE, fallenOriginals, standingDiscardsByDay, standingPolicies, type FallenPage, type StandingDay, type StandingDiscardState } from "../trust/standing-discard.js";
+import { FALLEN_LAST_PAGE, FALLEN_PAGE, fallenOriginals, rejectedBehindPage, standingDiscardsByDay, standingPolicies, type FallenPage, type RejectedPage, type StandingDay, type StandingDiscardState } from "../trust/standing-discard.js";
 import { readBody, requireCsrf } from "./identity.js";
 import { send, viewer } from "./routes.js";
 import { crumbs, day, layout, ruleHref, when, type Html, type Viewer } from "./views.js";
@@ -29,8 +30,8 @@ import { crumbs, day, layout, ruleHref, when, type Html, type Viewer } from "./v
 /** The writes on a policy: decision paths for the limit `decisions_per_minute` (`src/http/app.ts`). */
 export const DISCARD_ACTION_PATH = /^\/approval\/discard-policies\/[^/]+\/(?:attest|revoke|withdraw)$/;
 
-/** The list and one draft's dry run: reads under `requests_per_minute` (#432 S2). */
-export const DISCARD_READ_PATH = /^\/approval\/discard-policies(?:\/[^/]+)?$/;
+/** The list, one draft's dry run and the rules behind one fallen original: reads under `requests_per_minute` (#432 S2). */
+export const DISCARD_READ_PATH = /^\/approval\/discard-policies(?:\/[^/]+|\/fallen\/[^/]+)?$/;
 
 export const DISCARD_PAGE_PATH = "/approval/discard-policies";
 
@@ -51,6 +52,11 @@ const ACTIONS = { attest: ["scope", "policy_sha256", "dry_run_count", "match_sha
 
 export function discardHref(scope: string): string {
   return `${DISCARD_PAGE_PATH}?scope=${encodeURIComponent(scope)}`;
+}
+
+/** The rules rejected behind one fallen original, beyond the first the list names (D480, S5). */
+export function fallenHref(scope: string, original: string): string {
+  return `${DISCARD_PAGE_PATH}/fallen/${encodeURIComponent(original)}?scope=${encodeURIComponent(scope)}`;
 }
 
 function policyHref(scope: string, id: number): string {
@@ -134,30 +140,30 @@ function standingItem(p: StandingDiscardState, days: readonly StandingDay[], zon
 <div class="scroll"><table class="days"><caption>Rejected per day</caption><thead><tr><th scope="col">Day</th>${p.hits.map((hit) => html`<th scope="col" class="num">${hit}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div></li>`;
 }
 
-/** Links to the neighbouring pages of fallen originals; links only, no form. */
-function fallenPages(scope: string, page: number, fallen: FallenPage): Html {
-  const href = (n: number): string => `${discardHref(scope)}&page=${String(n)}`;
-  const links = [page > 1 ? html` <a href="${href(page - 1)}">Previous</a>` : null, page * FALLEN_PAGE < fallen.total ? html` <a href="${href(page + 1)}">Next</a>` : null].filter((link) => link !== null);
+/** Links to the neighbouring pages of `base`, {@link FALLEN_PAGE} a page of `total`; links only, no form. */
+function pageLinks(base: string, page: number, total: number): Html {
+  const href = (n: number): string => `${base}&page=${String(n)}`;
+  const links = [page > 1 ? html` <a href="${href(page - 1)}">Previous</a>` : null, page * FALLEN_PAGE < total ? html` <a href="${href(page + 1)}">Next</a>` : null].filter((link) => link !== null);
   return links.length === 0 ? html`` : html`<p class="meta pages">Page ${page}${links}</p>`;
 }
 
 /** The standing policies, read only: no form, attest and revoke come with S6. */
 function standingSection(scope: string, view: StandingView, zone: string): Html {
-  const policies = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list">${view.policies.map((p) => standingItem(p, view.byDay.get(p.id) ?? [], zone))}</ul>`;
+  const policies = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list policies">${view.policies.map((p) => standingItem(p, view.byDay.get(p.id) ?? [], zone))}</ul>`;
   const fallen = view.fallen.fallen.map((f) => {
     const more = f.behind - f.rejected.length;
-    return html`<li>${ruleLink(f.original, view.statements)}<p class="meta">Rejected behind it: ${f.behind}</p><ul class="behind">${f.rejected.map((id) => html`<li>${ruleLink(id, view.statements)}</li>`)}${more > 0 ? html`<li class="meta">${more} more</li>` : ""}</ul></li>`;
+    return html`<li>${ruleLink(f.original, view.statements)}<p class="meta">Rejected behind it: ${f.behind}</p><ul class="behind">${f.rejected.map((id) => html`<li>${ruleLink(id, view.statements)}</li>`)}${more > 0 ? html`<li><a href="${fallenHref(scope, f.original)}">${more} more</a></li>` : ""}</ul></li>`;
   });
   const total = view.fallen.capped ? `at least ${String(view.fallen.total)}` : String(view.fallen.total);
   return html`<section class="standing"><h2>Standing policies</h2>${policies}${
-    view.fallen.total === 0 ? "" : html`<h2>Fallen originals <span class="meta">${total}</span></h2><ul class="list">${fallen}</ul>${fallenPages(scope, view.page, view.fallen)}`
+    view.fallen.total === 0 ? "" : html`<h2>Fallen originals <span class="meta">${total}</span></h2><ul class="list">${fallen}</ul>${pageLinks(discardHref(scope), view.page, view.fallen.total)}`
   }</section>`;
 }
 
 function listPage(viewer: Viewer, scope: string, policies: readonly DiscardPolicyState[], standing: StandingView): Html {
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Discard policies of ${scope}` }])}
 <div class="claim"><h1>Discard policies of ${scope}</h1></div>
-${policies.length === 0 ? html`<p class="empty">No discard policy in ${scope}.</p>` : html`<ul class="list">${policies.map((policy) => policyItem(viewer, scope, policy))}</ul>`}
+${policies.length === 0 ? html`<p class="empty">No discard policy in ${scope}.</p>` : html`<ul class="list policies">${policies.map((policy) => policyItem(viewer, scope, policy))}</ul>`}
 ${standingSection(scope, standing, viewer.zone)}`;
   return layout(`Discard policies of ${scope}`, viewer, body);
 }
@@ -167,6 +173,16 @@ function standingView(db: Db, zone: string, now: Date, page: number): StandingVi
   const fallen = fallenOriginals(db, page);
   const named = fallen.fallen.flatMap((f) => [f.original, ...f.rejected]);
   return { policies: standingPolicies(db), byDay: standingDiscardsByDay(db, zone, now), fallen, page, statements: statementsOf(db, named) };
+}
+
+/** The rules rejected behind one fallen original, a page of them, read only (D480, S5). */
+function fallenRulesPage(viewer: Viewer, scope: string, original: string, behind: RejectedPage, page: number, statements: ReadonlyMap<string, string>): Html {
+  const total = behind.capped ? `at least ${String(behind.total)}` : String(behind.total);
+  const body = html`${crumbs([{ href: discardHref(scope), text: `Discard policies of ${scope}` }, { href: null, text: "Fallen original" }])}
+<div class="claim"><h1>${ruleLink(original, statements)}</h1><p class="meta">Rejected behind it: ${total}</p></div>
+<ul class="list">${behind.rejected.map((id) => html`<li>${ruleLink(id, statements)}</li>`)}</ul>
+${pageLinks(fallenHref(scope, original), page, behind.total)}`;
+  return layout(`Fallen original of ${scope}`, viewer, body);
 }
 
 function draftPage(viewer: Viewer, scope: string, preview: DiscardPolicyPreview): Html {
@@ -194,6 +210,20 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     if (db === undefined) throw new Error("checked scope has no handle");
     logAccess([db], { caller, operation: "list_proposals", outcome: 200, crossScope: false, refs: [], at: deps.now() });
     return send(c, listPage(viewer(caller, deps), scope, discardPolicies(db), standingView(db, deps.config.zone, deps.now(), page)));
+  });
+
+  app.get(`${DISCARD_PAGE_PATH}/fallen/:rule`, (c) => {
+    const caller = callerOf(c);
+    const original = parsed(RuleId, c.req.param("rule"));
+    const query = ListQuery.safeParse(c.req.query());
+    if (!query.success) throw validationFailed(query.error);
+    const { scope, page = 1 } = query.data;
+    const db = checkAccess(caller, { operation: "list_proposals", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const behind = scopeOfRuleId(original) === scope ? rejectedBehindPage(db, original, page) : undefined;
+    logAccess([db], { caller, operation: "list_proposals", outcome: behind === undefined ? 404 : 200, crossScope: false, refs: [], at: deps.now() });
+    if (behind === undefined) throw new ApiError(404, "not-found");
+    return send(c, fallenRulesPage(viewer(caller, deps), scope, original, behind, page, statementsOf(db, [original, ...behind.rejected])));
   });
 
   app.get(`${DISCARD_PAGE_PATH}/:id`, (c) => {

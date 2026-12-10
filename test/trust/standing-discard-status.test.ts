@@ -74,6 +74,15 @@ describe("standingDiscardsByDay: seven days of the zone, each present (D480, S5)
     discard(db, policy, ids[0] ?? "", ids[3] ?? "", "2026-03-29T22:00:00.000Z");
     expect(total(standingDiscardsByDay(db, ZONE, new Date("2026-03-31T10:00:00Z")).get(policy) ?? [])).toMatchObject({ "2026-03-28": 0, "2026-03-29": 2, "2026-03-30": 1 });
   });
+
+  it("counts the 25 hours of the day the clocks go back as one day (review R2)", () => {
+    const { db, ids } = scopeDb();
+    const policy = attest(db, "duplicate", undefined, "2026-10-01T00:00:00.000Z");
+    discard(db, policy, ids[0] ?? "", ids[1] ?? "", "2026-10-24T21:59:59.000Z");
+    discard(db, policy, ids[0] ?? "", ids[2] ?? "", "2026-10-24T22:00:00.000Z");
+    discard(db, policy, ids[0] ?? "", ids[3] ?? "", "2026-10-25T22:59:59.000Z");
+    expect(total(standingDiscardsByDay(db, ZONE, new Date("2026-10-27T10:00:00Z")).get(policy) ?? [])).toMatchObject({ "2026-10-24": 1, "2026-10-25": 2, "2026-10-26": 0 });
+  });
 });
 
 describe("heldByBound: what a call's bound holds (P-10702)", () => {

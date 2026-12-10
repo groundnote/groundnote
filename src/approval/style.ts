@@ -172,7 +172,8 @@ h2 + .meta + .list { margin-top: 0.5rem; }
 .left-out { margin-top: 1.25rem; margin-bottom: 1.25rem; }
 .revoke form { max-width: 36rem; }
 .empty { color: var(--muted); padding: 0.875rem 0; border-top: 1px solid var(--line); }
-.list > li > .facts { margin-top: 0.5rem; }
+/* The discard policies' facts share one label column, so their values line up from item to item. */
+.policies > li > .facts { margin-top: 0.5rem; grid-template-columns: 6.5rem minmax(0, 1fr); }
 .acts { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-top: 0.5rem; }
 .acts form { margin: 0; }
 .standing { margin-top: 2rem; }
