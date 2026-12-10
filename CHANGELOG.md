@@ -6,9 +6,72 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
+### Breaking
+
+- Scope migrations 0072 to 0077 (the standing discard policy, below) run on every scope file when the service first
+  opens it after the update; there is no separate migrate command, and `ops.sqlite` gains no migration. A 0.3.0 service
+  locks a migrated scope file (`503 scope-locked`, reason `schema-unknown`), so the way back needs the 0.3.0 image
+  **and** the data from before the update. Before you update, take a backup, prove it and set it aside, as
+  [Upgrade](docs/guide/backup-restore-upgrade.md#upgrade) steps 12 to 14 say; the way back is
+  [Roll back](docs/guide/backup-restore-upgrade.md#roll-back).
+- The source refresh holds what a red nightly gate holds (#563): step 3b ([feeders.md](docs/feeders.md), the steps of
+  the source refresh) classifies an open proposal with the nightly quality gate, as intake does. In a scope in `auto`
+  mode whose gate is red, such a proposal stays held with the exception `quality-gate` where 0.3.0 adopted it at the
+  refresh; it waits for a person on the approval page. This holds without any standing policy. Nothing to change in
+  `groundnote.json`.
+
+### Added
+
+- The standing discard policy (#555, #556, #562, #563, #564, #565; D480,
+  [approval-modes.md §17.8](docs/approval-modes.md)): a person attests it once per scope, and it rejects every held
+  proposal, now and later, that matches one of its hits: `duplicate` (held by `contra-duplicate` alone, the same
+  statement as a confirmed rule or an older open proposal, which stays), `volume` (`volume` as the first exception, on a
+  source whose extraction filed more than the bound up to the proposal) or `volume-any` (the same with `volume` at any
+  place among the exceptions, behind `payment` and `external-sensitive` too; it excludes `volume`, `400 hits-conflict`).
+  It only rejects and never adopts; each rejection is a decision in the attesting person's name with the reserved reason
+  `discard-policy:standing-<id>:<hit>`, and the original stays on every automatic way. Never rejected: a commitment with
+  a due date, a proposal a person asked about or about one it took the place of, one with a person's decision, one
+  waiting for the judge, one that replaces another. It runs in the approval rerun, at intake and in the source refresh,
+  shares the daily limit of 1000 per scope and zone day with the set-bound policy of 0.2.0, and at most one policy is
+  active per scope. **Nothing is rejected before a person attests a policy for the scope:** after the update every scope
+  works as before, apart from the gate of the source refresh above.
+- `groundnote approval standing-discard list|attest|revoke|sample` over `/ops/approval/:scope/standing-discard`
+  (`GET`, `POST …/attest`, `POST …/:id/revoke`, `GET …/sample`; docs/cli.md), and the same attestation and revocation on
+  `/approval/discard-policies`. Only a person whose grant decides in the scope attests (`403 not-a-person`,
+  `403 not-a-decider`): at their own terminal (exit 64 `attest-needs-terminal`, `revoke-needs-terminal`) after the paged
+  dry run with its count per hit and with the scope typed again (`409 scope-mismatch`), or on the approval page with
+  CSRF and `decide`, whose dry run is a POST and reads at most 5000 open proposals (beyond that "at least"). Refused as
+  well: no hit (`400 no-hits`), a second active policy (`409 already-active`), an unknown or revoked one
+  (`404 not-found`, `409 already-revoked`). A revocation stops the next rejection; what it rejected stays rejected.
+  `sample` draws up to 100 (30 by default) of the proposals a hit would reject now, with a seed it names, reads only and
+  is refused while a policy is active. AGENTS.md forbids agents to attest or revoke a standing policy.
+- What the standing policy does is visible (#564): `groundnote status --json` carries `scopes[].standing_discards` (per
+  policy its hits, state, rejections per hit and per day of the last seven in the instance zone, whether its attester
+  still decides, and why an active one halts, `attester-inactive` or `daily-limit`; per scope `behind_fallen` and
+  `held_by_bound`); `doctor` `approval-discard` names the day counts and warns on a halted policy and on rejections
+  behind a fallen original; `/approval/discard-policies` lists the policies and the fallen originals, and
+  `/approval/discard-policies/fallen/<rule>` the rules rejected behind one.
+- `groundnote approval rerun --json` answers per hit `discarded`, in a dry run `would_discard` under the active policy,
+  and without one `would_discard_unattested` (what an attestation of that hit alone would reject), beside
+  `discard_held` (`daily-limit`, `attester-inactive`, `refused`).
+- Scope migrations: 0072 (the policy, its revocation and its rejections, append-only, exported, kept by a redaction like
+  `decision`), 0073 (the triggers that refuse the reserved reason for a proposal a person asked about or decided, one
+  waiting for the judge, one that supersedes and a due commitment), 0074 (the original's guards over an index), 0075
+  (the pair key `statement_key`), 0076 (an index on the rejections by rule), 0077 (`volume_anywhere`, only beside
+  `volume`).
+
 ### Changed
 
-- Release 0.3.0 is not published on npm: `npm install groundnote` answers `404`. The runners now install without npm,
+- The answer of MCP `propose_rule`, `POST /v1/proposals` and the extraction delivery (#563): `adoption` gains
+  `discarded` and `status` gains `rejected`, with `ref` the rejected version, for a proposal a standing policy rejected
+  at intake; the source refresh names such a rule `discarded`. This comes only once a policy is attested; a client that
+  checks these values strictly has to accept the new ones.
+- `held_duplicates` of `groundnote approval rerun --dry-run` (D481) counts by the policy's own predicate (#556, #565),
+  so `same` is what the policy will reject as `duplicate`. New exclusions `same|pair` and `same|kept-original`;
+  `volume.excluded` gains `supersedes`, `kept-original` and `extraction-under-bound`.
+- Releases 0.3.0 and 0.4.0 are not published on npm: `npm install groundnote` answers `404`. The runners now install without npm,
   on Linux out of the release image by its digest, elsewhere from a checkout of the tag
   ([runner README, Installation](examples/runner/README.md#installation),
   [First hit on a Linux server](docs/guide/server-first-hour.md) step 9.2, [Extraction](docs/guide/extraction.md)).
@@ -1086,7 +1149,8 @@ The first release. Groundnote is early: the API may still change.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
 
-[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/groundnote/groundnote/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/groundnote/groundnote/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/groundnote/groundnote/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/groundnote/groundnote/releases/tag/v0.1.0

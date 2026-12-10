@@ -14,7 +14,7 @@ as in [Install](#install). The same lines update the runner after the service mo
 
 ```sh
 set -o pipefail
-GN_VERSION=0.3.0              # the version of your service: groundnote version
+GN_VERSION=0.4.0              # the version of your service: groundnote version
 GN_DIGEST="$(curl -fsSL "https://github.com/groundnote/groundnote/releases/download/v$GN_VERSION/image-digest.txt")"
 sudo install -d -o root -g root -m 0755 <dir> <dir>/bin
 sudo rm -rf <dir>/app
@@ -34,7 +34,7 @@ back: `sudo rm -r <dir>`.
 **Without Docker**, for example on macOS: a checkout of the release tag. First the version:
 
 ```sh
-GN_VERSION=0.3.0              # the version of your service: groundnote version
+GN_VERSION=0.4.0              # the version of your service: groundnote version
 ```
 
 Then build as in step 2 of [Install without Docker](../../docs/guide/install-bare-metal.md), but clone with
@@ -156,7 +156,7 @@ service on the same host (step 2 reads the runners out of it). Replace `sales` b
    them before you install them (step 5 checks them with systemd).
 
    ```sh
-   GN_VERSION=0.3.0              # the version of your service: groundnote version
+   GN_VERSION=0.4.0              # the version of your service: groundnote version
    CLAUDE_VERSION=2.1.336        # the version of claude these units were checked with
    cd "$(mktemp -d)"
    for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-runner.timer \
