@@ -12,6 +12,7 @@ import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from ".
 import type { Db } from "./db/connection.js";
 import { sampleJudgeOf, type ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
+import { heldByBound } from "./decision/policy/duplicate-original.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
 import { supportAskCost } from "./extraction/support.js";
@@ -443,6 +444,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   try {
     const opsApp = createOpsApp({
       expiring: (db) => dueToExpire(db, config.approval, now()),
+      heldByBound: (db) => heldByBound(db, config.zone, now()),
       token: env.opsToken,
       authMode: env.authMode,
       lock,

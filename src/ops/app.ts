@@ -18,6 +18,7 @@ import type { SampleJudgeStatus } from "../contracts/sample-judge.js";
 import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
 import { discardPolicies } from "../trust/discard.js";
 import { DiscardApplyRequest, DiscardAttestRequest, DiscardFilter, DiscardRevokeRequest, type DiscardApplyAnswer, type DiscardPolicyState } from "../trust/discard-schemas.js";
+import { DISCARD_DAILY_LIMIT, discardRejectionsToday, rejectedBehindFallen, standingDiscardsByDay, standingPolicies } from "../trust/standing-discard.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -39,7 +40,7 @@ import { BackfillAnswer, BackfillRequest, ExtractionStatus } from "../extraction
 import { EvalCheckAnswer, EvalRunAnswer, EvalStatusAnswer, EvalUseAnswer } from "./cli-eval.js";
 import { redactionFacts } from "../redaction/residue.js";
 import type { ProbeAnswer, RunAnswer } from "../backup/schemas.js";
-import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus } from "./schemas.js";
+import { LoginStarted, LoginState, NotionVerification, RefreshAnswer, type BackupRunOut, type FeedersStatus, type GrantOut, type KeyDiscarded, type KeyList, type KeyOut, type KeyRegistered, type OpsStatus, type StandingDiscards } from "./schemas.js";
 import { spentByAgentsThisMonthUsd, spentPerGrantThisMonthUsd, spentThisMonthUsd } from "../search/rerank/budget.js";
 import type { VectorIndexer } from "../search/semantic/indexer.js";
 import type { KeyholderChannelView } from "../sealed/channel.js";
@@ -94,6 +95,8 @@ export interface OpsDeps {
   verify: (scopes: readonly string[]) => Promise<VerifyReport>;
   /** Proposals the next expiry tick would expire in an open scope (D393), `null` when nothing expires. */
   expiring?: (db: Db) => number | null;
+  /** Open proposals a call's bound holds in an open scope (`heldByBound`, P-10702): handed in, since src/decision/policy/** stays out of this file (AT2c). */
+  heldByBound: (db: Db) => number;
   /** Configured scope names, in config order. */
   configured: readonly string[];
   /** `POST /ops/backup/run` (11.1); may throw `BackupRefused`. */
@@ -345,6 +348,7 @@ function registerStatus(app: Hono, deps: OpsDeps, lock: BackupLock): void {
         ...(deps.expiring === undefined || !created || reason !== null ? {} : { proposals_expiring: deps.expiring(deps.scopes.open(scope)) }),
         ...(!created || reason !== null ? {} : { auto_sample: sampleFacts(deps.scopes.open(scope), deps.now(), deps.trust.agentEmails) }),
         ...(!created || reason !== null ? {} : { discard_policies: discardFacts(deps, scope) }),
+        ...(!created || reason !== null ? {} : { standing_discards: standingFacts(deps, scope) }),
         ...(!created || reason !== null ? {} : { rejudge: rejudgeFacts(deps.scopes.open(scope)) }),
         ...(!created || reason !== null || !deps.trust.sampleJudge.enabled(scope) ? {} : { sample_judge: deps.trust.sampleJudge.status(deps.scopes.open(scope), scope) }),
       };
@@ -955,6 +959,25 @@ function discardFacts(deps: OpsDeps, scope: string): { id: number; state: Discar
         ? null
         : personStillDecides(deps.ops.listGrants(), { id: p.attested_by, identity: p.attested_by_identity }, scope, deps.now(), agents),
   }));
+}
+
+/**
+ * The standing discard policies of an open scope (D480, S5), for `doctor` and the operator: what each rejected, per day
+ * of the instance zone, and why an active one discards nothing now, read in the writer's order (`standing-discard.ts`).
+ */
+function standingFacts(deps: OpsDeps, scope: string): StandingDiscards {
+  const db = deps.scopes.open(scope);
+  const { zone } = deps.facts;
+  const now = deps.now();
+  const agents = new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]);
+  const byDay = standingDiscardsByDay(db, zone, now);
+  const limitReached = discardRejectionsToday(db, zone, now) >= DISCARD_DAILY_LIMIT;
+  const policies = standingPolicies(db).map((p) => {
+    const active = p.state === "active" ? personStillDecides(deps.ops.listGrants(), { id: p.attested_by, identity: p.attested_by_identity }, scope, now, agents) : null;
+    const halted = active === false ? "attester-inactive" : active === true && limitReached ? "daily-limit" : null;
+    return { id: p.id, state: p.state, hits: p.hits, discarded: p.discarded, by_day: byDay.get(p.id) ?? [], attester_active: active, halted } as const;
+  });
+  return { policies, behind_fallen: rejectedBehindFallen(db), held_by_bound: deps.heldByBound(db) };
 }
 
 /** The open scope file of a known scope, or the refusal the route answers. */

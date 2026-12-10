@@ -12,6 +12,7 @@ import type { Config } from "../../src/config/file.js";
 import { jsonLogger } from "../../src/log.js";
 import { KeyDirectory } from "../../src/keys/directory.js";
 import { createOpsApp, type FeederOps, type MemoryOps, type OpsDeps, type VectorIndexOps } from "../../src/ops/app.js";
+import { heldByBound } from "../../src/decision/policy/duplicate-original.js";
 import type { SealedOps } from "../../src/ops/sealed-app.js";
 import type { KeyholderChannelView } from "../../src/sealed/channel.js";
 import { openStores, tempDir, type Stores } from "./db.js";
@@ -87,6 +88,7 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
   const configured = ["acme", "beta"];
   const base = { dataDir: stores.dataDir, zone: "Europe/Berlin", backup, scopes: stores.scopes, ops: stores.ops, runner, now, lexical: DEFAULT_OPTIONS, keyDir };
   const app = createOpsApp({
+    heldByBound: (db) => heldByBound(db, "Europe/Berlin", now()),
     token,
     authMode: options.authMode ?? "dev-token",
     lock: new BackupLock(),

@@ -1,7 +1,8 @@
 import { effectivePolicy, internalParticipantsOf, type ApprovalConfig } from "../../config/approval.js";
 import { REJUDGE_DAILY_LIMIT, type RejudgeHalt } from "../../domain/quote-rejudge.js";
 import { SAMPLE_JUDGE_STALE_DAYS } from "../../contracts/sample-judge.js";
-import type { Finding, OpsStatus } from "../schemas.js";
+import { DISCARD_DAILY_LIMIT } from "../../trust/standing-discard.js";
+import type { Finding, OpsStatus, StandingDiscards } from "../schemas.js";
 import { fail, ok, skip, warn } from "./checks.js";
 
 /**
@@ -110,17 +111,47 @@ export function checkRejudge(status: OpsStatus | undefined): Finding {
   return warn("approval-rejudge", message, halted.map((r) => `${r.scope}: ${r.halted === null ? "" : REJUDGE_FIX[r.halted]}`).join("; "));
 }
 
+const ATTESTER_GONE =
+  "the person who attested a halted policy no longer holds an active person grant with decide in its scope: re-enable the grant, or revoke the policy and let a person attest a new one";
+
+type StandingPolicy = StandingDiscards["policies"][number];
+
+const STANDING_FIX: Readonly<Record<NonNullable<StandingPolicy["halted"]>, string>> = {
+  "attester-inactive": ATTESTER_GONE,
+  "daily-limit": `the discard policies of a scope reject at most ${String(DISCARD_DAILY_LIMIT)} proposals a zone day; the standing policy goes on tomorrow by itself`,
+};
+
+const total = (discarded: StandingPolicy["discarded"]): number => Object.values(discarded).reduce((sum, n) => sum + n, 0);
+
+/** One standing policy for the message: state, its rejections per hit, and per day of the last seven, today last. */
+function standingLine(scope: string, p: StandingPolicy): string {
+  const hits = p.hits.map((hit) => `${hit} ${String(p.discarded[hit] ?? 0)}`).join(", ");
+  const days = p.by_day.map((d) => String(total(d.discarded))).join("/");
+  return `${scope} standing policy ${String(p.id)} (${p.state}${p.halted === null ? "" : `, halted: ${p.halted}`}) rejected ${hits}; per day since ${p.by_day[0]?.day ?? "?"}: ${days}`;
+}
+
 /**
- * `approval-discard` (D465): per attested discard policy of an open scope, how many proposals it rejected; warns while
- * an active policy halts because its attesting grant no longer decides (#432 R8), never fails.
+ * `approval-discard` (D465, D480): per attested discard policy of an open scope, how many proposals it rejected, for a
+ * standing one also per day of the last seven; warns while an active policy halts (its attesting grant no longer decides,
+ * #432 R8, or the shared daily limit is reached) and while proposals stand rejected behind an original that fell, never
+ * fails. `held_by_bound` (P-10702) is a measure in the message, no warning: those proposals stay held for a person.
  */
 export function checkDiscardPolicies(status: OpsStatus | undefined): Finding {
   if (status === undefined) return skip("approval-discard", "the service did not answer (see ops-listener)");
   const policies = status.scopes.flatMap((s) => (s.discard_policies ?? []).filter((p) => p.state === "active" || p.state === "revoked").map((p) => ({ scope: s.scope, ...p })));
-  if (policies.length === 0) return skip("approval-discard", "no attested discard policy");
-  const message = policies.map((p) => `${p.scope} policy ${String(p.id)} (${p.state}${p.attester_active === false ? ", halted" : ""}) rejected ${String(p.applied)}`).join(", ");
-  if (!policies.some((p) => p.attester_active === false)) return ok("approval-discard", message);
-  return warn("approval-discard", message, "the person who attested a halted policy no longer holds an active person grant with decide in its scope: re-enable the grant, or revoke the policy and let a person attest a new one");
+  const standing = status.scopes.flatMap((s) => (s.standing_discards === undefined || s.standing_discards.policies.length === 0 ? [] : [{ scope: s.scope, ...s.standing_discards }]));
+  if (policies.length === 0 && standing.length === 0) return skip("approval-discard", "no attested discard policy");
+  const fallen = standing.filter((s) => s.behind_fallen > 0).map((s) => `${s.scope}: ${String(s.behind_fallen)} rejected behind an original that no longer stands`);
+  const message = [
+    ...policies.map((p) => `${p.scope} policy ${String(p.id)} (${p.state}${p.attester_active === false ? ", halted" : ""}) rejected ${String(p.applied)}`),
+    ...standing.flatMap((s) => s.policies.map((p) => standingLine(s.scope, p))),
+    ...standing.filter((s) => s.held_by_bound > 0).map((s) => `${s.scope}: ${String(s.held_by_bound)} held, their pair key shared beyond the bound`),
+    ...fallen,
+  ].join(", ");
+  const halts = new Set<NonNullable<StandingPolicy["halted"]>>(standing.flatMap((s) => s.policies.flatMap((p) => (p.halted === null ? [] : [p.halted]))));
+  if (policies.some((p) => p.attester_active === false)) halts.add("attester-inactive");
+  const remedies = [...[...halts].map((h) => STANDING_FIX[h]), ...(fallen.length === 0 ? [] : ["read /approval/discard-policies of the scope: it lists what was rejected behind each fallen original; propose again what still holds"])];
+  return remedies.length === 0 ? ok("approval-discard", message) : warn("approval-discard", message, remedies.join("; "));
 }
 
 /**

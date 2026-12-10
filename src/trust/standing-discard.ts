@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
-import { dayBoundsInZone, todayIn } from "../domain/time.js";
+import { dayBoundsInZone, dayInZone, todayIn } from "../domain/time.js";
 
 /*
  * Reading the standing discard policy of one scope file (docs/approval-modes.md §17.8, D480, E-046): for the guards on
- * the automatic ways and the shared daily limit. Read only; the writer is `src/decision/standing-discard.ts`, which no
+ * the automatic ways, the shared daily limit, the ops status, `doctor` and the approval page (S5). Read only; the writer is `src/decision/standing-discard.ts`, which no
  * person channel calls yet (S6 attests).
  */
 
@@ -142,4 +142,46 @@ export function discardRejectionsToday(db: Db, zone: string, now: Date): number 
   const setBound = db.prepare("SELECT count(*) FROM discard_policy_run r JOIN discard_policy_rejection j ON j.run_id = r.id WHERE r.started_at >= ? AND r.started_at < ?").pluck().get(from, to) as number;
   const standing = db.prepare("SELECT count(*) FROM standing_discard_rejection WHERE discarded_at >= ? AND discarded_at < ?").pluck().get(from, to) as number;
   return setBound + standing;
+}
+
+/** Days of the zone that `standing_discards.by_day` of the ops status and the approval page show, today last. */
+export const STANDING_DAYS = 7;
+
+/** One zone day and per hit what the standing policies rejected on it; a hit without a rejection is absent. */
+export interface StandingDay {
+  day: string;
+  discarded: Partial<Record<StandingHit, number>>;
+}
+
+/**
+ * Per policy, the last {@link STANDING_DAYS} zone days up to the day of `now`, oldest first, each day present. Read from
+ * `discarded_at`, which scope 0073 binds to the decision's time, and counted by the day of the zone as the daily limit
+ * counts ({@link discardRejectionsToday}), so a day of 23 or 25 hours counts as one.
+ */
+export function standingDiscardsByDay(db: Db, zone: string, now: Date): Map<number, StandingDay[]> {
+  const days: string[] = [];
+  for (let at = todayIn(zone, now); days.length < STANDING_DAYS; at = dayBefore(at)) days.unshift(at);
+  const [first, last] = [days[0] ?? "", days.at(-1) ?? ""];
+  const rows = db
+    .prepare("SELECT policy_id, hit, discarded_at FROM standing_discard_rejection WHERE discarded_at >= ? AND discarded_at < ?")
+    .all(dayBoundsInZone(first, zone).start.toISOString(), dayBoundsInZone(last, zone).end.toISOString()) as { policy_id: number; hit: StandingHit; discarded_at: string }[];
+  const byPolicy = new Map<number, StandingDay[]>();
+  for (const policy of db.prepare("SELECT id FROM standing_discard_policy ORDER BY id").pluck().all() as number[]) {
+    byPolicy.set(policy, days.map((day) => ({ day, discarded: {} })));
+  }
+  for (const row of rows) {
+    const day = byPolicy.get(row.policy_id)?.find((d) => d.day === dayInZone(new Date(row.discarded_at), zone));
+    if (day !== undefined) day.discarded[row.hit] = (day.discarded[row.hit] ?? 0) + 1;
+  }
+  return byPolicy;
+}
+
+/** The calendar day before `day`; days are `YYYY-MM-DD`, so the step is in UTC and needs no zone. */
+function dayBefore(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Rejections behind the originals that fell ({@link fallenOriginals}): what `doctor` warns about. */
+export function rejectedBehindFallen(db: Db): number {
+  return fallenOriginals(db).reduce((sum, f) => sum + f.rejected.length, 0);
 }
