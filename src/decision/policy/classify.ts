@@ -807,9 +807,12 @@ export function readMemoryFacts(db: Db, request: ProposalRequest, context: Class
   const volume =
     source.kind !== "manual" &&
     (db.prepare("SELECT count(*) FROM rule_version WHERE version = 1 AND source_id = ?").pluck().get(source.id) as number) > MAX_ENTRIES_PER_SOURCE;
-  const gate = context.gate;
-  const gated = gate !== undefined && (gate.isBlocked(request.scope, request.kind) || gate.adoptionPaused(request.scope));
-  return { volume, gated };
+  return { volume, gated: isGated(request, context.gate) };
+}
+
+/** `QualityGatePort.isBlocked` for the kind or `adoptionPaused` for the scope; without a gate nothing is red. */
+function isGated(request: Pick<ProposalRequest, "scope" | "kind">, gate: QualityGatePort | undefined): boolean {
+  return gate !== undefined && (gate.isBlocked(request.scope, request.kind) || gate.adoptionPaused(request.scope));
 }
 
 const CLASSIFIER_ERROR: Classification = {
@@ -879,10 +882,12 @@ export function withKeptExceptions(db: Db, ruleId: string, classification: Class
 
 /**
  * §5 for a rule the policy adopted, after its source changed (docs/feeders.md §13.1 step 3a): no
- * contradiction reads, since the source changed and not the scope.
+ * contradiction reads, since the source changed and not the scope. `gate` only for the cheap read of an open proposal
+ * (step 3b), which must hold where the full classification would raise `quality-gate`; step 3a does not take an adopted
+ * rule back for a red gate, as not for a full limit.
  */
-export function classifyAfterSourceChange(db: Db, request: ProposalRequest, approval: ApprovalConfig | undefined, reads: SourceReads): Classification {
-  return guarded(db, () => classifyFacts(request, readSourceFacts(db, request, reads), [], approval));
+export function classifyAfterSourceChange(db: Db, request: ProposalRequest, approval: ApprovalConfig | undefined, reads: SourceReads, gate?: QualityGatePort): Classification {
+  return guarded(db, () => classifyFacts(request, readSourceFacts(db, request, reads), [], approval, { volume: false, gated: isGated(request, gate) }));
 }
 
 /** Only the sender of the stored source, for a classification row whose outcome is already fixed. */

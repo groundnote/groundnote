@@ -50,6 +50,7 @@ export interface RefreshContext {
    */
   discard?: StandingCallDiscard;
   feeders?: IntakeContext["feeders"];
+  /** The nightly gate: step 3b classifies with it as intake does (a red one holds), and so does the discard's reading. */
   gate?: QualityGatePort;
 }
 
@@ -247,19 +248,20 @@ function discardAfterCheck(run: Refresh, row: RuleRow, classification: Classific
 
 /** Step 3b: a proposal never confirmed is classified like a new one, with the real limit. */
 function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolean, entries: RefreshedRule[], afterCheck: (() => void)[]): RuleRow {
-  const { approval, now, search, log } = run.context;
+  const { approval, now, search, log, gate } = run.context;
   const request = requestOf(run, row);
   if (!speakerWritten) {
     // resolve() never yields auto for mode manual, and nothing else would keep what a scan finds.
     const policy = effectivePolicy({ approval }, run.scope);
     if (policy.mode === "manual") return row;
     // Reads of the scope only add reasons: what stays in review without them is kept without searching the scope for each rule.
-    const cheap = withKeptExceptions(run.db, row.rule_id, classifyAfterSourceChange(run.db, request, approval, run.reads));
+    const cheap = withKeptExceptions(run.db, row.rule_id, classifyAfterSourceChange(run.db, request, approval, run.reads, gate));
     logClassifierError(run, cheap);
     // The brake holds a proposal whatever the scope reads would add (row 4b), so it is asked here too.
     if (resolve(cheap, policy, false, null, NO_CONFLICT_READ, () => brakeOf(run.db, now, run.context.agentEmails).engaged).outcome !== "auto") return row;
   }
-  const classification = withKeptExceptions(run.db, row.rule_id, classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads }));
+  // The nightly gate as at intake: a red one holds the proposal, and the standing discard reads it as another exception.
+  const classification = withKeptExceptions(run.db, row.rule_id, classify(run.db, request, { ruleId: row.rule_id, now, search, approval, reads: run.reads, ...(gate === undefined ? {} : { gate }) }));
   logClassifierError(run, classification);
   const resolution = resolveWithLimit(run.db, classification, run.scope, row.rule_id, {
     approval,
