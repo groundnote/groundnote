@@ -7,6 +7,7 @@ import { DiscardFilter, type DiscardPolicyState } from "../../src/trust/discard-
 import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
 import { insert, jamieSource, NOW } from "../support/db.js";
 import { addRule } from "../search/support.js";
+import { ANNA as STANDING_ANNA, attest, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
 
 // The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests, revokes and
 // withdraws with CSRF; a grant without `decide`, a missing token and a foreign origin are refused. The list computes no
@@ -126,5 +127,39 @@ describe("/approval/discard-policies (§17, D465)", () => {
     const page = await (await s.get(`/approval/rules/${id}`)).text();
     expect(page).toContain(`Discard policy ${String(policy.id)}, attested by ${ANNA}`);
     expect(page).toContain("A discard policy the person attested");
+  });
+
+  it("shows the standing section read only and short while no standing policy exists (D480, S5)", async () => {
+    const s = await setup();
+    const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    const standing = page.slice(page.indexOf("<h2>Standing policies</h2>"));
+    expect(standing).toContain('<p class="empty">No standing policy.</p>');
+    expect(standing).not.toContain("Fallen originals");
+    expect(standing).not.toContain("<form");
+  });
+
+  it("lists a standing policy with its days, and the fallen original with the rules rejected behind it, escaped and without a form (D480, S5)", async () => {
+    const s = await setup();
+    const ids = seed(s.acme);
+    const marked = file(s.acme, 'Die <b>Kabel</b> & "Lampen" kommen aus dem Lager Ost.', "rule", LINES[2]);
+    const policy = attest(s.acme, "duplicate", STANDING_ANNA, new Date(NOW.getTime() - 86_400_000).toISOString());
+    for (const duplicate of [ids[1] ?? "", marked]) {
+      journal(s.acme, reject(s.acme, duplicate, `discard-policy:standing-${String(policy)}:duplicate`), policy, "duplicate", duplicate, ids[0] ?? null);
+    }
+    reject(s.acme, ids[0] ?? "", "doch nicht");
+    const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    const standing = page.slice(page.indexOf("<h2>Standing policies</h2>"));
+    expect(standing).toContain(`<h3>Standing policy ${String(policy)}</h3>`);
+    expect(standing).toContain(`<dt>Attested by</dt><dd>${ANNA}</dd>`);
+    expect(standing).toContain("<dt>Rejected</dt><dd>duplicate 2</dd>");
+    expect(standing).toContain('<caption class="meta">Rejected per day</caption>');
+    expect(standing.match(/<td class="num">/g)).toHaveLength(7);
+    expect(standing).toContain('<td class="num">2</td>');
+    expect(standing).toContain("<h2>Fallen originals</h2>");
+    expect(standing).toContain(`<a href="/approval/rules/${ids[0] ?? ""}">${LINES[0] ?? ""}</a><p class="meta">Rejected behind it: 2</p>`);
+    expect(standing).toContain(`<a href="/approval/rules/${ids[1] ?? ""}">${LINES[1] ?? ""}</a>`);
+    expect(standing).toContain(`<a href="/approval/rules/${marked}">Die &lt;b&gt;Kabel&lt;/b&gt; &amp; &quot;Lampen&quot; kommen aus dem Lager Ost.</a>`);
+    expect(standing).not.toContain("<b>Kabel</b>");
+    expect(standing).not.toContain("<form");
   });
 });
