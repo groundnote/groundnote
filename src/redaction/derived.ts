@@ -116,6 +116,14 @@ function removeProposalHold(db: Db, rule: RuleRow): number {
   return db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(rule.id).changes + db.prepare("DELETE FROM proposal_key WHERE rule_id = ?").run(rule.id).changes;
 }
 
+/**
+ * A source's tombstone empties `details` of every version that cites it (scope 0012), so a pair key of a fact, trait or
+ * commitment would keep its subject, person or parties: the versions of the source lose their rows (scope 0075).
+ */
+function purgeSourceKeys(db: Db, sourceId: string): number {
+  return db.prepare("DELETE FROM statement_key WHERE (rule_id, version) IN (SELECT rule_id, version FROM rule_version WHERE source_id = ?)").run(sourceId).changes;
+}
+
 /** A waiting proposal whose quote went is judged on nothing, so it waits no longer. */
 function removeSourceHold(db: Db, source: { id: string; citing: readonly RuleRow[] }): number {
   const keys = db.prepare("DELETE FROM proposal_key WHERE source_id = ?").run(source.id).changes;
@@ -138,6 +146,13 @@ export const DERIVED_PURGES: readonly DerivedPurge[] = [
   { name: "source-reading", tables: ["source_reading"], purgeSource: (db, source) => db.prepare("DELETE FROM source_reading WHERE source_id = ?").run(source.id).changes },
   // Package kinds (docs/memory.md §2, "Quote support"): no text, but a hash of the quote and the wait.
   { name: "proposal-hold", tables: ["proposal_wait", "proposal_key"], purgeRule: removeProposalHold, purgeSource: removeSourceHold },
+  // Scope 0075 (P-10703): a hash of the pair key, which holds the wording and `details`; the mark holds a rowid and a version.
+  {
+    name: "statement-keys",
+    tables: ["statement_key", "statement_key_mark"],
+    purgeRule: (db, rule) => db.prepare("DELETE FROM statement_key WHERE rule_id = ?").run(rule.id).changes,
+    purgeSource: (db, source) => purgeSourceKeys(db, source.id),
+  },
   // The key of `IdentityPort.ensure` holds a normalized name: a later call makes a new entity instead (docs/memory/identity.md).
   {
     name: "identity-ensure",

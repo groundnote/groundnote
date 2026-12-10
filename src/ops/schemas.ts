@@ -289,7 +289,7 @@ export const RefreshAnswer = z
       z
         .object({
           ref: RuleRef,
-          action: z.enum(["none", "terminal", "speaker-updated", "moved-to-review", "reclassified", "adopted", "quote-lost", "speaker-suspect"]),
+          action: z.enum(["none", "terminal", "speaker-updated", "moved-to-review", "reclassified", "adopted", "quote-lost", "speaker-suspect", "discarded"]),
           links: z.array(z.object({ entity: z.string(), action: z.enum(["closed", "opened", "unresolved"]) }).strict()).optional(),
         })
         .strict(),

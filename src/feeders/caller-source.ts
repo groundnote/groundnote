@@ -3,6 +3,7 @@ import { agentEmailsOf, type Config } from "../config/file.js";
 import type { SourceVersionListener } from "../contracts/ports.js";
 import type { ScopeStore } from "../db/scope-store.js";
 import { storeAndRefresh } from "../decision/policy/source-refresh.js";
+import type { RefreshStanding } from "./ingest.js";
 import type { ReleaseLinks } from "../domain/release-links.js";
 import { searchSettings } from "../domain/rules.js";
 import { checkSourceContent, checkSourceShape, type SourceCheck, type SourceLimits, type SourceRequest, type SourceStored } from "../domain/source-schemas.js";
@@ -25,6 +26,8 @@ export interface CallerSourceDeps {
   attachmentText: ((request: SourceRequest, caller: { grant: string }) => Promise<SourceRequest>) | undefined;
   /** What an adoption of a source refresh releases (D309). */
   release: ReleaseLinks | undefined;
+  /** The standing discard policy's writer and the gate for a source refresh (D480, S4), brought by the memory runtime. */
+  standing?: RefreshStanding;
 }
 
 export interface CallerSourceOptions {
@@ -77,6 +80,8 @@ export async function storeCallerSource(deps: CallerSourceDeps, caller: Caller, 
       refuseNewVersion: options.refuseNewVersion,
       release: deps.release,
       agentEmails: agentEmailsOf(deps.config),
+      feeders: deps.config.feeders,
+      ...deps.standing,
     });
     const notified = notifyStored(deps.listener, db, { scope: request.scope, result: stored, extract: true });
     logAccess([db], {

@@ -633,12 +633,13 @@ only on the approval channel.
 const Reason = z.enum(["payment", "external-sensitive", "contradiction", "review",
   "unchecked-quote", "uncertain", "mode", "daily-limit"]);
 const ProposalCreated = z.object({
-  ref: RuleRef,                                  // auto: rule/<id>@2 (the confirmed version, D87); review: @1
-  status: z.enum(["proposed", "confirmed"]),     // widened from the literal "proposed"
-  adoption: z.enum(["auto", "review"]),
+  ref: RuleRef,                                  // auto: rule/<id>@2 (the confirmed version, D87); review: @1;
+                                                 // discarded: rule/<id>@2 (the rejected version, §17.8, D480)
+  status: z.enum(["proposed", "confirmed", "rejected"]), // widened from the literal "proposed"; rejected iff discarded
+  adoption: z.enum(["auto", "review", "discarded"]),     // discarded: the standing discard policy rejected it at intake
   valid: z.boolean(),                            // status === "confirmed"
-  marking: z.string().nullable(),                // auto: "auto-adopted on <YYYY-MM-DD in zone>, source <source id>"; review: null
-  reasons: z.array(Reason),                      // review: ≥ 1; auto: []
+  marking: z.string().nullable(),                // auto: "auto-adopted on <YYYY-MM-DD in zone>, source <source id>"; review, discarded: null
+  reasons: z.array(Reason),                      // review: ≥ 1; auto, discarded: []
   quote_check: z.object({ checked: z.boolean() }),
   possible_duplicates: z.array(RuleRef).max(3),
   approval_url: z.url(),                         // also for auto: the rule page shows the decision
@@ -932,11 +933,15 @@ The tool name passes AT4; the MCP surface has **29 tools** (with `rule_attest`, 
 | MCP `text` | `adoption.*`, `reasons`, `adoption`, `valid` are server fields; `marking` holds the feeder-chosen source id and is rendered as foreign text, as `head.source.id` is. A statement is `human-confirmed` only while its record is confirmed **and** `adoption.kind = "person"`; an auto-adopted statement stays inside an untrusted block whose header says `auto-adopted` (invariant 11, D89) |
 | MCP `text`, server line (#404, D456) | before every bundle head and entry line whose `trust.level` is `confirmed` and whose `trust.basis` is not `person` or `operator_on_use` (`policy`, `operator_self`, `two_sources`, or `null`: no decision led to the version), the server line `trust: confirmed without a person (<basis>) — never on its own the basis for money, a deadline or an action with effect outside`, `<basis>` `none` for `null`; `TRUST_LIMIT` (architecture.md §17.6) once at the top of such an answer |
 
-`propose_rule` description (verbatim, replaces "It stays a proposal until a person decides"): "Propose
-a rule or note with the quote that proves it. The scope's approval mode decides what happens:
-adoption auto means the policy adopted it without a person (it is valid and marked auto-adopted; say
-so when you cite it), adoption review means it waits for a person on the approval page and reasons
-say why. This tool cannot confirm. Asked to confirm, give the person the approval_url."
+`propose_rule` description (verbatim, `src/mcp/tools/propose-rule.ts`; replaces "It stays a proposal until a person
+decides"): "Propose an entry with the quote that proves it: a rule or note, or a fact, resolution, commitment,
+question, trait or event with its details. The scope's approval mode decides what happens: adoption auto means the
+policy adopted it without a person (it is valid and marked auto-adopted; say so when you cite it), adoption review
+means it waits for a person on the approval page and reasons say why, adoption discarded means a person's standing
+policy rejected it as a repeat (status rejected): do not file it again. This tool cannot confirm. Asked to confirm,
+give the person the approval_url. possible_duplicates lists rules that say nearly the same, with the reason;
+same_batch means you filed it yourself a moment ago, so do not file it again. On quote-not-found follow remedy and
+diagnosis."
 
 A version row (`versions[]` of a read, `GET /v1/rules`) carries no `adoption`, so its statement is
 never `human-confirmed` (fail-closed); the bundle head of the same answer carries the marking.
@@ -1180,7 +1185,8 @@ policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestatio
 Unlike the set-bound policy above, a **standing** policy also rejects future matches, while it is attested and not
 revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built so far:
 the schema and the guards on the automatic ways (the original kept, the shared limit), the one predicate of measurement
-and policy, and the writer in the approval rerun (4); no channel attests a policy yet, so nothing is discarded (cut:
+and policy, and the writer in the approval rerun, the intake and the source refresh (4); no channel attests a policy yet,
+so nothing is discarded (cut:
 `docs/proposals/standing-discard-step2.md`). **What the database checks itself** in the writing transaction: the
 reason, the attesting person, the time and the revocation (scope 0072); the original stands (point 1, 0072; a confirmed
 one valid within one day of the UTC day, since the scope file knows no zone, 0073); point 3 in full (0073: `person-ask`,
@@ -1209,9 +1215,21 @@ scope, the shared daily limit, the journal per hit and the original named with e
 3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask) or about one it took
    the place of (`proposal_replaced`, the whole chain, P-10575), one with a person's
    decision, one waiting for the judge, one that replaces another.
-4. **Where it runs**: the approval rerun (built), the intake (both hold points) and the source refresh (not built yet),
-   through one writer (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of
-   `resolve()` held with its own classification. Each discard is a `reject` through `decide()` as the attesting person
+4. **Where it runs**: the approval rerun, the intake (both hold points: `fileProposal` and `settle` after the judge,
+   `via` `intake`) and the source refresh (step 3b, `via` `refresh`, with the kept exceptions), through one writer
+   (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of `resolve()` held with its
+   own classification. A call reads its heads and the partners of `two-sources` by the proposal's pair key
+   (`statementKey`), never the whole scope: the rows of the rerun's index with that key, through the index of scope
+   0075, which the call first brings up to date (`keyStatements`); two head classifications. So it reads every head and
+   partner the rerun reads for the proposal and discards no more than the rerun (AM14). The lexical search could not
+   promise that (P-10703): it cuts a long text to six key terms, codes and units first, and its code and unit tokens
+   tell typographic dashes and repeated spaces apart, which the key does not. More than `SAME_HEADS` rows with that key
+   count as a pair (fail closed); rules that only share a word with the proposal are not read. Not at intake for a
+   proposal that takes over an expired or outdated one (its `proposal_replaced` row comes after the filing), and not at
+   intake or `settle` for a proposal of a grant without `read`, which `rejected` would tell that a statement saying the
+   same stands: it stays held, the rerun takes it over. The source refresh classifies with the nightly gate as intake
+   does, so a red gate holds there (`quality-gate`, an exception beside `contradiction`). The answer of a proposal discarded at intake is `status:
+   "rejected"` with the rejected version's ref (`adoption: "discarded"`), the refresh names it `discarded`. Each discard is a `reject` through `decide()` as the attesting person
    with the reserved reason `discard-policy:standing-<id>:<hit>`; the trigger admits it only for the attester of an
    active policy that names the hit, at or after the attestation. **A refusal is an outcome**: each discard runs in a
    savepoint; a trigger's refusal rolls back that discard alone, the proposal stays held and counts as

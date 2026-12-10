@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { parseConfig } from "../../src/config/file.js";
 import { openConnection, type Db } from "../../src/db/connection.js";
-import { latestVersion, migrate, schemaVersion } from "../../src/db/migrate.js";
+import { migrate, schemaVersion } from "../../src/db/migrate.js";
 import { scopeMigrations } from "../../src/db/migrations/scope/index.js";
 import { decide } from "../../src/decision/decide.js";
 import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
@@ -90,10 +90,10 @@ describe("migration 0073 (D480 S3) on a file with 0072 data", () => {
     const before = dump();
     const objects = (): string[] => db.prepare("SELECT type || ':' || name FROM sqlite_master").pluck().all() as string[];
     const old = new Set(objects());
-    migrate(db, scopeMigrations, () => {
+    migrate(db, scopeMigrations.filter((m) => m.version <= 74), () => {
       throw new Error("meta exists");
     });
-    expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
+    expect(schemaVersion(db)).toBe(74); // 0074 only replaces triggers; 0075 adds tables of its own.
     expect(dump()).toEqual(before);
     // 0072 named an index standing_discard_rejection_at already; 0073 adds a trigger of that name.
     const added = objects()

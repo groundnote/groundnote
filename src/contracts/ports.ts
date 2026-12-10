@@ -45,8 +45,11 @@ export interface EntryProposal {
 
 /** `links_dropped`: the named links that fell away (D416), present only when one did. */
 export type ProposalResult =
-  /** `exception` is what sent it to a person, null when the mode adopted it or simply queued it. */
-  | { outcome: "created"; ref: EntryRef; status: "proposed" | "confirmed"; exception: string | null; links_dropped?: number }
+  /**
+   * `exception` is what sent it to a person, null when the mode adopted it or simply queued it. `rejected`: the standing
+   * discard policy (§17.8, D480) rejected it as the attesting person, `ref` names the rejected version, `exception` null.
+   */
+  | { outcome: "created"; ref: EntryRef; status: "proposed" | "confirmed" | "rejected"; exception: string | null; links_dropped?: number }
   /** Written and not adopted: the judge has yet to answer, and package 1 goes on through `settle`. */
   | { outcome: "waiting"; ref: EntryRef; links_dropped?: number }
   /**

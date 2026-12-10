@@ -1,6 +1,7 @@
 # Standing discard policy to main: the cut into PRs
 
-Status: S1 built (#555), S2 built (#556), S3 built (deviations below its section), S4 to S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+Status: S1 built (#555), S2 built (#556), S3 built (#561, deviations below its section), S4 built (deviations below its
+section), S5 and S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
@@ -141,6 +142,20 @@ must equal main's 0068 text apart from its `WHEN`.
 - Tests: intake discards a duplicate of a confirmed rule; the same after the judge (`settle`); refresh; a revoked policy
   discards nothing; the daily limit at intake; a refusal keeps the proposal stored and held; the MCP answer.
 - Roles: `security-reviewer` (an agent's call now causes a person's reject; AM14 (a)–(c) against intake).
+- **As built**: the call form of the writer (`standingCallDiscarder`) takes the rule id and reads the row as `FOLLOWED`
+  itself, so the policy modules import only its type, `StandingCallDiscard`, declared in `intake.ts` (the §14 cut lets
+  `intake.ts` reach no matcher). Heads and pair partners are read by the proposal's pair key (`callPage`, `reach: "search"`;
+  index of scope 0075, kept up to date by the reader, `keyStatements`, P-10703); `CALL_HEAD_CLASSIFICATIONS`
+  2. The refresh discards after the source check (trigger of 0008: a check only on a current `proposed` or `confirmed`
+  version). Not at intake for a proposal that takes over an expired or outdated one (its `proposal_replaced` row comes
+  later, so `predecessorAsked` and `discard_person_asked` could not see a person's say). Q1 as recommended, plus
+  `adoption: "discarded"` on the surfaces. A-8857 taken along as scope migration 0074.
+- **From S4's security review**: the refresh classifies with the nightly gate as intake does (P-10644; closes A-8912: a
+  red gate holds there too, and the discard reads `quality-gate` as another exception); intake and settle never discard
+  a proposal of a grant without `read` (A-8913, AM14 (d)), the rerun takes it over; more than `SAME_HEADS` heads with
+  the proposal's pair key count as a pair (fail closed); heads with only a common word are not read (review R1). The
+  first cut read them through the lexical search, which misses a partner of a long text whose codes or units are
+  written another way (P-10703); the read by the key replaced it.
 
 ### S5 — visibility
 
@@ -161,6 +176,11 @@ must equal main's 0068 text apart from its `WHEN`.
   else a person without the right attests a policy that never discards (`attester-inactive`) and blocks the real
   attestation with `already-active` until someone revokes it. `attestStandingDiscard` already refuses an empty `hits`
   (`400 no-hits`, S3) instead of the CHECK's SqliteError.
+- **Condition from S4's security review (P-10643)**: before a policy may name the hit `volume`, the volume branch of
+  `standingMatch` counts only version-1 rows of the source that its own feeder filed (`rule_version.changed_by =
+  source.feeder`), as a check of its own; else any grant that may propose on a foreign source pushes it over
+  `MAX_ENTRIES_PER_SOURCE` and the feeder's own proposals go as `volume`. Test: 31 agent proposals on a foreign source
+  discard no proposal of its feeder. Not reachable before S6, since no channel attests `volume` yet.
 - CLI: `groundnote approval standing-discard list|attest|revoke`, attest and revoke only on a terminal on stdin, stdout and
   stderr with the scope typed again (as `discardPerson`, `src/ops/cli-approval.ts:214-240`); before the prompt it runs
   the paged dry run and shows the count per hit (S2's numbers).

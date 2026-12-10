@@ -197,6 +197,9 @@ describe("architecture", () => {
     expect(files.filter((file) => (graph.get(file) ?? []).includes(standing))).toEqual(["src/main.ts"]);
     expect(closure(graph, files.filter(isMcp))).not.toContain(standing);
     expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(standing);
+    // S4: intake, settle and source refresh get the writer as a value through the memory runtime, which knows its type alone.
+    expect(closure(graph, ["src/memory/runtime.ts"])).not.toContain(standing);
+    expect(flatText("src/main.ts")).toMatch(/memoryRuntime\(\{[^}]*discard: standingCallDiscarder\(standingContext\)/);
     expect(graph.get(standing) ?? []).toContain("src/decision/decide.ts");
     expect(filesContaining(/\badopt\(/).filter((file) => file === standing || file === "src/decision/policy/standing-match.ts")).toEqual([]);
     // The apply rejects through decide() as the attesting person; it never adopts (invariant 12).
@@ -369,6 +372,8 @@ describe("architecture", () => {
       "src/decision/policy/classify.ts",
       "src/decision/policy/duplicate-original.ts",
       "src/decision/policy/standing-match.ts",
+      // S4: a call's discard reads the proposal again as FOLLOWED (`followedRow`).
+      "src/decision/policy/trust-refresh.ts",
     ]);
     // Structure's classifier reuses the pure secret scan only (AT1c); D434 (16.8 "note scanned"): the note of a sealed
     // operation passes the same scan, so `src/sealed/operations.ts` may reach `secrets.ts` and its ruleset, nothing else.

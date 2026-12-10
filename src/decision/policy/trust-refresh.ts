@@ -176,7 +176,7 @@ export interface FollowStep {
 const TRUST_STEP: FollowStep = { reason: "trust-refresh:reclassify", otherwise: (_row, _classification, _ground, held) => ({ ref: null, reasons: held }) };
 
 /** The current rule version as the follow-up reads it, or undefined once it is no longer followable (adopted, absorbed). */
-function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | undefined {
+export function followedRow(db: Db, ruleId: string): (StoredRow & { seq: number }) | undefined {
   return db.prepare(`SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE r.id = ? AND ${FOLLOWED}`).get(ruleId) as
     | (StoredRow & { seq: number })
     | undefined;

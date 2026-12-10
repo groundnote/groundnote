@@ -1,4 +1,5 @@
 import type { Config } from "../../config/file.js";
+import type { RefreshStanding } from "../../feeders/ingest.js";
 import type { ReleaseLinks } from "../../domain/release-links.js";
 import type { SourceVersionListener } from "../../contracts/ports.js";
 import type { Db } from "../../db/connection.js";
@@ -42,6 +43,8 @@ export interface RunnerDeps {
   listener?: SourceVersionListener | undefined;
   /** What an adoption of a source refresh releases (D309), brought by the memory runtime. */
   release: ReleaseLinks | undefined;
+  /** The standing discard policy's writer and the gate for a source refresh (D480, S4), brought by the memory runtime. */
+  standing?: RefreshStanding;
 }
 
 /** Counters of one runner since start; never a value of a mail or page. */

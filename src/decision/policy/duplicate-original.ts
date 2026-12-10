@@ -11,6 +11,7 @@ import { isDiscardOriginal } from "../../trust/standing-discard.js";
 import type { Classification } from "./classify.js";
 import { dueCommitment, personAsked } from "./discard-match.js";
 import { DUPLICATE_COVERAGE, normalize } from "./ruleset.js";
+import { keyHash, keyStatements } from "./statement-keys.js";
 import { classifyRow, SOURCE_NOT_REDACTED, TRUST_RERUN_LIMIT, type PairReading } from "./trust-refresh.js";
 
 /*
@@ -46,6 +47,12 @@ export const SAME_HEADS = 50;
  */
 export const HEAD_CLASSIFICATIONS = 2 * TRUST_RERUN_LIMIT;
 
+/**
+ * Open heads one call (intake, settle, source refresh) classifies at most for its one proposal: the two of a proposal of a
+ * full page, so an extraction batch of many duplicates does not lengthen the agent's request without limit (S4).
+ */
+export const CALL_HEAD_CLASSIFICATIONS = 2;
+
 export type Head = StoredRow & { seq: number };
 
 /** The statements of one {@link sameStatementKey}: the confirmed rules valid today, and per open proposal its `rule.seq`, in its order. */
@@ -61,22 +68,44 @@ interface StatementGroup {
 interface StatementIndex {
   same: ReadonlyMap<string, StatementGroup>;
   pairs: ReadonlyMap<string, ReadonlySet<string>> | null;
+  /** A bound left possible partners unread: the proposal counts as a pair (fail closed). */
+  pairsCut: boolean;
 }
 
 /**
  * What one page shares: the classification of each open head (one entry per fresh one, so its size is what
- * {@link HEAD_CLASSIFICATIONS} bounds), the rules it adopted, which the index may still list as open, and the index of the
- * scope, read once where needed.
+ * `classifications` bounds), the rules it adopted, which the index may still list as open, and the index, read once where
+ * needed. `reach` says what the index reads: every statement of the scope (`scope`, a page of the approval rerun), or for
+ * the one proposal of a call only what its search finds (`search`, S4), so an intake never reads the whole scope.
  */
 export interface DuplicatePage {
   scope: string;
   context: PairReading;
   heads: Map<string, Classification>;
   adopted: Set<string>;
+  reach: "scope" | "search";
+  classifications: number;
   index?: StatementIndex;
 }
 
-export const duplicatePage = (scope: string, context: PairReading): DuplicatePage => ({ scope, context, heads: new Map(), adopted: new Set() });
+export const duplicatePage = (scope: string, context: PairReading): DuplicatePage => ({
+  scope,
+  context,
+  heads: new Map(),
+  adopted: new Set(),
+  reach: "scope",
+  classifications: HEAD_CLASSIFICATIONS,
+});
+
+/** The page of one call for one proposal (intake, settle, source refresh): never used for a second proposal. */
+export const callPage = (scope: string, context: PairReading): DuplicatePage => ({
+  scope,
+  context,
+  heads: new Map(),
+  adopted: new Set(),
+  reach: "search",
+  classifications: CALL_HEAD_CLASSIFICATIONS,
+});
 
 const CONFLICTS = ["contra-overlap", "contra-supersedes", "contra-key"];
 
@@ -145,6 +174,36 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
   const rows = db
     .prepare(`SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`)
     .all(today, today, today) as Head[];
+  return indexed(rows, page, false);
+}
+
+/**
+ * The index of one call's proposal (S4): the rows of the scope's index ({@link statementIndex}) with the pair key of `row`
+ * ({@link statementKey}), read by that key (scope 0075, {@link keyStatements}). The index serves only this proposal, and
+ * both of its uses need that key: a head of its {@link sameStatementKey} group has it (that key contains it), and so has
+ * a partner of `two-sources`. So the call reads every head and partner the rerun reads for this proposal, up to the bound,
+ * and discards no more than the rerun (AM14). The lexical search could not promise that (P-10703): it cuts a long text to
+ * six key terms, codes and units first, and its code and unit tokens tell typographic dashes and repeated spaces apart,
+ * which the key does not. Where more than {@link SAME_HEADS} rows have the key, a partner may lie beyond them: it fails
+ * closed as a pair, and the youngest heads go unread, so the call holds what the rerun might discard, never the reverse.
+ */
+function searchedIndex(db: Db, row: Head, page: DuplicatePage): StatementIndex {
+  const today = todayIn(page.context.search.zone, page.context.now);
+  const wanted = statementKey(row.kind, requestOf(page.scope, row));
+  if (wanted === null) return indexed([], page, false);
+  keyStatements(db, page.scope);
+  const found = db
+    .prepare(
+      `SELECT c.*, r.seq AS seq FROM statement_key k JOIN current_version c ON c.rule_id = k.rule_id AND c.version = k.version JOIN rule r ON r.id = c.rule_id
+        WHERE k.key_hash = ? AND r.id <> ? AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq LIMIT ?`,
+    )
+    .all(keyHash(wanted), row.rule_id, today, today, today, SAME_HEADS + 1) as Head[];
+  const rows = found.filter((head) => statementKey(head.kind, requestOf(page.scope, head)) === wanted);
+  return indexed(rows, page, found.length > SAME_HEADS);
+}
+
+/** Statements by key, and the sources of open mail proposals by the pair key where `two-sources` is on. */
+function indexed(rows: readonly Head[], page: DuplicatePage, pairsCut: boolean): StatementIndex {
   const same = new Map<string, StatementGroup>();
   const pairs = trustGroundsOf(page.context.approval, page.scope).includes("two-sources") ? new Map<string, Set<string>>() : null;
   for (const row of rows) {
@@ -161,7 +220,7 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
     const sources = pairs.get(pairKey) ?? new Set<string>();
     pairs.set(pairKey, sources.add(row.source_id));
   }
-  return { same, pairs };
+  return { same, pairs, pairsCut: pairs !== null && pairsCut };
 }
 
 /** The ids of the group in the order they are read: confirmed, adopted by this page, then the open ones older than `row`. */
@@ -180,8 +239,8 @@ interface Found {
   unread: boolean;
 }
 
-function indexOf(db: Db, page: DuplicatePage): StatementIndex {
-  page.index ??= statementIndex(db, page);
+function indexOf(db: Db, row: Head, page: DuplicatePage): StatementIndex {
+  page.index ??= page.reach === "scope" ? statementIndex(db, page) : searchedIndex(db, row, page);
   return page.index;
 }
 
@@ -190,7 +249,7 @@ function sameHeads(db: Db, row: Head, page: DuplicatePage): Found {
   const heads: Head[] = [];
   const key = keyOf(page.scope, row);
   if (key === null) return { heads, unread: false };
-  const group = indexOf(db, page).same.get(key);
+  const group = indexOf(db, row, page).same.get(key);
   if (group === undefined) return { heads, unread: false };
   let reads = 0;
   for (const id of inOrder(group, row, page)) {
@@ -225,8 +284,9 @@ function similarHeads(db: Db, row: Head, page: DuplicatePage): { heads: readonly
  * sources; where more say it, the bound fails closed: it counts as a pair and is never discarded (security review of S2).
  */
 function mayBePair(db: Db, row: Head, page: DuplicatePage): boolean {
-  const { pairs } = indexOf(db, page);
+  const { pairs, pairsCut } = indexOf(db, row, page);
   if (pairs === null || !row.source_id.startsWith("mail:")) return false;
+  if (pairsCut) return true;
   const key = statementKey(row.kind, requestOf(page.scope, row));
   const sources = key === null ? undefined : pairs.get(key);
   if (sources === undefined) return false;
@@ -256,7 +316,7 @@ function unfit(db: Db, head: Head, classification: Classification, page: Duplica
   const key = `${head.rule_id}@${String(head.version)}`;
   let own = page.heads.get(key);
   if (own === undefined) {
-    if (page.heads.size >= HEAD_CLASSIFICATIONS) return "unchecked";
+    if (page.heads.size >= page.classifications) return "unchecked";
     own = classifyRow(db, page.scope, head, page.context, []);
     page.heads.set(key, own);
   }

@@ -9,7 +9,7 @@ import { hasTombstone, latestSourceVersion, sourceOwner } from "../domain/source
 import { isSourceRefusal } from "../domain/source-schemas.js";
 import type { Logger } from "../log.js";
 import type { FeedersStatus, RefreshAnswer } from "../ops/schemas.js";
-import { noteDropped, noteReplaced, openScope, recordStored, storeRequest, type IngestDeps } from "./ingest.js";
+import { noteDropped, noteReplaced, openScope, recordStored, storeRequest, type IngestDeps, type RefreshStanding } from "./ingest.js";
 import { graphRunner } from "./graph-worker.js";
 import { jamieClient, type JamieClient } from "./jamie-client.js";
 import { jobControl, retryAt, type JobControl } from "./job-control.js";
@@ -79,6 +79,8 @@ export interface WorkerDeps {
   listener?: SourceVersionListener | undefined;
   /** What an adoption of a source refresh releases (D309), brought by the memory runtime. */
   release: ReleaseLinks | undefined;
+  /** The standing discard policy's writer and the gate for a source refresh (D480, S4), brought by the memory runtime. */
+  standing?: RefreshStanding;
 }
 
 function clientsOf(deps: WorkerDeps): Map<string, JamieClient> {
@@ -92,7 +94,7 @@ function clientsOf(deps: WorkerDeps): Map<string, JamieClient> {
 }
 
 export function feederWorker(deps: WorkerDeps): FeederWorker {
-  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: deps.counters, listener: deps.listener, release: deps.release };
+  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: deps.counters, listener: deps.listener, release: deps.release, ...(deps.standing === undefined ? {} : { standing: deps.standing }) };
   const clients = clientsOf(deps);
   const jamieFeeders = deps.config.feeders.filter((f): f is JamieFeederConfig => f.kind === "jamie");
   const graphFeeders = deps.config.feeders.filter((f): f is GraphFeederConfig => f.kind === "graph");

@@ -99,7 +99,7 @@ export function graphDelegatedRunner(feeder: GraphDelegatedFeederConfig, deps: D
   /** GUIDs compare without case: the config may write them upper case, Microsoft writes them lower case. */
   const sameTenant = (tid: string): boolean => tid.toLowerCase() === feeder.tenant_id.toLowerCase();
   const binding: TokenBinding = { feeder: feeder.id, tenant_id: feeder.tenant_id, client_id: feeder.client_id, mailbox: feeder.mailbox };
-  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: new FeederCounters(deps.now, deps.log), listener: deps.listener, release: deps.release };
+  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: new FeederCounters(deps.now, deps.log), listener: deps.listener, release: deps.release, ...(deps.standing === undefined ? {} : { standing: deps.standing }) };
   /** The code of the last token failure; reported before any other, cleared by the next token that works. */
   let loginFailure: LoginCode | VaultCode | "wrong-account" | "token-unwritable" | null = null;
   let runFailure: string | null = null;

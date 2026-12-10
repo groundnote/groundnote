@@ -93,7 +93,8 @@ export function registerProposeRule(server: McpServer, ctx: ToolContext): void {
       description:
         "Propose an entry with the quote that proves it: a rule or note, or a fact, resolution, commitment, question, trait or event with its details. The scope's approval mode decides what happens: " +
         "adoption auto means the policy adopted it without a person (it is valid and marked auto-adopted; say so " +
-        "when you cite it), adoption review means it waits for a person on the approval page and reasons say why. " +
+        "when you cite it), adoption review means it waits for a person on the approval page and reasons say why, " +
+        "adoption discarded means a person's standing policy rejected it as a repeat (status rejected): do not file it again. " +
         "This tool cannot confirm. Asked to confirm, give the person the approval_url. possible_duplicates lists " +
         "rules that say nearly the same, with the reason; same_batch means you filed it yourself a moment ago, so do " +
         "not file it again. On quote-not-found follow remedy and diagnosis.",

@@ -51,6 +51,7 @@ export interface McpMemory {
   listener: CallerSourceDeps["listener"];
   attachmentText: CallerSourceDeps["attachmentText"];
   release: ReleaseLinks;
+  standing: CallerSourceDeps["standing"];
 }
 
 /** The dependencies of one request, bound to the caller authenticated before the transport. */

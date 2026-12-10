@@ -37,11 +37,14 @@ export const Reason = z.enum([
 ]);
 export type Reason = z.infer<typeof Reason>;
 
-/** docs/approval-modes.md §6: `auto` names the confirmed version 2 (D87), `review` the proposal. */
+/**
+ * docs/approval-modes.md §6: `auto` names the confirmed version 2 (D87), `review` the proposal, `discarded` the rejected
+ * version 2 the standing discard policy wrote at intake (§17.8, D480).
+ */
 export const ProposalCreated = z.object({
   ref: RuleRef,
-  status: z.enum(["proposed", "confirmed"]),
-  adoption: z.enum(["auto", "review"]),
+  status: z.enum(["proposed", "confirmed", "rejected"]),
+  adoption: z.enum(["auto", "review", "discarded"]),
   valid: z.boolean(),
   marking: z.string().nullable(),
   reasons: z.array(Reason),

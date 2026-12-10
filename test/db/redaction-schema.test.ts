@@ -122,6 +122,9 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   extraction_job: ["id", "source_id", "profile_hash", "state", "next_attempt_at", "runner", "lease_sha256", "lease_until", "remedy", "outcome", "created_at", "updated_at", "rejected_code", "rejected_ruleset", "lane", "batch_id"],
   // D411: the one-row marker that the start still has to rewrite the profile hashes; no text.
   extraction_rehash: [],
+  // Scope 0075 (P-10703): ids, a version and a hash of the pair key; the mark a rowid.
+  statement_key: ["rule_id", "key_hash"],
+  statement_key_mark: [],
   // D415: one Message Batches submission of the scope; ids, states and times, no source or model text.
   extraction_batch: ["id", "provider_id", "state", "submitted_at", "expires_at", "ended_at", "last_error"],
   extraction_claim: ["job_id", "source_id", "refs", "participants"],
@@ -158,7 +161,7 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Group 4 of section 3.2: `DERIVED_PURGES` must keep exactly these clean. */
-const DERIVED_GROUP = ["vec_rule", "rule_fts", "rejected_fts", "lex_word", "lex_stem", "lex_tri", "lex_doc", "lex_meta", "lex_word_vocab", "lex_stem_vocab", "entity_fts", "source_reading", "passage", "lex_passage_word", "lex_passage_stem", "lex_passage_tri", "lex_passage_doc", "lex_passage_meta", "lex_passage_word_vocab", "lex_passage_stem_vocab", "vec_passage", "proposal_wait", "proposal_key", "identity_ensure", "knowledge_page", "knowledge_page_ref"];
+const DERIVED_GROUP = ["vec_rule", "rule_fts", "rejected_fts", "lex_word", "lex_stem", "lex_tri", "lex_doc", "lex_meta", "lex_word_vocab", "lex_stem_vocab", "entity_fts", "source_reading", "passage", "lex_passage_word", "lex_passage_stem", "lex_passage_tri", "lex_passage_doc", "lex_passage_meta", "lex_passage_word_vocab", "lex_passage_stem_vocab", "vec_passage", "proposal_wait", "proposal_key", "identity_ensure", "knowledge_page", "knowledge_page_ref", "statement_key", "statement_key_mark"];
 
 /** Section 3.2: operator data, check names, ids and enums, and the three tables of ops migration 0005. */
 const OPS_TABLES: Readonly<Record<string, readonly string[]>> = {

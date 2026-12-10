@@ -32,6 +32,8 @@ export interface IngestDeps {
   listener?: SourceVersionListener | undefined;
   /** What an adoption of a source refresh releases (D309), brought by the memory runtime. */
   release: ReleaseLinks | undefined;
+  /** The standing discard policy's writer and the gate for a source refresh (D480, S4), brought by the memory runtime. */
+  standing?: RefreshStanding;
 }
 
 const HOUR_MS = 3_600_000;
@@ -90,6 +92,9 @@ export function notifyStored(listener: SourceVersionListener | undefined, db: Db
   return listener.stored(db, { scope: event.scope, source_id: result.stored.id, version: result.stored.version, extract: event.extract });
 }
 
+/** The standing discard policy's writer and the gate a source refresh takes from the memory runtime (D480, S4). */
+export type RefreshStanding = Required<Pick<RefreshContext, "discard" | "gate">>;
+
 /** Store, refresh and notify in one transaction: the one way a feeder or connector writes a source. */
 export function storeNotified(db: Db, request: SourceRequest, context: RefreshContext, notify: { listener: SourceVersionListener | undefined; extract: boolean }): StoreAndRefreshResult {
   return db.transaction(() => {
@@ -106,7 +111,7 @@ export function storeNotified(db: Db, request: SourceRequest, context: RefreshCo
  */
 export function storeRequest(deps: IngestDeps, feeder: string, db: Db, request: SourceRequest, options: { extract?: boolean; sighting?: Sighting } = {}): StoreOutcome {
   const now = deps.now();
-  const context: RefreshContext = { feeder: feederName(feeder), now, search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release, agentEmails: agentEmailsOf(deps.config) };
+  const context: RefreshContext = { feeder: feederName(feeder), now, search: searchSettings(deps.config), approval: deps.config.approval, log: deps.log, release: deps.release, agentEmails: agentEmailsOf(deps.config), feeders: deps.config.feeders, ...deps.standing };
   const result = db.transaction(() => {
     const stored = storeNotified(db, request, context, { listener: deps.listener, extract: options.extract ?? true });
     if (stored.ok && !stored.foreignCopy && options.sighting !== undefined) recordSighting(db, { request, feeder: context.feeder, sighting: options.sighting, at: now });

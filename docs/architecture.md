@@ -1178,7 +1178,9 @@ proposals included, the new rule excluded, top 3. Failed checks are counted by t
 row (`operation = 'propose'`, `outcome = 422`). **Slice A:** both routes call `intake()`
 (approval-modes.md §6): secret scan first (`422 secret-detected`), then this order, then
 classification and, when the outcome is `auto`, adoption in the same transaction; `ProposalCreated`
-gains `adoption`, `valid`, `marking`, `reasons` and `status` widens to `proposed | confirmed`.
+gains `adoption`, `valid`, `marking`, `reasons` and `status` widens to `proposed | confirmed`; since D480 S4 also
+`rejected` with `adoption` `discarded`, where the standing discard policy rejected the proposal at intake (ref of the
+rejected version, approval-modes.md §6, §17.8).
 
 **Quote check** (`domain/quote-check.ts`): `normalize(s)` = NFKC → lowercase → every `\p{P}` and
 quote character to a space → collapse whitespace → trim. Normalized quote shorter than 20 chars →

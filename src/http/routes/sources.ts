@@ -52,7 +52,7 @@ export type SourcesMemory = Partial<Pick<CallerSourceDeps, "listener" | "attachm
 
 /** Stores a body the route has read through the path it shares with `source_store`; only the answer is the route's. */
 async function storeSource(c: Context<AppEnv>, deps: RouteDeps, memory: SourcesMemory, refuseNewVersion: boolean, body: unknown): Promise<Response> {
-  const sourceDeps = { config: deps.config, scopes: deps.scopes, log: deps.log, now: deps.now, listener: memory.listener, attachmentText: memory.attachmentText, release: deps.memory.release };
+  const sourceDeps = { config: deps.config, scopes: deps.scopes, log: deps.log, now: deps.now, listener: memory.listener, attachmentText: memory.attachmentText, release: deps.memory.release, ...(deps.memory.standing === undefined ? {} : { standing: deps.memory.standing }) };
   const result = await storeCallerSource(sourceDeps, callerOf(c), body, { refuseNewVersion });
   if (result.ok) return c.json(result.stored, result.stored.created ? 201 : 200);
   if (result.code === "source-conflict") throw new ApiError(409, "source-conflict", { message: SOURCE_CONFLICT_MESSAGE });
