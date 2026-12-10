@@ -7,8 +7,9 @@ import type { Migration } from "../../migrate.js";
  * units first, and its code and unit tokens tell "VDE-0100" from "VDE‑0100" and "11 kW" from "11  kW", which the key does
  * not. The key needs NFKC and a German lower case, which SQL lacks, so no trigger computes it: the reader keys every
  * version past `through_rowid` before it reads (`statement-keys.ts`). `rule_version` is append-only, so a row at or below
- * the mark is keyed for good; the stock, a restore and an import start at 0 and are keyed by the first call. Only the hash
- * is stored, and a tombstone of the rule removes it (`DERIVED_PURGES`, `statement-keys`).
+ * the mark is keyed for good; the stock, a restore and an import start at 0 and are keyed by the first call. `key_version`
+ * names the version of the key the hashes were computed with (`STATEMENT_KEY_VERSION`; 0, none yet); another one keys anew.
+ * Only the hash is stored; a tombstone of the rule or its source removes it (`DERIVED_PURGES`, `statement-keys`).
  */
 export const migration: Migration = {
   version: 75,
@@ -20,7 +21,7 @@ CREATE TABLE statement_key (
   PRIMARY KEY (rule_id, version)
 ) WITHOUT ROWID;
 CREATE INDEX statement_key_hash ON statement_key (key_hash);
-CREATE TABLE statement_key_mark (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), through_rowid INTEGER NOT NULL);
-INSERT INTO statement_key_mark (singleton, through_rowid) VALUES (1, 0);
+CREATE TABLE statement_key_mark (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), through_rowid INTEGER NOT NULL, key_version INTEGER NOT NULL);
+INSERT INTO statement_key_mark (singleton, through_rowid, key_version) VALUES (1, 0, 0);
 `,
 };

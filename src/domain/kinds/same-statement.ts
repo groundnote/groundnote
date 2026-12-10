@@ -67,6 +67,12 @@ function keyParts(kind: EntryKind, wording: string, body: StatementBody): unknow
   }
 }
 
+/**
+ * The version of {@link statementKey} and {@link normaliseWording}: raised with any change to what they return, so the
+ * stored hashes of scope 0075 (`statement-keys.ts`) are computed anew and a call misses no partner the rerun sees.
+ */
+export const STATEMENT_KEY_VERSION = 1;
+
 export function statementKey(kind: EntryKind, body: StatementBody): string | null {
   const wording = normaliseWording(body.statement);
   if (wording === "") return null;

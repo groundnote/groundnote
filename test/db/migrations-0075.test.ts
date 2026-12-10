@@ -16,8 +16,8 @@ describe("migration 0075", () => {
 
   it("leaves the stock unkeyed at mark 0, so the first call keys every version written before it", () => {
     expect(db.prepare("SELECT count(*) FROM statement_key").pluck().get()).toBe(0);
-    expect(db.prepare("SELECT through_rowid FROM statement_key_mark").all()).toEqual([{ through_rowid: 0 }]);
-    expect(() => db.prepare("INSERT INTO statement_key_mark (singleton, through_rowid) VALUES (2, 0)").run()).toThrow(/CHECK/);
+    expect(db.prepare("SELECT through_rowid, key_version FROM statement_key_mark").all()).toEqual([{ through_rowid: 0, key_version: 0 }]);
+    expect(() => db.prepare("INSERT INTO statement_key_mark (singleton, through_rowid, key_version) VALUES (2, 0, 1)").run()).toThrow(/CHECK/);
   });
 
   it("reads by the hash", () => {

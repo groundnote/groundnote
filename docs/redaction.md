@@ -551,7 +551,7 @@ the registry.
 | | `feedback` (`search_id`, `ref`, `verdict`, `given_by`, `given_at`) | refs only |
 | | sealed entries until PR 8 (scope 0040, D419, architecture.md §16.4): `sealed_recipient_set` (`tier`, `statement`, `signature`, `signer_fingerprint`, `received_at`), `sealed_entry` (`id`, `kind`, `form`, `origin`, `created_at`, `created_by`), `sealed_version` (`entry_id`, `valid_until`, `document_date`, `media_type`, `created_at`, `created_by`), `sealed_blob` (`entry_id`, `tier`, `blob`, `blob_sha256`), `sealed_blob_check` (`entry_id`, `blob_sha256`, `verify_kind`, `holder_id`, `statement`, `signature`, `checked_at`) | ids, enums, times, signed statements about ciphertext and the age file; never a value or a hash over one (S2); plain `_no_update` and `_no_delete` |
 | 3 log | `search_log` (`id`, `at`, `grant_id`, `channel`, `operation`, `outcome`, `cross_scope`, `refs`, `input_sha256` frame; `terms`, `variants`, `stages` scrubbed by `src/redaction/purge.ts`, section 4.4) | |
-| 4 derived, with a hook in `DERIVED_PURGES` | `vec_rule` (`model`, `text_sha256`, `embedded_at`, `vector`), `rule_fts`, `rejected_fts` (`keywords`, `statement`, `relations`, `quote`), `lex_word`, `lex_stem` (same columns), `lex_tri` (`body`), `lex_doc` (`status`, `valid_from`, `valid_until`), `lex_meta` (`key`, `value`: a build fingerprint), `lex_word_vocab`, `lex_stem_vocab` (fts5vocab views of `lex_word`, `lex_stem`), `entity_fts` (`name`, `aliases`), `source_reading` (`source_id`, `form`, `value`), the passage index (D403): `passage` (`source_id`, `title`, `heading_path`, `text`, `text_sha256`, `edited_at`), `lex_passage_word`, `lex_passage_stem`, `lex_passage_tri`, `lex_passage_doc`, `lex_passage_meta`, `lex_passage_word_vocab`, `lex_passage_stem_vocab`, `vec_passage` | rows deleted or re-derived |
+| 4 derived, with a hook in `DERIVED_PURGES` | `vec_rule` (`model`, `text_sha256`, `embedded_at`, `vector`), `rule_fts`, `rejected_fts` (`keywords`, `statement`, `relations`, `quote`), `lex_word`, `lex_stem` (same columns), `lex_tri` (`body`), `lex_doc` (`status`, `valid_from`, `valid_until`), `lex_meta` (`key`, `value`: a build fingerprint), `lex_word_vocab`, `lex_stem_vocab` (fts5vocab views of `lex_word`, `lex_stem`), `entity_fts` (`name`, `aliases`), `source_reading` (`source_id`, `form`, `value`), the passage index (D403): `passage` (`source_id`, `title`, `heading_path`, `text`, `text_sha256`, `edited_at`), `lex_passage_word`, `lex_passage_stem`, `lex_passage_tri`, `lex_passage_doc`, `lex_passage_meta`, `lex_passage_word_vocab`, `lex_passage_stem_vocab`, `vec_passage`; the quote-support hold: `proposal_wait`, `proposal_key` (`source_id`, `quote_sha256`, `kind`, `rule_id`); the pair keys of scope 0075 (P-10703): `statement_key` (`rule_id`, `key_hash`), `statement_key_mark` (a rowid and a key version) | rows deleted or re-derived |
 
 **Classification of `ops.sqlite`.** No table holds content of a target; `test/db/redaction-schema.test.ts`
 lists them too. `meta`; `grant` (`id`, `kind`, `auth`, `identity`, `scopes`, `rights`, `label`, times:
@@ -767,6 +767,11 @@ export const DERIVED_PURGES: readonly DerivedPurge[] = [
     purgeRule: removeRejected, purgeSource: requoteRejected },
   { name: "entity-index", tables: ["entity_fts"], purgeEntity: removeEntityFts },           // src/graph/fts.ts (AT5)
   { name: "source-reading", tables: ["source_reading"], purgeSource: deleteTheRows },       // every version of the source
+  { name: "passage-index", tables: PASSAGE_INDEX_TABLES, purgeSource: purgeSourcePassages }, // D403
+  { name: "proposal-hold", tables: ["proposal_wait", "proposal_key"],                      // the wait and the quote hash
+    purgeRule: removeProposalHold, purgeSource: removeSourceHold },
+  { name: "statement-keys", tables: ["statement_key", "statement_key_mark"],               // scope 0075, P-10703
+    purgeRule: deleteTheRuleRows, purgeSource: deleteTheRowsOfItsVersions },               // a source empties `details`
 ];
 ```
 
