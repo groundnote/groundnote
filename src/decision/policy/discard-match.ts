@@ -5,6 +5,7 @@ import type { StoredRow } from "../../domain/kinds/stored-request.js";
 import { dayBoundsInZone } from "../../domain/time.js";
 import type { Logger } from "../../log.js";
 import type { DiscardFilter } from "../../trust/discard-schemas.js";
+import { isDiscardOriginal } from "../../trust/standing-discard.js";
 import { classifyRow, FOLLOWED, type PairReading } from "./trust-refresh.js";
 
 /*
@@ -21,7 +22,7 @@ export const DISCARD_PAGE = 200;
 export const DISCARD_COUNT_MAX = 5000;
 
 /** Why a candidate is left alone (§17): it is neither rejected nor counted. */
-export type DiscardSkip = "exception-changed" | "person-ask" | "commitment-due" | "changed-since-attestation";
+export type DiscardSkip = "exception-changed" | "person-ask" | "commitment-due" | "changed-since-attestation" | "discard-original";
 
 /** What reading a policy needs: the settings the classification runs with, the zone from `search`. */
 export type DiscardReading = PairReading & {
@@ -95,15 +96,22 @@ export function dueCommitment(row: StoredRow): boolean {
   return typeof due === "string" && due !== "none";
 }
 
+/** A person asked about the proposal, open or closed: a discard policy leaves it to them (§17). */
+export function personAsked(db: Db, ruleId: string): boolean {
+  return db.prepare("SELECT 1 FROM trust_ask WHERE rule_id = ? AND asked_by GLOB 'person:*'").get(ruleId) !== undefined;
+}
+
 /**
  * Why the policy leaves `row` alone now, or null where it matches: a person asked about it (any ask of a person, open or
- * closed), a commitment with a due date, a version written after the attestation (`attestedAt`, null before it), or a
- * first exception other than `volume` under the current ruleset with the kept exceptions (`classifyRow`, D464).
+ * closed), a commitment with a due date, an original the standing policy rejected others behind (D480), a version
+ * written after the attestation (`attestedAt`, null before it), or a first exception other than `volume` under the
+ * current ruleset with the kept exceptions (`classifyRow`, D464).
  */
 export function discardSkip(db: Db, scope: string, row: DiscardCandidate, context: DiscardReading, attestedAt: string | null): DiscardSkip | null {
   if (attestedAt !== null && changedSince(db, row.rule_id, attestedAt)) return "changed-since-attestation";
-  if (db.prepare("SELECT 1 FROM trust_ask WHERE rule_id = ? AND asked_by GLOB 'person:*'").get(row.rule_id) !== undefined) return "person-ask";
+  if (personAsked(db, row.rule_id)) return "person-ask";
   if (dueCommitment(row)) return "commitment-due";
+  if (isDiscardOriginal(db, row.rule_id)) return "discard-original";
   const [first] = classifyRow(db, scope, row, context, []).exceptions;
   return first === "volume" ? null : "exception-changed";
 }

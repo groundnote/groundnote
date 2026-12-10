@@ -64,6 +64,10 @@ const CLASSIFIED: Readonly<Record<string, readonly string[]>> = {
   discard_policy_revocation: ["revoked_at", "revoked_by", "revoked_by_identity", "via"],
   discard_policy_run: ["started_at", "started_by"],
   discard_policy_rejection: ["rule_id"],
+  // D480: the standing discard policy, its revocation and its rejections; ids, enums and times, the person as in decision.
+  standing_discard_policy: ["hits", "attested_at", "attested_by", "attested_by_identity", "via"],
+  standing_discard_revocation: ["revoked_at", "revoked_by", "revoked_by_identity", "via"],
+  standing_discard_rejection: ["hit", "rule_id", "original_rule_id", "discarded_at", "via"],
   // D470: the rejudge's answers per source version and its runs; a rule id, enums, counts and times, no text.
   quote_rejudge: ["rule_id", "window_from", "verdict", "judged_at"],
   quote_rejudge_run: ["finished_at", "halted"],

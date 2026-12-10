@@ -24,6 +24,7 @@ export const EXPORTED_TABLES: readonly string[] = [
   "auto_sample", "auto_sample_item", "sample_brake_release", "discard_policy", "discard_policy_withdrawal", "discard_policy_attestation",
   "discard_policy_member", "discard_policy_revocation", "discard_policy_run", "discard_policy_rejection", "quote_rejudge", "quote_rejudge_run",
   "auto_sample_judgement", "auto_sample_judge_run",
+  "standing_discard_policy", "standing_discard_revocation", "standing_discard_rejection",
 ];
 
 /**

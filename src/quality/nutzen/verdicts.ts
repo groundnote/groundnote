@@ -20,14 +20,15 @@ const RIGHT = new Set(["confirm", "review"]);
 /**
  * The newest person decision on the statement at or after the version that was shown. An older decision cannot be the
  * verdict: the head was shown unconfirmed, so no person had confirmed that version yet. A rejection a discard policy
- * wrote (D465) judged nothing: it cleared a volume backlog unread, so it is no verdict (#432).
+ * wrote (D465, the standing one D480) judged nothing: it cleared held proposals unread, so it is no verdict (#432).
  */
 function verdictOf(db: Db, id: string, version: number): string | null {
   const row = db
     .prepare(
       `SELECT kind FROM decision WHERE rule_id = ? AND version >= ? AND origin = 'grant' AND decided_by GLOB 'person:*'
           AND kind IN ('confirm', 'review', 'reject', 'revoke')
-          AND NOT EXISTS (SELECT 1 FROM discard_policy_rejection j WHERE j.decision_id = decision.id) ORDER BY id DESC LIMIT 1`,
+          AND NOT EXISTS (SELECT 1 FROM discard_policy_rejection j WHERE j.decision_id = decision.id)
+          AND NOT EXISTS (SELECT 1 FROM standing_discard_rejection j WHERE j.decision_id = decision.id) ORDER BY id DESC LIMIT 1`,
     )
     .get(id, version) as { kind: string } | undefined;
   return row?.kind ?? null;
