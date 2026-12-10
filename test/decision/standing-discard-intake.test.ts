@@ -6,6 +6,7 @@ import { EntryProposalBody } from "../../src/contracts/kinds.js";
 import type { EntryProposal, ProposalResult, QualityGatePort } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { decide } from "../../src/decision/decide.js";
+import { SAME_HEADS } from "../../src/decision/policy/duplicate-original.js";
 import { intake, type IntakeContext } from "../../src/decision/policy/intake.js";
 import { storeAndRefresh } from "../../src/decision/policy/source-refresh.js";
 import { attestStandingDiscard, revokeStandingDiscard, standingCallDiscarder, type StandingDiscardContext } from "../../src/decision/standing-discard.js";
@@ -144,6 +145,17 @@ describe("standing discard policy at intake (D480, S4)", () => {
     expect(count(db, "standing_discard_rejection")).toBe(0);
   });
 
+  it("leaves a grant's proposal without `read` held: `rejected` would tell it that a statement saying the same stands (AM14 (d))", () => {
+    const db = scope();
+    confirmedAndAttested(db);
+    const logs: string[] = [];
+    const held = file(db, { rights: ["propose"], discard: standingCallDiscarder(writer()) }, logs);
+    expect(held).toMatchObject({ status: "proposed", adoption: "review" });
+    expect(status(db, idOf(held.ref))).toBe("proposed");
+    expect(count(db, "standing_discard_rejection")).toBe(0);
+    expect(logs.filter((line) => line.includes("standing-discard-held"))).toEqual([]);
+  });
+
   it("a revoked policy discards nothing", () => {
     const db = scope();
     const { policy } = confirmedAndAttested(db);
@@ -210,13 +222,13 @@ describe("standing discard policy at intake (D480, S4)", () => {
 });
 
 /** An agent's proposal of `STATEMENT` under `quote` from the mail, through the port. */
-function entry(quote: string): EntryProposal {
+function entry(quote: string, canRead = true): EntryProposal {
   const body = validFixture("proposals", "rule", EntryProposalBody);
   return {
     scope: "acme",
     body: EntryProposalBody.parse({ ...body, statement: STATEMENT, relations: [], details: null }),
     source: { id: MAIL, version: 1, quote, timestamp_s: null, link: null },
-    origin: { by: "agent", grant: "service:1", can_read: true },
+    origin: { by: "agent", grant: "service:1", can_read: canRead },
     corroborates: [],
     answers: [],
     motivated_by: [],
@@ -227,15 +239,24 @@ function entry(quote: string): EntryProposal {
 describe("standing discard policy after the judge and in the extraction delivery (D480, S4)", () => {
   const AUTO = ApprovalConfig.parse({ mode: "autonomous", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
 
-  async function adopted(supportOn: boolean): Promise<{ db: Db; propose: (quote: string) => Promise<ProposalResult> }> {
+  async function adopted(supportOn: boolean): Promise<{ db: Db; propose: (quote: string, canRead?: boolean) => Promise<ProposalResult> }> {
     const db = mailScope(kindsScope(opened));
     const port = kindsPort({ db, approval: AUTO, supportOn, judge: { judge: () => Promise.resolve({ support: "supported", confidence: 0.9 }) }, discard: standingCallDiscarder(writer({ approval: AUTO })) });
     const settle = async (result: ProposalResult): Promise<ProposalResult> => (result.outcome === "waiting" ? port.settle(result.ref, 0) : result);
     const first = await settle(await port.propose(entry(LINE)));
     expect(first).toMatchObject({ outcome: "created", status: "confirmed" });
     expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
-    return { db, propose: async (quote) => settle(await port.propose(entry(quote))) };
+    return { db, propose: async (quote, canRead = true) => settle(await port.propose(entry(quote, canRead))) };
   }
+
+  it("a grant without `read` is never answered `rejected`, after the judge or without it: AM14 (d), the rerun takes it over", async () => {
+    for (const supportOn of [true, false]) {
+      const { db, propose } = await adopted(supportOn);
+      const answer = await propose(OTHER, false);
+      expect(answer, `support ${String(supportOn)}`).toMatchObject({ outcome: "created", status: "proposed" });
+      expect(count(db, "standing_discard_rejection")).toBe(0);
+    }
+  });
 
   it("settle discards a duplicate the judge let through, and answers `rejected`", async () => {
     const { db, propose } = await adopted(true);
@@ -322,9 +343,101 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
     expect(run(false)).toMatchObject({ status: "rejected", adoption: "discarded" });
     expect(run(true)).toMatchObject({ status: "proposed", adoption: "review" });
   });
+
+  it("a search that finds more than SAME_HEADS counts as a pair: the partner of `two-sources` may lie beyond the bound", () => {
+    const PAIRED = ApprovalConfig.parse({ ...MANUAL_INPUT, scopes: { acme: { mode: "manual", trust: ["two-sources"] } } });
+    const run = (copies: number): ProposalCreated => {
+      const db = scope();
+      const other = mailRequest({ scope: "acme", text: `${LINE} ${OTHER}`, attachments: [] });
+      const stored = storeSource(db, SourceRequest.parse({ ...other, source: { ...(other.source as object), id: OTHER_MAIL, thread: "mail:<other-root@example.org>", auth: { from: "einkauf@example.org", authentication_results: [TRUSTED] } } }), { feeder: "service:1", now: NOW });
+      if (!stored.ok) throw new Error(stored.conflict);
+      confirm(db, idOf(file(db, { approval: PAIRED }).ref));
+      // Open copies of the same mail, no partner of the proposal; the search reads them before the younger partner.
+      for (let i = 0; i < copies; i += 1) expect(file(db, { approval: PAIRED }).status).toBe("proposed");
+      const partner = intake(db, request(LINE, OTHER_MAIL), context([], { approval: PAIRED }));
+      if (!partner.ok) throw new Error(partner.refusal);
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      return file(db, { approval: PAIRED, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
+    };
+    // Within the bound the search finds the partner; beyond it the partner stays unread, and only the cut keeps the pair.
+    expect(run(SAME_HEADS - 2)).toMatchObject({ status: "proposed", adoption: "review" });
+    expect(run(SAME_HEADS)).toMatchObject({ status: "proposed", adoption: "review" });
+  });
+});
+
+const RED: QualityGatePort = { isBlocked: () => true, adoptionPaused: () => false, proactivePaused: () => false, red: () => [] };
+/** A new version that changes only the text beside the quote: step 3b reads the cheap classification first. */
+const TEXT_CHANGED = meeting("Bob Gast", undefined, 118).map((s) => (s.text === "Ja." ? { ...s, text: "Ja, gut." } : s));
+/** A new version that names another speaker at the quote: step 2 writes a version, so step 3b skips the cheap read. */
+const SPEAKER_CHANGED = meeting("Anna Beispiel");
+
+/** A new version of the meeting under `autonomous`, with the standing discard policy's writer and the gate given. */
+function refreshAutonomous(r: ReturnType<typeof refresher>, segments: ReturnType<typeof meeting>, extra: { gate?: QualityGatePort; discard?: boolean } = {}): NonNullable<Extract<ReturnType<typeof storeAndRefresh>, { ok: true }>["refresh"]> {
+  const refreshed = storeAndRefresh(r.db, jamieSource(segments), {
+    feeder: "feeder:jamie-1",
+    now: NOW,
+    search: SETTINGS,
+    approval: approval("autonomous"),
+    release: undefined,
+    agentEmails: new Set<string>(),
+    log: jsonLogger((line) => r.logs.push(line), () => NOW),
+    feeders: [],
+    ...(extra.discard === false ? {} : { discard: standingCallDiscarder(writer({ approval: approval("autonomous") })) }),
+    ...(extra.gate === undefined ? {} : { gate: extra.gate }),
+  });
+  if (!refreshed.ok) throw new Error(refreshed.conflict);
+  if (refreshed.refresh === null) throw new Error("no refresh");
+  return refreshed.refresh;
+}
+
+describe("the nightly gate in the source refresh (D480, S4, A-8912)", () => {
+  it("a red gate holds an open proposal the refresh would adopt, as at intake", () => {
+    const run = (gate?: QualityGatePort): string => {
+      const r = refresher(approval("manual"));
+      const copy = r.propose();
+      r.config.current = approval("autonomous");
+      refreshAutonomous(r, TEXT_CHANGED, { discard: false, ...(gate === undefined ? {} : { gate }) });
+      return r.status(copy);
+    };
+    expect(run()).toBe("confirmed");
+    expect(run(RED)).toBe("proposed");
+  });
+
+  it("a red gate keeps a duplicate the full classification would discard (§17.8 point 1), with and without a speaker change", () => {
+    const run = (segments: ReturnType<typeof meeting>, gate?: QualityGatePort): string => {
+      const r = refresher(approval("manual"));
+      const copy = r.propose({ relations: [], keywords: [] });
+      const original = r.propose({ relations: [], keywords: [] });
+      r.person(original, "confirm", 1);
+      r.config.current = approval("autonomous");
+      expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      refreshAutonomous(r, segments, gate === undefined ? {} : { gate });
+      return r.status(copy);
+    };
+    for (const [name, segments] of [["text", TEXT_CHANGED], ["speaker", SPEAKER_CHANGED]] as const) {
+      expect(run(segments), name).toBe("rejected");
+      expect(run(segments, RED), name).toBe("proposed");
+    }
+  });
 });
 
 describe("standing discard policy: kept exceptions in the source refresh (D480, S4)", () => {
+  it("keeps a proposal an earlier `quality-gate` held when the new version names another speaker: the full classification keeps it too", () => {
+    const r = refresher(approval("manual"));
+    const filed = intake(r.db, proposal({ relations: [], keywords: [] }), { ...context(r.logs, { approval: approval("manual") }), gate: RED });
+    if (!filed.ok) throw new Error(filed.refusal);
+    const copy = idOf(filed.created.ref);
+    const original = r.propose({ relations: [], keywords: [] });
+    r.person(original, "confirm", 1);
+    r.config.current = approval("autonomous");
+    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    const refreshed = refreshAutonomous(r, SPEAKER_CHANGED);
+    expect(refreshed.rules).toContainEqual({ ref: `rule/${copy}@2`, action: "speaker-updated" });
+    expect(refreshed.rules.filter((e) => e.action === "discarded")).toEqual([]);
+    expect(r.status(copy)).toBe("proposed");
+    expect(count(r.db, "standing_discard_rejection")).toBe(0);
+  });
+
   it("keeps a proposal an earlier exception held (`quality-gate`) when its source changes, though it says what a confirmed rule says", () => {
     const r = refresher(approval("manual"));
     const blocked: QualityGatePort = { isBlocked: () => true, adoptionPaused: () => false, proactivePaused: () => false, red: () => [] };
