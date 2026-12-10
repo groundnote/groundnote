@@ -1172,7 +1172,8 @@ policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestatio
 
 Unlike the set-bound policy above, a **standing** policy also rejects future matches, while it is attested and not
 revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built so far:
-the schema and the guards on the automatic ways (points 1 to 3 as the triggers check them, the original kept, the
+the schema and the guards on the automatic ways (the triggers check the reason, the attesting person, the time, the
+revocation and that the original stands, i.e. point 1; points 2 and 3 are left to the writer; the original kept, the
 shared limit); no file writes a policy, so nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
 
 1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone and replaces nothing. The

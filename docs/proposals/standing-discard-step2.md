@@ -1,6 +1,6 @@
-# Standing discard policy to main: the cut into PRs (proposal, nothing built)
+# Standing discard policy to main: the cut into PRs
 
-Status: proposal, nothing of it built. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+Status: S1 built (#555), S2 to S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
@@ -99,6 +99,13 @@ must equal main's 0068 text apart from its `WHEN`.
 - Tests: `test/decision/standing-discard.test.ts` from the branch, its same-statement cases rewritten to
   `sameStatementKey`; plus the refusal case above.
 - Roles: `security-reviewer` (decisions in a person's name without the person present).
+- **To settle first** (security review of S1, #555): the 0072 triggers check the reason, the attester, the time, the
+  revocation and the original (point 1 of §17.8), not points 2 and 3 (first exception `volume`; a due commitment, a
+  person's question or decision, a waiting proposal), and `discarded_at`, which the daily limit counts by, is not bound
+  to `decision.decided_at`. If the writer alone checks points 2 and 3, one matcher or classifier error after S6 rejects in
+  the person's name what the person asked about. S3 either adds those checks to the triggers of its own migration, or
+  names why the writer is the only place able to judge them (the classification is not in the database) and what
+  bounds the damage.
 
 ### S4 — intake (settle) and source refresh
 
@@ -209,3 +216,5 @@ writer); it blocks S6, which is why S2 comes before S3.
   Alternative: the page attests without a count and names the CLI.
 - **Q3, the backlog**: by the real approval rerun (adopts as well, D455) or a discard-only pass (S7). Recommendation:
   the rerun once, S7 only if the residue warrants it.
+
+Settled by the coordinator on 2026-12-10 (technical, no business decision): Q1, Q2 and Q3 as recommended.
