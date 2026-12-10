@@ -420,7 +420,7 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
       confirm(db, idOf(file(db, { approval: PAIRED }).ref));
       // Other statements of the same mail with a common word: the OR search finds them all, none says the same.
       for (let i = 0; i < SAME_HEADS + 10; i += 1) {
-        const foreign = intake(db, ProposalRequest.parse({ ...request(), statement: `Die Lieferzeit für Haken der Sorte ${String(i)} beträgt ${String(i + 2)} Tage.` }) as ProposalRequest, context([], { approval: PAIRED }));
+        const foreign = intake(db, ProposalRequest.parse({ ...request(), statement: `Die Lieferzeit für Haken der Sorte ${String(i)} beträgt ${String(i + 2)} Tage.` }), context([], { approval: PAIRED }));
         if (!foreign.ok) throw new Error(foreign.refusal);
       }
       expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);

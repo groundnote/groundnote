@@ -203,7 +203,7 @@ function searchedIndex(db: Db, row: Head, page: DuplicatePage): StatementIndex {
   const keyed = keyedPartners(db, row, page);
   const seen = new Set(rows.map((r) => r.rule_id));
   const partners = keyed === null ? [] : keyed.filter((r) => !seen.has(r.rule_id));
-  const cut = truncated || rows.length > SAME_HEADS || keyed?.length === SAME_HEADS + 1 || keyed?.length === SAME_HEADS + 1;
+  const cut = truncated || rows.length > SAME_HEADS || keyed?.length === SAME_HEADS + 1;
   return indexed([...rows, ...partners].sort((a, b) => a.seq - b.seq), page, cut);
 }
 
