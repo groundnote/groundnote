@@ -1,0 +1,211 @@
+# Standing discard policy to main: the cut into PRs (proposal, nothing built)
+
+Status: proposal, nothing of it built. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+`feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
+main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
+(Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
+supersedes) und volume in UG nach E-026 (2); einmal attestiert, jederzeit widerrufbar.“ Deviation D480 (text on the
+branch, number still free on main). Acceptance (A-733): the writer acts in intake (settle) and source refresh; attest and
+revoke over the CLI (terminal, typed scope) and `/approval/discard-policies` (CSRF); `doctor` shows discards per day and
+policy and the rejected whose original fell; tests green.
+
+Recommendation in one line: **rebuild on `origin/main` in six PRs, taking the branch's new files by path
+(`git checkout feat/standing-discard-policy -- <path>`) instead of cherry-picking its commits, and first merge the branch's
+duplicate predicate into the D481 measurement that main grew meanwhile, so the dry run's number is exactly what the policy
+will discard; the policy becomes effective with S6 (attest), after the writer runs on every way (S3, S4) and is visible
+(S5).**
+
+## 1. Current state
+
+| What | State | Evidence |
+|---|---|---|
+| Branch size | 35 files, +1349/−48; src about 700, tests about 600, docs about 70 | `git diff --stat origin/main...feat/standing-discard-policy` |
+| Conflicts with main | 11 files conflict: `docs/abweichungen.md`, `docs/security/threat-model.md`, `src/db/migrations/scope/index.ts`, `src/decision/policy/approval-rerun.ts`, `src/domain/kinds/same-statement.ts`, `src/export/export.ts`, `src/ops/schemas.ts`, `src/trust/rerun-schemas.ts`, four test files | `git merge-tree --write-tree origin/main feat/standing-discard-policy` (exit 1) |
+| Migration number | 0072 is free; main ends at 0071; 0068 (`decision_discard_policy`, which 0072 drops and recreates) is unchanged since the merge base | `ls src/db/migrations/scope/`, `git diff 1b0967d7 origin/main -- …/0068-discard-policy.ts` (empty) |
+| Threat model id | branch adds `AM13`; main has used `AM13` for the sample judge (D479) since | `docs/security/threat-model.md:399` (main) |
+| D number | `D480` absent on main; D481 already names E-046 and the standing policy | `docs/abweichungen.md:397-398` |
+| A second definition on main | D481 measures held duplicates and `volume` in every rerun (`held_duplicates`), with its own same-statement key (`sameStatementKey`, details included), its own fit original (`unfit`: `foreign-original`, `held-original`), `open-conflict`, `everDismissedByPerson`, and bounds from its security review (`SAME_HEADS` 50, `HEAD_CLASSIFICATIONS` 400 a page) | `src/domain/kinds/same-statement.ts:95`, `src/decision/policy/duplicate-measure.ts:181`, `:223` |
+| The branch's definition | `saysTheSame` (no details), originals only among the heads of the duplicate query (`contradictingRules(...).duplicate`), no `open-conflict`, no bounds, but `duplicate_pair` (two-sources) and `is-original` that D481 lacks | branch `src/domain/kinds/same-statement.ts:94`, `src/decision/policy/standing-match.ts:101-102` |
+| Writer on a refusal | throws: a trigger refusal (`original-gone`, `is-original`) or a refused `decide()` ends the caller's transaction | branch `src/decision/standing-discard.ts:105` |
+| Intake hold points | two: `fileProposal` when no judge waits (`src/decision/policy/intake.ts:274`), and `settle` after the judge (`src/domain/kinds/proposal-port.ts:507`); both wired in `src/memory/runtime.ts:398-416`, which `src/main.ts:367` builds before the ops wiring | as named |
+| Source refresh hold point | `evaluateOpenProposal` (`src/decision/policy/source-refresh.ts:228-258`); reaches the full classification only where the cheap one would adopt (a held proposal returns early); `RefreshContext` has no `feeders` and no `gate`, which the matcher's reading (`PairReading`) needs | `src/decision/policy/source-refresh.ts:32-44` |
+| Approval rerun | operator only (`POST /ops/approval/:scope/rerun`, `started_by` `ops`); a real run also adopts what passes now (D455); a dry run stores no journal row | `src/main.ts:454`, `src/decision/policy/approval-rerun.ts:61` |
+| Set-bound policy | its own hourly tick (`discardTick`, D465) | `src/main.ts:249-262` |
+| Answer of an intake | `ProposalResult.status` is `proposed` or `confirmed`, no `rejected` | `src/contracts/ports.ts:47-49` |
+
+## 2. Cherry-pick or rebuild
+
+**Rebuild, taking files by path.** A cherry-pick or rebase of the branch is rejected:
+
+1. It lands as one PR of about 1400 lines, twice the size of a slice; splitting it afterwards costs more than cutting now.
+2. Eleven files conflict, and two of them semantically: `same-statement.ts` (two `ReadStatement` shapes, two same-statement
+   functions) and `approval-rerun.ts` (D481's counters at the same lines as the branch's). Resolving them by hand keeps
+   **two definitions** of „a duplicate the policy may drop“: D481 measures one, the branch would discard by another. The
+   number a person reads before attesting would then not be the number that goes.
+3. The last commit is `wip`; whether its tests pass on main is not proven.
+4. `AM13` collides.
+
+What is reused unchanged or nearly: migration 0072, `src/trust/standing-discard.ts` (read side), the writer's frame in
+`src/decision/standing-discard.ts`, the guards on the automatic ways (`expire.ts`, `discard-match.ts`, `proposal-port.ts`),
+most of `test/decision/standing-discard.test.ts` and `test/decision/policy/source-version.test.ts`, and the doc texts.
+
+## 3. The slices
+
+Order S1 → S6; each merges alone, none loosens a guard, and nothing discards before S6, because only S6 lets a person
+write a `standing_discard_policy` row. Sizes are diff lines including tests.
+
+| Slice | Content | Size | Depends on | Taken from the branch |
+|---|---|---|---|---|
+| S1 | Schema and guards on the automatic ways, inert | ~650 | – | by path, adapted |
+| S2 | One duplicate predicate for measurement and policy (closes deviation (1)) | ~350 | – | rebuilt on D481 |
+| S3 | Writer and approval rerun | ~800 | S1, S2 | by path, adapted |
+| S4 | Writer in intake (both hold points) and source refresh | ~500 | S3 | new |
+| S5 | Visibility: status, `doctor` per day and policy, page list with fallen originals | ~350 | S1 (S3 for counts that move) | by path, extended |
+| S6 | Attest and revoke: ops routes, CLI, page forms; **the switch** | ~600 | S3, S4, S5 | new |
+
+### S1 — schema and guards (detail in §4)
+
+Migration 0072 and the read side; the guards that keep an original on every automatic way (no expiry, no retirement
+without a successor, a newer version files beside it, no set-bound rejection). All inert while
+`standing_discard_rejection` is empty. Risk: none on the approval way; the recreated trigger `decision_discard_policy`
+must equal main's 0068 text apart from its `WHEN`.
+
+### S2 — one predicate (measurement = policy)
+
+- Extract the per-proposal verdict of `duplicate-measure.ts` (`sameHeads`, `similarHeads`, `unfit`, `originalOf`,
+  `keptForPerson`) into a read-only `src/decision/policy/duplicate-original.ts` that returns the original's row (the writer
+  needs its id), or the exclusion. `duplicate-measure.ts` counts it as before.
+- Add what only the branch checks, as new exclusion keys of D481 (additive to `DUPLICATE_EXCLUSIONS`, CLI and service ship
+  in one image): `same|pair` (`mayBePair`, ground `two-sources`), `same|kept-original` (others were rejected behind it and
+  the head is not confirmed), and for `volume` the exclusions `supersedes` and `kept-original`.
+- The branch's `saysTheSame` is dropped; the only definition is `sameStatementKey` (stricter: details count).
+- Tests: `test/decision/policy/duplicate-measure*.test.ts` extended by pair and kept original; the existing D481 cases
+  stay green unchanged (proof that the extraction changed no number).
+- Result: `held_duplicates.same.confirmed + same.open` and `volume.first` minus its exclusions are, per page, what the
+  policy will discard. Risk: an extraction that moves a count; the unchanged D481 tests guard it.
+
+### S3 — writer and approval rerun
+
+- `src/decision/standing-discard.ts` (attest, revoke, `discardOne` on S2's predicate), `src/decision/policy/standing-match.ts`
+  reduced to `onlyDuplicate`, `volume` and the never-list, `decide.ts` (`STANDING_DISCARD_REASON`), approval rerun counters
+  `discarded`, `would_discard` (attested policy, dry run), `discard_held` in `rerun-schemas.ts` and `cli-approval.ts`,
+  `main.ts` hands the writer to `approvalRerun`, threat model **AM14** (the branch's AM13 text), the shared daily limit.
+- **A refusal is an outcome, not an exception**: the decision and its journal row run in a savepoint; a trigger refusal
+  (`original-gone`, `is-original`, `policy-revoked`) rolls back only that savepoint and counts as `discard_held.refused`
+  with one warning a run; any other error, and one that cost the transaction (D482), propagates as today. Without this, S4
+  would turn a disagreement between matcher and trigger into a failed intake.
+- Architecture test: `src/main.ts`'s person-path list (`test/arch/architecture.test.ts:314`) gains
+  `src/decision/standing-discard.ts`, nothing else; the MCP and HTTP closures never contain it.
+- Tests: `test/decision/standing-discard.test.ts` from the branch, its same-statement cases rewritten to
+  `sameStatementKey`; plus the refusal case above.
+- Roles: `security-reviewer` (decisions in a person's name without the person present).
+
+### S4 — intake (settle) and source refresh
+
+- `IntakeContext.discard?: StandingDiscard`, called on the hold branch of `fileProposal` (`intake.ts:274` ff.) and of
+  `KindsProposalPort.decide` (`proposal-port.ts:507` ff.) with `via: "intake"`; `RefreshContext` gains `feeders`, `gate`,
+  `discard`, called on the review branch of `evaluateOpenProposal` with `via: "refresh"`; its callers
+  (`src/memory/runtime.ts`, `src/feeders/worker.ts`, `src/feeders/ingest.ts`, `src/feeders/caller-source.ts`) pass them.
+- `src/main.ts` builds the writer before `memoryRuntime` (`main.ts:367`) and hands it in; `runtime.ts` imports only the
+  type from `standing-match.ts`. Architecture test: no file but `main.ts` imports the writer; the MCP closure stays free.
+- Bounds per call as in D481 (`SAME_HEADS`, a fixed number of head classifications per proposal), so an extraction batch
+  of many duplicates does not lengthen the agent's request without limit.
+- The answer of a discarded proposal: open question Q1.
+- Tests: intake discards a duplicate of a confirmed rule; the same after the judge (`settle`); refresh; a revoked policy
+  discards nothing; the daily limit at intake; a refusal keeps the proposal stored and held; the MCP answer.
+- Roles: `security-reviewer` (an agent's call now causes a person's reject; AM14 (a)–(c) against intake).
+
+### S5 — visibility
+
+- `OpsStatus.scopes[].standing_discards`: per policy `id`, `state`, `hits`, `discarded`, `by_day` (the last 7 zone days,
+  per hit), `attester_active`; `behind_fallen`. `doctor` `approval-discard`: per policy the day counts, warns on a halted
+  policy and on rejected behind a fallen original. `/approval/discard-policies`: the standing section read-only, with the
+  fallen originals and what was rejected behind each (branch's `standingSection`, its explanatory sentence dropped under
+  the UI-text rule; information need: which original fell, which rules went behind it).
+- Before S6 on purpose: everything the switch does is visible from its first minute.
+
+### S6 — attest and revoke (the switch)
+
+- Ops: `GET /ops/approval/:scope/standing-discard`, `POST …/attest` (`{ as, scope, hits }`), `POST …/:id/revoke`; refusals
+  `403 not-a-person`, `409 scope-mismatch | already-active | already-revoked`, `404 not-found`, logged as the D465 ones.
+- CLI: `groundnote approval standing-discard list|attest|revoke`, attest and revoke only on a terminal on stdin, stdout and
+  stderr with the scope typed again (as `discardPerson`, `src/ops/cli-approval.ts:214-240`); before the prompt it runs
+  the paged dry run and shows the count per hit (S2's numbers).
+- Page: attest form (hits, scope typed again) and revoke, both `requireCsrf`; `DISCARD_ACTION_PATH`
+  (`src/approval/discard-routes.ts:27`) and its use in `src/http/app.ts:189` extended.
+- Architecture test: the writer imported by `src/main.ts` and `src/approval/discard-routes.ts` alone, as `discard-attest.ts`.
+- Docs: `docs/cli.md`, the operator guide, §17.8 points 4 and 5 without their „open“ markers, D480 row final.
+- Roles: `security-reviewer` (new routes, CSRF, person only), `designer` for the page section.
+
+### Possible follow-up S7 (not in A-733)
+
+A held duplicate whose original was unfit at intake (`duplicate_unfit`) or held then stays held until a rerun. A standing
+pass in the hourly discard tick (`discardTick`, discard only, no adoption) would catch it; worth it only if the measured
+residue after the first weeks is large.
+
+## 4. S1 in detail
+
+Branch `feat/standing-discard-s1-schema` from `origin/main`.
+
+1. `git checkout feat/standing-discard-policy -- src/db/migrations/scope/0072-standing-discard.ts`; register `m0072` after
+   `m0071` in `src/db/migrations/scope/index.ts`. Check before merging that 0072 is still free.
+2. `src/trust/standing-discard.ts` from the branch, **read side only**: `STANDING_HITS`, `DISCARD_DAILY_LIMIT`,
+   `StandingDiscardState`, `standingPolicies`, `activeStandingPolicy`, `isDiscardOriginal`, `fallenOriginals`,
+   `discardRejectionsToday`. Not yet: `StandingAttestRequest` (S6), `standingFactsOf`, `standingDiscardsByDay` (S5).
+3. `src/decision/discard-apply.ts`: the daily limit from `discardRejectionsToday` (both kinds of policy count against one
+   limit; tightens only).
+4. `src/decision/policy/discard-match.ts`: `personAsked` exported, skip `discard-original` (the `skipped` record is
+   `z.record(z.string(), …)`, `src/trust/discard-schemas.ts:75`, so no schema change).
+5. `src/decision/policy/expire.ts`: no expiry of a row in `discard_original`.
+6. `src/domain/kinds/proposal-port.ts`: `successorSays` on main's `sameStatementKey` (not the branch's `saysTheSame`), and
+   `retireOutdated` leaves an original.
+7. `src/export/export.ts`: the three tables; `src/quality/nutzen/verdicts.ts`: a standing rejection is no verdict.
+8. Tests:
+   - new `test/db/standing-discard-schema.test.ts` with SQL fixtures (no writer exists yet): append-only on all three
+     tables; one active policy (`already-active`); a decision with `discard-policy:standing-<id>:<hit>` refused without an
+     active policy naming the hit, after its revocation, for another person or before `attested_at` (`reason-reserved`);
+     a set-bound `discard-policy:<id>` reject still passes as before; the journal refuses `original-gone` (erased, younger
+     open, other kind), `is-original`, `policy-revoked`; `proposal_expiry`, `proposal_replaced` without successor and
+     `discard_policy_rejection` refuse an original.
+   - from the branch: `test/decision/policy/source-version.test.ts` (+57), `test/db/redaction-schema.test.ts`,
+     `test/support/redaction.ts`; the export test names the three tables.
+   - all D465 tests unchanged and green.
+9. Docs: `docs/approval-modes.md` §17.8 from the branch with points 4 to 6 marked as not built yet;
+   `docs/architecture.md` invariant 12; the D480 row between D479 and D481, its built part limited to schema and guards.
+10. Proof: `pnpm test`, `pnpm typecheck`, `pnpm lint` green; `reviewer` checks that the recreated
+    `decision_discard_policy` equals 0068's text apart from the `WHEN`, and that no file writes
+    `standing_discard_policy`.
+
+## 5. Deviation (1): a count before the attestation
+
+The person must see the count before attesting: it is the basis of the decision, the set-bound policy shows its
+`dry_run_count` before the attestation (#432 R3), and the backlog on the first day (about 2200 in `sylvester-ug`,
+24.11.2026) is what the attestation lets go. S2 provides it without an attested policy: the dry run of the approval rerun
+counts per page what will go, through the same predicate as the writer. It **does not block S1** (no attest way, no
+writer); it blocks S6, which is why S2 comes before S3.
+
+## 6. After the code
+
+1. Release with migration 0072 and deploy (orchestrator); a backup before the start, since 0072 runs on every scope file.
+2. Per scope a full dry run (`groundnote approval rerun <scope> --dry-run`, paged by `--after`): per hit the count that
+   will go, and what a real run would adopt.
+3. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` with `duplicate` and `volume` (E-026 (2)).
+   Way: `/approval/discard-policies` behind Cloudflare Access with his person grant, or the CLI on a terminal on the
+   server with `--as`. No agent and no service grant can do it (`403 not-a-person`).
+4. The backlog: a real `approval rerun` per scope, paged; it also adopts what passes now (D455). At most 1000 rejections a
+   scope and zone day, so about three days in `sylvester-ug`. New proposals go at intake from the attestation on.
+5. `doctor` (`approval-discard`) daily for the first week; the list of fallen originals on the page.
+6. Measure against E-043 (at least 50 % decided without a person, no guardrail broken).
+
+## 7. Open questions
+
+- **Q1, answer of a proposal discarded at intake** (`ProposalResult`, `src/contracts/ports.ts:47-49`; MCP `rule_propose`,
+  extraction delivery): today `status` knows `proposed` and `confirmed`. Recommendation: add `rejected` (with the rule's
+  ref), documented in `docs/agents.md`; additive to an output enum, but breaking for a client that switches exhaustively.
+  Alternative: keep `proposed`, which would report a rejected rule as open.
+- **Q2, count on the page**: the CLI shows the full dry run's count before the prompt (S6). The page would have to compute
+  it on the request; the set-bound page does that for its set up to 5000 (#432 R3), the standing one also searches and
+  classifies heads. Recommendation: the page shows it too, computed with a cap and shown as „at least“ at the cap.
+  Alternative: the page attests without a count and names the CLI.
+- **Q3, the backlog**: by the real approval rerun (adopts as well, D455) or a discard-only pass (S7). Recommendation:
+  the rerun once, S7 only if the residue warrants it.
