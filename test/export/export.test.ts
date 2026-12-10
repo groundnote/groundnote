@@ -225,6 +225,10 @@ describe("export table allowlist", () => {
     expect(unlisted).toEqual([]);
     expect(EXPORTED_TABLES.filter((t) => NOT_EXPORTED_TABLES.includes(t))).toEqual([]);
     for (const graph of ["entity", "entity_version", "link", "review"]) expect(exportedTables(db)).toContain(graph);
+    // D480: a person's attestation and every rejection made in its name must survive an export.
+    for (const standing of ["standing_discard_policy", "standing_discard_revocation", "standing_discard_rejection"]) {
+      expect(exportedTables(db)).toContain(standing);
+    }
     const exported = exportedTables(db);
     expect(exported.filter((t) => !appendOnlyTables(db).includes(t))).toEqual([]);
     expect(exported.filter((t) => /^lex_|_fts|closure/.test(t))).toEqual([]);

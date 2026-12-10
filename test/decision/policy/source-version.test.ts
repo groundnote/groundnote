@@ -95,7 +95,7 @@ function rejectBehind(db: Db, original: string, duplicate: string): void {
   db.prepare("INSERT INTO standing_discard_rejection (decision_id, policy_id, hit, rule_id, version, original_rule_id, discarded_at, via) VALUES (?, ?, 'duplicate', ?, 2, ?, ?, 'rerun')").run(id, policy, duplicate, original, NOW.toISOString());
 }
 
-describe("a proposal others were rejected behind (D480, S4)", () => {
+describe("a proposal others were rejected behind (D480, S1)", () => {
   it("is not retired without a successor by a newer source version, and the database refuses it", async () => {
     const opened: Stores[] = [];
     try {
