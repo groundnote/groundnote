@@ -18,9 +18,8 @@ import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { quoteRefusal } from "../proposals.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
-import { readStoredReading } from "./reading.js";
 import { isOpenWhereStated, sameStatementKey, statementKey } from "./same-statement.js";
-import { requestOf, sourceKindOf, type StoredRow } from "./stored-request.js";
+import { requestOf, sourceKindOf, storedStatement, type StoredRow } from "./stored-request.js";
 import { rationaleQuote, supportWindow, type BuiltWindow, type WindowQuery } from "./support-window.js";
 
 /**
@@ -156,7 +155,7 @@ function successorSays(db: Db, scope: string, known: string, request: ProposalRe
   if (!isDiscardOriginal(db, known)) return true;
   const row = db.prepare("SELECT * FROM current_version WHERE rule_id = ?").get(known) as StoredRow;
   if (row.kind !== request.kind) return false;
-  const held = sameStatementKey(row.kind, { ...requestOf(scope, row), applies_when: readStoredReading(row.reading)?.applies_when?.value ?? null });
+  const held = sameStatementKey(row.kind, storedStatement(scope, row));
   return held !== null && held === sameStatementKey(request.kind, { ...request, applies_when: request.reading?.applies_when ?? null });
 }
 

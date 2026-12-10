@@ -193,7 +193,7 @@ classification stays `r17`. `would_free` is no proof that the candidate withstan
 times (`DE89 37 04 00:44 05:32 01:30 00`) is freed by it. With valid check digits `pay-iban` (mod 97, which joins the
 runs whatever stands between them) still raises `payment`; with wrong check digits nothing but `digit-run` holds it (D474).
 `held_duplicates` measures what a standing discard policy (E-046) could reach and applies nothing (D481,
-`src/decision/policy/duplicate-measure.ts`; fixed keys and counts, no text, no id; what its reads would cache in `source_reading` is rolled back, and a dry run
+`src/decision/policy/duplicate-measure.ts`, by the policy's own predicate `src/decision/policy/duplicate-original.ts`, 17.8; fixed keys and counts, no text, no id; what its reads would cache in `source_reading` is rolled back, and a dry run
 rolls the page back as before). A held proposal whose
 patterns name `contra-duplicate` counts once. An original stands now: a confirmed rule valid today (`valid_from`,
 `valid_until`, `expires_on`) or an open proposal older in `rule.seq`, neither it nor its source erased, no settled commitment or question. `same`
@@ -208,8 +208,14 @@ or dismissed an ask), `open-conflict` (architecture.md §17.2), `foreign-origina
 internal, the proposal is internal), `held-original` (the only original is open and another exception than its own
 duplicate holds it), `unchecked` (no head read was fit and a bound left one unread or unclassified, which may be fit:
 `SAME_HEADS`, or the 400 open heads a page classifies at most, `HEAD_CLASSIFICATIONS`, `same` and `similar` together; never
-counted as `same` or `similar`). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
-`commitment-due` and `person-ask` (`volume.excluded`). `union` counts each proposal once over both, for `same` alone or
+counted as `same` or `similar`); after `same|` alone, for the standing policy (17.8), in this order after `open-conflict`:
+`other-exception` (an exception other than `contradiction` and `volume` holds it too, `injection`, `payment` …), `pair` (the
+scope trusts `two-sources` and an open proposal of another mail of no common thread says the same by the key of D437, older
+or younger, so a discard could end a pair, architecture.md §17.4; more than 50 such sources count as a pair unread,
+`SAME_HEADS`) and `kept-original` (proposals were rejected behind this
+one and the only original read is open). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
+`commitment-due`, `person-ask`, `supersedes` (it replaces another) and `kept-original` (`volume.excluded`, first reason in
+this order). `union` counts each proposal once over both, for `same` alone or
 `same` with `similar` (`duplicate`), and for `volume` first or any. A proposal held with the pair's classification
 (`two-sources`, partner excluded) counts under that one. `similar` is an upper bound: likeness is not transitive, so a
 discard of one proposal may leave another without its original. Sum the pages of a run over `next_after`.
@@ -1174,17 +1180,23 @@ Unlike the set-bound policy above, a **standing** policy also rejects future mat
 revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built so far:
 the schema and the guards on the automatic ways (the triggers check the reason, the attesting person, the time, the
 revocation and that the original stands, i.e. point 1; points 2 and 3 are left to the writer; the original kept, the
-shared limit); no file writes a policy, so nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
+shared limit) and the one predicate of measurement and policy (read only); no file writes a policy, so
+nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
 
-1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone and replaces nothing. The
+1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone, by no other exception than
+   `volume` (else `same|other-exception`; `volume` guards no content and is itself a hit of E-046, while the original
+   carries the same statement), and replaces nothing. The
    original still stands: a confirmed rule, or an open proposal **older** (`rule.seq`) than the duplicate, of the same
    kind, neither erased, revoked nor rejected. Of two duplicates of each other only the younger finds the older, so
    never both are rejected: a trigger of `standing_discard_rejection` reads the original and the order again in the
    writing transaction (`original-gone`). The original's id is stored with the rejection. **Same statement**: one
-   definition for the measurement of D481 and the policy, `sameStatementKey` (open: the shared predicate, S2 of the
-   cut). **Kept original**: a proposal others were rejected behind is never discarded itself, not for `volume` and not
-   by a set-bound policy (`discard-original`), except as a duplicate of a confirmed rule; triggers hold both
-   (`is-original`).
+   definition for the measurement of D481 and the policy, `sameStatementKey`, read by one predicate
+   (`src/decision/policy/duplicate-original.ts`): `held_duplicates.same` of the approval rerun's dry run is what the
+   policy will discard as a duplicate, never `similar`. **Pair**: where the scope trusts `two-sources`, a proposal that an
+   open proposal of another mail of no common thread may still pair with (by the key of D437, architecture.md §17.4) is
+   not discarded (`same|pair`), since the discard would end the pair for good. **Kept original**: a proposal others were rejected behind is never discarded itself, not for `volume` and not
+   by a set-bound policy (`discard-original`), except as a duplicate of a confirmed rule (`same|kept-original`,
+   `volume.excluded.kept-original`); triggers hold both (`is-original`).
 2. **`volume`**: the first exception is `volume`, as in 17 (2); only where the scope's policy names `volume` (each scope
    file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)).
 3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask), one with a person's

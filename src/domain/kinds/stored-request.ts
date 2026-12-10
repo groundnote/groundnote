@@ -2,6 +2,7 @@ import type { EntryKind } from "../../contracts/kinds.js";
 import type { ProposalRequest } from "../proposal-schemas.js";
 import { proposedOf } from "./details.js";
 import { readStoredReading } from "./reading.js";
+import type { ReadStatement } from "./same-statement.js";
 
 const SOURCE_KINDS = ["jamie", "mail", "chat", "notion", "manual"] as const;
 type SourceKind = (typeof SOURCE_KINDS)[number];
@@ -65,4 +66,9 @@ export function requestOf(scope: string, row: StoredRow): ProposalRequest {
         ? { kind, id: row.source_id, quote: row.quote, timestamp_s: row.timestamp_s ?? 0, link: row.source_link }
         : { kind, id: row.source_id, quote: row.quote, link: row.source_link };
   return { ...head, source };
+}
+
+/** The stored proposal as `sameStatementKey` reads it: `applies_when` also where `requestOf` drops the reading (D481). */
+export function storedStatement(scope: string, row: StoredRow): ReadStatement {
+  return { ...requestOf(scope, row), applies_when: readStoredReading(row.reading)?.applies_when?.value ?? null };
 }
