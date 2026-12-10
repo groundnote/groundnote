@@ -52,7 +52,7 @@
     "better-sqlite3": "13.2.0",
     "hono": "4.13.22",
     "imapflow": "2.12.2",
-    "jose": "6.2.18",
+    "jose": "6.3.0",
     "pdfjs-dist": "6.5.438",
     "snowball-stemmers": "0.6.0",
     "zod": "4.6.7"
