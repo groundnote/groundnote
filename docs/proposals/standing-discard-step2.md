@@ -106,6 +106,11 @@ must equal main's 0068 text apart from its `WHEN`.
   the person's name what the person asked about. S3 either adds those checks to the triggers of its own migration, or
   names why the writer is the only place able to judge them (the classification is not in the database) and what
   bounds the damage.
+- **Conditions from S2's review** (the predicate `duplicate-original.ts` assumes them, see its head comment): the writer
+  hands in only rows of `FOLLOWED` (`trust-refresh.ts`: open, never decided, not waiting for the judge), since the
+  predicate does not read a person's decision or the judge's wait again; it checks `volume` as the first exception itself
+  (`volumeExclusion` names only the exclusions, E-046); `isDiscardOriginal` reads the recursive view `discard_original`
+  anew at each call, so S3 measures its cost on a full page and bounds or caches it per page if it shows.
 
 ### S4 — intake (settle) and source refresh
 
@@ -116,7 +121,10 @@ must equal main's 0068 text apart from its `WHEN`.
 - `src/main.ts` builds the writer before `memoryRuntime` (`main.ts:367`) and hands it in; `runtime.ts` imports only the
   type from `standing-match.ts`. Architecture test: no file but `main.ts` imports the writer; the MCP closure stays free.
 - Bounds per call as in D481 (`SAME_HEADS`, a fixed number of head classifications per proposal), so an extraction batch
-  of many duplicates does not lengthen the agent's request without limit.
+  of many duplicates does not lengthen the agent's request without limit. No `DuplicatePage` per intake call over the
+  whole scope: its index reads every statement of the scope, which the rerun pays once a page, an intake call each time;
+  S4 reads the one key it needs (or shares one index per batch) instead. The S3 conditions on `FOLLOWED` rows and the
+  first exception apply here too.
 - The answer of a discarded proposal: open question Q1.
 - Tests: intake discards a duplicate of a confirmed rule; the same after the judge (`settle`); refresh; a revoked policy
   discards nothing; the daily limit at intake; a refusal keeps the proposal stored and held; the MCP answer.
