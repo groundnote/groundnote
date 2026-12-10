@@ -69,8 +69,9 @@ All notable changes to this project are documented here. The format follows
   at intake; the source refresh names such a rule `discarded`. This comes only once a policy is attested; a client that
   checks these values strictly has to accept the new ones.
 - `held_duplicates` of `groundnote approval rerun --dry-run` (D481) counts by the policy's own predicate (#556, #565),
-  so `same` is what the policy will reject as `duplicate`. New exclusions `same|pair` and `same|kept-original`;
-  `volume.excluded` gains `supersedes`, `kept-original` and `extraction-under-bound`.
+  so `same` is what the policy will reject as `duplicate`. New exclusions `same|predecessor-ask`,
+  `same|other-exception`, `same|pair`, `same|kept-original` and `similar|predecessor-ask`; `volume.excluded` gains
+  `predecessor-ask`, `supersedes`, `kept-original` and `extraction-under-bound`.
 - Releases 0.3.0 and 0.4.0 are not published on npm: `npm install groundnote` answers `404`. The runners now install without npm,
   on Linux out of the release image by its digest, elsewhere from a checkout of the tag
   ([runner README, Installation](examples/runner/README.md#installation),
