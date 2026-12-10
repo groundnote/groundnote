@@ -4,10 +4,10 @@ import { heldByBound, SAME_HEADS } from "../../src/decision/policy/duplicate-ori
 import { keyStatements } from "../../src/decision/policy/statement-keys.js";
 import { checkDiscardPolicies } from "../../src/ops/doctor/approval-checks.js";
 import { OpsStatus, type Finding, type StandingDiscards } from "../../src/ops/schemas.js";
-import { standingDiscardsByDay } from "../../src/trust/standing-discard.js";
+import { DISCARD_DAILY_LIMIT, standingDiscardsByDay } from "../../src/trust/standing-discard.js";
 import { closeStores, openStores, tempDir, type Stores } from "../support/db.js";
 import { opsFixture, type OpsFixture } from "../support/ops.js";
-import { attest, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
+import { attest, confirm, file, journal, LINES, reject, revoke, seed } from "../support/standing-discard.js";
 
 // What the standing discard policy shows before anyone attests it (docs/approval-modes.md §17.8, D480, S5 of
 // docs/proposals/standing-discard-step2.md): the ops status per policy and per zone day, doctor's `approval-discard`, and
@@ -91,6 +91,13 @@ describe("heldByBound: what a call's bound holds (P-10702)", () => {
     keyStatements(db, "acme");
     share();
     expect(heldByBound(db, ZONE, new Date("2026-03-12T12:00:00Z"))).toBe(SAME_HEADS + 2);
+    // A confirmed head still shares the key and so still fills the bound, but it is no open proposal the bound holds.
+    const first = db.prepare("SELECT rule_id FROM open_proposal ORDER BY rule_id LIMIT 1").pluck().get() as string;
+    confirm(db, first);
+    keyStatements(db, "acme");
+    share();
+    expect(db.prepare("SELECT count(*) FROM statement_key k JOIN current_version c ON c.rule_id = k.rule_id AND c.version = k.version").pluck().get()).toBe(SAME_HEADS + 2);
+    expect(heldByBound(db, ZONE, new Date("2026-03-12T12:00:00Z"))).toBe(SAME_HEADS + 1);
   });
 });
 
@@ -165,5 +172,47 @@ describe("OpsStatus.standing_discards and doctor's approval-discard (D480, S5)",
     expectFinding(checkDiscardPolicies(OpsStatus.parse(limited)), "warn", "halted: daily-limit", "at most 1000 proposals a zone day");
     const bound = { ...status, scopes: [{ ...scope, standing_discards: { ...standing, held_by_bound: 3 } }] };
     expectFinding(checkDiscardPolicies(OpsStatus.parse(bound)), "ok", "acme: 3 held, their pair key shared beyond the bound", null);
+  });
+
+  it("reads held_by_bound from the scope file through the service's measure", async () => {
+    const { f, db } = await setup(new Date("2026-07-15T12:00:00Z"));
+    for (let i = 0; i < SAME_HEADS - 2; i += 1) file(db, `Lager Nord Nummer ${String(i)}.`, "rule", LINES[0]);
+    keyStatements(db, "acme");
+    db.prepare("UPDATE statement_key SET key_hash = 'geteilt'").run();
+    expect((await standingOf(f)).standing?.held_by_bound).toBe(SAME_HEADS + 2);
+  });
+
+  it("halts at the shared daily limit on the real count: from the 1000th rejection of the Berlin day, the attester first, a revoked policy never", async () => {
+    let now = new Date("2026-07-15T12:00:00Z");
+    const f = opsFixture({ now: () => now });
+    fixtures.push(f);
+    f.stores.scopes.create("acme");
+    expect((await f.post("/ops/grants", { kind: "person", email: "anna@example.org", scopes: ["acme"], rights: ["read", "decide"] })).status).toBe(201);
+    const grant = f.stores.ops.listGrants().find((g) => g.identity === "anna@example.org")?.id ?? "";
+    const db = f.stores.scopes.open("acme");
+    seed(db);
+    const policy = attest(db, "volume", [grant, "anna@example.org"], "2026-07-10T08:00:00.000Z");
+    const discardVolume = (n: number, from: number): void => {
+      db.transaction(() => {
+        for (let i = from; i < from + n; i += 1) {
+          const id = file(db, `Lager Nord Posten ${String(i)}.`, "rule", LINES[0]);
+          journal(db, reject(db, id, `discard-policy:standing-${String(policy)}:volume`, [grant, "anna@example.org"], "2026-07-15T08:00:00.000Z"), policy, "volume", id, null, "2026-07-15T08:00:00.000Z");
+        }
+      })();
+    };
+    discardVolume(DISCARD_DAILY_LIMIT - 1, 0);
+    expect((await standingOf(f)).standing?.policies[0]).toMatchObject({ discarded: { volume: DISCARD_DAILY_LIMIT - 1 }, attester_active: true, halted: null });
+    discardVolume(1, DISCARD_DAILY_LIMIT);
+    const limited = await standingOf(f);
+    expect(limited.standing?.policies[0]).toMatchObject({ attester_active: true, halted: "daily-limit" });
+    expectFinding(checkDiscardPolicies(limited.status), "warn", "(active, halted: daily-limit)", "at most 1000 proposals a zone day");
+    // 22:30 UTC is already the next day in Berlin (summer time): the limit counts anew.
+    now = new Date("2026-07-15T22:30:00Z");
+    expect((await standingOf(f)).standing?.policies[0]).toMatchObject({ halted: null });
+    now = new Date("2026-07-15T12:00:00Z");
+    expect((await f.post(`/ops/grants/${grant}/disable`, {})).status).toBe(200);
+    expect((await standingOf(f)).standing?.policies[0]).toMatchObject({ attester_active: false, halted: "attester-inactive" });
+    revoke(db, policy);
+    expect((await standingOf(f)).standing?.policies[0]).toMatchObject({ state: "revoked", attester_active: null, halted: null });
   });
 });

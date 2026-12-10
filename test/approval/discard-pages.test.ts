@@ -136,6 +136,7 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(standing).toContain('<p class="empty">No standing policy.</p>');
     expect(standing).not.toContain("Fallen originals");
     expect(standing).not.toContain("<form");
+    expect(formsBesidesSignOut(page)).toEqual([]);
   });
 
   it("lists a standing policy with its days, and the fallen original with the rules rejected behind it, escaped and without a form (D480, S5)", async () => {
@@ -161,5 +162,11 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(standing).toContain(`<a href="/approval/rules/${marked}">Die &lt;b&gt;Kabel&lt;/b&gt; &amp; &quot;Lampen&quot; kommen aus dem Lager Ost.</a>`);
     expect(standing).not.toContain("<b>Kabel</b>");
     expect(standing).not.toContain("<form");
+    expect(formsBesidesSignOut(page)).toEqual([]);
   });
 });
+
+/** Every form of a page but the layout's sign-out: without a set-bound policy the page has none, the standing section adds none (S5 reads only). */
+function formsBesidesSignOut(page: string): string[] {
+  return (page.match(/<form\b[^>]*>/g) ?? []).filter((form) => !form.includes('action="/approval/logout"'));
+}
