@@ -180,21 +180,23 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
  * The index of one call's proposal (S4): the heads its search finds, up to {@link SAME_HEADS}, which an equal wording leads
  * (coverage 1). A head the search misses is no original, so the call holds what the scope's index might discard, never
  * the reverse. The partners of `two-sources` are read the same way, as the ground itself finds them (§17.4, by the search
- * with fewer candidates); a fact or trait with a key, whose pair key leaves the wording out, also by its key fields, and
- * where more than {@link SAME_HEADS} share them the bound fails closed.
+ * with fewer candidates); a fact or trait with a key, whose pair key leaves the wording out, also by its key fields. Where
+ * the search or the key fields find more than {@link SAME_HEADS}, a partner may lie beyond the bound: it fails closed as a
+ * pair.
  */
 function searchedIndex(db: Db, row: Head, page: DuplicatePage): StatementIndex {
   const today = todayIn(page.context.search.zone, page.context.now);
-  const found = duplicateCandidates(db, { statement: row.statement, keywords: [] }, [row.rule_id], page.context.search, page.context.now, SAME_HEADS);
+  const found = duplicateCandidates(db, { statement: row.statement, keywords: [] }, [row.rule_id], page.context.search, page.context.now, SAME_HEADS + 1);
   const read = db.prepare(
     `SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id
       WHERE r.id IN (SELECT value FROM json_each(?)) AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`,
   );
-  const rows = read.all(JSON.stringify(found.map((d) => d.row.rule_id)), today, today, today) as Head[];
+  const rows = read.all(JSON.stringify(found.slice(0, SAME_HEADS).map((d) => d.row.rule_id)), today, today, today) as Head[];
   const keyed = keyedPartners(db, row, page);
   const seen = new Set(rows.map((r) => r.rule_id));
   const partners = keyed === null ? [] : keyed.filter((r) => !seen.has(r.rule_id));
-  return indexed([...rows, ...partners].sort((a, b) => a.seq - b.seq), page, keyed?.length === SAME_HEADS + 1);
+  const cut = found.length > SAME_HEADS || keyed?.length === SAME_HEADS + 1;
+  return indexed([...rows, ...partners].sort((a, b) => a.seq - b.seq), page, cut);
 }
 
 /** Key fields of a fact or trait whose pair key leaves the wording out (`statementKey`, D437). */
