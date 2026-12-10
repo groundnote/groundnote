@@ -1178,10 +1178,16 @@ policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestatio
 
 Unlike the set-bound policy above, a **standing** policy also rejects future matches, while it is attested and not
 revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built so far:
-the schema and the guards on the automatic ways (the triggers check the reason, the attesting person, the time, the
-revocation and that the original stands, i.e. point 1; points 2 and 3 are left to the writer; the original kept, the
-shared limit) and the one predicate of measurement and policy (read only); no file writes a policy, so
-nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
+the schema and the guards on the automatic ways (the original kept, the shared limit), the one predicate of measurement
+and policy, and the writer in the approval rerun (4); no channel attests a policy yet, so nothing is discarded (cut:
+`docs/proposals/standing-discard-step2.md`). **What the database checks itself** in the writing transaction: the
+reason, the attesting person, the time and the revocation (scope 0072); the original stands (point 1, 0072; a confirmed
+one valid within one day of the UTC day, since the scope file knows no zone, 0073); point 3 in full (0073: `person-ask`,
+`decided`, `waiting`, `supersedes`, `commitment-due`); `discarded_at` is the decision's `decided_at` (0073). **What only
+the writer checks**: `volume` as the first exception (point 2), and in point 1 the exceptions beside `contra-duplicate`,
+the pair and the fitness of an open original: the classification under the current ruleset is computed when the policy
+reads the proposal and never stored for a held one (D464). A fault there is bounded by the hits the person attested per
+scope, the shared daily limit, the journal per hit and the original named with each rejection.
 
 1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone, by no other exception than
    `volume` (else `same|other-exception`; `volume` guards no content and is itself a hit of E-046, while the original
@@ -1201,10 +1207,16 @@ nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
    file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)).
 3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask), one with a person's
    decision, one waiting for the judge, one that replaces another.
-4. **Where it runs** (not built yet): the approval rerun, the intake (both hold points) and the source refresh, through
-   one writer handed in by `src/main.ts`. Each discard is a `reject` through `decide()` as the attesting person with the
-   reserved reason `discard-policy:standing-<id>:<hit>`; the trigger admits it only for the attester of an active policy
-   that names the hit, at or after the attestation.
+4. **Where it runs**: the approval rerun (built), the intake (both hold points) and the source refresh (not built yet),
+   through one writer (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of
+   `resolve()` held with its own classification. Each discard is a `reject` through `decide()` as the attesting person
+   with the reserved reason `discard-policy:standing-<id>:<hit>`; the trigger admits it only for the attester of an
+   active policy that names the hit, at or after the attestation. **A refusal is an outcome**: each discard runs in a
+   savepoint; a trigger's refusal rolls back that discard alone, the proposal stays held and counts as
+   `discard_held.refused`; any other error ends the run as before. The approval rerun answers `discarded` per hit (they
+   count in no `held*` counter), in a dry run `would_discard` under the active policy, and without one, in a dry and a
+   real run alike, `would_discard_unattested`: what an attestation of both hits would discard, a proposal of both under `duplicate`,
+   without the daily limit and the attester, so the person reads the number before attesting.
 5. **Attest and revoke** (not built yet): a person only, the scope typed again, at most one active policy per scope
    file (trigger `already-active`). A revocation stops the next discard at once; the trigger refuses the reserved
    reason and a journal row of a revoked policy (`policy-revoked`). What it rejected stays rejected. **The original
@@ -1212,10 +1224,12 @@ nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
    (`proposal_ttl_days`), is not retired by a newer source version without a successor, and another statement of its
    quote from a newer version is filed beside it instead of in its place. A person may take it (reject, revoke, erase);
    nothing comes back by itself, and `fallenOriginals` names each fallen original with what was rejected behind it.
-6. **Limit and halt** (the shared limit built, the halt not yet): the daily limit of 17 (6) counts both kinds of policy
-   together (1000 per scope file and zone day, `DISCARD_DAILY_LIMIT`, `discardRejectionsToday`); a match beyond it
-   stays held and is counted, never silently.
+6. **Limit and halt**: the daily limit of 17 (6) counts both kinds of policy together (1000 per scope file and zone day,
+   `DISCARD_DAILY_LIMIT`, `discardRejectionsToday`); a match beyond it, or of an attester whose grant no longer decides
+   in the scope, stays held and is counted (`discard_held` `daily-limit`, `attester-inactive`), with one warning
+   `standing-discard-held` a run, never silently.
 
 Schema: scope migration 0072 (`standing_discard_policy`, `standing_discard_revocation`, `standing_discard_rejection`,
-view `discard_original`; append-only, exported, kept by a redaction like `decision`). Reader:
+view `discard_original`; append-only, exported, kept by a redaction like `decision`) and 0073 (the triggers above, an
+index on `proposal_replaced.by_rule_id` for `isDiscardOriginal`). Writer: `src/decision/standing-discard.ts`. Reader:
 `src/trust/standing-discard.ts`. A standing rejection is no use verdict (`verdicts.ts`), as a set-bound one.
