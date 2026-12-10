@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { parseConfig } from "../../src/config/file.js";
 import { EntryProposalBody } from "../../src/contracts/kinds.js";
-import type { EntryProposal, ProposalResult } from "../../src/contracts/ports.js";
+import type { EntryProposal, ProposalResult, QualityGatePort } from "../../src/contracts/ports.js";
 import type { Db } from "../../src/db/connection.js";
 import { decide } from "../../src/decision/decide.js";
 import { intake, type IntakeContext } from "../../src/decision/policy/intake.js";
@@ -22,7 +22,7 @@ import { validFixture } from "../fixtures/contracts/index.js";
 import { closeAll, kindsPort, kindsScope } from "../memory/kinds/fixture.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
-import { approval, closeRefreshers, jamieSource, meeting, refresher } from "./policy/refresh-fixture.js";
+import { approval, closeRefreshers, jamieSource, meeting, proposal, refresher } from "./policy/refresh-fixture.js";
 
 // The standing discard policy at intake, after the judge (`settle`) and in the source refresh (docs/approval-modes.md
 // §17.8 point 4, D480, S4). Mail, statements and names are invented.
@@ -33,7 +33,9 @@ const TRUSTED = "mx.example.org; dmarc=pass header.from=example.org";
 const LINE = "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen.";
 const OTHER = "Die Lieferzeit der schwarzen Haken steht im Katalog.";
 const STATEMENT = "Vor Bestellungen schwarzer Haken die Lieferzeit abfragen.";
-const MANUAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
+const MANUAL_INPUT = { mode: "manual", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] };
+const MANUAL = ApprovalConfig.parse(MANUAL_INPUT);
+const OTHER_MAIL = "mail:<def@example.org>";
 const ANNA: PolicyPerson = { grantId: "person:1", identity: "anna@example.org", agentEmails: new Set(), via: "cli" };
 
 const opened: Stores[] = [];
@@ -76,12 +78,12 @@ function context(logs: string[], extra: Partial<IntakeContext> = {}): IntakeCont
   };
 }
 
-const request = (quote = LINE): ProposalRequest =>
+const request = (quote = LINE, mail = MAIL): ProposalRequest =>
   ProposalRequest.parse({
     scope: "acme",
     kind: "rule",
     statement: STATEMENT,
-    source: { kind: "mail", id: MAIL, quote, link: null },
+    source: { kind: "mail", id: mail, quote, link: null },
     said_at: "2026-03-12T09:00:00Z",
     speaker: null,
     relations: [],
@@ -138,8 +140,11 @@ describe("standing discard policy at intake (D480, S4)", () => {
     const db = scope();
     const { policy } = confirmedAndAttested(db);
     expect(revokeStandingDiscard(db, ANNA, policy, NOW).ok).toBe(true);
-    expect(file(db, { discard: standingCallDiscarder(writer()) })).toMatchObject({ status: "proposed", adoption: "review" });
+    const logs: string[] = [];
+    expect(file(db, { discard: standingCallDiscarder(writer()) }, logs)).toMatchObject({ status: "proposed", adoption: "review" });
     expect(count(db, "standing_discard_rejection")).toBe(0);
+    // Not even tried: a refusal of the database (`policy-revoked`) would hold it too, but visibly.
+    expect(logs.filter((line) => line.includes("standing-discard-held"))).toEqual([]);
   });
 
   it("holds visibly at the shared daily limit: the proposal stays stored and held, one warning once it commits", () => {
@@ -248,5 +253,77 @@ describe("standing discard policy in the source refresh (D480, S4)", () => {
     expect(r.status(copy)).toBe("rejected");
     expect(r.checks(copy)).toEqual([expect.objectContaining({ rule_version: 1, source_version: 1, outcome: "proposed" }), expect.objectContaining({ rule_version: 1, source_version: 2, outcome: "quote-found" })]);
     expect(r.db.prepare("SELECT via, original_rule_id FROM standing_discard_rejection").all()).toEqual([{ via: "refresh", original_rule_id: original }]);
+  });
+});
+
+const confirm = (db: Db, id: string): void => {
+  const confirmed = decide(db, id, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: { approval: MANUAL, scope: "acme", zone: "Europe/Berlin", log: jsonLogger(() => undefined, () => NOW) } });
+  expect(confirmed.ok).toBe(true);
+};
+
+describe("standing discard policy at intake: what it leaves held (D480, S4)", () => {
+  it("does not discard a proposal that takes over an expired or outdated one: proposal_replaced is written only after the filing", () => {
+    const db = scope();
+    confirmedAndAttested(db);
+    const earlier = idOf(file(db).ref);
+    const logs: string[] = [];
+    for (const takeOver of [{ takesOverExpired: earlier }, { takesOverOutdated: earlier }]) {
+      const created = file(db, { discard: standingCallDiscarder(writer()), ...takeOver }, logs);
+      expect(created, Object.keys(takeOver)[0]).toMatchObject({ status: "proposed", adoption: "review" });
+      expect(status(db, idOf(created.ref))).toBe("proposed");
+    }
+    expect(count(db, "standing_discard_rejection")).toBe(0);
+    expect(logs.filter((line) => line.includes("standing-discard-held"))).toEqual([]);
+  });
+
+  it("never discards a possible pair of `two-sources`: an open proposal of another mail with no common thread says the same", () => {
+    const PAIRED = ApprovalConfig.parse({ ...MANUAL_INPUT, scopes: { acme: { mode: "manual", trust: ["two-sources"] } } });
+    const run = (partner: boolean): ProposalCreated => {
+      const db = scope();
+      const other = mailRequest({ scope: "acme", text: `${LINE} ${OTHER}`, attachments: [] });
+      const stored = storeSource(db, SourceRequest.parse({ ...other, source: { ...(other.source as object), id: OTHER_MAIL, thread: "mail:<other-root@example.org>", auth: { from: "einkauf@example.org", authentication_results: [TRUSTED] } } }), { feeder: "service:1", now: NOW });
+      if (!stored.ok) throw new Error(stored.conflict);
+      const original = idOf(file(db, { approval: PAIRED }).ref);
+      confirm(db, original);
+      if (partner) {
+        const filed = intake(db, request(LINE, OTHER_MAIL), context([], { approval: PAIRED }));
+        if (!filed.ok) throw new Error(filed.refusal);
+        expect(filed.created.status).toBe("proposed");
+      }
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      return file(db, { approval: PAIRED, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
+    };
+    expect(run(false)).toMatchObject({ status: "rejected", adoption: "discarded" });
+    expect(run(true)).toMatchObject({ status: "proposed", adoption: "review" });
+  });
+});
+
+describe("standing discard policy: kept exceptions in the source refresh (D480, S4)", () => {
+  it("keeps a proposal an earlier exception held (`quality-gate`) when its source changes, though it says what a confirmed rule says", () => {
+    const r = refresher(approval("manual"));
+    const blocked: QualityGatePort = { isBlocked: () => true, adoptionPaused: () => false, proactivePaused: () => false, red: () => [] };
+    const filed = intake(r.db, proposal({ relations: [], keywords: [] }), { ...context(r.logs, { approval: approval("manual") }), gate: blocked });
+    if (!filed.ok) throw new Error(filed.refusal);
+    const copy = idOf(filed.created.ref);
+    expect(r.classifications(copy).map((c) => JSON.parse(c.exceptions) as string[])).toEqual([expect.arrayContaining(["quality-gate"])]);
+    const original = r.propose({ relations: [], keywords: [] });
+    r.person(original, "confirm", 1);
+    r.config.current = approval("autonomous");
+    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    const refreshed = storeAndRefresh(r.db, jamieSource(meeting("Bob Gast", undefined, 118).map((s) => (s.text === "Ja." ? { ...s, text: "Ja, gut." } : s))), {
+      feeder: "feeder:jamie-1",
+      now: NOW,
+      search: SETTINGS,
+      approval: approval("autonomous"),
+      release: undefined,
+      agentEmails: new Set<string>(),
+      log: jsonLogger((line) => r.logs.push(line), () => NOW),
+      feeders: [],
+      discard: standingCallDiscarder(writer({ approval: approval("autonomous") })),
+    });
+    if (!refreshed.ok) throw new Error(refreshed.conflict);
+    expect(refreshed.refresh?.rules.filter((e) => e.action === "discarded")).toEqual([]);
+    expect(r.status(copy)).toBe("proposed");
+    expect(count(r.db, "standing_discard_rejection")).toBe(0);
   });
 });
