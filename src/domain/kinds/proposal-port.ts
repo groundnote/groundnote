@@ -509,7 +509,8 @@ export class KindsProposalPort implements ProposalPort {
 
   /**
    * Classifies and resolves now, as intake would have; `held` adds the exception `quote-support`. A held proposal meets the
-   * standing discard policy (D480, S4), as at intake; a refusal or a halt keeps it stored and held.
+   * standing discard policy (D480, S4), as at intake, unless its grant had no `read`; a refusal or a halt keeps it stored
+   * and held.
    */
   private decide(db: Db, scope: string, ruleId: string, held: boolean, supported: boolean): ProposalResult {
     const row = this.waitingRow(db, ruleId);
@@ -531,7 +532,8 @@ export class KindsProposalPort implements ProposalPort {
     if (resolution.outcome === "review" || (resolution.mode === "manual" && resolution.trust === undefined)) {
       const logged: (() => void)[] = [];
       const reading = { ...context, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) };
-      const rejected = discardHeld(db, ruleId, scope, classification, reading, logged);
+      // As at intake: a grant without `read` must not learn that a statement saying the same stands (AM14 (d)).
+      const rejected = row.can_read === 1 ? discardHeld(db, ruleId, scope, classification, reading, logged) : null;
       for (const log of logged) log();
       return rejected === null ? { outcome: "created", ref: ruleRef(ruleId, 1), status: "proposed", exception } : { outcome: "created", ref: rejected, status: "rejected", exception: null };
     }

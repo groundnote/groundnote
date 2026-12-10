@@ -298,7 +298,8 @@ export function discardHeld(db: Db, ruleId: string, scope: string, classificatio
 /**
  * Stores, classifies and resolves the proposal; `intake` rolls all of it back if the quote is wrong. A held proposal meets
  * the standing discard policy, except one that takes over an expired or outdated one: the port writes `proposal_replaced`
- * only after this filing, so a person's say on the predecessor (§17.8 point 3) could not be read yet.
+ * only after this filing, so a person's say on the predecessor (§17.8 point 3) could not be read yet. Nor one of a grant
+ * without `read`, which the rerun discards later without telling the grant.
  */
 function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, afterCheck: (() => void)[]): IntakeResult {
   const proposed = propose(db, request, context);
@@ -335,7 +336,8 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
 
   const mode = resolution.mode;
   if (resolution.outcome === "review") {
-    const rejected = replaces.length === 0 ? discardHeld(db, ruleId, request.scope, classification, context, afterCheck) : null;
+    // A grant without `read` would learn from `rejected` that a statement saying the same stands (AM14 (d)): it stays held.
+    const rejected = replaces.length === 0 && context.rights.includes("read") ? discardHeld(db, ruleId, request.scope, classification, context, afterCheck) : null;
     if (rejected !== null) {
       return { ok: true, created: { ...created, ref: rejected, status: "rejected", adoption: "discarded", valid: false, marking: null, reasons: [] }, refs: [created.ref, rejected] };
     }
