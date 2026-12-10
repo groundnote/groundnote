@@ -538,7 +538,7 @@ describe("the set-bound policy beside a standing one (D480)", () => {
     const b = backlog();
     attested(b);
     expect(apply(b, { context: applying(b, { dailyLimit: 2 }) }).policies[0]?.rejected).toHaveLength(2);
-    expect(attestStandingDiscard(b.db, "acme", ANNA, { scope: "acme", hits: ["volume"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(b.db, "acme", ANNA, { scope: "acme", hits: ["volume"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     const id = file(b.db, "acme", LINES[ITEMS] ?? "");
     const head = b.db.prepare("SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.id = ?").get(id) as Head;
     const volume: Classification = { ...classifyRow(b.db, "acme", head, reading(b), []), exceptions: ["volume"], patterns: [] };

@@ -34,7 +34,8 @@ export type StandingDiscard = (db: Db, row: Head, classification: Classification
 /**
  * What a policy naming `hits` discards of `row`: a duplicate only where a head says the same and is a fit original
  * (`same`, never `similar`), `volume` only as the first exception (E-046) and never behind another one. Both read the
- * predicate's exclusions (a person's say, a due commitment, a proposal that replaces another, a kept original). A row
+ * predicate's exclusions (a person's say, a due commitment, a proposal that replaces another, a kept original), and
+ * `volume` only where the source's own feeder filed more than the bound itself (`foreign-volume`, P-10643). A row
  * that left `FOLLOWED` (decided, waiting for the judge, erased) is read again here, since the predicate does not.
  */
 export function standingMatch(db: Db, row: Head, classification: Classification, hits: readonly StandingHit[], page: DuplicatePage): StandingMatch | null {

@@ -1,4 +1,5 @@
 import { trustGroundsOf } from "../../config/approval.js";
+import { MAX_ENTRIES_PER_SOURCE } from "../../contracts/extraction.js";
 import type { Db } from "../../db/connection.js";
 import { isOpenWhereStated, sameStatementKey, statementKey } from "../../domain/kinds/same-statement.js";
 import { requestOf, storedStatement, type StoredRow } from "../../domain/kinds/stored-request.js";
@@ -134,14 +135,33 @@ function predecessorAsked(db: Db, ruleId: string): boolean {
 
 /**
  * Why `volume` may not drop `row`, the first reason, or null: a person's say or a debt, a proposal that replaces another,
- * or one others were rejected behind (§17.8).
+ * one others were rejected behind (§17.8), or a source its own feeder did not fill beyond the bound.
  */
 export function volumeExclusion(db: Db, row: Head): VolumeExclusion | null {
   const kept = keptForPerson(db, row);
   if (kept !== null) return kept;
   // Depth only: the rerun's FOLLOWED rows never supersede; a writer handed another row still must not discard it.
   if (row.supersedes !== null) return "supersedes";
-  return isDiscardOriginal(db, row.rule_id) ? "kept-original" : null;
+  if (isDiscardOriginal(db, row.rule_id)) return "kept-original";
+  return feederFilled(db, row.source_id) ? null : "foreign-volume";
+}
+
+/**
+ * Whether the feeder that stored the source filed more than {@link MAX_ENTRIES_PER_SOURCE} first versions on it itself
+ * (P-10643). The exception `volume` counts every first version (`memoryFacts` in classify.ts), so any grant that may
+ * propose on a foreign source could push it over the bound, and the policy would then drop the feeder's own proposals.
+ * The exception stays as it is; only the discard reads this. Read by the index `rule_version_source` (scope 0010) and
+ * stopped one row past the bound, so it costs at most the rows of one source.
+ */
+function feederFilled(db: Db, sourceId: string): boolean {
+  const own = db
+    .prepare(
+      `SELECT count(*) FROM (SELECT 1 FROM rule_version v JOIN source s ON s.id = v.source_id
+         WHERE v.source_id = ? AND v.version = 1 AND v.changed_by = s.feeder LIMIT ?)`,
+    )
+    .pluck()
+    .get(sourceId, MAX_ENTRIES_PER_SOURCE + 1) as number;
+  return own > MAX_ENTRIES_PER_SOURCE;
 }
 
 /** A confirmed rule or an open proposal, neither it nor its source erased: what may be an original. */

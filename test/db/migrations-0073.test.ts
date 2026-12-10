@@ -76,7 +76,7 @@ beforeEach(() => {
   if (!stored.ok) throw new Error(stored.conflict);
   filed();
   const copy = filed();
-  expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+  expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
   const discard = standingDiscarder({ lexical: DEFAULT_OPTIONS, approval: MANUAL, attesterActive: () => true });
   expect(discard(db, head(copy), classifyRow(db, "acme", head(copy), READING, []), duplicatePage("acme", READING), "rerun")).toEqual({ discarded: "duplicate" });
 });

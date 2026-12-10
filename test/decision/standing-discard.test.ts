@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
+import { MAX_ENTRIES_PER_SOURCE } from "../../src/contracts/extraction.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
 import { decide, type DecideContext } from "../../src/decision/decide.js";
@@ -63,7 +64,7 @@ function scope(stores?: Stores, name = "acme"): Scope {
   return { db, name, logs: [] };
 }
 
-function filed(s: Scope, overrides: Record<string, unknown> = {}): string {
+function filed(s: Scope, overrides: Record<string, unknown> = {}, grant = "service:1"): string {
   const result = intake(
     s.db,
     ProposalRequest.parse({
@@ -81,7 +82,7 @@ function filed(s: Scope, overrides: Record<string, unknown> = {}): string {
     }),
     {
       channel: "mcp",
-      grantId: "service:1",
+      grantId: grant,
       rights: ["read", "propose"],
       now: NOW,
       publicUrl: "https://groundnote.example.org",
@@ -108,7 +109,7 @@ const person = (s: Scope): DecideContext => ({
 });
 
 function attest(s: Scope, hits: StandingHit[] = ["duplicate"]): number {
-  const outcome = attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits }, NOW);
+  const outcome = attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits }, { now: NOW, decides: () => true });
   if (!outcome.ok) throw new Error(outcome.error.code);
   return outcome.policy.id;
 }
@@ -143,6 +144,11 @@ const row = (db: Db, id: string): Head => db.prepare("SELECT c.*, r.seq AS seq F
 const reading = { now: NOW, search: SETTINGS, approval: MANUAL, feeders: [], log: jsonLogger(() => undefined, () => NOW) };
 const page = (s: Scope): DuplicatePage => duplicatePage(s.name, reading);
 const reserved = (policy: number, hit: StandingHit = "duplicate"): string => `discard-policy:standing-${String(policy)}:${hit}`;
+
+/** More first versions on the source than the bound, by `grant` (the source's feeder unless named): P-10643. */
+function crowd(s: Scope, grant = "service:1"): void {
+  for (let i = 0; i <= MAX_ENTRIES_PER_SOURCE; i += 1) filed(s, { statement: `Kiste ${String(i)} geht an das Lager West.` }, grant);
+}
 
 /** The journal row of a standing reject written by hand, for the triggers. */
 function journal(s: Scope, values: { policy: number; rule: string; original: string | null; hit?: StandingHit; at?: string }): void {
@@ -246,6 +252,8 @@ describe("standing discard policy: the writer in the approval rerun (D480, E-046
     const privat = scope(stores, "privat");
     attest(ug, ["duplicate", "volume"]);
     attest(privat, ["duplicate"]);
+    crowd(ug);
+    crowd(privat);
     const discard = standingDiscarder(discarding());
     for (const s of [ug, privat]) {
       const id = filed(s);
@@ -563,19 +571,65 @@ describe("standing discard policy: attestation, revocation, dry run and limit (D
 
   it("an agent's or a service grant never attests or revokes; the typed scope must match; one active policy", () => {
     const s = scope();
-    const service = attestStandingDiscard(s.db, s.name, { ...ANNA, grantId: "service:1" }, { scope: s.name, hits: ["duplicate"] }, NOW);
+    const service = attestStandingDiscard(s.db, s.name, { ...ANNA, grantId: "service:1" }, { scope: s.name, hits: ["duplicate"] }, { now: NOW, decides: () => true });
     expect(service).toEqual({ ok: false, error: { status: 403, code: "not-a-person" } });
-    const agent = attestStandingDiscard(s.db, s.name, { ...ANNA, agentEmails: new Set(["anna@example.org"]) }, { scope: s.name, hits: ["duplicate"] }, NOW);
+    const agent = attestStandingDiscard(s.db, s.name, { ...ANNA, agentEmails: new Set(["anna@example.org"]) }, { scope: s.name, hits: ["duplicate"] }, { now: NOW, decides: () => true });
     expect(agent).toEqual({ ok: false, error: { status: 403, code: "not-a-person" } });
-    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: "other", hits: ["duplicate"] }, NOW)).toEqual({ ok: false, error: { status: 409, code: "scope-mismatch" } });
+    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: "other", hits: ["duplicate"] }, { now: NOW, decides: () => true })).toEqual({ ok: false, error: { status: 409, code: "scope-mismatch" } });
     // P-10574: no hit is a refusal of its own, and stores no policy that would block the real attestation.
-    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: [] }, NOW)).toEqual({ ok: false, error: { status: 400, code: "no-hits" } });
+    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: [] }, { now: NOW, decides: () => true })).toEqual({ ok: false, error: { status: 400, code: "no-hits" } });
     expect(activeStandingPolicy(s.db)).toBeUndefined();
     const policy = attest(s);
-    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: ["volume"] }, NOW)).toEqual({ ok: false, error: { status: 409, code: "already-active" } });
+    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: ["volume"] }, { now: NOW, decides: () => true })).toEqual({ ok: false, error: { status: 409, code: "already-active" } });
     expect(revokeStandingDiscard(s.db, { ...ANNA, grantId: "service:1" }, policy, NOW)).toEqual({ ok: false, error: { status: 403, code: "not-a-person" } });
     expect(revokeStandingDiscard(s.db, ANNA, policy + 1, NOW)).toEqual({ ok: false, error: { status: 404, code: "not-found" } });
     expect(revokeStandingDiscard(s.db, ANNA, policy, NOW).ok).toBe(true);
     expect(revokeStandingDiscard(s.db, ANNA, policy, NOW)).toEqual({ ok: false, error: { status: 409, code: "already-revoked" } });
+  });
+});
+
+describe("standing discard policy: the right to decide and the feeder's own volume (S6)", () => {
+  it("P-10574: a person without the right to decide in the scope attests nothing and blocks no later attestation", () => {
+    const s = scope();
+    const seen: { id: string; identity: string; scope: string }[] = [];
+    const refused = attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: ["duplicate"] }, {
+      now: NOW,
+      decides: (grant, on) => {
+        seen.push({ ...grant, scope: on });
+        return false;
+      },
+    });
+    expect(refused).toEqual({ ok: false, error: { status: 403, code: "not-a-decider" } });
+    expect(seen).toEqual([{ id: "person:1", identity: "anna@example.org", scope: s.name }]);
+    expect(activeStandingPolicy(s.db)).toBeUndefined();
+    expect(attest(s)).toBeGreaterThan(0);
+  });
+
+  it("P-10643: 31 proposals of another grant on a foreign source discard no proposal of its feeder as volume", () => {
+    const s = scope();
+    crowd(s, "service:2");
+    const own = filed(s, { statement: "Die Kartons gehen an das Lager Nord." });
+    const plain = classifyRow(s.db, s.name, row(s.db, own), reading, []);
+    // The exception itself is unchanged: every first version on the source counts for it.
+    expect(plain.exceptions).toContain("volume");
+    attest(s, ["volume"]);
+    const first: Classification = { ...plain, exceptions: ["volume"], patterns: [] };
+    expect(standingMatch(s.db, row(s.db, own), first, ["volume"], page(s))).toBeNull();
+    expect(standingDiscarder(discarding())(s.db, row(s.db, own), first, page(s), "rerun")).toBeNull();
+    const foreign = s.db.prepare("SELECT rule_id FROM rule_version WHERE version = 1 AND changed_by = 'service:2' LIMIT 1").pluck().get() as string;
+    expect(standingDiscarder(discarding())(s.db, row(s.db, foreign), first, page(s), "rerun")).toBeNull();
+    expect(rerun(s).discarded).toEqual({});
+    expect(status(s.db, own)).toBe("proposed");
+  });
+
+  it("P-10643: more first versions of the feeder itself than the bound still discard as volume, first exception only", () => {
+    const s = scope();
+    crowd(s);
+    const own = filed(s, { statement: "Die Kartons gehen an das Lager Nord." });
+    attest(s, ["volume"]);
+    const plain = classifyRow(s.db, s.name, row(s.db, own), reading, []);
+    expect(standingMatch(s.db, row(s.db, own), { ...plain, exceptions: ["uncertain", "volume"], patterns: [] }, ["volume"], page(s))).toBeNull();
+    expect(standingDiscarder(discarding())(s.db, row(s.db, own), { ...plain, exceptions: ["volume"], patterns: [] }, page(s), "rerun")).toEqual({ discarded: "volume" });
+    expect(status(s.db, own)).toBe("rejected");
   });
 });
