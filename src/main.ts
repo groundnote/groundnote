@@ -64,7 +64,8 @@ import { channelHolderOf, hostFacts, openKeyholderChannel } from "./http/keyhold
 import { readChannelTls } from "./keys/channel-tls.js";
 import { StartupError } from "./config/errors.js";
 import { verifyBackups } from "./backup/verify.js";
-import { EXTRACTION_GRANT, memoryRuntime, SUPPORT_GRANT, type MemoryRuntime } from "./memory/runtime.js";
+import { EXTRACTION_GRANT } from "./contracts/extraction.js";
+import { memoryRuntime, SUPPORT_GRANT, type MemoryRuntime } from "./memory/runtime.js";
 import { probeModel } from "./memory/models.js";
 import { memoryOps } from "./memory/ops.js";
 import { removeWorkLeftovers, replayIntoLive, retryPendingPurges, type ReplayDeps } from "./redaction/replay.js";

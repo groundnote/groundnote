@@ -1,4 +1,5 @@
 import { ApprovalConfig } from "../../src/config/approval.js";
+import { EXTRACTION_GRANT } from "../../src/contracts/extraction.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
 import { intake, type IntakeContext } from "../../src/decision/policy/intake.js";
@@ -122,7 +123,8 @@ function copied(db: Db, template: string, statement: string): string {
 
 /** `count` open proposals of distinct statements in a scope `seed` filled, copied by SQL: a large scope for the dry run's cap (S6). */
 export function openMany(db: Db, count: number): void {
-  const template = file(db, "Die Muttern kommen aus dem Lager Nord, sagt die Vorlage.", "rule", LINES[0]);
+  // The extraction's yield, as from a feeder's source: the copies carry its `changed_by`, which `volume` counts (P-10643).
+  const template = file(db, "Die Muttern kommen aus dem Lager Nord, sagt die Vorlage.", "rule", LINES[0], { grantId: EXTRACTION_GRANT });
   db.transaction(() => {
     for (let i = 0; i < count; i += 1) copied(db, template, `Die Muttern Nr. ${String(i)} kommen aus dem Lager Nord.`);
   })();

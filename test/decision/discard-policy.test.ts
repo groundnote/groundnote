@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { parseConfig } from "../../src/config/file.js";
-import { MAX_ENTRIES_PER_SOURCE } from "../../src/contracts/extraction.js";
+import { EXTRACTION_GRANT, MAX_ENTRIES_PER_SOURCE } from "../../src/contracts/extraction.js";
 import type { Db } from "../../src/db/connection.js";
 import { decide, DecisionRequest } from "../../src/decision/decide.js";
 import { BulkDecisionRequest } from "../../src/decision/bulk.js";
@@ -84,7 +84,8 @@ function file(db: Db, scope: string, line: string, kind: { kind: string; details
     }),
     {
       channel: "mcp",
-      grantId: "service:1",
+      // The extraction's yield, as a feeder's mails bring it: what `volume` counts for the standing policy (P-10643).
+      grantId: EXTRACTION_GRANT,
       rights: ["read", "propose"],
       now: NOW,
       publicUrl: "https://groundnote.example.org",

@@ -216,7 +216,8 @@ or younger, so a discard could end a pair, architecture.md §17.4; more than 50 
 `SAME_HEADS`) and `kept-original` (proposals were rejected behind this
 one and the only original read is open). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
 `commitment-due`, `person-ask`, `predecessor-ask`, `supersedes` (it replaces another), `kept-original` and
-`foreign-volume` (the source's own feeder filed no more than the bound itself, 17.8 (2), P-10643) (`volume.excluded`,
+`extraction-under-bound` (the extraction filed no more than the bound on the source up to the proposal, 17.8 (2),
+P-10643) (`volume.excluded`,
 first reason in this order). `union` counts each proposal once over both, for `same` alone or
 `same` with `similar` (`duplicate`), and for `volume` first or any. A proposal held with the pair's classification
 (`two-sources`, partner excluded) counts under that one. `similar` is an upper bound: likeness is not transitive, so a
@@ -1212,12 +1213,16 @@ scope, the shared daily limit, the journal per hit and the original named with e
    by a set-bound policy (`discard-original`), except as a duplicate of a confirmed rule (`same|kept-original`,
    `volume.excluded.kept-original`); triggers hold both (`is-original`).
 2. **`volume`**: the first exception is `volume`, as in 17 (2); only where the scope's policy names `volume` (each scope
-   file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)); and only where the feeder that
-   stored the source filed more than `MAX_ENTRIES_PER_SOURCE` first versions on it itself (`rule_version.changed_by =
-   source.feeder`, P-10643, `volume.excluded.foreign-volume`). The exception `volume` counts every first version on the
-   source and stays as it is; without the own count any grant that may propose on a foreign source could push it over
-   the bound and have the feeder's own proposals discarded. Counted by the index `rule_version_source` (scope 0010) and
-   stopped one row past the bound, after the cheaper exclusions.
+   file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)); and only where the extraction's
+   yield on the source up to the proposal is over the bound: more than `MAX_ENTRIES_PER_SOURCE` first versions with
+   `changed_by` `service:extraction` (`EXTRACTION_GRANT`, which no caller can hold, grant ids being `<kind>:<seq>`) and
+   `rule.seq` at most the proposal's (P-10643, else `volume.excluded.extraction-under-bound`). An agent's or another
+   grant's proposal never counts, nor a later yield. The exception `volume` counts every first version on the source
+   and stays as it is; without this count any grant that may propose on the source could push it over the bound and
+   have real proposals discarded. Who stored the source does not matter (a feeder's source is stored as `feeder:<id>`,
+   its extraction proposes as `service:extraction`). Counted by the index `rule_version_source` (scope 0010) and the
+   rule by its key, stopped one row past the bound, after the cheaper exclusions: 0.03 ms a call for a late proposal
+   and 1.0 ms for an early one on a source of 6000 first versions; no migration.
 3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask) or about one it took
    the place of (`proposal_replaced`, the whole chain, P-10575), one with a person's
    decision, one waiting for the judge, one that replaces another.

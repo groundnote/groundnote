@@ -183,11 +183,11 @@ must equal main's 0068 text apart from its `WHEN`.
   else a person without the right attests a policy that never discards (`attester-inactive`) and blocks the real
   attestation with `already-active` until someone revokes it. `attestStandingDiscard` already refuses an empty `hits`
   (`400 no-hits`, S3) instead of the CHECK's SqliteError.
-- **Condition from S4's security review (P-10643)**: before a policy may name the hit `volume`, the volume branch of
-  `standingMatch` counts only version-1 rows of the source that its own feeder filed (`rule_version.changed_by =
-  source.feeder`), as a check of its own; else any grant that may propose on a foreign source pushes it over
-  `MAX_ENTRIES_PER_SOURCE` and the feeder's own proposals go as `volume`. Test: 31 agent proposals on a foreign source
-  discard no proposal of its feeder. Not reachable before S6, since no channel attests `volume` yet.
+- **Condition from S4's security review (P-10643)**: before a policy may name the hit `volume`, `volume` counts only
+  the extraction's yield of the source (origin extraction, up to the proposal's own seq); else any grant that may
+  propose on a foreign source pushes it over `MAX_ENTRIES_PER_SOURCE` and real proposals go as `volume`. Test: 31 agent
+  proposals on a foreign source leave a real proposal held. Not reachable before S6, since no channel attests `volume`
+  yet.
 - CLI: `groundnote approval standing-discard list|attest|revoke`, attest and revoke only on a terminal on stdin, stdout and
   stderr with the scope typed again (as `discardPerson`, `src/ops/cli-approval.ts:214-240`); before the prompt it runs
   the paged dry run and shows the count per hit (S2's numbers).
@@ -199,9 +199,13 @@ must equal main's 0068 text apart from its `WHEN`.
 - **As built**: the writer itself asks whether the grant decides in the scope (`StandingAttestContext.decides`, wired
   with `personStillDecides` in `src/main.ts` and on the page), so no channel can leave it out; on ops and the page the
   channel's own check refuses a grant without `decide` first, `403 not-a-decider` holds where the two reads disagree.
-  P-10643 is the additive exclusion `volume.excluded.foreign-volume` of the one predicate (`volumeExclusion`), so the
-  D481 measurement and the dry run count it too; no migration (index `rule_version_source` of scope 0010, count stopped
-  one row past the bound). The CLI attests with `--hit` (repeatable) and sums `would_discard_unattested` and
+  P-10643 is the additive exclusion `volume.excluded.extraction-under-bound` of the one predicate (`volumeExclusion`):
+  at most `MAX_ENTRIES_PER_SOURCE` first versions on the source with `changed_by` `service:extraction`
+  (`EXTRACTION_GRANT`, moved to `src/contracts/extraction.ts`; no caller can hold it) and `rule.seq` up to the
+  proposal's, so the D481 measurement and the dry run count it too. A first cut counted the rows of `source.feeder`,
+  which never matched for Graph and Jamie sources (stored as `feeder:<id>`, filed as `service:extraction`), so `volume`
+  would have been dead for real feeders. No migration (index `rule_version_source` of scope 0010, the rule by its key,
+  count stopped one row past the bound; 0.03 to 1.0 ms a call on a source of 6000 first versions). The CLI attests with `--hit` (repeatable) and sums `would_discard_unattested` and
   `would_discard` over every page of the dry run. The page shows the count as Q2 recommends: the list's button posts
   to `/approval/discard-policies/standing`, which runs the same dry run on the request, stopped after
   `DISCARD_COUNT_MAX` (5000) open proposals, and shows each count as „at least“ at the cap; `src/main.ts` hands it in

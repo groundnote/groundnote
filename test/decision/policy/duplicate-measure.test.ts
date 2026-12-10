@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_ENTRIES_PER_SOURCE } from "../../../src/contracts/extraction.js";
+import { EXTRACTION_GRANT, MAX_ENTRIES_PER_SOURCE } from "../../../src/contracts/extraction.js";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -67,7 +67,7 @@ function scope(): Db {
   return db;
 }
 
-function filed(db: Db, overrides: Record<string, unknown> = {}): string {
+function filed(db: Db, overrides: Record<string, unknown> = {}, grant = "service:1"): string {
   const request = ProposalRequest.parse({
     scope: "acme",
     kind: "rule",
@@ -82,7 +82,7 @@ function filed(db: Db, overrides: Record<string, unknown> = {}): string {
     ...overrides,
   });
   const result = intake(db, request, {
-    channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: NOW, publicUrl: "https://groundnote.example.org",
+    channel: "mcp", grantId: grant, rights: ["read", "propose"], now: NOW, publicUrl: "https://groundnote.example.org",
     search: SETTINGS, approval: MANUAL, feeders: [], release: undefined, agentEmails: new Set<string>(), log: SILENT,
   });
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
@@ -91,9 +91,9 @@ function filed(db: Db, overrides: Record<string, unknown> = {}): string {
   return id;
 }
 
-/** More first versions by the source's own feeder than the bound, so the policy may name `volume` (P-10643). */
+/** More first versions of the extraction on the source than the bound, so the policy may name `volume` (P-10643). */
 function crowd(db: Db): void {
-  for (let i = 0; i <= MAX_ENTRIES_PER_SOURCE; i += 1) filed(db, { statement: `Kiste ${String(i)} geht an das Lager West.` });
+  for (let i = 0; i <= MAX_ENTRIES_PER_SOURCE; i += 1) filed(db, { statement: `Kiste ${String(i)} geht an das Lager West.` }, EXTRACTION_GRANT);
 }
 
 function run(db: Db, options: { dryRun?: boolean; after?: number; approval?: ApprovalConfig } = {}): ApprovalRerunAnswer {

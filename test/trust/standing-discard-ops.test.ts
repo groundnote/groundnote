@@ -220,6 +220,17 @@ describe("groundnote approval standing-discard (D480, S6)", () => {
     const noTerminal = cli(f);
     expect(await runCommand(revoke("1"), noTerminal.io, () => noTerminal.ops)).toBe(EXIT_NEEDS_TERMINAL);
     expect(noTerminal.err()).toContain("revoke-needs-terminal");
+    // A-9305: a scope typed wrong calls no ops route, and the policy stays active.
+    const mistyped = cli(f, { typed: "acm" });
+    const called: string[] = [];
+    const counted: OpsCall = (method, path, body) => {
+      called.push(`${method} ${path}`);
+      return mistyped.ops(method, path, body);
+    };
+    expect(await runCommand(revoke("1"), mistyped.io, () => counted)).not.toBe(EXIT.ok);
+    expect(mistyped.err()).toContain("not-revoked");
+    expect(called).toEqual([]);
+    expect(f.stores.scopes.open("acme").prepare("SELECT count(*) FROM standing_discard_revocation").pluck().get()).toBe(0);
     const missing = cli(f, { typed: "acme" });
     expect(await runCommand(revoke("77"), missing.io, () => missing.ops)).not.toBe(EXIT.ok);
     expect(missing.err()).toContain("not-found");

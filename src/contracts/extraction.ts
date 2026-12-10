@@ -12,6 +12,12 @@ import { DETAIL_ENTITY_FIELDS, EntityRef, EntryKind, EntryRef, ExtractedEntry, N
 
 /** Above this many entries of one source the mandatory exception `volume` applies. */
 export const MAX_ENTRIES_PER_SOURCE = 30;
+
+/**
+ * The grant a proposal of the extractor carries in intake, its `changed_by`. No caller can hold it: grant ids are
+ * `<kind>:<seq>` (`OpsStore.createGrant`), so the standing policy reads it as the extraction's yield (P-10643).
+ */
+export const EXTRACTION_GRANT = "service:extraction";
 /** Above this the output is refused outright; `volume` keeps a person in the loop below it. */
 export const MAX_ENTRIES_HARD = 200;
 export const MAX_CANDIDATES = 20;

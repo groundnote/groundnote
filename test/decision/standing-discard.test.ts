@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
-import { MAX_ENTRIES_PER_SOURCE } from "../../src/contracts/extraction.js";
+import { EXTRACTION_GRANT, MAX_ENTRIES_PER_SOURCE } from "../../src/contracts/extraction.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
 import { decide, type DecideContext } from "../../src/decision/decide.js";
@@ -29,6 +29,7 @@ import { mailRequest } from "../domain/sources-fixtures.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
 import { tombstone } from "../support/redaction.js";
+import { openMany, seed } from "../support/standing-discard.js";
 
 // The standing discard policy's writer and the approval rerun (docs/approval-modes.md §17.8, D480, E-046). Mail,
 // statements and names are invented.
@@ -145,8 +146,8 @@ const reading = { now: NOW, search: SETTINGS, approval: MANUAL, feeders: [], log
 const page = (s: Scope): DuplicatePage => duplicatePage(s.name, reading);
 const reserved = (policy: number, hit: StandingHit = "duplicate"): string => `discard-policy:standing-${String(policy)}:${hit}`;
 
-/** More first versions on the source than the bound, by `grant` (the source's feeder unless named): P-10643. */
-function crowd(s: Scope, grant = "service:1"): void {
+/** More first versions on the source than the bound, by `grant` (the extraction unless named, as from a Graph or Jamie feeder): P-10643. */
+function crowd(s: Scope, grant = EXTRACTION_GRANT): void {
   for (let i = 0; i <= MAX_ENTRIES_PER_SOURCE; i += 1) filed(s, { statement: `Kiste ${String(i)} geht an das Lager West.` }, grant);
 }
 
@@ -588,7 +589,7 @@ describe("standing discard policy: attestation, revocation, dry run and limit (D
   });
 });
 
-describe("standing discard policy: the right to decide and the feeder's own volume (S6)", () => {
+describe("standing discard policy: the right to decide and the extraction's yield for volume (S6)", () => {
   it("P-10574: a person without the right to decide in the scope attests nothing and blocks no later attestation", () => {
     const s = scope();
     const seen: { id: string; identity: string; scope: string }[] = [];
@@ -605,10 +606,10 @@ describe("standing discard policy: the right to decide and the feeder's own volu
     expect(attest(s)).toBeGreaterThan(0);
   });
 
-  it("P-10643: 31 proposals of another grant on a foreign source discard no proposal of its feeder as volume", () => {
+  it("P-10643: 31 agent proposals on a foreign source leave a real proposal held", () => {
     const s = scope();
     crowd(s, "service:2");
-    const own = filed(s, { statement: "Die Kartons gehen an das Lager Nord." });
+    const own = filed(s, { statement: "Die Kartons gehen an das Lager Nord." }, EXTRACTION_GRANT);
     const plain = classifyRow(s.db, s.name, row(s.db, own), reading, []);
     // The exception itself is unchanged: every first version on the source counts for it.
     expect(plain.exceptions).toContain("volume");
@@ -622,14 +623,50 @@ describe("standing discard policy: the right to decide and the feeder's own volu
     expect(status(s.db, own)).toBe("proposed");
   });
 
-  it("P-10643: more first versions of the feeder itself than the bound still discard as volume, first exception only", () => {
+  it("P-10643: an extraction yield over the bound, as of a Graph or Jamie feeder, discards as volume, first exception only", () => {
     const s = scope();
+    // The source was stored by another grant than the extraction's, as `feeder:<id>` stores it for a feeder.
+    expect(s.db.prepare("SELECT feeder FROM source").pluck().get()).not.toBe(EXTRACTION_GRANT);
     crowd(s);
-    const own = filed(s, { statement: "Die Kartons gehen an das Lager Nord." });
+    const own = filed(s, { statement: "Die Kartons gehen an das Lager Nord." }, EXTRACTION_GRANT);
     attest(s, ["volume"]);
     const plain = classifyRow(s.db, s.name, row(s.db, own), reading, []);
     expect(standingMatch(s.db, row(s.db, own), { ...plain, exceptions: ["uncertain", "volume"], patterns: [] }, ["volume"], page(s))).toBeNull();
     expect(standingDiscarder(discarding())(s.db, row(s.db, own), { ...plain, exceptions: ["volume"], patterns: [] }, page(s), "rerun")).toEqual({ discarded: "volume" });
     expect(status(s.db, own)).toBe("rejected");
+  });
+
+  it("P-10643: a yield of exactly the bound up to the proposal holds it, one more discards", () => {
+    const s = scope();
+    for (let i = 0; i < MAX_ENTRIES_PER_SOURCE - 1; i += 1) filed(s, { statement: `Kiste ${String(i)} geht an das Lager West.` }, EXTRACTION_GRANT);
+    const atBound = filed(s, { statement: "Die Kartons gehen an das Lager Nord." }, EXTRACTION_GRANT);
+    const over = filed(s, { statement: "Die Paletten gehen an das Lager Nord." }, EXTRACTION_GRANT);
+    expect(s.db.prepare("SELECT count(*) FROM rule_version WHERE version = 1 AND changed_by = ?").pluck().get(EXTRACTION_GRANT)).toBe(MAX_ENTRIES_PER_SOURCE + 1);
+    const first: Classification = { ...classifyRow(s.db, s.name, row(s.db, atBound), reading, []), exceptions: ["volume"], patterns: [] };
+    expect(standingMatch(s.db, row(s.db, atBound), first, ["volume"], page(s))).toBeNull();
+    expect(standingMatch(s.db, row(s.db, over), first, ["volume"], page(s))).toEqual({ hit: "volume", original: null });
+  });
+
+  it("P-10643: a later yield (greater seq) does not count for an earlier proposal", () => {
+    const s = scope();
+    const early = filed(s, { statement: "Die Kartons gehen an das Lager Nord." }, EXTRACTION_GRANT);
+    crowd(s);
+    const late = filed(s, { statement: "Die Paletten gehen an das Lager Nord." }, EXTRACTION_GRANT);
+    attest(s, ["volume"]);
+    const first: Classification = { ...classifyRow(s.db, s.name, row(s.db, early), reading, []), exceptions: ["volume"], patterns: [] };
+    expect(standingMatch(s.db, row(s.db, early), first, ["volume"], page(s))).toBeNull();
+    expect(standingMatch(s.db, row(s.db, late), first, ["volume"], page(s))).toEqual({ hit: "volume", original: null });
+  });
+
+  it("P-10643: the measurement and the dry run count volume alike, the exclusion named", () => {
+    const s = scope();
+    crowd(s, "service:2");
+    // A second source of the extraction, over the bound, where `volume` comes first (an external sender).
+    seed(s.db);
+    openMany(s.db, 40);
+    const answer = rerun(s, { dryRun: true });
+    expect(answer.held_duplicates.volume.excluded["extraction-under-bound"]).toBeGreaterThan(0);
+    expect(answer.held_duplicates.volume.first).toBeGreaterThan(0);
+    expect(answer.would_discard_unattested.volume ?? 0).toBe(answer.held_duplicates.volume.first);
   });
 });

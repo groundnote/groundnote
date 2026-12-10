@@ -369,10 +369,11 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     ).text();
     // One page of 200 read of 406 open proposals: the cap stopped the read, the rest stays unread.
     expect(page).toContain('<p class="meta">Dry run over first 200 open proposals</p>');
-    // The feeder's own first versions put the source over the bound, so the page's proposals count under `volume`; the
-    // duplicate's original carries `volume` itself and is no fit original.
+    // The extraction's yield is the template (seq 6) and its copies: from the 31st of them (seq 36) the yield up to the
+    // proposal is over the bound, so 165 of the first 200 count under `volume` (P-10643); the duplicate's original carries
+    // `volume` itself and is no fit original.
     expect(page).toContain('duplicate <span class="meta">rejects at least 0 now</span>');
-    expect(page).toContain('volume <span class="meta">rejects at least 198 now</span>');
+    expect(page).toContain('volume <span class="meta">rejects at least 165 now</span>');
   });
 
   it("revokes with CSRF and decide only; a revoked policy shows the form to the attestation again", async () => {
