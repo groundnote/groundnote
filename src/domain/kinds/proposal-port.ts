@@ -430,8 +430,9 @@ export class KindsProposalPort implements ProposalPort {
     // text alone binds the statement to the operator's words: a `supported` on any other window frees the proposal from
     // `quote-support` through `effect` but reaches no ground, now or after a later switch (V7b security review, S6; D467).
     const supported = verdict.support === "supported" && built.ownText && latestSourceVersion(db, row.source_id) === judgedVersion;
-    return db.transaction(() => {
-      const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
+    const afterCommit: (() => void)[] = [];
+    const answer = db.transaction(() => {
+      const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported, afterCommit);
       if (result.outcome !== "created" || result.status === "rejected" || !supported || judgedVersion === undefined) return result;
       const context = this.followContext(parsed.scope);
       recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: context.now });
@@ -447,6 +448,9 @@ export class KindsProposalPort implements ProposalPort {
       );
       return this.settledAs(db, parsed.id, result);
     })();
+    // As at intake: a halt is logged once the settle committed, never for one that rolled back.
+    for (const log of afterCommit) log();
+    return answer;
   }
 
   /** The answer after the follow-up: confirmed by a ground, or absorbed as evidence of another statement (V9 review R8). */
@@ -510,9 +514,9 @@ export class KindsProposalPort implements ProposalPort {
   /**
    * Classifies and resolves now, as intake would have; `held` adds the exception `quote-support`. A held proposal meets the
    * standing discard policy (D480, S4), as at intake, unless its grant had no `read`; a refusal or a halt keeps it stored
-   * and held.
+   * and held, the halt's warning goes to `afterCommit`.
    */
-  private decide(db: Db, scope: string, ruleId: string, held: boolean, supported: boolean): ProposalResult {
+  private decide(db: Db, scope: string, ruleId: string, held: boolean, supported: boolean, afterCommit: (() => void)[]): ProposalResult {
     const row = this.waitingRow(db, ruleId);
     if (row === undefined) return NOT_WAITING;
     db.prepare("DELETE FROM proposal_wait WHERE rule_id = ?").run(ruleId);
@@ -530,11 +534,9 @@ export class KindsProposalPort implements ProposalPort {
     const classificationId = insertClassification(db, ruleId, 1, classification, resolution, context.now);
     const exception = reportedException(classification.exceptions);
     if (resolution.outcome === "review" || (resolution.mode === "manual" && resolution.trust === undefined)) {
-      const logged: (() => void)[] = [];
       const reading = { ...context, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) };
       // As at intake: a grant without `read` must not learn that a statement saying the same stands (AM14 (d)).
-      const rejected = row.can_read === 1 ? discardHeld(db, ruleId, scope, classification, reading, logged) : null;
-      for (const log of logged) log();
+      const rejected = row.can_read === 1 ? discardHeld(db, ruleId, scope, classification, reading, afterCommit) : null;
       return rejected === null ? { outcome: "created", ref: ruleRef(ruleId, 1), status: "proposed", exception } : { outcome: "created", ref: rejected, status: "rejected", exception: null };
     }
     const adopted = adopt(db, ruleId, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release });

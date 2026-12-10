@@ -296,6 +296,23 @@ describe("standing discard policy after the judge and in the extraction delivery
     expect(db.prepare("SELECT via FROM standing_discard_rejection").pluck().all()).toEqual(["intake"]);
   });
 
+  it("settle warns of a halt only once its transaction committed, as intake does", async () => {
+    const db = mailScope(kindsScope(opened));
+    const lines: { event: unknown; open: boolean }[] = [];
+    const port = kindsPort({
+      db,
+      approval: AUTO,
+      judge: { judge: () => Promise.resolve({ support: "supported", confidence: 0.9 }) },
+      discard: standingCallDiscarder(writer({ approval: AUTO, attesterActive: () => false })),
+      settleLog: (line) => lines.push({ event: (JSON.parse(line) as { event?: unknown }).event, open: db.inTransaction }),
+    });
+    const settle = async (result: ProposalResult): Promise<ProposalResult> => (result.outcome === "waiting" ? port.settle(result.ref, 0) : result);
+    expect(await settle(await port.propose(entry(LINE)))).toMatchObject({ status: "confirmed" });
+    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    expect(await settle(await port.propose(entry(OTHER)))).toMatchObject({ outcome: "created", status: "proposed" });
+    expect(lines.filter((l) => l.event === "standing-discard-held")).toEqual([{ event: "standing-discard-held", open: false }]);
+  });
+
   it("the port's intake without the judge discards too, and answers `rejected`", async () => {
     const { propose } = await adopted(false);
     expect(await propose(OTHER)).toMatchObject({ outcome: "created", status: "rejected", exception: null });

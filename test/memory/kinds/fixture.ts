@@ -82,6 +82,8 @@ export interface PortOptions {
   feeders?: readonly FeederConfig[];
   /** The standing discard policy's writer at intake and settle (D480, S4), as the runtime hands it in. */
   discard?: StandingCallDiscard;
+  /** Where the log lines of `settle` go; without it they are dropped. */
+  settleLog?: (line: string) => void;
 }
 
 export function kindsPort(options: PortOptions): KindsProposalPort {
@@ -97,6 +99,7 @@ export function kindsPort(options: PortOptions): KindsProposalPort {
       channel: "mcp",
       ...(options.settleNow === undefined ? {} : { now: options.settleNow() }),
       ...(options.discard === undefined ? {} : { discard: options.discard }),
+      ...(options.settleLog === undefined ? {} : { log: jsonLogger(options.settleLog, () => NOW) }),
     }),
     extractionGrant: "service:extraction",
     judge: options.judge,
