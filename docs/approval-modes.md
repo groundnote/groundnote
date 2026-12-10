@@ -1184,7 +1184,8 @@ shared limit) and the one predicate of measurement and policy (read only); no fi
 nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
 
 1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone, by no other exception than
-   `volume` (else `same|other-exception`), and replaces nothing. The
+   `volume` (else `same|other-exception`; `volume` guards no content and is itself a hit of E-046, while the original
+   carries the same statement), and replaces nothing. The
    original still stands: a confirmed rule, or an open proposal **older** (`rule.seq`) than the duplicate, of the same
    kind, neither erased, revoked nor rejected. Of two duplicates of each other only the younger finds the older, so
    never both are rejected: a trigger of `standing_discard_rejection` reads the original and the order again in the

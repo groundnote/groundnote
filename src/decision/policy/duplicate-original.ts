@@ -93,6 +93,7 @@ function keptForPerson(db: Db, row: Head): "commitment-due" | "person-ask" | nul
 export function volumeExclusion(db: Db, row: Head): VolumeExclusion | null {
   const kept = keptForPerson(db, row);
   if (kept !== null) return kept;
+  // Depth only: the rerun's FOLLOWED rows never supersede; a writer handed another row still must not discard it.
   if (row.supersedes !== null) return "supersedes";
   return isDiscardOriginal(db, row.rule_id) ? "kept-original" : null;
 }
