@@ -4,7 +4,7 @@ import { isOpenWhereStated, sameStatementKey, statementKey } from "../../domain/
 import { requestOf, storedStatement, type StoredRow } from "../../domain/kinds/stored-request.js";
 import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
 import { todayIn } from "../../domain/time.js";
-import { duplicateCandidates } from "../../search/duplicates.js";
+import { duplicateCandidates, duplicateSearch } from "../../search/duplicates.js";
 import { everDismissedByPerson, hasOpenConflict } from "../../trust/grounds.js";
 import type { DuplicateExclusion, VolumeExclusion } from "../../trust/rerun-schemas.js";
 import { isDiscardOriginal } from "../../trust/standing-discard.js";
@@ -177,25 +177,33 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
 }
 
 /**
- * The index of one call's proposal (S4): the heads its search finds, up to {@link SAME_HEADS}, which an equal wording leads
- * (coverage 1). A head the search misses is no original, so the call holds what the scope's index might discard, never
- * the reverse. The partners of `two-sources` are read the same way, as the ground itself finds them (§17.4, by the search
- * with fewer candidates); a fact or trait with a key, whose pair key leaves the wording out, also by its key fields. Where
- * the search or the key fields find more than {@link SAME_HEADS}, a partner may lie beyond the bound: it fails closed as a
- * pair.
+ * The index of one call's proposal (S4): of the heads its search finds, those with the pair key of `row`
+ * ({@link statementKey}). The index serves only this proposal, and both of its uses need that key: a head of its
+ * {@link sameStatementKey} group has it (that key contains it), and so has a partner of `two-sources`. Other heads the
+ * search finds (an OR search, so any rule with a common word) can be neither and do not count against a bound.
+ *
+ * A head the search misses is no original, so the call holds what the scope's index might discard, never the reverse.
+ * The partners of `two-sources` are read the same way, as the ground itself finds them (§17.4, `sameStatement` reads the
+ * same search); a fact or trait with a key, whose pair key leaves the wording out, also by its key fields. Every other
+ * partner says the proposal's normalised wording, so it holds every term the search asks for and is a match of it: the
+ * search misses none while stage a's pool is not full (`truncated`). Where the pool is full, or the partners or the key
+ * fields exceed {@link SAME_HEADS}, a partner may lie beyond what is read: it fails closed as a pair.
  */
 function searchedIndex(db: Db, row: Head, page: DuplicatePage): StatementIndex {
   const today = todayIn(page.context.search.zone, page.context.now);
-  const found = duplicateCandidates(db, { statement: row.statement, keywords: [] }, [row.rule_id], page.context.search, page.context.now, SAME_HEADS + 1);
+  const wanted = statementKey(row.kind, requestOf(page.scope, row));
+  if (wanted === null) return indexed([], page, false);
+  const { candidates, truncated } = duplicateSearch(db, { statement: row.statement, keywords: [] }, [row.rule_id], page.context.search, page.context.now, Number.POSITIVE_INFINITY);
   const read = db.prepare(
     `SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id
-      WHERE r.id IN (SELECT value FROM json_each(?)) AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`,
+      WHERE r.id IN (SELECT value FROM json_each(?)) AND c.kind = ? AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`,
   );
-  const rows = read.all(JSON.stringify(found.slice(0, SAME_HEADS).map((d) => d.row.rule_id)), today, today, today) as Head[];
+  const found = read.all(JSON.stringify(candidates.map((d) => d.row.rule_id)), row.kind, today, today, today) as Head[];
+  const rows = found.filter((head) => statementKey(head.kind, requestOf(page.scope, head)) === wanted);
   const keyed = keyedPartners(db, row, page);
   const seen = new Set(rows.map((r) => r.rule_id));
   const partners = keyed === null ? [] : keyed.filter((r) => !seen.has(r.rule_id));
-  const cut = found.length > SAME_HEADS || keyed?.length === SAME_HEADS + 1;
+  const cut = truncated || rows.length > SAME_HEADS || keyed?.length === SAME_HEADS + 1 || keyed?.length === SAME_HEADS + 1;
   return indexed([...rows, ...partners].sort((a, b) => a.seq - b.seq), page, cut);
 }
 

@@ -152,8 +152,9 @@ must equal main's 0068 text apart from its `WHEN`.
   `adoption: "discarded"` on the surfaces. A-8857 taken along as scope migration 0074.
 - **From S4's security review**: the refresh classifies with the nightly gate as intake does (P-10644; closes A-8912: a
   red gate holds there too, and the discard reads `quality-gate` as another exception); intake and settle never discard
-  a proposal of a grant without `read` (A-8913, AM14 (d)), the rerun takes it over; a search of the call that finds more
-  than `SAME_HEADS` counts as a pair (fail closed).
+  a proposal of a grant without `read` (A-8913, AM14 (d)), the rerun takes it over; more than `SAME_HEADS` heads with
+  the proposal's pair key in the call's search, or a search that filled stage a's pool, count as a pair (fail closed);
+  heads with only a common word do not count (review R1).
 
 ### S5 — visibility
 

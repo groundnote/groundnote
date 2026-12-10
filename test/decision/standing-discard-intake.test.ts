@@ -344,9 +344,9 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
     expect(run(true)).toMatchObject({ status: "proposed", adoption: "review" });
   });
 
-  it("a search that finds more than SAME_HEADS counts as a pair: the partner of `two-sources` may lie beyond the bound", () => {
+  it("more than SAME_HEADS heads with the proposal's pair key count as a pair: a partner of `two-sources` may lie beyond the bound", () => {
     const PAIRED = ApprovalConfig.parse({ ...MANUAL_INPUT, scopes: { acme: { mode: "manual", trust: ["two-sources"] } } });
-    const run = (copies: number): ProposalCreated => {
+    const run = (copies: number, withPartner = true): ProposalCreated => {
       const db = scope();
       const other = mailRequest({ scope: "acme", text: `${LINE} ${OTHER}`, attachments: [] });
       const stored = storeSource(db, SourceRequest.parse({ ...other, source: { ...(other.source as object), id: OTHER_MAIL, thread: "mail:<other-root@example.org>", auth: { from: "einkauf@example.org", authentication_results: [TRUSTED] } } }), { feeder: "service:1", now: NOW });
@@ -354,14 +354,35 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
       confirm(db, idOf(file(db, { approval: PAIRED }).ref));
       // Open copies of the same mail, no partner of the proposal; the search reads them before the younger partner.
       for (let i = 0; i < copies; i += 1) expect(file(db, { approval: PAIRED }).status).toBe("proposed");
-      const partner = intake(db, request(LINE, OTHER_MAIL), context([], { approval: PAIRED }));
-      if (!partner.ok) throw new Error(partner.refusal);
+      if (withPartner) {
+        const partner = intake(db, request(LINE, OTHER_MAIL), context([], { approval: PAIRED }));
+        if (!partner.ok) throw new Error(partner.refusal);
+      }
       expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
       return file(db, { approval: PAIRED, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
     };
-    // Within the bound the search finds the partner; beyond it the partner stays unread, and only the cut keeps the pair.
     expect(run(SAME_HEADS - 2)).toMatchObject({ status: "proposed", adoption: "review" });
     expect(run(SAME_HEADS)).toMatchObject({ status: "proposed", adoption: "review" });
+    // Without a partner, the original and SAME_HEADS copies are more heads with the pair key than the bound: it fails closed.
+    expect(run(SAME_HEADS, false)).toMatchObject({ status: "proposed", adoption: "review" });
+  });
+
+  it("rules that only share a word with the proposal count against no bound, unless they fill the search's pool", () => {
+    const PAIRED = ApprovalConfig.parse({ ...MANUAL_INPUT, scopes: { acme: { mode: "manual", trust: ["two-sources"] } } });
+    const run = (search = SETTINGS): ProposalCreated => {
+      const db = scope();
+      confirm(db, idOf(file(db, { approval: PAIRED }).ref));
+      // Other statements of the same mail with a common word: the OR search finds them all, none says the same.
+      for (let i = 0; i < SAME_HEADS + 10; i += 1) {
+        const foreign = intake(db, ProposalRequest.parse({ ...request(), statement: `Die Lieferzeit für Haken der Sorte ${String(i)} beträgt ${String(i + 2)} Tage.` }) as ProposalRequest, context([], { approval: PAIRED }));
+        if (!foreign.ok) throw new Error(foreign.refusal);
+      }
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      return file(db, { approval: PAIRED, search, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
+    };
+    expect(run()).toMatchObject({ status: "rejected", adoption: "discarded" });
+    // A full pool may have cut a partner off: it fails closed as a pair.
+    expect(run({ ...SETTINGS, lexical: { ...SETTINGS.lexical, poolSize: 10 } })).toMatchObject({ status: "proposed", adoption: "review" });
   });
 });
 

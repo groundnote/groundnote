@@ -1213,9 +1213,11 @@ scope, the shared daily limit, the journal per hit and the original named with e
 4. **Where it runs**: the approval rerun, the intake (both hold points: `fileProposal` and `settle` after the judge,
    `via` `intake`) and the source refresh (step 3b, `via` `refresh`, with the kept exceptions), through one writer
    (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of `resolve()` held with its
-   own classification. A call reads its heads only by the proposal's own search (up to `SAME_HEADS`, two head
-   classifications), never the whole scope: a head the search misses is no original, so a call may hold where the
-   rerun discards, never the reverse; a search that finds more than `SAME_HEADS` counts as a pair. Not at intake for a
+   own classification. A call reads its heads only by the proposal's own search (of what it finds, the heads with the
+   proposal's pair key of `two-sources`; two head classifications), never the whole scope: a head the search misses is
+   no original, so a call may hold where the rerun discards, never the reverse. More than `SAME_HEADS` heads with that
+   key, or a search that filled stage a's pool (`poolSize`), count as a pair (fail closed); rules that only share a word
+   with the proposal count against no bound. Not at intake for a
    proposal that takes over an expired or outdated one (its `proposal_replaced` row comes after the filing), and not at
    intake or `settle` for a proposal of a grant without `read`, which `rejected` would tell that a statement saying the
    same stands: it stays held, the rerun takes it over. The source refresh classifies with the nightly gate as intake

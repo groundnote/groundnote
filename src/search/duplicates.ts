@@ -54,6 +54,21 @@ export function duplicateCandidates(
   now: Date,
   limit: number,
 ): DuplicateCandidate[] {
+  return duplicateSearch(db, query, exclude, settings, now, limit).candidates;
+}
+
+/**
+ * {@link duplicateCandidates}, and whether a head of the query may lie beyond what it returns: stage a filled its pool
+ * (`poolSize`, which every lexical sub-query is cut at too, so a pool not full holds every match), or `limit` cut a head.
+ */
+export function duplicateSearch(
+  db: Db,
+  query: DuplicateQuery,
+  exclude: readonly string[],
+  settings: SearchSettings,
+  now: Date,
+  limit: number,
+): { candidates: DuplicateCandidate[]; truncated: boolean } {
   const visibility: Visibility = { today: todayIn(settings.zone, now), asOf: null, includeProposals: true };
   const stage = runStageA(db, settings.lexical, {
     text: query.statement,
@@ -66,6 +81,7 @@ export function duplicateCandidates(
   // such a head is no candidate, and the hit does not fall back to the rule it replaced (D473).
   const erased = redactedIds(db, "rule");
   const heads = new Map<string, DuplicateCandidate>();
+  let truncated = stage.hits.length >= settings.lexical.poolSize;
   for (const hit of stage.hits) {
     const head = resolveHead(db, hit.row, visibility);
     if (head === null || excluded.has(head.rule_id) || erased.has(head.rule_id) || expired(db, head)) continue;
@@ -75,8 +91,9 @@ export function duplicateCandidates(
       continue;
     }
     if (heads.size < limit) heads.set(head.rule_id, { row: head, coverage: hit.coverage });
+    else truncated = true;
   }
-  return [...heads.values()];
+  return { candidates: [...heads.values()], truncated };
 }
 
 /** The rows of `duplicateCandidates`. */
