@@ -17,8 +17,8 @@ export type StandingOutcome = { discarded: StandingHit } | { held: StandingHold 
 
 /**
  * What the approval rerun reads of one held proposal (D480): the writer's outcome under the active policy, or, without
- * one, every hit an attestation would discard it by (`unattested`: `duplicate` or `volume` as an attestation of both,
- * and `volume-any` apart, E-083), so the person sees the count per hit first.
+ * one, every hit it would be discarded by, each counted as if that hit alone were attested (`unattested`, review R1,
+ * E-083), so the person sees the count per hit first.
  */
 export type RerunDiscard = Exclude<StandingOutcome, null> | { unattested: readonly StandingHit[] };
 

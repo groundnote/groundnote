@@ -368,8 +368,8 @@ for a standing discard policy and applies nothing (D481, approval-modes.md §2):
 head unchecked), `truncated`, `volume` (`first`, `any`, `excluded`) and `union`, each proposal once. Where a person
 attested a standing discard policy for the scope (approval-modes.md §17.8, D480), the run rejects its matches in that
 person's name: `discarded` per hit (`duplicate`, `volume`), which count in no `held` counter; a dry run names them as
-`would_discard`. Without a policy the run, dry or real, names apart what an attestation of both hits would reject
-(`would_discard_unattested`, without the daily limit) and rejects nothing. `discard_held` counts the matches left held: `daily-limit`,
+`would_discard`. Without a policy the run, dry or real, names apart per hit what it would reject if that hit alone
+were attested (`would_discard_unattested`, without the daily limit) and rejects nothing. `discard_held` counts the matches left held: `daily-limit`,
 `attester-inactive` (the attester's grant no longer decides in the scope) and `refused` (the database refused the
 reject); the service log then has one `standing-discard-held` line. Without `--json` these are the lines
 `discarded <n>: <hit>`, `would discard <n>: <hit>`, `would discard once attested <n>: <hit>` and
