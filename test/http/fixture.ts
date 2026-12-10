@@ -15,6 +15,7 @@ import { jsonLogger, type Logger } from "../../src/log.js";
 import type { OpsStore } from "../../src/db/ops-store.js";
 import type { ScopeStore } from "../../src/db/scope-store.js";
 import { memoryRuntime, NO_FETCH, type MemoryRuntime } from "../../src/memory/runtime.js";
+import type { StandingCallDiscard } from "../../src/decision/policy/intake.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
 import { randomSecret } from "../support/secrets.js";
@@ -81,11 +82,13 @@ export interface FixtureOptions {
   exportBuilds?: AppDeps["exportBuilds"];
   /** The spawn budget and the signature check of signed days (16.14 4e-1b), counted or held in a test. */
   sealedDates?: AppDeps["sealedDates"];
+  /** The standing discard policy's writer `src/main.ts` hands the memory runtime (D480, S4). */
+  discard?: StandingCallDiscard;
 }
 
 /** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
 export function testMemory(
-  deps: { config: Config; ops: OpsStore; scopes: ScopeStore; feederSecrets: FeederSecrets; env: RawEnv; now: () => Date; log: Logger },
+  deps: { config: Config; ops: OpsStore; scopes: ScopeStore; feederSecrets: FeederSecrets; env: RawEnv; now: () => Date; log: Logger; discard?: StandingCallDiscard },
   overrides: Partial<MemoryRuntime> = {},
   rerank: RerankStage | null = null,
 ): MemoryRuntime {
@@ -166,7 +169,7 @@ function build(
     env: parseEnv(env),
     config,
     feederSecrets: secrets,
-    memory: testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: secrets, env, now, log }, options.memory),
+    memory: testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: secrets, env, now, log, ...(options.discard === undefined ? {} : { discard: options.discard }) }, options.memory),
     feederCounters: new FeederCounters(now, log),
     ops: stores.ops,
     scopes: stores.scopes,

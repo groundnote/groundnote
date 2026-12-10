@@ -1,3 +1,4 @@
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { parseConfig } from "../../src/config/file.js";
@@ -18,6 +19,9 @@ import { jsonLogger } from "../../src/log.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import type { PolicyPerson } from "../../src/trust/discard.js";
 import { mailRequest } from "../domain/sources-fixtures.js";
+import { callTool, mcpClient, structured } from "../e2e/stack.js";
+import { accessApp, AUD, type AppFixture } from "../http/fixture.js";
+import { proposalBody, storeSources } from "../http/proposal-fixtures.js";
 import { validFixture } from "../fixtures/contracts/index.js";
 import { closeAll, kindsPort, kindsScope } from "../memory/kinds/fixture.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
@@ -39,7 +43,11 @@ const OTHER_MAIL = "mail:<def@example.org>";
 const ANNA: PolicyPerson = { grantId: "person:1", identity: "anna@example.org", agentEmails: new Set(), via: "cli" };
 
 const opened: Stores[] = [];
-afterEach(() => {
+const apps: AppFixture[] = [];
+const clients: Client[] = [];
+afterEach(async () => {
+  for (const c of clients.splice(0)) await c.close();
+  for (const f of apps.splice(0)) f.close();
   for (const s of opened.splice(0)) closeStores(s);
   closeAll(opened);
   closeRefreshers();
@@ -180,6 +188,24 @@ describe("standing discard policy at intake (D480, S4)", () => {
     const created = ProposalCreated.parse(result.created);
     expect(created).toMatchObject({ status: "rejected", adoption: "discarded" });
     expect(result.refs).toEqual([`rule/${idOf(created.ref)}@1`, created.ref]);
+  });
+
+  it("MCP propose_rule answers `rejected` with `adoption: discarded` through the memory runtime's writer", async () => {
+    const f = await accessApp(["acme"], { discard: standingCallDiscarder(writer()) });
+    apps.push(f);
+    storeSources(f, "acme", f.person("anna@example.org", ["acme"], ["read", "propose"]).id);
+    const mcp = await mcpClient(f.app, { "cf-access-jwt-assertion": await f.sign({ email: "anna@example.org" }, { aud: AUD.mcp, expiresInS: 86_400 }) });
+    clients.push(mcp);
+    // No relation, no keyword: a shared pair of both is `contra-overlap`, a conflict the policy never discards (§17.8).
+    const body = proposalBody({ relations: [], keywords: [] });
+    const first = structured(await callTool(mcp, "propose_rule", body));
+    expect(first).toMatchObject({ status: "proposed", adoption: "review" });
+    const db = f.stores.scopes.open("acme");
+    confirm(db, idOf(String(first.ref)));
+    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    const again = structured(await callTool(mcp, "propose_rule", body));
+    expect(again).toMatchObject({ status: "rejected", adoption: "discarded", valid: false });
+    expect(db.prepare("SELECT via FROM standing_discard_rejection").pluck().all()).toEqual(["intake"]);
   });
 });
 
