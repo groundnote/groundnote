@@ -202,6 +202,25 @@ function searchedIndex(db: Db, row: Head, page: DuplicatePage): StatementIndex {
   return indexed(rows, page, found.length > SAME_HEADS);
 }
 
+/**
+ * Open proposals whose pair key more than {@link SAME_HEADS} other rows that may be an original share: a call reads only
+ * that many ({@link searchedIndex}), so it holds such a proposal as a possible pair where `two-sources` is on, and leaves
+ * heads unread otherwise (P-10702). A measure for the ops status, read only: it counts by the rows `keyStatements` keyed
+ * so far, which the next call brings up to date, and does not key itself.
+ */
+export function heldByBound(db: Db, zone: string, now: Date): number {
+  const today = todayIn(zone, now);
+  return db
+    .prepare(
+      `WITH keyed AS (SELECT k.key_hash, r.id FROM statement_key k JOIN current_version c ON c.rule_id = k.rule_id AND c.version = k.version JOIN rule r ON r.id = c.rule_id
+                       WHERE ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}))
+       SELECT count(*) FROM keyed k JOIN open_proposal q ON q.rule_id = k.id
+        WHERE k.key_hash IN (SELECT key_hash FROM keyed GROUP BY key_hash HAVING count(*) > ?)`,
+    )
+    .pluck()
+    .get(today, today, today, SAME_HEADS + 1) as number;
+}
+
 /** Statements by key, and the sources of open mail proposals by the pair key where `two-sources` is on. */
 function indexed(rows: readonly Head[], page: DuplicatePage, pairsCut: boolean): StatementIndex {
   const same = new Map<string, StatementGroup>();

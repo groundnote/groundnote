@@ -20,6 +20,7 @@ import { createApp, type App } from "../../src/http/app.js";
 import { jsonLogger } from "../../src/log.js";
 import { INSTANCE_KEY } from "../../src/keys/directory.js";
 import { createOpsApp, startOpsListener, type OpsListener } from "../../src/ops/app.js";
+import { heldByBound } from "../../src/decision/policy/duplicate-original.js";
 import { spawnRunner } from "../../src/backup/runner.js";
 import { probeBackups } from "../../src/backup/probe.js";
 import { runBackup } from "../../src/backup/run.js";
@@ -158,6 +159,7 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
   const feeders = feederWorker({ ops: ops.db, scopes, config: startup.config, secrets: startup.feederSecrets, counters: feederCounters, fetch: options.feederFetch ?? (() => Promise.reject(new Error("the e2e stack has no provider"))), now, log, listener: memory.listener, release: memory.release });
   const app = createApp({ sealEncrypt: encryptToRecipients, env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters, memory, sshKeygen: null });
   const listener: OpsListener = await startOpsListener(createOpsApp({
+      heldByBound: (db) => heldByBound(db, startup.config.zone, now()),
       token: startup.env.opsToken,
       authMode: startup.env.authMode,
       lock,

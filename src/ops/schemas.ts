@@ -4,8 +4,39 @@ import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef } from "../domain/schemas.js";
 import { SOURCE_CHANGES } from "../domain/source-schemas.js";
 import { SampleJudgeStatus } from "../contracts/sample-judge.js";
+import { STANDING_DAYS, STANDING_HITS } from "../trust/standing-discard.js";
 
 /** Answer schemas of the ops socket (architecture section 11); the CLI and `doctor` parse with these. */
+
+const Discarded = z.partialRecord(z.enum(STANDING_HITS), z.number().int().positive());
+
+/** `standing_discards` of a scope in `OpsStatus` (docs/approval-modes.md §17.8, D480): read only, nothing in it writes. */
+export const StandingDiscards = z
+  .object({
+    policies: z.array(
+      z
+        .object({
+          id: z.number().int().positive(),
+          state: z.enum(["active", "revoked"]),
+          hits: z.array(z.enum(STANDING_HITS)).min(1),
+          /** Per hit, the proposals it rejected so far. */
+          discarded: Discarded,
+          /** The last seven days of the instance zone, oldest first, today last; per hit its rejections that day. */
+          by_day: z.array(z.object({ day: z.iso.date(), discarded: Discarded }).strict()).length(STANDING_DAYS),
+          /** For an active policy, whether its attesting person still decides in the scope; null once revoked. */
+          attester_active: z.boolean().nullable(),
+          /** Why an active policy discards nothing now, as the writer checks it: its attester, then the shared daily limit. */
+          halted: z.enum(["attester-inactive", "daily-limit"]).nullable(),
+        })
+        .strict(),
+    ),
+    /** Proposals rejected behind an original that no longer stands (`fallenOriginals`). */
+    behind_fallen: z.number().int().min(0),
+    /** Open proposals whose pair key more rows share than a call reads (`heldByBound`, P-10702). */
+    held_by_bound: z.number().int().min(0),
+  })
+  .strict();
+export type StandingDiscards = z.infer<typeof StandingDiscards>;
 
 const Instant = z.iso.datetime();
 
@@ -85,6 +116,8 @@ export const OpsStatus = z.object({
       discard_policies: z
         .array(z.object({ id: z.number().int().positive(), state: z.enum(["draft", "withdrawn", "active", "revoked"]), applied: z.number().int().min(0), attester_active: z.boolean().nullable() }).strict())
         .optional(),
+      /** The standing discard policies (D480, S5): per policy its rejections and the last seven zone days; absent from a service before them or for a locked scope. */
+      standing_discards: StandingDiscards.optional(),
       /** The newest finished approval rejudge run (D470), null before the first; absent from a service before it or for a locked scope. */
       rejudge: z
         .object({

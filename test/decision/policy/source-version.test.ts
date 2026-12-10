@@ -129,7 +129,7 @@ describe("a proposal others were rejected behind (D480, S1)", () => {
       expect(s.open(original ?? "")).toBe(!takes);
       expect(s.open(next)).toBe(true);
       expect(isDiscardOriginal(s.db, next)).toBe(takes);
-      expect(fallenOriginals(s.db)).toEqual([]);
+      expect(fallenOriginals(s.db).fallen).toEqual([]);
       // The key of the quote names the new one, as after any takeover.
       expect((await s.extracted(KEPT, 2, "2026-01-05T09:00:00Z", statement)).outcome).toBe("duplicate");
     } finally {

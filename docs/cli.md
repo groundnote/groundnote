@@ -464,6 +464,15 @@ as a decision in the attesting person's name with the reason `discard-policy:<id
 The hourly tick runs it too. `--dry-run` stores and logs nothing. `revoke` stops a policy; what it rejected stays.
 `trust weekly` and `doctor` (`approval-discard`) show what each policy rejected; `doctor` warns while a policy halts
 because the person who attested it no longer holds a person grant with `decide` in its scope.
+For a standing discard policy (approval-modes.md §17.8, D480) `doctor` (`approval-discard`) names per policy its
+rejections per hit and per day of the last seven in the instance zone, e.g. `acme standing policy 1 (active) rejected
+duplicate 12, volume 0; per day since 2026-12-04: 0/0/3/5/0/0/4`; it warns while a policy halts (`attester-inactive`,
+or `daily-limit`: the scope reached its 1000 rejections of the zone day) and while proposals stand rejected behind an
+original a person took since (`<scope>: <n> rejected behind an original that no longer stands`; the page
+`/approval/discard-policies` lists them). `<scope>: <n> held, their pair key shared beyond the bound` is a measure
+(P-10702), no warning. `groundnote status --json` carries the same as `scopes[].standing_discards`: per policy `id`,
+`state`, `hits`, `discarded`, `by_day` (seven entries `{ day, discarded }`, today last), `attester_active`, `halted`;
+per scope `behind_fallen` and `held_by_bound`.
 
 ### `entity …`
 

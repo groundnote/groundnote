@@ -1,7 +1,7 @@
 # Standing discard policy to main: the cut into PRs
 
 Status: S1 built (#555), S2 built (#556), S3 built (#561, deviations below its section), S4 built (deviations below its
-section), S5 and S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+section), S5 built (deviations below its section), S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
@@ -165,6 +165,13 @@ must equal main's 0068 text apart from its `WHEN`.
   fallen originals and what was rejected behind each (branch's `standingSection`, its explanatory sentence dropped under
   the UI-text rule; information need: which original fell, which rules went behind it).
 - Before S6 on purpose: everything the switch does is visible from its first minute.
+- **As built**: per policy also `halted` (`attester-inactive` before `daily-limit`, the writer's order), `discarded` per hit
+  and `by_day` as seven entries `{ day, discarded }`, today last; per scope `held_by_bound` (P-10702: the call reads its
+  heads and partners by the pair key since S4, so the search pool the finding asked about no longer holds anything; what
+  still holds is the bound of `searchedIndex`, more than `SAME_HEADS` other rows with the key, counted read only by the
+  rows `keyStatements` keyed so far). `doctor` stays `skip` without any policy, as for D465. The page reads the wording
+  of each fallen original and of the rules behind it (an erased one by its id). P-10731 taken along: the keys of fixed
+  examples are pinned per `STATEMENT_KEY_VERSION` (`test/decision/policy/statement-keys.test.ts`).
 
 ### S6 — attest and revoke (the switch)
 

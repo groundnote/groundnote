@@ -7,6 +7,8 @@ import { DiscardFilter, type DiscardPolicyState } from "../../src/trust/discard-
 import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
 import { insert, jamieSource, NOW } from "../support/db.js";
 import { addRule } from "../search/support.js";
+import { FALLEN_COUNT_CAP, FALLEN_LAST_PAGE, FALLEN_PAGE, REJECTED_SHOWN } from "../../src/trust/standing-discard.js";
+import { ANNA as STANDING_ANNA, attest, fallenMany, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
 
 // The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests, revokes and
 // withdraws with CSRF; a grant without `decide`, a missing token and a foreign origin are refused. The list computes no
@@ -26,8 +28,8 @@ interface Setup {
   post(path: string, fields: Record<string, string>, options?: { email?: string; origin?: string }): Promise<Response>;
 }
 
-async function setup(): Promise<Setup> {
-  const f = await accessApp(["acme", "beta"], { config: { limits: { requests_per_minute: 1000 } } });
+async function setup(requestsPerMinute = 1000): Promise<Setup> {
+  const f = await accessApp(["acme", "beta"], { config: { limits: { requests_per_minute: requestsPerMinute } } });
   fixtures.push(f);
   f.person(ANNA, ["acme"], ["read", "decide"]);
   f.person(BEN, ["acme"], ["read"]);
@@ -85,8 +87,14 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s) })).status).toBe(409);
     await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { scope: "acme", policy_sha256: policy.policy_sha256, dry_run_count: "0", match_sha256: EMPTY, csrf: csrfOf(s) });
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
+    const active = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(active).toContain(`<dt>State</dt><dd>Active</dd><dt>Attested by</dt><dd>${ANNA}</dd><dt>Since</dt><dd><time`);
+    expect(active).toContain('<dt>Dry run</dt><dd>0</dd><dt>Rejected</dt><dd>0</dd></dl><div class="acts"><form');
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s) })).status).toBe(303);
     expect(s.acme.prepare("SELECT revoked_by_identity, via FROM discard_policy_revocation").get()).toEqual({ revoked_by_identity: ANNA, via: "approval" });
+    const revoked = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(revoked).toContain("<dt>State</dt><dd>Revoked <time");
+    expect(revoked).not.toContain('<div class="acts">');
   });
 
   it("withdraws a draft with CSRF and decide only; an attested one stays", async () => {
@@ -97,7 +105,7 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect((await s.post(path, { scope: "acme", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
     expect((await s.post(path, { scope: "acme", csrf: csrfOf(s) })).status).toBe(303);
     expect(s.acme.prepare("SELECT withdrawn_by FROM discard_policy_withdrawal").pluck().get()).toMatch(/^person:\d+$/);
-    expect(await (await s.get("/approval/discard-policies?scope=acme")).text()).toContain("never attested");
+    expect(await (await s.get("/approval/discard-policies?scope=acme")).text()).toContain("<dt>State</dt><dd>Withdrawn <time");
     expect((await s.get(`/approval/discard-policies/${String(policy.id)}?scope=acme`)).status).toBe(409);
     const other = drafted(s.acme);
     await s.post(`/approval/discard-policies/${String(other.id)}/attest`, { scope: "acme", policy_sha256: other.policy_sha256, dry_run_count: "0", match_sha256: EMPTY, csrf: csrfOf(s) });
@@ -127,4 +135,129 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(page).toContain(`Discard policy ${String(policy.id)}, attested by ${ANNA}`);
     expect(page).toContain("A discard policy the person attested");
   });
+
+  it("shows the standing section read only and short while no standing policy exists (D480, S5)", async () => {
+    const s = await setup();
+    const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    const standing = page.slice(page.indexOf("<h2>Standing policies</h2>"));
+    expect(standing).toContain('<p class="empty">No standing policy.</p>');
+    expect(standing).not.toContain("Fallen originals");
+    expect(standing).not.toContain("<form");
+    expect(formsBesidesSignOut(page)).toEqual([]);
+  });
+
+  it("lists a standing policy with its days, and the fallen original with the rules rejected behind it, escaped and without a form (D480, S5)", async () => {
+    const s = await setup();
+    const ids = seed(s.acme);
+    const marked = file(s.acme, 'Die <b>Kabel</b> & "Lampen" kommen aus dem Lager Ost.', "rule", LINES[2]);
+    const policy = attest(s.acme, "duplicate", STANDING_ANNA, new Date(NOW.getTime() - 86_400_000).toISOString());
+    for (const duplicate of [ids[1] ?? "", marked]) {
+      journal(s.acme, reject(s.acme, duplicate, `discard-policy:standing-${String(policy)}:duplicate`), policy, "duplicate", duplicate, ids[0] ?? null);
+    }
+    reject(s.acme, ids[0] ?? "", "doch nicht");
+    const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    const standing = page.slice(page.indexOf("<h2>Standing policies</h2>"));
+    expect(standing).toContain(`<h3>Standing policy ${String(policy)}</h3>`);
+    expect(standing).toContain(`<dt>Attested by</dt><dd>${ANNA}</dd>`);
+    expect(standing).toContain("<dt>Rejected</dt><dd>duplicate 2</dd>");
+    expect(standing).toContain('<table class="days"><caption>Rejected per day</caption>');
+    expect(standing.match(/<td class="num">/g)).toHaveLength(7);
+    expect(standing).toContain('<td class="num">2</td>');
+    expect(standing).toContain("<h2>Fallen originals <span class=\"meta\">1</span></h2>");
+    expect(standing).toContain(`<a href="/approval/rules/${ids[0] ?? ""}">${LINES[0] ?? ""}</a><p class="meta">Rejected behind it: 2</p>`);
+    expect(standing).toContain(`<a href="/approval/rules/${ids[1] ?? ""}">${LINES[1] ?? ""}</a>`);
+    expect(standing).toContain(`<a href="/approval/rules/${marked}">Die &lt;b&gt;Kabel&lt;/b&gt; &amp; &quot;Lampen&quot; kommen aus dem Lager Ost.</a>`);
+    expect(standing).not.toContain("<b>Kabel</b>");
+    expect(standing).not.toContain("<form");
+    expect(formsBesidesSignOut(page)).toEqual([]);
+  });
+
+  it("pages the fallen originals by links, refuses a page outside 1 to the cap's last with 400 (P-10771)", async () => {
+    const s = await setup();
+    seed(s.acme);
+    const policy = attest(s.acme, "duplicate");
+    const originals = Array.from({ length: FALLEN_PAGE + 1 }, (_, i) => file(s.acme, `Die Schrauben Nr. ${String(i)} kommen aus dem Lager Nord.`, "rule", LINES[0]));
+    originals.forEach((original, i) => {
+      const duplicate = file(s.acme, `Die Schrauben Nr. ${String(i)} kommen wohl aus dem Lager Nord.`, "rule", LINES[0]);
+      journal(s.acme, reject(s.acme, duplicate, `discard-policy:standing-${String(policy)}:duplicate`), policy, "duplicate", duplicate, original);
+      reject(s.acme, original, "doch nicht");
+    });
+    const first = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(first).toContain(`<h2>Fallen originals <span class="meta">${String(FALLEN_PAGE + 1)}</span></h2>`);
+    expect(first.match(/Rejected behind it: 1</g)).toHaveLength(FALLEN_PAGE);
+    expect(first).toContain('<p class="meta pages">Page 1 <a href="/approval/discard-policies?scope=acme&amp;page=2">Next</a></p>');
+    const second = await (await s.get("/approval/discard-policies?scope=acme&page=2")).text();
+    expect(second.match(/Rejected behind it: 1</g)).toHaveLength(1);
+    expect(second).toContain(`<a href="/approval/rules/${originals.at(-1) ?? ""}">`);
+    expect(second).toContain('<p class="meta pages">Page 2 <a href="/approval/discard-policies?scope=acme&amp;page=1">Previous</a></p>');
+    expect(formsBesidesSignOut(second)).toEqual([]);
+    for (const page of ["0", "-1", "x", "1.5", "01", String(FALLEN_LAST_PAGE + 1)]) {
+      expect((await s.get(`/approval/discard-policies?scope=acme&page=${page}`)).status).toBe(400);
+    }
+    expect((await s.get(`/approval/discard-policies?scope=acme&page=${String(FALLEN_LAST_PAGE)}`)).status).toBe(200);
+  });
+
+  it("links the rules behind a fallen original beyond the first to its own page, paged and read only (D11)", async () => {
+    const s = await setup();
+    const ids = seed(s.acme);
+    const original = ids[0] ?? "";
+    const policy = attest(s.acme, "duplicate");
+    const behind = Array.from({ length: FALLEN_PAGE + 1 }, (_, n) => {
+      const duplicate = file(s.acme, `Die Schrauben kommen wohl aus dem Lager Nord, Fach ${String(n)}.`, "rule", LINES[0]);
+      journal(s.acme, reject(s.acme, duplicate, `discard-policy:standing-${String(policy)}:duplicate`), policy, "duplicate", duplicate, original);
+      return duplicate;
+    });
+    reject(s.acme, original, "doch nicht");
+    const href = `/approval/discard-policies/fallen/${original}?scope=acme`;
+    const list = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(list).toContain(`<li><a href="${href}">${String(FALLEN_PAGE + 1 - REJECTED_SHOWN)} more</a></li>`);
+    const first = await s.get(href);
+    expect(first.status).toBe(200);
+    const page = await first.text();
+    expect(page).toContain(`<h1>${LINES[0] ?? ""}</h1><p class="meta">Rejected behind it: ${String(FALLEN_PAGE + 1)}</p><p><a href="/approval/rules/${original}">Original rule</a></p>`);
+    expect(page.match(/<li><a href="\/approval\/rules\//g)).toHaveLength(FALLEN_PAGE);
+    expect(page).not.toMatch(/<h1>[^<]*<a /);
+    expect(page).toContain(`<p class="meta pages">Page 1 <a href="${href}&amp;page=2">Next</a></p>`);
+    expect(formsBesidesSignOut(page)).toEqual([]);
+    const second = await (await s.get(`${href}&page=2`)).text();
+    expect(second).toContain(`<li><a href="/approval/rules/${behind.at(-1) ?? ""}">`);
+    expect(second).toContain(`<p class="meta pages">Page 2 <a href="${href}&amp;page=1">Previous</a></p>`);
+    for (const path of [`/approval/discard-policies/fallen/${behind[0] ?? ""}?scope=acme`, `/approval/discard-policies/fallen/${ids[1] ?? ""}?scope=acme`, "/approval/discard-policies/fallen/beta-0001?scope=acme"]) {
+      expect((await s.get(path)).status).toBe(404);
+    }
+    for (const path of ["/approval/discard-policies/fallen/x?scope=acme", `${href}&page=0`, `${href}&page=${String(FALLEN_LAST_PAGE + 1)}`, `${href}&other=1`]) {
+      expect((await s.get(path)).status).toBe(400);
+    }
+  });
+
+  it("counts the page of a fallen original against requests_per_minute (review R4)", async () => {
+    const s = await setup(2);
+    const path = "/approval/discard-policies/fallen/acme-0001?scope=acme";
+    expect((await s.get(path)).status).toBe(404);
+    expect((await s.get(path)).status).toBe(404);
+    expect((await s.get(path)).status).toBe(429);
+  });
+
+  it("shows at least 1000 fallen originals at the cap and no page beyond its last (review R1)", async () => {
+    const s = await setup();
+    fallenMany(s.acme, FALLEN_COUNT_CAP + 1);
+    const first = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(first).toContain(`<h2>Fallen originals <span class="meta">at least ${String(FALLEN_COUNT_CAP)}</span></h2>`);
+    const last = await (await s.get(`/approval/discard-policies?scope=acme&page=${String(FALLEN_LAST_PAGE)}`)).text();
+    expect(last).toContain(`<p class="meta pages">Page ${String(FALLEN_LAST_PAGE)} <a href="/approval/discard-policies?scope=acme&amp;page=${String(FALLEN_LAST_PAGE - 1)}">Previous</a></p>`);
+  });
+
+  it("aligns the facts of the discard policies only, leaving the exception lists of /approval as they were (D9)", async () => {
+    const s = await setup();
+    const css = await (await s.get("/approval/style.css")).text();
+    expect(css).not.toContain(".list > li > .facts");
+    expect(css).toContain(".policies > li > .facts {");
+    drafted(s.acme);
+    expect(await (await s.get("/approval/discard-policies?scope=acme")).text()).toContain('<ul class="list policies"><li><h2>Policy');
+  });
 });
+
+/** Every form of a page but the layout's sign-out: without a set-bound policy the page has none, the standing section adds none (S5 reads only). */
+function formsBesidesSignOut(page: string): string[] {
+  return (page.match(/<form\b[^>]*>/g) ?? []).filter((form) => !form.includes('action="/approval/logout"'));
+}
