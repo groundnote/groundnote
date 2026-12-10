@@ -12,11 +12,11 @@
     "dev": "wrangler dev --local"
   },
   "dependencies": {
-    "marked": "18.3.0"
+    "marked": "18.4.0"
   },
   "devDependencies": {
-    "@fontsource-variable/literata": "5.3.0",
-    "@fontsource-variable/space-grotesk": "5.3.0",
-    "wrangler": "4.168.0"
+    "@fontsource-variable/literata": "5.3.1",
+    "@fontsource-variable/space-grotesk": "5.3.1",
+    "wrangler": "4.171.0"
   }
 }
