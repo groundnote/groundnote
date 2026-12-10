@@ -21,6 +21,7 @@ import { jsonLogger } from "../../src/log.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import { openAsk } from "../../src/trust/asks.js";
 import { discardPolicies, type PolicyPerson } from "../../src/trust/discard.js";
+import { discardRejectionsToday } from "../../src/trust/standing-discard.js";
 import { weeklyList } from "../../src/trust/weekly.js";
 import { DiscardApplyAnswer, DiscardFilter, type DiscardPolicyPreview, type DiscardPolicyState } from "../../src/trust/discard-schemas.js";
 import { mailRequest } from "../domain/sources-fixtures.js";
@@ -491,5 +492,53 @@ describe("discard policy (approval-modes.md §17, D465)", () => {
     expect(exported).toContain(`discard policy ${String(id)}, attested by person:1 (anna@example.org)`);
     // A person's own reject is a verdict "wrong"; a rejection the policy wrote judged nothing.
     expect(judgeShown(b.db, [`rule/${b.ids[0] ?? ""}@1`])).toEqual({ unconfirmed_wrong: { numerator: 0, denominator: 0 }, unconfirmed_unjudged: 1 });
+  });
+});
+
+/**
+ * One rejection by a standing policy (scope 0072, D480) as S6 will write it: the attestation and the journal row are SQL
+ * fixtures, since no writer exists before S6; the reject goes through `decide()` as the attesting person.
+ */
+function standingReject(b: Backlog, ruleId: string, hit: "duplicate" | "volume", original: string | null, now: Date = NOW): void {
+  const policy = Number(
+    b.db.prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via) VALUES ('duplicate+volume', ?, 'person:1', 'anna@example.org', 'cli')").run(NOW.toISOString()).lastInsertRowid,
+  );
+  const reason = `discard-policy:standing-${String(policy)}:${hit}`;
+  const read = reading(b, MANUAL, now);
+  const decided = decide(b.db, ruleId, { decision: "reject", version: 1, reason }, { grantId: "person:1", identity: "anna@example.org", now, lexical: DEFAULT_OPTIONS, structure: { approval: MANUAL, scope: "acme", zone: "Europe/Berlin", log: read.log } });
+  if (!decided.ok) throw new Error(decided.error.code);
+  const decision = count(b.db, "SELECT max(id) FROM decision");
+  b.db
+    .prepare("INSERT INTO standing_discard_rejection (decision_id, policy_id, hit, rule_id, version, original_rule_id, discarded_at, via) VALUES (?, ?, ?, ?, 2, ?, ?, 'intake')")
+    .run(decision, policy, hit, ruleId, original, now.toISOString());
+}
+
+describe("the set-bound policy beside a standing one (D480)", () => {
+  it("shares one daily limit with the standing policy's rejections of the same zone day", () => {
+    const b = backlog();
+    attested(b);
+    // Filed after the attestation, so no member of the set-bound policy: only the standing one rejects it.
+    standingReject(b, file(b.db, "acme", LINES[ITEMS] ?? ""), "volume", null);
+    expect(discardRejectionsToday(b.db, "Europe/Berlin", NOW)).toBe(1);
+    const first = apply(b, { context: applying(b, { dailyLimit: 5 }) });
+    expect(first.policies[0]).toMatchObject({ stopped: "daily-limit", examined: 4 });
+    expect(first.policies[0]?.rejected).toHaveLength(4);
+    expect(discardRejectionsToday(b.db, "Europe/Berlin", NOW)).toBe(5);
+    // The standing rejection belongs to its own zone day: the next day the set-bound policy has the whole limit.
+    const nextDay = new Date(NOW.getTime() + 86_400_000);
+    expect(discardRejectionsToday(b.db, "Europe/Berlin", nextDay)).toBe(0);
+    expect(apply(b, { context: applying(b, { dailyLimit: 5, now: nextDay }) }).policies[0]?.rejected).toHaveLength(5);
+  });
+
+  it("leaves an original the standing policy rejected a duplicate behind to the person, and rejects the rest", () => {
+    const b = backlog();
+    attested(b);
+    const [original, duplicate] = [b.ids[0] ?? "", b.ids[1] ?? ""];
+    standingReject(b, duplicate, "duplicate", original);
+    const answer = apply(b);
+    expect(answer.policies[0]?.skipped).toEqual({ "discard-original": 1 });
+    expect(answer.policies[0]?.rejected).toHaveLength(ITEMS - 2);
+    expect(b.db.prepare("SELECT status FROM current_version WHERE rule_id = ?").pluck().get(original)).toBe("proposed");
+    expect(count(b.db, "SELECT count(*) FROM discard_policy_rejection WHERE rule_id = ?", original)).toBe(0);
   });
 });
