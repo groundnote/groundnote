@@ -23,7 +23,7 @@ import { judgeShown } from "../../src/quality/nutzen/verdicts.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import type { PolicyPerson } from "../../src/trust/discard.js";
 import { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
-import { activeStandingPolicy, discardRejectionsToday, fallenOriginals, isDiscardOriginal, type StandingHit } from "../../src/trust/standing-discard.js";
+import { activeStandingPolicy, DISCARD_DAILY_LIMIT, discardRejectionsToday, fallenOriginals, isDiscardOriginal, type StandingHit } from "../../src/trust/standing-discard.js";
 import { mailRequest } from "../domain/sources-fixtures.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
@@ -292,6 +292,17 @@ describe("standing discard policy: a refusal is an outcome (D480, S3)", () => {
     expect(s.logs.filter((line) => line.includes("standing-discard-held"))).toHaveLength(1);
   });
 
+  // Every refusal of the triggers of 0072 and 0073 is an outcome; the test trigger stands in for a disagreement.
+  it.each(["original-gone", "is-original", "policy-revoked", "reason-reserved", "person-ask", "decided", "waiting", "commitment-due", "supersedes"])("counts the trigger refusal %s as refused", (refusal) => {
+    const s = scope();
+    filed(s);
+    const copy = filed(s);
+    attest(s);
+    s.db.exec(`CREATE TRIGGER test_refuse BEFORE INSERT ON standing_discard_rejection BEGIN SELECT RAISE(ABORT, '${refusal}'); END`);
+    expect(rerun(s).discard_held).toEqual({ refused: 1 });
+    expect(status(s.db, copy)).toBe("proposed");
+  });
+
   it("any other error is no refusal: it ends the run as before", () => {
     const s = scope();
     filed(s);
@@ -344,6 +355,40 @@ describe("standing discard policy: what the database checks itself (scope 0073)"
     expect(status(s.db, due)).toBe("proposed");
   });
 
+  it("refuses the reserved reason on an agent's ask a person dismissed", () => {
+    const s = scope();
+    const policy = attest(s, ["volume"]);
+    const dismissed = filed(s);
+    s.db.prepare("INSERT INTO trust_ask (rule_id, version, asked_by, asked_at, reason) VALUES (?, 1, 'agent:1', ?, 'stimmt das wirklich?')").run(dismissed, NOW.toISOString());
+    s.db.prepare("UPDATE trust_ask SET closed_at = ?, closed_by = 'person:1', outcome = 'dismissed' WHERE rule_id = ?").run(NOW.toISOString(), dismissed);
+    expect(attempt(s, policy, dismissed)).toThrow(/person-ask/);
+  });
+
+  it("refuses the reserved reason on a proposal that replaces another", () => {
+    const s = scope();
+    const policy = attest(s, ["volume"]);
+    const old = filed(s);
+    expect(decide(s.db, old, { decision: "confirm", version: 1 }, person(s)).ok).toBe(true);
+    const replacing = filed(s, { statement: "Vor Bestellungen schwarzer Haken nie mehr die Lieferzeit abfragen.", supersedes: old });
+    expect(attempt(s, policy, replacing)).toThrow(/supersedes/);
+    expect(status(s.db, replacing)).toBe("proposed");
+  });
+
+  it("refuses a confirmed original no zone day holds yet", () => {
+    const s = scope();
+    const original = filed(s, { valid_from: "2026-12-20" });
+    expect(decide(s.db, original, { decision: "confirm", version: 1 }, person(s)).ok).toBe(true);
+    const copy = filed(s, { statement: "Vor Bestellungen schwarzer Haken stets die Lieferzeit abfragen." });
+    const policy = attest(s);
+    const write = s.db.transaction(() => {
+      decide(s.db, copy, { decision: "reject", version: 1, reason: reserved(policy) }, person(s));
+      journal(s, { policy, rule: copy, original });
+    });
+    expect(() => {
+      write();
+    }).toThrow(/original-gone/);
+  });
+
   it("binds discarded_at to the decision's time, which the daily limit counts by", () => {
     const s = scope();
     const policy = attest(s, ["volume"]);
@@ -381,9 +426,35 @@ describe("standing discard policy: attestation, revocation, dry run and limit (D
     expect(rerun(s).discarded).toEqual({});
     const policy = attest(s);
     expect(revokeStandingDiscard(s.db, ANNA, policy, NOW).ok).toBe(true);
-    expect(rerun(s).discarded).toEqual({});
+    const revoked = rerun(s);
+    expect(revoked.discarded).toEqual({});
+    // The writer is not reached at all: no refusal of the database stands in for the revocation.
+    expect(revoked.discard_held).toEqual({});
+    expect(revoked.would_discard_unattested).toEqual({ duplicate: 1 });
     expect(status(s.db, copy)).toBe("proposed");
     expect(() => decide(s.db, copy, { decision: "reject", version: 1, reason: reserved(policy) }, person(s))).toThrow(/reason-reserved/);
+  });
+
+  it("without a policy a real run changes no row and counts every held proposal as before (D480 S3, g)", () => {
+    const s = scope();
+    filed(s);
+    filed(s);
+    filed(s);
+    const tables = ["rule_version", "decision", "proposal_wait", "trust_ask", "rejected_fts", "standing_discard_policy", "standing_discard_rejection"];
+    const dump = (): unknown[] => tables.map((table) => s.db.prepare(`SELECT * FROM ${table}`).all());
+    const before = dump();
+    const answer = rerun(s);
+    expect(dump()).toEqual(before);
+    expect(answer.discarded).toEqual({});
+    expect(answer.would_discard_unattested).toEqual({ duplicate: 2 });
+    expect(answer.examined).toBe(3);
+    // Each held proposal stays in the counters of main: an exception set or none, one each.
+    const inSets = Object.values(answer.held_exception_sets).reduce((sum, n) => sum + n, 0);
+    expect(inSets + answer.held_without_exception).toBe(3);
+  });
+
+  it("the shared daily limit is 1000 rejections a zone day", () => {
+    expect(DISCARD_DAILY_LIMIT).toBe(1000);
   });
 
   it("a dry run under the policy counts would_discard and stores nothing", () => {
