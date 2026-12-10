@@ -21,6 +21,7 @@ import { standingMatch, type StandingDiscard, type StandingMatch, type StandingO
  */
 
 export type StandingRefusal =
+  | { status: 400; code: "no-hits" }
   | { status: 403; code: "not-a-person" }
   | { status: 404; code: "not-found" }
   | { status: 409; code: "scope-mismatch" | "already-active" | "already-revoked" };
@@ -47,9 +48,11 @@ function current(db: Db, id: number): StandingDiscardState {
 export function attestStandingDiscard(db: Db, scope: string, person: PolicyPerson, request: StandingAttest, now: Date): StandingPolicyOutcome {
   if (!isPerson(person)) return { ok: false, error: { status: 403, code: "not-a-person" } };
   if (request.scope !== scope) return { ok: false, error: { status: 409, code: "scope-mismatch" } };
+  // An attestation naming no hit would discard nothing and still block the next one as `already-active` (P-10574).
+  const hits = STANDING_HITS.filter((hit) => request.hits.includes(hit)).join("+");
+  if (hits === "") return { ok: false, error: { status: 400, code: "no-hits" } };
   return db.transaction((): StandingPolicyOutcome => {
     if (activeStandingPolicy(db) !== undefined) return { ok: false, error: { status: 409, code: "already-active" } };
-    const hits = STANDING_HITS.filter((hit) => request.hits.includes(hit)).join("+");
     const result = db
       .prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via) VALUES (?, ?, ?, ?, ?)")
       .run(hits, now.toISOString(), person.grantId, person.identity, person.via);
