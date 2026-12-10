@@ -18,7 +18,9 @@ commands, the expected output, a check and a way back for every step.
   releases the sample brake, in person at their own terminal.
 - Never run `groundnote approval discard-policy attest` or `revoke`, never call `/ops/approval/*/discard-policies/*/attest`
   or `/revoke`, and never submit the attest or revoke form of `/approval/discard-policies`: only the person attests or
-  revokes a discard policy, in person at their own terminal or on the approval page.
+  revokes a discard policy, in person at their own terminal or on the approval page. The same holds for
+  `groundnote approval standing-discard attest` and `revoke`, `/ops/approval/*/standing-discard/attest` and `/*/revoke`,
+  and the standing policy's forms on that page.
 - Never call `/mcp` yourself (curl, a script, a client of your own) and never answer an elicitation of `rule_attest`:
   only the person answers it, in the dialog of their own client. The server cannot tell your answer from theirs.
 - `groundnote doctor` is the check after every change; a red line names its own fix.

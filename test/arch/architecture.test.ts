@@ -192,11 +192,11 @@ describe("architecture", () => {
     expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(apply);
     expect(files.filter((file) => (graph.get(file) ?? []).includes(apply))).toEqual(["src/main.ts"]);
     expect(files.filter((file) => (graph.get(file) ?? []).includes(attest)).sort()).toEqual(["src/approval/discard-routes.ts", "src/main.ts"]);
-    // D480: the standing policy is wired in src/main.ts alone, never reachable from MCP or the HTTP API.
+    // D480: the standing policy is wired in src/main.ts; a person attests or revokes it there (ops, CLI) or on the
+    // approval page (S6), as the set-bound one; never reachable from MCP. The ops app restates its outcome type instead.
     const standing = "src/decision/standing-discard.ts";
-    expect(files.filter((file) => (graph.get(file) ?? []).includes(standing))).toEqual(["src/main.ts"]);
+    expect(files.filter((file) => (graph.get(file) ?? []).includes(standing)).sort()).toEqual(["src/approval/discard-routes.ts", "src/main.ts"]);
     expect(closure(graph, files.filter(isMcp))).not.toContain(standing);
-    expect(closure(graph, files.filter(inDir("src/http")))).not.toContain(standing);
     // S4: intake, settle and source refresh get the writer as a value through the memory runtime, which knows its type alone.
     expect(closure(graph, ["src/memory/runtime.ts"])).not.toContain(standing);
     expect(flatText("src/main.ts")).toMatch(/memoryRuntime\(\{[^}]*discard: standingCallDiscarder\(standingContext\)/);

@@ -1,7 +1,7 @@
 # Standing discard policy to main: the cut into PRs
 
 Status: S1 built (#555), S2 built (#556), S3 built (#561, deviations below its section), S4 built (deviations below its
-section), S5 built (deviations below its section), S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+section), S5 built (deviations below its section), S6 built (deviations below its section). Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
@@ -196,6 +196,14 @@ must equal main's 0068 text apart from its `WHEN`.
 - Architecture test: the writer imported by `src/main.ts` and `src/approval/discard-routes.ts` alone, as `discard-attest.ts`.
 - Docs: `docs/cli.md`, the operator guide, §17.8 points 4 and 5 without their „open“ markers, D480 row final.
 - Roles: `security-reviewer` (new routes, CSRF, person only), `designer` for the page section.
+- **As built**: the writer itself asks whether the grant decides in the scope (`StandingAttestContext.decides`, wired
+  with `personStillDecides` in `src/main.ts` and on the page), so no channel can leave it out; on ops and the page the
+  channel's own check refuses a grant without `decide` first, `403 not-a-decider` holds where the two reads disagree.
+  P-10643 is the additive exclusion `volume.excluded.foreign-volume` of the one predicate (`volumeExclusion`), so the
+  D481 measurement and the dry run count it too; no migration (index `rule_version_source` of scope 0010, count stopped
+  one row past the bound). The CLI attests with `--hit` (repeatable) and sums `would_discard_unattested` and
+  `would_discard` over every page of the dry run. The page attests without a count (deviation from Q2; the CLI shows
+  it). Ops answers restate the writer's outcome type, so `src/ops/app.ts` does not import the writer.
 
 ### Possible follow-up S7 (not in A-733)
 
@@ -251,7 +259,9 @@ writer); it blocks S6, which is why S2 comes before S3.
    will go, and what a real run would adopt.
 3. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` with `duplicate` and `volume` (E-026 (2)).
    Way: `/approval/discard-policies` behind Cloudflare Access with his person grant, or the CLI on a terminal on the
-   server with `--as`. No agent and no service grant can do it (`403 not-a-person`).
+   server: `groundnote approval standing-discard attest <scope> --as <email> --hit duplicate [--hit volume]`, which
+   shows the dry run's count per hit before the typed scope. No agent and no service grant can do it (`403
+   not-a-person`), nor a grant that does not decide in the scope (`403 not-a-decider`).
 4. The backlog: a real `approval rerun` per scope, paged; it also adopts what passes now (D455). At most 1000 rejections a
    scope and zone day, so about three days in `sylvester-ug`. New proposals go at intake from the attestation on.
 5. `doctor` (`approval-discard`) daily for the first week; the list of fallen originals on the page.

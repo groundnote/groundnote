@@ -4,8 +4,8 @@ import { dayBoundsInZone, todayIn } from "../domain/time.js";
 
 /*
  * Reading the standing discard policy of one scope file (docs/approval-modes.md §17.8, D480, E-046): for the guards on
- * the automatic ways, the shared daily limit, the ops status, `doctor` and the approval page (S5). Read only; the writer is `src/decision/standing-discard.ts`, which no
- * person channel calls yet (S6 attests).
+ * the automatic ways, the shared daily limit, the ops status, `doctor` and the approval page (S5), and the bodies of the
+ * person's attestation and revocation (S6). Read only; the writer is `src/decision/standing-discard.ts`.
  */
 
 /** What a standing policy discards: a duplicate of an original that still stands, or a proposal held first by `volume`. */
@@ -44,6 +44,19 @@ export const StandingDiscardState = z
   })
   .strict();
 export type StandingDiscardState = z.infer<typeof StandingDiscardState>;
+
+/** The answer of `GET /ops/approval/:scope/standing-discard`: every standing policy of the scope, oldest first. */
+export const StandingDiscardList = z.object({ scope: z.string(), policies: z.array(StandingDiscardState) }).strict();
+export type StandingDiscardList = z.infer<typeof StandingDiscardList>;
+
+/**
+ * The body of `POST /ops/approval/:scope/standing-discard/attest`: the person's grant, the scope typed again and the hits.
+ * An empty `hits` passes here so the writer answers it as `400 no-hits`.
+ */
+export const StandingAttestRequest = z.object({ as: z.email(), scope: z.string().max(64), hits: z.array(z.enum(STANDING_HITS)).max(STANDING_HITS.length) }).strict();
+
+/** The body of `POST /ops/approval/:scope/standing-discard/:id/revoke`. */
+export const StandingRevokeRequest = z.object({ as: z.email() }).strict();
 
 interface PolicyRow {
   id: number;

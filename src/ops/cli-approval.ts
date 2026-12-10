@@ -3,6 +3,7 @@ import { SAMPLE_JUDGE_STALE_DAYS, SampleJudgeStatus } from "../contracts/sample-
 import { ScopeName } from "../domain/schemas.js";
 import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest, type HeldDuplicates } from "../trust/rerun-schemas.js";
 import { DiscardApplyAnswer, DiscardFilter, DiscardPolicyList, DiscardPolicyPreview, DiscardPolicyState, DiscardRevokeRequest } from "../trust/discard-schemas.js";
+import { STANDING_HITS, StandingDiscardList, StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandError, CommandUsageError, emit, EXIT, visible } from "./cli-io.js";
@@ -145,8 +146,6 @@ const DISCARD_OPTIONS = {
   "dry-run": { type: "boolean" },
 } as const;
 
-type DiscardValues = ReturnType<typeof parseDiscard>["values"];
-
 function parseDiscard(args: readonly string[]) {
   return parseArgs({ args: [...args], strict: true, allowPositionals: true, options: DISCARD_OPTIONS });
 }
@@ -162,7 +161,7 @@ function policyIdOf(value: string | undefined): string {
   return value;
 }
 
-function asOf(values: DiscardValues): string {
+function asOf(values: { as?: string | undefined }): string {
   if (values.as === undefined || !DiscardRevokeRequest.shape.as.safeParse(values.as).success) throw new CommandUsageError("--as <email> names your own person grant with decide");
   return values.as;
 }
@@ -307,6 +306,91 @@ const discardPolicy: OpsHandler = (args, io, ops) => {
   return handler(rest, io, ops);
 };
 
+const STANDING_OPTIONS = { ...JSON_FLAG, as: { type: "string" }, hit: { type: "string", multiple: true } } as const;
+
+function standingLine(policy: StandingDiscardState): string {
+  const ended = policy.revoked_at === null ? "" : ` ${policy.revoked_at}`;
+  const discarded = policy.hits.map((hit) => `${hit} ${String(policy.discarded[hit] ?? 0)}`).join(", ");
+  return `standing policy ${String(policy.id)} (${policy.state}${ended}): ${policy.hits.join(" and ")}, attested by ${visible(policy.attested_by_identity)} at ${policy.attested_at}; rejected ${discarded}`;
+}
+
+/**
+ * The paged dry run of the approval rerun (D480, S2/S3): per hit what an attestation would discard now
+ * (`would_discard_unattested`), or what the active policy would (`would_discard`). Stores nothing.
+ */
+async function standingDryRun(ops: Parameters<OpsHandler>[2], scope: string): Promise<{ examined: number; hits: Partial<Record<StandingHit, number>> }> {
+  const hits: Partial<Record<StandingHit, number>> = {};
+  let examined = 0;
+  for (let after: number | null = 0; after !== null; ) {
+    const page = ApprovalRerunAnswer.parse(await callOps(ops, "approvalRerun", { params: { scope }, body: { after, dry_run: true } }));
+    examined += page.examined;
+    for (const counts of [page.would_discard_unattested, page.would_discard]) {
+      for (const hit of STANDING_HITS) hits[hit] = (hits[hit] ?? 0) + (counts[hit] ?? 0);
+    }
+    after = page.next_after;
+  }
+  return { examined, hits };
+}
+
+/**
+ * `attest <scope> --as <email> --hit duplicate|volume …` and `revoke <scope> <id> --as <email>` (D480, S6): the person, in
+ * person at their own terminal, through the ops route; `--as` names their own person grant with `decide`. The attestation
+ * first runs the paged dry run and shows per hit what would go now. A hurdle like `rule attest`, also with `--json`.
+ */
+const standingPerson = (action: "attest" | "revoke"): OpsHandler => async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: STANDING_OPTIONS });
+  const [scopeArg, idArg, ...rest] = positionals;
+  if (action === "attest" ? idArg !== undefined : rest.length > 0) throw new CommandUsageError(`groundnote approval standing-discard ${action} takes ${action === "attest" ? "<scope>" : "<scope> <id>"}`);
+  const scope = scopeOf(scopeArg);
+  const id = action === "revoke" ? policyIdOf(idArg) : null;
+  const as = asOf(values);
+  const hits = values.hit ?? [];
+  if (!hits.every((hit): hit is StandingHit => (STANDING_HITS as readonly string[]).includes(hit))) throw new CommandUsageError("--hit takes duplicate or volume");
+  if (!atTerminal(io)) {
+    io.stderr(`${action}-needs-terminal: approval standing-discard ${action} needs a person at a terminal on stdin, stdout and stderr; nothing was written\n`);
+    return EXIT_NEEDS_TERMINAL;
+  }
+  let what = `revoke standing discard policy ${String(id)}`;
+  if (action === "attest") {
+    const dry = await standingDryRun(ops, scope);
+    io.stderr(`dry run over ${String(dry.examined)} open proposals, nothing stored\n`);
+    for (const hit of hits) io.stderr(`it would reject ${String(dry.hits[hit] ?? 0)} now as ${hit}, and every later one that matches, each in your name\n`);
+    what = `attest a standing discard policy for ${hits.join(" and ")}`;
+  }
+  const typed = await io.stdin.readLine(`type the scope ${scope} to ${what} as ${as}: `);
+  if (typed.trim() !== scope) throw new CommandError(`not-${action === "attest" ? "attested" : "revoked"}`, "the typed scope does not match; nothing was written");
+  const policy = StandingDiscardState.parse(
+    action === "attest"
+      ? await callOps(ops, "standingAttest", { params: { scope }, body: { as, scope: typed.trim(), hits } })
+      : await callOps(ops, "standingRevoke", { params: { scope, id: String(id) }, body: { as } }),
+  );
+  emit(io, values.json, policy, () => {
+    io.stderr(`${action === "attest" ? "attested" : "revoked"} ${standingLine(policy)}\n`);
+  });
+  return EXIT.ok;
+};
+
+const standingList: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG } });
+  const scope = scopeOf(one(positionals, "<scope>"));
+  const list = StandingDiscardList.parse(await callOps(ops, "standingList", { params: { scope } }));
+  emit(io, values.json, list, () => {
+    if (list.policies.length === 0) io.stderr(`no standing discard policy in ${scope}\n`);
+    for (const policy of list.policies) io.stdout(`${standingLine(policy)}\n`);
+  });
+  return EXIT.ok;
+};
+
+const STANDING_ACTIONS: Readonly<Record<string, OpsHandler>> = { list: standingList, attest: standingPerson("attest"), revoke: standingPerson("revoke") };
+
+/** `groundnote approval standing-discard list|attest|revoke …` (approval-modes.md §17.8, D480): the action is the first argument. */
+const standingDiscard: OpsHandler = (args, io, ops) => {
+  const [action, ...rest] = args;
+  const handler = action === undefined ? undefined : STANDING_ACTIONS[action];
+  if (handler === undefined) throw new CommandUsageError("groundnote approval standing-discard needs: list, attest or revoke");
+  return handler(rest, io, ops);
+};
+
 /**
  * `groundnote approval sample judge-status <scope> [--json]` (D490): what the external sample judge has left in the scope,
  * what it cannot be sent and how its newest run went; counts, times and classes only, never a statement or a window.
@@ -345,5 +429,6 @@ export const APPROVAL_COMMANDS: Readonly<Record<string, OpsHandler>> = {
   "approval rejudge": approvalRejudge,
   "approval brake": brakeRelease,
   "approval discard-policy": discardPolicy,
+  "approval standing-discard": standingDiscard,
   "approval sample": approvalSample,
 };

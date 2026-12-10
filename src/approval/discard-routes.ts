@@ -1,21 +1,24 @@
 import { html } from "hono/html";
 import { z } from "zod";
 import { agentEmailsOf } from "../config/file.js";
-import { checkAccess, logAccess } from "../auth/scope-check.js";
 import type { QualityGatePort } from "../contracts/ports.js";
 import type { Db } from "../db/connection.js";
+import { agentApplicationEmails } from "../auth/credentials.js";
+import { checkAccess, logAccess, personStillDecides } from "../auth/scope-check.js";
 import { attestDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "../decision/discard-attest.js";
+import { attestStandingDiscard, revokeStandingDiscard } from "../decision/standing-discard.js";
 import type { DiscardReading } from "../decision/policy/discard-match.js";
 import { RULE_NOT_REDACTED } from "../domain/redacted.js";
 import { searchSettings } from "../domain/rules.js";
 import { scopeOfRuleId } from "../domain/ids.js";
 import { RuleId, ScopeName } from "../domain/schemas.js";
 import { callerOf } from "../http/route-context.js";
-import type { App, RouteDeps } from "../http/app.js";
+import type { Context } from "hono";
+import type { App, AppEnv, RouteDeps } from "../http/app.js";
 import { ApiError, validationFailed } from "../http/errors.js";
 import { discardPolicies, type PolicyOutcome } from "../trust/discard.js";
 import type { DiscardPolicyPreview, DiscardPolicyState } from "../trust/discard-schemas.js";
-import { FALLEN_LAST_PAGE, FALLEN_PAGE, fallenOriginals, rejectedBehindPage, standingDiscardsByDay, standingPolicies, type FallenPage, type RejectedPage, type StandingDay, type StandingDiscardState } from "../trust/standing-discard.js";
+import { FALLEN_LAST_PAGE, FALLEN_PAGE, fallenOriginals, rejectedBehindPage, standingDiscardsByDay, standingPolicies, STANDING_HITS, type FallenPage, type RejectedPage, type StandingDay, type StandingDiscardState } from "../trust/standing-discard.js";
 import { readBody, requireCsrf } from "./identity.js";
 import { send, viewer } from "./routes.js";
 import { crumbs, day, layout, ruleHref, when, type Html, type Viewer } from "./views.js";
@@ -27,8 +30,10 @@ import { crumbs, day, layout, ruleHref, when, type Html, type Viewer } from "./v
  * right `decide`, as on every decision path of the page. The page shows ids, enums, counts, hashes and dates only.
  */
 
-/** The writes on a policy: decision paths for the limit `decisions_per_minute` (`src/http/app.ts`). */
-export const DISCARD_ACTION_PATH = /^\/approval\/discard-policies\/[^/]+\/(?:attest|revoke|withdraw)$/;
+/** The writes on a policy, set-bound and standing: decision paths for the limit `decisions_per_minute` (`src/http/app.ts`). */
+export const DISCARD_ACTION_PATH = /^\/approval\/discard-policies\/(?:[^/]+\/(?:attest|revoke|withdraw)|standing\/attest|standing\/[^/]+\/revoke)$/;
+
+const STANDING_PATH = "/approval/discard-policies/standing";
 
 /** The list, one draft's dry run and the rules behind one fallen original: reads under `requests_per_minute` (#432 S2). */
 export const DISCARD_READ_PATH = /^\/approval\/discard-policies(?:\/[^/]+|\/fallen\/[^/]+)?$/;
@@ -49,6 +54,10 @@ const PolicyId = z.string().regex(/^[1-9][0-9]{0,15}$/, "invalid policy id").tra
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const Count = z.string().regex(/^(?:0|[1-9][0-9]{0,8})$/).transform(Number);
 const ACTIONS = { attest: ["scope", "policy_sha256", "dry_run_count", "match_sha256"], revoke: ["scope"], withdraw: ["scope"] } as const;
+const STANDING_ACTIONS = { attest: ["scope", "typed_scope", "hits"], revoke: ["scope"] } as const;
+/** A hit of the attest form; an empty choice reaches the writer, which answers `400 no-hits`. */
+const Hit = z.enum(STANDING_HITS);
+const TypedScope = z.string().max(64);
 
 export function discardHref(scope: string): string {
   return `${DISCARD_PAGE_PATH}?scope=${encodeURIComponent(scope)}`;
@@ -132,12 +141,25 @@ function ruleLink(id: string, statements: ReadonlyMap<string, string>): Html {
   return html`<a href="${ruleHref(id)}">${statements.get(id) ?? id}</a>`;
 }
 
-function standingItem(p: StandingDiscardState, days: readonly StandingDay[], zone: string): Html {
+function standingItem(viewer: Viewer, scope: string, p: StandingDiscardState, days: readonly StandingDay[]): Html {
+  const zone = viewer.zone;
   const counts = p.hits.map((hit) => `${hit} ${String(p.discarded[hit] ?? 0)}`).join(", ");
   const rows = days.map((d) => html`<tr><td>${day(d.day)}</td>${p.hits.map((hit) => html`<td class="num">${d.discarded[hit] ?? 0}</td>`)}</tr>`);
+  const revoke =
+    p.revoked_at === null
+      ? html`<div class="acts"><form method="post" action="${STANDING_PATH}/${String(p.id)}/revoke">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Revoke</button></form></div>`
+      : "";
   return html`<li><h3>Standing policy ${p.id}</h3>
-<dl class="facts"><dt>State</dt><dd>${p.revoked_at === null ? "Active" : html`Revoked ${when(p.revoked_at, zone)}`}</dd><dt>Attested by</dt><dd>${p.attested_by_identity}</dd><dt>Since</dt><dd>${when(p.attested_at, zone)}</dd><dt>Rejected</dt><dd>${counts}</dd></dl>
-<div class="scroll"><table class="days"><caption>Rejected per day</caption><thead><tr><th scope="col">Day</th>${p.hits.map((hit) => html`<th scope="col" class="num">${hit}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div></li>`;
+<dl class="facts"><dt>State</dt><dd>${p.revoked_at === null ? "Active" : html`Revoked ${when(p.revoked_at, zone)}`}</dd><dt>Hits</dt><dd>${p.hits.join(", ")}</dd><dt>Attested by</dt><dd>${p.attested_by_identity}</dd><dt>Since</dt><dd>${when(p.attested_at, zone)}</dd><dt>Rejected</dt><dd>${counts}</dd></dl>
+<div class="scroll"><table class="days"><caption>Rejected per day</caption><thead><tr><th scope="col">Day</th>${p.hits.map((hit) => html`<th scope="col" class="num">${hit}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div>${revoke}</li>`;
+}
+
+/** The attestation of a standing policy (D480, S6): the hits and the scope typed again; shown while none is active. */
+function standingAttestForm(viewer: Viewer, scope: string): Html {
+  return html`<form method="post" action="${STANDING_PATH}/attest" class="standing-attest">${hiddenFields(viewer, scope, {})}
+<fieldset><legend>Hits</legend>${STANDING_HITS.map((hit) => html`<label class="check"><input type="checkbox" name="hits" value="${hit}"> ${hit}</label>`)}</fieldset>
+<label for="typed-scope">Confirm scope</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>
+<div class="acts"><button type="submit">Attest</button></div></form>`;
 }
 
 /** Links to the neighbouring pages of `base`, {@link FALLEN_PAGE} a page of `total`; links only, no form. */
@@ -147,9 +169,10 @@ function pageLinks(base: string, page: number, total: number): Html {
   return links.length === 0 ? html`` : html`<p class="meta pages">Page ${page}${links}</p>`;
 }
 
-/** The standing policies, read only: no form, attest and revoke come with S6. */
-function standingSection(scope: string, view: StandingView, zone: string): Html {
-  const policies = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list policies">${view.policies.map((p) => standingItem(p, view.byDay.get(p.id) ?? [], zone))}</ul>`;
+/** The standing policies with their revocation, the attest form while none is active, and the fallen originals. */
+function standingSection(viewer: Viewer, scope: string, view: StandingView): Html {
+  const list = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list policies">${view.policies.map((p) => standingItem(viewer, scope, p, view.byDay.get(p.id) ?? []))}</ul>`;
+  const policies = view.policies.some((p) => p.revoked_at === null) ? list : html`${list}${standingAttestForm(viewer, scope)}`;
   const fallen = view.fallen.fallen.map((f) => {
     const more = f.behind - f.rejected.length;
     return html`<li>${ruleLink(f.original, view.statements)}<p class="meta">Rejected behind it: ${f.behind}</p><ul class="behind">${f.rejected.map((id) => html`<li>${ruleLink(id, view.statements)}</li>`)}${more > 0 ? html`<li><a href="${fallenHref(scope, f.original)}">${more} more</a></li>` : ""}</ul></li>`;
@@ -164,7 +187,7 @@ function listPage(viewer: Viewer, scope: string, policies: readonly DiscardPolic
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Discard policies of ${scope}` }])}
 <div class="claim"><h1>Discard policies of ${scope}</h1></div>
 ${policies.length === 0 ? html`<p class="empty">No discard policy in ${scope}.</p>` : html`<ul class="list policies">${policies.map((policy) => policyItem(viewer, scope, policy))}</ul>`}
-${standingSection(scope, standing, viewer.zone)}`;
+${standingSection(viewer, scope, standing)}`;
   return layout(`Discard policies of ${scope}`, viewer, body);
 }
 
@@ -195,6 +218,53 @@ function draftPage(viewer: Viewer, scope: string, preview: DiscardPolicyPreview)
 ${left.length === 0 ? "" : html`<p>Left alone:</p><ul>${left}</ul>`}
 ${policy.state === "draft" ? html`<form method="post" action="${DISCARD_PAGE_PATH}/${String(policy.id)}/attest">${hiddenFields(viewer, scope, fields)}<button type="submit">Attest: reject these ${preview.dry_run_count}</button></form>` : html`<p>${policy.state}: what it would still reject of its set.</p>`}`;
   return layout(`Policy ${String(policy.id)} of ${scope}`, viewer, body);
+}
+
+/** A refusal of the standing writer with the next step where the person can take it on the page. */
+const STANDING_NEXT: Readonly<Record<string, string>> = {
+  "no-hits": "Choose at least one hit.",
+  "scope-mismatch": "Confirm scope does not match. Type the scope again.",
+  "already-active": "A standing policy is already active. Revoke it first.",
+  "already-revoked": "Already revoked.",
+};
+
+/**
+ * The person's attestation and revocation of the standing policy on the page (approval-modes.md §17.8, D480, S6): CSRF
+ * and the right `decide` as on every decision path of the page; the writer checks the person, the right to decide in
+ * the scope (P-10574), the typed scope and the hits. Refused and logged as the D465 actions.
+ */
+function registerStandingActions(app: App, deps: RouteDeps): void {
+  const handle = async (c: Context<AppEnv>, action: "attest" | "revoke"): Promise<Response> => {
+    const caller = callerOf(c);
+    const id = action === "revoke" ? parsed(PolicyId, c.req.param("id") ?? "") : null;
+    const { fields, csrf } = await readBody(c, STANDING_ACTIONS[action]);
+    requireCsrf(c, caller, csrf, deps);
+    const scope = parsed(ScopeName, once(fields, "scope"));
+    const db = checkAccess(caller, { operation: "decide", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const agentEmails = new Set([...agentEmailsOf(deps.config), ...agentApplicationEmails(deps.auth)]);
+    const person = { grantId: caller.grant.id, identity: caller.credential.identity, agentEmails, via: "approval" as const };
+    const now = deps.now();
+    const outcome =
+      id === null
+        ? attestStandingDiscard(db, scope, person, { scope: parsed(TypedScope, once(fields, "typed_scope")).trim(), hits: (fields.hits ?? []).map((hit) => parsed(Hit, hit)) }, {
+            now,
+            decides: (grant, on) => personStillDecides(deps.ops.listGrants(), grant, on, now, agentEmails),
+          })
+        : revokeStandingDiscard(db, person, id, now);
+    logAccess([db], { caller, operation: "decide", outcome: outcome.ok ? 200 : outcome.error.status, crossScope: false, refs: [], at: now });
+    if (!outcome.ok) {
+      const { status, code } = outcome.error;
+      deps.log.info(`standing-discard-${action}-refused`, { scope, policy: id, grant: caller.grant.id, code });
+      const next = STANDING_NEXT[code];
+      throw new ApiError(status, code, next === undefined ? {} : { message: next });
+    }
+    deps.scopes.recordWrite(scope);
+    deps.log.info(`standing-discard-${action}`, { scope, policy: outcome.policy.id, grant: caller.grant.id });
+    return c.redirect(discardHref(scope), 303);
+  };
+  app.post(`${STANDING_PATH}/attest`, (c) => handle(c, "attest"));
+  app.post(`${STANDING_PATH}/:id/revoke`, (c) => handle(c, "revoke"));
 }
 
 /** The pages and the person's attestation, revocation and withdrawal (§17, D465). `quality`: the gate the classification reads. */
@@ -239,6 +309,9 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     if (!preview.ok) throw new ApiError(preview.error.status, preview.error.code);
     return send(c, draftPage(viewer(caller, deps), scope, preview.preview));
   });
+
+  // Before `/:id/:action`, which would read `standing` as a policy id.
+  registerStandingActions(app, deps);
 
   app.post(`${DISCARD_PAGE_PATH}/:id/:action`, async (c) => {
     const caller = callerOf(c);

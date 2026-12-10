@@ -46,7 +46,7 @@ import { agentEmailsOf } from "../../src/config/file.js";
 import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
-import { discardOps, rejudgeOps, sampleJudgeOps } from "../../src/main.js";
+import { discardOps, rejudgeOps, sampleJudgeOps, standingOps } from "../../src/main.js";
 import type { ExtractionModel } from "../../src/contracts/extraction.js";
 
 export const PUBLIC_URL = "https://groundnote.example.org";
@@ -188,6 +188,13 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
         agentEmails: agentEmailsOf(startup.config),
         sampleJudge: sampleJudgeOps(startup.config, now),
         discard: discardOps({
+          follow: () => ({ now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(startup.config) }),
+          lexical: DEFAULT_OPTIONS,
+          approval: startup.config.approval,
+          ops,
+          agentEmails: agentEmailsOf(startup.config),
+        }),
+        standing: standingOps({
           follow: () => ({ now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(startup.config) }),
           lexical: DEFAULT_OPTIONS,
           approval: startup.config.approval,

@@ -1,7 +1,7 @@
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
-import { intake } from "../../src/decision/policy/intake.js";
+import { intake, type IntakeContext } from "../../src/decision/policy/intake.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -20,7 +20,8 @@ export const LINES = ["Die Schrauben kommen aus dem Lager Nord.", "Die Dübel ko
 export const ANNA = ["person:1", "anna@example.org"] as const;
 export const MANUAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
 
-export function file(db: Db, line: string, kind = "rule", quote = line): string {
+/** One proposal by intake; `extra` adds to the intake context (e.g. the standing writer, S6). */
+export function file(db: Db, line: string, kind = "rule", quote = line, extra: Partial<IntakeContext> = {}): string {
   const result = intake(
     db,
     ProposalRequest.parse({
@@ -47,10 +48,12 @@ export function file(db: Db, line: string, kind = "rule", quote = line): string 
       release: undefined,
       agentEmails: new Set<string>(),
       log: jsonLogger(() => undefined, () => NOW),
+      ...extra,
     },
   );
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
-  const id = /^[a-z]+\/(.+)@1$/.exec(result.created.ref)?.[1];
+  // A proposal the standing policy discarded at intake answers with its rejected version (S4).
+  const id = /^[a-z]+\/(.+)@\d+$/.exec(result.created.ref)?.[1];
   if (id === undefined) throw new Error(`unexpected ref ${result.created.ref}`);
   return id;
 }

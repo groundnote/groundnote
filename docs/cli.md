@@ -93,6 +93,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `approval rejudge` | `POST /ops/approval/:scope/rejudge` | ops token | ops |
 | `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
 | `approval discard-policy draft\|withdraw\|list\|attest\|revoke\|apply` | `/ops/approval/:scope/discard-policies…` (D465) | ops token | ops |
+| `approval standing-discard list\|attest\|revoke` | `/ops/approval/:scope/standing-discard…` (D480) | ops token | ops |
 | `approval sample judge-status` | `GET /ops/approval/:scope/sample/judge` (D491) | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
@@ -473,6 +474,34 @@ original a person took since (`<scope>: <n> rejected behind an original that no 
 (P-10702), no warning. `groundnote status --json` carries the same as `scopes[].standing_discards`: per policy `id`,
 `state`, `hits`, `discarded`, `by_day` (seven entries `{ day, discarded }`, today last), `attester_active`, `halted`;
 per scope `behind_fallen` and `held_by_bound`.
+
+### `approval standing-discard`
+
+```
+groundnote approval standing-discard list <scope> [--json]
+groundnote approval standing-discard attest <scope> --as <email> --hit duplicate|volume [--hit …] [--json]
+groundnote approval standing-discard revoke <scope> <id> --as <email> [--json]
+```
+
+The standing discard policy (approval-modes.md §17.8, D480) through `/ops/approval/:scope/standing-discard`. Once
+attested it rejects every held proposal, now and later, that matches a hit: `duplicate` (the same statement as a
+confirmed rule or an older open proposal, which stays) or `volume` (held first by `volume`, on a source its own feeder
+filled beyond the bound); it never adopts. `list` names each policy, its hits, attester, times and rejections per hit.
+`attest` first runs the dry run of `approval rerun` over every page and shows per hit how many it would reject now,
+then asks you to type the scope; at most one policy is active per scope (`already-active`), a hit is required
+(`no-hits`). `revoke <id>` stops the next rejection; what it rejected stays. Only the operator runs `attest` and
+`revoke`, in person at their own terminal: stdin, stdout and stderr must be a terminal, also with `--json` (exit 64
+`attest-needs-terminal`, `revoke-needs-terminal`); `--as` names your own person grant with `decide` in the scope, an
+agent's e-mail is refused (`not-a-person`), a grant that does not decide there too (`not-a-decider`). The approval page
+`/approval/discard-policies?scope=<scope>` offers the same attestation and revocation. Example:
+
+```
+$ groundnote approval standing-discard attest acme --as anna@example.org --hit duplicate
+dry run over 640 open proposals, nothing stored
+it would reject 5 now as duplicate, and every later one that matches, each in your name
+type the scope acme to attest a standing discard policy for duplicate as anna@example.org: acme
+attested standing policy 1 (active): duplicate, attested by anna@example.org at 2026-12-10T09:00:00.000Z; rejected duplicate 0
+```
 
 ### `entity …`
 

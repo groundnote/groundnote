@@ -18,7 +18,7 @@ import type { SampleJudgeStatus } from "../contracts/sample-judge.js";
 import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
 import { discardPolicies } from "../trust/discard.js";
 import { DiscardApplyRequest, DiscardAttestRequest, DiscardFilter, DiscardRevokeRequest, type DiscardApplyAnswer, type DiscardPolicyState } from "../trust/discard-schemas.js";
-import { DISCARD_DAILY_LIMIT, discardRejectionsToday, rejectedBehindFallen, standingDiscardsByDay, standingPolicies } from "../trust/standing-discard.js";
+import { DISCARD_DAILY_LIMIT, discardRejectionsToday, rejectedBehindFallen, standingDiscardsByDay, standingPolicies, StandingAttestRequest, StandingRevokeRequest, type StandingDiscardList, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -146,7 +146,19 @@ export interface OpsDeps {
     sampleJudge: { enabled: (scope: string) => boolean; status: (db: Db, scope: string) => SampleJudgeStatus };
     /** The discard policy of one open scope (approval-modes.md §17, D465): `src/decision/discard-attest.ts` and `discard-apply.ts`. */
     discard: DiscardOps;
+    /** The standing discard policy of one open scope (approval-modes.md §17.8, D480): `src/decision/standing-discard.ts`. */
+    standing: StandingOps;
   };
+}
+
+/** A writer's answer; the type is restated here so the ops app never imports the writer (AT2c). */
+type StandingPolicyOutcome = { ok: true; policy: StandingDiscardState } | { ok: false; error: { status: 400 | 403 | 404 | 409; code: string } };
+
+/** The person's writers of the standing discard policy behind `/ops/approval/:scope/standing-discard` (D480, S6). */
+export interface StandingOps {
+  /** The one entry every person channel calls (`attestStandingDiscard`), with the right to decide read at the call (P-10574). */
+  attest: (db: Db, scope: string, person: PolicyPerson, request: { scope: string; hits: readonly StandingHit[] }) => StandingPolicyOutcome;
+  revoke: (db: Db, person: PolicyPerson, id: number) => StandingPolicyOutcome;
 }
 
 /** The writers and readers of the discard policy behind `/ops/approval/:scope/discard-policies` (D465). */
@@ -1086,6 +1098,69 @@ function registerDiscard(app: Hono, deps: OpsDeps): void {
   app.post(`${base}/:id/revoke`, (c) => discardPersonAction(c, deps, "revoke"));
 }
 
+type StandingRequest =
+  | { ok: true; as: string; policy: number | null; write: (db: Db, scope: string, person: PolicyPerson) => StandingPolicyOutcome }
+  | { ok: false; response: Response };
+
+/** The validated body (and for a revocation the policy id) of a standing action, bound to its writer. */
+async function standingRequest(c: Context, deps: OpsDeps, action: "attest" | "revoke"): Promise<StandingRequest> {
+  const body = await readJson(c);
+  const invalid = (issues: unknown[]): StandingRequest => ({ ok: false, response: fail(400, "validation-failed", { issues }) });
+  if (action === "attest") {
+    const attest = body.ok ? StandingAttestRequest.safeParse(body.value) : undefined;
+    if (!attest?.success) return invalid(attest?.error.issues ?? []);
+    const { as, scope, hits } = attest.data;
+    return { ok: true, as, policy: null, write: (db, on, person) => deps.trust.standing.attest(db, on, person, { scope, hits }) };
+  }
+  const id = PolicyIdParam.safeParse(c.req.param("id"));
+  if (!id.success) return { ok: false, response: fail(400, "validation-failed", { message: "invalid policy id" }) };
+  const revoke = body.ok ? StandingRevokeRequest.safeParse(body.value) : undefined;
+  if (!revoke?.success) return invalid(revoke?.error.issues ?? []);
+  return { ok: true, as: revoke.data.as, policy: id.data, write: (db, _, person) => deps.trust.standing.revoke(db, person, id.data) };
+}
+
+/**
+ * The attestation and the revocation of the standing discard policy (D480, S6), refused and logged as the D465 ones:
+ * `as` names a person grant with `decide` in the scope; the writer checks the person, the right to decide (P-10574), the
+ * typed scope and the hits. The CLI asks for them at a terminal with the scope typed again.
+ */
+async function standingPersonAction(c: Context, deps: OpsDeps, action: "attest" | "revoke"): Promise<Response> {
+  const request = await standingRequest(c, deps, action);
+  if (!request.ok) return request.response;
+  const { as, policy, write } = request;
+  const scope = ScopeName.safeParse(c.req.param("scope"));
+  if (!scope.success || !deps.scopes.exists(scope.data)) return fail(400, "scope-unknown");
+  const named = attestingGrant(deps, as, scope.data);
+  if (!named.ok) {
+    deps.log.warn(`standing-discard-${action}-refused`, { scope: scope.data, policy, code: named.code });
+    return fail(named.status, named.code);
+  }
+  const opened = openKnown(deps, scope.data);
+  if (!opened.ok) return opened.response;
+  const person: PolicyPerson = { grantId: named.grant.id, identity: named.grant.identity, agentEmails: new Set([...deps.trust.agentEmails, ...deps.trust.agentApplicationEmails]), via: "cli" };
+  const outcome = write(opened.db, opened.scope, person);
+  if (!outcome.ok) {
+    deps.log.info(`standing-discard-${action}-refused`, { scope: opened.scope, policy, code: outcome.error.code });
+    return fail(outcome.error.status, outcome.error.code);
+  }
+  deps.scopes.recordWrite(opened.scope);
+  deps.log.info(`standing-discard-${action}`, { scope: opened.scope, policy: outcome.policy.id, grant: named.grant.id });
+  return c.json(outcome.policy, 200);
+}
+
+/** The standing discard policy (approval-modes.md §17.8, D480, S6): the list needs ops access only; attest and revoke a person. */
+function registerStanding(app: Hono, deps: OpsDeps): void {
+  const base = "/ops/approval/:scope/standing-discard";
+  app.get(base, (c) => {
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    const list: StandingDiscardList = { scope: opened.scope, policies: standingPolicies(opened.db) };
+    return c.json(list, 200);
+  });
+  app.post(`${base}/attest`, (c) => standingPersonAction(c, deps, "attest"));
+  app.post(`${base}/:id/revoke`, (c) => standingPersonAction(c, deps, "revoke"));
+}
+
 export function createOpsApp(deps: OpsDeps): Hono {
   const app = new Hono();
   const expected = digest(deps.token);
@@ -1113,6 +1188,7 @@ export function createOpsApp(deps: OpsDeps): Hono {
   registerKeyholders(app, deps);
   registerTrust(app, deps);
   registerDiscard(app, deps);
+  registerStanding(app, deps);
 
   app.notFound(() => fail(404, "not-found"));
   app.onError((error) => {

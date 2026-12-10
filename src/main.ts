@@ -21,9 +21,9 @@ import { drawSample, releaseBrake } from "./decision/policy/sample.js";
 import { judgeStatus } from "./decision/policy/sample-judge.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
 import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
-import { standingCallDiscarder, standingDiscarder, type StandingDiscardContext } from "./decision/standing-discard.js";
+import { attestStandingDiscard, revokeStandingDiscard, standingCallDiscarder, standingDiscarder, type StandingDiscardContext } from "./decision/standing-discard.js";
 import { personStillDecides } from "./auth/scope-check.js";
-import type { DiscardOps, OpsDeps } from "./ops/app.js";
+import type { DiscardOps, OpsDeps, StandingOps } from "./ops/app.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
@@ -205,6 +205,20 @@ export function discardOps(wiring: DiscardWiring): DiscardOps {
     attest: (db, scope, person, request) => attestDiscardPolicy(db, scope, person, request, wiring.follow()),
     revoke: (db, person, id) => revokeDiscardPolicy(db, person, id, wiring.follow().now),
     apply: (db, scope, request) => applyDiscardPolicies(db, scope, discardContext(wiring, scope), { ...request, startedBy: "ops" }),
+  };
+}
+
+/**
+ * The standing discard policy behind the ops routes (approval-modes.md §17.8, D480, S6): the person's attestation, with
+ * the test each discard repeats (P-10574), and the revocation.
+ */
+export function standingOps(wiring: DiscardWiring): StandingOps {
+  return {
+    attest: (db, scope, person, request) => {
+      const now = wiring.follow().now;
+      return attestStandingDiscard(db, scope, person, request, { now, decides: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, now, wiring.agentEmails) });
+    },
+    revoke: (db, person, id) => revokeStandingDiscard(db, person, id, wiring.follow().now),
   };
 }
 
@@ -468,6 +482,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         releaseBrake,
         agentEmails: agentEmailsOf(config),
         discard: discardOps(discardWiring),
+        standing: standingOps(discardWiring),
         sampleJudge: sampleJudgeOps(config, now),
       },
       memory: memoryOps({

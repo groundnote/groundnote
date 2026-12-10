@@ -48,6 +48,11 @@ export type ErrorCode =
   | "match-changed"
   | "withdrawn"
   | "too-many-drafts"
+  // The standing discard policy (approval-modes.md §17.8, D480), on the approval page.
+  | "no-hits"
+  | "not-a-decider"
+  | "scope-mismatch"
+  | "already-active"
   | "predecessor-not-confirmed"
   | "source-conflict"
   | "source-control-char"

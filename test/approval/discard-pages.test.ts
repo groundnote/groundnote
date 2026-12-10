@@ -51,6 +51,9 @@ const csrfOf = (s: Setup, email = ANNA) => csrfToken(String(s.f.env.GROUNDNOTE_S
 const FILTER = DiscardFilter.parse({ exception: "volume", source_kind: "mail" });
 /** The hash of the empty set the dry run of an empty scope shows. */
 const EMPTY = matchHash("acme", []);
+/** The opening tags of the standing section's forms (D480, S6). */
+const ATTEST_FORM = '<form method="post" action="/approval/discard-policies/standing/attest" class="standing-attest">';
+const revokeForm = (id: number): string => `<form method="post" action="/approval/discard-policies/standing/${String(id)}/revoke">`;
 
 function drafted(db: Db): DiscardPolicyState {
   const outcome = draftDiscardPolicy(db, "acme", FILTER, NOW);
@@ -94,7 +97,7 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(s.acme.prepare("SELECT revoked_by_identity, via FROM discard_policy_revocation").get()).toEqual({ revoked_by_identity: ANNA, via: "approval" });
     const revoked = await (await s.get("/approval/discard-policies?scope=acme")).text();
     expect(revoked).toContain("<dt>State</dt><dd>Revoked <time");
-    expect(revoked).not.toContain('<div class="acts">');
+    expect(revoked.slice(0, revoked.indexOf('<section class="standing">'))).not.toContain('<div class="acts">');
   });
 
   it("withdraws a draft with CSRF and decide only; an attested one stays", async () => {
@@ -136,17 +139,18 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(page).toContain("A discard policy the person attested");
   });
 
-  it("shows the standing section read only and short while no standing policy exists (D480, S5)", async () => {
+  it("shows the standing section short, with the attest form alone, while no standing policy exists (D480, S5, S6)", async () => {
     const s = await setup();
     const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
     const standing = page.slice(page.indexOf("<h2>Standing policies</h2>"));
     expect(standing).toContain('<p class="empty">No standing policy.</p>');
     expect(standing).not.toContain("Fallen originals");
-    expect(standing).not.toContain("<form");
-    expect(formsBesidesSignOut(page)).toEqual([]);
+    expect(formsBesidesSignOut(page)).toEqual([ATTEST_FORM]);
+    expect(standing).toContain('<fieldset><legend>Hits</legend><label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate</label><label class="check"><input type="checkbox" name="hits" value="volume"> volume</label></fieldset>');
+    expect(standing).toContain('<label for="typed-scope">Confirm scope</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
   });
 
-  it("lists a standing policy with its days, and the fallen original with the rules rejected behind it, escaped and without a form (D480, S5)", async () => {
+  it("lists a standing policy with its days, and the fallen original with the rules rejected behind it, escaped, with its revoke form and no attest form (D480, S5, S6)", async () => {
     const s = await setup();
     const ids = seed(s.acme);
     const marked = file(s.acme, 'Die <b>Kabel</b> & "Lampen" kommen aus dem Lager Ost.', "rule", LINES[2]);
@@ -168,8 +172,7 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(standing).toContain(`<a href="/approval/rules/${ids[1] ?? ""}">${LINES[1] ?? ""}</a>`);
     expect(standing).toContain(`<a href="/approval/rules/${marked}">Die &lt;b&gt;Kabel&lt;/b&gt; &amp; &quot;Lampen&quot; kommen aus dem Lager Ost.</a>`);
     expect(standing).not.toContain("<b>Kabel</b>");
-    expect(standing).not.toContain("<form");
-    expect(formsBesidesSignOut(page)).toEqual([]);
+    expect(formsBesidesSignOut(page)).toEqual([revokeForm(policy)]);
   });
 
   it("pages the fallen originals by links, refuses a page outside 1 to the cap's last with 400 (P-10771)", async () => {
@@ -190,7 +193,7 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(second.match(/Rejected behind it: 1</g)).toHaveLength(1);
     expect(second).toContain(`<a href="/approval/rules/${originals.at(-1) ?? ""}">`);
     expect(second).toContain('<p class="meta pages">Page 2 <a href="/approval/discard-policies?scope=acme&amp;page=1">Previous</a></p>');
-    expect(formsBesidesSignOut(second)).toEqual([]);
+    expect(formsBesidesSignOut(second)).toEqual([revokeForm(policy)]);
     for (const page of ["0", "-1", "x", "1.5", "01", String(FALLEN_LAST_PAGE + 1)]) {
       expect((await s.get(`/approval/discard-policies?scope=acme&page=${page}`)).status).toBe(400);
     }
@@ -257,7 +260,69 @@ describe("/approval/discard-policies (§17, D465)", () => {
   });
 });
 
-/** Every form of a page but the layout's sign-out: without a set-bound policy the page has none, the standing section adds none (S5 reads only). */
+describe("/approval/discard-policies: the standing policy's attestation and revocation (D480, S6)", () => {
+  const ATTEST = "/approval/discard-policies/standing/attest";
+
+  it("attests with CSRF, decide, the hits and the scope typed again, as the person on the page; refuses each way else", async () => {
+    const s = await setup();
+    const fields = { scope: "acme", typed_scope: "acme", hits: "duplicate" };
+    expect((await s.post(ATTEST, fields)).status).toBe(403);
+    expect((await s.post(ATTEST, { ...fields, csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
+    expect((await s.post(ATTEST, { ...fields, csrf: csrfOf(s) }, { origin: "https://evil.example.org" })).status).toBe(403);
+    expect((await s.post(ATTEST, { ...fields, hits: "adopt", csrf: csrfOf(s) })).status).toBe(400);
+    const none = await s.post(ATTEST, { scope: "acme", typed_scope: "acme", csrf: csrfOf(s) });
+    expect(none.status).toBe(400);
+    expect(await none.text()).toContain("Choose at least one hit.");
+    const mismatch = await s.post(ATTEST, { ...fields, typed_scope: "beta", csrf: csrfOf(s) });
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.text()).toContain("Confirm scope does not match. Type the scope again.");
+    expect(s.acme.prepare("SELECT count(*) FROM standing_discard_policy").pluck().get()).toBe(0);
+    const body = new URLSearchParams([["scope", "acme"], ["typed_scope", " acme "], ["hits", "volume"], ["hits", "duplicate"], ["csrf", csrfOf(s)]]);
+    const jwt = await s.f.sign({ email: ANNA }, { aud: AUD.approval });
+    const attested = await s.f.app.request(ATTEST, { method: "POST", headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL }, body: body.toString() });
+    expect(attested.status).toBe(303);
+    expect(attested.headers.get("location")).toBe("/approval/discard-policies?scope=acme");
+    expect(s.acme.prepare("SELECT hits, attested_by_identity, via FROM standing_discard_policy").get()).toEqual({ hits: "duplicate+volume", attested_by_identity: ANNA, via: "approval" });
+    const again = await s.post(ATTEST, { ...fields, csrf: csrfOf(s) });
+    expect(again.status).toBe(409);
+    expect(await again.text()).toContain("Revoke it first.");
+    const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(formsBesidesSignOut(page)).toEqual([revokeForm(1)]);
+    expect(page).toContain("<dt>Hits</dt><dd>duplicate, volume</dd>");
+  });
+
+  it("revokes with CSRF and decide only; a revoked policy shows the attest form again", async () => {
+    const s = await setup();
+    const policy = attest(s.acme, "duplicate");
+    const path = `/approval/discard-policies/standing/${String(policy)}/revoke`;
+    expect((await s.post(path, { scope: "acme" })).status).toBe(403);
+    expect((await s.post(path, { scope: "acme", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
+    expect((await s.post("/approval/discard-policies/standing/77/revoke", { scope: "acme", csrf: csrfOf(s) })).status).toBe(404);
+    expect((await s.post("/approval/discard-policies/standing/x/revoke", { scope: "acme", csrf: csrfOf(s) })).status).toBe(400);
+    expect((await s.post(path, { scope: "acme", csrf: csrfOf(s) })).status).toBe(303);
+    expect(s.acme.prepare("SELECT revoked_by_identity, via FROM standing_discard_revocation").get()).toEqual({ revoked_by_identity: ANNA, via: "approval" });
+    const twice = await s.post(path, { scope: "acme", csrf: csrfOf(s) });
+    expect(twice.status).toBe(409);
+    expect(await twice.text()).toContain("Already revoked.");
+    expect(formsBesidesSignOut(await (await s.get("/approval/discard-policies?scope=acme")).text())).toEqual([ATTEST_FORM]);
+  });
+
+  it("counts the standing writes against decisions_per_minute", async () => {
+    const f = await accessApp(["acme"], { config: { limits: { decisions_per_minute: 2 } } });
+    fixtures.push(f);
+    f.person(ANNA, ["acme"], ["read", "decide"]);
+    const post = async (path: string): Promise<number> => {
+      const headers = { "cf-access-jwt-assertion": await f.sign({ email: ANNA }, { aud: AUD.approval }), "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL };
+      const body = new URLSearchParams({ scope: "acme", csrf: csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), ANNA) }).toString();
+      return (await f.app.request(path, { method: "POST", headers, body })).status;
+    };
+    expect(await post("/approval/discard-policies/standing/77/revoke")).toBe(404);
+    expect(await post(ATTEST)).toBe(400);
+    expect(await post("/approval/discard-policies/standing/77/revoke")).toBe(429);
+  });
+});
+
+/** Every form of a page but the layout's sign-out: without a set-bound policy only the standing section's attest or revoke form (S6). */
 function formsBesidesSignOut(page: string): string[] {
   return (page.match(/<form\b[^>]*>/g) ?? []).filter((form) => !form.includes('action="/approval/logout"'));
 }
