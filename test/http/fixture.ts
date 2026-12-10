@@ -91,6 +91,8 @@ export interface FixtureOptions {
   discard?: StandingCallDiscard;
   /** The cap of the standing policy's count on the approval page (D480 S6); `DISCARD_COUNT_MAX` unless set. */
   standingCountMax?: number;
+  /** Wraps the standing count, e.g. a spy that counts its calls; the real one is handed in. */
+  wrapStandingDryRun?: (real: StandingDryRun) => StandingDryRun;
 }
 
 /** The count `src/main.ts` hands the approval page, on the test app's settings and memory runtime. */
@@ -183,7 +185,7 @@ function build(
     config,
     feederSecrets: secrets,
     memory,
-    standingDryRun: testStandingDryRun(config, memory, now, log, options.standingCountMax),
+    standingDryRun: (options.wrapStandingDryRun ?? ((real: StandingDryRun) => real))(testStandingDryRun(config, memory, now, log, options.standingCountMax)),
     feederCounters: new FeederCounters(now, log),
     ops: stores.ops,
     scopes: stores.scopes,

@@ -183,13 +183,13 @@ function pageLinks(base: string, page: number, total: number): Html {
 }
 
 /**
- * The standing policies with their revocation, while none is active the link to the attestation and its dry run (the
- * list computes none, as for a set-bound draft), and the fallen originals.
+ * The standing policies with their revocation, while none is active and the viewer decides in the scope the link to the
+ * attestation and its dry run (the list computes none, as for a set-bound draft), and the fallen originals.
  */
-function standingSection(viewer: Viewer, scope: string, view: StandingView): Html {
+function standingSection(viewer: Viewer, scope: string, view: StandingView, decides: boolean): Html {
   const list = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list policies">${view.policies.map((p) => standingItem(viewer, scope, p, view.byDay.get(p.id) ?? []))}</ul>`;
   const attest = html`<div class="acts"><a href="${STANDING_PATH}?scope=${encodeURIComponent(scope)}">Compute its dry run</a></div>`;
-  const policies = view.policies.some((p) => p.revoked_at === null) ? list : html`${list}${attest}`;
+  const policies = !decides || view.policies.some((p) => p.revoked_at === null) ? list : html`${list}${attest}`;
   const fallen = view.fallen.fallen.map((f) => {
     const more = f.behind - f.rejected.length;
     return html`<li>${ruleLink(f.original, view.statements)}<p class="meta">Rejected behind it: ${f.behind}</p><ul class="behind">${f.rejected.map((id) => html`<li>${ruleLink(id, view.statements)}</li>`)}${more > 0 ? html`<li><a href="${fallenHref(scope, f.original)}">${more} more</a></li>` : ""}</ul></li>`;
@@ -200,11 +200,11 @@ function standingSection(viewer: Viewer, scope: string, view: StandingView): Htm
   }</section>`;
 }
 
-function listPage(viewer: Viewer, scope: string, policies: readonly DiscardPolicyState[], standing: StandingView): Html {
+function listPage(viewer: Viewer, scope: string, policies: readonly DiscardPolicyState[], standing: StandingView, decides: boolean): Html {
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Discard policies of ${scope}` }])}
 <div class="claim"><h1>Discard policies of ${scope}</h1></div>
 ${policies.length === 0 ? html`<p class="empty">No discard policy in ${scope}.</p>` : html`<ul class="list policies">${policies.map((policy) => policyItem(viewer, scope, policy))}</ul>`}
-${standingSection(viewer, scope, standing)}`;
+${standingSection(viewer, scope, standing, decides)}`;
   return layout(`Discard policies of ${scope}`, viewer, body);
 }
 
@@ -298,7 +298,8 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     const db = checkAccess(caller, { operation: "list_proposals", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     logAccess([db], { caller, operation: "list_proposals", outcome: 200, crossScope: false, refs: [], at: deps.now() });
-    return send(c, listPage(viewer(caller, deps), scope, discardPolicies(db), standingView(db, deps.config.zone, deps.now(), page)));
+    const decides = caller.grant.rights.includes("decide") && caller.grant.scopes.includes(scope);
+    return send(c, listPage(viewer(caller, deps), scope, discardPolicies(db), standingView(db, deps.config.zone, deps.now(), page), decides));
   });
 
   app.get(`${DISCARD_PAGE_PATH}/fallen/:rule`, (c) => {
@@ -315,17 +316,18 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     return send(c, fallenRulesPage(viewer(caller, deps), scope, original, behind, page, statementsOf(db, [original, ...behind.rejected])));
   });
 
-  // Before `/:id`, which would read `standing` as a policy id. A read of the right `read` under `requests_per_minute`, as a
-  // draft's dry run (#432 R3); the count reads at most DISCARD_COUNT_MAX open proposals.
+  // Before `/:id`, which would read `standing` as a policy id. Only the right `decide` opens it: only a person who decides
+  // may attest (P-10574), so only they need the count, which reads up to DISCARD_COUNT_MAX open proposals (10 to 12 s
+  // measured at 5000); a grant with `read` alone is refused before any dry run, as on the page's other decide paths.
   app.get(STANDING_PATH, (c) => {
     const caller = callerOf(c);
     const query = PageQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);
     const { scope } = query.data;
-    const db = checkAccess(caller, { operation: "list_proposals", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
+    const db = checkAccess(caller, { operation: "decide", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const active = standingPolicies(db).some((p) => p.revoked_at === null);
-    logAccess([db], { caller, operation: "list_proposals", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
+    logAccess([db], { caller, operation: "decide", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
     if (active) throw new ApiError(409, "already-active", { message: ALREADY_ACTIVE });
     return send(c, standingAttestPage(viewer(caller, deps), scope, deps.standingDryRun(db, scope)));
   });

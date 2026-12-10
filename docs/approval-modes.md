@@ -1251,6 +1251,9 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `/approval/discard-policies/standing`, which computes the dry run on request as a set-bound draft's page (#432 R3) and
    shows per hit what it would reject now beside the form (hits, the scope typed again; CSRF and `decide`); the read
    stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then shows each count as „at least“.
+   Only the right `decide` in the scope opens it and sees the link (else 403 as the page's other decide paths, before
+   any dry run): only a person who decides may attest (P-10574), and the count costs 10.4 to 12.2 s at 5000 read
+   (measured on 6005 open proposals).
    Refused: no hit (`400 no-hits`), an agent's or a service grant
    (`403 not-a-person`), a person whose grant does not decide in the scope at the call (`403 not-a-decider`, P-10574: the
    test each discard repeats as `attester-inactive`, so such a policy would never discard and still block the real

@@ -206,7 +206,8 @@ must equal main's 0068 text apart from its `WHEN`.
   `/approval/discard-policies/standing`, which runs the same dry run on the request, stopped after `DISCARD_COUNT_MAX`
   (5000) open proposals, and shows each count as „at least“ at the cap; `src/main.ts` hands it in
   (`AppDeps.standingDryRun`), since the approval rerun stays out of `src/http` (AT2c). Measured on 6005 open
-  proposals: 10.4 to 12.2 s a request. Ops answers restate the writer's outcome type, so `src/ops/app.ts` does not import the writer.
+  proposals: 10.4 to 12.2 s a request, so only the right `decide` opens the page and sees its link (a grant with
+  `read` alone gets 403 before any dry run): only a person who decides may attest (P-10574). Ops answers restate the writer's outcome type, so `src/ops/app.ts` does not import the writer.
 
 ### Possible follow-up S7 (not in A-733)
 

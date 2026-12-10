@@ -148,6 +148,33 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(formsBesidesSignOut(page)).toEqual([]);
   });
 
+  it("opens the standing dry run only with decide: read alone gets no link and a 403, and no dry run runs (A-9266)", async () => {
+    const calls: string[] = [];
+    const f = await accessApp(["acme"], { wrapStandingDryRun: (real) => (db, scope) => {
+      calls.push(scope);
+      return real(db, scope);
+    } });
+    fixtures.push(f);
+    f.person(ANNA, ["acme"], ["read", "decide"]);
+    f.person(BEN, ["acme"], ["read"]);
+    const get = async (path: string, email: string): Promise<Response> => f.app.request(path, { headers: { "cf-access-jwt-assertion": await f.sign({ email }, { aud: AUD.approval }) } });
+    const list = await (await get("/approval/discard-policies?scope=acme", BEN)).text();
+    expect(list).toContain('<p class="empty">No standing policy.</p>');
+    expect(list).not.toContain("/approval/discard-policies/standing");
+    const refused = await get("/approval/discard-policies/standing?scope=acme", BEN);
+    expect(refused.status).toBe(403);
+    expect(calls).toEqual([]);
+    // The same answer as the page's other decide paths for a grant with read alone.
+    const revoke = await f.app.request("/approval/discard-policies/standing/1/revoke", {
+      method: "POST",
+      headers: { "cf-access-jwt-assertion": await f.sign({ email: BEN }, { aud: AUD.approval }), "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL },
+      body: new URLSearchParams({ scope: "acme", csrf: csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), BEN) }).toString(),
+    });
+    expect(revoke.status).toBe(refused.status);
+    expect((await get("/approval/discard-policies/standing?scope=acme", ANNA)).status).toBe(200);
+    expect(calls).toEqual(["acme"]);
+  });
+
   it("lists a standing policy with its days, and the fallen original with the rules rejected behind it, escaped, with its revoke form and no attest form (D480, S5, S6)", async () => {
     const s = await setup();
     const ids = seed(s.acme);
