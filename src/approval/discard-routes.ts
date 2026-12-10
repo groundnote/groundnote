@@ -54,9 +54,19 @@ const PolicyId = z.string().regex(/^[1-9][0-9]{0,15}$/, "invalid policy id").tra
 const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const Count = z.string().regex(/^(?:0|[1-9][0-9]{0,8})$/).transform(Number);
 const ACTIONS = { attest: ["scope", "policy_sha256", "dry_run_count", "match_sha256"], revoke: ["scope"], withdraw: ["scope"] } as const;
-const STANDING_ACTIONS = { attest: ["scope", "typed_scope", "hits"], revoke: ["scope"] } as const;
+const STANDING_ACTIONS = { attest: ["scope", "typed_scope", "hits", "volume"], revoke: ["scope"] } as const;
 /** A hit of the attest form; an empty choice reaches the writer, which answers `400 no-hits`. */
 const Hit = z.enum(STANDING_HITS);
+/** The form's one choice for `volume` (D10): none, `volume` or `volume-any`. */
+const VOLUME_NONE = "none";
+const VolumeChoice = z.enum([VOLUME_NONE, "volume", "volume-any"]);
+
+/** The hits a sent form names: the boxes, and the `volume` choice unless none; a forged pair still reaches the writer. */
+function formHits(fields: Record<string, string[]>): StandingHit[] {
+  const hits = (fields.hits ?? []).map((hit) => parsed(Hit, hit));
+  const volume = fields.volume === undefined ? VOLUME_NONE : parsed(VolumeChoice, once(fields, "volume"));
+  return volume === VOLUME_NONE ? hits : [...hits, volume];
+}
 const TypedScope = z.string().max(64);
 
 export function discardHref(scope: string): string {
@@ -162,14 +172,18 @@ function hitCount(count: StandingCount, hit: StandingHit): Html {
 
 /**
  * The attestation of a standing policy (D480, S6) on its own page, as a set-bound draft's (#432 R3): per hit what the dry
- * run would reject now, the hits and the scope typed again.
+ * run would reject now, the hits and the scope typed again. `volume` and `volume-any` exclude each other (E-083), so the
+ * form offers them as one choice (field `volume`, D10); the writer still refuses both together (`hits-conflict`).
  */
 function standingAttestPage(viewer: Viewer, scope: string, count: StandingCount): Html {
   const read = count.capped ? `first ${String(count.examined)}` : String(count.examined);
+  const volume = (value: string, label: string, hit: StandingHit | null): Html =>
+    html`<label class="check"><input type="radio" name="volume" value="${value}"${hit === null ? html` checked` : ""}> ${label}${hit === null ? "" : html` <span class="meta">${hitCount(count, hit)}</span>`}</label>`;
   const body = html`${crumbs([{ href: discardHref(scope), text: `Discard policies of ${scope}` }, { href: null, text: "Standing policy" }])}
 <div class="claim"><h1>Standing policy of ${scope}</h1><p class="meta">Dry run over ${read} open proposals</p></div>
 <form method="post" action="${STANDING_PATH}/attest" class="standing-attest">${hiddenFields(viewer, scope, {})}
-<fieldset><legend>Hits</legend>${STANDING_HITS.map((hit) => html`<label class="check"><input type="checkbox" name="hits" value="${hit}"> ${hit} <span class="meta">${hitCount(count, hit)}</span></label>`)}</fieldset>
+<fieldset><legend>Hits</legend><label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">${hitCount(count, "duplicate")}</span></label></fieldset>
+<fieldset><legend>volume</legend>${volume(VOLUME_NONE, "none", null)}${volume("volume", "first exception", "volume")}${volume("volume-any", "any place", "volume-any")}</fieldset>
 <label for="typed-scope">Type ${scope} to confirm</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>
 <div class="acts"><button type="submit">Attest standing policy for ${scope}</button></div></form>`;
   return layout(`Standing policy of ${scope}`, viewer, body);
@@ -256,7 +270,7 @@ function registerStandingActions(app: App, deps: RouteDeps): void {
     const now = deps.now();
     const outcome =
       id === null
-        ? attestStandingDiscard(db, scope, person, { scope: parsed(TypedScope, once(fields, "typed_scope")).trim(), hits: (fields.hits ?? []).map((hit) => parsed(Hit, hit)) }, {
+        ? attestStandingDiscard(db, scope, person, { scope: parsed(TypedScope, once(fields, "typed_scope")).trim(), hits: formHits(fields) }, {
             now,
             decides: (grant, on) => personStillDecides(deps.ops.listGrants(), grant, on, now, agentEmails),
           })

@@ -318,19 +318,24 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     const mismatch = await s.post(ATTEST, { ...fields, typed_scope: "beta", csrf: csrfOf(s) });
     expect(mismatch.status).toBe(409);
     expect(await mismatch.text()).toContain("<h1>The typed scope does not match</h1><p>Go back and type the scope exactly as shown.</p>");
+    // A forged form naming both volume and volume-any is still refused by the writer (D10, E-083).
+    const forged = await s.post(ATTEST, { ...fields, hits: "volume", volume: "volume-any", csrf: csrfOf(s) });
+    expect(forged.status).toBe(400);
+    expect(await forged.text()).toContain("<h1>volume and volume-any chosen together</h1>");
+    expect((await s.post(ATTEST, { ...fields, volume: "any", csrf: csrfOf(s) })).status).toBe(400);
     expect(s.acme.prepare("SELECT count(*) FROM standing_discard_policy").pluck().get()).toBe(0);
-    const body = new URLSearchParams([["scope", "acme"], ["typed_scope", " acme "], ["hits", "volume"], ["hits", "duplicate"], ["csrf", csrfOf(s)]]);
+    const body = new URLSearchParams([["scope", "acme"], ["typed_scope", " acme "], ["hits", "duplicate"], ["volume", "volume-any"], ["csrf", csrfOf(s)]]);
     const jwt = await s.f.sign({ email: ANNA }, { aud: AUD.approval });
     const attested = await s.f.app.request(ATTEST, { method: "POST", headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL }, body: body.toString() });
     expect(attested.status).toBe(303);
     expect(attested.headers.get("location")).toBe("/approval/discard-policies?scope=acme");
-    expect(s.acme.prepare("SELECT hits, attested_by_identity, via FROM standing_discard_policy").get()).toEqual({ hits: "duplicate+volume", attested_by_identity: ANNA, via: "approval" });
+    expect(s.acme.prepare("SELECT hits, volume_anywhere, attested_by_identity, via FROM standing_discard_policy").get()).toEqual({ hits: "duplicate+volume", volume_anywhere: 1, attested_by_identity: ANNA, via: "approval" });
     const again = await s.post(ATTEST, { ...fields, csrf: csrfOf(s) });
     expect(again.status).toBe(409);
     expect(await again.text()).toContain("<h1>A standing policy is already active</h1><p>Revoke it on the discard policies page first. Nothing was changed.</p>");
     const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
     expect(formsBesidesSignOut(page)).toEqual([revokeForm(1)]);
-    expect(page).toContain("<dt>Hits</dt><dd>duplicate, volume</dd>");
+    expect(page).toContain("<dt>Hits</dt><dd>duplicate, volume-any</dd>");
   });
 
   it("shows per hit what the dry run would reject now beside the attest form, the number of the approval rerun's dry run (Q2)", async () => {
@@ -344,8 +349,12 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(formsBesidesSignOut(page)).toEqual([ATTEST_FORM]);
     expect(page).toContain(`<p class="meta">Dry run over ${String(ids.length + 2)} open proposals</p>`);
     expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">rejects <strong class="count">2</strong> now</span></label>');
-    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume"> volume <span class="meta">rejects <strong class="count">0</strong> now</span></label>');
-    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume-any"> volume-any <span class="meta">rejects <strong class="count">0</strong> now</span></label>');
+    // D10: volume and volume-any are one choice, so the form cannot send both; only duplicate is a box.
+    expect(page).toContain(
+      '<fieldset><legend>volume</legend><label class="check"><input type="radio" name="volume" value="none" checked> none</label><label class="check"><input type="radio" name="volume" value="volume"> first exception <span class="meta">rejects <strong class="count">0</strong> now</span></label><label class="check"><input type="radio" name="volume" value="volume-any"> any place <span class="meta">rejects <strong class="count">0</strong> now</span></label></fieldset>',
+    );
+    expect(page.match(/<input type="checkbox"/g)).toHaveLength(1);
+    expect(page.match(/<input type="radio" name="volume"/g)).toHaveLength(3);
     expect(page).toContain('<label for="typed-scope">Type acme to confirm</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
     expect(page).toContain('<button type="submit">Attest standing policy for acme</button>');
     // The dry run stores nothing: the same page twice reads the same.
@@ -381,7 +390,8 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     // proposal is over the bound, so 165 of the first 200 count under `volume` (P-10643); the duplicate's original carries
     // `volume` itself and is no fit original.
     expect(page).toContain('duplicate <span class="meta">rejects at least <strong class="count">0</strong> now</span>');
-    expect(page).toContain('volume <span class="meta">rejects at least <strong class="count">165</strong> now</span>');
+    expect(page).toContain('first exception <span class="meta">rejects at least <strong class="count">165</strong> now</span>');
+    expect(page).toContain('any place <span class="meta">rejects at least <strong class="count">165</strong> now</span>');
   });
 
   it("revokes with CSRF and decide only; a revoked policy shows the form to the attestation again", async () => {
