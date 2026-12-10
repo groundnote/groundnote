@@ -134,16 +134,28 @@ describe("standing discard policy at intake (D480, S4)", () => {
     expect(db.prepare("SELECT hit, original_rule_id, via FROM standing_discard_rejection").all()).toEqual([{ hit: "duplicate", original_rule_id: original, via: "intake" }]);
   });
 
-  it("changes nothing without an active policy: the same answer and rows as without the writer", () => {
-    const db = scope();
-    const original = idOf(file(db).ref);
-    decide(db, original, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: { approval: MANUAL, scope: "acme", zone: "Europe/Berlin", log: jsonLogger(() => undefined, () => NOW) } });
-    const decisions = count(db, "decision");
-    const created = file(db, { discard: standingCallDiscarder(writer()) });
-    expect(created).toMatchObject({ status: "proposed", adoption: "review" });
-    expect(created.reasons).toContain("contradiction");
-    expect(count(db, "decision")).toBe(decisions);
-    expect(count(db, "standing_discard_rejection")).toBe(0);
+  it("changes nothing without an active policy: the same answer, log and rows as without the writer", () => {
+    // Every table of the scope file, `source_reading`, `decision` and the journal included, so a read the writer caches counts
+    // too; `schema_applied` alone holds the wall clock of the migrations.
+    const rows = (db: Db): Record<string, unknown[]> => {
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_applied' ORDER BY name").pluck().all() as string[];
+      return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM "${table}"`).all()]));
+    };
+    const run = (withWriter: boolean, confirmed: boolean): { created: ProposalCreated; logs: string[]; rows: Record<string, unknown[]> } => {
+      const db = scope();
+      const original = idOf(file(db).ref);
+      if (confirmed) confirm(db, original);
+      const logs: string[] = [];
+      const created = file(db, withWriter ? { discard: standingCallDiscarder(writer()) } : {}, logs);
+      return { created, logs, rows: rows(db) };
+    };
+    // A confirmed original needs no classification, an open one would (`source_reading`).
+    for (const confirmed of [true, false]) {
+      const written = run(true, confirmed);
+      expect(written.created, `confirmed: ${String(confirmed)}`).toMatchObject({ status: "proposed", adoption: "review" });
+      expect(written.created.reasons).toContain("contradiction");
+      expect(written, `confirmed: ${String(confirmed)}`).toEqual(run(false, confirmed));
+    }
   });
 
   it("leaves a grant's proposal without `read` held: `rejected` would tell it that a statement saying the same stands (AM14 (d))", () => {
