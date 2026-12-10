@@ -675,6 +675,15 @@ describe("the standing policy's own exclusions in the measurement (D480, S2)", (
     expect(countedWith(db, row(db, alone), MANUAL, volume).volume.excluded).toEqual({ "person-ask": 1 });
   });
 
+  it("volume names supersedes before kept-original where both hold, and counts the exclusion whether volume is first or not", () => {
+    const db = scope();
+    const alone = filed(db, { statement: "Nägel kommen aus dem Lager Süd." });
+    behind(db, alone, filed(db, { statement: "Nägel kommen aus dem Lager Süd." }));
+    const both = { ...row(db, alone), supersedes: "acme-r0001" };
+    expect(countedWith(db, both, MANUAL, { exceptions: ["volume"], patterns: [] }).volume).toEqual({ first: 0, any: 0, excluded: { supersedes: 1 } });
+    expect(countedWith(db, both, MANUAL, { exceptions: ["uncertain", "volume"], patterns: [] }).volume).toEqual({ first: 0, any: 0, excluded: { supersedes: 1 } });
+  });
+
   it("the schema takes the new keys", () => {
     expect(HeldDuplicates.safeParse({ ...noDuplicates(), excluded: { "same|pair": 1, "same|kept-original": 1 } }).success).toBe(true);
     expect(HeldDuplicates.safeParse({ ...noDuplicates(), excluded: { "similar|pair": 1 } }).success).toBe(false);
