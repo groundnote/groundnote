@@ -8,12 +8,12 @@ const Some = z.number().int().positive();
 /**
  * Why a held duplicate is out of the measurement's duplicates (D481): what its head is, and the first reason; `unchecked`
  * where `SAME_HEADS` left a head unread or `HEAD_CLASSIFICATIONS` one unclassified and no other was fit. The bound
- * `SIMILAR_CANDIDATES` is no reason here, it counts in `truncated`. `same|pair` and `same|kept-original` are the standing
- * policy's own (D480): only `same` is what it discards.
+ * `SIMILAR_CANDIDATES` is no reason here, it counts in `truncated`. `same|other-exception`, `same|pair` and
+ * `same|kept-original` are the standing policy's own (D480): only `same` is what it discards.
  */
 export const DUPLICATE_EXCLUSIONS = [
   "none|conflict-pattern", "none|no-original", "none|unread",
-  "same|commitment-due", "same|person-ask", "same|open-conflict", "same|pair", "same|foreign-original", "same|held-original", "same|kept-original", "same|unchecked",
+  "same|commitment-due", "same|person-ask", "same|open-conflict", "same|other-exception", "same|pair", "same|foreign-original", "same|held-original", "same|kept-original", "same|unchecked",
   "similar|commitment-due", "similar|person-ask", "similar|open-conflict", "similar|foreign-original", "similar|held-original", "similar|unchecked",
 ] as const;
 export type DuplicateExclusion = (typeof DUPLICATE_EXCLUSIONS)[number];

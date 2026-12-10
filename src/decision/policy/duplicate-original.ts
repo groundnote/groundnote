@@ -18,6 +18,11 @@ import { classifyRow, SOURCE_NOT_REDACTED, TRUST_RERUN_LIMIT, type PairReading }
  * discard policy (E-046) may drop, so the number a person reads before attesting is the number that goes. It decides
  * nothing and writes no decision; the classifications of open heads fill the reading cache (`source_reading`), which the
  * measurement rolls back.
+ *
+ * What it assumes of its caller, as the approval rerun does it: `row` is a proposal of `FOLLOWED` (`trust-refresh.ts`:
+ * open, never decided, not waiting for the judge), so a person's decision and the judge's wait are not read again here;
+ * and `volume` counts only as the first exception, which `volumeExclusion` leaves to the caller (E-046). A writer (S3, S4)
+ * hands in only such rows and checks the first exception itself.
  */
 
 /**
@@ -262,13 +267,21 @@ export function duplicateOriginal(db: Db, row: Head, classification: Classificat
 }
 
 /**
+ * The exceptions a duplicate the policy drops may be held by (§17.8 point 1): `contradiction` by `contra-duplicate`, and
+ * `volume`, the policy's other hit, which says only that one source gave many proposals and guards nothing the original
+ * lacks. Any other (`injection`, `payment`, `uncertain` …) is a doubt a person judges on this proposal itself.
+ */
+const DUPLICATE_HELD_BY: ReadonlySet<string> = new Set(["contradiction", "volume"]);
+
+/**
  * The first fit head, a confirmed one before an open one; else why not, `unchecked` before the rest: an unchecked head may
- * be fit. For `same` also the policy's own: a possible pair of `two-sources`, and a proposal others were rejected behind,
- * which only a confirmed rule may stand in for (§17.8).
+ * be fit. For `same` also the policy's own: an exception beyond {@link DUPLICATE_HELD_BY}, a possible pair of
+ * `two-sources`, and a proposal others were rejected behind, which only a confirmed rule may stand in for (§17.8).
  */
 function originalOf(db: Db, row: Head, classification: Classification, likeness: Likeness, { heads, unread }: Found, page: DuplicatePage): DuplicateOutcome {
   const kept = keptForPerson(db, row) ?? (hasOpenConflict(db, row.rule_id) ? "open-conflict" : null);
   if (kept !== null) return { excluded: `${likeness}|${kept}` };
+  if (likeness === "same" && classification.exceptions.some((e) => !DUPLICATE_HELD_BY.has(e))) return { excluded: "same|other-exception" };
   if (likeness === "same" && mayBePair(db, row, page)) return { excluded: "same|pair" };
   const confirmedOnly = likeness === "same" && isDiscardOriginal(db, row.rule_id);
   let first: Unfit | "kept-original" | null = unread ? "unchecked" : null;

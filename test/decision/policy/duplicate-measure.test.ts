@@ -664,6 +664,51 @@ describe("the standing policy's own exclusions in the measurement (D480, S2)", (
     expect(countedWith(db, row(db, second), MANUAL)).toEqual({ ...noDuplicates(), same: { confirmed: 1, open: 0 }, union: UNION });
   });
 
+  it.each(["injection", "payment", "uncertain", "external-sensitive"] as const)(
+    "same|other-exception: a duplicate also held by %s is no discard, beside volume it is; a similar one keeps its count",
+    (exception) => {
+      const db = scope();
+      filed(db);
+      const second = filed(db);
+      const held = (exceptions: Classification["exceptions"]) => ({ exceptions, patterns: ["contra-duplicate"] }) satisfies Partial<Classification>;
+      expect(countedWith(db, row(db, second), MANUAL, held(["contradiction", exception]))).toEqual({ ...noDuplicates(), excluded: { "same|other-exception": 1 } });
+      expect(countedWith(db, row(db, second), MANUAL, held(["contradiction", "volume"])).same).toEqual({ confirmed: 0, open: 1 });
+      expect(countedWith(db, row(db, second), MANUAL, held(["contradiction"])).same).toEqual({ confirmed: 0, open: 1 });
+
+      const like = scope();
+      filed(like);
+      const similar = filed(like, { expires_on: "2026-12-31" });
+      expect(countedWith(like, row(like, similar), MANUAL, held(["contradiction", exception])).similar).toEqual({ confirmed: 0, open: 1 });
+    },
+  );
+
+  it("a similar duplicate is never counted as same|pair or same|kept-original", () => {
+    const db = scope();
+    storeIn(db, "mail:<zweite@example.org>", "mail:<anderer-faden@example.org>");
+    filed(db, from("mail:<zweite@example.org>"));
+    // Another applies_when: the key of D437 (the ground's) is equal, sameStatementKey is not.
+    const reading = JSON.stringify({ context: null, questions: null, applies_when: { value: "Nur im Dezember.", origin: "person" } });
+    const similar = { ...row(db, filed(db)), reading };
+    const counted = { ...noDuplicates(), similar: { confirmed: 0, open: 1 }, union: { ...UNION, same_or_volume_first: 0, same_or_volume_any: 0 } };
+    expect(countedWith(db, similar, PAIRED)).toEqual(counted);
+
+    const kept = scope();
+    filed(kept);
+    const second = filed(kept, { expires_on: "2026-12-31" });
+    behind(kept, second, filed(kept, { expires_on: "2026-12-31" }));
+    expect(countedWith(kept, row(kept, second), MANUAL)).toEqual(counted);
+  });
+
+  it("same|pair comes before same|kept-original where both hold", () => {
+    const db = scope();
+    storeIn(db, "mail:<zweite@example.org>", "mail:<anderer-faden@example.org>");
+    filed(db, from("mail:<zweite@example.org>"));
+    const second = filed(db);
+    behind(db, second, filed(db));
+    expect(countedWith(db, row(db, second), MANUAL).excluded).toEqual({ "same|kept-original": 1 });
+    expect(countedWith(db, row(db, second), PAIRED).excluded).toEqual({ "same|pair": 1 });
+  });
+
   it("volume leaves out a proposal that replaces another and one others were rejected behind, as the first reason after a person's say", () => {
     const db = scope();
     const alone = filed(db, { statement: "Nägel kommen aus dem Lager Süd." });
@@ -685,8 +730,9 @@ describe("the standing policy's own exclusions in the measurement (D480, S2)", (
   });
 
   it("the schema takes the new keys", () => {
-    expect(HeldDuplicates.safeParse({ ...noDuplicates(), excluded: { "same|pair": 1, "same|kept-original": 1 } }).success).toBe(true);
+    expect(HeldDuplicates.safeParse({ ...noDuplicates(), excluded: { "same|other-exception": 1, "same|pair": 1, "same|kept-original": 1 } }).success).toBe(true);
     expect(HeldDuplicates.safeParse({ ...noDuplicates(), excluded: { "similar|pair": 1 } }).success).toBe(false);
+    expect(HeldDuplicates.safeParse({ ...noDuplicates(), excluded: { "similar|other-exception": 1 } }).success).toBe(false);
     expect(HeldDuplicates.safeParse({ ...noDuplicates(), volume: { first: 0, any: 0, excluded: { supersedes: 1, "kept-original": 1 } } }).success).toBe(true);
   });
 });

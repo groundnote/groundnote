@@ -208,7 +208,8 @@ or dismissed an ask), `open-conflict` (architecture.md §17.2), `foreign-origina
 internal, the proposal is internal), `held-original` (the only original is open and another exception than its own
 duplicate holds it), `unchecked` (no head read was fit and a bound left one unread or unclassified, which may be fit:
 `SAME_HEADS`, or the 400 open heads a page classifies at most, `HEAD_CLASSIFICATIONS`, `same` and `similar` together; never
-counted as `same` or `similar`); after `same|` alone, for the standing policy (17.8): `pair` (after `open-conflict`: the
+counted as `same` or `similar`); after `same|` alone, for the standing policy (17.8), in this order after `open-conflict`:
+`other-exception` (an exception other than `contradiction` and `volume` holds it too, `injection`, `payment` …), `pair` (the
 scope trusts `two-sources` and an open proposal of another mail of no common thread says the same by the key of D437, older
 or younger, so a discard could end a pair, architecture.md §17.4; more than 50 such sources count as a pair unread,
 `SAME_HEADS`) and `kept-original` (proposals were rejected behind this
@@ -1182,7 +1183,8 @@ revocation and that the original stands, i.e. point 1; points 2 and 3 are left t
 shared limit) and the one predicate of measurement and policy (read only); no file writes a policy, so
 nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
 
-1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone and replaces nothing. The
+1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone, by no other exception than
+   `volume` (else `same|other-exception`), and replaces nothing. The
    original still stands: a confirmed rule, or an open proposal **older** (`rule.seq`) than the duplicate, of the same
    kind, neither erased, revoked nor rejected. Of two duplicates of each other only the younger finds the older, so
    never both are rejected: a trigger of `standing_discard_rejection` reads the original and the order again in the
