@@ -345,6 +345,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(page).toContain(`<p class="meta">Dry run over ${String(ids.length + 2)} open proposals</p>`);
     expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">rejects <strong class="count">2</strong> now</span></label>');
     expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume"> volume <span class="meta">rejects <strong class="count">0</strong> now</span></label>');
+    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume-any"> volume-any <span class="meta">rejects <strong class="count">0</strong> now</span></label>');
     expect(page).toContain('<label for="typed-scope">Type acme to confirm</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
     expect(page).toContain('<button type="submit">Attest standing policy for acme</button>');
     // The dry run stores nothing: the same page twice reads the same.

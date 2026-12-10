@@ -837,6 +837,7 @@ const ERROR_TEXT: Readonly<Record<string, { title: string; text: string }>> = {
   "scope-locked": { title: "Scope locked", text: "This scope is locked until its data is restored. Nothing was changed." },
   // The discard policies (approval-modes.md §17, D465; standing, §17.8, D480).
   "no-hits": { title: "No hit chosen", text: "Go back, choose at least one hit and send the form again." },
+  "hits-conflict": { title: "volume and volume-any chosen together", text: "Go back and choose one of them." },
   "scope-mismatch": { title: "The typed scope does not match", text: "Go back and type the scope exactly as shown." },
   "already-active": { title: "A standing policy is already active", text: "Revoke it on the discard policies page first. Nothing was changed." },
   "already-revoked": { title: "Already revoked", text: "This policy was revoked before. Nothing was changed." },

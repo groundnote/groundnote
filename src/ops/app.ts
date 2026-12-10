@@ -18,7 +18,7 @@ import type { SampleJudgeStatus } from "../contracts/sample-judge.js";
 import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
 import { discardPolicies } from "../trust/discard.js";
 import { DiscardApplyRequest, DiscardAttestRequest, DiscardFilter, DiscardRevokeRequest, type DiscardApplyAnswer, type DiscardPolicyState } from "../trust/discard-schemas.js";
-import { DISCARD_DAILY_LIMIT, discardRejectionsToday, rejectedBehindFallen, standingDiscardsByDay, standingPolicies, StandingAttestRequest, StandingRevokeRequest, type StandingDiscardList, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
+import { DISCARD_DAILY_LIMIT, discardRejectionsToday, rejectedBehindFallen, standingDiscardsByDay, standingPolicies, StandingAttestRequest, StandingRevokeRequest, StandingSampleRequest, type StandingDiscardList, type StandingSampleAnswer, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -159,6 +159,8 @@ export interface StandingOps {
   /** The one entry every person channel calls (`attestStandingDiscard`), with the right to decide read at the call (P-10574). */
   attest: (db: Db, scope: string, person: PolicyPerson, request: { scope: string; hits: readonly StandingHit[] }) => StandingPolicyOutcome;
   revoke: (db: Db, person: PolicyPerson, id: number) => StandingPolicyOutcome;
+  /** The proposals an attestation of one hit would discard now, drawn over the dry run (E-083); stores nothing. */
+  sample: (db: Db, scope: string, request: StandingSampleRequest) => StandingSampleAnswer;
 }
 
 /** The writers and readers of the discard policy behind `/ops/approval/:scope/discard-policies` (D465). */
@@ -1159,6 +1161,17 @@ function registerStanding(app: Hono, deps: OpsDeps): void {
   });
   app.post(`${base}/attest`, (c) => standingPersonAction(c, deps, "attest"));
   app.post(`${base}/:id/revoke`, (c) => standingPersonAction(c, deps, "revoke"));
+  // The sample an agent checks before a person attests (E-083): ops access only, it reads and stores nothing. Under an
+  // active policy the dry run runs the writer instead of measuring, so the sample is refused there.
+  app.post(`${base}/sample`, async (c) => {
+    const body = await readJson(c);
+    const request = body.ok ? StandingSampleRequest.safeParse(body.value) : undefined;
+    if (!request?.success) return fail(400, "validation-failed", { issues: request?.error.issues ?? [] });
+    const opened = openKnown(deps, c.req.param("scope"));
+    if (!opened.ok) return opened.response;
+    if (standingPolicies(opened.db).some((p) => p.state === "active")) return fail(409, "already-active");
+    return c.json(deps.trust.standing.sample(opened.db, opened.scope, request.data), 200);
+  });
 }
 
 export function createOpsApp(deps: OpsDeps): Hono {

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { agentEmailsOf } from "./config/file.js";
 import { performance } from "node:perf_hooks";
@@ -12,10 +13,11 @@ import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from ".
 import type { Db } from "./db/connection.js";
 import { sampleJudgeOf, type ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
-import { heldByBound } from "./decision/policy/duplicate-original.js";
+import { heldByBound, type Head } from "./decision/policy/duplicate-original.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
+import type { Classification } from "./decision/policy/classify.js";
 import { DISCARD_COUNT_MAX } from "./decision/policy/discard-match.js";
-import { STANDING_HITS, type StandingCount, type StandingDryRun } from "./trust/standing-discard.js";
+import { STANDING_HITS, type StandingCount, type StandingDryRun, type StandingHit, type StandingSampleAnswer, type StandingSampleItem, type StandingSampleRequest } from "./trust/standing-discard.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
 import { supportAskCost } from "./extraction/support.js";
 import { spentByGrantThisMonthUsd } from "./search/rerank/budget.js";
@@ -222,7 +224,50 @@ export function standingOps(wiring: DiscardWiring): StandingOps {
       return attestStandingDiscard(db, scope, person, request, { now, decides: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, now, wiring.agentEmails) });
     },
     revoke: (db, person, id) => revokeStandingDiscard(db, person, id, wiring.follow().now),
+    sample: (db, scope, request) => standingSample(db, scope, wiring.follow, request),
   };
+}
+
+/** A small seeded generator (mulberry32): the same seed draws the same sample, so an agent's check can be repeated. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 0x1_0000_0000;
+  };
+}
+
+/**
+ * The sample an agent checks before a person attests a hit (E-083, F-157): every page of the approval rerun's dry run,
+ * so it reads the predicate that will discard, each proposal an attestation of `hit` would discard now kept in a
+ * reservoir of `limit` drawn with `seed`, evenly over the whole stock rather than its first ones. Stores nothing.
+ */
+export function standingSample(db: Db, scope: string, follow: () => TrustRerunContext, request: StandingSampleRequest): StandingSampleAnswer {
+  const seed = request.seed ?? randomInt(0, 0xffffffff);
+  const draw = seeded(seed);
+  const sample: StandingSampleItem[] = [];
+  let matched = 0;
+  let examined = 0;
+  const onUnattested = (row: Head, classification: Classification, hits: readonly StandingHit[]): void => {
+    if (!hits.includes(request.hit)) return;
+    matched += 1;
+    const at = classification.exceptions.indexOf("volume");
+    const item = { rule_id: row.rule_id, source_id: row.source_id, statement: row.statement, exceptions: [...classification.exceptions], volume_at: at < 0 ? null : at };
+    if (sample.length < request.limit) sample.push(item);
+    else {
+      const slot = Math.floor(draw() * matched);
+      if (slot < request.limit) sample[slot] = item;
+    }
+  };
+  for (let after: number | null = 0; after !== null; ) {
+    const page = rerunApproval(db, scope, { ...follow(), onUnattested }, { after, dryRun: true, startedBy: "ops" });
+    examined += page.examined;
+    after = page.next_after;
+  }
+  return { scope, hit: request.hit, seed, examined, matched, sample };
 }
 
 /**
@@ -230,13 +275,13 @@ export function standingOps(wiring: DiscardWiring): StandingOps {
  * rerun, page by page, so it is the number of the CLI and of what goes; stopped once `countMax` open proposals were read
  * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound.
  */
-export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX): StandingDryRun {
+export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingDryRun {
   return (db, scope) => {
     const hits: StandingCount["hits"] = {};
     let examined = 0;
     for (let after: number | null = 0; after !== null; ) {
       if (examined >= countMax) return { hits, examined, capped: true };
-      const page = rerunApproval(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
+      const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
       examined += page.examined;
       for (const counts of [page.would_discard_unattested, page.would_discard]) {
         for (const hit of STANDING_HITS) if (counts[hit] !== undefined) hits[hit] = (hits[hit] ?? 0) + counts[hit];

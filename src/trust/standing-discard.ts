@@ -8,9 +8,21 @@ import { dayBoundsInZone, todayIn } from "../domain/time.js";
  * person's attestation and revocation (S6). Read only; the writer is `src/decision/standing-discard.ts`.
  */
 
-/** What a standing policy discards: a duplicate of an original that still stands, or a proposal held first by `volume`. */
-export const STANDING_HITS = ["duplicate", "volume"] as const;
+/**
+ * What a standing policy discards: a duplicate of an original that still stands, a proposal held first by `volume`, or,
+ * attested apart (`volume-any`, E-083, migration 0077), one held by `volume` wherever it stands among its exceptions.
+ * `volume` and `volume-any` exclude each other.
+ */
+export const STANDING_HITS = ["duplicate", "volume", "volume-any"] as const;
 export type StandingHit = (typeof STANDING_HITS)[number];
+
+/** The hit a rejection's reserved reason and journal row name (scope 0072): `volume-any` rejects as `volume`. */
+export type JournalHit = "duplicate" | "volume";
+
+/** The hit a journal row counts under for its policy: `volume` of a policy attested for `volume-any` is that hit. */
+export function policyHit(hit: JournalHit, volumeAnywhere: boolean): StandingHit {
+  return hit === "volume" && volumeAnywhere ? "volume-any" : hit;
+}
 
 /**
  * Why a match stayed held: the scope's daily limit, the attesting person's grant no longer active, or a trigger of the
@@ -72,6 +84,33 @@ export interface StandingCount {
 /** The count of {@link StandingCount}, handed to the approval page by `src/main.ts`, which alone reaches the approval rerun (AT2c). */
 export type StandingDryRun = (db: Db, scope: string) => StandingCount;
 
+/** Proposals one sample names at most. */
+export const SAMPLE_MAX = 100;
+
+/**
+ * The body of `POST /ops/approval/:scope/standing-discard/sample` (E-083): the hit, how many, and the seed of the draw;
+ * without a seed the service draws one and names it.
+ */
+export const StandingSampleRequest = z
+  .object({ hit: z.enum(STANDING_HITS), limit: z.number().int().min(1).max(SAMPLE_MAX).default(30), seed: z.number().int().min(0).max(0xffffffff).optional() })
+  .strict();
+export type StandingSampleRequest = z.infer<typeof StandingSampleRequest>;
+
+/** One proposal of a sample: what an agent reads to judge the hit, and where `volume` stands among its exceptions. */
+export const StandingSampleItem = z
+  .object({ rule_id: z.string(), source_id: z.string(), statement: z.string(), exceptions: z.array(z.string()), volume_at: z.number().int().nonnegative().nullable() })
+  .strict();
+export type StandingSampleItem = z.infer<typeof StandingSampleItem>;
+
+/**
+ * The answer of the sample: of every open proposal the dry run read (`examined`), those an attestation of `hit` would
+ * discard now (`matched`), and `limit` of them drawn evenly over the whole stock with `seed`. Reads only, as the dry run.
+ */
+export const StandingSampleAnswer = z
+  .object({ scope: z.string(), hit: z.enum(STANDING_HITS), seed: z.number().int().nonnegative(), examined: z.number().int().nonnegative(), matched: z.number().int().nonnegative(), sample: z.array(StandingSampleItem) })
+  .strict();
+export type StandingSampleAnswer = z.infer<typeof StandingSampleAnswer>;
+
 interface PolicyRow {
   id: number;
   hits: string;
@@ -79,19 +118,21 @@ interface PolicyRow {
   attested_by_identity: string;
   attested_at: string;
   revoked_at: string | null;
+  volume_anywhere: number;
 }
 
 function stateOf(db: Db, row: PolicyRow): StandingDiscardState {
-  const counts = db.prepare("SELECT hit, count(*) AS n FROM standing_discard_rejection WHERE policy_id = ? GROUP BY hit").all(row.id) as { hit: StandingHit; n: number }[];
+  const counts = db.prepare("SELECT hit, count(*) AS n FROM standing_discard_rejection WHERE policy_id = ? GROUP BY hit").all(row.id) as { hit: JournalHit; n: number }[];
+  const anywhere = row.volume_anywhere === 1;
   return {
     id: row.id,
     state: row.revoked_at === null ? "active" : "revoked",
-    hits: row.hits.split("+") as StandingHit[],
+    hits: (row.hits.split("+") as JournalHit[]).map((hit) => policyHit(hit, anywhere)),
     attested_by: row.attested_by,
     attested_by_identity: row.attested_by_identity,
     attested_at: row.attested_at,
     revoked_at: row.revoked_at,
-    discarded: Object.fromEntries(counts.map((c) => [c.hit, c.n])),
+    discarded: Object.fromEntries(counts.map((c) => [policyHit(c.hit, anywhere), c.n])),
   };
 }
 
@@ -286,15 +327,18 @@ export function standingDiscardsByDay(db: Db, zone: string, now: Date): Map<numb
   });
   const rows = db
     .prepare("SELECT policy_id, hit, count(*) AS n, discarded_at FROM standing_discard_rejection WHERE discarded_at >= ? AND discarded_at < ? GROUP BY policy_id, hit, discarded_at")
-    .all(bounds[0]?.start ?? "", bounds.at(-1)?.end ?? "") as { policy_id: number; hit: StandingHit; n: number; discarded_at: string }[];
+    .all(bounds[0]?.start ?? "", bounds.at(-1)?.end ?? "") as { policy_id: number; hit: JournalHit; n: number; discarded_at: string }[];
   const byPolicy = new Map<number, StandingDay[]>();
-  for (const policy of db.prepare("SELECT id FROM standing_discard_policy ORDER BY id").pluck().all() as number[]) {
-    byPolicy.set(policy, days.map((day) => ({ day, discarded: {} })));
+  const anywhere = new Map<number, boolean>();
+  for (const policy of db.prepare("SELECT id, volume_anywhere FROM standing_discard_policy ORDER BY id").all() as { id: number; volume_anywhere: number }[]) {
+    byPolicy.set(policy.id, days.map((day) => ({ day, discarded: {} })));
+    anywhere.set(policy.id, policy.volume_anywhere === 1);
   }
   for (const row of rows) {
     const index = bounds.findIndex((b) => row.discarded_at >= b.start && row.discarded_at < b.end);
     const day = byPolicy.get(row.policy_id)?.[index];
-    if (day !== undefined) day.discarded[row.hit] = (day.discarded[row.hit] ?? 0) + row.n;
+    const hit = policyHit(row.hit, anywhere.get(row.policy_id) === true);
+    if (day !== undefined) day.discarded[hit] = (day.discarded[hit] ?? 0) + row.n;
   }
   return byPolicy;
 }

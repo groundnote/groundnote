@@ -1223,6 +1223,15 @@ scope, the shared daily limit, the journal per hit and the original named with e
    its extraction proposes as `service:extraction`). Counted by the index `rule_version_source` (scope 0010) and the
    rule by its key, stopped one row past the bound, after the cheaper exclusions: 0.03 ms a call for a late proposal
    and 1.0 ms for an early one on a source of 6000 first versions; no migration.
+   **`volume-any`** (E-083, Ruben's answer A to F-157): attested apart, `volume` is discarded wherever it stands among
+   the proposal's exceptions, behind `payment`, `external-sensitive` or any other exception too; everything else of this
+   point holds unchanged, the extraction's bound and the exclusions of point 3 included. `volume` and `volume-any`
+   exclude each other (`400 hits-conflict`); without `volume-any` `volume` stays the first exception. The attestation
+   stores it as `hits` naming `volume` and `volume_anywhere` (scope migration 0077, only beside `volume`); a rejection
+   keeps the reserved reason `…:volume` and counts under `volume-any`. It is never set by itself and is revoked with
+   the policy. Before it is attested for `sylvester-ug`, an agent checks a sample of 30
+   (`groundnote approval standing-discard sample <scope> --hit volume-any --limit 30`): drawn with a named seed evenly
+   over every proposal the dry run would discard by that hit, it reads only.
 3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask) or about one it took
    the place of (`proposal_replaced`, the whole chain, P-10575), one with a person's
    decision, one waiting for the judge, one that replaces another.
@@ -1247,7 +1256,9 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `discard_held.refused`; any other error ends the run as before. The approval rerun answers `discarded` per hit (they
    count in no `held*` counter), in a dry run `would_discard` under the active policy, and without one, in a dry and a
    real run alike, `would_discard_unattested`: what an attestation of both hits would discard, a proposal of both under `duplicate`,
-   without the daily limit and the attester, so the person reads the number before attesting.
+   and apart under `volume-any` what that hit would discard (the measurement's `volume.any`, a proposal also counted
+   under `duplicate` or `volume`), without the daily limit and the attester, so the person reads the number before
+   attesting.
 5. **Attest and revoke**: a person only, the scope typed again, at most one active policy per scope file (trigger
    `already-active`), on two ways into one writer (`attestStandingDiscard`, `revokeStandingDiscard`): the CLI
    (`groundnote approval standing-discard attest|revoke`, only at a terminal on stdin, stdout and stderr, after the

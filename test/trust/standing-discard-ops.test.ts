@@ -9,7 +9,7 @@ import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import type { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
 import { closeStores, NOW } from "../support/db.js";
 import { opsFixture, type OpsFixture } from "../support/ops.js";
-import { file, LINES, MANUAL, seed } from "../support/standing-discard.js";
+import { file, LINES, MANUAL, openMany, seed } from "../support/standing-discard.js";
 
 // The standing discard policy over the ops socket and the CLI (approval-modes.md §17.8, D480, S6): only a person grant
 // with `decide` in the scope attests or revokes it, the CLI only at a terminal with the scope typed again and after the
@@ -94,6 +94,7 @@ describe("/ops/approval/:scope/standing-discard (D480, S6)", () => {
     expect(await codeOf(await attest({ as: "anna@example.org", scope: "acme", hits: ["adopt"] }))).toEqual([400, "validation-failed"]);
     expect(await codeOf(await f.post("/ops/approval/nope/standing-discard/attest", { as: "anna@example.org", scope: "nope", hits: ["duplicate"] }))).toEqual([400, "scope-unknown"]);
     expect(await codeOf(await attest({ as: "anna@example.org", scope: "acme", hits: [] }))).toEqual([400, "no-hits"]);
+    expect(await codeOf(await attest({ as: "anna@example.org", scope: "acme", hits: ["volume", "volume-any"] }))).toEqual([400, "hits-conflict"]);
     expect(await codeOf(await attest({ as: "bert@example.org", scope: "acme", hits: ["duplicate"] }))).toEqual([403, "channel-not-allowed"]);
     expect(await codeOf(await attest({ as: "cleo@example.org", scope: "acme", hits: ["duplicate"] }))).toEqual([403, "scope-not-allowed"]);
     expect(await codeOf(await attest({ as: AGENT_APP, scope: "acme", hits: ["duplicate"] }))).toEqual([403, "channel-not-allowed"]);
@@ -141,6 +142,9 @@ describe("/ops/approval/:scope/standing-discard (D480, S6)", () => {
             },
           }),
         revoke: (db, person, id) => revokeStandingDiscard(db, person, id, NOW),
+        sample: () => {
+          throw new Error("no sample in this test");
+        },
       },
     });
     fixtures.push(f);
@@ -243,5 +247,54 @@ describe("groundnote approval standing-discard (D480, S6)", () => {
     const lister = cli(f);
     expect(await runCommand(["approval", "standing-discard", "list", "acme"], lister.io, () => lister.ops)).toBe(EXIT.ok);
     expect(lister.out()).toMatch(/^standing policy 1 \(revoked .+\): duplicate, attested by anna@example\.org at .+; rejected duplicate 0\n$/);
+  });
+});
+
+describe("groundnote approval standing-discard sample (E-083)", () => {
+  /** An extraction's source over the bound: from the 31st first version on, each proposal goes as volume. */
+  async function stocked(): Promise<OpsFixture> {
+    const f = await setup();
+    const db = f.stores.scopes.open("acme");
+    seed(db);
+    openMany(db, 60);
+    return f;
+  }
+  const SAMPLE = `${BASE}/sample`;
+  const tables = (f: OpsFixture): unknown =>
+    f.stores.scopes.open("acme").prepare("SELECT (SELECT count(*) FROM decision) AS decisions, (SELECT count(*) FROM rule_version) AS versions, (SELECT count(*) FROM standing_discard_policy) AS policies").get();
+
+  it("draws at most the limit of what volume-any would reject, the same again with the seed, and stores nothing", async () => {
+    const f = await stocked();
+    const before = tables(f);
+    const first = (await (await f.post(SAMPLE, { hit: "volume-any", limit: 5, seed: 7 })).json()) as { seed: number; matched: number; examined: number; sample: { rule_id: string; exceptions: string[]; volume_at: number | null }[] };
+    expect(first.seed).toBe(7);
+    expect(first.matched).toBeGreaterThan(5);
+    expect(first.sample).toHaveLength(5);
+    expect(first.sample.every((item) => item.volume_at !== null && item.exceptions[item.volume_at] === "volume")).toBe(true);
+    const again = (await (await f.post(SAMPLE, { hit: "volume-any", limit: 5, seed: 7 })).json()) as { sample: { rule_id: string }[] };
+    expect(again.sample.map((i) => i.rule_id)).toEqual(first.sample.map((i) => i.rule_id));
+    // Drawn over the whole stock: not simply the first five that match.
+    const all = (await (await f.post(SAMPLE, { hit: "volume-any", limit: 100, seed: 7 })).json()) as { sample: { rule_id: string }[] };
+    expect(all.sample).toHaveLength(first.matched);
+    expect(first.sample.map((i) => i.rule_id)).not.toEqual(all.sample.slice(0, 5).map((i) => i.rule_id));
+    expect(tables(f)).toEqual(before);
+    expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", limit: 0 }))).toEqual([400, "validation-failed"]);
+    expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", limit: 101 }))).toEqual([400, "validation-failed"]);
+    expect((await f.post(`${BASE}/attest`, { as: "anna@example.org", scope: "acme", hits: ["volume-any"] })).status).toBe(200);
+    expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any" }))).toEqual([409, "already-active"]);
+  });
+
+  it("runs without a terminal, names the seed and the place of volume, and prints JSON with --json", async () => {
+    const f = await stocked();
+    const shell = cli(f);
+    expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "volume-any", "--limit", "3", "--seed", "11"], shell.io, () => shell.ops)).toBe(EXIT.ok);
+    expect(shell.err()).toMatch(/^3 of \d+ proposals volume-any would reject now, of \d+ read; seed 11\n$/);
+    expect(shell.out().split("\n").filter((line) => line !== "")).toHaveLength(3);
+    expect(shell.out()).toMatch(/\[volume[^\]]*, volume at 1\]: Die Muttern Nr\. \d+ kommen aus dem Lager Nord\./);
+    const json = cli(f);
+    expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "volume-any", "--limit", "3", "--seed", "11", "--json"], json.io, () => json.ops)).toBe(EXIT.ok);
+    expect((JSON.parse(json.out()) as { seed: number; sample: unknown[] }).sample).toHaveLength(3);
+    const bad = cli(f);
+    expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "adopt"], bad.io, () => bad.ops)).toBe(EXIT.usage);
   });
 });

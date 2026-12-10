@@ -93,7 +93,7 @@ only needs "ok / failed / check failed", and `doctor` names the cause.
 | `approval rejudge` | `POST /ops/approval/:scope/rejudge` | ops token | ops |
 | `approval brake release` | `POST /ops/approval/:scope/brake/release` | ops token | ops |
 | `approval discard-policy draft\|withdraw\|list\|attest\|revoke\|apply` | `/ops/approval/:scope/discard-policies…` (D465) | ops token | ops |
-| `approval standing-discard list\|attest\|revoke` | `/ops/approval/:scope/standing-discard…` (D480) | ops token | ops |
+| `approval standing-discard list\|attest\|revoke\|sample` | `/ops/approval/:scope/standing-discard…` (D480) | ops token | ops |
 | `approval sample judge-status` | `GET /ops/approval/:scope/sample/judge` (D491) | ops token | ops |
 | `backup run` | `POST /ops/backup/run` (new) | ops token | ops |
 | `backup probe` | `POST /ops/backup/probe` (new) | ops token | ops |
@@ -479,14 +479,21 @@ per scope `behind_fallen` and `held_by_bound`.
 
 ```
 groundnote approval standing-discard list <scope> [--json]
-groundnote approval standing-discard attest <scope> --as <email> --hit duplicate|volume [--hit …] [--json]
+groundnote approval standing-discard attest <scope> --as <email> --hit duplicate|volume|volume-any [--hit …] [--json]
 groundnote approval standing-discard revoke <scope> <id> --as <email> [--json]
+groundnote approval standing-discard sample <scope> --hit duplicate|volume|volume-any [--limit <n>] [--seed <n>] [--json]
 ```
 
 The standing discard policy (approval-modes.md §17.8, D480) through `/ops/approval/:scope/standing-discard`. Once
 attested it rejects every held proposal, now and later, that matches a hit: `duplicate` (the same statement as a
-confirmed rule or an older open proposal, which stays) or `volume` (held first by `volume`, on a source its own feeder
-filled beyond the bound); it never adopts. `list` names each policy, its hits, attester, times and rejections per hit.
+confirmed rule or an older open proposal, which stays), `volume` (held first by `volume`, on a source whose extraction
+filled it beyond the bound up to the proposal) or `volume-any` (the same with `volume` at any place among the
+exceptions, behind `payment` too; E-083); `volume` and `volume-any` exclude each other (`hits-conflict`); it never
+adopts. `sample` draws up to `--limit` (1 to 100, 30 by default) of the proposals a hit would reject now, evenly over
+the whole stock with the seed it names (`--seed` repeats a draw), and prints id, source, exceptions with the place of
+`volume`, and the statement; it reads only and needs no terminal, and is refused while a policy is active. For an
+agent's check before the attestation of `volume-any`, e.g. `groundnote approval standing-discard sample sylvester-ug
+--hit volume-any --limit 30 --json`. `list` names each policy, its hits, attester, times and rejections per hit.
 `attest` first runs the dry run of `approval rerun` over every page and shows per hit how many it would reject now,
 then asks you to type the scope; at most one policy is active per scope (`already-active`), a hit is required
 (`no-hits`). `revoke <id>` stops the next rejection; what it rejected stays. Only the operator runs `attest` and

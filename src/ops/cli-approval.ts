@@ -3,7 +3,7 @@ import { SAMPLE_JUDGE_STALE_DAYS, SampleJudgeStatus } from "../contracts/sample-
 import { ScopeName } from "../domain/schemas.js";
 import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest, type HeldDuplicates } from "../trust/rerun-schemas.js";
 import { DiscardApplyAnswer, DiscardFilter, DiscardPolicyList, DiscardPolicyPreview, DiscardPolicyState, DiscardRevokeRequest } from "../trust/discard-schemas.js";
-import { STANDING_HITS, StandingDiscardList, StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
+import { SAMPLE_MAX, STANDING_HITS, StandingDiscardList, StandingDiscardState, StandingSampleAnswer, type StandingHit } from "../trust/standing-discard.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandError, CommandUsageError, emit, EXIT, visible } from "./cli-io.js";
@@ -381,13 +381,37 @@ const standingList: OpsHandler = async (args, io, ops) => {
   return EXIT.ok;
 };
 
-const STANDING_ACTIONS: Readonly<Record<string, OpsHandler>> = { list: standingList, attest: standingPerson("attest"), revoke: standingPerson("revoke") };
+/**
+ * `sample <scope> --hit <hit> [--limit <n>] [--seed <n>] [--json]` (E-083): the proposals an attestation of the hit would
+ * discard now, drawn evenly over the stock with the seed named, for an agent to check before the person attests. It
+ * reads only, so it needs no terminal.
+ */
+const standingSample: OpsHandler = async (args, io, ops) => {
+  const { values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { ...JSON_FLAG, hit: { type: "string" }, limit: { type: "string" }, seed: { type: "string" } } });
+  const scope = scopeOf(one(positionals, "<scope>"));
+  const hit = STANDING_HITS.find((h) => h === values.hit);
+  if (hit === undefined) throw new CommandUsageError("--hit takes duplicate, volume or volume-any");
+  if (values.limit !== undefined && !/^[1-9]\d{0,2}$/.test(values.limit)) throw new CommandUsageError(`--limit takes 1 to ${String(SAMPLE_MAX)}`);
+  if (values.seed !== undefined && !/^\d{1,10}$/.test(values.seed)) throw new CommandUsageError("--seed takes the seed of an earlier sample");
+  const body = { hit, ...(values.limit === undefined ? {} : { limit: Number(values.limit) }), ...(values.seed === undefined ? {} : { seed: Number(values.seed) }) };
+  const answer = StandingSampleAnswer.parse(await callOps(ops, "standingSample", { params: { scope }, body }));
+  emit(io, values.json, answer, () => {
+    io.stderr(`${String(answer.sample.length)} of ${String(answer.matched)} proposals ${answer.hit} would reject now, of ${String(answer.examined)} read; seed ${String(answer.seed)}\n`);
+    for (const item of answer.sample) {
+      const at = item.volume_at === null ? "" : `, volume at ${String(item.volume_at + 1)}`;
+      io.stdout(`${visible(item.rule_id)} ${visible(item.source_id)} [${item.exceptions.map(visible).join(", ")}${at}]: ${visible(item.statement)}\n`);
+    }
+  });
+  return EXIT.ok;
+};
 
-/** `groundnote approval standing-discard list|attest|revoke …` (approval-modes.md §17.8, D480): the action is the first argument. */
+const STANDING_ACTIONS: Readonly<Record<string, OpsHandler>> = { list: standingList, attest: standingPerson("attest"), revoke: standingPerson("revoke"), sample: standingSample };
+
+/** `groundnote approval standing-discard list|attest|revoke|sample …` (approval-modes.md §17.8, D480): the action is the first argument. */
 const standingDiscard: OpsHandler = (args, io, ops) => {
   const [action, ...rest] = args;
   const handler = action === undefined ? undefined : STANDING_ACTIONS[action];
-  if (handler === undefined) throw new CommandUsageError("groundnote approval standing-discard needs: list, attest or revoke");
+  if (handler === undefined) throw new CommandUsageError("groundnote approval standing-discard needs: list, attest, revoke or sample");
   return handler(rest, io, ops);
 };
 

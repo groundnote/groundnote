@@ -670,3 +670,66 @@ describe("standing discard policy: the right to decide and the extraction's yiel
     expect(answer.would_discard_unattested.volume ?? 0).toBe(answer.held_duplicates.volume.first);
   });
 });
+
+describe("standing discard policy: volume at any place, attested apart (E-083, migration 0077)", () => {
+  /** A real proposal over the extraction's bound, held by `payment` first and `volume` behind it. */
+  function behindPayment(s: Scope): { id: string; held: Classification } {
+    crowd(s);
+    const id = filed(s, { statement: "Die Rechnung der Kartons geht an das Lager Nord." }, EXTRACTION_GRANT);
+    return { id, held: { ...classifyRow(s.db, s.name, row(s.db, id), reading, []), exceptions: ["payment", "volume"], patterns: [] } };
+  }
+
+  it("without volume-any, volume behind payment is not discarded", () => {
+    const s = scope();
+    const { id, held } = behindPayment(s);
+    attest(s, ["volume"]);
+    expect(standingMatch(s.db, row(s.db, id), held, ["volume"], page(s))).toBeNull();
+    expect(standingDiscarder(discarding())(s.db, row(s.db, id), held, page(s), "rerun")).toBeNull();
+    expect(status(s.db, id)).toBe("proposed");
+  });
+
+  it("with volume-any it is, under that hit, as the attesting person with the reserved reason of volume", () => {
+    const s = scope();
+    const { id, held } = behindPayment(s);
+    const policy = attest(s, ["duplicate", "volume-any"]);
+    expect(s.db.prepare("SELECT hits, volume_anywhere FROM standing_discard_policy WHERE id = ?").get(policy)).toEqual({ hits: "duplicate+volume", volume_anywhere: 1 });
+    expect(standingDiscarder(discarding())(s.db, row(s.db, id), held, page(s), "rerun")).toEqual({ discarded: "volume-any" });
+    expect(status(s.db, id)).toBe("rejected");
+    expect(s.db.prepare("SELECT reason FROM decision WHERE rule_id = ?").pluck().get(id)).toBe(reserved(policy, "volume"));
+    expect(s.db.prepare("SELECT hit FROM standing_discard_rejection WHERE rule_id = ?").pluck().get(id)).toBe("volume");
+    expect(activeStandingPolicy(s.db)).toMatchObject({ hits: ["duplicate", "volume-any"], discarded: { "volume-any": 1 } });
+  });
+
+  it("keeps every exclusion of volume: a person's ask, a due commitment, the extraction's bound", () => {
+    const s = scope();
+    const { id, held } = behindPayment(s);
+    attest(s, ["volume-any"]);
+    s.db.prepare("INSERT INTO trust_ask (rule_id, version, asked_by, asked_at, reason) VALUES (?, 1, 'person:1', ?, 'stimmt das?')").run(id, NOW.toISOString());
+    expect(standingMatch(s.db, row(s.db, id), held, ["volume-any"], page(s))).toBeNull();
+    const early = scope();
+    const own = filed(early, { statement: "Die Rechnung der Kartons geht an das Lager Nord." }, EXTRACTION_GRANT);
+    const foreign: Classification = { ...classifyRow(early.db, early.name, row(early.db, own), reading, []), exceptions: ["payment", "volume"], patterns: [] };
+    expect(standingMatch(early.db, row(early.db, own), foreign, ["volume-any"], page(early))).toBeNull();
+  });
+
+  it("a revocation turns it off; volume and volume-any together are refused", () => {
+    const s = scope();
+    const { id, held } = behindPayment(s);
+    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: ["volume", "volume-any"] }, { now: NOW, decides: () => true })).toEqual({ ok: false, error: { status: 400, code: "hits-conflict" } });
+    expect(activeStandingPolicy(s.db)).toBeUndefined();
+    const policy = attest(s, ["volume-any"]);
+    expect(revokeStandingDiscard(s.db, ANNA, policy, NOW).ok).toBe(true);
+    expect(standingDiscarder(discarding())(s.db, row(s.db, id), held, page(s), "rerun")).toBeNull();
+    expect(status(s.db, id)).toBe("proposed");
+  });
+
+  it("the dry run counts volume-any apart, as the measurement's volume.any", () => {
+    const s = scope();
+    seed(s.db);
+    openMany(s.db, 40);
+    const answer = rerun(s, { dryRun: true });
+    expect(answer.held_duplicates.volume.any).toBeGreaterThan(0);
+    expect(answer.would_discard_unattested["volume-any"] ?? 0).toBe(answer.held_duplicates.volume.any);
+    expect(answer.would_discard_unattested.volume ?? 0).toBe(answer.held_duplicates.volume.first);
+  });
+});

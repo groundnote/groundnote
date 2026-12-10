@@ -216,6 +216,30 @@ must equal main's 0068 text apart from its `WHEN`.
   6005 open proposals (5000 read), so a lock per scope could never take hold; a decider starts it only by their own
   requests, under `requests_per_minute`, and may reject anyway. Ops answers restate the writer's outcome type, so `src/ops/app.ts` does not import the writer.
 
+### S6 extension: `volume` at any place (E-083)
+
+Ruben answered F-157 with A (E-083 in the hq concept groundnote-eltern, hq#1538): in `sylvester-ug` an agent checks a
+sample of 30 `volume` proposals; if it shows nothing remarkable, `volume` is discarded at any place, behind `payment`
+and `external-sensitive` too, and only after an attestation. That lifts the earlier limit of building nothing ahead of A.
+
+- **Hit `volume-any`**, attested apart, never set by itself, revoked with the policy; with `volume` together
+  `400 hits-conflict`. Scope migration 0077 adds `standing_discard_policy.volume_anywhere` (CHECK 0 or 1, a trigger
+  requires `volume` in `hits` beside it); the rejection keeps the reserved reason `…:volume` and the journal hit
+  `volume`, so 0072 and 0073 hold unchanged, and the state names the hit `volume-any`.
+- **`standingMatch`**: with `volume-any`, `volume` matches at any index of the exceptions; the extraction's bound
+  (P-10643) and every exclusion stay: a person's ask and its predecessors (`person-ask`, `predecessor-ask`), a due
+  commitment (`commitment-due`), a proposal that replaces another (`supersedes`), a kept original (`kept-original`),
+  the extraction under the bound (`extraction-under-bound`); in the database a person's decision, a wait for the judge
+  and the same five refuse the reserved reason (0073). Nothing else holds `volume` back: `payment`,
+  `external-sensitive`, `injection`, `uncertain` and every other exception before it no longer do.
+- **Counted apart**: `would_discard_unattested["volume-any"]` equals the measurement's `volume.any`; the page and the CLI
+  show it per hit.
+- **Sample**: `groundnote approval standing-discard sample <scope> --hit volume-any --limit 30 [--seed n] [--json]` over
+  `POST /ops/approval/:scope/standing-discard/sample`: every page of the approval rerun's dry run, each proposal the hit
+  would discard handed to a reservoir drawn with the seed it names (`onUnattested` of the rerun, the same predicate),
+  with id, source, statement, exceptions and the place of `volume`. Ops access only, no terminal, stores nothing;
+  `409 already-active` under an active policy, whose dry run runs the writer instead of measuring.
+
 ### Possible follow-up S7 (not in A-733)
 
 A held duplicate whose original was unfit at intake (`duplicate_unfit`) or held then stays held until a rerun. A standing
@@ -268,9 +292,13 @@ writer); it blocks S6, which is why S2 comes before S3.
 1. Release with migration 0072 and deploy (orchestrator); a backup before the start, since 0072 runs on every scope file.
 2. Per scope a full dry run (`groundnote approval rerun <scope> --dry-run`, paged by `--after`): per hit the count that
    will go, and what a real run would adopt.
-3. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` with `duplicate` and `volume` (E-026 (2)).
+3. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` (E-026 (2), E-083) in this order:
+   deploy with migrations 0072 to 0077 after a backup; an agent checks the sample of 30
+   (`groundnote approval standing-discard sample sylvester-ug --hit volume-any --limit 30`, the seed kept with its
+   verdict); only if it shows nothing remarkable, the attestation with `duplicate` and `volume-any`; then the backlog
+   rerun (4). Otherwise `duplicate` and `volume`.
    Way: `/approval/discard-policies` behind Cloudflare Access with his person grant, or the CLI on a terminal on the
-   server: `groundnote approval standing-discard attest <scope> --as <email> --hit duplicate [--hit volume]`, which
+   server: `groundnote approval standing-discard attest <scope> --as <email> --hit duplicate [--hit volume-any]`, which
    shows the dry run's count per hit before the typed scope. No agent and no service grant can do it (`403
    not-a-person`), nor a grant that does not decide in the scope (`403 not-a-decider`).
 4. The backlog: a real `approval rerun` per scope, paged; it also adopts what passes now (D455). At most 1000 rejections a

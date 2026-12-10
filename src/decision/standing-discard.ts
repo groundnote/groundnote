@@ -3,7 +3,7 @@ import type { ApprovalConfig } from "../config/approval.js";
 import { answerError, type Db } from "../db/connection.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import type { PolicyPerson } from "../trust/discard.js";
-import { activeStandingPolicy, DISCARD_DAILY_LIMIT, discardRejectionsToday, standingPolicies, STANDING_HITS, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
+import { activeStandingPolicy, DISCARD_DAILY_LIMIT, discardRejectionsToday, standingPolicies, STANDING_HITS, type JournalHit, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { decide, STANDING_DISCARD_REASON } from "./decide.js";
 import type { Classification } from "./policy/classify.js";
 import { callPage, type DuplicatePage, type Head } from "./policy/duplicate-original.js";
@@ -23,7 +23,7 @@ import { followedRow, type PairReading } from "./policy/trust-refresh.js";
  */
 
 export type StandingRefusal =
-  | { status: 400; code: "no-hits" }
+  | { status: 400; code: "no-hits" | "hits-conflict" }
   | { status: 403; code: "not-a-person" | "not-a-decider" }
   | { status: 404; code: "not-found" }
   | { status: 409; code: "scope-mismatch" | "already-active" | "already-revoked" };
@@ -43,6 +43,9 @@ export interface StandingAttestContext {
   decides: (grant: { id: string; identity: string }, scope: string) => boolean;
 }
 
+/** The hits the table stores (scope 0072), in its order; `volume-any` is `volume` with the flag of 0077. */
+const JOURNAL_HITS: readonly JournalHit[] = ["duplicate", "volume"];
+
 function isPerson(person: PolicyPerson): boolean {
   return person.grantId.startsWith("person:") && !person.agentEmails.has(person.identity.toLowerCase());
 }
@@ -61,13 +64,16 @@ export function attestStandingDiscard(db: Db, scope: string, person: PolicyPerso
   if (!context.decides({ id: person.grantId, identity: person.identity }, scope)) return { ok: false, error: { status: 403, code: "not-a-decider" } };
   if (request.scope !== scope) return { ok: false, error: { status: 409, code: "scope-mismatch" } };
   // An attestation naming no hit would discard nothing and still block the next one as `already-active` (P-10574).
-  const hits = STANDING_HITS.filter((hit) => request.hits.includes(hit)).join("+");
-  if (hits === "") return { ok: false, error: { status: 400, code: "no-hits" } };
+  if (!STANDING_HITS.some((hit) => request.hits.includes(hit))) return { ok: false, error: { status: 400, code: "no-hits" } };
+  // `volume-any` is `volume` at any place, attested on its own (E-083): naming both leaves open which one the person means.
+  const anywhere = request.hits.includes("volume-any");
+  if (anywhere && request.hits.includes("volume")) return { ok: false, error: { status: 400, code: "hits-conflict" } };
+  const hits = JOURNAL_HITS.filter((hit) => request.hits.includes(hit) || (hit === "volume" && anywhere)).join("+");
   return db.transaction((): StandingPolicyOutcome => {
     if (activeStandingPolicy(db) !== undefined) return { ok: false, error: { status: 409, code: "already-active" } };
     const result = db
-      .prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via) VALUES (?, ?, ?, ?, ?)")
-      .run(hits, context.now.toISOString(), person.grantId, person.identity, person.via);
+      .prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via, volume_anywhere) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(hits, context.now.toISOString(), person.grantId, person.identity, person.via, anywhere ? 1 : 0);
     return { ok: true, policy: current(db, Number(result.lastInsertRowid)) };
   })();
 }
@@ -162,5 +168,6 @@ function reject(db: Db, row: Head, policy: StandingDiscardState, match: Standing
     decision.decided_at,
     via,
   );
-  return { discarded: match.hit };
+  // Counted under the hit the person attested: `volume` of a policy for `volume-any` is that hit.
+  return { discarded: match.hit === "volume" && policy.hits.includes("volume-any") ? "volume-any" : match.hit };
 }

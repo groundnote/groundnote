@@ -61,6 +61,7 @@ export const CLI_ROUTES = {
   standingList: { method: "GET", path: "/ops/approval/:scope/standing-discard", channel: "ops" },
   standingAttest: { method: "POST", path: "/ops/approval/:scope/standing-discard/attest", channel: "ops" },
   standingRevoke: { method: "POST", path: "/ops/approval/:scope/standing-discard/:id/revoke", channel: "ops" },
+  standingSample: { method: "POST", path: "/ops/approval/:scope/standing-discard/sample", channel: "ops" },
   backupVerify: { method: "POST", path: "/ops/backup/verify", channel: "ops" },
   backupRun: { method: "POST", path: "/ops/backup/run", channel: "ops" },
   backupProbe: { method: "POST", path: "/ops/backup/probe", channel: "ops" },
