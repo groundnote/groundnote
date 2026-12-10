@@ -1248,6 +1248,14 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `DISCARD_DAILY_LIMIT`, `discardRejectionsToday`); a match beyond it, or of an attester whose grant no longer decides
    in the scope, stays held and is counted (`discard_held` `daily-limit`, `attester-inactive`), with one warning
    `standing-discard-held` a run, never silently.
+7. **Visible** (built, S5, read only): the ops status (`scopes[].standing_discards`) names per policy its hits, its
+   rejections per hit and per day of the last seven in the instance zone (counted by the zone day, as the limit),
+   whether its attester still decides and why an active one halts (`attester-inactive`, then `daily-limit`); per scope
+   how many stand rejected behind a fallen original (`behind_fallen`) and how many open proposals share their pair key
+   with more rows than one call reads (`held_by_bound`: a call holds them, P-10702). `doctor` `approval-discard` warns
+   on a halted policy and on rejected behind a fallen original. `/approval/discard-policies` shows each policy (hits,
+   state, attester, since, rejections, the seven days) and each fallen original with the rules rejected behind it,
+   without a form.
 
 Schema: scope migration 0072 (`standing_discard_policy`, `standing_discard_revocation`, `standing_discard_rejection`,
 view `discard_original`; append-only, exported, kept by a redaction like `decision`) and 0073 (the triggers above, an
