@@ -147,6 +147,7 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(standing).toContain('<p class="empty">No standing policy.</p>');
     expect(standing).not.toContain("Fallen originals");
     expect(formsBesidesSignOut(page)).toEqual([DRY_RUN_FORM]);
+    expect(standing).toContain('<button class="quiet" type="submit">Standing policy: compute its dry run</button>');
   });
 
   it("runs the standing dry run only on a POST with CSRF and decide: a GET, no token, another origin or read alone run none (A-9266, A-9288)", async () => {
@@ -201,6 +202,9 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(standing).toContain(`<dt>Attested by</dt><dd>${ANNA}</dd>`);
     expect(standing).toContain("<dt>Rejected</dt><dd>duplicate 2</dd>");
     expect(standing).toContain('<table class="days"><caption>Rejected per day</caption>');
+    // The revocation follows the policy's facts, before the day table, as for a set-bound policy.
+    expect(standing.indexOf(revokeForm(policy))).toBeGreaterThan(standing.indexOf("<dt>Rejected</dt>"));
+    expect(standing.indexOf(revokeForm(policy))).toBeLessThan(standing.indexOf('<table class="days">'));
     expect(standing.match(/<td class="num">/g)).toHaveLength(7);
     expect(standing).toContain('<td class="num">2</td>');
     expect(standing).toContain("<h2>Fallen originals <span class=\"meta\">1</span></h2>");
@@ -311,7 +315,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(await none.text()).toContain("Choose at least one hit.");
     const mismatch = await s.post(ATTEST, { ...fields, typed_scope: "beta", csrf: csrfOf(s) });
     expect(mismatch.status).toBe(409);
-    expect(await mismatch.text()).toContain("Confirm scope does not match. Type the scope again.");
+    expect(await mismatch.text()).toContain("Typed scope does not match. Type the scope again.");
     expect(s.acme.prepare("SELECT count(*) FROM standing_discard_policy").pluck().get()).toBe(0);
     const body = new URLSearchParams([["scope", "acme"], ["typed_scope", " acme "], ["hits", "volume"], ["hits", "duplicate"], ["csrf", csrfOf(s)]]);
     const jwt = await s.f.sign({ email: ANNA }, { aud: AUD.approval });
@@ -337,11 +341,12 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     const page = await (await dryRun()).text();
     expect(formsBesidesSignOut(page)).toEqual([ATTEST_FORM]);
     expect(page).toContain(`<p class="meta">Dry run over ${String(ids.length + 2)} open proposals</p>`);
-    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">rejects 2 now</span></label>');
-    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume"> volume <span class="meta">rejects 0 now</span></label>');
-    expect(page).toContain('<label for="typed-scope">Confirm scope</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
+    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">rejects <strong class="count">2</strong> now</span></label>');
+    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume"> volume <span class="meta">rejects <strong class="count">0</strong> now</span></label>');
+    expect(page).toContain('<label for="typed-scope">Type acme to confirm</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
+    expect(page).toContain('<button type="submit">Attest standing policy for acme</button>');
     // The dry run stores nothing: the same page twice reads the same.
-    expect(await (await dryRun()).text()).toContain("rejects 2 now");
+    expect(await (await dryRun()).text()).toContain('rejects <strong class="count">2</strong> now');
     expect(s.acme.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
     attest(s.acme, "duplicate");
     const active = await dryRun();
@@ -372,8 +377,8 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     // The extraction's yield is the template (seq 6) and its copies: from the 31st of them (seq 36) the yield up to the
     // proposal is over the bound, so 165 of the first 200 count under `volume` (P-10643); the duplicate's original carries
     // `volume` itself and is no fit original.
-    expect(page).toContain('duplicate <span class="meta">rejects at least 0 now</span>');
-    expect(page).toContain('volume <span class="meta">rejects at least 165 now</span>');
+    expect(page).toContain('duplicate <span class="meta">rejects at least <strong class="count">0</strong> now</span>');
+    expect(page).toContain('volume <span class="meta">rejects at least <strong class="count">165</strong> now</span>');
   });
 
   it("revokes with CSRF and decide only; a revoked policy shows the form to the attestation again", async () => {

@@ -150,14 +150,14 @@ function standingItem(viewer: Viewer, scope: string, p: StandingDiscardState, da
       ? html`<div class="acts"><form method="post" action="${STANDING_PATH}/${String(p.id)}/revoke">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Revoke</button></form></div>`
       : "";
   return html`<li><h3>Standing policy ${p.id}</h3>
-<dl class="facts"><dt>State</dt><dd>${p.revoked_at === null ? "Active" : html`Revoked ${when(p.revoked_at, zone)}`}</dd><dt>Hits</dt><dd>${p.hits.join(", ")}</dd><dt>Attested by</dt><dd>${p.attested_by_identity}</dd><dt>Since</dt><dd>${when(p.attested_at, zone)}</dd><dt>Rejected</dt><dd>${counts}</dd></dl>
-<div class="scroll"><table class="days"><caption>Rejected per day</caption><thead><tr><th scope="col">Day</th>${p.hits.map((hit) => html`<th scope="col" class="num">${hit}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div>${revoke}</li>`;
+<dl class="facts"><dt>State</dt><dd>${p.revoked_at === null ? "Active" : html`Revoked ${when(p.revoked_at, zone)}`}</dd><dt>Hits</dt><dd>${p.hits.join(", ")}</dd><dt>Attested by</dt><dd>${p.attested_by_identity}</dd><dt>Since</dt><dd>${when(p.attested_at, zone)}</dd><dt>Rejected</dt><dd>${counts}</dd></dl>${revoke}
+<div class="scroll"><table class="days"><caption>Rejected per day</caption><thead><tr><th scope="col">Day</th>${p.hits.map((hit) => html`<th scope="col" class="num">${hit}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div></li>`;
 }
 
-/** One hit's count of the dry run, a lower bound where the read stopped at the cap (Q2 of the cut). */
-function hitCount(count: StandingCount, hit: StandingHit): string {
-  const n = String(count.hits[hit] ?? 0);
-  return count.capped ? `at least ${n}` : n;
+/** One hit's count of the dry run, emphasised as a set-bound draft's; a lower bound where the read stopped at the cap (Q2 of the cut). */
+function hitCount(count: StandingCount, hit: StandingHit): Html {
+  const n = html`<strong class="count">${count.hits[hit] ?? 0}</strong>`;
+  return count.capped ? html`rejects at least ${n} now` : html`rejects ${n} now`;
 }
 
 /**
@@ -169,9 +169,9 @@ function standingAttestPage(viewer: Viewer, scope: string, count: StandingCount)
   const body = html`${crumbs([{ href: discardHref(scope), text: `Discard policies of ${scope}` }, { href: null, text: "Standing policy" }])}
 <div class="claim"><h1>Standing policy of ${scope}</h1><p class="meta">Dry run over ${read} open proposals</p></div>
 <form method="post" action="${STANDING_PATH}/attest" class="standing-attest">${hiddenFields(viewer, scope, {})}
-<fieldset><legend>Hits</legend>${STANDING_HITS.map((hit) => html`<label class="check"><input type="checkbox" name="hits" value="${hit}"> ${hit} <span class="meta">rejects ${hitCount(count, hit)} now</span></label>`)}</fieldset>
-<label for="typed-scope">Confirm scope</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>
-<div class="acts"><button type="submit">Attest</button></div></form>`;
+<fieldset><legend>Hits</legend>${STANDING_HITS.map((hit) => html`<label class="check"><input type="checkbox" name="hits" value="${hit}"> ${hit} <span class="meta">${hitCount(count, hit)}</span></label>`)}</fieldset>
+<label for="typed-scope">Type ${scope} to confirm</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>
+<div class="acts"><button type="submit">Attest standing policy for ${scope}</button></div></form>`;
   return layout(`Standing policy of ${scope}`, viewer, body);
 }
 
@@ -188,7 +188,7 @@ function pageLinks(base: string, page: number, total: number): Html {
  */
 function standingSection(viewer: Viewer, scope: string, view: StandingView, decides: boolean): Html {
   const list = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list policies">${view.policies.map((p) => standingItem(viewer, scope, p, view.byDay.get(p.id) ?? []))}</ul>`;
-  const attest = html`<div class="acts"><form method="post" action="${STANDING_PATH}">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Compute its dry run</button></form></div>`;
+  const attest = html`<div class="acts"><form method="post" action="${STANDING_PATH}">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Standing policy: compute its dry run</button></form></div>`;
   const policies = !decides || view.policies.some((p) => p.revoked_at === null) ? list : html`${list}${attest}`;
   const fallen = view.fallen.fallen.map((f) => {
     const more = f.behind - f.rejected.length;
@@ -242,7 +242,7 @@ const ALREADY_ACTIVE = "A standing policy is already active. Revoke it first.";
 /** A refusal of the standing writer with the next step where the person can take it on the page. */
 const STANDING_NEXT: Readonly<Record<string, string>> = {
   "no-hits": "Choose at least one hit.",
-  "scope-mismatch": "Confirm scope does not match. Type the scope again.",
+  "scope-mismatch": "Typed scope does not match. Type the scope again.",
   "already-active": ALREADY_ACTIVE,
   "already-revoked": "Already revoked.",
 };

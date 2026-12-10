@@ -188,6 +188,12 @@ table.days { width: auto; min-width: 0; }
 .behind { list-style: none; margin: 0.5rem 0 0; padding: 0 0 0 0.75rem; border-left: 2px solid var(--line); }
 .behind > li + li { margin-top: 0.25rem; }
 .pages { margin-top: 0.75rem; }
+/* The standing policy's attestation: as wide as the other forms, its hits framed like the page's other surfaces. */
+main > .claim + form.standing-attest { margin-top: 2rem; }
+form.standing-attest { max-width: 36rem; }
+.standing-attest fieldset { margin: 0; padding: 0.5rem 0.875rem 0.75rem; border: 1px solid var(--line); border-radius: var(--radius); }
+.standing-attest legend { font-weight: 600; font-size: 0.9375rem; padding: 0 0.25rem; }
+.standing-attest .count { font-variant-numeric: tabular-nums; }
 .pages a { margin-left: 0.75rem; }
 
 .notice { max-width: 36rem; }
