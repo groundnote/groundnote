@@ -4,6 +4,8 @@ import { agentEmailsOf, type Config } from "../config/file.js";
 import type { HandoffConnectorConfig, IngestConnectorConfig } from "../config/memory/connectors.js";
 import type { IngestConnector, LinkConnector } from "../contracts/connector.js";
 import type { RelationVerdict } from "../contracts/extraction.js";
+import type { StandingCallDiscard } from "../decision/policy/intake.js";
+import type { RefreshStanding } from "../feeders/ingest.js";
 import type { EntryProposal, EntryReadPort, HandoffPort, KindRenderers, KnowledgeReadPort, QualityGatePort, QuoteSupportPort, RelationJudgePort, RelationRequest } from "../contracts/ports.js";
 import { paperlessClient, withPaperlessText } from "../attachments/paperless.js";
 import type { FeederSecrets } from "../config/feeders.js";
@@ -94,6 +96,11 @@ export interface MemoryDeps {
   log: Logger;
   /** Refresh tokens of the `graph-delegated` feeders (docs/m365.md), encrypted to the instance key. */
   tokenVault: TokenVault;
+  /**
+   * The standing discard policy's writer for intake, settle and source refresh (D480, S4), built by `src/main.ts`, the
+   * only importer of `src/decision/standing-discard.ts`; this file knows its type alone.
+   */
+  discard?: StandingCallDiscard;
 }
 
 export interface MemoryRuntime {
@@ -127,8 +134,13 @@ export interface MemoryRuntime {
   supportJudge: QuoteSupportPort;
   /** `releaseLinksAt` for an adoption without a person (intake, source refresh, settle), D309. */
   release: ReleaseLinks;
-  /** The intake context of an agent surface, with the gate and `release`; `hold` comes from {@link MemoryRuntime.supportOn}. */
-  gated<C extends object>(context: C): C & { gate: QualityGatePort; release: ReleaseLinks };
+  /**
+   * The intake context of an agent surface, with the gate, `release` and the standing discard policy's writer; `hold`
+   * comes from {@link MemoryRuntime.supportOn}.
+   */
+  gated<C extends object>(context: C): C & { gate: QualityGatePort; release: ReleaseLinks; discard?: StandingCallDiscard };
+  /** The writer and the gate every source refresh takes (D480, S4); absent where no writer was handed in. */
+  standing: RefreshStanding | undefined;
   /**
    * After a commit that may have held something: the scope's waiting proposals are settled, its held links
    * judged and settled, and questions whose answer a confirmed link names are closed. One pass per scope at
@@ -292,8 +304,8 @@ function paperlessText(deps: MemoryDeps): MemoryRuntime["attachmentText"] {
     });
 }
 
-function runnersOf(deps: MemoryDeps, notion: ReadonlyMap<string, { config: IngestConnectorConfig; connector: IngestConnector }>, listener: ExtractionListener, release: ReleaseLinks): { runners: MemoryRunner[]; logins: Map<string, DelegatedLogin> } {
-  const runnerDeps: RunnerDeps = { ops: deps.ops.db, scopes: deps.scopes, config: deps.config, fetch: deps.fetch, now: deps.now, log: deps.log, listener, release };
+function runnersOf(deps: MemoryDeps, notion: ReadonlyMap<string, { config: IngestConnectorConfig; connector: IngestConnector }>, listener: ExtractionListener, release: ReleaseLinks, standing: RefreshStanding | undefined): { runners: MemoryRunner[]; logins: Map<string, DelegatedLogin> } {
+  const runnerDeps: RunnerDeps = { ops: deps.ops.db, scopes: deps.scopes, config: deps.config, fetch: deps.fetch, now: deps.now, log: deps.log, listener, release, ...(standing === undefined ? {} : { standing }) };
   const runners: MemoryRunner[] = [];
   const logins = new Map<string, DelegatedLogin>();
   for (const feeder of deps.config.feeders) {
@@ -407,6 +419,7 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     log,
     release,
     agentEmails: agentEmailsOf(config),
+    ...(deps.discard === undefined ? {} : { discard: deps.discard }),
   });
   const proposals = new KindsProposalPort({
     open,
@@ -461,7 +474,8 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     passes.set(scope, next);
     return next;
   };
-  const { runners, logins } = runnersOf(deps, notion, listener, release);
+  const standing: RefreshStanding | undefined = deps.discard === undefined ? undefined : { discard: deps.discard, gate };
+  const { runners, logins } = runnersOf(deps, notion, listener, release, standing);
   const model = internalModel({ config, secret: deps.secret, claudeCommand: undefined, fetch: deps.fetch });
   // D355: only `runner: internal` with key and price runs in the service; the subscription runner stays outside.
   const internal = model === null ? null : new ModelRunner({ jobs: extraction, model, scopes: config.scopes.map((s) => s.name), name: "internal", log });
@@ -516,7 +530,13 @@ export function memoryRuntime(deps: MemoryDeps): MemoryRuntime {
     extractionSettings,
     supportOn,
     supportJudge: judge,
-    gated: <C extends object>(intake: C): C & { gate: QualityGatePort; release: ReleaseLinks } => ({ ...intake, gate, release }),
+    gated: <C extends object>(intake: C): C & { gate: QualityGatePort; release: ReleaseLinks; discard?: StandingCallDiscard } => ({
+      ...intake,
+      gate,
+      release,
+      ...(deps.discard === undefined ? {} : { discard: deps.discard }),
+    }),
     release,
+    standing,
   };
 }

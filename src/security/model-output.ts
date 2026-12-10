@@ -155,7 +155,7 @@ const SERVER_FIELDS: Readonly<Record<string, RegExp>> = {
   search_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   approval_url: /^https?:\/\/[A-Za-z0-9.:/_-]{1,300}$/,
   recheck: /^still valid\?$/,
-  adoption: /^(?:auto|review)$/,
+  adoption: /^(?:auto|review|discarded)$/,
   at: INSTANT,
   // The weekly list (architecture.md §17.7): its window and when an agent last asked.
   since: INSTANT,

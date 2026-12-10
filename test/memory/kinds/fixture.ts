@@ -1,4 +1,5 @@
 import { ApprovalConfig } from "../../../src/config/approval.js";
+import type { StandingCallDiscard } from "../../../src/decision/policy/intake.js";
 import type { FeederConfig } from "../../../src/config/feeders.js";
 import { parseConfig } from "../../../src/config/file.js";
 import type { EntryProposal, QualityGatePort, QuoteSupportPort } from "../../../src/contracts/ports.js";
@@ -79,15 +80,24 @@ export interface PortOptions {
   links?: FileProposalLink;
   /** The configured feeders, which condition 3 of `operator-self` reads (architecture.md §17.3). */
   feeders?: readonly FeederConfig[];
+  /** The standing discard policy's writer at intake and settle (D480, S4), as the runtime hands it in. */
+  discard?: StandingCallDiscard;
 }
 
 export function kindsPort(options: PortOptions): KindsProposalPort {
   const approval = options.approval ?? ApprovalConfig.parse({ mode: "autonomous", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
   return new KindsProposalPort({
     open: () => options.db,
-    context: (proposal: EntryProposal) =>
-      intakeContext(proposal.origin.by === "agent" ? proposal.origin.grant : "service:extraction", proposal.origin.by === "extraction" || proposal.origin.can_read, approval, options.logs, options.feeders),
-    settleContext: () => ({ ...intakeContext("service:policy", true, approval, [], options.feeders), channel: "mcp", ...(options.settleNow === undefined ? {} : { now: options.settleNow() }) }),
+    context: (proposal: EntryProposal) => ({
+      ...intakeContext(proposal.origin.by === "agent" ? proposal.origin.grant : "service:extraction", proposal.origin.by === "extraction" || proposal.origin.can_read, approval, options.logs, options.feeders),
+      ...(options.discard === undefined ? {} : { discard: options.discard }),
+    }),
+    settleContext: () => ({
+      ...intakeContext("service:policy", true, approval, [], options.feeders),
+      channel: "mcp",
+      ...(options.settleNow === undefined ? {} : { now: options.settleNow() }),
+      ...(options.discard === undefined ? {} : { discard: options.discard }),
+    }),
     extractionGrant: "service:extraction",
     judge: options.judge,
     supportOn: () => options.supportOn ?? true,

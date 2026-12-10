@@ -1180,7 +1180,8 @@ policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestatio
 Unlike the set-bound policy above, a **standing** policy also rejects future matches, while it is attested and not
 revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built so far:
 the schema and the guards on the automatic ways (the original kept, the shared limit), the one predicate of measurement
-and policy, and the writer in the approval rerun (4); no channel attests a policy yet, so nothing is discarded (cut:
+and policy, and the writer in the approval rerun, the intake and the source refresh (4); no channel attests a policy yet,
+so nothing is discarded (cut:
 `docs/proposals/standing-discard-step2.md`). **What the database checks itself** in the writing transaction: the
 reason, the attesting person, the time and the revocation (scope 0072); the original stands (point 1, 0072; a confirmed
 one valid within one day of the UTC day, since the scope file knows no zone, 0073); point 3 in full (0073: `person-ask`,
@@ -1209,9 +1210,14 @@ scope, the shared daily limit, the journal per hit and the original named with e
 3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask) or about one it took
    the place of (`proposal_replaced`, the whole chain, P-10575), one with a person's
    decision, one waiting for the judge, one that replaces another.
-4. **Where it runs**: the approval rerun (built), the intake (both hold points) and the source refresh (not built yet),
-   through one writer (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of
-   `resolve()` held with its own classification. Each discard is a `reject` through `decide()` as the attesting person
+4. **Where it runs**: the approval rerun, the intake (both hold points: `fileProposal` and `settle` after the judge,
+   `via` `intake`) and the source refresh (step 3b, `via` `refresh`, with the kept exceptions), through one writer
+   (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of `resolve()` held with its
+   own classification. A call reads its heads only by the proposal's own search (up to `SAME_HEADS`, two head
+   classifications), never the whole scope: a head the search misses is no original, so a call may hold where the
+   rerun discards, never the reverse. Not at intake for a proposal that takes over an expired or outdated one (its
+   `proposal_replaced` row comes after the filing). The answer of a proposal discarded at intake is `status:
+   "rejected"` with the rejected version's ref (`adoption: "discarded"`), the refresh names it `discarded`. Each discard is a `reject` through `decide()` as the attesting person
    with the reserved reason `discard-policy:standing-<id>:<hit>`; the trigger admits it only for the attester of an
    active policy that names the hit, at or after the attestation. **A refusal is an outcome**: each discard runs in a
    savepoint; a trigger's refusal rolls back that discard alone, the proposal stays held and counts as

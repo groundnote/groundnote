@@ -72,7 +72,7 @@ export function gmailRunner(feeder: GmailFeederConfig, secrets: GmailSecrets, de
   const counters = new RunnerCounters();
   const client = gmailClient({ clientId: feeder.client_id, clientSecret: secrets.clientSecret, refreshToken: secrets.refreshToken, fetch: deps.fetch, now: deps.now });
   // `storeRequest` takes the whole ingest context; its feeder counters belong to the Graph and Jamie worker and stay unused here.
-  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: new FeederCounters(deps.now, deps.log), listener: deps.listener, release: deps.release };
+  const ingest: IngestDeps = { ops: deps.ops, scopes: deps.scopes, config: deps.config, now: deps.now, log: deps.log, counters: new FeederCounters(deps.now, deps.log), listener: deps.listener, release: deps.release, ...(deps.standing === undefined ? {} : { standing: deps.standing }) };
   const allowedLabels: ReadonlySet<string> = new Set(feeder.labels);
   let runFailure: string | null = null;
   let watchFailure: string | null = null;

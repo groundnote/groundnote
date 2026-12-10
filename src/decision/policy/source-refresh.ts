@@ -17,11 +17,12 @@ import type { Logger } from "../../log.js";
 import { detectInjectionSignals } from "../../security/injection-signals.js";
 import { adopt } from "./adopt.js";
 import { classify, classifyAfterSourceChange, SourceReads, storedSender, withKeptExceptions, type Classification } from "./classify.js";
-import { insertClassification, resolveWithLimit } from "./intake.js";
+import { insertClassification, resolveWithLimit, type IntakeContext, type StandingCallDiscard } from "./intake.js";
 import { NO_BRAKE_READ, NO_CONFLICT_READ, resolve, type Resolution } from "./resolve.js";
 import { brakeOf } from "../../trust/sample.js";
 import { RULESET } from "./ruleset.js";
 import { findSecrets } from "./secrets.js";
+import type { QualityGatePort } from "../../contracts/ports.js";
 
 /**
  * What a new source version does to the rules resting on it (docs/feeders.md §13): deterministic by
@@ -43,9 +44,16 @@ export interface RefreshContext {
   release: ReleaseLinks | undefined;
   /** `access.agent_emails`, for the verdicts the sample brake reads (D458). */
   agentEmails: ReadonlySet<string>;
+  /**
+   * The standing discard policy's writer (D480, S4), handed in by `src/main.ts` through the memory runtime, with what its
+   * reading of the heads needs (`PairReading`): the configured feeders and the nightly gate. Without it nothing changes.
+   */
+  discard?: StandingCallDiscard;
+  feeders?: IntakeContext["feeders"];
+  gate?: QualityGatePort;
 }
 
-export type RefreshAction = "none" | "terminal" | "speaker-updated" | "moved-to-review" | "reclassified" | "adopted" | "quote-lost" | "speaker-suspect";
+export type RefreshAction = "none" | "terminal" | "speaker-updated" | "moved-to-review" | "reclassified" | "adopted" | "quote-lost" | "speaker-suspect" | "discarded";
 
 /** One entry per written version, or per rule without a write. */
 export interface RefreshedRule {
@@ -218,8 +226,27 @@ function evaluateAdopted(run: Refresh, row: RuleRow, entries: RefreshedRule[]): 
   return next;
 }
 
+/**
+ * The standing discard policy on a proposal step 3b held (D480, S4), with the classification and its kept exceptions, so a
+ * proposal another exception held before does not read as `same`. Run after the source check, which only a current
+ * `proposed` or `confirmed` version may carry; a refusal or a halt keeps it held.
+ */
+function discardAfterCheck(run: Refresh, row: RuleRow, classification: Classification, entries: RefreshedRule[]): void {
+  const { discard, feeders, gate, now, search, approval, log } = run.context;
+  if (discard === undefined) return;
+  const reading = { now, search, approval, log, feeders: feeders ?? [], ...(gate === undefined ? {} : { gate }) };
+  const outcome = discard(run.db, row.rule_id, classification, run.scope, reading, "refresh");
+  if (outcome === null) return;
+  if ("held" in outcome) {
+    log.warn("standing-discard-held", { scope: run.scope, via: "refresh", [outcome.held]: 1 });
+    return;
+  }
+  const version = run.db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(row.rule_id) as number;
+  entries.push({ ref: ruleRef(row.rule_id, version), action: "discarded" });
+}
+
 /** Step 3b: a proposal never confirmed is classified like a new one, with the real limit. */
-function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolean, entries: RefreshedRule[]): RuleRow {
+function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolean, entries: RefreshedRule[], afterCheck: (() => void)[]): RuleRow {
   const { approval, now, search, log } = run.context;
   const request = requestOf(run, row);
   if (!speakerWritten) {
@@ -249,6 +276,9 @@ function evaluateOpenProposal(run: Refresh, row: RuleRow, speakerWritten: boolea
   });
   if (resolution.outcome === "review") {
     if (speakerWritten) insertClassification(run.db, row.rule_id, row.version, classification, resolution, now);
+    afterCheck.push(() => {
+      discardAfterCheck(run, row, classification, entries);
+    });
     return row;
   }
   // resolve() never yields auto for mode manual.
@@ -285,9 +315,9 @@ function isAutoAdopted(run: Refresh, row: RuleRow): boolean {
   return adoptionOf(run.db, row, run.context.search.zone)?.kind === "auto";
 }
 
-function evaluate(run: Refresh, row: RuleRow, speakerWritten: boolean, entries: RefreshedRule[]): RuleRow {
+function evaluate(run: Refresh, row: RuleRow, speakerWritten: boolean, entries: RefreshedRule[], afterCheck: (() => void)[]): RuleRow {
   if (row.status === "confirmed" && isAutoAdopted(run, row)) return evaluateAdopted(run, row, entries);
-  if (row.status === "proposed" && !wasEverConfirmed(run.db, row.rule_id)) return evaluateOpenProposal(run, row, speakerWritten, entries);
+  if (row.status === "proposed" && !wasEverConfirmed(run.db, row.rule_id)) return evaluateOpenProposal(run, row, speakerWritten, entries, afterCheck);
   keepForPerson(run, row, speakerWritten);
   return row;
 }
@@ -344,8 +374,10 @@ function refreshRule(run: Refresh, row: RuleRow): RefreshedRule[] {
   }
 
   const speakerWritten = current !== row;
-  const last = evaluate(run, current, speakerWritten, entries);
+  const afterCheck: (() => void)[] = [];
+  const last = evaluate(run, current, speakerWritten, entries, afterCheck);
   recordCheck(run, last, speakerWritten ? "speaker-updated" : "quote-found");
+  for (const step of afterCheck) step();
   return entries.length === 0 ? [{ ref: ruleRef(row.rule_id, last.version), action: "none" }] : entries;
 }
 

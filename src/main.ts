@@ -20,7 +20,7 @@ import { drawSample, releaseBrake } from "./decision/policy/sample.js";
 import { judgeStatus } from "./decision/policy/sample-judge.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
 import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
-import { standingDiscarder } from "./decision/standing-discard.js";
+import { standingCallDiscarder, standingDiscarder, type StandingDiscardContext } from "./decision/standing-discard.js";
 import { personStillDecides } from "./auth/scope-check.js";
 import type { DiscardOps, OpsDeps } from "./ops/app.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
@@ -365,8 +365,17 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const feederCounters = new FeederCounters(now, log);
   const keyDir = new KeyDirectory(env.keyDir);
   const tokenVault = fileTokenVault({ dataDir: env.dataDir, cipher: instanceCipher(ops, keyDir) });
-  const memory = memoryRuntime({ config, feederSecrets, ops, scopes, rerank: reranker, secret: (name) => raw[name], fetch: (input, init) => fetch(input, init), now, log, tokenVault });
-  const feeders = feederWorker({ ops: ops.db, scopes, config, secrets: feederSecrets, counters: feederCounters, fetch: (input, init) => fetch(input, init), now, log, listener: memory.listener, release: memory.release });
+  // D480: the standing discard policy, as the person who attested it while their grant still decides in the scope. Built
+  // before the memory runtime, which hands it to intake, settle and source refresh (S4); the approval rerun below too.
+  const discardAgents = new Set([...agentEmailsOf(config), ...agentApplicationEmails(authSettings(env, config, keys))]);
+  const standingContext: StandingDiscardContext = {
+    lexical,
+    approval: config.approval,
+    attesterActive: (grant, on) => personStillDecides(ops.listGrants(), grant, on, now(), discardAgents),
+  };
+  const standingDiscard = standingDiscarder(standingContext);
+  const memory = memoryRuntime({ config, feederSecrets, ops, scopes, rerank: reranker, secret: (name) => raw[name], fetch: (input, init) => fetch(input, init), now, log, tokenVault, discard: standingCallDiscarder(standingContext) });
+  const feeders = feederWorker({ ops: ops.db, scopes, config, secrets: feederSecrets, counters: feederCounters, fetch: (input, init) => fetch(input, init), now, log, listener: memory.listener, release: memory.release, ...(memory.standing === undefined ? {} : { standing: memory.standing }) });
   const configured = config.scopes.map((s) => s.name);
   const lock = new BackupLock();
   const run = (): Promise<RunAnswer> => runBackup({ dataDir: env.dataDir, backup: config.backup, configured, scopes, ops, snapshot: vacuumInto, now, keyDir, ...mounts });
@@ -428,14 +437,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
     lexical,
     approval: config.approval,
     ops,
-    agentEmails: new Set([...agentEmailsOf(config), ...agentApplicationEmails(authSettings(env, config, keys))]),
+    agentEmails: discardAgents,
   };
-  // D480: the standing discard policy, as the person who attested it while their grant still decides in the scope.
-  const standingDiscard = standingDiscarder({
-    lexical,
-    approval: config.approval,
-    attesterActive: (grant, on) => personStillDecides(ops.listGrants(), grant, on, now(), discardWiring.agentEmails),
-  });
   let opsListener;
   try {
     const opsApp = createOpsApp({

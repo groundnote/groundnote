@@ -45,7 +45,7 @@ function admitMcpSources(ctx: ToolContext, scope: string): void {
 }
 
 async function storeSource(ctx: ToolContext, input: z.infer<typeof SourceStoreInput>): Promise<SourceStoreResult> {
-  const deps = { config: ctx.config, scopes: ctx.scopes, log: ctx.log, now: ctx.now, listener: ctx.memory.listener, attachmentText: ctx.memory.attachmentText, release: ctx.memory.release };
+  const deps = { config: ctx.config, scopes: ctx.scopes, log: ctx.log, now: ctx.now, listener: ctx.memory.listener, attachmentText: ctx.memory.attachmentText, release: ctx.memory.release, ...(ctx.memory.standing === undefined ? {} : { standing: ctx.memory.standing }) };
   // As `new_version=refuse` on the route: an injected "correction" under an id the grant stored would otherwise become a
   // new version and send the rules that quote the old text back to a person (docs/feeders.md §13). Corrections stay with
   // the route and the feeders; the same content stays an idempotent repeat.

@@ -6,8 +6,9 @@ import type { PolicyPerson } from "../trust/discard.js";
 import { activeStandingPolicy, DISCARD_DAILY_LIMIT, discardRejectionsToday, standingPolicies, STANDING_HITS, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { decide, STANDING_DISCARD_REASON } from "./decide.js";
 import type { Classification } from "./policy/classify.js";
-import type { DuplicatePage, Head } from "./policy/duplicate-original.js";
+import { callPage, type DuplicatePage, type Head } from "./policy/duplicate-original.js";
 import { standingMatch, type StandingDiscard, type StandingMatch, type StandingOutcome, type StandingVia } from "./policy/standing-match.js";
+import { followedRow, type PairReading } from "./policy/trust-refresh.js";
 
 /*
  * The standing discard policy (docs/approval-modes.md §17.8, D480, E-046): the person's attestation and revocation, and
@@ -17,7 +18,7 @@ import { standingMatch, type StandingDiscard, type StandingMatch, type StandingO
  * The discard is a normal `reject` through `decide()` as the attesting person with the reserved reason
  * `discard-policy:standing-<id>:<hit>`, so it writes a decision, a rejected version and its `rejected_fts` row exactly as
  * a person's reject; it never adopts (invariant 12). Reached from `src/main.ts` alone, which hands
- * {@link standingDiscarder} to the approval rerun.
+ * {@link standingDiscarder} to the approval rerun and {@link standingCallDiscarder} to the intake and the source refresh.
  */
 
 export type StandingRefusal =
@@ -83,6 +84,20 @@ export interface StandingDiscardContext {
 /** The discard every caller runs, in its own transaction, on a proposal `resolve()` held. */
 export function standingDiscarder(context: StandingDiscardContext): StandingDiscard {
   return (db, row, classification, page, via) => discardOne(db, row, classification, page, via, context);
+}
+
+/**
+ * The discard of one call (intake, settle, source refresh) on a proposal `resolve()` held, in the caller's transaction:
+ * the `StandingCallDiscard` of `src/decision/policy/intake.ts`, which this file does not import.
+ */
+export function standingCallDiscarder(context: StandingDiscardContext): (db: Db, ruleId: string, classification: Classification, scope: string, reading: PairReading, via: "intake" | "refresh") => StandingOutcome {
+  return (db, ruleId, classification, scope, reading, via) => {
+    // Without a policy nothing is read: an intake stays exactly as before (D480).
+    if (activeStandingPolicy(db) === undefined) return null;
+    // A proposal a judge still waits for, that supersedes, or was decided or erased meanwhile is no `FOLLOWED` row (S3).
+    const row = followedRow(db, ruleId);
+    return row === undefined ? null : discardOne(db, row, classification, callPage(scope, reading), via, context);
+  };
 }
 
 /**

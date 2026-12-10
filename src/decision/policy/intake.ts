@@ -47,7 +47,28 @@ export interface IntakeContext extends ProposeContext {
   release: ReleaseLinks | undefined;
   /** `access.agent_emails` (D431): a decision by such an e-mail is no person's verdict on the sample brake (D458). */
   agentEmails: ReadonlySet<string>;
+  /**
+   * The standing discard policy's writer (D480, S4), handed in by `src/main.ts` through the memory runtime: run on a
+   * proposal `resolve()` held, here and in `settle`. Without it, or without an active policy, nothing changes.
+   */
+  discard?: StandingCallDiscard;
 }
+
+/**
+ * The standing discard policy's writer on one call (D480, S4): the intake (both hold points) and the source refresh, after
+ * `resolve()` held the proposal `ruleId`. It reads nothing where no policy is active; else it reads the proposal again as
+ * `FOLLOWED` and its heads by the proposal's own search, never every statement of the scope. Implemented by
+ * `standingCallDiscarder` of `src/decision/standing-discard.ts`, handed in by `src/main.ts` through the memory runtime, so
+ * no policy module here imports the writer or its matcher.
+ */
+export type StandingCallDiscard = (
+  db: Db,
+  ruleId: string,
+  classification: Classification,
+  scope: string,
+  reading: Pick<IntakeContext, "now" | "search" | "approval" | "feeders" | "log" | "gate">,
+  via: "intake" | "refresh",
+) => { discarded: string } | { held: string } | null;
 
 export type IntakeRefusal = ProposalRefusal | "secret-detected";
 
@@ -257,7 +278,28 @@ function rationaleRefusal(db: Db, request: ProposalRequest, rights: readonly str
   return quoteRefusal(db, { ...request.source, quote }, rights);
 }
 
-/** Stores, classifies and resolves the proposal; `intake` rolls all of it back if the quote is wrong. */
+/**
+ * The standing discard policy on a proposal `resolve()` just held at intake (D480, S4): the ref of its rejected version, or
+ * null where it stays held. A refusal or a halt keeps it stored and held; the halt is logged once the intake commits.
+ */
+export function discardHeld(db: Db, ruleId: string, scope: string, classification: Classification, context: Pick<IntakeContext, "discard" | "now" | "search" | "approval" | "feeders" | "log" | "gate">, afterCheck: (() => void)[]): string | null {
+  if (context.discard === undefined) return null;
+  const outcome = context.discard(db, ruleId, classification, scope, context, "intake");
+  if (outcome === null) return null;
+  if ("held" in outcome) {
+    afterCheck.push(() => {
+      context.log.warn("standing-discard-held", { scope, via: "intake", [outcome.held]: 1 });
+    });
+    return null;
+  }
+  return ruleRef(ruleId, db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(ruleId) as number);
+}
+
+/**
+ * Stores, classifies and resolves the proposal; `intake` rolls all of it back if the quote is wrong. A held proposal meets
+ * the standing discard policy, except one that takes over an expired or outdated one: the port writes `proposal_replaced`
+ * only after this filing, so a person's say on the predecessor (§17.8 point 3) could not be read yet.
+ */
 function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, afterCheck: (() => void)[]): IntakeResult {
   const proposed = propose(db, request, context);
   if (!proposed.ok) return proposed;
@@ -293,6 +335,10 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
 
   const mode = resolution.mode;
   if (resolution.outcome === "review") {
+    const rejected = replaces.length === 0 ? discardHeld(db, ruleId, request.scope, classification, context, afterCheck) : null;
+    if (rejected !== null) {
+      return { ok: true, created: { ...created, ref: rejected, status: "rejected", adoption: "discarded", valid: false, marking: null, reasons: [] }, refs: [created.ref, rejected] };
+    }
     return {
       ok: true,
       created: { ...created, adoption: "review", valid: false, marking: null, reasons: resolution.reasons },

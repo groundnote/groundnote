@@ -46,6 +46,12 @@ export const SAME_HEADS = 50;
  */
 export const HEAD_CLASSIFICATIONS = 2 * TRUST_RERUN_LIMIT;
 
+/**
+ * Open heads one call (intake, settle, source refresh) classifies at most for its one proposal: the two of a proposal of a
+ * full page, so an extraction batch of many duplicates does not lengthen the agent's request without limit (S4).
+ */
+export const CALL_HEAD_CLASSIFICATIONS = 2;
+
 export type Head = StoredRow & { seq: number };
 
 /** The statements of one {@link sameStatementKey}: the confirmed rules valid today, and per open proposal its `rule.seq`, in its order. */
@@ -61,22 +67,44 @@ interface StatementGroup {
 interface StatementIndex {
   same: ReadonlyMap<string, StatementGroup>;
   pairs: ReadonlyMap<string, ReadonlySet<string>> | null;
+  /** A bound left possible partners unread: the proposal counts as a pair (fail closed). */
+  pairsCut: boolean;
 }
 
 /**
  * What one page shares: the classification of each open head (one entry per fresh one, so its size is what
- * {@link HEAD_CLASSIFICATIONS} bounds), the rules it adopted, which the index may still list as open, and the index of the
- * scope, read once where needed.
+ * `classifications` bounds), the rules it adopted, which the index may still list as open, and the index, read once where
+ * needed. `reach` says what the index reads: every statement of the scope (`scope`, a page of the approval rerun), or for
+ * the one proposal of a call only what its search finds (`search`, S4), so an intake never reads the whole scope.
  */
 export interface DuplicatePage {
   scope: string;
   context: PairReading;
   heads: Map<string, Classification>;
   adopted: Set<string>;
+  reach: "scope" | "search";
+  classifications: number;
   index?: StatementIndex;
 }
 
-export const duplicatePage = (scope: string, context: PairReading): DuplicatePage => ({ scope, context, heads: new Map(), adopted: new Set() });
+export const duplicatePage = (scope: string, context: PairReading): DuplicatePage => ({
+  scope,
+  context,
+  heads: new Map(),
+  adopted: new Set(),
+  reach: "scope",
+  classifications: HEAD_CLASSIFICATIONS,
+});
+
+/** The page of one call for one proposal (intake, settle, source refresh): never used for a second proposal. */
+export const callPage = (scope: string, context: PairReading): DuplicatePage => ({
+  scope,
+  context,
+  heads: new Map(),
+  adopted: new Set(),
+  reach: "search",
+  classifications: CALL_HEAD_CLASSIFICATIONS,
+});
 
 const CONFLICTS = ["contra-overlap", "contra-supersedes", "contra-key"];
 
@@ -145,6 +173,58 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
   const rows = db
     .prepare(`SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`)
     .all(today, today, today) as Head[];
+  return indexed(rows, page, false);
+}
+
+/**
+ * The index of one call's proposal (S4): the heads its search finds, up to {@link SAME_HEADS}, which an equal wording leads
+ * (coverage 1). A head the search misses is no original, so the call holds what the scope's index might discard, never
+ * the reverse. The partners of `two-sources` are read the same way, as the ground itself finds them (§17.4, by the search
+ * with fewer candidates); a fact or trait with a key, whose pair key leaves the wording out, also by its key fields, and
+ * where more than {@link SAME_HEADS} share them the bound fails closed.
+ */
+function searchedIndex(db: Db, row: Head, page: DuplicatePage): StatementIndex {
+  const today = todayIn(page.context.search.zone, page.context.now);
+  const found = duplicateCandidates(db, { statement: row.statement, keywords: [] }, [row.rule_id], page.context.search, page.context.now, SAME_HEADS);
+  const read = db.prepare(
+    `SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id
+      WHERE r.id IN (SELECT value FROM json_each(?)) AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON}) ORDER BY r.seq`,
+  );
+  const rows = read.all(JSON.stringify(found.map((d) => d.row.rule_id)), today, today, today) as Head[];
+  const keyed = keyedPartners(db, row, page);
+  const seen = new Set(rows.map((r) => r.rule_id));
+  const partners = keyed === null ? [] : keyed.filter((r) => !seen.has(r.rule_id));
+  return indexed([...rows, ...partners].sort((a, b) => a.seq - b.seq), page, keyed?.length === SAME_HEADS + 1);
+}
+
+/** Key fields of a fact or trait whose pair key leaves the wording out (`statementKey`, D437). */
+const KEY_FIELDS: Readonly<Partial<Record<string, readonly string[]>>> = { fact: ["subject", "key"], trait: ["person", "key"] };
+
+/**
+ * The open mail proposals of other sources that share the key fields of `row`, a fact or trait with a key, up to one more
+ * than {@link SAME_HEADS}; null where the ground is off or the pair key holds the wording, which the search reads.
+ */
+function keyedPartners(db: Db, row: Head, page: DuplicatePage): Head[] | null {
+  const fields = KEY_FIELDS[row.kind];
+  if (fields === undefined || !row.source_id.startsWith("mail:") || !trustGroundsOf(page.context.approval, page.scope).includes("two-sources")) return null;
+  const details = row.details === null ? null : (JSON.parse(row.details) as Record<string, unknown> | null);
+  if (details?.key === null || details?.key === undefined) return null;
+  // Only string fields narrow the read; any other stays out of the filter, so the read is a superset of the key's partners.
+  const named = fields.filter((field) => typeof details[field] === "string");
+  const where = named.map((field) => `json_extract(c.details, '$.${field}') = ?`).join(" AND ");
+  const today = todayIn(page.context.search.zone, page.context.now);
+  return db
+    .prepare(
+      `SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id
+        WHERE c.kind = ? AND c.status = 'proposed' AND c.source_id GLOB 'mail:*' AND c.source_id <> ? AND r.id <> ?
+          ${where === "" ? "" : `AND ${where}`} AND ${HOLDS} AND (c.status <> 'confirmed' OR ${VALID_ON})
+        ORDER BY r.seq LIMIT ?`,
+    )
+    .all(row.kind, row.source_id, row.rule_id, ...named.map((field) => details[field]), today, today, today, SAME_HEADS + 1) as Head[];
+}
+
+/** Statements by key, and the sources of open mail proposals by the pair key where `two-sources` is on. */
+function indexed(rows: readonly Head[], page: DuplicatePage, pairsCut: boolean): StatementIndex {
   const same = new Map<string, StatementGroup>();
   const pairs = trustGroundsOf(page.context.approval, page.scope).includes("two-sources") ? new Map<string, Set<string>>() : null;
   for (const row of rows) {
@@ -161,7 +241,7 @@ function statementIndex(db: Db, page: DuplicatePage): StatementIndex {
     const sources = pairs.get(pairKey) ?? new Set<string>();
     pairs.set(pairKey, sources.add(row.source_id));
   }
-  return { same, pairs };
+  return { same, pairs, pairsCut: pairs !== null && pairsCut };
 }
 
 /** The ids of the group in the order they are read: confirmed, adopted by this page, then the open ones older than `row`. */
@@ -180,8 +260,8 @@ interface Found {
   unread: boolean;
 }
 
-function indexOf(db: Db, page: DuplicatePage): StatementIndex {
-  page.index ??= statementIndex(db, page);
+function indexOf(db: Db, row: Head, page: DuplicatePage): StatementIndex {
+  page.index ??= page.reach === "scope" ? statementIndex(db, page) : searchedIndex(db, row, page);
   return page.index;
 }
 
@@ -190,7 +270,7 @@ function sameHeads(db: Db, row: Head, page: DuplicatePage): Found {
   const heads: Head[] = [];
   const key = keyOf(page.scope, row);
   if (key === null) return { heads, unread: false };
-  const group = indexOf(db, page).same.get(key);
+  const group = indexOf(db, row, page).same.get(key);
   if (group === undefined) return { heads, unread: false };
   let reads = 0;
   for (const id of inOrder(group, row, page)) {
@@ -225,8 +305,9 @@ function similarHeads(db: Db, row: Head, page: DuplicatePage): { heads: readonly
  * sources; where more say it, the bound fails closed: it counts as a pair and is never discarded (security review of S2).
  */
 function mayBePair(db: Db, row: Head, page: DuplicatePage): boolean {
-  const { pairs } = indexOf(db, page);
+  const { pairs, pairsCut } = indexOf(db, row, page);
   if (pairs === null || !row.source_id.startsWith("mail:")) return false;
+  if (pairsCut) return true;
   const key = statementKey(row.kind, requestOf(page.scope, row));
   const sources = key === null ? undefined : pairs.get(key);
   if (sources === undefined) return false;
@@ -256,7 +337,7 @@ function unfit(db: Db, head: Head, classification: Classification, page: Duplica
   const key = `${head.rule_id}@${String(head.version)}`;
   let own = page.heads.get(key);
   if (own === undefined) {
-    if (page.heads.size >= HEAD_CLASSIFICATIONS) return "unchecked";
+    if (page.heads.size >= page.classifications) return "unchecked";
     own = classifyRow(db, page.scope, head, page.context, []);
     page.heads.set(key, own);
   }

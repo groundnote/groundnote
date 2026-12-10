@@ -1,6 +1,7 @@
 # Standing discard policy to main: the cut into PRs
 
-Status: S1 built (#555), S2 built (#556), S3 built (deviations below its section), S4 to S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+Status: S1 built (#555), S2 built (#556), S3 built (#561, deviations below its section), S4 built (deviations below its
+section), S5 and S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
@@ -141,6 +142,14 @@ must equal main's 0068 text apart from its `WHEN`.
 - Tests: intake discards a duplicate of a confirmed rule; the same after the judge (`settle`); refresh; a revoked policy
   discards nothing; the daily limit at intake; a refusal keeps the proposal stored and held; the MCP answer.
 - Roles: `security-reviewer` (an agent's call now causes a person's reject; AM14 (a)–(c) against intake).
+- **As built**: the call form of the writer (`standingCallDiscarder`) takes the rule id and reads the row as `FOLLOWED`
+  itself, so the policy modules import only its type, `StandingCallDiscard`, declared in `intake.ts` (the §14 cut lets
+  `intake.ts` reach no matcher). One key is read by the proposal's own search (`callPage`, `reach: "search"`), the
+  pair partners by the same search and, for a fact or trait with a key, by the key fields; `CALL_HEAD_CLASSIFICATIONS`
+  2. The refresh discards after the source check (trigger of 0008: a check only on a current `proposed` or `confirmed`
+  version). Not at intake for a proposal that takes over an expired or outdated one (its `proposal_replaced` row comes
+  later, so `predecessorAsked` and `discard_person_asked` could not see a person's say). Q1 as recommended, plus
+  `adoption: "discarded"` on the surfaces. A-8857 taken along as scope migration 0074.
 
 ### S5 — visibility
 

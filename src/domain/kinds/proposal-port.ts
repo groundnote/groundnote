@@ -5,7 +5,7 @@ import { answerError, type Db } from "../../db/connection.js";
 import { adopt } from "../../decision/policy/adopt.js";
 import { FIRST_MARK, followPair, followSentSightings, type SightingMark, type TrustRerunContext } from "../../decision/policy/trust-refresh.js";
 import { classify } from "../../decision/policy/classify.js";
-import { fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
+import { discardHeld, fileScreened, groundOf, insertClassification, intake, resolveWithLimit, screenProposal, type IntakeContext, type IntakeResult } from "../../decision/policy/intake.js";
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../../config/approval.js";
 import { endLink, endLinksFrom, linkCorroboration } from "../../graph/links.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
@@ -355,7 +355,7 @@ export class KindsProposalPort implements ProposalPort {
       const dropped = tally.dropped > 0 ? { links_dropped: tally.dropped } : {};
       const taken: ProposalResult = hold
         ? { outcome: "waiting", ref: ruleRef(ruleId, 1), ...dropped }
-        : { outcome: "created", ref: result.created.ref, status: result.created.status, exception: storedException(db, ruleId, 1), ...dropped };
+        : { outcome: "created", ref: result.created.ref, status: result.created.status, exception: result.created.status === "rejected" ? null : storedException(db, ruleId, 1), ...dropped };
       return { answer: taken, filed: { ruleId, tally } };
     })();
     // After the commit: a line about a rolled-back filing would name a rule that does not exist.
@@ -432,7 +432,7 @@ export class KindsProposalPort implements ProposalPort {
     const supported = verdict.support === "supported" && built.ownText && latestSourceVersion(db, row.source_id) === judgedVersion;
     return db.transaction(() => {
       const result = this.decide(db, parsed.scope, parsed.id, effect === "person", supported);
-      if (result.outcome !== "created" || !supported || judgedVersion === undefined) return result;
+      if (result.outcome !== "created" || result.status === "rejected" || !supported || judgedVersion === undefined) return result;
       const context = this.followContext(parsed.scope);
       recordSupported(db, { ruleId: parsed.id, ruleVersion: 1, sourceVersion: judgedVersion, at: context.now });
       // Trigger (b) of §17.5 under decision A, in a savepoint of its own: its failure keeps the judge's paid verdict and
@@ -507,7 +507,10 @@ export class KindsProposalPort implements ProposalPort {
       .get(ruleId) as (StoredRow & { can_read: number }) | undefined;
   }
 
-  /** Classifies and resolves now, as intake would have; `held` adds the exception `quote-support`. */
+  /**
+   * Classifies and resolves now, as intake would have; `held` adds the exception `quote-support`. A held proposal meets the
+   * standing discard policy (D480, S4), as at intake; a refusal or a halt keeps it stored and held.
+   */
   private decide(db: Db, scope: string, ruleId: string, held: boolean, supported: boolean): ProposalResult {
     const row = this.waitingRow(db, ruleId);
     if (row === undefined) return NOT_WAITING;
@@ -525,7 +528,13 @@ export class KindsProposalPort implements ProposalPort {
     }, ground });
     const classificationId = insertClassification(db, ruleId, 1, classification, resolution, context.now);
     const exception = reportedException(classification.exceptions);
-    if (resolution.outcome === "review" || (resolution.mode === "manual" && resolution.trust === undefined)) return { outcome: "created", ref: ruleRef(ruleId, 1), status: "proposed", exception };
+    if (resolution.outcome === "review" || (resolution.mode === "manual" && resolution.trust === undefined)) {
+      const logged: (() => void)[] = [];
+      const reading = { ...context, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) };
+      const rejected = discardHeld(db, ruleId, scope, classification, reading, logged);
+      for (const log of logged) log();
+      return rejected === null ? { outcome: "created", ref: ruleRef(ruleId, 1), status: "proposed", exception } : { outcome: "created", ref: rejected, status: "rejected", exception: null };
+    }
     const adopted = adopt(db, ruleId, { id: classificationId, ruleset: classification.ruleset, mode: resolution.mode }, { now: context.now, lexical: context.search.lexical, release: context.release });
     return { outcome: "created", ref: adopted, status: "confirmed", exception: null };
   }
