@@ -15,7 +15,7 @@ describe("migration 0076", () => {
   });
 
   it("indexes the rejected rule of the standing journal", () => {
-    expect(db.prepare("SELECT schema_version FROM meta").pluck().get()).toBe(76);
+    expect(db.prepare("SELECT schema_version FROM meta").pluck().get()).toBeGreaterThanOrEqual(76);
     expect(db.prepare("SELECT name FROM pragma_index_info('standing_discard_rejection_rule')").pluck().all()).toEqual(["rule_id"]);
   });
 

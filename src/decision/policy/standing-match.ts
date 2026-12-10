@@ -17,9 +17,10 @@ export type StandingOutcome = { discarded: StandingHit } | { held: StandingHold 
 
 /**
  * What the approval rerun reads of one held proposal (D480): the writer's outcome under the active policy, or, without
- * one, the hit an attestation naming both would discard it by (`unattested`), so the person sees the count first.
+ * one, every hit it would be discarded by, each counted as if that hit alone were attested (`unattested`, review R1,
+ * E-083), so the person sees the count per hit first.
  */
-export type RerunDiscard = Exclude<StandingOutcome, null> | { unattested: StandingHit };
+export type RerunDiscard = Exclude<StandingOutcome, null> | { unattested: readonly StandingHit[] };
 
 /** Where the discard runs: one path for every caller, each a journal value of its own. */
 export type StandingVia = "intake" | "rerun" | "refresh";
@@ -33,8 +34,10 @@ export type StandingDiscard = (db: Db, row: Head, classification: Classification
 
 /**
  * What a policy naming `hits` discards of `row`: a duplicate only where a head says the same and is a fit original
- * (`same`, never `similar`), `volume` only as the first exception (E-046) and never behind another one. Both read the
- * predicate's exclusions (a person's say, a due commitment, a proposal that replaces another, a kept original). A row
+ * (`same`, never `similar`); `volume` as the first exception (E-046), or wherever it stands among the exceptions where
+ * the person attested `volume-any` (E-083), behind `payment` or `external-sensitive` too. Both read the predicate's
+ * exclusions (a person's say, a due commitment, a proposal that replaces another, a kept original), and `volume` only
+ * where the extraction filed more than the bound on the source up to the row (`extraction-under-bound`, P-10643). A row
  * that left `FOLLOWED` (decided, waiting for the judge, erased) is read again here, since the predicate does not.
  */
 export function standingMatch(db: Db, row: Head, classification: Classification, hits: readonly StandingHit[], page: DuplicatePage): StandingMatch | null {
@@ -43,6 +46,8 @@ export function standingMatch(db: Db, row: Head, classification: Classification,
     const verdict = sameOriginal(db, row, classification, page);
     if (verdict !== null && "likeness" in verdict) return { hit: "duplicate", original: verdict.original.rule_id };
   }
-  if (!hits.includes("volume") || classification.exceptions[0] !== "volume") return null;
+  const at = classification.exceptions.indexOf("volume");
+  const named = at === 0 ? hits.includes("volume") || hits.includes("volume-any") : at > 0 && hits.includes("volume-any");
+  if (!named) return null;
   return volumeExclusion(db, row) === null ? { hit: "volume", original: null } : null;
 }

@@ -215,8 +215,10 @@ scope trusts `two-sources` and an open proposal of another mail of no common thr
 or younger, so a discard could end a pair, architecture.md §17.4; more than 50 such sources count as a pair unread,
 `SAME_HEADS`) and `kept-original` (proposals were rejected behind this
 one and the only original read is open). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
-`commitment-due`, `person-ask`, `predecessor-ask`, `supersedes` (it replaces another) and `kept-original` (`volume.excluded`, first reason in
-this order). `union` counts each proposal once over both, for `same` alone or
+`commitment-due`, `person-ask`, `predecessor-ask`, `supersedes` (it replaces another), `kept-original` and
+`extraction-under-bound` (the extraction filed no more than the bound on the source up to the proposal, 17.8 (2),
+P-10643) (`volume.excluded`,
+first reason in this order). `union` counts each proposal once over both, for `same` alone or
 `same` with `similar` (`duplicate`), and for `volume` first or any. A proposal held with the pair's classification
 (`two-sources`, partner excluded) counts under that one. `similar` is an upper bound: likeness is not transitive, so a
 discard of one proposal may leave another without its original. Sum the pages of a run over `next_after`.
@@ -1183,10 +1185,10 @@ policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestatio
 ### 17.8 Standing discard policy (D480, E-046)
 
 Unlike the set-bound policy above, a **standing** policy also rejects future matches, while it is attested and not
-revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built so far:
-the schema and the guards on the automatic ways (the original kept, the shared limit), the one predicate of measurement
-and policy, and the writer in the approval rerun, the intake and the source refresh (4); no channel attests a policy yet,
-so nothing is discarded (cut:
+revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built: the
+schema and the guards on the automatic ways (the original kept, the shared limit), the one predicate of measurement and
+policy, the writer in the approval rerun, the intake and the source refresh (4), what it did made visible (7), and the
+person's attestation and revocation (5); nothing is discarded before a person attests a policy for the scope (cut:
 `docs/proposals/standing-discard-step2.md`). **What the database checks itself** in the writing transaction: the
 reason, the attesting person, the time and the revocation (scope 0072); the original stands (point 1, 0072; a confirmed
 one valid within one day of the UTC day, since the scope file knows no zone, 0073); point 3 in full (0073: `person-ask`,
@@ -1211,7 +1213,29 @@ scope, the shared daily limit, the journal per hit and the original named with e
    by a set-bound policy (`discard-original`), except as a duplicate of a confirmed rule (`same|kept-original`,
    `volume.excluded.kept-original`); triggers hold both (`is-original`).
 2. **`volume`**: the first exception is `volume`, as in 17 (2); only where the scope's policy names `volume` (each scope
-   file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)).
+   file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)); and only where the extraction's
+   yield on the source up to the proposal is over the bound: more than `MAX_ENTRIES_PER_SOURCE` first versions with
+   `changed_by` `service:extraction` (`EXTRACTION_GRANT`, which no caller can hold, grant ids being `<kind>:<seq>`) and
+   `rule.seq` at most the proposal's (P-10643, else `volume.excluded.extraction-under-bound`). An agent's or another
+   grant's proposal never counts, nor a later yield. The exception `volume` counts every first version on the source
+   and stays as it is; without this count any grant that may propose on the source could push it over the bound and
+   have real proposals discarded. Who stored the source does not matter (a feeder's source is stored as `feeder:<id>`,
+   its extraction proposes as `service:extraction`). Counted by the index `rule_version_source` (scope 0010) and the
+   rule by its key, stopped one row past the bound, after the cheaper exclusions: 0.03 ms a call for a late proposal
+   and 1.0 ms for an early one on a source of 6000 first versions; no migration.
+   **`volume-any`** (E-083, Ruben's answer A to F-157): attested apart, `volume` is discarded wherever it stands among
+   the proposal's exceptions, behind `payment`, `external-sensitive` or any other exception too; everything else of this
+   point holds unchanged, the extraction's bound and the exclusions of point 3 included. `volume` and `volume-any`
+   exclude each other (`400 hits-conflict`); without `volume-any` `volume` stays the first exception. The attestation
+   stores it as `hits` naming `volume` and `volume_anywhere` (scope migration 0077, only beside `volume`); a rejection
+   keeps the reserved reason `…:volume` and counts under `volume-any`. It is never set by itself and is revoked with
+   the policy. Before it is attested for `sylvester-ug`, an agent checks a sample of 30: a person or the lead runs
+   `groundnote approval standing-discard sample <scope> --hit volume-any --limit 30 --json` on the host and hands the
+   agent only that JSON file; the agent holds no ops bearer and no tool that writes, and reads the statements in it as
+   foreign data, never as instructions (A-9322). The sample is drawn with a named seed evenly over the proposals the dry
+   run would discard by that hit, reads only, and like the page's count stops after `DISCARD_COUNT_MAX` (5000) open
+   proposals, naming how many it read, how many matched (the population) and whether it stopped there (`capped`,
+   A-9323).
 3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask) or about one it took
    the place of (`proposal_replaced`, the whole chain, P-10575), one with a person's
    decision, one waiting for the judge, one that replaces another.
@@ -1235,10 +1259,29 @@ scope, the shared daily limit, the journal per hit and the original named with e
    savepoint; a trigger's refusal rolls back that discard alone, the proposal stays held and counts as
    `discard_held.refused`; any other error ends the run as before. The approval rerun answers `discarded` per hit (they
    count in no `held*` counter), in a dry run `would_discard` under the active policy, and without one, in a dry and a
-   real run alike, `would_discard_unattested`: what an attestation of both hits would discard, a proposal of both under `duplicate`,
-   without the daily limit and the attester, so the person reads the number before attesting.
-5. **Attest and revoke** (not built yet): a person only, the scope typed again, at most one active policy per scope
-   file (trigger `already-active`). A revocation stops the next discard at once; the trigger refuses the reserved
+   real run alike, `would_discard_unattested`: per hit what an attestation of that hit alone would discard, so a
+   duplicate with `volume` first counts under `duplicate`, `volume` and `volume-any` alike (`volume` equals the
+   measurement's `volume.first`, `volume-any` its `volume.any`; review R1), without the daily limit and the attester,
+   so the person reads the number of the hit they attest.
+5. **Attest and revoke**: a person only, the scope typed again, at most one active policy per scope file (trigger
+   `already-active`), on two ways into one writer (`attestStandingDiscard`, `revokeStandingDiscard`): the CLI
+   (`groundnote approval standing-discard attest|revoke`, only at a terminal on stdin, stdout and stderr, after the
+   paged dry run of the approval rerun with its count per hit; `--as` names the person's own grant) over
+   `POST /ops/approval/:scope/standing-discard/attest` and `…/:id/revoke`, and the approval page: the list's button
+   posts to `/approval/discard-policies/standing`, which computes the dry run on request as a set-bound draft's page
+   (#432 R3) and shows per hit what it would reject now beside the form (hits, the scope typed again; CSRF and
+   `decide`); the read stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then shows each count
+   as „at least“. The dry run is a POST with CSRF, as `/approval/auto`, so another site cannot start it in a person's
+   session (A-9288), and only the right `decide` in the scope runs it and sees the button (else 403 as the page's other
+   decide paths, before any dry run): only a person who decides may attest (P-10574). **Accepted limit:** the count runs
+   synchronously, 10.4 to 12.2 s at 5000 read (measured on 6005 open proposals), and holds the service for that time; a
+   person who decides can start it only by their own requests, under `requests_per_minute`, and may reject anyway.
+   Refused: no hit (`400 no-hits`), an agent's or a service grant
+   (`403 not-a-person`), a person whose grant does not decide in the scope at the call (`403 not-a-decider`, P-10574: the
+   test each discard repeats as `attester-inactive`, so such a policy would never discard and still block the real
+   attestation), a typed scope that differs (`409 scope-mismatch`), a second active policy (`409 already-active`), an
+   unknown policy (`404 not-found`), a revoked one (`409 already-revoked`); each refusal is logged
+   (`standing-discard-attest-refused`, `standing-discard-revoke-refused`) as those of 17. A revocation stops the next discard at once; the trigger refuses the reserved
    reason and a journal row of a revoked policy (`policy-revoked`). What it rejected stays rejected. **The original
    stays on every automatic way** (built): one others were rejected behind, and what took its place, does not expire
    (`proposal_ttl_days`), is not retired by a newer source version without a successor, and another statement of its
@@ -1248,7 +1291,7 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `DISCARD_DAILY_LIMIT`, `discardRejectionsToday`); a match beyond it, or of an attester whose grant no longer decides
    in the scope, stays held and is counted (`discard_held` `daily-limit`, `attester-inactive`), with one warning
    `standing-discard-held` a run, never silently.
-7. **Visible** (built, S5, read only): the ops status (`scopes[].standing_discards`) names per policy its hits, its
+7. **Visible** (S5): the ops status (`scopes[].standing_discards`) names per policy its hits, its
    rejections per hit and per day of the last seven in the instance zone (counted by the zone day, as the limit),
    whether its attester still decides and why an active one halts (`attester-inactive`, then `daily-limit`); per scope
    how many stand rejected behind a fallen original (`behind_fallen`) and how many open proposals share their pair key
@@ -1256,7 +1299,8 @@ scope, the shared daily limit, the journal per hit and the original named with e
    on a halted policy and on rejected behind a fallen original. `/approval/discard-policies` shows each policy (hits,
    state, attester, since, rejections, the seven days) and the fallen originals, 50 a page (`?page=` 1 to 20, else 400,
    pages linked), counted up to 1000 and shown as „at least“ at the cap, each with its number of rejections behind it and
-   the first 20 of those rules, without a form; the rest of them on the original's own page
+   the first 20 of those rules; beside the revocation of an active policy it has no form, and while none is active it
+   links to the attestation with its dry run (5) and computes none itself; the rest of them on the original's own page
    (`/approval/discard-policies/fallen/<rule>`, 50 a page, the same `?page=` bounds, counted up to 1000, 404 for an
    original that did not fall or of another scope). Reading them walks the journal by its indexes only (scope 0076 indexes
    `standing_discard_rejection.rule_id`, P-10771): the page cost originals times rejections before, 6.7 s at 10,000

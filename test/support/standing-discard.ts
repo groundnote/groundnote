@@ -1,7 +1,8 @@
 import { ApprovalConfig } from "../../src/config/approval.js";
+import { EXTRACTION_GRANT } from "../../src/contracts/extraction.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
-import { intake } from "../../src/decision/policy/intake.js";
+import { intake, type IntakeContext } from "../../src/decision/policy/intake.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -20,7 +21,8 @@ export const LINES = ["Die Schrauben kommen aus dem Lager Nord.", "Die Dübel ko
 export const ANNA = ["person:1", "anna@example.org"] as const;
 export const MANUAL = ApprovalConfig.parse({ mode: "manual", internal_senders: ["example.org"], authserv_ids: ["mx.example.org"] });
 
-export function file(db: Db, line: string, kind = "rule", quote = line): string {
+/** One proposal by intake; `extra` adds to the intake context (e.g. the standing writer, S6). */
+export function file(db: Db, line: string, kind = "rule", quote = line, extra: Partial<IntakeContext> = {}): string {
   const result = intake(
     db,
     ProposalRequest.parse({
@@ -47,10 +49,12 @@ export function file(db: Db, line: string, kind = "rule", quote = line): string 
       release: undefined,
       agentEmails: new Set<string>(),
       log: jsonLogger(() => undefined, () => NOW),
+      ...extra,
     },
   );
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
-  const id = /^[a-z]+\/(.+)@1$/.exec(result.created.ref)?.[1];
+  // A proposal the standing policy discarded at intake answers with its rejected version (S4).
+  const id = /^[a-z]+\/(.+)@\d+$/.exec(result.created.ref)?.[1];
   if (id === undefined) throw new Error(`unexpected ref ${result.created.ref}`);
   return id;
 }
@@ -115,6 +119,15 @@ function copied(db: Db, template: string, statement: string): string {
     "INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading) SELECT ?, 1, kind, ?, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading FROM rule_version WHERE rule_id = ? AND version = 1",
   ).run(id, statement, template);
   return id;
+}
+
+/** `count` open proposals of distinct statements in a scope `seed` filled, copied by SQL: a large scope for the dry run's cap (S6). */
+export function openMany(db: Db, count: number): void {
+  // The extraction's yield, as from a feeder's source: the copies carry its `changed_by`, which `volume` counts (P-10643).
+  const template = file(db, "Die Muttern kommen aus dem Lager Nord, sagt die Vorlage.", "rule", LINES[0], { grantId: EXTRACTION_GRANT });
+  db.transaction(() => {
+    for (let i = 0; i < count; i += 1) copied(db, template, `Die Muttern Nr. ${String(i)} kommen aus dem Lager Nord.`);
+  })();
 }
 
 /** `count` fallen originals in a seeded scope, one rule rejected behind each, every original rejected by a person: their ids. */

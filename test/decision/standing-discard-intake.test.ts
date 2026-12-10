@@ -118,7 +118,7 @@ function confirmedAndAttested(db: Db): { original: string; policy: number } {
   const original = idOf(file(db).ref);
   const confirmed = decide(db, original, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: DEFAULT_OPTIONS, structure: { approval: MANUAL, scope: "acme", zone: "Europe/Berlin", log: jsonLogger(() => undefined, () => NOW) } });
   expect(confirmed.ok).toBe(true);
-  const attested = attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW);
+  const attested = attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true });
   if (!attested.ok) throw new Error(attested.error.code);
   return { original, policy: attested.policy.id };
 }
@@ -228,7 +228,7 @@ describe("standing discard policy at intake (D480, S4)", () => {
     expect(first).toMatchObject({ status: "proposed", adoption: "review" });
     const db = f.stores.scopes.open("acme");
     confirm(db, idOf(String(first.ref)));
-    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     const again = structured(await callTool(mcp, "propose_rule", body));
     expect(again).toMatchObject({ status: "rejected", adoption: "discarded", valid: false });
     expect(db.prepare("SELECT via FROM standing_discard_rejection").pluck().all()).toEqual(["intake"]);
@@ -275,7 +275,7 @@ describe("standing discard policy after the judge and in the extraction delivery
     const settle = async (result: ProposalResult): Promise<ProposalResult> => (result.outcome === "waiting" ? port.settle(result.ref, 0) : result);
     const first = await settle(await port.propose(entry(LINE)));
     expect(first).toMatchObject({ outcome: "created", status: "confirmed" });
-    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     return { db, propose: async (quote, canRead = true) => settle(await port.propose(entry(quote, canRead))) };
   }
 
@@ -309,7 +309,7 @@ describe("standing discard policy after the judge and in the extraction delivery
     });
     const settle = async (result: ProposalResult): Promise<ProposalResult> => (result.outcome === "waiting" ? port.settle(result.ref, 0) : result);
     expect(await settle(await port.propose(entry(LINE)))).toMatchObject({ status: "confirmed" });
-    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     expect(await settle(await port.propose(entry(OTHER)))).toMatchObject({ outcome: "created", status: "proposed" });
     expect(lines.filter((l) => l.event === "standing-discard-held")).toEqual([{ event: "standing-discard-held", open: false }]);
   });
@@ -330,7 +330,7 @@ describe("standing discard policy in the source refresh (D480, S4)", () => {
     const original = r.propose({ relations: [], keywords: [] });
     r.person(original, "confirm", 1);
     r.config.current = approval("autonomous");
-    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     const refreshed = storeAndRefresh(r.db, jamieSource(meeting("Bob Gast", undefined, 118).map((s) => (s.text === "Ja." ? { ...s, text: "Ja, gut." } : s))), {
       feeder: "feeder:jamie-1",
       now: NOW,
@@ -384,7 +384,7 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
         if (!filed.ok) throw new Error(filed.refusal);
         expect(filed.created.status).toBe("proposed");
       }
-      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
       return file(db, { approval: PAIRED, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
     };
     expect(run(false)).toMatchObject({ status: "rejected", adoption: "discarded" });
@@ -405,7 +405,7 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
         const partner = intake(db, request(LINE, OTHER_MAIL), context([], { approval: PAIRED }));
         if (!partner.ok) throw new Error(partner.refusal);
       }
-      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
       return file(db, { approval: PAIRED, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
     };
     expect(run(SAME_HEADS - 2)).toMatchObject({ status: "proposed", adoption: "review" });
@@ -424,7 +424,7 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
         const foreign = intake(db, ProposalRequest.parse({ ...request(), statement: `Die Lieferzeit für Haken der Sorte ${String(i)} beträgt ${String(i + 2)} Tage.` }), context([], { approval: PAIRED }));
         if (!foreign.ok) throw new Error(foreign.refusal);
       }
-      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
       return file(db, { approval: PAIRED, search, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
     };
     expect(run()).toMatchObject({ status: "rejected", adoption: "discarded" });
@@ -455,7 +455,7 @@ describe("standing discard policy at intake: what it leaves held (D480, S4)", ()
       if (partner !== null) expect(filedAs(db, partner, { approval: PAIRED }, OTHER_MAIL).status).toBe("proposed");
       // The stock as migration 0075 leaves it: nothing keyed, the mark at 0.
       if (stock) db.exec("DELETE FROM statement_key; UPDATE statement_key_mark SET through_rowid = 0;");
-      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
       return filedAs(db, statement, { approval: PAIRED, discard: standingCallDiscarder(writer({ approval: PAIRED })) });
     };
     for (const [statement, partner] of [
@@ -516,7 +516,7 @@ describe("the nightly gate in the source refresh (D480, S4, A-8912)", () => {
       const original = r.propose({ relations: [], keywords: [] });
       r.person(original, "confirm", 1);
       r.config.current = approval("autonomous");
-      expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+      expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
       refreshAutonomous(r, segments, gate === undefined ? {} : { gate });
       return r.status(copy);
     };
@@ -536,7 +536,7 @@ describe("standing discard policy: kept exceptions in the source refresh (D480, 
     const original = r.propose({ relations: [], keywords: [] });
     r.person(original, "confirm", 1);
     r.config.current = approval("autonomous");
-    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     const refreshed = refreshAutonomous(r, SPEAKER_CHANGED);
     expect(refreshed.rules).toContainEqual({ ref: `rule/${copy}@2`, action: "speaker-updated" });
     expect(refreshed.rules.filter((e) => e.action === "discarded")).toEqual([]);
@@ -554,7 +554,7 @@ describe("standing discard policy: kept exceptions in the source refresh (D480, 
     const original = r.propose({ relations: [], keywords: [] });
     r.person(original, "confirm", 1);
     r.config.current = approval("autonomous");
-    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(r.db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     const refreshed = storeAndRefresh(r.db, jamieSource(meeting("Bob Gast", undefined, 118).map((s) => (s.text === "Ja." ? { ...s, text: "Ja, gut." } : s))), {
       feeder: "feeder:jamie-1",
       now: NOW,

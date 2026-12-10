@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXTRACTION_GRANT, MAX_ENTRIES_PER_SOURCE } from "../../../src/contracts/extraction.js";
 import { ApprovalConfig } from "../../../src/config/approval.js";
 import { parseConfig } from "../../../src/config/file.js";
 import type { Db } from "../../../src/db/connection.js";
@@ -66,7 +67,7 @@ function scope(): Db {
   return db;
 }
 
-function filed(db: Db, overrides: Record<string, unknown> = {}): string {
+function filed(db: Db, overrides: Record<string, unknown> = {}, grant = "service:1"): string {
   const request = ProposalRequest.parse({
     scope: "acme",
     kind: "rule",
@@ -81,13 +82,18 @@ function filed(db: Db, overrides: Record<string, unknown> = {}): string {
     ...overrides,
   });
   const result = intake(db, request, {
-    channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: NOW, publicUrl: "https://groundnote.example.org",
+    channel: "mcp", grantId: grant, rights: ["read", "propose"], now: NOW, publicUrl: "https://groundnote.example.org",
     search: SETTINGS, approval: MANUAL, feeders: [], release: undefined, agentEmails: new Set<string>(), log: SILENT,
   });
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
   const id = /^[a-z]+\/(.+)@1$/.exec(result.created.ref)?.[1];
   if (id === undefined) throw new Error(`unexpected ref ${result.created.ref}`);
   return id;
+}
+
+/** More first versions of the extraction on the source than the bound, so the policy may name `volume` (P-10643). */
+function crowd(db: Db): void {
+  for (let i = 0; i <= MAX_ENTRIES_PER_SOURCE; i += 1) filed(db, { statement: `Kiste ${String(i)} geht an das Lager West.` }, EXTRACTION_GRANT);
 }
 
 function run(db: Db, options: { dryRun?: boolean; after?: number; approval?: ApprovalConfig } = {}): ApprovalRerunAnswer {
@@ -520,6 +526,7 @@ describe("the bounds of the measurement (D481)", () => {
 describe("volume and the union (D481)", () => {
   it("counts volume first and anywhere, leaves out what a person holds, and counts a proposal of both once in the union", () => {
     const db = scope();
+    crowd(db);
     const alone = filed(db, { statement: "Nägel kommen aus dem Lager Süd." });
     expect(counted(db, alone, { exceptions: ["volume"], patterns: [] })).toEqual({ ...noDuplicates(), volume: { first: 1, any: 1, excluded: {} }, union: UNION });
     expect(counted(db, alone, { exceptions: ["uncertain", "volume"], patterns: [] })).toEqual({
@@ -527,10 +534,11 @@ describe("volume and the union (D481)", () => {
       volume: { first: 0, any: 1, excluded: {} },
       union: { same_or_volume_first: 0, same_or_volume_any: 1, duplicate_or_volume_first: 0, duplicate_or_volume_any: 1 },
     });
-    filed(db);
+    // On the crowded source every open head carries `volume` itself and is no fit original; a confirmed one is (P-10643).
+    expect(decide(db, filed(db), { decision: "confirm", version: 1 }, PERSON).ok).toBe(true);
     const second = filed(db);
     const { patterns } = classifyRow(db, "acme", row(db, second), READING, []);
-    expect(counted(db, second, { exceptions: ["contradiction", "volume"], patterns })).toEqual({ ...noDuplicates(), same: { confirmed: 0, open: 1 }, volume: { first: 0, any: 1, excluded: {} }, union: UNION });
+    expect(counted(db, second, { exceptions: ["contradiction", "volume"], patterns })).toEqual({ ...noDuplicates(), same: { confirmed: 1, open: 0 }, volume: { first: 0, any: 1, excluded: {} }, union: UNION });
     db.prepare("INSERT INTO trust_ask (rule_id, version, asked_by, asked_at, reason) VALUES (?, 1, 'person:1', ?, 'stimmt das wirklich?')").run(alone, NOW.toISOString());
     expect(counted(db, alone, { exceptions: ["volume"], patterns: [] })).toEqual({ ...noDuplicates(), volume: { first: 0, any: 0, excluded: { "person-ask": 1 } } });
   });

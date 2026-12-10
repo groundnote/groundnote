@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { agentEmailsOf } from "./config/file.js";
 import { performance } from "node:perf_hooks";
@@ -12,8 +13,11 @@ import { ScopeLockedError, ScopeNotCreatedError, ScopeStore, scopeFile } from ".
 import type { Db } from "./db/connection.js";
 import { sampleJudgeOf, type ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
-import { heldByBound } from "./decision/policy/duplicate-original.js";
+import { heldByBound, type Head } from "./decision/policy/duplicate-original.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
+import type { Classification } from "./decision/policy/classify.js";
+import { DISCARD_COUNT_MAX } from "./decision/policy/discard-match.js";
+import { STANDING_HITS, type StandingCount, type StandingDryRun, type StandingHit, type StandingSampleAnswer, type StandingSampleItem, type StandingSampleRequest } from "./trust/standing-discard.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
 import { supportAskCost } from "./extraction/support.js";
 import { spentByGrantThisMonthUsd } from "./search/rerank/budget.js";
@@ -21,9 +25,9 @@ import { drawSample, releaseBrake } from "./decision/policy/sample.js";
 import { judgeStatus } from "./decision/policy/sample-judge.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "./decision/discard-apply.js";
 import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "./decision/discard-attest.js";
-import { standingCallDiscarder, standingDiscarder, type StandingDiscardContext } from "./decision/standing-discard.js";
+import { attestStandingDiscard, revokeStandingDiscard, standingCallDiscarder, standingDiscarder, type StandingDiscardContext } from "./decision/standing-discard.js";
 import { personStillDecides } from "./auth/scope-check.js";
-import type { DiscardOps, OpsDeps } from "./ops/app.js";
+import type { DiscardOps, OpsDeps, StandingOps } from "./ops/app.js";
 import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
@@ -62,7 +66,8 @@ import { channelHolderOf, hostFacts, openKeyholderChannel } from "./http/keyhold
 import { readChannelTls } from "./keys/channel-tls.js";
 import { StartupError } from "./config/errors.js";
 import { verifyBackups } from "./backup/verify.js";
-import { EXTRACTION_GRANT, memoryRuntime, SUPPORT_GRANT, type MemoryRuntime } from "./memory/runtime.js";
+import { EXTRACTION_GRANT } from "./contracts/extraction.js";
+import { memoryRuntime, SUPPORT_GRANT, type MemoryRuntime } from "./memory/runtime.js";
 import { probeModel } from "./memory/models.js";
 import { memoryOps } from "./memory/ops.js";
 import { removeWorkLeftovers, replayIntoLive, retryPendingPurges, type ReplayDeps } from "./redaction/replay.js";
@@ -205,6 +210,88 @@ export function discardOps(wiring: DiscardWiring): DiscardOps {
     attest: (db, scope, person, request) => attestDiscardPolicy(db, scope, person, request, wiring.follow()),
     revoke: (db, person, id) => revokeDiscardPolicy(db, person, id, wiring.follow().now),
     apply: (db, scope, request) => applyDiscardPolicies(db, scope, discardContext(wiring, scope), { ...request, startedBy: "ops" }),
+  };
+}
+
+/**
+ * The standing discard policy behind the ops routes (approval-modes.md §17.8, D480, S6): the person's attestation, with
+ * the test each discard repeats (P-10574), and the revocation.
+ */
+export function standingOps(wiring: DiscardWiring): StandingOps {
+  return {
+    attest: (db, scope, person, request) => {
+      const now = wiring.follow().now;
+      return attestStandingDiscard(db, scope, person, request, { now, decides: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, now, wiring.agentEmails) });
+    },
+    revoke: (db, person, id) => revokeStandingDiscard(db, person, id, wiring.follow().now),
+    sample: (db, scope, request) => standingSample(db, scope, wiring.follow, request),
+  };
+}
+
+/** A small seeded generator (mulberry32): the same seed draws the same sample, so an agent's check can be repeated. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 0x1_0000_0000;
+  };
+}
+
+/**
+ * The sample an agent checks before a person attests a hit (E-083, F-157): every page of the approval rerun's dry run,
+ * so it reads the predicate that will discard, each proposal an attestation of `hit` would discard now kept in a
+ * reservoir of `limit` drawn with `seed`, evenly over what it read rather than the first ones. Stores nothing. Read
+ * synchronously, so stopped once `countMax` open proposals were read (`DISCARD_COUNT_MAX`, as the page's count, A-9323);
+ * `capped` then says the draw covers only that part of the stock.
+ */
+export function standingSample(db: Db, scope: string, follow: () => TrustRerunContext, request: StandingSampleRequest, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingSampleAnswer {
+  const seed = request.seed ?? randomInt(0, 0xffffffff);
+  const draw = seeded(seed);
+  const sample: StandingSampleItem[] = [];
+  let matched = 0;
+  let examined = 0;
+  const onUnattested = (row: Head, classification: Classification, hits: readonly StandingHit[]): void => {
+    if (!hits.includes(request.hit)) return;
+    matched += 1;
+    const at = classification.exceptions.indexOf("volume");
+    const item = { rule_id: row.rule_id, source_id: row.source_id, statement: row.statement, exceptions: [...classification.exceptions], volume_at: at < 0 ? null : at };
+    if (sample.length < request.limit) sample.push(item);
+    else {
+      const slot = Math.floor(draw() * matched);
+      if (slot < request.limit) sample[slot] = item;
+    }
+  };
+  for (let after: number | null = 0; after !== null; ) {
+    if (examined >= countMax) return { scope, hit: request.hit, seed, examined, capped: true, matched, sample };
+    const page = run(db, scope, { ...follow(), onUnattested }, { after, dryRun: true, startedBy: "ops" });
+    examined += page.examined;
+    after = page.next_after;
+  }
+  return { scope, hit: request.hit, seed, examined, capped: false, matched, sample };
+}
+
+/**
+ * The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6): the dry run of the approval
+ * rerun, page by page, so it is the number of the CLI and of what goes; stopped once `countMax` open proposals were read
+ * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound.
+ */
+export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingDryRun {
+  return (db, scope) => {
+    const hits: StandingCount["hits"] = {};
+    let examined = 0;
+    for (let after: number | null = 0; after !== null; ) {
+      if (examined >= countMax) return { hits, examined, capped: true };
+      const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
+      examined += page.examined;
+      for (const counts of [page.would_discard_unattested, page.would_discard]) {
+        for (const hit of STANDING_HITS) if (counts[hit] !== undefined) hits[hit] = (hits[hit] ?? 0) + counts[hit];
+      }
+      after = page.next_after;
+    }
+    return { hits, examined, capped: false };
   };
 }
 
@@ -384,7 +471,9 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const callerStore = callerStoreFor(config.sealed);
   // Steps of the app that end before the listener and the scope files close (the MCP sessions, V3c).
   const closing: (() => Promise<void>)[] = [];
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
+  // The trust follow-up, the approval rerun and the page's standing count read the same settings at the time of the call.
+  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, standingDryRun: standingDryRun(followContext), sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
     closing.push(step);
   } });
 
@@ -431,8 +520,6 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   if (channel.status.state === "open") log.info("keyholder-channel-listening", { listen: channel.status.listen, spki_sha256: channel.status.spki_sha256 });
   const channelView: KeyholderChannelView = { status: channel.status, presence, host: hostFacts() };
 
-  // The trust follow-up and the approval rerun read the same settings at the time of the call.
-  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
   const discardWiring: DiscardWiring = {
     follow: followContext,
     lexical,
@@ -468,6 +555,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         releaseBrake,
         agentEmails: agentEmailsOf(config),
         discard: discardOps(discardWiring),
+        standing: standingOps(discardWiring),
         sampleJudge: sampleJudgeOps(config, now),
       },
       memory: memoryOps({

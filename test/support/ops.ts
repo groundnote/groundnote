@@ -22,7 +22,7 @@ import { judgeStatus } from "../../src/decision/policy/sample-judge.js";
 import { parseConfig } from "../../src/config/file.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
-import { discardOps } from "../../src/main.js";
+import { discardOps, standingOps } from "../../src/main.js";
 import { validConfig } from "./config.js";
 
 export interface OpsFixture {
@@ -52,6 +52,8 @@ export interface OpsFixtureOptions {
   authMode?: OpsDeps["authMode"];
   /** `access.agent_emails` for `rule attest`; none unless set. */
   agentApplicationEmails?: ReadonlySet<string>;
+  /** `access.agent_emails` of the file (`trust.agentEmails`) apart from the applications'; `agentApplicationEmails` unless set. */
+  agentEmails?: ReadonlySet<string>;
   /** The trust follow-up behind `POST /ops/trust/:scope/rerun`; by default a scope without a ground. */
   rerun?: OpsDeps["trust"]["rerun"];
   /** The approval rerun behind `POST /ops/approval/:scope/rerun`; by default a manual scope with nothing open. */
@@ -63,6 +65,8 @@ export interface OpsFixtureOptions {
   sampleJudge?: OpsDeps["trust"]["sampleJudge"];
   /** The discard policy behind `/ops/approval/:scope/discard-policies`; by default the real writers without an approval block. */
   discard?: OpsDeps["trust"]["discard"];
+  /** The standing discard policy behind `/ops/approval/:scope/standing-discard`; by default the real writers. */
+  standing?: OpsDeps["trust"]["standing"];
 }
 
 const NO_FEEDERS: FeederOps = {
@@ -134,11 +138,18 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
             next_after: null,
           })),
       releaseBrake: options.releaseBrake ?? releaseBrake,
-      agentEmails: options.agentApplicationEmails ?? new Set(),
+      agentEmails: options.agentEmails ?? options.agentApplicationEmails ?? new Set(),
       sampleJudge: options.sampleJudge ?? { enabled: () => false, status: (db, scope) => judgeStatus(db, scope, { enabled: () => false, model: null, agentEmails: new Set(), now }) },
       discard:
         options.discard ??
         discardOps({
+          follow: () => ({ now: now(), search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger((line) => logs.push(line)), absorb: absorbCorroborating, agentEmails: new Set() }),
+          lexical: DEFAULT_OPTIONS,
+          approval: undefined,
+          ops: stores.ops,
+          agentEmails: options.agentApplicationEmails ?? new Set(),
+        }),
+      standing: options.standing ?? standingOps({
           follow: () => ({ now: now(), search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger((line) => logs.push(line)), absorb: absorbCorroborating, agentEmails: new Set() }),
           lexical: DEFAULT_OPTIONS,
           approval: undefined,

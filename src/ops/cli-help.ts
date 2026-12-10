@@ -90,6 +90,17 @@ export const HELP: Readonly<Record<string, CommandHelp>> = {
       "A discard policy rejects held proposals whose first exception is volume under the current ruleset, never adopts. A draft rejects nothing; only the person attests it, in person at their own terminal (the scope typed) or on the approval page, after reading its dry run; the count they saw is checked again. It matches only proposals that existed at the attestation. The instance applies it on the hourly tick or with apply, in pages, under a daily limit; each rejection is a decision in the attesting person's name. revoke stops it.",
     examples: ["groundnote approval discard-policy draft acme --source mail:<x@example.org>", "groundnote approval discard-policy attest acme 1 --as anna@example.org", "groundnote approval discard-policy apply acme --dry-run"],
   },
+  "approval standing-discard": {
+    usage: [
+      "groundnote approval standing-discard list <scope> [--json]",
+      "groundnote approval standing-discard attest <scope> --as <email> --hit duplicate|volume|volume-any [--hit …] [--json]",
+      "groundnote approval standing-discard revoke <scope> <id> --as <email> [--json]",
+      "groundnote approval standing-discard sample <scope> --hit duplicate|volume|volume-any [--limit <n>] [--seed <n>] [--json]",
+    ],
+    about:
+      "A standing discard policy rejects every held proposal, now and later, that is a duplicate of a standing original, held first by volume, or with volume-any held by volume at any place, while it is attested and not revoked; it never adopts. volume and volume-any exclude each other. Only the person attests or revokes it, in person at their own terminal (the scope typed) or on the approval page; attest first shows the dry run's count per hit. sample draws up to 100 proposals a hit would reject now, with the seed named, and stores nothing. Each rejection is a decision in the attesting person's name, under the shared daily limit. revoke stops the next one.",
+    examples: ["groundnote approval standing-discard sample acme --hit volume-any --limit 30", "groundnote approval standing-discard attest acme --as anna@example.org --hit duplicate --hit volume-any", "groundnote approval standing-discard revoke acme 1 --as anna@example.org"],
+  },
   "approval sample": {
     usage: ["groundnote approval sample judge-status <scope> [--json]"],
     about:

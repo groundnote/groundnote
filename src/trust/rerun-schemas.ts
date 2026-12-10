@@ -20,8 +20,12 @@ export const DUPLICATE_EXCLUSIONS = [
 ] as const;
 export type DuplicateExclusion = (typeof DUPLICATE_EXCLUSIONS)[number];
 
-/** Why a proposal with `volume` is out of `volume.first` and `volume.any` (D481, D480): a person's say, a debt, a replacement, rejections behind it. */
-export const VOLUME_EXCLUSIONS = ["commitment-due", "person-ask", "predecessor-ask", "supersedes", "kept-original"] as const;
+/**
+ * Why a proposal with `volume` is out of `volume.first` and `volume.any` (D481, D480): a person's say, a debt, a
+ * replacement, rejections behind it, or a source whose extraction yield up to the proposal stays within the bound
+ * (`extraction-under-bound`, P-10643).
+ */
+export const VOLUME_EXCLUSIONS = ["commitment-due", "person-ask", "predecessor-ask", "supersedes", "kept-original", "extraction-under-bound"] as const;
 export type VolumeExclusion = (typeof VOLUME_EXCLUSIONS)[number];
 
 /** The counters of `held_duplicates` (D481); numbers under fixed keys only. */

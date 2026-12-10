@@ -11,7 +11,7 @@ import { doubtSites, SCRIPT_DOUBTS, SiteMemo, siteKeys, type DoubtSites } from "
 import { resolveWithLimit, type ResolveNotes } from "./intake.js";
 import { RULESET } from "./ruleset.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
-import { activeStandingPolicy, STANDING_HITS } from "../../trust/standing-discard.js";
+import { activeStandingPolicy, type StandingHit } from "../../trust/standing-discard.js";
 import { standingMatch, type RerunDiscard, type StandingDiscard } from "./standing-match.js";
 import { adoptOn, openProposals, rerunOne, TRUST_RERUN_LIMIT, type FollowStep, type RerunOutcome, type StepAdoption, type TrustRerunContext } from "./trust-refresh.js";
 
@@ -24,8 +24,14 @@ export interface ApprovalRerunRequest {
   startedBy: "ops" | "tick";
 }
 
-/** The rerun's settings, and the standing discard policy's writer (D480), handed in by `src/main.ts` alone. */
-export type ApprovalRerunContext = TrustRerunContext & { discard?: StandingDiscard };
+/**
+ * The rerun's settings, and the standing discard policy's writer (D480), handed in by `src/main.ts` alone; `onUnattested`
+ * sees each held proposal an attestation would discard, with its hits, for the sample of a dry run (E-083).
+ */
+export type ApprovalRerunContext = TrustRerunContext & {
+  discard?: StandingDiscard;
+  onUnattested?: (row: Head, classification: Classification, hits: readonly StandingHit[]) => void;
+};
 
 const SILENT: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -250,15 +256,32 @@ function byMode(db: Db, scope: string, context: ApprovalRerunContext, notes: Res
 /**
  * The standing discard policy on a proposal the rows of `resolve()` held, with the proposal's own classification (D480):
  * the writer where a policy is active, which a dry run rolls back with the page; without one, measured as D481 in a real
- * run too (its reads rolled back), the hit an attestation of both hits would discard it by, without limit and attester.
+ * run too (its reads rolled back), every hit an attestation of that hit alone would discard it by, without limit and
+ * attester (review R1): a duplicate with `volume` first counts under `duplicate`, `volume` and `volume-any`, so each
+ * count is the one its attestation shows. `onUnattested` hands each such proposal to the sample of
+ * `approval standing-discard sample`, which reads the same predicate.
  */
 function discardHeld(db: Db, row: Head, classification: Classification, context: ApprovalRerunContext, page: DuplicatePage): { discard?: RerunDiscard } {
   if (activeStandingPolicy(db) !== undefined) {
     const outcome = context.discard?.(db, row, classification, page, "rerun") ?? null;
     return outcome === null ? {} : { discard: outcome };
   }
-  const match = measured(db, page, () => standingMatch(db, row, classification, STANDING_HITS, page), null);
-  return match === null ? {} : { discard: { unattested: match.hit } };
+  const hits = unattestedHits(db, row, classification, page);
+  if (hits.length === 0) return {};
+  context.onUnattested?.(row, classification, hits);
+  return { discard: { unattested: hits } };
+}
+
+/** Each hit an attestation of that hit alone would discard `row` by, in the order of `STANDING_HITS` (review R1). */
+export function unattestedHits(db: Db, row: Head, classification: Classification, page: DuplicatePage): StandingHit[] {
+  const hits: StandingHit[] = [];
+  if (measured(db, page, () => standingMatch(db, row, classification, ["duplicate"], page), null) !== null) hits.push("duplicate");
+  // `volume-any` alone matches `volume` at any place; where it stands first, `volume` alone matches it too.
+  if (classification.exceptions.includes("volume") && measured(db, page, () => standingMatch(db, row, classification, ["volume-any"], page), null) !== null) {
+    if (classification.exceptions[0] === "volume") hits.push("volume");
+    hits.push("volume-any");
+  }
+  return hits;
 }
 
 /** Counts what the policy did; true where the proposal is gone from the held ones (discarded, or would be in a dry run). */
@@ -268,7 +291,7 @@ function countDiscard(answer: ApprovalRerunAnswer, discard: RerunDiscard, dryRun
     return false;
   }
   if ("unattested" in discard) {
-    answer.would_discard_unattested[discard.unattested] = (answer.would_discard_unattested[discard.unattested] ?? 0) + 1;
+    for (const hit of discard.unattested) answer.would_discard_unattested[hit] = (answer.would_discard_unattested[hit] ?? 0) + 1;
     return false;
   }
   // A dry run discards as the real one would and rolls it back with the page: it only counts.

@@ -46,7 +46,7 @@ import { agentEmailsOf } from "../../src/config/file.js";
 import { rerunTrust } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
-import { discardOps, rejudgeOps, sampleJudgeOps } from "../../src/main.js";
+import { discardOps, rejudgeOps, sampleJudgeOps, standingDryRun, standingOps } from "../../src/main.js";
 import type { ExtractionModel } from "../../src/contracts/extraction.js";
 
 export const PUBLIC_URL = "https://groundnote.example.org";
@@ -157,7 +157,8 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
       : new RerankStage({ reranker: startup.config.search.reranker, scopes: startup.config.scopes, client: NO_SCORE, asker: options.asker, ops, zone: startup.config.zone, now, log });
   const memory = testMemory({ config: startup.config, ops, scopes, feederSecrets: startup.feederSecrets, env, now, log }, {}, rerank);
   const feeders = feederWorker({ ops: ops.db, scopes, config: startup.config, secrets: startup.feederSecrets, counters: feederCounters, fetch: options.feederFetch ?? (() => Promise.reject(new Error("the e2e stack has no provider"))), now, log, listener: memory.listener, release: memory.release });
-  const app = createApp({ sealEncrypt: encryptToRecipients, env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters, memory, sshKeygen: null });
+  const app = createApp({ sealEncrypt: encryptToRecipients, env: startup.env, config: startup.config, ops, scopes, log, now, keys, version: "0.0.0-e2e", stages: NO_STAGES, backup: { lock, run }, feederSecrets: startup.feederSecrets, feederCounters, memory, sshKeygen: null,
+    standingDryRun: standingDryRun(() => ({ now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(startup.config) })) });
   const listener: OpsListener = await startOpsListener(createOpsApp({
       heldByBound: (db) => heldByBound(db, startup.config.zone, now()),
       token: startup.env.opsToken,
@@ -188,6 +189,13 @@ export async function startStack(mode: Mode, options: StackOptions = {}): Promis
         agentEmails: agentEmailsOf(startup.config),
         sampleJudge: sampleJudgeOps(startup.config, now),
         discard: discardOps({
+          follow: () => ({ now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(startup.config) }),
+          lexical: DEFAULT_OPTIONS,
+          approval: startup.config.approval,
+          ops,
+          agentEmails: agentEmailsOf(startup.config),
+        }),
+        standing: standingOps({
           follow: () => ({ now: now(), search: searchSettings(startup.config), approval: startup.config.approval, feeders: startup.config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(startup.config) }),
           lexical: DEFAULT_OPTIONS,
           approval: startup.config.approval,

@@ -3,7 +3,7 @@ import type { ApprovalConfig } from "../config/approval.js";
 import { answerError, type Db } from "../db/connection.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import type { PolicyPerson } from "../trust/discard.js";
-import { activeStandingPolicy, DISCARD_DAILY_LIMIT, discardRejectionsToday, standingPolicies, STANDING_HITS, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
+import { activeStandingPolicy, DISCARD_DAILY_LIMIT, discardRejectionsToday, standingPolicies, STANDING_HITS, type JournalHit, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { decide, STANDING_DISCARD_REASON } from "./decide.js";
 import type { Classification } from "./policy/classify.js";
 import { callPage, type DuplicatePage, type Head } from "./policy/duplicate-original.js";
@@ -14,7 +14,8 @@ import { followedRow, type PairReading } from "./policy/trust-refresh.js";
  * The standing discard policy (docs/approval-modes.md §17.8, D480, E-046): the person's attestation and revocation, and
  * the discard itself, the only writer of `standing_discard_policy`, `standing_discard_revocation` and
  * `standing_discard_rejection`. `attestStandingDiscard` and `revokeStandingDiscard` are the one entry of every person
- * channel; no channel calls them yet (S6), so nothing is discarded. Agents never attest or revoke (AGENTS.md).
+ * channel: the ops routes behind the CLI (`src/main.ts`) and the approval page (`src/approval/discard-routes.ts`), S6.
+ * Agents never attest or revoke (AGENTS.md).
  * The discard is a normal `reject` through `decide()` as the attesting person with the reserved reason
  * `discard-policy:standing-<id>:<hit>`, so it writes a decision, a rejected version and its `rejected_fts` row exactly as
  * a person's reject; it never adopts (invariant 12). Reached from `src/main.ts` alone, which hands
@@ -22,8 +23,8 @@ import { followedRow, type PairReading } from "./policy/trust-refresh.js";
  */
 
 export type StandingRefusal =
-  | { status: 400; code: "no-hits" }
-  | { status: 403; code: "not-a-person" }
+  | { status: 400; code: "no-hits" | "hits-conflict" }
+  | { status: 403; code: "not-a-person" | "not-a-decider" }
   | { status: 404; code: "not-found" }
   | { status: 409; code: "scope-mismatch" | "already-active" | "already-revoked" };
 
@@ -34,6 +35,16 @@ export interface StandingAttest {
   scope: string;
   hits: readonly StandingHit[];
 }
+
+/** What the attestation reads beside the scope file: the time, and the test each discard repeats (`attesterActive`). */
+export interface StandingAttestContext {
+  now: Date;
+  /** Whether the grant is an active person grant with `decide` in the scope, no agent's (`personStillDecides`). */
+  decides: (grant: { id: string; identity: string }, scope: string) => boolean;
+}
+
+/** The hits the table stores (scope 0072), in its order; `volume-any` is `volume` with the flag of 0077. */
+const JOURNAL_HITS: readonly JournalHit[] = ["duplicate", "volume"];
 
 function isPerson(person: PolicyPerson): boolean {
   return person.grantId.startsWith("person:") && !person.agentEmails.has(person.identity.toLowerCase());
@@ -46,17 +57,23 @@ function current(db: Db, id: number): StandingDiscardState {
 }
 
 /** The person's attestation: the scope typed again, the hits named; at most one active policy per scope file. */
-export function attestStandingDiscard(db: Db, scope: string, person: PolicyPerson, request: StandingAttest, now: Date): StandingPolicyOutcome {
+export function attestStandingDiscard(db: Db, scope: string, person: PolicyPerson, request: StandingAttest, context: StandingAttestContext): StandingPolicyOutcome {
   if (!isPerson(person)) return { ok: false, error: { status: 403, code: "not-a-person" } };
+  // P-10574: a person without the right to decide here would store a policy that never discards (`attester-inactive`)
+  // and still block the real attestation as `already-active` until someone revoked it.
+  if (!context.decides({ id: person.grantId, identity: person.identity }, scope)) return { ok: false, error: { status: 403, code: "not-a-decider" } };
   if (request.scope !== scope) return { ok: false, error: { status: 409, code: "scope-mismatch" } };
   // An attestation naming no hit would discard nothing and still block the next one as `already-active` (P-10574).
-  const hits = STANDING_HITS.filter((hit) => request.hits.includes(hit)).join("+");
-  if (hits === "") return { ok: false, error: { status: 400, code: "no-hits" } };
+  if (!STANDING_HITS.some((hit) => request.hits.includes(hit))) return { ok: false, error: { status: 400, code: "no-hits" } };
+  // `volume-any` is `volume` at any place, attested on its own (E-083): naming both leaves open which one the person means.
+  const anywhere = request.hits.includes("volume-any");
+  if (anywhere && request.hits.includes("volume")) return { ok: false, error: { status: 400, code: "hits-conflict" } };
+  const hits = JOURNAL_HITS.filter((hit) => request.hits.includes(hit) || (hit === "volume" && anywhere)).join("+");
   return db.transaction((): StandingPolicyOutcome => {
     if (activeStandingPolicy(db) !== undefined) return { ok: false, error: { status: 409, code: "already-active" } };
     const result = db
-      .prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via) VALUES (?, ?, ?, ?, ?)")
-      .run(hits, now.toISOString(), person.grantId, person.identity, person.via);
+      .prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via, volume_anywhere) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(hits, context.now.toISOString(), person.grantId, person.identity, person.via, anywhere ? 1 : 0);
     return { ok: true, policy: current(db, Number(result.lastInsertRowid)) };
   })();
 }
@@ -151,5 +168,6 @@ function reject(db: Db, row: Head, policy: StandingDiscardState, match: Standing
     decision.decided_at,
     via,
   );
-  return { discarded: match.hit };
+  // Counted under the hit the person attested: `volume` of a policy for `volume-any` is that hit.
+  return { discarded: match.hit === "volume" && policy.hits.includes("volume-any") ? "volume-any" : match.hit };
 }

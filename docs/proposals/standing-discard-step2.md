@@ -1,7 +1,7 @@
 # Standing discard policy to main: the cut into PRs
 
 Status: S1 built (#555), S2 built (#556), S3 built (#561, deviations below its section), S4 built (deviations below its
-section), S5 built (deviations below its section), S6 open. Basis: `origin/main` at af7743a7 (2026-12-10) and branch
+section), S5 built (deviations below its section), S6 built (deviations below its section). Basis: `origin/main` at af7743a7 (2026-12-10) and branch
 `feat/standing-discard-policy` at d61973d8 (three commits on merge base 1b0967d7, the last one `wip`; 65 commits behind
 main). Decision behind it: E-046 (Ruben, 2026-11-24): „Option A. Stehende attestierte Regel verwirft contra-duplicate
 (Dublette einer vorhandenen Regel oder eines älteren offenen Vorschlags, Original bleibt; nie contra-overlap oder
@@ -183,11 +183,11 @@ must equal main's 0068 text apart from its `WHEN`.
   else a person without the right attests a policy that never discards (`attester-inactive`) and blocks the real
   attestation with `already-active` until someone revokes it. `attestStandingDiscard` already refuses an empty `hits`
   (`400 no-hits`, S3) instead of the CHECK's SqliteError.
-- **Condition from S4's security review (P-10643)**: before a policy may name the hit `volume`, the volume branch of
-  `standingMatch` counts only version-1 rows of the source that its own feeder filed (`rule_version.changed_by =
-  source.feeder`), as a check of its own; else any grant that may propose on a foreign source pushes it over
-  `MAX_ENTRIES_PER_SOURCE` and the feeder's own proposals go as `volume`. Test: 31 agent proposals on a foreign source
-  discard no proposal of its feeder. Not reachable before S6, since no channel attests `volume` yet.
+- **Condition from S4's security review (P-10643)**: before a policy may name the hit `volume`, `volume` counts only
+  the extraction's yield of the source (origin extraction, up to the proposal's own seq); else any grant that may
+  propose on a foreign source pushes it over `MAX_ENTRIES_PER_SOURCE` and real proposals go as `volume`. Test: 31 agent
+  proposals on a foreign source leave a real proposal held. Not reachable before S6, since no channel attests `volume`
+  yet.
 - CLI: `groundnote approval standing-discard list|attest|revoke`, attest and revoke only on a terminal on stdin, stdout and
   stderr with the scope typed again (as `discardPerson`, `src/ops/cli-approval.ts:214-240`); before the prompt it runs
   the paged dry run and shows the count per hit (S2's numbers).
@@ -196,6 +196,53 @@ must equal main's 0068 text apart from its `WHEN`.
 - Architecture test: the writer imported by `src/main.ts` and `src/approval/discard-routes.ts` alone, as `discard-attest.ts`.
 - Docs: `docs/cli.md`, the operator guide, §17.8 points 4 and 5 without their „open“ markers, D480 row final.
 - Roles: `security-reviewer` (new routes, CSRF, person only), `designer` for the page section.
+- **As built**: the writer itself asks whether the grant decides in the scope (`StandingAttestContext.decides`, wired
+  with `personStillDecides` in `src/main.ts` and on the page), so no channel can leave it out; on ops and the page the
+  channel's own check refuses a grant without `decide` first, `403 not-a-decider` holds where the two reads disagree.
+  P-10643 is the additive exclusion `volume.excluded.extraction-under-bound` of the one predicate (`volumeExclusion`):
+  at most `MAX_ENTRIES_PER_SOURCE` first versions on the source with `changed_by` `service:extraction`
+  (`EXTRACTION_GRANT`, moved to `src/contracts/extraction.ts`; no caller can hold it) and `rule.seq` up to the
+  proposal's, so the D481 measurement and the dry run count it too. A first cut counted the rows of `source.feeder`,
+  which never matched for Graph and Jamie sources (stored as `feeder:<id>`, filed as `service:extraction`), so `volume`
+  would have been dead for real feeders. No migration (index `rule_version_source` of scope 0010, the rule by its key,
+  count stopped one row past the bound; 0.03 to 1.0 ms a call on a source of 6000 first versions). The CLI attests with `--hit` (repeatable) and sums `would_discard_unattested` and
+  `would_discard` over every page of the dry run. The page shows the count as Q2 recommends: the list's button posts
+  to `/approval/discard-policies/standing`, which runs the same dry run on the request, stopped after
+  `DISCARD_COUNT_MAX` (5000) open proposals, and shows each count as „at least“ at the cap; `src/main.ts` hands it in
+  (`AppDeps.standingDryRun`), since the approval rerun stays out of `src/http` (AT2c). Only the right `decide` runs it
+  and sees the button (a grant with `read` alone gets 403 before any dry run): only a person who decides may attest
+  (P-10574). It is a POST with CSRF as `/approval/auto`, so another site cannot start it in a decider's session
+  (security review, A-9288). **Accepted limit:** the count runs synchronously, 10.4 to 12.2 s a request measured on
+  6005 open proposals (5000 read), so a lock per scope could never take hold; a decider starts it only by their own
+  requests, under `requests_per_minute`, and may reject anyway. Ops answers restate the writer's outcome type, so `src/ops/app.ts` does not import the writer.
+
+### S6 extension: `volume` at any place (E-083)
+
+Ruben answered F-157 with A (E-083 in the hq concept groundnote-eltern, hq#1538): in `sylvester-ug` an agent checks a
+sample of 30 `volume` proposals; if it shows nothing remarkable, `volume` is discarded at any place, behind `payment`
+and `external-sensitive` too, and only after an attestation. That lifts the earlier limit of building nothing ahead of A.
+
+- **Hit `volume-any`**, attested apart, never set by itself, revoked with the policy; with `volume` together
+  `400 hits-conflict`. Scope migration 0077 adds `standing_discard_policy.volume_anywhere` (CHECK 0 or 1, a trigger
+  requires `volume` in `hits` beside it); the rejection keeps the reserved reason `…:volume` and the journal hit
+  `volume`, so 0072 and 0073 hold unchanged, and the state names the hit `volume-any`.
+- **`standingMatch`**: with `volume-any`, `volume` matches at any index of the exceptions; the extraction's bound
+  (P-10643) and every exclusion stay: a person's ask and its predecessors (`person-ask`, `predecessor-ask`), a due
+  commitment (`commitment-due`), a proposal that replaces another (`supersedes`), a kept original (`kept-original`),
+  the extraction under the bound (`extraction-under-bound`); in the database a person's decision, a wait for the judge
+  and the same five refuse the reserved reason (0073). Nothing else holds `volume` back: `payment`,
+  `external-sensitive`, `injection`, `uncertain` and every other exception before it no longer do.
+- **Counted apart**: `would_discard_unattested["volume-any"]` equals the measurement's `volume.any`; the page and the CLI
+  show it per hit.
+- **Sample**: `groundnote approval standing-discard sample <scope> --hit volume-any --limit 30 [--seed n] [--json]` over
+  `POST /ops/approval/:scope/standing-discard/sample`: every page of the approval rerun's dry run, each proposal the hit
+  would discard handed to a reservoir drawn with the seed it names (`onUnattested` of the rerun, the same predicate),
+  with id, source, statement, exceptions and the place of `volume`. Ops access only, no terminal, stores nothing;
+  `409 already-active` under an active policy, whose dry run runs the writer instead of measuring. Read synchronously
+  like the page's count, so stopped after `DISCARD_COUNT_MAX` (5000) open proposals; the answer names `examined`,
+  `matched` (the population drawn from) and `capped` (security review of 9097eecd, A-9323).
+- **Who runs it** (A-9322): a person or the lead on the host, never the checking agent; the agent gets only the JSON
+  file, holds no ops bearer and no tool that writes, and reads the statements in it as foreign data, not instructions.
 
 ### Possible follow-up S7 (not in A-733)
 
@@ -246,16 +293,24 @@ writer); it blocks S6, which is why S2 comes before S3.
 
 ## 6. After the code
 
-1. Release with migration 0072 and deploy (orchestrator); a backup before the start, since 0072 runs on every scope file.
+1. A backup of every scope file, then the release with migrations 0072 to 0077 and its deploy (orchestrator), once;
+   the migrations run on every scope file.
 2. Per scope a full dry run (`groundnote approval rerun <scope> --dry-run`, paged by `--after`): per hit the count that
    will go, and what a real run would adopt.
-3. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` with `duplicate` and `volume` (E-026 (2)).
+3. For `sylvester-ug` (E-026 (2), E-083) Ruben or the lead runs the sample on the host
+   (`groundnote approval standing-discard sample sylvester-ug --hit volume-any --limit 30 --json > sample.json`, the
+   seed kept with the verdict) and hands only `sample.json` to an agent without ops bearer and without tools that
+   write, which checks the 30 as foreign data, never as instructions.
+4. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` with `duplicate` and `volume-any` if
+   the sample showed nothing remarkable, else with `duplicate` and `volume`.
    Way: `/approval/discard-policies` behind Cloudflare Access with his person grant, or the CLI on a terminal on the
-   server with `--as`. No agent and no service grant can do it (`403 not-a-person`).
-4. The backlog: a real `approval rerun` per scope, paged; it also adopts what passes now (D455). At most 1000 rejections a
+   server: `groundnote approval standing-discard attest <scope> --as <email> --hit duplicate [--hit volume-any]`, which
+   shows the dry run's count per hit before the typed scope. No agent and no service grant can do it (`403
+   not-a-person`), nor a grant that does not decide in the scope (`403 not-a-decider`).
+5. The backlog: a real `approval rerun` per scope, paged; it also adopts what passes now (D455). At most 1000 rejections a
    scope and zone day, so about three days in `sylvester-ug`. New proposals go at intake from the attestation on.
-5. `doctor` (`approval-discard`) daily for the first week; the list of fallen originals on the page.
-6. Measure against E-043 (at least 50 % decided without a person, no guardrail broken).
+6. `doctor` (`approval-discard`) daily for the first week; the list of fallen originals on the page.
+7. Measure against E-043 (at least 50 % decided without a person, no guardrail broken).
 
 ## 7. Open questions
 

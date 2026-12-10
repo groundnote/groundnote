@@ -3,7 +3,7 @@ import { jevAllowed } from "../config/memory/index.js";
 import { agentEmailsOf, type Config } from "../config/file.js";
 import type { HandoffConnectorConfig, IngestConnectorConfig } from "../config/memory/connectors.js";
 import type { IngestConnector, LinkConnector } from "../contracts/connector.js";
-import type { RelationVerdict } from "../contracts/extraction.js";
+import { EXTRACTION_GRANT, type RelationVerdict } from "../contracts/extraction.js";
 import type { StandingCallDiscard } from "../decision/policy/intake.js";
 import type { RefreshStanding } from "../feeders/ingest.js";
 import type { EntryProposal, EntryReadPort, HandoffPort, KindRenderers, KnowledgeReadPort, QualityGatePort, QuoteSupportPort, RelationJudgePort, RelationRequest } from "../contracts/ports.js";
@@ -70,8 +70,6 @@ import { applyAnswers } from "../care/care.js";
 /** The grant JEV usage of a background judge is booked on: the policy acts, no caller does. */
 export const SUPPORT_GRANT = "service:quote-support";
 export const RELATION_GRANT = "service:relation-judge";
-/** The grant a proposal of the extractor carries in intake. */
-export const EXTRACTION_GRANT = "service:extraction";
 /** The grant of a settle: the policy acts. */
 export const POLICY_GRANT = "service:policy";
 const RELATION_TIMEOUT_MS = 10_000;

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
 import { parseConfig } from "../../src/config/file.js";
-import { MAX_ENTRIES_PER_SOURCE } from "../../src/contracts/extraction.js";
+import { EXTRACTION_GRANT, MAX_ENTRIES_PER_SOURCE } from "../../src/contracts/extraction.js";
 import type { Db } from "../../src/db/connection.js";
 import { decide, DecisionRequest } from "../../src/decision/decide.js";
 import { BulkDecisionRequest } from "../../src/decision/bulk.js";
@@ -84,7 +84,8 @@ function file(db: Db, scope: string, line: string, kind: { kind: string; details
     }),
     {
       channel: "mcp",
-      grantId: "service:1",
+      // The extraction's yield, as a feeder's mails bring it: what `volume` counts for the standing policy (P-10643).
+      grantId: EXTRACTION_GRANT,
       rights: ["read", "propose"],
       now: NOW,
       publicUrl: "https://groundnote.example.org",
@@ -538,7 +539,7 @@ describe("the set-bound policy beside a standing one (D480)", () => {
     const b = backlog();
     attested(b);
     expect(apply(b, { context: applying(b, { dailyLimit: 2 }) }).policies[0]?.rejected).toHaveLength(2);
-    expect(attestStandingDiscard(b.db, "acme", ANNA, { scope: "acme", hits: ["volume"] }, NOW).ok).toBe(true);
+    expect(attestStandingDiscard(b.db, "acme", ANNA, { scope: "acme", hits: ["volume"] }, { now: NOW, decides: () => true }).ok).toBe(true);
     const id = file(b.db, "acme", LINES[ITEMS] ?? "");
     const head = b.db.prepare("SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.id = ?").get(id) as Head;
     const volume: Classification = { ...classifyRow(b.db, "acme", head, reading(b), []), exceptions: ["volume"], patterns: [] };

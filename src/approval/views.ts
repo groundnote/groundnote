@@ -835,6 +835,14 @@ const ERROR_TEXT: Readonly<Record<string, { title: string; text: string }>> = {
   "depth-limit": { title: "The tree would be too deep", text: "Restoring the old place would exceed the allowed depth. Nothing was changed." },
   "payload-too-large": { title: "Too much text", text: "Shorten the fields and send the form again." },
   "scope-locked": { title: "Scope locked", text: "This scope is locked until its data is restored. Nothing was changed." },
+  // The discard policies (approval-modes.md §17, D465; standing, §17.8, D480).
+  "no-hits": { title: "No hit chosen", text: "Go back, choose at least one hit and send the form again." },
+  "hits-conflict": { title: "volume and volume-any chosen together", text: "Go back and choose one of them." },
+  "scope-mismatch": { title: "The typed scope does not match", text: "Go back and type the scope exactly as shown." },
+  "already-active": { title: "A standing policy is already active", text: "Revoke it on the discard policies page first. Nothing was changed." },
+  "already-revoked": { title: "Already revoked", text: "This policy was revoked before. Nothing was changed." },
+  "not-a-decider": { title: "Not allowed", text: "Your account does not decide in this scope. Ask the person who runs Groundnote for the right." },
+  "not-a-person": { title: "Not allowed", text: "Only a person's own account attests or revokes. Sign in with yours." },
   internal: { title: "Something went wrong", text: "Nothing was changed. Try again, and report the reference below if it keeps happening." },
 };
 

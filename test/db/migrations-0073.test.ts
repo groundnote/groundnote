@@ -9,7 +9,7 @@ import { decide } from "../../src/decision/decide.js";
 import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
 import { duplicatePage, type Head } from "../../src/decision/policy/duplicate-original.js";
 import { intake } from "../../src/decision/policy/intake.js";
-import { attestStandingDiscard, standingDiscarder } from "../../src/decision/standing-discard.js";
+import { standingDiscarder } from "../../src/decision/standing-discard.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { SourceRequest } from "../../src/domain/source-schemas.js";
@@ -76,7 +76,8 @@ beforeEach(() => {
   if (!stored.ok) throw new Error(stored.conflict);
   filed();
   const copy = filed();
-  expect(attestStandingDiscard(db, "acme", ANNA, { scope: "acme", hits: ["duplicate"] }, NOW).ok).toBe(true);
+  // The attestation as version 72 stored it; today's writer also fills the column of 0077.
+  db.prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via) VALUES ('duplicate', ?, ?, ?, 'cli')").run(NOW.toISOString(), ANNA.grantId, ANNA.identity);
   const discard = standingDiscarder({ lexical: DEFAULT_OPTIONS, approval: MANUAL, attesterActive: () => true });
   expect(discard(db, head(copy), classifyRow(db, "acme", head(copy), READING, []), duplicatePage("acme", READING), "rerun")).toEqual({ discarded: "duplicate" });
 });
