@@ -16,6 +16,11 @@ import type { OpsStore } from "../../src/db/ops-store.js";
 import type { ScopeStore } from "../../src/db/scope-store.js";
 import { memoryRuntime, NO_FETCH, type MemoryRuntime } from "../../src/memory/runtime.js";
 import type { StandingCallDiscard } from "../../src/decision/policy/intake.js";
+import { agentEmailsOf } from "../../src/config/file.js";
+import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
+import { searchSettings } from "../../src/domain/rules.js";
+import { standingDryRun } from "../../src/main.js";
+import type { StandingDryRun } from "../../src/trust/standing-discard.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
 import { randomSecret } from "../support/secrets.js";
@@ -84,6 +89,13 @@ export interface FixtureOptions {
   sealedDates?: AppDeps["sealedDates"];
   /** The standing discard policy's writer `src/main.ts` hands the memory runtime (D480, S4). */
   discard?: StandingCallDiscard;
+  /** The cap of the standing policy's count on the approval page (D480 S6); `DISCARD_COUNT_MAX` unless set. */
+  standingCountMax?: number;
+}
+
+/** The count `src/main.ts` hands the approval page, on the test app's settings and memory runtime. */
+export function testStandingDryRun(config: Config, memory: MemoryRuntime, now: () => Date, log: Logger, countMax?: number): StandingDryRun {
+  return standingDryRun(() => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) }), countMax);
 }
 
 /** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
@@ -157,6 +169,7 @@ function build(
   const lock = new BackupLock();
   const config = parseConfig({ ...validConfig(), ...options.config });
   const secrets = feederSecrets(config, env);
+  const memory = testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: secrets, env, now, log, ...(options.discard === undefined ? {} : { discard: options.discard }) }, options.memory);
   const app = createApp({
     sealEncrypt: options.sealEncrypt ?? encryptToRecipients,
     sshKeygen: config.sealed === undefined ? null : resolveSshKeygen(IMAGE_SSH_KEYGEN),
@@ -169,7 +182,8 @@ function build(
     env: parseEnv(env),
     config,
     feederSecrets: secrets,
-    memory: testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: secrets, env, now, log, ...(options.discard === undefined ? {} : { discard: options.discard }) }, options.memory),
+    memory,
+    standingDryRun: testStandingDryRun(config, memory, now, log, options.standingCountMax),
     feederCounters: new FeederCounters(now, log),
     ops: stores.ops,
     scopes: stores.scopes,

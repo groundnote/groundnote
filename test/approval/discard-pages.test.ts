@@ -8,7 +8,7 @@ import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js"
 import { insert, jamieSource, NOW } from "../support/db.js";
 import { addRule } from "../search/support.js";
 import { FALLEN_COUNT_CAP, FALLEN_LAST_PAGE, FALLEN_PAGE, REJECTED_SHOWN } from "../../src/trust/standing-discard.js";
-import { ANNA as STANDING_ANNA, attest, fallenMany, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
+import { ANNA as STANDING_ANNA, attest, fallenMany, file, journal, LINES, openMany, reject, seed } from "../support/standing-discard.js";
 
 // The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests, revokes and
 // withdraws with CSRF; a grant without `decide`, a missing token and a foreign origin are refused. The list computes no
@@ -139,15 +139,13 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(page).toContain("A discard policy the person attested");
   });
 
-  it("shows the standing section short, with the attest form alone, while no standing policy exists (D480, S5, S6)", async () => {
+  it("shows the standing section short, with the link to the attestation and no dry run, while no standing policy exists (D480, S5, S6)", async () => {
     const s = await setup();
     const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
     const standing = page.slice(page.indexOf("<h2>Standing policies</h2>"));
-    expect(standing).toContain('<p class="empty">No standing policy.</p>');
+    expect(standing).toContain('<p class="empty">No standing policy.</p><div class="acts"><a href="/approval/discard-policies/standing?scope=acme">Compute its dry run</a></div>');
     expect(standing).not.toContain("Fallen originals");
-    expect(formsBesidesSignOut(page)).toEqual([ATTEST_FORM]);
-    expect(standing).toContain('<fieldset><legend>Hits</legend><label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate</label><label class="check"><input type="checkbox" name="hits" value="volume"> volume</label></fieldset>');
-    expect(standing).toContain('<label for="typed-scope">Confirm scope</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
+    expect(formsBesidesSignOut(page)).toEqual([]);
   });
 
   it("lists a standing policy with its days, and the fallen original with the rules rejected behind it, escaped, with its revoke form and no attest form (D480, S5, S6)", async () => {
@@ -291,7 +289,48 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(page).toContain("<dt>Hits</dt><dd>duplicate, volume</dd>");
   });
 
-  it("revokes with CSRF and decide only; a revoked policy shows the attest form again", async () => {
+  it("shows per hit what the dry run would reject now beside the attest form, the number of the approval rerun's dry run (Q2)", async () => {
+    const s = await setup();
+    const ids = seed(s.acme);
+    const line = LINES[0] ?? "";
+    file(s.acme, line, "rule", line);
+    file(s.acme, line, "rule", line);
+    const page = await (await s.get("/approval/discard-policies/standing?scope=acme")).text();
+    expect(formsBesidesSignOut(page)).toEqual([ATTEST_FORM]);
+    expect(page).toContain(`<p class="meta">Dry run over ${String(ids.length + 2)} open proposals</p>`);
+    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">rejects 2 now</span></label>');
+    expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume"> volume <span class="meta">rejects 0 now</span></label>');
+    expect(page).toContain('<label for="typed-scope">Confirm scope</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
+    // The dry run stores nothing: the same page twice reads the same.
+    expect(await (await s.get("/approval/discard-policies/standing?scope=acme")).text()).toContain("rejects 2 now");
+    expect(s.acme.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
+    attest(s.acme, "duplicate");
+    const active = await s.get("/approval/discard-policies/standing?scope=acme");
+    expect(active.status).toBe(409);
+    expect(await active.text()).toContain("Revoke it first.");
+    expect((await s.get("/approval/discard-policies/standing?scope=nope")).status).toBe(403);
+  });
+
+  it("stops the dry run at the cap and shows each count as „at least“ (Q2, as #432 R3)", async () => {
+    const f = await accessApp(["acme"], { standingCountMax: 200 });
+    fixtures.push(f);
+    f.person(ANNA, ["acme"], ["read", "decide"]);
+    const db = f.stores.scopes.open("acme");
+    const line = LINES[0] ?? "";
+    seed(db);
+    file(db, line, "rule", line);
+    openMany(db, 400);
+    expect(db.prepare("SELECT count(*) FROM open_proposal").pluck().get()).toBe(406);
+    const page = await (await f.app.request("/approval/discard-policies/standing?scope=acme", { headers: { "cf-access-jwt-assertion": await f.sign({ email: ANNA }, { aud: AUD.approval }) } })).text();
+    // One page of 200 read of 406 open proposals: the cap stopped the read, the rest stays unread.
+    expect(page).toContain('<p class="meta">Dry run over first 200 open proposals</p>');
+    // The feeder's own first versions put the source over the bound, so the page's proposals count under `volume`; the
+    // duplicate's original carries `volume` itself and is no fit original.
+    expect(page).toContain('duplicate <span class="meta">rejects at least 0 now</span>');
+    expect(page).toContain('volume <span class="meta">rejects at least 198 now</span>');
+  });
+
+  it("revokes with CSRF and decide only; a revoked policy shows the link to the attestation again", async () => {
     const s = await setup();
     const policy = attest(s.acme, "duplicate");
     const path = `/approval/discard-policies/standing/${String(policy)}/revoke`;
@@ -304,7 +343,9 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     const twice = await s.post(path, { scope: "acme", csrf: csrfOf(s) });
     expect(twice.status).toBe(409);
     expect(await twice.text()).toContain("Already revoked.");
-    expect(formsBesidesSignOut(await (await s.get("/approval/discard-policies?scope=acme")).text())).toEqual([ATTEST_FORM]);
+    const list = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(formsBesidesSignOut(list)).toEqual([]);
+    expect(list).toContain('<a href="/approval/discard-policies/standing?scope=acme">Compute its dry run</a>');
   });
 
   it("counts the standing writes against decisions_per_minute", async () => {

@@ -202,8 +202,11 @@ must equal main's 0068 text apart from its `WHEN`.
   P-10643 is the additive exclusion `volume.excluded.foreign-volume` of the one predicate (`volumeExclusion`), so the
   D481 measurement and the dry run count it too; no migration (index `rule_version_source` of scope 0010, count stopped
   one row past the bound). The CLI attests with `--hit` (repeatable) and sums `would_discard_unattested` and
-  `would_discard` over every page of the dry run. The page attests without a count (deviation from Q2; the CLI shows
-  it). Ops answers restate the writer's outcome type, so `src/ops/app.ts` does not import the writer.
+  `would_discard` over every page of the dry run. The page shows the count as Q2 recommends: the list links to
+  `/approval/discard-policies/standing`, which runs the same dry run on the request, stopped after `DISCARD_COUNT_MAX`
+  (5000) open proposals, and shows each count as „at least“ at the cap; `src/main.ts` hands it in
+  (`AppDeps.standingDryRun`), since the approval rerun stays out of `src/http` (AT2c). Measured on 6005 open
+  proposals: 10.4 to 12.2 s a request. Ops answers restate the writer's outcome type, so `src/ops/app.ts` does not import the writer.
 
 ### Possible follow-up S7 (not in A-733)
 

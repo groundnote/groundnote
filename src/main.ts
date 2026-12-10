@@ -14,6 +14,8 @@ import { sampleJudgeOf, type ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { heldByBound } from "./decision/policy/duplicate-original.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
+import { DISCARD_COUNT_MAX } from "./decision/policy/discard-match.js";
+import { STANDING_HITS, type StandingCount, type StandingDryRun } from "./trust/standing-discard.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
 import { supportAskCost } from "./extraction/support.js";
 import { spentByGrantThisMonthUsd } from "./search/rerank/budget.js";
@@ -222,6 +224,28 @@ export function standingOps(wiring: DiscardWiring): StandingOps {
   };
 }
 
+/**
+ * The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6): the dry run of the approval
+ * rerun, page by page, so it is the number of the CLI and of what goes; stopped once `countMax` open proposals were read
+ * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound.
+ */
+export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX): StandingDryRun {
+  return (db, scope) => {
+    const hits: StandingCount["hits"] = {};
+    let examined = 0;
+    for (let after: number | null = 0; after !== null; ) {
+      if (examined >= countMax) return { hits, examined, capped: true };
+      const page = rerunApproval(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
+      examined += page.examined;
+      for (const counts of [page.would_discard_unattested, page.would_discard]) {
+        for (const hit of STANDING_HITS) if (counts[hit] !== undefined) hits[hit] = (hits[hit] ?? 0) + counts[hit];
+      }
+      after = page.next_after;
+    }
+    return { hits, examined, capped: false };
+  };
+}
+
 /** The external sample judge's switch and status for the ops socket (D490), read from the file at the time of the call. */
 export function sampleJudgeOps(config: Config, now: () => Date): OpsDeps["trust"]["sampleJudge"] {
   const enabled = (scope: string): boolean => sampleJudgeOf(config, scope);
@@ -398,7 +422,9 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const callerStore = callerStoreFor(config.sealed);
   // Steps of the app that end before the listener and the scope files close (the MCP sessions, V3c).
   const closing: (() => Promise<void>)[] = [];
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
+  // The trust follow-up, the approval rerun and the page's standing count read the same settings at the time of the call.
+  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, standingDryRun: standingDryRun(followContext), sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
     closing.push(step);
   } });
 
@@ -445,8 +471,6 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   if (channel.status.state === "open") log.info("keyholder-channel-listening", { listen: channel.status.listen, spki_sha256: channel.status.spki_sha256 });
   const channelView: KeyholderChannelView = { status: channel.status, presence, host: hostFacts() };
 
-  // The trust follow-up and the approval rerun read the same settings at the time of the call.
-  const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
   const discardWiring: DiscardWiring = {
     follow: followContext,
     lexical,

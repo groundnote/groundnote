@@ -13,7 +13,7 @@ import { newServiceToken } from "../../src/ops/app.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
 import { cpuClock } from "../support/work-counters.js";
-import { devEnv, testMemory } from "../http/fixture.js";
+import { devEnv, testMemory, testStandingDryRun } from "../http/fixture.js";
 import { NO_STAGES } from "../../src/search/search.js";
 import { FeederCounters } from "../../src/feeders/ops-tables.js";
 
@@ -60,12 +60,14 @@ export function fuzzApp(): FuzzApp {
   const log = jsonLogger((line) => logs.push(line), now);
   // The fuzzers send thousands of requests from one grant on a frozen clock; the limits have their own tests.
   const config = parseConfig({ ...validConfig(), limits: { requests_per_minute: 100_000, decisions_per_minute: 100_000, login_attempts_per_minute: 100_000 } });
+  const memory = testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: new Map(), env, now, log });
   const app = createApp({
     sealEncrypt: encryptToRecipients,
     sshKeygen: null,
     env: parseEnv(env),
     config,
-    memory: testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: new Map(), env, now, log }),
+    memory,
+    standingDryRun: testStandingDryRun(config, memory, now, log),
     ops: stores.ops,
     scopes: stores.scopes,
     log,

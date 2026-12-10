@@ -58,6 +58,20 @@ export const StandingAttestRequest = z.object({ as: z.email(), scope: z.string()
 /** The body of `POST /ops/approval/:scope/standing-discard/:id/revoke`. */
 export const StandingRevokeRequest = z.object({ as: z.email() }).strict();
 
+/**
+ * What the approval page shows before an attestation (Q2 of docs/proposals/standing-discard-step2.md): per hit what the
+ * dry run of the approval rerun would discard now, read over at most `DISCARD_COUNT_MAX` open proposals as the
+ * set-bound policy's count (#432 R3); `capped` where more remain unread, so each count is a lower bound.
+ */
+export interface StandingCount {
+  hits: Partial<Record<StandingHit, number>>;
+  examined: number;
+  capped: boolean;
+}
+
+/** The count of {@link StandingCount}, handed to the approval page by `src/main.ts`, which alone reaches the approval rerun (AT2c). */
+export type StandingDryRun = (db: Db, scope: string) => StandingCount;
+
 interface PolicyRow {
   id: number;
   hits: string;

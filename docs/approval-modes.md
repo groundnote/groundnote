@@ -1247,14 +1247,16 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `already-active`), on two ways into one writer (`attestStandingDiscard`, `revokeStandingDiscard`): the CLI
    (`groundnote approval standing-discard attest|revoke`, only at a terminal on stdin, stdout and stderr, after the
    paged dry run of the approval rerun with its count per hit; `--as` names the person's own grant) over
-   `POST /ops/approval/:scope/standing-discard/attest` and `…/:id/revoke`, and the form of `/approval/discard-policies`
-   (hits, the scope typed again; CSRF and `decide`). Refused: no hit (`400 no-hits`), an agent's or a service grant
+   `POST /ops/approval/:scope/standing-discard/attest` and `…/:id/revoke`, and the approval page: the list links to
+   `/approval/discard-policies/standing`, which computes the dry run on request as a set-bound draft's page (#432 R3) and
+   shows per hit what it would reject now beside the form (hits, the scope typed again; CSRF and `decide`); the read
+   stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then shows each count as „at least“.
+   Refused: no hit (`400 no-hits`), an agent's or a service grant
    (`403 not-a-person`), a person whose grant does not decide in the scope at the call (`403 not-a-decider`, P-10574: the
    test each discard repeats as `attester-inactive`, so such a policy would never discard and still block the real
    attestation), a typed scope that differs (`409 scope-mismatch`), a second active policy (`409 already-active`), an
    unknown policy (`404 not-found`), a revoked one (`409 already-revoked`); each refusal is logged
-   (`standing-discard-attest-refused`, `standing-discard-revoke-refused`) as those of 17. The page attests without a
-   count; the CLI shows it (Q2 of the cut). A revocation stops the next discard at once; the trigger refuses the reserved
+   (`standing-discard-attest-refused`, `standing-discard-revoke-refused`) as those of 17. A revocation stops the next discard at once; the trigger refuses the reserved
    reason and a journal row of a revoked policy (`policy-revoked`). What it rejected stays rejected. **The original
    stays on every automatic way** (built): one others were rejected behind, and what took its place, does not expire
    (`proposal_ttl_days`), is not retired by a newer source version without a successor, and another statement of its
@@ -1272,8 +1274,8 @@ scope, the shared daily limit, the journal per hit and the original named with e
    on a halted policy and on rejected behind a fallen original. `/approval/discard-policies` shows each policy (hits,
    state, attester, since, rejections, the seven days) and the fallen originals, 50 a page (`?page=` 1 to 20, else 400,
    pages linked), counted up to 1000 and shown as „at least“ at the cap, each with its number of rejections behind it and
-   the first 20 of those rules; beside the revocation of an active policy and, while none is active, the attest form
-   (5), it has no form; the rest of them on the original's own page
+   the first 20 of those rules; beside the revocation of an active policy it has no form, and while none is active it
+   links to the attestation with its dry run (5) and computes none itself; the rest of them on the original's own page
    (`/approval/discard-policies/fallen/<rule>`, 50 a page, the same `?page=` bounds, counted up to 1000, 404 for an
    original that did not fall or of another scope). Reading them walks the journal by its indexes only (scope 0076 indexes
    `standing_discard_rejection.rule_id`, P-10771): the page cost originals times rejections before, 6.7 s at 10,000
