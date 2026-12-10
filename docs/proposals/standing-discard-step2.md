@@ -135,8 +135,8 @@ must equal main's 0068 text apart from its `WHEN`.
   first exception apply here too. The source refresh hands the predicate the classification with the kept exceptions
   (`withKeptExceptions`, as `trust-refresh.ts` does), else a proposal held earlier by another exception reads as `same`
   (security review of #556).
-- `approval-rerun.ts` and the tests import `duplicatePage` and the bounds from `duplicate-original.ts` directly;
-  `duplicate-measure.ts` stops passing them on (it did so in S2 only to keep the D481 test imports unchanged).
+- Done in S3 (#561): `approval-rerun.ts` and the tests import `duplicatePage` and the bounds from
+  `duplicate-original.ts` directly.
 - The answer of a discarded proposal: open question Q1.
 - Tests: intake discards a duplicate of a confirmed rule; the same after the judge (`settle`); refresh; a revoked policy
   discards nothing; the daily limit at intake; a refusal keeps the proposal stored and held; the MCP answer.

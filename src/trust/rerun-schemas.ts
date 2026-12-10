@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { REJUDGE_HALTS } from "../domain/quote-rejudge.js";
 import { RuleRef, ScopeName } from "../domain/schemas.js";
-import { STANDING_HITS } from "./standing-discard.js";
+import { STANDING_HITS, STANDING_HOLDS } from "./standing-discard.js";
 
 const Count = z.number().int().nonnegative();
 const Some = z.number().int().positive();
@@ -147,7 +147,7 @@ export const ApprovalRerunAnswer = z
      */
     would_discard_unattested: z.partialRecord(z.enum(STANDING_HITS), z.number().int().positive()),
     /** D480: matches the policy left held, per reason: the scope's daily limit, an inactive attester, a trigger's refusal. */
-    discard_held: z.partialRecord(z.enum(["daily-limit", "attester-inactive", "refused"]), z.number().int().positive()),
+    discard_held: z.partialRecord(z.enum(STANDING_HOLDS), z.number().int().positive()),
     /** More open proposals than one run reads: the `after` of the next run, else null. */
     next_after: z.number().int().positive().nullable(),
   })

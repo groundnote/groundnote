@@ -1,5 +1,5 @@
 import type { Db } from "../../db/connection.js";
-import type { StandingHit } from "../../trust/standing-discard.js";
+import type { StandingHit, StandingHold } from "../../trust/standing-discard.js";
 import type { Classification } from "./classify.js";
 import { sameOriginal, volumeExclusion, type DuplicatePage, type Head } from "./duplicate-original.js";
 import { followable } from "./trust-refresh.js";
@@ -12,13 +12,6 @@ import { followable } from "./trust-refresh.js";
  */
 
 export type StandingMatch = { hit: "duplicate"; original: string } | { hit: "volume"; original: null };
-
-/**
- * Why a match stayed held: the scope's daily limit, the attesting person's grant no longer active, or a trigger of the
- * writing transaction refused it (the matcher and the database disagree: an original gone, a kept original, a revoked
- * policy, a person's say).
- */
-export type StandingHold = "daily-limit" | "attester-inactive" | "refused";
 
 export type StandingOutcome = { discarded: StandingHit } | { held: StandingHold } | null;
 

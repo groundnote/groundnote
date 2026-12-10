@@ -13,6 +13,14 @@ export const STANDING_HITS = ["duplicate", "volume"] as const;
 export type StandingHit = (typeof STANDING_HITS)[number];
 
 /**
+ * Why a match stayed held: the scope's daily limit, the attesting person's grant no longer active, or a trigger of the
+ * writing transaction refused it (the matcher and the database disagree: an original gone, a kept original, a revoked
+ * policy, a person's say). The rerun's answer and the matcher read this one list.
+ */
+export const STANDING_HOLDS = ["daily-limit", "attester-inactive", "refused"] as const;
+export type StandingHold = (typeof STANDING_HOLDS)[number];
+
+/**
  * Rejections by every discard policy of one scope file per zone day, set-bound (D465) and standing together. 1000 is the
  * limit of D465: a standing policy discards each new proposal once, so a day's intake stays far below it; only the first
  * day after the attestation meets the backlog (production 24.11.2026: about 2200 in one scope), which it clears over three
