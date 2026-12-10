@@ -1215,8 +1215,11 @@ scope, the shared daily limit, the journal per hit and the original named with e
    (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of `resolve()` held with its
    own classification. A call reads its heads only by the proposal's own search (up to `SAME_HEADS`, two head
    classifications), never the whole scope: a head the search misses is no original, so a call may hold where the
-   rerun discards, never the reverse. Not at intake for a proposal that takes over an expired or outdated one (its
-   `proposal_replaced` row comes after the filing). The answer of a proposal discarded at intake is `status:
+   rerun discards, never the reverse; a search that finds more than `SAME_HEADS` counts as a pair. Not at intake for a
+   proposal that takes over an expired or outdated one (its `proposal_replaced` row comes after the filing), and not at
+   intake or `settle` for a proposal of a grant without `read`, which `rejected` would tell that a statement saying the
+   same stands: it stays held, the rerun takes it over. The source refresh classifies with the nightly gate as intake
+   does, so a red gate holds there (`quality-gate`, an exception beside `contradiction`). The answer of a proposal discarded at intake is `status:
    "rejected"` with the rejected version's ref (`adoption: "discarded"`), the refresh names it `discarded`. Each discard is a `reject` through `decide()` as the attesting person
    with the reserved reason `discard-policy:standing-<id>:<hit>`; the trigger admits it only for the attester of an
    active policy that names the hit, at or after the attestation. **A refusal is an outcome**: each discard runs in a
