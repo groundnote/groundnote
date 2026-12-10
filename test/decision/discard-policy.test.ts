@@ -7,7 +7,11 @@ import { decide, DecisionRequest } from "../../src/decision/decide.js";
 import { BulkDecisionRequest } from "../../src/decision/bulk.js";
 import { applyDiscardPolicies, type DiscardApplyContext } from "../../src/decision/discard-apply.js";
 import { attestDiscardPolicy, DISCARD_OPEN_DRAFTS, draftDiscardPolicy, previewDiscardPolicy, revokeDiscardPolicy, withdrawDiscardPolicy } from "../../src/decision/discard-attest.js";
+import type { Classification } from "../../src/decision/policy/classify.js";
+import { duplicatePage, type Head } from "../../src/decision/policy/duplicate-original.js";
 import { intake } from "../../src/decision/policy/intake.js";
+import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
+import { attestStandingDiscard, standingDiscarder } from "../../src/decision/standing-discard.js";
 import { buildExport } from "../../src/export/export.js";
 import { DEFAULT_ENTITY_TYPES, GraphConfig } from "../../src/graph/config.js";
 import type { GraphWriteDeps } from "../../src/graph/deps.js";
@@ -528,6 +532,21 @@ describe("the set-bound policy beside a standing one (D480)", () => {
     const nextDay = new Date(NOW.getTime() + 86_400_000);
     expect(discardRejectionsToday(b.db, "Europe/Berlin", nextDay)).toBe(0);
     expect(apply(b, { context: applying(b, { dailyLimit: 5, now: nextDay }) }).policies[0]?.rejected).toHaveLength(5);
+  });
+
+  it("holds the standing writer at the limit the set-bound policy's rejections of the zone day used up (D480 S3)", () => {
+    const b = backlog();
+    attested(b);
+    expect(apply(b, { context: applying(b, { dailyLimit: 2 }) }).policies[0]?.rejected).toHaveLength(2);
+    expect(attestStandingDiscard(b.db, "acme", ANNA, { scope: "acme", hits: ["volume"] }, NOW).ok).toBe(true);
+    const id = file(b.db, "acme", LINES[ITEMS] ?? "");
+    const head = b.db.prepare("SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.id = ?").get(id) as Head;
+    const volume: Classification = { ...classifyRow(b.db, "acme", head, reading(b), []), exceptions: ["volume"], patterns: [] };
+    const page = duplicatePage("acme", reading(b));
+    const writer = (dailyLimit: number) => standingDiscarder({ lexical: DEFAULT_OPTIONS, approval: MANUAL, attesterActive: () => true, dailyLimit });
+    expect(writer(2)(b.db, head, volume, page, "rerun")).toEqual({ held: "daily-limit" });
+    expect(writer(3)(b.db, head, volume, page, "rerun")).toEqual({ discarded: "volume" });
+    expect(discardRejectionsToday(b.db, "Europe/Berlin", NOW)).toBe(3);
   });
 
   it("leaves an original the standing policy rejected a duplicate behind to the person, and rejects the rest", () => {
