@@ -312,10 +312,12 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect((await s.post(ATTEST, { ...fields, hits: "adopt", csrf: csrfOf(s) })).status).toBe(400);
     const none = await s.post(ATTEST, { scope: "acme", typed_scope: "acme", csrf: csrfOf(s) });
     expect(none.status).toBe(400);
-    expect(await none.text()).toContain("Choose at least one hit.");
+    const noHits = await none.text();
+    expect(noHits).toContain("<h1>No hit chosen</h1><p>Go back, choose at least one hit and send the form again.</p>");
+    expect(noHits).not.toContain("Request failed");
     const mismatch = await s.post(ATTEST, { ...fields, typed_scope: "beta", csrf: csrfOf(s) });
     expect(mismatch.status).toBe(409);
-    expect(await mismatch.text()).toContain("Typed scope does not match. Type the scope again.");
+    expect(await mismatch.text()).toContain("<h1>The typed scope does not match</h1><p>Go back and type the scope exactly as shown.</p>");
     expect(s.acme.prepare("SELECT count(*) FROM standing_discard_policy").pluck().get()).toBe(0);
     const body = new URLSearchParams([["scope", "acme"], ["typed_scope", " acme "], ["hits", "volume"], ["hits", "duplicate"], ["csrf", csrfOf(s)]]);
     const jwt = await s.f.sign({ email: ANNA }, { aud: AUD.approval });
@@ -325,7 +327,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(s.acme.prepare("SELECT hits, attested_by_identity, via FROM standing_discard_policy").get()).toEqual({ hits: "duplicate+volume", attested_by_identity: ANNA, via: "approval" });
     const again = await s.post(ATTEST, { ...fields, csrf: csrfOf(s) });
     expect(again.status).toBe(409);
-    expect(await again.text()).toContain("Revoke it first.");
+    expect(await again.text()).toContain("<h1>A standing policy is already active</h1><p>Revoke it on the discard policies page first. Nothing was changed.</p>");
     const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
     expect(formsBesidesSignOut(page)).toEqual([revokeForm(1)]);
     expect(page).toContain("<dt>Hits</dt><dd>duplicate, volume</dd>");
@@ -351,7 +353,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     attest(s.acme, "duplicate");
     const active = await dryRun();
     expect(active.status).toBe(409);
-    expect(await active.text()).toContain("Revoke it first.");
+    expect(await active.text()).toContain("<h1>A standing policy is already active</h1>");
     expect((await dryRun("beta")).status).toBe(403);
   });
 
@@ -393,7 +395,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(s.acme.prepare("SELECT revoked_by_identity, via FROM standing_discard_revocation").get()).toEqual({ revoked_by_identity: ANNA, via: "approval" });
     const twice = await s.post(path, { scope: "acme", csrf: csrfOf(s) });
     expect(twice.status).toBe(409);
-    expect(await twice.text()).toContain("Already revoked.");
+    expect(await twice.text()).toContain("<h1>Already revoked</h1><p>This policy was revoked before. Nothing was changed.</p>");
     const list = await (await s.get("/approval/discard-policies?scope=acme")).text();
     expect(formsBesidesSignOut(list)).toEqual([DRY_RUN_FORM]);
   });

@@ -237,16 +237,6 @@ ${policy.state === "draft" ? html`<form method="post" action="${DISCARD_PAGE_PAT
   return layout(`Policy ${String(policy.id)} of ${scope}`, viewer, body);
 }
 
-const ALREADY_ACTIVE = "A standing policy is already active. Revoke it first.";
-
-/** A refusal of the standing writer with the next step where the person can take it on the page. */
-const STANDING_NEXT: Readonly<Record<string, string>> = {
-  "no-hits": "Choose at least one hit.",
-  "scope-mismatch": "Typed scope does not match. Type the scope again.",
-  "already-active": ALREADY_ACTIVE,
-  "already-revoked": "Already revoked.",
-};
-
 /**
  * The person's attestation and revocation of the standing policy on the page (approval-modes.md §17.8, D480, S6): CSRF
  * and the right `decide` as on every decision path of the page; the writer checks the person, the right to decide in
@@ -275,8 +265,8 @@ function registerStandingActions(app: App, deps: RouteDeps): void {
     if (!outcome.ok) {
       const { status, code } = outcome.error;
       deps.log.info(`standing-discard-${action}-refused`, { scope, policy: id, grant: caller.grant.id, code });
-      const next = STANDING_NEXT[code];
-      throw new ApiError(status, code, next === undefined ? {} : { message: next });
+      // The page names each code's title and next step (`ERROR_TEXT` of views.ts).
+      throw new ApiError(status, code);
     }
     deps.scopes.recordWrite(scope);
     deps.log.info(`standing-discard-${action}`, { scope, policy: outcome.policy.id, grant: caller.grant.id });
@@ -328,7 +318,7 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     if (db === undefined) throw new Error("checked scope has no handle");
     const active = standingPolicies(db).some((p) => p.revoked_at === null);
     logAccess([db], { caller, operation: "decide", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
-    if (active) throw new ApiError(409, "already-active", { message: ALREADY_ACTIVE });
+    if (active) throw new ApiError(409, "already-active");
     return send(c, standingAttestPage(viewer(caller, deps), scope, deps.standingDryRun(db, scope)));
   });
 
