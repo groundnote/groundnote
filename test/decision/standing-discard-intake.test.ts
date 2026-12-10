@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { ApprovalConfig } from "../../src/config/approval.js";
@@ -218,6 +219,22 @@ describe("standing discard policy at intake (D480, S4)", () => {
     const again = structured(await callTool(mcp, "propose_rule", body));
     expect(again).toMatchObject({ status: "rejected", adoption: "discarded", valid: false });
     expect(db.prepare("SELECT via FROM standing_discard_rejection").pluck().all()).toEqual(["intake"]);
+  });
+
+  it("the contract (approval-modes.md §6, §9) names the answer's values and the verbatim propose_rule description of the code", async () => {
+    const f = await accessApp(["acme"], { discard: standingCallDiscarder(writer()) });
+    apps.push(f);
+    f.person("anna@example.org", ["acme"], ["read", "propose"]);
+    const mcp = await mcpClient(f.app, { "cf-access-jwt-assertion": await f.sign({ email: "anna@example.org" }, { aud: AUD.mcp, expiresInS: 86_400 }) });
+    clients.push(mcp);
+    const { tools } = await mcp.listTools();
+    const description = tools.find((tool) => tool.name === "propose_rule")?.description;
+    expect(description).toBeDefined();
+    const doc = readFileSync(new URL("../../docs/approval-modes.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    expect(doc).toContain(`"${String(description).replace(/\s+/g, " ")}"`);
+    const listed = (values: readonly string[]): string => JSON.stringify(values).replace(/,/g, ", ");
+    expect(doc).toContain(`status: z.enum(${listed(ProposalCreated.shape.status.options)})`);
+    expect(doc).toContain(`adoption: z.enum(${listed(ProposalCreated.shape.adoption.options)})`);
   });
 });
 

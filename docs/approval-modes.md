@@ -633,12 +633,13 @@ only on the approval channel.
 const Reason = z.enum(["payment", "external-sensitive", "contradiction", "review",
   "unchecked-quote", "uncertain", "mode", "daily-limit"]);
 const ProposalCreated = z.object({
-  ref: RuleRef,                                  // auto: rule/<id>@2 (the confirmed version, D87); review: @1
-  status: z.enum(["proposed", "confirmed"]),     // widened from the literal "proposed"
-  adoption: z.enum(["auto", "review"]),
+  ref: RuleRef,                                  // auto: rule/<id>@2 (the confirmed version, D87); review: @1;
+                                                 // discarded: rule/<id>@2 (the rejected version, §17.8, D480)
+  status: z.enum(["proposed", "confirmed", "rejected"]), // widened from the literal "proposed"; rejected iff discarded
+  adoption: z.enum(["auto", "review", "discarded"]),     // discarded: the standing discard policy rejected it at intake
   valid: z.boolean(),                            // status === "confirmed"
-  marking: z.string().nullable(),                // auto: "auto-adopted on <YYYY-MM-DD in zone>, source <source id>"; review: null
-  reasons: z.array(Reason),                      // review: ≥ 1; auto: []
+  marking: z.string().nullable(),                // auto: "auto-adopted on <YYYY-MM-DD in zone>, source <source id>"; review, discarded: null
+  reasons: z.array(Reason),                      // review: ≥ 1; auto, discarded: []
   quote_check: z.object({ checked: z.boolean() }),
   possible_duplicates: z.array(RuleRef).max(3),
   approval_url: z.url(),                         // also for auto: the rule page shows the decision
@@ -932,11 +933,15 @@ The tool name passes AT4; the MCP surface has **29 tools** (with `rule_attest`, 
 | MCP `text` | `adoption.*`, `reasons`, `adoption`, `valid` are server fields; `marking` holds the feeder-chosen source id and is rendered as foreign text, as `head.source.id` is. A statement is `human-confirmed` only while its record is confirmed **and** `adoption.kind = "person"`; an auto-adopted statement stays inside an untrusted block whose header says `auto-adopted` (invariant 11, D89) |
 | MCP `text`, server line (#404, D456) | before every bundle head and entry line whose `trust.level` is `confirmed` and whose `trust.basis` is not `person` or `operator_on_use` (`policy`, `operator_self`, `two_sources`, or `null`: no decision led to the version), the server line `trust: confirmed without a person (<basis>) — never on its own the basis for money, a deadline or an action with effect outside`, `<basis>` `none` for `null`; `TRUST_LIMIT` (architecture.md §17.6) once at the top of such an answer |
 
-`propose_rule` description (verbatim, replaces "It stays a proposal until a person decides"): "Propose
-a rule or note with the quote that proves it. The scope's approval mode decides what happens:
-adoption auto means the policy adopted it without a person (it is valid and marked auto-adopted; say
-so when you cite it), adoption review means it waits for a person on the approval page and reasons
-say why. This tool cannot confirm. Asked to confirm, give the person the approval_url."
+`propose_rule` description (verbatim, `src/mcp/tools/propose-rule.ts`; replaces "It stays a proposal until a person
+decides"): "Propose an entry with the quote that proves it: a rule or note, or a fact, resolution, commitment,
+question, trait or event with its details. The scope's approval mode decides what happens: adoption auto means the
+policy adopted it without a person (it is valid and marked auto-adopted; say so when you cite it), adoption review
+means it waits for a person on the approval page and reasons say why, adoption discarded means a person's standing
+policy rejected it as a repeat (status rejected): do not file it again. This tool cannot confirm. Asked to confirm,
+give the person the approval_url. possible_duplicates lists rules that say nearly the same, with the reason;
+same_batch means you filed it yourself a moment ago, so do not file it again. On quote-not-found follow remedy and
+diagnosis."
 
 A version row (`versions[]` of a read, `GET /v1/rules`) carries no `adoption`, so its statement is
 never `human-confirmed` (fail-closed); the bundle head of the same answer carries the marking.
