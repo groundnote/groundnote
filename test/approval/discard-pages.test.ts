@@ -28,8 +28,8 @@ interface Setup {
   post(path: string, fields: Record<string, string>, options?: { email?: string; origin?: string }): Promise<Response>;
 }
 
-async function setup(): Promise<Setup> {
-  const f = await accessApp(["acme", "beta"], { config: { limits: { requests_per_minute: 1000 } } });
+async function setup(requestsPerMinute = 1000): Promise<Setup> {
+  const f = await accessApp(["acme", "beta"], { config: { limits: { requests_per_minute: requestsPerMinute } } });
   fixtures.push(f);
   f.person(ANNA, ["acme"], ["read", "decide"]);
   f.person(BEN, ["acme"], ["read"]);
@@ -214,8 +214,9 @@ describe("/approval/discard-policies (§17, D465)", () => {
     const first = await s.get(href);
     expect(first.status).toBe(200);
     const page = await first.text();
-    expect(page).toContain(`<h1><a href="/approval/rules/${original}">${LINES[0] ?? ""}</a></h1><p class="meta">Rejected behind it: ${String(FALLEN_PAGE + 1)}</p>`);
+    expect(page).toContain(`<h1>${LINES[0] ?? ""}</h1><p class="meta">Rejected behind it: ${String(FALLEN_PAGE + 1)}</p><p><a href="/approval/rules/${original}">Original rule</a></p>`);
     expect(page.match(/<li><a href="\/approval\/rules\//g)).toHaveLength(FALLEN_PAGE);
+    expect(page).not.toMatch(/<h1>[^<]*<a /);
     expect(page).toContain(`<p class="meta pages">Page 1 <a href="${href}&amp;page=2">Next</a></p>`);
     expect(formsBesidesSignOut(page)).toEqual([]);
     const second = await (await s.get(`${href}&page=2`)).text();
@@ -227,6 +228,14 @@ describe("/approval/discard-policies (§17, D465)", () => {
     for (const path of ["/approval/discard-policies/fallen/x?scope=acme", `${href}&page=0`, `${href}&page=${String(FALLEN_LAST_PAGE + 1)}`, `${href}&other=1`]) {
       expect((await s.get(path)).status).toBe(400);
     }
+  });
+
+  it("counts the page of a fallen original against requests_per_minute (review R4)", async () => {
+    const s = await setup(2);
+    const path = "/approval/discard-policies/fallen/acme-0001?scope=acme";
+    expect((await s.get(path)).status).toBe(404);
+    expect((await s.get(path)).status).toBe(404);
+    expect((await s.get(path)).status).toBe(429);
   });
 
   it("shows at least 1000 fallen originals at the cap and no page beyond its last (review R1)", async () => {

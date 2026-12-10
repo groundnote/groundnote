@@ -179,7 +179,7 @@ function standingView(db: Db, zone: string, now: Date, page: number): StandingVi
 function fallenRulesPage(viewer: Viewer, scope: string, original: string, behind: RejectedPage, page: number, statements: ReadonlyMap<string, string>): Html {
   const total = behind.capped ? `at least ${String(behind.total)}` : String(behind.total);
   const body = html`${crumbs([{ href: discardHref(scope), text: `Discard policies of ${scope}` }, { href: null, text: "Fallen original" }])}
-<div class="claim"><h1>${ruleLink(original, statements)}</h1><p class="meta">Rejected behind it: ${total}</p></div>
+<div class="claim"><h1>${statements.get(original) ?? original}</h1><p class="meta">Rejected behind it: ${total}</p><p><a href="${ruleHref(original)}">Original rule</a></p></div>
 <ul class="list">${behind.rejected.map((id) => html`<li>${ruleLink(id, statements)}</li>`)}</ul>
 ${pageLinks(fallenHref(scope, original), page, behind.total)}`;
   return layout(`Fallen original of ${scope}`, viewer, body);
