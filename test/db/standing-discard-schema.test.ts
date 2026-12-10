@@ -33,7 +33,7 @@ describe("scope 0072: the standing discard policy's schema (D480)", () => {
     expect(standingPolicies(db)).toEqual([]);
     expect(activeStandingPolicy(db)).toBeUndefined();
     expect(ids.some((id) => isDiscardOriginal(db, id))).toBe(false);
-    expect(fallenOriginals(db)).toEqual([]);
+    expect(fallenOriginals(db).fallen).toEqual([]);
     expect(discardRejectionsToday(db, "Europe/Berlin", NOW)).toBe(0);
   });
 
@@ -130,7 +130,7 @@ describe("scope 0072: the standing discard policy's schema (D480)", () => {
     // Behind a confirmed rule it may go: the statement is held there, so nothing has fallen.
     confirm(db, rule);
     journal(db, decision, policy, "duplicate", original, rule);
-    expect(fallenOriginals(db)).toEqual([]);
+    expect(fallenOriginals(db).fallen).toEqual([]);
     expect(discardRejectionsToday(db, "Europe/Berlin", NOW)).toBe(2);
   });
 
@@ -139,7 +139,7 @@ describe("scope 0072: the standing discard policy's schema (D480)", () => {
     const [original, duplicate] = [ids[0] ?? "", ids[1] ?? ""];
     behind(db, original, duplicate);
     reject(db, original, "doch nicht");
-    expect(fallenOriginals(db)).toEqual([{ original, rejected: [duplicate] }]);
+    expect(fallenOriginals(db)).toEqual({ fallen: [{ original, behind: 1, rejected: [duplicate] }], total: 1, capped: false });
   });
 
   it("never expires an original, though its clock ran out", () => {

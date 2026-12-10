@@ -7,6 +7,7 @@ import { DiscardFilter, type DiscardPolicyState } from "../../src/trust/discard-
 import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
 import { insert, jamieSource, NOW } from "../support/db.js";
 import { addRule } from "../search/support.js";
+import { FALLEN_LAST_PAGE, FALLEN_PAGE } from "../../src/trust/standing-discard.js";
 import { ANNA as STANDING_ANNA, attest, file, journal, LINES, reject, seed } from "../support/standing-discard.js";
 
 // The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests, revokes and
@@ -163,6 +164,31 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(standing).not.toContain("<b>Kabel</b>");
     expect(standing).not.toContain("<form");
     expect(formsBesidesSignOut(page)).toEqual([]);
+  });
+
+  it("pages the fallen originals by links, refuses a page outside 1 to the cap's last with 400 (P-10771)", async () => {
+    const s = await setup();
+    seed(s.acme);
+    const policy = attest(s.acme, "duplicate");
+    const originals = Array.from({ length: FALLEN_PAGE + 1 }, (_, i) => file(s.acme, `Die Schrauben Nr. ${String(i)} kommen aus dem Lager Nord.`, "rule", LINES[0]));
+    originals.forEach((original, i) => {
+      const duplicate = file(s.acme, `Die Schrauben Nr. ${String(i)} kommen wohl aus dem Lager Nord.`, "rule", LINES[0]);
+      journal(s.acme, reject(s.acme, duplicate, `discard-policy:standing-${String(policy)}:duplicate`), policy, "duplicate", duplicate, original);
+      reject(s.acme, original, "doch nicht");
+    });
+    const first = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(first).toContain(`<h2>Fallen originals</h2><p class="meta">${String(FALLEN_PAGE + 1)}</p>`);
+    expect(first.match(/Rejected behind it: 1</g)).toHaveLength(FALLEN_PAGE);
+    expect(first).toContain('<p class="meta">Page 1 <a href="/approval/discard-policies?scope=acme&amp;page=2">Next</a></p>');
+    const second = await (await s.get("/approval/discard-policies?scope=acme&page=2")).text();
+    expect(second.match(/Rejected behind it: 1</g)).toHaveLength(1);
+    expect(second).toContain(`<a href="/approval/rules/${originals.at(-1) ?? ""}">`);
+    expect(second).toContain('<p class="meta">Page 2 <a href="/approval/discard-policies?scope=acme&amp;page=1">Previous</a></p>');
+    expect(formsBesidesSignOut(second)).toEqual([]);
+    for (const page of ["0", "-1", "x", "1.5", "01", String(FALLEN_LAST_PAGE + 1)]) {
+      expect((await s.get(`/approval/discard-policies?scope=acme&page=${page}`)).status).toBe(400);
+    }
+    expect((await s.get(`/approval/discard-policies?scope=acme&page=${String(FALLEN_LAST_PAGE)}`)).status).toBe(200);
   });
 });
 

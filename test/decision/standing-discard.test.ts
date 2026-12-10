@@ -555,9 +555,9 @@ describe("standing discard policy: attestation, revocation, dry run and limit (D
     const [a, b] = [filed(s), filed(s)];
     attest(s);
     rerun(s);
-    expect(fallenOriginals(s.db)).toEqual([]);
+    expect(fallenOriginals(s.db).fallen).toEqual([]);
     expect(decide(s.db, a, { decision: "reject", version: 1, reason: "stimmt nicht" }, person(s)).ok).toBe(true);
-    expect(fallenOriginals(s.db)).toEqual([{ original: a, rejected: [b] }]);
+    expect(fallenOriginals(s.db)).toEqual({ fallen: [{ original: a, behind: 1, rejected: [b] }], total: 1, capped: false });
     expect(status(s.db, b)).toBe("rejected");
   });
 

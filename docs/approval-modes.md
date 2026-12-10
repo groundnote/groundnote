@@ -1254,8 +1254,11 @@ scope, the shared daily limit, the journal per hit and the original named with e
    how many stand rejected behind a fallen original (`behind_fallen`) and how many open proposals share their pair key
    with more rows than one call reads (`held_by_bound`: a call holds them, P-10702). `doctor` `approval-discard` warns
    on a halted policy and on rejected behind a fallen original. `/approval/discard-policies` shows each policy (hits,
-   state, attester, since, rejections, the seven days) and each fallen original with the rules rejected behind it,
-   without a form.
+   state, attester, since, rejections, the seven days) and the fallen originals, 50 a page (`?page=` 1 to 20, else 400,
+   pages linked), counted up to 1000 and shown as „at least“ at the cap, each with its number of rejections behind it and
+   the first 20 of those rules, without a form. Reading them walks the journal by its indexes only (scope 0076 indexes
+   `standing_discard_rejection.rule_id`, P-10771): the page cost originals times rejections before, 6.7 s at 10,000
+   originals and 30,000 rejections.
 
 Schema: scope migration 0072 (`standing_discard_policy`, `standing_discard_revocation`, `standing_discard_rejection`,
 view `discard_original`; append-only, exported, kept by a redaction like `decision`) and 0073 (the triggers above, an

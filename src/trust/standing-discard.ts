@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
-import { dayBoundsInZone, dayInZone, todayIn } from "../domain/time.js";
+import { dayBoundsInZone, todayIn } from "../domain/time.js";
 
 /*
  * Reading the standing discard policy of one scope file (docs/approval-modes.md §17.8, D480, E-046): for the guards on
@@ -100,39 +100,103 @@ export function isDiscardOriginal(db: Db, ruleId: string): boolean {
   );
 }
 
+/** Fallen originals on one page of `/approval/discard-policies`. */
+export const FALLEN_PAGE = 50;
+
+/**
+ * Fallen originals counted at most for the page, shown as „at least“ at the cap (Q2 of
+ * docs/proposals/standing-discard-step2.md): the page is a read of the right `read` at 60 a minute, so its cost stays bound
+ * however many originals fell (P-10771). The ops count `behind_fallen` is not capped.
+ */
+export const FALLEN_COUNT_CAP = 1000;
+
+/** The last page the cap leaves. */
+export const FALLEN_LAST_PAGE = FALLEN_COUNT_CAP / FALLEN_PAGE;
+
+/** Rules named under one fallen original, oldest rejection first; `behind` counts all of them. */
+export const REJECTED_SHOWN = 20;
+
 /** An original nothing holds any more (a person rejected, revoked or erased it), and what was rejected behind it. */
 export interface FallenOriginal {
   original: string;
+  /** Every rejection behind it. */
+  behind: number;
+  /** The first {@link REJECTED_SHOWN} of them. */
   rejected: string[];
 }
 
-/** For `doctor` and the approval page: ids only. Nothing is brought back by itself. */
-export function fallenOriginals(db: Db): FallenOriginal[] {
-  const rows = db.prepare("SELECT original_rule_id AS original, rule_id FROM standing_discard_rejection WHERE original_rule_id IS NOT NULL ORDER BY decision_id").all() as { original: string; rule_id: string }[];
-  const behind = new Map<string, string[]>();
-  for (const row of rows) {
-    const group = behind.get(row.original);
-    if (group === undefined) behind.set(row.original, [row.rule_id]);
-    else group.push(row.rule_id);
-  }
+/** One page of fallen originals, and how many fell, counted up to {@link FALLEN_COUNT_CAP}. */
+export interface FallenPage {
+  fallen: FallenOriginal[];
+  total: number;
+  capped: boolean;
+}
+
+interface Candidate {
+  original: string;
+  behind: number;
+}
+
+/**
+ * Every original with its rejections, in the order of the first one, and the test whether it fell. One pass over the
+ * index `standing_discard_rejection_original`, then per original lookups by key only: the walk of
+ * {@link behindStanding} reads `rule_id` by the index of scope 0076, so the cost grows with the originals, not with
+ * originals times rejections (P-10771: 6.7 s at 10,000 originals and 30,000 rejections before).
+ */
+function fallenReader(db: Db): { candidates: Candidate[]; fell: (original: string) => boolean } {
+  const candidates = db
+    .prepare("SELECT original_rule_id AS original, count(*) AS behind FROM standing_discard_rejection WHERE original_rule_id IS NOT NULL GROUP BY original_rule_id ORDER BY min(decision_id)")
+    .all() as Candidate[];
   const held = db.prepare(
     `WITH RECURSIVE holder(id) AS (VALUES (?) UNION SELECT x.by_rule_id FROM proposal_replaced x JOIN holder h ON x.rule_id = h.id WHERE x.by_rule_id IS NOT NULL)
      SELECT 1 FROM holder h JOIN current_version o ON o.rule_id = h.id
       WHERE NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'rule/' || o.rule_id)
         AND (o.status = 'confirmed' OR EXISTS (SELECT 1 FROM open_proposal q WHERE q.rule_id = o.rule_id)) LIMIT 1`,
   );
-  return [...behind].map(([original, rejected]) => ({ original, rejected })).filter(({ original }) => held.get(original) === undefined).filter(({ original }) => !behindStanding(db, original, held));
+  const next = db.prepare("SELECT original_rule_id FROM standing_discard_rejection WHERE rule_id = ? AND original_rule_id IS NOT NULL").pluck();
+  return { candidates, fell: (original) => held.get(original) === undefined && !behindStanding(original, held, next) };
 }
 
 /** A fallen original that was itself rejected behind another one that stands: the statement is held there. */
-function behindStanding(db: Db, original: string, held: ReturnType<Db["prepare"]>): boolean {
-  const next = db.prepare("SELECT original_rule_id FROM standing_discard_rejection WHERE rule_id = ? AND original_rule_id IS NOT NULL").pluck();
+function behindStanding(original: string, held: ReturnType<Db["prepare"]>, next: ReturnType<Db["prepare"]>): boolean {
   const seen = new Set<string>();
   for (let at = next.get(original) as string | undefined; at !== undefined && !seen.has(at); at = next.get(at) as string | undefined) {
     if (held.get(at) !== undefined) return true;
     seen.add(at);
   }
   return false;
+}
+
+/**
+ * For the approval page: page `page` (1 to {@link FALLEN_LAST_PAGE}) of the fallen originals, ids only, and their number
+ * up to the cap. Nothing is brought back by itself.
+ */
+export function fallenOriginals(db: Db, page = 1): FallenPage {
+  const { candidates, fell } = fallenReader(db);
+  const from = (page - 1) * FALLEN_PAGE;
+  const shown: Candidate[] = [];
+  let total = 0;
+  for (const candidate of candidates) {
+    if (total === FALLEN_COUNT_CAP) break;
+    if (!fell(candidate.original)) continue;
+    if (total >= from && shown.length < FALLEN_PAGE) shown.push(candidate);
+    total += 1;
+  }
+  return { fallen: rejectedBehind(db, shown), total, capped: total === FALLEN_COUNT_CAP };
+}
+
+/** The first {@link REJECTED_SHOWN} rules behind each of `shown`, in one read. */
+function rejectedBehind(db: Db, shown: readonly Candidate[]): FallenOriginal[] {
+  if (shown.length === 0) return [];
+  const rows = db
+    .prepare(
+      `SELECT original, rule_id FROM (SELECT original_rule_id AS original, rule_id, decision_id, row_number() OVER (PARTITION BY original_rule_id ORDER BY decision_id) AS n
+         FROM standing_discard_rejection WHERE original_rule_id IN (SELECT value FROM json_each(?))) WHERE n <= ? ORDER BY decision_id`,
+    )
+    .all(JSON.stringify(shown.map((c) => c.original)), REJECTED_SHOWN) as { original: string; rule_id: string }[];
+  const behind = new Map(shown.map((c) => [c.original, { original: c.original, behind: c.behind, rejected: [] as string[] }]));
+  for (const row of rows) behind.get(row.original)?.rejected.push(row.rule_id);
+  return [...behind.values()];
 }
 
 /** Rejections by every discard policy of this scope file in the zone day of `now` (see {@link DISCARD_DAILY_LIMIT}). */
@@ -161,17 +225,22 @@ export interface StandingDay {
 export function standingDiscardsByDay(db: Db, zone: string, now: Date): Map<number, StandingDay[]> {
   const days: string[] = [];
   for (let at = todayIn(zone, now); days.length < STANDING_DAYS; at = dayBefore(at)) days.unshift(at);
-  const [first, last] = [days[0] ?? "", days.at(-1) ?? ""];
+  // Each day's bounds once, compared as ISO strings per row: no zone arithmetic per rejection (P-10771).
+  const bounds = days.map((day) => {
+    const { start, end } = dayBoundsInZone(day, zone);
+    return { start: start.toISOString(), end: end.toISOString() };
+  });
   const rows = db
-    .prepare("SELECT policy_id, hit, discarded_at FROM standing_discard_rejection WHERE discarded_at >= ? AND discarded_at < ?")
-    .all(dayBoundsInZone(first, zone).start.toISOString(), dayBoundsInZone(last, zone).end.toISOString()) as { policy_id: number; hit: StandingHit; discarded_at: string }[];
+    .prepare("SELECT policy_id, hit, count(*) AS n, discarded_at FROM standing_discard_rejection WHERE discarded_at >= ? AND discarded_at < ? GROUP BY policy_id, hit, discarded_at")
+    .all(bounds[0]?.start ?? "", bounds.at(-1)?.end ?? "") as { policy_id: number; hit: StandingHit; n: number; discarded_at: string }[];
   const byPolicy = new Map<number, StandingDay[]>();
   for (const policy of db.prepare("SELECT id FROM standing_discard_policy ORDER BY id").pluck().all() as number[]) {
     byPolicy.set(policy, days.map((day) => ({ day, discarded: {} })));
   }
   for (const row of rows) {
-    const day = byPolicy.get(row.policy_id)?.find((d) => d.day === dayInZone(new Date(row.discarded_at), zone));
-    if (day !== undefined) day.discarded[row.hit] = (day.discarded[row.hit] ?? 0) + 1;
+    const index = bounds.findIndex((b) => row.discarded_at >= b.start && row.discarded_at < b.end);
+    const day = byPolicy.get(row.policy_id)?.[index];
+    if (day !== undefined) day.discarded[row.hit] = (day.discarded[row.hit] ?? 0) + row.n;
   }
   return byPolicy;
 }
@@ -181,7 +250,8 @@ function dayBefore(day: string): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 
-/** Rejections behind the originals that fell ({@link fallenOriginals}): what `doctor` warns about. */
+/** Rejections behind the originals that fell ({@link fallenOriginals}), all of them and as a number only: what `doctor` warns about. */
 export function rejectedBehindFallen(db: Db): number {
-  return fallenOriginals(db).reduce((sum, f) => sum + f.rejected.length, 0);
+  const { candidates, fell } = fallenReader(db);
+  return candidates.reduce((sum, c) => (fell(c.original) ? sum + c.behind : sum), 0);
 }
