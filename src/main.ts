@@ -243,9 +243,11 @@ function seeded(seed: number): () => number {
 /**
  * The sample an agent checks before a person attests a hit (E-083, F-157): every page of the approval rerun's dry run,
  * so it reads the predicate that will discard, each proposal an attestation of `hit` would discard now kept in a
- * reservoir of `limit` drawn with `seed`, evenly over the whole stock rather than its first ones. Stores nothing.
+ * reservoir of `limit` drawn with `seed`, evenly over what it read rather than the first ones. Stores nothing. Read
+ * synchronously, so stopped once `countMax` open proposals were read (`DISCARD_COUNT_MAX`, as the page's count, A-9323);
+ * `capped` then says the draw covers only that part of the stock.
  */
-export function standingSample(db: Db, scope: string, follow: () => TrustRerunContext, request: StandingSampleRequest): StandingSampleAnswer {
+export function standingSample(db: Db, scope: string, follow: () => TrustRerunContext, request: StandingSampleRequest, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingSampleAnswer {
   const seed = request.seed ?? randomInt(0, 0xffffffff);
   const draw = seeded(seed);
   const sample: StandingSampleItem[] = [];
@@ -263,11 +265,12 @@ export function standingSample(db: Db, scope: string, follow: () => TrustRerunCo
     }
   };
   for (let after: number | null = 0; after !== null; ) {
-    const page = rerunApproval(db, scope, { ...follow(), onUnattested }, { after, dryRun: true, startedBy: "ops" });
+    if (examined >= countMax) return { scope, hit: request.hit, seed, examined, capped: true, matched, sample };
+    const page = run(db, scope, { ...follow(), onUnattested }, { after, dryRun: true, startedBy: "ops" });
     examined += page.examined;
     after = page.next_after;
   }
-  return { scope, hit: request.hit, seed, examined, matched, sample };
+  return { scope, hit: request.hit, seed, examined, capped: false, matched, sample };
 }
 
 /**

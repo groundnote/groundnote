@@ -396,7 +396,8 @@ const standingSample: OpsHandler = async (args, io, ops) => {
   const body = { hit, ...(values.limit === undefined ? {} : { limit: Number(values.limit) }), ...(values.seed === undefined ? {} : { seed: Number(values.seed) }) };
   const answer = StandingSampleAnswer.parse(await callOps(ops, "standingSample", { params: { scope }, body }));
   emit(io, values.json, answer, () => {
-    io.stderr(`${String(answer.sample.length)} of ${String(answer.matched)} proposals ${answer.hit} would reject now, of ${String(answer.examined)} read; seed ${String(answer.seed)}\n`);
+    const read = answer.capped ? `the first ${String(answer.examined)} read, more unread` : `${String(answer.examined)} read`;
+    io.stderr(`${String(answer.sample.length)} of ${String(answer.matched)} proposals ${answer.hit} would reject now, of ${read}; seed ${String(answer.seed)}\n`);
     for (const item of answer.sample) {
       const at = item.volume_at === null ? "" : `, volume at ${String(item.volume_at + 1)}`;
       io.stdout(`${visible(item.rule_id)} ${visible(item.source_id)} [${item.exceptions.map(visible).join(", ")}${at}]: ${visible(item.statement)}\n`);

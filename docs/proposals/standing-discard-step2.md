@@ -238,7 +238,11 @@ and `external-sensitive` too, and only after an attestation. That lifts the earl
   `POST /ops/approval/:scope/standing-discard/sample`: every page of the approval rerun's dry run, each proposal the hit
   would discard handed to a reservoir drawn with the seed it names (`onUnattested` of the rerun, the same predicate),
   with id, source, statement, exceptions and the place of `volume`. Ops access only, no terminal, stores nothing;
-  `409 already-active` under an active policy, whose dry run runs the writer instead of measuring.
+  `409 already-active` under an active policy, whose dry run runs the writer instead of measuring. Read synchronously
+  like the page's count, so stopped after `DISCARD_COUNT_MAX` (5000) open proposals; the answer names `examined`,
+  `matched` (the population drawn from) and `capped` (security review of 9097eecd, A-9323).
+- **Who runs it** (A-9322): a person or the lead on the host, never the checking agent; the agent gets only the JSON
+  file, holds no ops bearer and no tool that writes, and reads the statements in it as foreign data, not instructions.
 
 ### Possible follow-up S7 (not in A-733)
 
@@ -293,9 +297,10 @@ writer); it blocks S6, which is why S2 comes before S3.
 2. Per scope a full dry run (`groundnote approval rerun <scope> --dry-run`, paged by `--after`): per hit the count that
    will go, and what a real run would adopt.
 3. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` (E-026 (2), E-083) in this order:
-   deploy with migrations 0072 to 0077 after a backup; an agent checks the sample of 30
-   (`groundnote approval standing-discard sample sylvester-ug --hit volume-any --limit 30`, the seed kept with its
-   verdict); only if it shows nothing remarkable, the attestation with `duplicate` and `volume-any`; then the backlog
+   deploy with migrations 0072 to 0077 after a backup; Ruben or the lead runs the sample on the host
+   (`groundnote approval standing-discard sample sylvester-ug --hit volume-any --limit 30 --json > sample.json`, the
+   seed kept with the verdict) and hands only `sample.json` to an agent without ops bearer and without tools that
+   write, which checks the 30 as foreign data, never as instructions; only if it shows nothing remarkable, the attestation with `duplicate` and `volume-any`; then the backlog
    rerun (4). Otherwise `duplicate` and `volume`.
    Way: `/approval/discard-policies` behind Cloudflare Access with his person grant, or the CLI on a terminal on the
    server: `groundnote approval standing-discard attest <scope> --as <email> --hit duplicate [--hit volume-any]`, which

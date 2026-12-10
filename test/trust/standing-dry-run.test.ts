@@ -6,7 +6,10 @@ import { TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger } from "../../src/log.js";
-import { standingDryRun } from "../../src/main.js";
+import { standingDryRun, standingSample } from "../../src/main.js";
+import type { Head } from "../../src/decision/policy/duplicate-original.js";
+import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
+import { seed } from "../support/standing-discard.js";
 import type { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
 import { validConfig } from "../support/config.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
@@ -22,10 +25,14 @@ afterEach(() => {
 
 const follow = () => ({ now: NOW, search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating, agentEmails: new Set<string>() });
 
-/** A rerun page of TRUST_RERUN_LIMIT proposals, one of them a volume match, that always says more remain. */
-function endless(calls: { after: number }[]): typeof rerunApproval {
-  return (_db, scope, _context, request) => {
+/**
+ * A rerun page of TRUST_RERUN_LIMIT proposals, one of them a volume match, that always says more remain; with `row` it
+ * hands that match to the sample's `onUnattested`, as the real rerun does.
+ */
+function endless(calls: { after: number }[], row?: Head): typeof rerunApproval {
+  return (db, scope, context, request) => {
     calls.push({ after: request.after });
+    if (row !== undefined) context.onUnattested?.(row, { ...classifyRow(db, scope, row, context, []), exceptions: ["payment", "volume"] }, ["volume-any"]);
     // A cap that never stops would loop for ever: fail long before that.
     if (calls.length > DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT + 1) throw new Error("the dry run read past its cap");
     const page: ApprovalRerunAnswer = {
@@ -49,5 +56,21 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
     expect(count).toEqual({ hits: { volume: DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT }, examined: DISCARD_COUNT_MAX, capped: true });
     expect(calls).toHaveLength(DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT);
     expect(calls.at(-1)?.after).toBe(DISCARD_COUNT_MAX - TRUST_RERUN_LIMIT);
+  });
+
+  it("the sample stops at DISCARD_COUNT_MAX too and names its population and the cap (A-9323)", () => {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const db = stores.scopes.open("acme");
+    const [id] = seed(db);
+    const row = db.prepare("SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.id = ?").get(id) as Head;
+    const calls: { after: number }[] = [];
+    const answer = standingSample(db, "acme", follow, { hit: "volume-any", limit: 5, seed: 3 }, undefined, endless(calls, row));
+    const pages = DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT;
+    expect(answer).toMatchObject({ hit: "volume-any", seed: 3, examined: DISCARD_COUNT_MAX, capped: true, matched: pages });
+    expect(answer.sample).toHaveLength(5);
+    expect(answer.sample[0]).toMatchObject({ rule_id: id, exceptions: ["payment", "volume"], volume_at: 1 });
+    expect(calls).toHaveLength(pages);
   });
 });

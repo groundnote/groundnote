@@ -490,9 +490,10 @@ confirmed rule or an older open proposal, which stays), `volume` (held first by 
 filled it beyond the bound up to the proposal) or `volume-any` (the same with `volume` at any place among the
 exceptions, behind `payment` too; E-083); `volume` and `volume-any` exclude each other (`hits-conflict`); it never
 adopts. `sample` draws up to `--limit` (1 to 100, 30 by default) of the proposals a hit would reject now, evenly over
-the whole stock with the seed it names (`--seed` repeats a draw), and prints id, source, exceptions with the place of
-`volume`, and the statement; it reads only and needs no terminal, and is refused while a policy is active. For an
-agent's check before the attestation of `volume-any`, e.g. `groundnote approval standing-discard sample sylvester-ug
+what it read with the seed it names (`--seed` repeats a draw), and prints id, source, exceptions with the place of
+`volume`, and the statement; it reads at most 5000 open proposals and says so („the first 5000 read, more unread“),
+reads only, needs no terminal, and is refused while a policy is active. For an agent's check before the attestation of
+`volume-any` you run it yourself and hand the agent only the JSON file, e.g. `groundnote approval standing-discard sample sylvester-ug
 --hit volume-any --limit 30 --json`. `list` names each policy, its hits, attester, times and rejections per hit.
 `attest` first runs the dry run of `approval rerun` over every page and shows per hit how many it would reject now,
 then asks you to type the scope; at most one policy is active per scope (`already-active`), a hit is required

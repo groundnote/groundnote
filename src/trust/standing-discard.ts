@@ -103,11 +103,12 @@ export const StandingSampleItem = z
 export type StandingSampleItem = z.infer<typeof StandingSampleItem>;
 
 /**
- * The answer of the sample: of every open proposal the dry run read (`examined`), those an attestation of `hit` would
- * discard now (`matched`), and `limit` of them drawn evenly over the whole stock with `seed`. Reads only, as the dry run.
+ * The answer of the sample: of the open proposals the dry run read (`examined`, at most `DISCARD_COUNT_MAX`; `capped`
+ * where more remain unread), those an attestation of `hit` would discard now (`matched`, the population drawn from), and
+ * `limit` of them drawn evenly with `seed`. Reads only, as the dry run.
  */
 export const StandingSampleAnswer = z
-  .object({ scope: z.string(), hit: z.enum(STANDING_HITS), seed: z.number().int().nonnegative(), examined: z.number().int().nonnegative(), matched: z.number().int().nonnegative(), sample: z.array(StandingSampleItem) })
+  .object({ scope: z.string(), hit: z.enum(STANDING_HITS), seed: z.number().int().nonnegative(), examined: z.number().int().nonnegative(), capped: z.boolean(), matched: z.number().int().nonnegative(), sample: z.array(StandingSampleItem) })
   .strict();
 export type StandingSampleAnswer = z.infer<typeof StandingSampleAnswer>;
 
