@@ -12,12 +12,14 @@ import { duplicateCandidates } from "../../search/duplicates.js";
 import { parseRuleRef, ruleRef } from "../ids.js";
 import { RULE_NOT_REDACTED, windowSendable } from "../redacted.js";
 import { hasNewerOwnVersion, latestSourceVersion } from "../source-read.js";
+import { isDiscardOriginal } from "../../trust/standing-discard.js";
 import { recordSupported } from "../../trust/supported.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { quoteRefusal } from "../proposals.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
-import { isOpenWhereStated, statementKey } from "./same-statement.js";
+import { readStoredReading } from "./reading.js";
+import { isOpenWhereStated, sameStatementKey, statementKey } from "./same-statement.js";
 import { requestOf, sourceKindOf, type StoredRow } from "./stored-request.js";
 import { rationaleQuote, supportWindow, type BuiltWindow, type WindowQuery } from "./support-window.js";
 
@@ -144,6 +146,18 @@ function outdatedProposals(db: Db, sourceId: string, version: number, grant: str
         ORDER BY r.seq`,
     )
     .all(sourceId, ruleId, ruleId, grant, version) as { rule_id: string; version: number }[];
+}
+
+/**
+ * Whether `request` may take the place of `known`: nothing was rejected behind `known`, or it says the same by the one
+ * definition the discard measurement uses (`sameStatementKey`, D481), so the statement others stood behind stays (D480).
+ */
+function successorSays(db: Db, scope: string, known: string, request: ProposalRequest): boolean {
+  if (!isDiscardOriginal(db, known)) return true;
+  const row = db.prepare("SELECT * FROM current_version WHERE rule_id = ?").get(known) as StoredRow;
+  if (row.kind !== request.kind) return false;
+  const held = sameStatementKey(row.kind, { ...requestOf(scope, row), applies_when: readStoredReading(row.reading)?.applies_when?.value ?? null });
+  return held !== null && held === sameStatementKey(request.kind, { ...request, applies_when: request.reading?.applies_when ?? null });
 }
 
 /**
@@ -319,7 +333,9 @@ export class KindsProposalPort implements ProposalPort {
         return { answer: { outcome: "corroborated", ref: ruleRef(corroborated.ruleId, corroborated.version), link }, filed: null };
       }
       // Taking over the key of an expired or outdated proposal is what the source limit lets past (D393, D410).
-      const filing = known === undefined ? context : expired ? { ...context, takesOverExpired: known } : { ...context, takesOverOutdated: known };
+      // D480: what others were rejected behind holds their statement; another statement of its quote is filed beside it.
+      const keeps = known !== undefined && outdated && !successorSays(db, proposal.scope, known, screened.request);
+      const filing = known === undefined || keeps ? context : expired ? { ...context, takesOverExpired: known } : { ...context, takesOverOutdated: known };
       const result = fileScreened(db, screened.request, filing);
       if (!result.ok) return { answer: refusedOf(result), filed: null };
       const ruleId = result.created.ref.replace(/^rule\//, "").replace(/@\d+$/, "");
@@ -327,7 +343,7 @@ export class KindsProposalPort implements ProposalPort {
         "INSERT INTO proposal_key (source_id, quote_sha256, kind, rule_id) VALUES (?, ?, ?, ?) ON CONFLICT (source_id, quote_sha256, kind) DO UPDATE SET rule_id = excluded.rule_id",
       ).run(...key, ruleId);
       // The predecessor is replaced, not only outranked: it counts, refreshes and decides no more (D393, D410).
-      if (known !== undefined) {
+      if (known !== undefined && !keeps) {
         const version = db.prepare("SELECT version FROM current_version WHERE rule_id = ?").pluck().get(known) as number;
         replace(db, known, version, ruleId, outdated ? proposal.source.version : null, context.now);
       }
@@ -368,8 +384,9 @@ export class KindsProposalPort implements ProposalPort {
 
   /**
    * D410: the job of the newest own version of `source` ended `done` or `empty`, so what it did not extract again is
-   * no longer said there. Its outdated extraction proposals are replaced without a successor. A job of a version that
-   * a newer own one overtook, or a job that is not of this source and version, retires nothing.
+   * no longer said there. Its outdated extraction proposals are replaced without a successor, except one others were
+   * rejected behind (D480), which stays for a person. A job of a version that a newer own one overtook, or a job that is
+   * not of this source and version, retires nothing.
    */
   retireOutdated(scope: string, source: string, version: number, job: string): number {
     const db = this.deps.open(scope);
@@ -377,7 +394,7 @@ export class KindsProposalPort implements ProposalPort {
     return db.transaction((): number => {
       if (db.prepare("SELECT 1 FROM extraction_job WHERE id = ? AND source_id = ? AND source_version = ?").get(job, source, version) === undefined) return 0;
       if (hasNewerOwnVersion(db, source, version)) return 0;
-      const rows = outdatedProposals(db, source, version, this.deps.extractionGrant, null);
+      const rows = outdatedProposals(db, source, version, this.deps.extractionGrant, null).filter((row) => !isDiscardOriginal(db, row.rule_id));
       for (const row of rows) replace(db, row.rule_id, row.version, null, version, now);
       return rows.length;
     })();

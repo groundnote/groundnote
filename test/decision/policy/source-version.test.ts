@@ -17,6 +17,7 @@ import { DECIDE_STRUCTURE } from "../../memory/identity/support.js";
 import { closeAll, kindsPort, kindsScope, SETTINGS } from "../../memory/kinds/fixture.js";
 import { NOW, type Stores } from "../../support/db.js";
 import { tombstone } from "../../support/redaction.js";
+import { fallenOriginals, isDiscardOriginal } from "../../../src/trust/standing-discard.js";
 
 /** D410: a new own source version retires the open, never-confirmed extraction proposals of older versions. */
 
@@ -78,6 +79,64 @@ function copyVersion(db: Db, from: number, to: number, changes: string): void {
   const values = columns.map((c) => (c === "version" ? String(to) : c === "changes" ? `'${changes}'` : c));
   db.prepare(`INSERT INTO source_version (${columns.join(", ")}) SELECT ${values.join(", ")} FROM source_version WHERE source_id = ? AND version = ?`).run(MAIL, from);
 }
+
+/**
+ * Rejects `duplicate` behind `original` as the standing discard policy will (D480). No writer exists before S6, so the
+ * attestation is an SQL fixture; the triggers of scope 0072 check the rest.
+ */
+function rejectBehind(db: Db, original: string, duplicate: string): void {
+  const policy = Number(
+    db.prepare("INSERT INTO standing_discard_policy (hits, attested_at, attested_by, attested_by_identity, via) VALUES ('duplicate', ?, 'person:1', 'anna@example.org', 'cli')").run(NOW.toISOString()).lastInsertRowid,
+  );
+  const reason = `discard-policy:standing-${String(policy)}:duplicate`;
+  const decided = decide(db, duplicate, { decision: "reject", version: 1, reason }, { grantId: "person:1", identity: "anna@example.org", now: NOW, lexical: SETTINGS.lexical, structure: DECIDE_STRUCTURE });
+  if (!decided.ok) throw new Error(decided.error.code);
+  const id = db.prepare("SELECT max(id) FROM decision").pluck().get() as number;
+  db.prepare("INSERT INTO standing_discard_rejection (decision_id, policy_id, hit, rule_id, version, original_rule_id, discarded_at, via) VALUES (?, ?, 'duplicate', ?, 2, ?, ?, 'rerun')").run(id, policy, duplicate, original, NOW.toISOString());
+}
+
+describe("a proposal others were rejected behind (D480, S1)", () => {
+  it("is not retired without a successor by a newer source version, and the database refuses it", async () => {
+    const opened: Stores[] = [];
+    try {
+      const s = scope(opened);
+      const [original, other, agent] = [await s.extracted(KEPT, 1), await s.extracted(DROPPED, 1), await s.byAgent(AGENT)].map((r) => idOf("ref" in r ? r.ref : ""));
+      rejectBehind(s.db, original ?? "", agent ?? "");
+      s.refresh("Eine ganz andere Mail.");
+      expect(s.port.retireOutdated("acme", MAIL, 2, s.job(2))).toBe(1);
+      expect(s.replaced(other ?? "")).toMatchObject({ by_rule_id: null });
+      expect(s.replaced(original ?? "")).toBeUndefined();
+      expect(s.open(original ?? "")).toBe(true);
+      expect(() => s.db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, (SELECT version FROM current_version WHERE rule_id = ?), NULL, 'source-version', 2, ?)").run(original, original, NOW.toISOString())).toThrow(/is-original/);
+    } finally {
+      closeAll(opened);
+    }
+  });
+
+  it.each([
+    ["another statement is filed beside it", "Die Mail sagt etwas anderes.", false],
+    ["the same statement takes its place and is kept in turn", `Die Mail sagt: ${KEPT}`, true],
+  ])("its quote from a newer version: %s", async (_, statement, takes) => {
+    const opened: Stores[] = [];
+    try {
+      const s = scope(opened);
+      const [original, agent] = [await s.extracted(KEPT, 1), await s.byAgent(AGENT)].map((r) => idOf("ref" in r ? r.ref : ""));
+      rejectBehind(s.db, original ?? "", agent ?? "");
+      s.refresh(`${KEPT} ${DROPPED} ${AGENT} Neu dazu ein Satz.`);
+      const fresh = await s.extracted(KEPT, 2, "2026-01-05T09:00:00Z", statement);
+      expect(fresh.outcome).toBe("created");
+      const next = idOf("ref" in fresh ? fresh.ref : "");
+      expect(s.open(original ?? "")).toBe(!takes);
+      expect(s.open(next)).toBe(true);
+      expect(isDiscardOriginal(s.db, next)).toBe(takes);
+      expect(fallenOriginals(s.db)).toEqual([]);
+      // The key of the quote names the new one, as after any takeover.
+      expect((await s.extracted(KEPT, 2, "2026-01-05T09:00:00Z", statement)).outcome).toBe("duplicate");
+    } finally {
+      closeAll(opened);
+    }
+  });
+});
 
 describe("retiring proposals of an older source version (D410)", () => {
   it("a quote extracted again from a newer version takes the key over and names the successor", async () => {

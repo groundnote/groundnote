@@ -1165,4 +1165,45 @@ member as in 4; a `decision` with the reason `discard-policy:*` is a member's re
 attestation of a policy not revoked; a journal row names such a `reject` and its `rejected` version, of a member, of a
 policy not revoked. Writers: `discard-attest.ts` (policy, withdrawal, attestation, member, revocation), `discard-apply.ts`
 (run, rejection; reached from `src/main.ts` alone, AT2c, D465); neither writes a `decision` or `rule_version` row itself
-(AT3).
+(AT3). The daily limit of 6 counts the standing policy's rejections too (17.8). Since scope 0072 the trigger on
+`decision` leaves the form `discard-policy:standing-*` to the standing policy's own trigger; its text is otherwise 0068's.
+
+### 17.8 Standing discard policy (D480, E-046)
+
+Unlike the set-bound policy above, a **standing** policy also rejects future matches, while it is attested and not
+revoked. It knows two hits and nothing else; like the set-bound one it **only rejects and never adopts**. Built so far:
+the schema and the guards on the automatic ways (the triggers check the reason, the attesting person, the time, the
+revocation and that the original stands, i.e. point 1; points 2 and 3 are left to the writer; the original kept, the
+shared limit); no file writes a policy, so nothing is discarded (cut: `docs/proposals/standing-discard-step2.md`).
+
+1. **`duplicate`**: the proposal is held with `contradiction` by `contra-duplicate` alone and replaces nothing. The
+   original still stands: a confirmed rule, or an open proposal **older** (`rule.seq`) than the duplicate, of the same
+   kind, neither erased, revoked nor rejected. Of two duplicates of each other only the younger finds the older, so
+   never both are rejected: a trigger of `standing_discard_rejection` reads the original and the order again in the
+   writing transaction (`original-gone`). The original's id is stored with the rejection. **Same statement**: one
+   definition for the measurement of D481 and the policy, `sameStatementKey` (open: the shared predicate, S2 of the
+   cut). **Kept original**: a proposal others were rejected behind is never discarded itself, not for `volume` and not
+   by a set-bound policy (`discard-original`), except as a duplicate of a confirmed rule; triggers hold both
+   (`is-original`).
+2. **`volume`**: the first exception is `volume`, as in 17 (2); only where the scope's policy names `volume` (each scope
+   file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)).
+3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask), one with a person's
+   decision, one waiting for the judge, one that replaces another.
+4. **Where it runs** (not built yet): the approval rerun, the intake (both hold points) and the source refresh, through
+   one writer handed in by `src/main.ts`. Each discard is a `reject` through `decide()` as the attesting person with the
+   reserved reason `discard-policy:standing-<id>:<hit>`; the trigger admits it only for the attester of an active policy
+   that names the hit, at or after the attestation.
+5. **Attest and revoke** (not built yet): a person only, the scope typed again, at most one active policy per scope
+   file (trigger `already-active`). A revocation stops the next discard at once; the trigger refuses the reserved
+   reason and a journal row of a revoked policy (`policy-revoked`). What it rejected stays rejected. **The original
+   stays on every automatic way** (built): one others were rejected behind, and what took its place, does not expire
+   (`proposal_ttl_days`), is not retired by a newer source version without a successor, and another statement of its
+   quote from a newer version is filed beside it instead of in its place. A person may take it (reject, revoke, erase);
+   nothing comes back by itself, and `fallenOriginals` names each fallen original with what was rejected behind it.
+6. **Limit and halt** (the shared limit built, the halt not yet): the daily limit of 17 (6) counts both kinds of policy
+   together (1000 per scope file and zone day, `DISCARD_DAILY_LIMIT`, `discardRejectionsToday`); a match beyond it
+   stays held and is counted, never silently.
+
+Schema: scope migration 0072 (`standing_discard_policy`, `standing_discard_revocation`, `standing_discard_rejection`,
+view `discard_original`; append-only, exported, kept by a redaction like `decision`). Reader:
+`src/trust/standing-discard.ts`. A standing rejection is no use verdict (`verdicts.ts`), as a set-bound one.

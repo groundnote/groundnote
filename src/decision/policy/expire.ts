@@ -18,13 +18,14 @@ const DAY_MS = 86_400_000;
  * The open proposals the clock has run out for: current version proposed, not redacted, older than `cutoff`
  * counted from the version or from its latest restore. Never a commitment with a due date, a contradiction
  * (`isContradiction`, the same definition the order by value ranks), one without a classification of its version,
- * or one that waits for the judge (`proposal_wait`).
+ * one that waits for the judge (`proposal_wait`), or one others were rejected behind (`discard_original`, D480).
  */
 const DUE = `SELECT o.rule_id, o.version FROM rule r JOIN open_proposal o ON o.rule_id = r.id
   WHERE ${RULE_NOT_REDACTED}
     AND NOT (o.kind = 'commitment' AND coalesce(json_extract(o.details, '$.due'), 'none') <> 'none')
     AND NOT ${isContradiction("o")}
     AND NOT EXISTS (SELECT 1 FROM proposal_wait w WHERE w.rule_id = o.rule_id)
+    AND o.rule_id NOT IN (SELECT rule_id FROM discard_original)
     AND EXISTS (SELECT 1 FROM classification k WHERE k.rule_id = o.rule_id AND k.version = o.version)
     AND max(o.changed_at, coalesce((SELECT max(p.restored_at) FROM proposal_expiry e JOIN proposal_restore p ON p.expiry_seq = e.seq
                                     WHERE e.rule_id = o.rule_id AND e.version = o.version), '')) <= ?

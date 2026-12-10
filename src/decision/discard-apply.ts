@@ -1,7 +1,7 @@
 import type { Db } from "../db/connection.js";
-import { dayBoundsInZone, todayIn } from "../domain/time.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import { discardPolicies } from "../trust/discard.js";
+import { DISCARD_DAILY_LIMIT, discardRejectionsToday } from "../trust/standing-discard.js";
 import type { DiscardApplied, DiscardApplyAnswer, DiscardPolicyState } from "../trust/discard-schemas.js";
 import { decide, DISCARD_REASON, type DecideContext } from "./decide.js";
 import { DISCARD_PAGE, discardSkip, memberCandidates, SILENT, type DiscardReading } from "./policy/discard-match.js";
@@ -14,9 +14,6 @@ import { DISCARD_PAGE, discardSkip, memberCandidates, SILENT, type DiscardReadin
  * `discard_policy_rejection` row of the page's `discard_policy_run`; the only writer of both tables. It only rejects,
  * never adopts (invariant 12). Imported by `src/main.ts` alone (test/arch "AT2c, D465").
  */
-
-/** Rejections by every discard policy of one scope file per zone day. */
-export const DISCARD_DAILY_LIMIT = 1000;
 
 export interface DiscardApplyContext extends DiscardReading {
   lexical: LexicalOptions;
@@ -74,15 +71,6 @@ function dryPage(db: Db, scope: string, policy: DiscardPolicyState, context: Dis
   throw new Error("dry run ended without an answer");
 }
 
-/** Rejections by discard policies of this scope file in the zone day of `now`: those of the runs started in it (index). */
-function rejectedToday(db: Db, zone: string, now: Date): number {
-  const { start, end } = dayBoundsInZone(todayIn(zone, now), zone);
-  return db
-    .prepare("SELECT count(*) FROM discard_policy_run r JOIN discard_policy_rejection j ON j.run_id = r.id WHERE r.started_at >= ? AND r.started_at < ?")
-    .pluck()
-    .get(start.toISOString(), end.toISOString()) as number;
-}
-
 function page(db: Db, scope: string, policy: DiscardPolicyState, context: DiscardApplyContext, request: DiscardApplyRequest): DiscardApplied {
   const answer: DiscardApplied = { policy: policy.id, run: null, examined: 0, rejected: [], skipped: {}, stopped: null, next_after: null };
   const attestation = db.prepare("SELECT attested_by, attested_by_identity, attested_at FROM discard_policy_attestation WHERE policy_id = ?").get(policy.id) as
@@ -95,7 +83,8 @@ function page(db: Db, scope: string, policy: DiscardPolicyState, context: Discar
   const rows = memberCandidates(db, policy.id, request.after, size + 1);
   const read = rows.slice(0, size);
   const limit = context.dailyLimit ?? DISCARD_DAILY_LIMIT;
-  let today = rejectedToday(db, zone, context.now);
+  // Shared with the standing policy (D480): one limit for every discard policy of the scope file.
+  let today = discardRejectionsToday(db, zone, context.now);
   let last: number | null = null;
   const decider: DecideContext = { grantId: attestation.attested_by, identity: attestation.attested_by_identity, now: context.now, lexical: context.lexical, structure: context.structure };
   for (const row of read) {

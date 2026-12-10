@@ -65,7 +65,8 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
     apply in every mode; no config key turns one off, the validator refuses a config that names
     one, and a secret in a proposal is refused (`422 secret-detected`) before anything is stored. A held
     proposal leaves a mandatory exception only by a person: one by one, by a bulk reject (approval-modes.md
-    §10), or by a discard policy the person attested (approval-modes.md §17, D465), which only rejects.
+    §10), or by a discard policy the person attested (approval-modes.md §17, D465; standing, §17.8, D480), which only
+    rejects.
 13. **A source changes only by a new version from its own feeder.** Version 1 stays in `source`; later
     versions are appended, the old ones stay readable and provenance names the version. A foreign grant works
     on its own lane, which has no effect on knowledge and answers like an unknown id (feeders.md §6, R3).

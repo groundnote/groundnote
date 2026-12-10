@@ -47,7 +47,9 @@ describe("migration 0065 (E-008 V9, two-sources)", () => {
     migrateAll();
     expect(schemaVersion(db)).toBe(latestVersion(scopeMigrations));
     expect(db.prepare(REPLACED).all()).toEqual(before);
-    expect(db.prepare(NAMING).all()).toEqual([...naming, { type: "trigger", name: "proposal_replaced_corroborated" }].sort((a, b) => `${a.type}${a.name}`.localeCompare(`${b.type}${b.name}`)));
+    // 0072 (D480) adds the original's guard on proposal_replaced and the view discard_original that reads it.
+    const added = [{ type: "trigger", name: "proposal_replaced_corroborated" }, { type: "trigger", name: "proposal_replaced_original" }, { type: "view", name: "discard_original" }];
+    expect(db.prepare(NAMING).all()).toEqual([...naming, ...added].sort((a, b) => `${a.type}${a.name}`.localeCompare(`${b.type}${b.name}`)));
     expect(db.prepare("SELECT rule_id FROM open_proposal ORDER BY rule_id").pluck().all()).toEqual(["acme-0002", "acme-0003"]);
     expect(db.pragma("foreign_key_check")).toEqual([]);
     expect(db.pragma("integrity_check", { simple: true })).toBe("ok");

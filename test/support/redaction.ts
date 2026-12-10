@@ -263,6 +263,26 @@ function seedDiscardPolicy(db: Db): void {
   insert(db, "discard_policy_revocation", { policy_id: 2, revoked_at: AT, revoked_by: "person:1", revoked_by_identity: "anna@example.org", via: "voice" });
   insert(db, "discard_policy", { ...policy, source_kind: null, policy_sha256: "e".repeat(64) });
   insert(db, "discard_policy_withdrawal", { policy_id: 3, withdrawn_at: AT, withdrawn_by: "ops" });
+  seedStandingDiscard(db);
+}
+
+/**
+ * A standing discard policy of scope 0072 (D480) that rejected `acme-0007` of the mail for `volume`, then was revoked;
+ * a second one active.
+ */
+function seedStandingDiscard(db: Db): void {
+  insert(db, "rule", ruleRow(7));
+  const mail = { rule_id: "acme-0007", source_id: MAIL, timestamp_s: null, source_link: "https://mail.example.org/1" };
+  insert(db, "rule_version", version(mail));
+  insert(db, "rule_version", version({ ...mail, version: 2, status: "rejected", reason: "discard-policy:standing-1:volume", changed_by: "person:1" }));
+  const person = { attested_at: AT, attested_by: "person:1", attested_by_identity: "anna@example.org", via: "cli" };
+  insert(db, "standing_discard_policy", { hits: "duplicate+volume", ...person });
+  const decision = insert(db, "decision", {
+    rule_id: "acme-0007", version: 1, kind: "reject", origin: "grant", decided_by: "person:1", decided_by_identity: "anna@example.org", decided_at: AT, reason: "discard-policy:standing-1:volume", new_version: 2,
+  });
+  insert(db, "standing_discard_rejection", { decision_id: Number(decision.lastInsertRowid), policy_id: 1, hit: "volume", rule_id: "acme-0007", version: 2, original_rule_id: null, discarded_at: AT, via: "rerun" });
+  insert(db, "standing_discard_revocation", { policy_id: 1, revoked_at: AT, revoked_by: "person:1", revoked_by_identity: "anna@example.org", via: "approval" });
+  insert(db, "standing_discard_policy", { hits: "duplicate", ...person, via: "approval" });
 }
 
 export function tombstone(db: Db, target: string, category = "erasure-request"): void {
