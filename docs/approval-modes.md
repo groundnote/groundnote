@@ -1247,13 +1247,15 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `already-active`), on two ways into one writer (`attestStandingDiscard`, `revokeStandingDiscard`): the CLI
    (`groundnote approval standing-discard attest|revoke`, only at a terminal on stdin, stdout and stderr, after the
    paged dry run of the approval rerun with its count per hit; `--as` names the person's own grant) over
-   `POST /ops/approval/:scope/standing-discard/attest` and `…/:id/revoke`, and the approval page: the list links to
-   `/approval/discard-policies/standing`, which computes the dry run on request as a set-bound draft's page (#432 R3) and
-   shows per hit what it would reject now beside the form (hits, the scope typed again; CSRF and `decide`); the read
-   stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then shows each count as „at least“.
-   Only the right `decide` in the scope opens it and sees the link (else 403 as the page's other decide paths, before
-   any dry run): only a person who decides may attest (P-10574), and the count costs 10.4 to 12.2 s at 5000 read
-   (measured on 6005 open proposals).
+   `POST /ops/approval/:scope/standing-discard/attest` and `…/:id/revoke`, and the approval page: the list's button
+   posts to `/approval/discard-policies/standing`, which computes the dry run on request as a set-bound draft's page
+   (#432 R3) and shows per hit what it would reject now beside the form (hits, the scope typed again; CSRF and
+   `decide`); the read stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then shows each count
+   as „at least“. The dry run is a POST with CSRF, as `/approval/auto`, so another site cannot start it in a person's
+   session (A-9288), and only the right `decide` in the scope runs it and sees the button (else 403 as the page's other
+   decide paths, before any dry run): only a person who decides may attest (P-10574). **Accepted limit:** the count runs
+   synchronously, 10.4 to 12.2 s at 5000 read (measured on 6005 open proposals), and holds the service for that time; a
+   person who decides can start it only by their own requests, under `requests_per_minute`, and may reject anyway.
    Refused: no hit (`400 no-hits`), an agent's or a service grant
    (`403 not-a-person`), a person whose grant does not decide in the scope at the call (`403 not-a-decider`, P-10574: the
    test each discard repeats as `attester-inactive`, so such a policy would never discard and still block the real

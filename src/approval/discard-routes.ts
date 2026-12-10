@@ -183,12 +183,12 @@ function pageLinks(base: string, page: number, total: number): Html {
 }
 
 /**
- * The standing policies with their revocation, while none is active and the viewer decides in the scope the link to the
- * attestation and its dry run (the list computes none, as for a set-bound draft), and the fallen originals.
+ * The standing policies with their revocation, while none is active and the viewer decides in the scope the form that
+ * computes the attestation's dry run (the list computes none, as for a set-bound draft), and the fallen originals.
  */
 function standingSection(viewer: Viewer, scope: string, view: StandingView, decides: boolean): Html {
   const list = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list policies">${view.policies.map((p) => standingItem(viewer, scope, p, view.byDay.get(p.id) ?? []))}</ul>`;
-  const attest = html`<div class="acts"><a href="${STANDING_PATH}?scope=${encodeURIComponent(scope)}">Compute its dry run</a></div>`;
+  const attest = html`<div class="acts"><form method="post" action="${STANDING_PATH}">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Compute its dry run</button></form></div>`;
   const policies = !decides || view.policies.some((p) => p.revoked_at === null) ? list : html`${list}${attest}`;
   const fallen = view.fallen.fallen.map((f) => {
     const more = f.behind - f.rejected.length;
@@ -316,14 +316,14 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     return send(c, fallenRulesPage(viewer(caller, deps), scope, original, behind, page, statementsOf(db, [original, ...behind.rejected])));
   });
 
-  // Before `/:id`, which would read `standing` as a policy id. Only the right `decide` opens it: only a person who decides
-  // may attest (P-10574), so only they need the count, which reads up to DISCARD_COUNT_MAX open proposals (10 to 12 s
-  // measured at 5000); a grant with `read` alone is refused before any dry run, as on the page's other decide paths.
-  app.get(STANDING_PATH, (c) => {
+  // The attestation's dry run reads up to DISCARD_COUNT_MAX open proposals, synchronously (10 to 12 s measured at 5000).
+  // A POST with CSRF, as `/approval/auto`: a GET would let another site start it in a decider's session (A-9288). Only
+  // the right `decide` runs it, since only a person who decides may attest (P-10574); one refused runs none.
+  app.post(STANDING_PATH, async (c) => {
     const caller = callerOf(c);
-    const query = PageQuery.safeParse(c.req.query());
-    if (!query.success) throw validationFailed(query.error);
-    const { scope } = query.data;
+    const { fields, csrf } = await readBody(c, ["scope"]);
+    requireCsrf(c, caller, csrf, deps);
+    const scope = parsed(ScopeName, once(fields, "scope"));
     const db = checkAccess(caller, { operation: "decide", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const active = standingPolicies(db).some((p) => p.revoked_at === null);

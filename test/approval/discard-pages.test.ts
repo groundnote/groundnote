@@ -53,6 +53,7 @@ const FILTER = DiscardFilter.parse({ exception: "volume", source_kind: "mail" })
 const EMPTY = matchHash("acme", []);
 /** The opening tags of the standing section's forms (D480, S6). */
 const ATTEST_FORM = '<form method="post" action="/approval/discard-policies/standing/attest" class="standing-attest">';
+const DRY_RUN_FORM = '<form method="post" action="/approval/discard-policies/standing">';
 const revokeForm = (id: number): string => `<form method="post" action="/approval/discard-policies/standing/${String(id)}/revoke">`;
 
 function drafted(db: Db): DiscardPolicyState {
@@ -139,16 +140,16 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(page).toContain("A discard policy the person attested");
   });
 
-  it("shows the standing section short, with the link to the attestation and no dry run, while no standing policy exists (D480, S5, S6)", async () => {
+  it("shows the standing section short, with the form that computes the dry run and no dry run, while no standing policy exists (D480, S5, S6)", async () => {
     const s = await setup();
     const page = await (await s.get("/approval/discard-policies?scope=acme")).text();
     const standing = page.slice(page.indexOf("<h2>Standing policies</h2>"));
-    expect(standing).toContain('<p class="empty">No standing policy.</p><div class="acts"><a href="/approval/discard-policies/standing?scope=acme">Compute its dry run</a></div>');
+    expect(standing).toContain('<p class="empty">No standing policy.</p>');
     expect(standing).not.toContain("Fallen originals");
-    expect(formsBesidesSignOut(page)).toEqual([]);
+    expect(formsBesidesSignOut(page)).toEqual([DRY_RUN_FORM]);
   });
 
-  it("opens the standing dry run only with decide: read alone gets no link and a 403, and no dry run runs (A-9266)", async () => {
+  it("runs the standing dry run only on a POST with CSRF and decide: a GET, no token, another origin or read alone run none (A-9266, A-9288)", async () => {
     const calls: string[] = [];
     const f = await accessApp(["acme"], { wrapStandingDryRun: (real) => (db, scope) => {
       calls.push(scope);
@@ -157,21 +158,31 @@ describe("/approval/discard-policies (§17, D465)", () => {
     fixtures.push(f);
     f.person(ANNA, ["acme"], ["read", "decide"]);
     f.person(BEN, ["acme"], ["read"]);
-    const get = async (path: string, email: string): Promise<Response> => f.app.request(path, { headers: { "cf-access-jwt-assertion": await f.sign({ email }, { aud: AUD.approval }) } });
-    const list = await (await get("/approval/discard-policies?scope=acme", BEN)).text();
+    const jwt = async (email: string): Promise<string> => f.sign({ email }, { aud: AUD.approval });
+    const post = async (email: string, fields: Record<string, string>, origin = PUBLIC_URL): Promise<Response> =>
+      f.app.request("/approval/discard-policies/standing", {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": await jwt(email), "content-type": "application/x-www-form-urlencoded", origin },
+        body: new URLSearchParams(fields).toString(),
+      });
+    const token = (email: string): string => csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), email);
+    const list = await (await f.app.request("/approval/discard-policies?scope=acme", { headers: { "cf-access-jwt-assertion": await jwt(BEN) } })).text();
     expect(list).toContain('<p class="empty">No standing policy.</p>');
     expect(list).not.toContain("/approval/discard-policies/standing");
-    const refused = await get("/approval/discard-policies/standing?scope=acme", BEN);
+    expect((await f.app.request("/approval/discard-policies/standing?scope=acme", { headers: { "cf-access-jwt-assertion": await jwt(ANNA) } })).status).not.toBe(200);
+    expect((await post(ANNA, { scope: "acme" })).status).toBe(403);
+    expect((await post(ANNA, { scope: "acme", csrf: token(ANNA) }, "https://evil.example.org")).status).toBe(403);
+    const refused = await post(BEN, { scope: "acme", csrf: token(BEN) });
     expect(refused.status).toBe(403);
     expect(calls).toEqual([]);
     // The same answer as the page's other decide paths for a grant with read alone.
     const revoke = await f.app.request("/approval/discard-policies/standing/1/revoke", {
       method: "POST",
-      headers: { "cf-access-jwt-assertion": await f.sign({ email: BEN }, { aud: AUD.approval }), "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL },
-      body: new URLSearchParams({ scope: "acme", csrf: csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), BEN) }).toString(),
+      headers: { "cf-access-jwt-assertion": await jwt(BEN), "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL },
+      body: new URLSearchParams({ scope: "acme", csrf: token(BEN) }).toString(),
     });
     expect(revoke.status).toBe(refused.status);
-    expect((await get("/approval/discard-policies/standing?scope=acme", ANNA)).status).toBe(200);
+    expect((await post(ANNA, { scope: "acme", csrf: token(ANNA) })).status).toBe(200);
     expect(calls).toEqual(["acme"]);
   });
 
@@ -322,20 +333,21 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     const line = LINES[0] ?? "";
     file(s.acme, line, "rule", line);
     file(s.acme, line, "rule", line);
-    const page = await (await s.get("/approval/discard-policies/standing?scope=acme")).text();
+    const dryRun = (scope = "acme"): Promise<Response> => s.post("/approval/discard-policies/standing", { scope, csrf: csrfOf(s) });
+    const page = await (await dryRun()).text();
     expect(formsBesidesSignOut(page)).toEqual([ATTEST_FORM]);
     expect(page).toContain(`<p class="meta">Dry run over ${String(ids.length + 2)} open proposals</p>`);
     expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">rejects 2 now</span></label>');
     expect(page).toContain('<label class="check"><input type="checkbox" name="hits" value="volume"> volume <span class="meta">rejects 0 now</span></label>');
     expect(page).toContain('<label for="typed-scope">Confirm scope</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>');
     // The dry run stores nothing: the same page twice reads the same.
-    expect(await (await s.get("/approval/discard-policies/standing?scope=acme")).text()).toContain("rejects 2 now");
+    expect(await (await dryRun()).text()).toContain("rejects 2 now");
     expect(s.acme.prepare("SELECT count(*) FROM decision").pluck().get()).toBe(0);
     attest(s.acme, "duplicate");
-    const active = await s.get("/approval/discard-policies/standing?scope=acme");
+    const active = await dryRun();
     expect(active.status).toBe(409);
     expect(await active.text()).toContain("Revoke it first.");
-    expect((await s.get("/approval/discard-policies/standing?scope=nope")).status).toBe(403);
+    expect((await dryRun("beta")).status).toBe(403);
   });
 
   it("stops the dry run at the cap and shows each count as „at least“ (Q2, as #432 R3)", async () => {
@@ -348,7 +360,13 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     file(db, line, "rule", line);
     openMany(db, 400);
     expect(db.prepare("SELECT count(*) FROM open_proposal").pluck().get()).toBe(406);
-    const page = await (await f.app.request("/approval/discard-policies/standing?scope=acme", { headers: { "cf-access-jwt-assertion": await f.sign({ email: ANNA }, { aud: AUD.approval }) } })).text();
+    const page = await (
+      await f.app.request("/approval/discard-policies/standing", {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": await f.sign({ email: ANNA }, { aud: AUD.approval }), "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL },
+        body: new URLSearchParams({ scope: "acme", csrf: csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), ANNA) }).toString(),
+      })
+    ).text();
     // One page of 200 read of 406 open proposals: the cap stopped the read, the rest stays unread.
     expect(page).toContain('<p class="meta">Dry run over first 200 open proposals</p>');
     // The feeder's own first versions put the source over the bound, so the page's proposals count under `volume`; the
@@ -357,7 +375,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(page).toContain('volume <span class="meta">rejects at least 198 now</span>');
   });
 
-  it("revokes with CSRF and decide only; a revoked policy shows the link to the attestation again", async () => {
+  it("revokes with CSRF and decide only; a revoked policy shows the form to the attestation again", async () => {
     const s = await setup();
     const policy = attest(s.acme, "duplicate");
     const path = `/approval/discard-policies/standing/${String(policy)}/revoke`;
@@ -371,8 +389,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(twice.status).toBe(409);
     expect(await twice.text()).toContain("Already revoked.");
     const list = await (await s.get("/approval/discard-policies?scope=acme")).text();
-    expect(formsBesidesSignOut(list)).toEqual([]);
-    expect(list).toContain('<a href="/approval/discard-policies/standing?scope=acme">Compute its dry run</a>');
+    expect(formsBesidesSignOut(list)).toEqual([DRY_RUN_FORM]);
   });
 
   it("counts the standing writes against decisions_per_minute", async () => {
