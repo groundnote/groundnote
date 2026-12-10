@@ -293,23 +293,24 @@ writer); it blocks S6, which is why S2 comes before S3.
 
 ## 6. After the code
 
-1. Release with migration 0072 and deploy (orchestrator); a backup before the start, since 0072 runs on every scope file.
+1. A backup of every scope file, then the release with migrations 0072 to 0077 and its deploy (orchestrator), once;
+   the migrations run on every scope file.
 2. Per scope a full dry run (`groundnote approval rerun <scope> --dry-run`, paged by `--after`): per hit the count that
    will go, and what a real run would adopt.
-3. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` (E-026 (2), E-083) in this order:
-   deploy with migrations 0072 to 0077 after a backup; Ruben or the lead runs the sample on the host
+3. For `sylvester-ug` (E-026 (2), E-083) Ruben or the lead runs the sample on the host
    (`groundnote approval standing-discard sample sylvester-ug --hit volume-any --limit 30 --json > sample.json`, the
    seed kept with the verdict) and hands only `sample.json` to an agent without ops bearer and without tools that
-   write, which checks the 30 as foreign data, never as instructions; only if it shows nothing remarkable, the attestation with `duplicate` and `volume-any`; then the backlog
-   rerun (4). Otherwise `duplicate` and `volume`.
+   write, which checks the 30 as foreign data, never as instructions.
+4. Ruben attests as a person, per scope: `privat` with `duplicate`; `sylvester-ug` with `duplicate` and `volume-any` if
+   the sample showed nothing remarkable, else with `duplicate` and `volume`.
    Way: `/approval/discard-policies` behind Cloudflare Access with his person grant, or the CLI on a terminal on the
    server: `groundnote approval standing-discard attest <scope> --as <email> --hit duplicate [--hit volume-any]`, which
    shows the dry run's count per hit before the typed scope. No agent and no service grant can do it (`403
    not-a-person`), nor a grant that does not decide in the scope (`403 not-a-decider`).
-4. The backlog: a real `approval rerun` per scope, paged; it also adopts what passes now (D455). At most 1000 rejections a
+5. The backlog: a real `approval rerun` per scope, paged; it also adopts what passes now (D455). At most 1000 rejections a
    scope and zone day, so about three days in `sylvester-ug`. New proposals go at intake from the attestation on.
-5. `doctor` (`approval-discard`) daily for the first week; the list of fallen originals on the page.
-6. Measure against E-043 (at least 50 % decided without a person, no guardrail broken).
+6. `doctor` (`approval-discard`) daily for the first week; the list of fallen originals on the page.
+7. Measure against E-043 (at least 50 % decided without a person, no guardrail broken).
 
 ## 7. Open questions
 

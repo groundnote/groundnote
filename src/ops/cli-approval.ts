@@ -333,7 +333,7 @@ async function standingDryRun(ops: Parameters<OpsHandler>[2], scope: string): Pr
 }
 
 /**
- * `attest <scope> --as <email> --hit duplicate|volume …` and `revoke <scope> <id> --as <email>` (D480, S6): the person, in
+ * `attest <scope> --as <email> --hit duplicate|volume|volume-any …` and `revoke <scope> <id> --as <email>` (D480, S6): the person, in
  * person at their own terminal, through the ops route; `--as` names their own person grant with `decide`. The attestation
  * first runs the paged dry run and shows per hit what would go now. A hurdle like `rule attest`, also with `--json`.
  */
@@ -345,7 +345,7 @@ const standingPerson = (action: "attest" | "revoke"): OpsHandler => async (args,
   const id = action === "revoke" ? policyIdOf(idArg) : null;
   const as = asOf(values);
   const hits = values.hit ?? [];
-  if (!hits.every((hit): hit is StandingHit => (STANDING_HITS as readonly string[]).includes(hit))) throw new CommandUsageError("--hit takes duplicate or volume");
+  if (!hits.every((hit): hit is StandingHit => (STANDING_HITS as readonly string[]).includes(hit))) throw new CommandUsageError("--hit takes duplicate, volume or volume-any");
   if (!atTerminal(io)) {
     io.stderr(`${action}-needs-terminal: approval standing-discard ${action} needs a person at a terminal on stdin, stdout and stderr; nothing was written\n`);
     return EXIT_NEEDS_TERMINAL;

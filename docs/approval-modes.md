@@ -1259,10 +1259,10 @@ scope, the shared daily limit, the journal per hit and the original named with e
    savepoint; a trigger's refusal rolls back that discard alone, the proposal stays held and counts as
    `discard_held.refused`; any other error ends the run as before. The approval rerun answers `discarded` per hit (they
    count in no `held*` counter), in a dry run `would_discard` under the active policy, and without one, in a dry and a
-   real run alike, `would_discard_unattested`: what an attestation of both hits would discard, a proposal of both under `duplicate`,
-   and apart under `volume-any` what that hit would discard (the measurement's `volume.any`, a proposal also counted
-   under `duplicate` or `volume`), without the daily limit and the attester, so the person reads the number before
-   attesting.
+   real run alike, `would_discard_unattested`: per hit what an attestation of that hit alone would discard, so a
+   duplicate with `volume` first counts under `duplicate`, `volume` and `volume-any` alike (`volume` equals the
+   measurement's `volume.first`, `volume-any` its `volume.any`; review R1), without the daily limit and the attester,
+   so the person reads the number of the hit they attest.
 5. **Attest and revoke**: a person only, the scope typed again, at most one active policy per scope file (trigger
    `already-active`), on two ways into one writer (`attestStandingDiscard`, `revokeStandingDiscard`): the CLI
    (`groundnote approval standing-discard attest|revoke`, only at a terminal on stdin, stdout and stderr, after the

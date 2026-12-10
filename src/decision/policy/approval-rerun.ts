@@ -256,21 +256,32 @@ function byMode(db: Db, scope: string, context: ApprovalRerunContext, notes: Res
 /**
  * The standing discard policy on a proposal the rows of `resolve()` held, with the proposal's own classification (D480):
  * the writer where a policy is active, which a dry run rolls back with the page; without one, measured as D481 in a real
- * run too (its reads rolled back), the hits an attestation would discard it by, without limit and attester: `duplicate`
- * or `volume` (first) as an attestation of both, and `volume-any` apart (E-083). `onUnattested` hands each such proposal
- * to the sample of `approval standing-discard sample`, which reads the same predicate.
+ * run too (its reads rolled back), every hit an attestation of that hit alone would discard it by, without limit and
+ * attester (review R1): a duplicate with `volume` first counts under `duplicate`, `volume` and `volume-any`, so each
+ * count is the one its attestation shows. `onUnattested` hands each such proposal to the sample of
+ * `approval standing-discard sample`, which reads the same predicate.
  */
 function discardHeld(db: Db, row: Head, classification: Classification, context: ApprovalRerunContext, page: DuplicatePage): { discard?: RerunDiscard } {
   if (activeStandingPolicy(db) !== undefined) {
     const outcome = context.discard?.(db, row, classification, page, "rerun") ?? null;
     return outcome === null ? {} : { discard: outcome };
   }
-  const match = measured(db, page, () => standingMatch(db, row, classification, ["duplicate", "volume"], page), null);
-  const anywhere = match?.hit === "volume" || (classification.exceptions.includes("volume") && measured(db, page, () => standingMatch(db, row, classification, ["volume-any"], page), null) !== null);
-  const hits: StandingHit[] = [...(match === null ? [] : [match.hit]), ...(anywhere ? (["volume-any"] as const) : [])];
+  const hits = unattestedHits(db, row, classification, page);
   if (hits.length === 0) return {};
   context.onUnattested?.(row, classification, hits);
   return { discard: { unattested: hits } };
+}
+
+/** Each hit an attestation of that hit alone would discard `row` by, in the order of `STANDING_HITS` (review R1). */
+export function unattestedHits(db: Db, row: Head, classification: Classification, page: DuplicatePage): StandingHit[] {
+  const hits: StandingHit[] = [];
+  if (measured(db, page, () => standingMatch(db, row, classification, ["duplicate"], page), null) !== null) hits.push("duplicate");
+  // `volume-any` alone matches `volume` at any place; where it stands first, `volume` alone matches it too.
+  if (classification.exceptions.includes("volume") && measured(db, page, () => standingMatch(db, row, classification, ["volume-any"], page), null) !== null) {
+    if (classification.exceptions[0] === "volume") hits.push("volume");
+    hits.push("volume-any");
+  }
+  return hits;
 }
 
 /** Counts what the policy did; true where the proposal is gone from the held ones (discarded, or would be in a dry run). */
