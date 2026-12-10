@@ -83,19 +83,25 @@ function hiddenFields(viewer: Viewer, scope: string, fields: Record<string, stri
   return html`<input type="hidden" name="scope" value="${scope}">${Object.entries(fields).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}<input type="hidden" name="csrf" value="${viewer.csrf}">`;
 }
 
+const POLICY_STATE: Readonly<Record<DiscardPolicyState["state"], string>> = { draft: "Draft", withdrawn: "Withdrawn", active: "Active", revoked: "Revoked" };
+
+/** One row of a policy's facts; a value the policy does not have yet leaves its row out. */
+function fact(label: string, value: Html | string | number | null): Html | string {
+  return value === null ? "" : html`<dt>${label}</dt><dd>${value}</dd>`;
+}
+
 function policyItem(viewer: Viewer, scope: string, policy: DiscardPolicyState): Html {
   const action = `${DISCARD_PAGE_PATH}/${String(policy.id)}`;
-  const state =
+  const ended = policy.revoked_at ?? policy.withdrawn_at;
+  const attested = policy.attested_at === null ? "" : html`${fact("Attested by", policy.attested_by_identity)}<dt>Since</dt><dd>${when(policy.attested_at, viewer.zone)}</dd>${fact("Dry run", policy.dry_run_count)}<dt>Rejected</dt><dd>${policy.applied}</dd>`;
+  const acts =
     policy.state === "draft"
-      ? html`<p>Draft. Rejects nothing until you attest it. <a href="${policyHref(scope, policy.id)}">Compute its dry run</a></p>
-<form method="post" action="${action}/withdraw">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Withdraw</button></form>`
+      ? html`<div class="acts"><a href="${policyHref(scope, policy.id)}">Compute its dry run</a><form method="post" action="${action}/withdraw">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Withdraw</button></form></div>`
       : policy.state === "active"
-        ? html`<p>Active since ${policy.attested_at ?? ""} (attested by ${policy.attested_by_identity ?? ""} for ${String(policy.dry_run_count ?? 0)}); rejected so far: ${policy.applied}.</p>
-<form method="post" action="${action}/revoke">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Revoke</button></form>`
-        : policy.state === "revoked"
-          ? html`<p>Revoked at ${policy.revoked_at ?? ""}; it rejected ${policy.applied}.</p>`
-          : html`<p>Withdrawn at ${policy.withdrawn_at ?? ""}, never attested.</p>`;
-  return html`<li><h2>Policy ${policy.id}</h2><p class="meta">${filterText(policy)}</p>${state}</li>`;
+        ? html`<div class="acts"><form method="post" action="${action}/revoke">${hiddenFields(viewer, scope, {})}<button class="quiet" type="submit">Revoke</button></form></div>`
+        : "";
+  return html`<li><h2>Policy ${policy.id}</h2><p class="meta">${filterText(policy)}</p>
+<dl class="facts"><dt>State</dt><dd>${POLICY_STATE[policy.state]}${ended === null ? "" : html` ${when(ended, viewer.zone)}`}</dd>${attested}</dl>${acts}</li>`;
 }
 
 /** What the standing section reads (D480, S5): the policies, their last seven zone days, and one page of fallen originals with the wording of every rule named. */
@@ -123,16 +129,16 @@ function ruleLink(id: string, statements: ReadonlyMap<string, string>): Html {
 function standingItem(p: StandingDiscardState, days: readonly StandingDay[], zone: string): Html {
   const counts = p.hits.map((hit) => `${hit} ${String(p.discarded[hit] ?? 0)}`).join(", ");
   const rows = days.map((d) => html`<tr><td>${day(d.day)}</td>${p.hits.map((hit) => html`<td class="num">${d.discarded[hit] ?? 0}</td>`)}</tr>`);
-  return html`<li><h3>Standing policy ${p.id}</h3><p class="meta">${p.hits.join(", ")}</p>
-<dl class="facts"><dt>State</dt><dd>${p.state === "active" ? "Active" : html`Revoked ${when(p.revoked_at ?? p.attested_at, zone)}`}</dd><dt>Attested by</dt><dd>${p.attested_by_identity}</dd><dt>Since</dt><dd>${when(p.attested_at, zone)}</dd><dt>Rejected</dt><dd>${counts}</dd></dl>
-<div class="scroll"><table><caption class="meta">Rejected per day</caption><thead><tr><th scope="col">Day</th>${p.hits.map((hit) => html`<th scope="col">${hit}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div></li>`;
+  return html`<li><h3>Standing policy ${p.id}</h3>
+<dl class="facts"><dt>State</dt><dd>${p.revoked_at === null ? "Active" : html`Revoked ${when(p.revoked_at, zone)}`}</dd><dt>Attested by</dt><dd>${p.attested_by_identity}</dd><dt>Since</dt><dd>${when(p.attested_at, zone)}</dd><dt>Rejected</dt><dd>${counts}</dd></dl>
+<div class="scroll"><table class="days"><caption>Rejected per day</caption><thead><tr><th scope="col">Day</th>${p.hits.map((hit) => html`<th scope="col" class="num">${hit}</th>`)}</tr></thead><tbody>${rows}</tbody></table></div></li>`;
 }
 
 /** Links to the neighbouring pages of fallen originals; links only, no form. */
 function fallenPages(scope: string, page: number, fallen: FallenPage): Html {
   const href = (n: number): string => `${discardHref(scope)}&page=${String(n)}`;
   const links = [page > 1 ? html` <a href="${href(page - 1)}">Previous</a>` : null, page * FALLEN_PAGE < fallen.total ? html` <a href="${href(page + 1)}">Next</a>` : null].filter((link) => link !== null);
-  return links.length === 0 ? html`` : html`<p class="meta">Page ${page}${links}</p>`;
+  return links.length === 0 ? html`` : html`<p class="meta pages">Page ${page}${links}</p>`;
 }
 
 /** The standing policies, read only: no form, attest and revoke come with S6. */
@@ -140,17 +146,17 @@ function standingSection(scope: string, view: StandingView, zone: string): Html 
   const policies = view.policies.length === 0 ? html`<p class="empty">No standing policy.</p>` : html`<ul class="list">${view.policies.map((p) => standingItem(p, view.byDay.get(p.id) ?? [], zone))}</ul>`;
   const fallen = view.fallen.fallen.map((f) => {
     const more = f.behind - f.rejected.length;
-    return html`<li>${ruleLink(f.original, view.statements)}<p class="meta">Rejected behind it: ${f.behind}</p><ul>${f.rejected.map((id) => html`<li>${ruleLink(id, view.statements)}</li>`)}${more > 0 ? html`<li class="meta">${more} more</li>` : ""}</ul></li>`;
+    return html`<li>${ruleLink(f.original, view.statements)}<p class="meta">Rejected behind it: ${f.behind}</p><ul class="behind">${f.rejected.map((id) => html`<li>${ruleLink(id, view.statements)}</li>`)}${more > 0 ? html`<li class="meta">${more} more</li>` : ""}</ul></li>`;
   });
   const total = view.fallen.capped ? `at least ${String(view.fallen.total)}` : String(view.fallen.total);
-  return html`<section><h2>Standing policies</h2>${policies}${
-    view.fallen.total === 0 ? "" : html`<h2>Fallen originals</h2><p class="meta">${total}</p><ul class="list">${fallen}</ul>${fallenPages(scope, view.page, view.fallen)}`
+  return html`<section class="standing"><h2>Standing policies</h2>${policies}${
+    view.fallen.total === 0 ? "" : html`<h2>Fallen originals <span class="meta">${total}</span></h2><ul class="list">${fallen}</ul>${fallenPages(scope, view.page, view.fallen)}`
   }</section>`;
 }
 
 function listPage(viewer: Viewer, scope: string, policies: readonly DiscardPolicyState[], standing: StandingView): Html {
   const body = html`${crumbs([{ href: "/approval", text: "Open proposals" }, { href: null, text: `Discard policies of ${scope}` }])}
-<div class="claim"><h1>Discard policies of ${scope}</h1><p class="meta">A discard policy only rejects the held proposals you saw in its dry run, whose first exception is volume. Each rejection is a decision under the policy you attested; you can revoke it at any time.</p></div>
+<div class="claim"><h1>Discard policies of ${scope}</h1></div>
 ${policies.length === 0 ? html`<p class="empty">No discard policy in ${scope}.</p>` : html`<ul class="list">${policies.map((policy) => policyItem(viewer, scope, policy))}</ul>`}
 ${standingSection(scope, standing, viewer.zone)}`;
   return layout(`Discard policies of ${scope}`, viewer, body);

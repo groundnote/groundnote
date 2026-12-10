@@ -87,8 +87,14 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s) })).status).toBe(409);
     await s.post(`/approval/discard-policies/${String(policy.id)}/attest`, { scope: "acme", policy_sha256: policy.policy_sha256, dry_run_count: "0", match_sha256: EMPTY, csrf: csrfOf(s) });
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
+    const active = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(active).toContain(`<dt>State</dt><dd>Active</dd><dt>Attested by</dt><dd>${ANNA}</dd><dt>Since</dt><dd><time`);
+    expect(active).toContain('<dt>Dry run</dt><dd>0</dd><dt>Rejected</dt><dd>0</dd></dl><div class="acts"><form');
     expect((await s.post(`/approval/discard-policies/${String(policy.id)}/revoke`, { scope: "acme", csrf: csrfOf(s) })).status).toBe(303);
     expect(s.acme.prepare("SELECT revoked_by_identity, via FROM discard_policy_revocation").get()).toEqual({ revoked_by_identity: ANNA, via: "approval" });
+    const revoked = await (await s.get("/approval/discard-policies?scope=acme")).text();
+    expect(revoked).toContain("<dt>State</dt><dd>Revoked <time");
+    expect(revoked).not.toContain('<div class="acts">');
   });
 
   it("withdraws a draft with CSRF and decide only; an attested one stays", async () => {
@@ -99,7 +105,7 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect((await s.post(path, { scope: "acme", csrf: csrfOf(s, BEN) }, { email: BEN })).status).toBe(403);
     expect((await s.post(path, { scope: "acme", csrf: csrfOf(s) })).status).toBe(303);
     expect(s.acme.prepare("SELECT withdrawn_by FROM discard_policy_withdrawal").pluck().get()).toMatch(/^person:\d+$/);
-    expect(await (await s.get("/approval/discard-policies?scope=acme")).text()).toContain("never attested");
+    expect(await (await s.get("/approval/discard-policies?scope=acme")).text()).toContain("<dt>State</dt><dd>Withdrawn <time");
     expect((await s.get(`/approval/discard-policies/${String(policy.id)}?scope=acme`)).status).toBe(409);
     const other = drafted(s.acme);
     await s.post(`/approval/discard-policies/${String(other.id)}/attest`, { scope: "acme", policy_sha256: other.policy_sha256, dry_run_count: "0", match_sha256: EMPTY, csrf: csrfOf(s) });
@@ -154,10 +160,10 @@ describe("/approval/discard-policies (§17, D465)", () => {
     expect(standing).toContain(`<h3>Standing policy ${String(policy)}</h3>`);
     expect(standing).toContain(`<dt>Attested by</dt><dd>${ANNA}</dd>`);
     expect(standing).toContain("<dt>Rejected</dt><dd>duplicate 2</dd>");
-    expect(standing).toContain('<caption class="meta">Rejected per day</caption>');
+    expect(standing).toContain('<table class="days"><caption>Rejected per day</caption>');
     expect(standing.match(/<td class="num">/g)).toHaveLength(7);
     expect(standing).toContain('<td class="num">2</td>');
-    expect(standing).toContain("<h2>Fallen originals</h2>");
+    expect(standing).toContain("<h2>Fallen originals <span class=\"meta\">1</span></h2>");
     expect(standing).toContain(`<a href="/approval/rules/${ids[0] ?? ""}">${LINES[0] ?? ""}</a><p class="meta">Rejected behind it: 2</p>`);
     expect(standing).toContain(`<a href="/approval/rules/${ids[1] ?? ""}">${LINES[1] ?? ""}</a>`);
     expect(standing).toContain(`<a href="/approval/rules/${marked}">Die &lt;b&gt;Kabel&lt;/b&gt; &amp; &quot;Lampen&quot; kommen aus dem Lager Ost.</a>`);
@@ -177,13 +183,13 @@ describe("/approval/discard-policies (§17, D465)", () => {
       reject(s.acme, original, "doch nicht");
     });
     const first = await (await s.get("/approval/discard-policies?scope=acme")).text();
-    expect(first).toContain(`<h2>Fallen originals</h2><p class="meta">${String(FALLEN_PAGE + 1)}</p>`);
+    expect(first).toContain(`<h2>Fallen originals <span class="meta">${String(FALLEN_PAGE + 1)}</span></h2>`);
     expect(first.match(/Rejected behind it: 1</g)).toHaveLength(FALLEN_PAGE);
-    expect(first).toContain('<p class="meta">Page 1 <a href="/approval/discard-policies?scope=acme&amp;page=2">Next</a></p>');
+    expect(first).toContain('<p class="meta pages">Page 1 <a href="/approval/discard-policies?scope=acme&amp;page=2">Next</a></p>');
     const second = await (await s.get("/approval/discard-policies?scope=acme&page=2")).text();
     expect(second.match(/Rejected behind it: 1</g)).toHaveLength(1);
     expect(second).toContain(`<a href="/approval/rules/${originals.at(-1) ?? ""}">`);
-    expect(second).toContain('<p class="meta">Page 2 <a href="/approval/discard-policies?scope=acme&amp;page=1">Previous</a></p>');
+    expect(second).toContain('<p class="meta pages">Page 2 <a href="/approval/discard-policies?scope=acme&amp;page=1">Previous</a></p>');
     expect(formsBesidesSignOut(second)).toEqual([]);
     for (const page of ["0", "-1", "x", "1.5", "01", String(FALLEN_LAST_PAGE + 1)]) {
       expect((await s.get(`/approval/discard-policies?scope=acme&page=${page}`)).status).toBe(400);

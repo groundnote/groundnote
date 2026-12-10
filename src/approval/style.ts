@@ -172,6 +172,22 @@ h2 + .meta + .list { margin-top: 0.5rem; }
 .left-out { margin-top: 1.25rem; margin-bottom: 1.25rem; }
 .revoke form { max-width: 36rem; }
 .empty { color: var(--muted); padding: 0.875rem 0; border-top: 1px solid var(--line); }
+.list > li > .facts { margin-top: 0.5rem; }
+.acts { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-top: 0.5rem; }
+.acts form { margin: 0; }
+.standing { margin-top: 2rem; }
+.standing > h2 { font-size: 1.25rem; margin-bottom: 0.75rem; }
+.standing > * + h2 { margin-top: 2rem; }
+.standing > h2 .meta { font-weight: 400; margin-left: 0.25rem; }
+.standing .scroll { margin-top: 1.25rem; }
+/* The day table holds a date and one count per hit, so it keeps its own width instead of the history tables' minimum. */
+table.days { width: auto; min-width: 0; }
+.days caption { font-weight: 600; padding-bottom: 0.375rem; }
+.days th.num, .days td.num { text-align: right; padding-left: 2rem; padding-right: 0; }
+.behind { list-style: none; margin: 0.5rem 0 0; padding: 0 0 0 0.75rem; border-left: 2px solid var(--line); }
+.behind > li + li { margin-top: 0.25rem; }
+.pages { margin-top: 0.75rem; }
+.pages a { margin-left: 0.75rem; }
 
 .notice { max-width: 36rem; }
 .notice h1 { margin-bottom: 0.75rem; }
