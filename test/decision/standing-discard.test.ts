@@ -344,6 +344,49 @@ describe("standing discard policy: what the database checks itself (scope 0073)"
     expect(attempt(s, policy, plain)).not.toThrow();
   });
 
+  it("P-10575: a person's ask on a proposal carries over to the one that took its place, in the predicate and the trigger", () => {
+    const s = scope();
+    const original = filed(s);
+    expect(decide(s.db, original, { decision: "confirm", version: 1 }, person(s)).ok).toBe(true);
+    const asked = filed(s);
+    s.db.prepare("INSERT INTO trust_ask (rule_id, version, asked_by, asked_at, reason) VALUES (?, 1, 'person:1', ?, 'stimmt das wirklich?')").run(asked, NOW.toISOString());
+    s.db.prepare("INSERT INTO proposal_expiry (rule_id, version, expired_at, ttl_days) VALUES (?, 1, ?, 14)").run(asked, NOW.toISOString());
+    const successor = filed(s);
+    if (s.db.prepare("SELECT 1 FROM proposal_replaced WHERE rule_id = ?").get(asked) === undefined) {
+      s.db.prepare("INSERT INTO proposal_replaced (rule_id, version, by_rule_id, cause, source_version, replaced_at) VALUES (?, 1, ?, 'expired', NULL, ?)").run(asked, successor, NOW.toISOString());
+    }
+    expect(s.db.prepare("SELECT by_rule_id FROM proposal_replaced WHERE rule_id = ?").pluck().get(asked)).toBe(successor);
+    const held = classifyRow(s.db, s.name, row(s.db, successor), reading, []);
+    expect(held.patterns).toContain("contra-duplicate");
+    expect(standingMatch(s.db, row(s.db, successor), held, ["duplicate"], page(s))).toBeNull();
+    expect(standingMatch(s.db, row(s.db, successor), { ...held, exceptions: ["volume"], patterns: [] }, ["volume"], page(s))).toBeNull();
+    // Measured apart under a key of its own, so no D481 count moves under an existing one.
+    expect(rerun(s, { dryRun: true }).held_duplicates.excluded).toEqual({ "same|predecessor-ask": 1 });
+    const policy = attest(s, ["duplicate", "volume"]);
+    expect(rerun(s).discarded).toEqual({});
+    expect(attempt(s, policy, successor)).toThrow(/person-ask/);
+    expect(status(s.db, successor)).toBe("proposed");
+  });
+
+  it("refuses the reserved reason on a proposal with an earlier version that was not open, even without a decision row", () => {
+    const s = scope();
+    const policy = attest(s, ["volume"]);
+    const id = filed(s);
+    // A confirmed version that no writer of a decision wrote (a fault the arch test keeps out), then the feeder's refresh
+    // that opens it again (quote lost): the clause on earlier versions holds even where no decision row is left.
+    const insert = (version: number, status: string, reason: string, by: string): void => {
+      const current = s.db.prepare("SELECT * FROM current_version WHERE rule_id = ?").get(id) as Record<string, unknown>;
+      const next = { ...current, version, status, reason, changed_by: by, changed_at: NOW.toISOString() };
+      const columns = Object.keys(next);
+      s.db.prepare(`INSERT INTO rule_version (${columns.join(", ")}) VALUES (${columns.map((c) => `@${c}`).join(", ")})`).run(next);
+    };
+    insert(2, "confirmed", "fixture", "person:1");
+    insert(3, "proposed", "source-refresh:quote-lost", "feeder-refresh@service:1");
+    expect(count(s.db, "decision")).toBe(0);
+    const reject = (): unknown => decide(s.db, id, { decision: "reject", version: 3, reason: reserved(policy, "volume") }, person(s));
+    expect(reject).toThrow(/decided/);
+  });
+
   it("refuses the reserved reason on a commitment with a due date", () => {
     const s = scope();
     const policy = attest(s, ["volume"]);
@@ -525,6 +568,9 @@ describe("standing discard policy: attestation, revocation, dry run and limit (D
     const agent = attestStandingDiscard(s.db, s.name, { ...ANNA, agentEmails: new Set(["anna@example.org"]) }, { scope: s.name, hits: ["duplicate"] }, NOW);
     expect(agent).toEqual({ ok: false, error: { status: 403, code: "not-a-person" } });
     expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: "other", hits: ["duplicate"] }, NOW)).toEqual({ ok: false, error: { status: 409, code: "scope-mismatch" } });
+    // P-10574: no hit is a refusal of its own, and stores no policy that would block the real attestation.
+    expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: [] }, NOW)).toEqual({ ok: false, error: { status: 400, code: "no-hits" } });
+    expect(activeStandingPolicy(s.db)).toBeUndefined();
     const policy = attest(s);
     expect(attestStandingDiscard(s.db, s.name, ANNA, { scope: s.name, hits: ["volume"] }, NOW)).toEqual({ ok: false, error: { status: 409, code: "already-active" } });
     expect(revokeStandingDiscard(s.db, { ...ANNA, grantId: "service:1" }, policy, NOW)).toEqual({ ok: false, error: { status: 403, code: "not-a-person" } });

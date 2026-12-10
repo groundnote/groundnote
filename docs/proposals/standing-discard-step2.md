@@ -154,7 +154,13 @@ must equal main's 0068 text apart from its `WHEN`.
 ### S6 — attest and revoke (the switch)
 
 - Ops: `GET /ops/approval/:scope/standing-discard`, `POST …/attest` (`{ as, scope, hits }`), `POST …/:id/revoke`; refusals
-  `403 not-a-person`, `409 scope-mismatch | already-active | already-revoked`, `404 not-found`, logged as the D465 ones.
+  `400 no-hits`, `403 not-a-person`, `409 scope-mismatch | already-active | already-revoked`, `404 not-found`, logged as
+  the D465 ones.
+- **Condition from S3's security review (P-10574)**: the attest path checks the person's right to decide in the scope
+  (an active person grant with `decide` there, as `attesterActive` does for each discard) before `attestStandingDiscard`;
+  else a person without the right attests a policy that never discards (`attester-inactive`) and blocks the real
+  attestation with `already-active` until someone revokes it. `attestStandingDiscard` already refuses an empty `hits`
+  (`400 no-hits`, S3) instead of the CHECK's SqliteError.
 - CLI: `groundnote approval standing-discard list|attest|revoke`, attest and revoke only on a terminal on stdin, stdout and
   stderr with the scope typed again (as `discardPerson`, `src/ops/cli-approval.ts:214-240`); before the prompt it runs
   the paged dry run and shows the count per hit (S2's numbers).

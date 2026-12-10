@@ -204,7 +204,8 @@ any size, then the older open ones, at most 50 heads a proposal (`SAME_HEADS`); 
 counts in `truncated` beside its verdict). Each by its best original, `confirmed` before `open`, or `excluded` with the first reason:
 `none|conflict-pattern` (`contra-overlap`, `contra-supersedes`, `contra-key` or a set `supersedes`), `none|no-original`,
 `none|unread` (the read failed; a failure that rolls back the transaction of the run ends the run), and after `same|` or `similar|`: `commitment-due`, `person-ask` (a person asked about it
-or dismissed an ask), `open-conflict` (architecture.md §17.2), `foreign-original` (the only original is open and not
+or dismissed an ask), `predecessor-ask` (the same about a proposal it took the place of, `proposal_replaced` back, P-10575),
+`open-conflict` (architecture.md §17.2), `foreign-original` (the only original is open and not
 internal, the proposal is internal), `held-original` (the only original is open and another exception than its own
 duplicate holds it), `unchecked` (no head read was fit and a bound left one unread or unclassified, which may be fit:
 `SAME_HEADS`, or the 400 open heads a page classifies at most, `HEAD_CLASSIFICATIONS`, `same` and `similar` together; never
@@ -214,7 +215,7 @@ scope trusts `two-sources` and an open proposal of another mail of no common thr
 or younger, so a discard could end a pair, architecture.md §17.4; more than 50 such sources count as a pair unread,
 `SAME_HEADS`) and `kept-original` (proposals were rejected behind this
 one and the only original read is open). `volume.first` and `volume.any` count `volume` as the first exception or among them, without
-`commitment-due`, `person-ask`, `supersedes` (it replaces another) and `kept-original` (`volume.excluded`, first reason in
+`commitment-due`, `person-ask`, `predecessor-ask`, `supersedes` (it replaces another) and `kept-original` (`volume.excluded`, first reason in
 this order). `union` counts each proposal once over both, for `same` alone or
 `same` with `similar` (`duplicate`), and for `volume` first or any. A proposal held with the pair's classification
 (`two-sources`, partner excluded) counts under that one. `similar` is an upper bound: likeness is not transitive, so a
@@ -1205,7 +1206,8 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `volume.excluded.kept-original`); triggers hold both (`is-original`).
 2. **`volume`**: the first exception is `volume`, as in 17 (2); only where the scope's policy names `volume` (each scope
    file has its own policy; production names it for `sylvester-ug` alone, E-026 (2)).
-3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask), one with a person's
+3. **Never**: a commitment with a due date, a proposal a person asked about (open or closed ask) or about one it took
+   the place of (`proposal_replaced`, the whole chain, P-10575), one with a person's
    decision, one waiting for the judge, one that replaces another.
 4. **Where it runs**: the approval rerun (built), the intake (both hold points) and the source refresh (not built yet),
    through one writer (`src/decision/standing-discard.ts`) handed in by `src/main.ts`, on a proposal the rows of

@@ -81,9 +81,26 @@ export const duplicatePage = (scope: string, context: PairReading): DuplicatePag
 const CONFLICTS = ["contra-overlap", "contra-supersedes", "contra-key"];
 
 /** Why a person's own say or a debt keeps a proposal out of any discard, for a duplicate and for `volume` alike. */
-function keptForPerson(db: Db, row: Head): "commitment-due" | "person-ask" | null {
+function keptForPerson(db: Db, row: Head): "commitment-due" | "person-ask" | "predecessor-ask" | null {
   if (dueCommitment(row)) return "commitment-due";
-  return personAsked(db, row.rule_id) || everDismissedByPerson(db, row.rule_id) ? "person-ask" : null;
+  if (personAsked(db, row.rule_id) || everDismissedByPerson(db, row.rule_id)) return "person-ask";
+  return predecessorAsked(db, row.rule_id) ? "predecessor-ask" : null;
+}
+
+/**
+ * A person asked about, or dismissed an ask of, a proposal `ruleId` took the place of, along the whole chain of
+ * `proposal_replaced` back (fail closed, P-10575): a re-proposal after expiry or a newer source version must not lose the
+ * person's say. The trigger of scope 0073 reads the same through the view `discard_person_asked`.
+ */
+function predecessorAsked(db: Db, ruleId: string): boolean {
+  return (
+    db
+      .prepare(
+        `WITH RECURSIVE back(id) AS (SELECT rule_id FROM proposal_replaced WHERE by_rule_id = ? UNION SELECT x.rule_id FROM proposal_replaced x JOIN back b ON x.by_rule_id = b.id)
+         SELECT 1 FROM back b JOIN trust_ask a ON a.rule_id = b.id WHERE a.asked_by GLOB 'person:*' OR a.outcome = 'dismissed' LIMIT 1`,
+      )
+      .get(ruleId) !== undefined
+  );
 }
 
 /**

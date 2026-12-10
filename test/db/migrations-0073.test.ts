@@ -85,7 +85,7 @@ afterEach(() => {
 });
 
 describe("migration 0073 (D480 S3) on a file with 0072 data", () => {
-  it("keeps the policy, the rejection and its decision, and adds both triggers and the index", () => {
+  it("keeps the policy, the rejection and its decision, and adds both triggers, the view and the index", () => {
     expect(schemaVersion(db)).toBe(72);
     const before = dump();
     const objects = (): string[] => db.prepare("SELECT type || ':' || name FROM sqlite_master").pluck().all() as string[];
@@ -104,6 +104,7 @@ describe("migration 0073 (D480 S3) on a file with 0072 data", () => {
       { type: "index", name: "proposal_replaced_by" },
       { type: "trigger", name: "decision_standing_discard_kept" },
       { type: "trigger", name: "standing_discard_rejection_at" },
+      { type: "view", name: "discard_person_asked" },
     ]);
     expect(db.pragma("foreign_key_check")).toEqual([]);
     expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
