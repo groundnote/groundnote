@@ -128,7 +128,7 @@ function paragraphs(list) {
 }
 
 const CODE = {
-  pull: `docker pull ghcr.io/groundnote/groundnote:0.3.0`,
+  pull: `docker pull ghcr.io/groundnote/groundnote:0.4.0`,
   connect: `claude mcp add --transport http groundnote http://127.0.0.1:8794/mcp \\
   --header "Authorization: Bearer $GN_MCP_TOKEN"`,
 };

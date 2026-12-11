@@ -13,7 +13,7 @@ page, `search`.
 > The path ran once on 2026-12-09 on a fresh Hetzner Cloud server (Ubuntu 24.04, systemd 255, Docker Engine 29.10.1,
 > release 0.3.0) from step 1 to step 10 and across a reboot, without a Cloudflare account and without a Claude token:
 > steps 3 and 6, the Cloudflare side of 9.4, 9.3, the extraction by `claude` and the approval in the browser did not
-> run (see [Not checked](#not-checked)). Release 0.3.0 is not published on npm; step 9.2 takes the runner out of the
+> run (see [Not checked](#not-checked)). Groundnote is not published on npm; step 9.2 takes the runner out of the
 > release image instead, which was checked the same day in a fresh Ubuntu 24.04 container against the same image. The
 > rest of this guide states the outputs of that run.
 > Steps 4 and 7 need `groundnote setup`
@@ -146,7 +146,7 @@ Way back: `systemctl stop docker containerd`, `umount /var/lib/docker /var/lib/c
 
 ```sh
 mkdir -p /srv/groundnote && cd /srv/groundnote
-curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.3.0/image-digest.txt
+curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.4.0/image-digest.txt
 docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
 ```
 
@@ -356,7 +356,7 @@ node --version
 Expected: `v22.` and a minor version of 13 or more. Then:
 
 ```sh
-GN_VERSION=0.3.0              # the version of your service
+GN_VERSION=0.4.0              # the version of your service
 CLAUDE_VERSION=2.1.336        # the version of claude the units were checked with
 cd "$(mktemp -d)"
 for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-runner.timer \
