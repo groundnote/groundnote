@@ -418,6 +418,7 @@ export const EXCLUDED = [
   "proposals/sealed-vault.md",
   "proposals/setup-first-user.md",
   "proposals/standing-discard-step2.md",
+  "proposals/standing-sample-memory.md",
   "release-checklist.md",
   "test-data-scan.md",
 ];
