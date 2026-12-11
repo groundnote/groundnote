@@ -7,7 +7,7 @@ import { OpsStatus, type Finding, type StandingDiscards } from "../../src/ops/sc
 import { DISCARD_DAILY_LIMIT, standingDiscardsByDay } from "../../src/trust/standing-discard.js";
 import { closeStores, openStores, tempDir, type Stores } from "../support/db.js";
 import { opsFixture, type OpsFixture } from "../support/ops.js";
-import { attest, confirm, file, journal, LINES, reject, revoke, seed } from "../support/standing-discard.js";
+import { attest, confirm, copied, file, journal, LINES, reject, revoke, seed } from "../support/standing-discard.js";
 
 // What the standing discard policy shows before anyone attests it (docs/approval-modes.md §17.8, D480, S5 of
 // docs/proposals/standing-discard-step2.md): the ops status per policy and per zone day, doctor's `approval-discard`, and
@@ -199,12 +199,14 @@ describe("OpsStatus.standing_discards and doctor's approval-discard (D480, S5)",
     expect((await f.post("/ops/grants", { kind: "person", email: "anna@example.org", scopes: ["acme"], rights: ["read", "decide"] })).status).toBe(201);
     const grant = f.stores.ops.listGrants().find((g) => g.identity === "anna@example.org")?.id ?? "";
     const db = f.stores.scopes.open("acme");
-    seed(db);
+    const [template = ""] = seed(db);
     const policy = attest(db, "volume", [grant, "anna@example.org"], "2026-07-10T08:00:00.000Z");
+    // The count reads the journal rows, not how a proposal came in: filing 1000 by intake took 25 s locally and 70 s in CI,
+    // each intake slower as the scope grows, so the proposals are copies by SQL and only their rejections are real rows.
     const discardVolume = (n: number, from: number): void => {
       db.transaction(() => {
         for (let i = from; i < from + n; i += 1) {
-          const id = file(db, `Lager Nord Posten ${String(i)}.`, "rule", LINES[0]);
+          const id = copied(db, template, `Lager Nord Posten ${String(i)}.`);
           journal(db, reject(db, id, `discard-policy:standing-${String(policy)}:volume`, [grant, "anna@example.org"], "2026-07-15T08:00:00.000Z"), policy, "volume", id, null, "2026-07-15T08:00:00.000Z");
         }
       })();
