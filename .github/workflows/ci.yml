@@ -193,10 +193,10 @@ jobs:
       - run: pnpm check
         working-directory: site
 
-  # The npm package release.yml publishes, split as there (docs/releasing.md, npm package): package-pack packs from the
-  # lockfile and lists what a release would publish; package installs that tarball, whose fresh resolution runs
-  # lifecycle scripts of dependencies, and starts the CLI and both runners with --help. No pnpm cache: main writes it,
-  # and a poisoned entry would reach the tarball.
+  # The npm package release.yml publishes (only with NPM_PUBLISH), split as there (docs/releasing.md, npm package):
+  # package-pack packs from the lockfile and lists what a release would publish; package installs that tarball, whose
+  # fresh resolution runs lifecycle scripts of dependencies, and starts the CLI and both runners with --help. No pnpm
+  # cache: main writes it, and a poisoned entry would reach the tarball.
   package-pack:
     name: npm package (pack)
     runs-on: ubuntu-latest

@@ -183,9 +183,8 @@ stage a.
 way to install ([examples/runner](../examples/runner/README.md)), and nobody uses the package yet. The job `npm` of
 `release.yml` runs only when the repository variable `NPM_PUBLISH` (**Settings → Secrets and variables → Actions →
 Variables**) is `true`; unset, it is skipped before a runner gets it and asks for no approval. `npm-pack` and
-`npm-check` still run in every release, so the package stays checked. When the package is wanted, publish it through
-trusted publishing rather than a token; the steps below describe the token way, which no release has taken yet. To
-stop publishing again, delete the variable.
+`npm-check` still run in every release, so the package stays checked. No release has published the package yet: to
+publish it, follow the steps below, then set the variable. To stop publishing again, delete the variable.
 
 **Before the first release** (once):
 
@@ -384,7 +383,7 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance |
+| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance only with `NPM_PUBLISH` |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful
