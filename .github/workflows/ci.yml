@@ -13,6 +13,62 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request that changes only documents skips typecheck, test, docker and the npm package; lint and site (which
+  # renders docs/ and checks its links) still run. A push to main always runs everything:
+  # release.yml needs a green ci of that push. The list leaves out every document a test, the image or the npm package
+  # reads: README.md and README.de.md (npm package, .github/scripts/check-package.sh; site/build.mjs), and under docs/
+  # architecture.md (test/http/sealed-contract.test.ts), redaction.md (test/db/redaction-schema.test.ts),
+  # configuration.md (test/config/file.test.ts, test/config/connected-externally-docs.test.ts), approval-modes.md
+  # (test/decision/standing-discard-intake.test.ts), guide/configuration-reference.md (test/config/reference.test.ts)
+  # and every file that is not Markdown, such as memory/ownership.json (test/memory/contracts/check-ownership.test.ts).
+  # A test that starts reading another document takes that document off the list. --no-renames, so a file moved from
+  # src/ into docs/ counts as the change to src/ it is.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only documents changed?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          docs_only=false
+          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed"
+          if [ -s "$RUNNER_TEMP/changed" ]; then
+            docs_only=true
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                docs/architecture.md | docs/redaction.md | docs/configuration.md | docs/approval-modes.md | docs/guide/configuration-reference.md)
+                  docs_only=false ;;
+                docs/*.md | AGENTS.md | CHANGELOG.md | CODE_OF_CONDUCT.md | CONTRIBUTING.md | GOVERNANCE.md | MAINTAINERS.md | ROADMAP.md | SECURITY.md | SUPPORT.md | llms.txt)
+                  ;;
+                *)
+                  docs_only=false ;;
+              esac
+              if [ "$docs_only" = false ]; then
+                printf 'not a document: %q\n' "$file"
+                break
+              fi
+            done < "$RUNNER_TEMP/changed"
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only"
+
   lint:
     name: lint
     runs-on: ubuntu-latest
@@ -32,6 +88,8 @@ jobs:
 
   typecheck:
     name: typecheck
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -48,6 +106,8 @@ jobs:
 
   test:
     name: test (node ${{ matrix.node }}, ${{ matrix.project }})
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     # On GitHub's runners, whose speed differs by up to a factor of two, `unit` took 13–21 min and `timed` 7–15 min
     # (2026-11-28 to 2026-12-04). One after the other in one job they came to 20–37.5 min, so a package mirror that
@@ -111,6 +171,8 @@ jobs:
 
   docker:
     name: docker build
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -199,6 +261,8 @@ jobs:
   # and a poisoned entry would reach the tarball.
   package-pack:
     name: npm package (pack)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -264,18 +328,39 @@ jobs:
           TARBALL: ${{ needs.package-pack.outputs.tarball }}
         run: .github/scripts/check-package.sh "$RUNNER_TEMP/pack/$TARBALL"
 
-  # The one check the main branch ruleset requires: the job names above can change, this one stays.
+  # The one check the main branch ruleset requires: the job names above can change, this one stays. Every job must
+  # succeed; only the jobs in SKIPPABLE may be skipped, and only on a pull request whose changes job succeeded and found
+  # nothing but documents.
   ci:
     name: ci
     if: always()
-    needs: [lint, typecheck, test, docker, site, package-pack, package]
+    needs: [changes, lint, typecheck, test, docker, site, package-pack, package]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: All jobs succeeded
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
+          DOCS_ONLY: ${{ github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true' }}
+          SKIPPABLE: typecheck test docker package-pack package
+        # The assignment stops the step if jq fails, and the line of changes proves the list is not empty: a list read
+        # from nothing would pass every job.
         run: |
-          for result in $RESULTS; do
-            test "$result" = "success"
-          done
+          results="$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")"
+          if ! grep -qx 'changes success' <<< "$results"; then
+            echo "::error::changes did not succeed: ${results:-no results}"
+            exit 1
+          fi
+          failed=0
+          while read -r job result; do
+            if [ "$result" = success ]; then
+              continue
+            fi
+            if [ "$result" = skipped ] && [ "$DOCS_ONLY" = true ] && [[ " $SKIPPABLE " == *" $job "* ]]; then
+              echo "$job: skipped, the pull request changes only documents"
+              continue
+            fi
+            echo "::error::$job: $result"
+            failed=1
+          done <<< "$results"
+          exit "$failed"
