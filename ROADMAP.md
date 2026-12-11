@@ -7,11 +7,11 @@ The working list with files, constraints and open questions is
 [docs/architecture.md §15](docs/architecture.md#15-next-slices). Search proposals backed by
 measurements are in [docs/roadmap.md](docs/roadmap.md).
 
-## Now: 0.4.0
+## Now: 0.4.1
 
 The fourth release, with the standing discard policy a person attests per scope and the runner installed from the
-release image. What each release contains is in the [changelog](CHANGELOG.md); the steps are
-in [docs/releasing.md](docs/releasing.md).
+release image; 0.4.1 draws the sample of that policy one page per call. What each release contains is in the
+[changelog](CHANGELOG.md); the steps are in [docs/releasing.md](docs/releasing.md).
 
 Groundnote is early, and the API may still change.
 
