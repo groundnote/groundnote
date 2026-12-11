@@ -1,6 +1,8 @@
 # Speicher der Stichprobe `approval standing-discard sample` (A-9955)
 
-Status: Vorgeschlagen · Stand v0.4.0 (52e49dec) · Plan: P-2270
+Status: Weg A gebaut, siehe D496 in [abweichungen.md](../abweichungen.md) · Stand v0.4.0 (52e49dec) · Plan: P-2270
+
+**Ergebnis der Messung (2700 offene Vorschläge, 14 Seiten):** In einem Aufruf stieg die RSS von 289 auf 1423 MB, bei einer Seite je Aufruf blieb sie bei 457 bis 461 MB. Der Heap blieb in beiden Fällen flach. Die Ursache ist nativer Speicher je Seite, den der Prozess erst beim nächsten Durchlauf der Ereignisschleife zurückgibt. `temp_store = FILE` und `PRAGMA shrink_memory` änderten nichts. Nachmessen mit `pnpm eval:standing-sample` (`eval/standing-sample/`, mit `--no-yield` als Gegenprobe).
 
 ## 1. Wo der Speicher wächst (Code; die Gewichtung entscheidet erst der Messtest)
 
