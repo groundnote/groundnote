@@ -368,9 +368,14 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 
 | Workflow        | Runs on                              | Purpose                                                                                                    |
 | --------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build, npm package check with `npm publish --dry-run`; the job `ci` sums them up |
+| `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build, npm package check with `npm publish --dry-run`; the job `ci` sums them up. A pull request that changes only documents (the job `changes`) runs only lint and site |
 | `dco.yml`       | pull request                         | every commit has a `Signed-off-by` line for its author                                                     |
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
+
+A new push to a pull request cancels the older runs of `ci.yml`, `dco.yml` and `codeql.yml` for it. Which files count as
+documents is listed at the job `changes` in `ci.yml`: Markdown under `docs/` without the ones a test reads, the
+Markdown files in the root without `README.md` and `README.de.md` (both go into the npm package), and `llms.txt`. A
+push to `main` always runs every job.
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
 | `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance |
@@ -384,7 +389,7 @@ required status checks, so that it did not block pull requests while the checks 
 Since the first green run on 2026-11-28 it requires these checks (rule type `required_status_checks`,
 strict policy off):
 
-- `ci` (from `ci.yml`; it fails when any CI job fails)
+- `ci` (from `ci.yml`; it fails when any CI job fails, or is skipped outside a pull request that changes only documents)
 - `dco`
 - `analyze` (CodeQL)
 
