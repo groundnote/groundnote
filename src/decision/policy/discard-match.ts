@@ -5,7 +5,7 @@ import type { StoredRow } from "../../domain/kinds/stored-request.js";
 import { dayBoundsInZone } from "../../domain/time.js";
 import type { Logger } from "../../log.js";
 import type { DiscardFilter } from "../../trust/discard-schemas.js";
-import { isDiscardOriginal } from "../../trust/standing-discard.js";
+import { DISCARD_COUNT_MAX, isDiscardOriginal } from "../../trust/standing-discard.js";
 import { classifyRow, FOLLOWED, type PairReading } from "./trust-refresh.js";
 
 /*
@@ -17,9 +17,6 @@ import { classifyRow, FOLLOWED, type PairReading } from "./trust-refresh.js";
 
 /** Proposals one apply page reads per policy at most. */
 export const DISCARD_PAGE = 200;
-
-/** Candidates a count reads at most: a broader policy is refused, so a person never attests a count nobody computed. */
-export const DISCARD_COUNT_MAX = 5000;
 
 /** Why a candidate is left alone (§17): it is neither rejected nor counted. */
 export type DiscardSkip = "exception-changed" | "person-ask" | "commitment-due" | "changed-since-attestation" | "discard-original";

@@ -43,7 +43,8 @@
     "eval:one-off-label": "tsx eval/one-off/label.ts",
     "eval:one-off-suggest": "tsx eval/one-off/suggest.ts",
     "eval:nutzen": "tsx eval/nutzen/run.ts",
-    "eval:windows": "tsx eval/windows/run.ts"
+    "eval:windows": "tsx eval/windows/run.ts",
+    "eval:standing-sample": "NODE_OPTIONS=--expose-gc tsx eval/standing-sample/run.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",

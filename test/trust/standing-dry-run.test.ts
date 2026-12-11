@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
-import { DISCARD_COUNT_MAX } from "../../src/decision/policy/discard-match.js";
 import type { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
 import { TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger } from "../../src/log.js";
-import { standingDryRun, standingSample } from "../../src/main.js";
+import { standingDryRun, standingSamplePage } from "../../src/main.js";
+import { bottomK, DISCARD_COUNT_MAX, type StandingSampleItem } from "../../src/trust/standing-discard.js";
 import type { Head } from "../../src/decision/policy/duplicate-original.js";
 import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
 import { seed } from "../support/standing-discard.js";
@@ -58,7 +58,7 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
     expect(calls.at(-1)?.after).toBe(DISCARD_COUNT_MAX - TRUST_RERUN_LIMIT);
   });
 
-  it("the sample stops at DISCARD_COUNT_MAX too and names its population and the cap (A-9323)", () => {
+  it("the sample reads one page per call and names the page's matches and where the next starts (A-9955)", () => {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
@@ -66,11 +66,60 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
     const [id] = seed(db);
     const row = db.prepare("SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.id = ?").get(id) as Head;
     const calls: { after: number }[] = [];
-    const answer = standingSample(db, "acme", follow, { hit: "volume-any", limit: 5, seed: 3 }, undefined, endless(calls, row));
-    const pages = DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT;
-    expect(answer).toMatchObject({ hit: "volume-any", seed: 3, examined: DISCARD_COUNT_MAX, capped: true, matched: pages });
-    expect(answer.sample).toHaveLength(5);
-    expect(answer.sample[0]).toMatchObject({ rule_id: id, exceptions: ["payment", "volume"], volume_at: 1 });
-    expect(calls).toHaveLength(pages);
+    const answer = standingSamplePage(db, "acme", follow, { hit: "volume-any", limit: 5, seed: 3, after: 400 }, endless(calls, row));
+    expect(answer).toMatchObject({ hit: "volume-any", seed: 3, examined: TRUST_RERUN_LIMIT, matched: 1, next_after: 400 + TRUST_RERUN_LIMIT });
+    expect(answer.sample).toEqual([expect.objectContaining({ rule_id: id, exceptions: ["payment", "volume"], volume_at: 1 })]);
+    // One page per call (A-9955): the host's memory and time do not grow with the stock; the CLI asks the next.
+    expect(calls).toEqual([{ after: 400 }]);
+  });
+});
+
+describe("the sample's draw over pages (A-9955)", () => {
+  /** A dry run over `total` matches read in pages of `size` by the rerun's cursor, each handed to `onUnattested`. */
+  function stock(row: Head, total: number, size: number, calls: number[]): typeof rerunApproval {
+    return (db, scope, context, request) => {
+      calls.push(request.after);
+      const classification = { ...classifyRow(db, scope, row, context, []), exceptions: ["volume" as const] };
+      const end = Math.min(request.after + size, total);
+      for (let i = request.after; i < end; i += 1) context.onUnattested?.({ ...row, rule_id: `acme-${String(i)}` }, classification, ["volume-any"]);
+      return { ...endless([])(db, scope, context, request), examined: end - request.after, next_after: end < total ? end : null };
+    };
+  }
+
+  /** The pages one after the other and their smallest keys kept, as the CLI puts them together. */
+  function drawn(size: number, seedValue: number, limit: number): { ids: string[]; matched: number; calls: number[] } {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const db = stores.scopes.open("acme");
+    const [id] = seed(db);
+    const row = db.prepare("SELECT c.*, r.seq AS seq FROM rule r JOIN current_version c ON c.rule_id = r.id WHERE r.id = ?").get(id) as Head;
+    const calls: number[] = [];
+    let sample: StandingSampleItem[] = [];
+    let matched = 0;
+    for (let after: number | null = 0; after !== null; ) {
+      const page = standingSamplePage(db, "acme", follow, { hit: "volume-any", limit, seed: seedValue, after }, stock(row, 450, size, calls));
+      expect(page.sample.length).toBeLessThanOrEqual(limit);
+      matched += page.matched;
+      sample = bottomK([...sample, ...page.sample], seedValue, limit);
+      after = page.next_after;
+    }
+    return { ids: sample.map((item) => item.rule_id), matched, calls };
+  }
+
+  it("draws the same with the same seed whatever the page size, at most the limit, one call per page", () => {
+    const at200 = drawn(200, 7, 30);
+    const at50 = drawn(50, 7, 30);
+    expect(at200.calls).toEqual([0, 200, 400]);
+    expect(at50.calls).toHaveLength(9);
+    expect(at200.matched).toBe(450);
+    expect(at50.matched).toBe(450);
+    expect(at200.ids).toHaveLength(30);
+    expect(new Set(at200.ids).size).toBe(30);
+    expect(at50.ids).toEqual(at200.ids);
+    expect(drawn(200, 7, 30).ids).toEqual(at200.ids);
+    // Not the first ones read, and another seed draws another sample.
+    expect(at200.ids).not.toEqual(Array.from({ length: 30 }, (_, i) => `acme-${String(i)}`));
+    expect(drawn(200, 8, 30).ids).not.toEqual(at200.ids);
   });
 });

@@ -3,7 +3,7 @@ import { SAMPLE_JUDGE_STALE_DAYS, SampleJudgeStatus } from "../contracts/sample-
 import { ScopeName } from "../domain/schemas.js";
 import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest, type HeldDuplicates } from "../trust/rerun-schemas.js";
 import { DiscardApplyAnswer, DiscardFilter, DiscardPolicyList, DiscardPolicyPreview, DiscardPolicyState, DiscardRevokeRequest } from "../trust/discard-schemas.js";
-import { SAMPLE_MAX, STANDING_HITS, StandingDiscardList, StandingDiscardState, StandingSampleAnswer, type StandingHit } from "../trust/standing-discard.js";
+import { bottomK, DISCARD_COUNT_MAX, SAMPLE_DEFAULT, SAMPLE_MAX, STANDING_HITS, StandingDiscardList, StandingDiscardState, StandingSampleAnswer, StandingSamplePage, type StandingHit } from "../trust/standing-discard.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandError, CommandUsageError, emit, EXIT, visible } from "./cli-io.js";
@@ -382,6 +382,30 @@ const standingList: OpsHandler = async (args, io, ops) => {
 };
 
 /**
+ * The sample from its pages (A-9955): one call per page of the dry run, each page's smallest keys kept with the earlier
+ * ones, until the last page or `DISCARD_COUNT_MAX` open proposals were read (`capped`, A-9323). The seed the first page
+ * names goes with every later one, so the draw is that of one seed over the whole stock read. Proposals filed or decided
+ * between two calls are read as the page finds them, as with the paged rerun.
+ */
+async function samplePages(ops: Parameters<OpsHandler>[2], scope: string, hit: StandingHit, limit: number, seed: number | undefined): Promise<StandingSampleAnswer> {
+  let drawn = seed;
+  let examined = 0;
+  let matched = 0;
+  let sample: StandingSampleAnswer["sample"] = [];
+  for (let after = 0; ; ) {
+    const body = { hit, limit, after, ...(drawn === undefined ? {} : { seed: drawn }) };
+    const page = StandingSamplePage.parse(await callOps(ops, "standingSample", { params: { scope }, body }));
+    drawn = page.seed;
+    examined += page.examined;
+    matched += page.matched;
+    sample = bottomK([...sample, ...page.sample], page.seed, limit);
+    const capped = page.next_after !== null && examined >= DISCARD_COUNT_MAX;
+    if (page.next_after === null || capped) return StandingSampleAnswer.parse({ scope, hit, seed: page.seed, examined, capped, matched, sample });
+    after = page.next_after;
+  }
+}
+
+/**
  * `sample <scope> --hit <hit> [--limit <n>] [--seed <n>] [--json]` (E-083): the proposals an attestation of the hit would
  * discard now, drawn evenly over the stock with the seed named, for an agent to check before the person attests. It
  * reads only, so it needs no terminal.
@@ -393,8 +417,7 @@ const standingSample: OpsHandler = async (args, io, ops) => {
   if (hit === undefined) throw new CommandUsageError("--hit takes duplicate, volume or volume-any");
   if (values.limit !== undefined && !/^[1-9]\d{0,2}$/.test(values.limit)) throw new CommandUsageError(`--limit takes 1 to ${String(SAMPLE_MAX)}`);
   if (values.seed !== undefined && !/^\d{1,10}$/.test(values.seed)) throw new CommandUsageError("--seed takes the seed of an earlier sample");
-  const body = { hit, ...(values.limit === undefined ? {} : { limit: Number(values.limit) }), ...(values.seed === undefined ? {} : { seed: Number(values.seed) }) };
-  const answer = StandingSampleAnswer.parse(await callOps(ops, "standingSample", { params: { scope }, body }));
+  const answer = await samplePages(ops, scope, hit, values.limit === undefined ? SAMPLE_DEFAULT : Number(values.limit), values.seed === undefined ? undefined : Number(values.seed));
   emit(io, values.json, answer, () => {
     const read = answer.capped ? `the first ${String(answer.examined)} read, more unread` : `${String(answer.examined)} read`;
     io.stderr(`${String(answer.sample.length)} of ${String(answer.matched)} proposals ${answer.hit} would reject now, of ${read}; seed ${String(answer.seed)}\n`);

@@ -111,7 +111,7 @@ export function seed(db: Db): string[] {
 }
 
 /** A copy of the filed rule `template` under the next id, written by SQL: filing 2002 rules by intake takes 138 s. */
-function copied(db: Db, template: string, statement: string): string {
+export function copied(db: Db, template: string, statement: string): string {
   const seq = db.prepare("SELECT max(seq) + 1 FROM rule").pluck().get() as number;
   const id = `acme-${String(seq).padStart(4, "0")}`;
   db.prepare("INSERT INTO rule (seq, id, created_at, created_by) SELECT ?, ?, created_at, created_by FROM rule WHERE id = ?").run(seq, id, template);

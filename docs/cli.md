@@ -492,7 +492,9 @@ exceptions, behind `payment` too; E-083); `volume` and `volume-any` exclude each
 adopts. `sample` draws up to `--limit` (1 to 100, 30 by default) of the proposals a hit would reject now, evenly over
 what it read with the seed it names (`--seed` repeats a draw), and prints id, source, exceptions with the place of
 `volume`, and the statement; it reads at most 5000 open proposals and says so („the first 5000 read, more unread“),
-reads only, needs no terminal, and is refused while a policy is active. For an agent's check before the attestation of
+reads only, needs no terminal, and is refused while a policy is active. It asks the host one page of 200 per call
+(A-9955) and keeps the smallest keys of the seed over all pages, so the draw does not depend on the page bounds;
+proposals filed or decided between two calls are read as their page finds them. For an agent's check before the attestation of
 `volume-any` you run it yourself and hand the agent only the JSON file, e.g. `groundnote approval standing-discard sample sylvester-ug
 --hit volume-any --limit 30 --json`. `list` names each policy, its hits, attester, times and rejections per hit.
 `attest` first runs the dry run of `approval rerun` over every page and shows per hit how many it would reject now,
