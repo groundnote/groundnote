@@ -18,7 +18,9 @@ All notable changes to this project are documented here. The format follows
 
 - `approval standing-discard sample` no longer gets the container killed at about 2700 open proposals: in one
   synchronous call the native memory of every page stayed until the call ended (measured: RSS 289 to 1423 MB over 14
-  pages); one page per call keeps it flat (457 to 461 MB).
+  pages); one page per call keeps it flat (457 to 461 MB). Measured in one process with a `setTimeout` pause between
+  the calls, not a chain of HTTP calls (`pnpm eval:standing-sample`). A later page without `seed` is now refused with
+  `400 validation-failed`.
 
 ## [0.4.0] - 2026-12-11
 

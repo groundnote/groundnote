@@ -283,6 +283,10 @@ describe("groundnote approval standing-discard sample (E-083)", () => {
     expect(tables(f)).toEqual(before);
     expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", limit: 0 }))).toEqual([400, "validation-failed"]);
     expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", limit: 101 }))).toEqual([400, "validation-failed"]);
+    // A later page needs the first page's seed (A-9955): a seed drawn anew per page would mix draws.
+    expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", after: 200 }))).toEqual([400, "validation-failed"]);
+    expect((await f.post(SAMPLE, { hit: "volume-any", after: 200, seed: 7 })).status).toBe(200);
+    for (const after of [-1, 1.5, "200"]) expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", seed: 7, after }))).toEqual([400, "validation-failed"]);
     expect((await f.post(`${BASE}/attest`, { as: "anna@example.org", scope: "acme", hits: ["volume-any"] })).status).toBe(200);
     expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any" }))).toEqual([409, "already-active"]);
   });

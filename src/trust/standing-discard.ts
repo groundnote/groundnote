@@ -94,7 +94,8 @@ export const SAMPLE_DEFAULT = 30;
 /**
  * The body of `POST /ops/approval/:scope/standing-discard/sample` (E-083, A-9955): the hit, how many, the seed of the
  * draw and the page to read after (`next_after` of the page before, 0 for the first); without a seed the service draws
- * one and names it, and the next page must carry it.
+ * one for the first page and names it. A later page without the seed is refused: a seed drawn anew per page would
+ * mix the smallest keys of different draws.
  */
 export const StandingSampleRequest = z
   .object({
@@ -103,7 +104,8 @@ export const StandingSampleRequest = z
     seed: z.number().int().min(0).max(0xffffffff).optional(),
     after: z.number().int().nonnegative().default(0),
   })
-  .strict();
+  .strict()
+  .refine((request) => request.after === 0 || request.seed !== undefined, { error: "a page after the first needs the seed the first named", path: ["seed"] });
 export type StandingSampleRequest = z.infer<typeof StandingSampleRequest>;
 
 /** One proposal of a sample: what an agent reads to judge the hit, and where `volume` stands among its exceptions. */
