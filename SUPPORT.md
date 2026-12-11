@@ -11,3 +11,4 @@
 
 The documentation is in [docs/](docs/) and on [groundnote.dev](https://groundnote.dev). Groundnote
 has one maintainer and no paid support; answers can take a few days.
+
