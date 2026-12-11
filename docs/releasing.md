@@ -371,14 +371,14 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 | `ci.yml`        | pull request, push to `main`         | lint, typecheck, tests on the supported Node versions, Docker build, site build, npm package check with `npm publish --dry-run`; the job `ci` sums them up. A pull request that changes only documents (the job `changes`) runs only lint and site |
 | `dco.yml`       | pull request                         | every commit has a `Signed-off-by` line for its author                                                     |
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
+| `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
+| `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
+| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance |
 
 A new push to a pull request cancels the older runs of `ci.yml`, `dco.yml` and `codeql.yml` for it. Which files count as
 documents is listed at the job `changes` in `ci.yml`: Markdown under `docs/` without the ones a test reads, the
 Markdown files in the root without `README.md` and `README.de.md` (both go into the npm package), and `llms.txt`. A
 push to `main` always runs every job.
-| `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
-| `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance |
 
 All actions are pinned to a commit SHA and updated by Dependabot. Code scanning (CodeQL and the
 Scorecard upload) needs a public repository on the free plan, so these two only become useful

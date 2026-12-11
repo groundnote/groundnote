@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A pull request that changes only documents skips typecheck, test, docker and the npm package; lint (with the
-  # groundnote.json examples of docs/) and site (which renders docs/) still run. A push to main always runs everything:
+  # A pull request that changes only documents skips typecheck, test, docker and the npm package; lint and site (which
+  # renders docs/ and checks its links) still run. A push to main always runs everything:
   # release.yml needs a green ci of that push. The list leaves out every document a test, the image or the npm package
   # reads: README.md and README.de.md (npm package, .github/scripts/check-package.sh; site/build.mjs), and under docs/
   # architecture.md (test/http/sealed-contract.test.ts), redaction.md (test/db/redaction-schema.test.ts),
