@@ -19,7 +19,7 @@ For a real installation use [Install with Docker](install-docker.md).
 1. Pull the image of the release.
 
    ```sh
-   docker pull ghcr.io/groundnote/groundnote:0.4.0
+   docker pull ghcr.io/groundnote/groundnote:0.5.0
    ```
 
 2. Write the configuration. It holds no secrets. `workshop` is the name of your first scope, a separate
@@ -58,7 +58,7 @@ For a real installation use [Install with Docker](install-docker.md).
      -e GROUNDNOTE_DEV_MCP_TOKEN="$GN_MCP_TOKEN" -e GROUNDNOTE_DEV_APPROVAL_TOKEN="$GN_APPROVAL_TOKEN" \
      -e GROUNDNOTE_DEV_IDENTITY=you@example.org \
      -e GROUNDNOTE_SESSION_SECRET="$(openssl rand -hex 32)" -e GROUNDNOTE_OPS_TOKEN="$(openssl rand -hex 32)" \
-     ghcr.io/groundnote/groundnote:0.4.0
+     ghcr.io/groundnote/groundnote:0.5.0
    ```
 
    `GROUNDNOTE_DEV_ALLOW_NON_LOOPBACK` is needed because the server listens on all interfaces inside the container.
@@ -207,7 +207,7 @@ reasons[1]: mode
 
 ## Check
 
-- `curl -s localhost:8794/health` answers `{"ok":true,"service":"groundnote","instance":"local","version":"0.4.0"}`.
+- `curl -s localhost:8794/health` answers `{"ok":true,"service":"groundnote","instance":"local","version":"0.5.0"}`.
 - The search returns the rule with `"status": "confirmed"`, its quote, the speaker and the date (`date` is the day the rule was said). If `bundles` is empty,
   the rule is still waiting for approval, or the scope in the request is wrong.
 - `stages` in the search answer says stage `a` ran; stages `b` and `c` are `off` because the config leaves them off. See [FAQ](faq.md).
@@ -219,7 +219,7 @@ Remove the test instance completely. This deletes the data, backups and keys of 
 ```sh
 docker rm -f groundnote
 docker volume rm groundnote-data groundnote-backups groundnote-keys
-docker rmi ghcr.io/groundnote/groundnote:0.4.0
+docker rmi ghcr.io/groundnote/groundnote:0.5.0
 rm groundnote.json
 ```
 

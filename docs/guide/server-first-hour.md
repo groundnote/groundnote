@@ -146,7 +146,7 @@ Way back: `systemctl stop docker containerd`, `umount /var/lib/docker /var/lib/c
 
 ```sh
 mkdir -p /srv/groundnote && cd /srv/groundnote
-curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.4.0/image-digest.txt
+curl -fsSLO https://github.com/groundnote/groundnote/releases/download/v0.5.0/image-digest.txt
 docker pull "ghcr.io/groundnote/groundnote@$(cat image-digest.txt)"
 ```
 
@@ -356,7 +356,7 @@ node --version
 Expected: `v22.` and a minor version of 13 or more. Then:
 
 ```sh
-GN_VERSION=0.4.0              # the version of your service
+GN_VERSION=0.5.0              # the version of your service
 CLAUDE_VERSION=2.1.336        # the version of claude the units were checked with
 cd "$(mktemp -d)"
 for f in examples/systemd/groundnote-runner.service examples/systemd/groundnote-runner.timer \

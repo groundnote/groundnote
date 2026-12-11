@@ -6,21 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
 ### Breaking
 
 - `POST /ops/approval/:scope/standing-discard/sample` reads one page of the dry run per call (A-9955): the body takes
   `after`, the answer is `StandingSamplePage` `{scope, hit, seed, examined, matched, sample, next_after}` instead of
-  `StandingSampleAnswer`. The CLI `approval standing-discard sample` asks page after page and prints the same
-  `StandingSampleAnswer` as before. The draw is bottom-k by sha256 of seed and rule id, so a seed of 0.4.0 draws
-  another sample.
+  `StandingSampleAnswer`. A later page (`after` above 0) without `seed` is refused with `400 validation-failed`. The
+  CLI `approval standing-discard sample` asks page after page and prints the same `StandingSampleAnswer` as before.
+  The draw is bottom-k by sha256 of seed and rule id, so a seed of 0.4.0 draws another sample.
 
 ### Fixed
 
-- `approval standing-discard sample` no longer gets the container killed at about 2700 open proposals: in one
-  synchronous call the native memory of every page stayed until the call ended (measured: RSS 289 to 1423 MB over 14
-  pages); one page per call keeps it flat (457 to 461 MB). Measured in one process with a `setTimeout` pause between
-  the calls, not a chain of HTTP calls (`pnpm eval:standing-sample`). A later page without `seed` is now refused with
-  `400 validation-failed`.
+- `approval standing-discard sample` (D496) no longer gets the container killed at about 2700 open proposals, as 0.4.0
+  did in production with exit 137: in one synchronous call the native memory of every page stayed until the call ended
+  (measured: RSS 289 to 1423 MB over 14 pages); one page per call keeps it flat (457 to 461 MB). Measured in one
+  process with a `setTimeout` pause between the calls, not a chain of HTTP calls (`pnpm eval:standing-sample`).
 
 ## [0.4.0] - 2026-12-11
 
@@ -1166,7 +1167,8 @@ The first release. Groundnote is early: the API may still change.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
 
-[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/groundnote/groundnote/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/groundnote/groundnote/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/groundnote/groundnote/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/groundnote/groundnote/compare/v0.1.0...v0.2.0
