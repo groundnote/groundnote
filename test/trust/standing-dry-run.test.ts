@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
-import { DISCARD_COUNT_MAX } from "../../src/decision/policy/discard-match.js";
 import type { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
 import { TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger } from "../../src/log.js";
 import { standingDryRun, standingSamplePage } from "../../src/main.js";
-import { bottomK, type StandingSampleItem } from "../../src/trust/standing-discard.js";
+import { bottomK, DISCARD_COUNT_MAX, type StandingSampleItem } from "../../src/trust/standing-discard.js";
 import type { Head } from "../../src/decision/policy/duplicate-original.js";
 import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
 import { seed } from "../support/standing-discard.js";

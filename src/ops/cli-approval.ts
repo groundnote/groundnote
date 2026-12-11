@@ -3,8 +3,7 @@ import { SAMPLE_JUDGE_STALE_DAYS, SampleJudgeStatus } from "../contracts/sample-
 import { ScopeName } from "../domain/schemas.js";
 import { ApprovalRejudgeAnswer, ApprovalRerunAnswer, BrakeReleaseAnswer, BrakeReleaseRequest, type HeldDuplicates } from "../trust/rerun-schemas.js";
 import { DiscardApplyAnswer, DiscardFilter, DiscardPolicyList, DiscardPolicyPreview, DiscardPolicyState, DiscardRevokeRequest } from "../trust/discard-schemas.js";
-import { DISCARD_COUNT_MAX } from "../decision/policy/discard-match.js";
-import { bottomK, SAMPLE_DEFAULT, SAMPLE_MAX, STANDING_HITS, StandingDiscardList, StandingDiscardState, StandingSampleAnswer, StandingSamplePage, type StandingHit } from "../trust/standing-discard.js";
+import { bottomK, DISCARD_COUNT_MAX, SAMPLE_DEFAULT, SAMPLE_MAX, STANDING_HITS, StandingDiscardList, StandingDiscardState, StandingSampleAnswer, StandingSamplePage, type StandingHit } from "../trust/standing-discard.js";
 import { JSON_FLAG, one } from "./cli-args.js";
 import { callOps, type OpsHandler } from "./cli-grants.js";
 import { CommandError, CommandUsageError, emit, EXIT, visible } from "./cli-io.js";

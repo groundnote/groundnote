@@ -85,6 +85,13 @@ export interface StandingCount {
 /** The count of {@link StandingCount}, handed to the approval page by `src/main.ts`, which alone reaches the approval rerun (AT2c). */
 export type StandingDryRun = (db: Db, scope: string) => StandingCount;
 
+/**
+ * Candidates a count reads at most: a broader policy is refused, so a person never attests a count nobody computed.
+ * Here and not in `src/decision/policy/discard-match.ts`, because the CLI stops the sample's pages at it and must not
+ * reach the decision path (AT6).
+ */
+export const DISCARD_COUNT_MAX = 5000;
+
 /** Proposals one sample names at most. */
 export const SAMPLE_MAX = 100;
 
