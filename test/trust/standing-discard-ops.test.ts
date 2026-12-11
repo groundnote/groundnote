@@ -6,7 +6,9 @@ import { runCommand } from "../../src/ops/cli-run.js";
 import type { OpsDeps } from "../../src/ops/app.js";
 import { EXIT_NEEDS_TERMINAL } from "../../src/ops/cli-trust.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
+import { DISCARD_COUNT_MAX } from "../../src/decision/policy/discard-match.js";
 import type { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
+import { bottomK, type StandingSampleAnswer } from "../../src/trust/standing-discard.js";
 import { closeStores, NOW } from "../support/db.js";
 import { opsFixture, type OpsFixture } from "../support/ops.js";
 import { file, LINES, MANUAL, openMany, seed } from "../support/standing-discard.js";
@@ -273,10 +275,11 @@ describe("groundnote approval standing-discard sample (E-083)", () => {
     expect(first.sample.every((item) => item.volume_at !== null && item.exceptions[item.volume_at] === "volume")).toBe(true);
     const again = (await (await f.post(SAMPLE, { hit: "volume-any", limit: 5, seed: 7 })).json()) as { sample: { rule_id: string }[] };
     expect(again.sample.map((i) => i.rule_id)).toEqual(first.sample.map((i) => i.rule_id));
-    // Drawn over the whole stock: not simply the first five that match.
+    // Drawn over the whole stock: not simply the first five that match in reading order, but the five smallest keys.
     const all = (await (await f.post(SAMPLE, { hit: "volume-any", limit: 100, seed: 7 })).json()) as { sample: { rule_id: string }[] };
     expect(all.sample).toHaveLength(first.matched);
-    expect(first.sample.map((i) => i.rule_id)).not.toEqual(all.sample.slice(0, 5).map((i) => i.rule_id));
+    expect(first.sample.map((i) => i.rule_id)).toEqual(all.sample.slice(0, 5).map((i) => i.rule_id));
+    expect(first.sample.map((i) => i.rule_id)).not.toEqual(all.sample.map((i) => i.rule_id).sort().slice(0, 5));
     expect(tables(f)).toEqual(before);
     expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", limit: 0 }))).toEqual([400, "validation-failed"]);
     expect(await codeOf(await f.post(SAMPLE, { hit: "volume-any", limit: 101 }))).toEqual([400, "validation-failed"]);
@@ -296,5 +299,44 @@ describe("groundnote approval standing-discard sample (E-083)", () => {
     expect((JSON.parse(json.out()) as { seed: number; sample: unknown[] }).sample).toHaveLength(3);
     const bad = cli(f);
     expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "adopt"], bad.io, () => bad.ops)).toBe(EXIT.usage);
+  });
+
+  /** A host that answers `pages` pages of 200, one match each, and names seed 42 where the call carried none. */
+  function pagedHost(pages: number, bodies: { after: number; seed?: number; limit: number }[]): OpsCall {
+    return (_method, _target, body) => {
+      const request = body as { after: number; seed?: number; limit: number };
+      bodies.push(request);
+      const item = { rule_id: `acme-${String(request.after)}`, source_id: "mail:<x@example.org>", statement: "Die Muttern kommen aus dem Lager Nord.", exceptions: ["volume"], volume_at: 0 };
+      const next = request.after + 200 < pages * 200 ? request.after + 200 : null;
+      return Promise.resolve({ status: 200, body: { scope: "acme", hit: "volume-any", seed: request.seed ?? 42, examined: 200, matched: 1, sample: [item], next_after: next } });
+    };
+  }
+
+  it("asks page after page with the first page's seed and keeps the smallest keys of all (A-9955)", async () => {
+    const f = await setup();
+    const shell = cli(f);
+    const bodies: { after: number; seed?: number; limit: number }[] = [];
+    expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "volume-any", "--limit", "3", "--json"], shell.io, () => pagedHost(4, bodies))).toBe(EXIT.ok);
+    expect(bodies.map((b) => b.after)).toEqual([0, 200, 400, 600]);
+    expect(bodies[0]).not.toHaveProperty("seed");
+    expect(bodies.slice(1).every((b) => b.seed === 42 && b.limit === 3)).toBe(true);
+    const answer = JSON.parse(shell.out()) as StandingSampleAnswer;
+    expect(answer).toMatchObject({ scope: "acme", seed: 42, examined: 800, capped: false, matched: 4 });
+    const all = [0, 200, 400, 600].map((after) => ({ rule_id: `acme-${String(after)}`, source_id: "mail:<x@example.org>", statement: "Die Muttern kommen aus dem Lager Nord.", exceptions: ["volume"], volume_at: 0 }));
+    expect(answer.sample).toEqual(bottomK(all, 42, 3));
+  });
+
+  it("stops at DISCARD_COUNT_MAX and names the draw capped (A-9323)", async () => {
+    const f = await setup();
+    const shell = cli(f);
+    const bodies: { after: number; seed?: number; limit: number }[] = [];
+    expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "volume-any", "--seed", "5", "--json"], shell.io, () => pagedHost(100, bodies))).toBe(EXIT.ok);
+    expect(bodies).toHaveLength(DISCARD_COUNT_MAX / 200);
+    expect(bodies.every((b) => b.seed === 5 && b.limit === 30)).toBe(true);
+    expect(JSON.parse(shell.out()) as StandingSampleAnswer).toMatchObject({ seed: 5, examined: DISCARD_COUNT_MAX, capped: true, matched: DISCARD_COUNT_MAX / 200 });
+    // At the cap exactly with nothing left: not capped.
+    const last = cli(f);
+    expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "volume-any", "--json"], last.io, () => pagedHost(DISCARD_COUNT_MAX / 200, []))).toBe(EXIT.ok);
+    expect(JSON.parse(last.out()) as StandingSampleAnswer).toMatchObject({ examined: DISCARD_COUNT_MAX, capped: false });
   });
 });

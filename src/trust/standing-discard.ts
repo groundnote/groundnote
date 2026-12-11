@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import { dayBoundsInZone, todayIn } from "../domain/time.js";
@@ -87,12 +88,21 @@ export type StandingDryRun = (db: Db, scope: string) => StandingCount;
 /** Proposals one sample names at most. */
 export const SAMPLE_MAX = 100;
 
+/** Proposals one sample names without `limit`. */
+export const SAMPLE_DEFAULT = 30;
+
 /**
- * The body of `POST /ops/approval/:scope/standing-discard/sample` (E-083): the hit, how many, and the seed of the draw;
- * without a seed the service draws one and names it.
+ * The body of `POST /ops/approval/:scope/standing-discard/sample` (E-083, A-9955): the hit, how many, the seed of the
+ * draw and the page to read after (`next_after` of the page before, 0 for the first); without a seed the service draws
+ * one and names it, and the next page must carry it.
  */
 export const StandingSampleRequest = z
-  .object({ hit: z.enum(STANDING_HITS), limit: z.number().int().min(1).max(SAMPLE_MAX).default(30), seed: z.number().int().min(0).max(0xffffffff).optional() })
+  .object({
+    hit: z.enum(STANDING_HITS),
+    limit: z.number().int().min(1).max(SAMPLE_MAX).default(SAMPLE_DEFAULT),
+    seed: z.number().int().min(0).max(0xffffffff).optional(),
+    after: z.number().int().nonnegative().default(0),
+  })
   .strict();
 export type StandingSampleRequest = z.infer<typeof StandingSampleRequest>;
 
@@ -103,9 +113,43 @@ export const StandingSampleItem = z
 export type StandingSampleItem = z.infer<typeof StandingSampleItem>;
 
 /**
- * The answer of the sample: of the open proposals the dry run read (`examined`, at most `DISCARD_COUNT_MAX`; `capped`
- * where more remain unread), those an attestation of `hit` would discard now (`matched`, the population drawn from), and
- * `limit` of them drawn evenly with `seed`. Reads only, as the dry run.
+ * One page of the sample (A-9955): of the open proposals one page of the dry run read (`examined`), those an attestation
+ * of `hit` would discard now (`matched`), of them the `limit` with the smallest {@link sampleKey}, smallest first, and
+ * where the next page starts (`next_after`, null after the last). One page per call, so the memory and the time of a
+ * call do not grow with the stock; the CLI asks page after page and keeps the smallest keys of all.
+ */
+export const StandingSamplePage = z
+  .object({
+    scope: z.string(),
+    hit: z.enum(STANDING_HITS),
+    seed: z.number().int().nonnegative(),
+    examined: z.number().int().nonnegative(),
+    matched: z.number().int().nonnegative(),
+    sample: z.array(StandingSampleItem),
+    next_after: z.number().int().nonnegative().nullable(),
+  })
+  .strict();
+export type StandingSamplePage = z.infer<typeof StandingSamplePage>;
+
+/** The key of the bottom-k draw: sha256 of seed and rule id, so the draw of a seed does not depend on the page bounds. */
+export function sampleKey(seed: number, ruleId: string): string {
+  return createHash("sha256").update(`${String(seed)}:${ruleId}`).digest("hex");
+}
+
+/** The `limit` items with the smallest {@link sampleKey}, smallest first: the draw of one page and of all pages alike. */
+export function bottomK(items: readonly StandingSampleItem[], seed: number, limit: number): StandingSampleItem[] {
+  return items
+    .map((item) => ({ item, key: sampleKey(seed, item.rule_id) }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .slice(0, limit)
+    .map((entry) => entry.item);
+}
+
+/**
+ * The answer of the sample as the CLI puts it together from the pages: of the open proposals the dry run read
+ * (`examined`, at most `DISCARD_COUNT_MAX`; `capped` where more remain unread), those an attestation of `hit` would
+ * discard now (`matched`, the population drawn from), and `limit` of them drawn evenly with `seed`. Reads only, as the
+ * dry run.
  */
 export const StandingSampleAnswer = z
   .object({ scope: z.string(), hit: z.enum(STANDING_HITS), seed: z.number().int().nonnegative(), examined: z.number().int().nonnegative(), capped: z.boolean(), matched: z.number().int().nonnegative(), sample: z.array(StandingSampleItem) })

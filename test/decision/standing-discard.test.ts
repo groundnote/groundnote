@@ -20,7 +20,7 @@ import { DEFAULT_ENTITY_TYPES, GraphConfig } from "../../src/graph/config.js";
 import type { GraphWriteDeps } from "../../src/graph/deps.js";
 import { createEntity } from "../../src/graph/entities.js";
 import { jsonLogger } from "../../src/log.js";
-import { standingSample } from "../../src/main.js";
+import { standingSamplePage } from "../../src/main.js";
 import { judgeShown } from "../../src/quality/nutzen/verdicts.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import type { PolicyPerson } from "../../src/trust/discard.js";
@@ -758,7 +758,7 @@ describe("standing discard policy: volume at any place, attested apart (E-083, m
     expect(answer.held_duplicates.volume.excluded["commitment-due"]).toBe(1);
     expect(seen.has(due)).toBe(false);
     expect(seen.size).toBe(answer.would_discard_unattested["volume-any"]);
-    const sample = standingSample(s.db, s.name, () => ({ ...reading, release: undefined, absorb: absorbCorroborating, agentEmails: new Set<string>() }), { hit: "volume-any", limit: 100, seed: 1 });
+    const sample = standingSamplePage(s.db, s.name, () => ({ ...reading, release: undefined, absorb: absorbCorroborating, agentEmails: new Set<string>() }), { hit: "volume-any", limit: 100, seed: 1, after: 0 });
     expect(sample.matched).toBe(seen.size);
     expect(sample.sample.map((item) => item.rule_id)).not.toContain(due);
   });
@@ -770,7 +770,7 @@ describe("standing discard policy: volume at any place, attested apart (E-083, m
     const follow = () => ({ ...reading, approval: autonomous, release: undefined, absorb: absorbCorroborating, agentEmails: new Set<string>() });
     const tables = (): unknown => s.db.prepare("SELECT (SELECT count(*) FROM decision) AS decisions, (SELECT count(*) FROM rule_version) AS versions, (SELECT count(*) FROM approval_rerun) AS runs").get();
     const before = tables();
-    expect(standingSample(s.db, s.name, follow, { hit: "volume-any", limit: 30, seed: 1 }).examined).toBe(1);
+    expect(standingSamplePage(s.db, s.name, follow, { hit: "volume-any", limit: 30, seed: 1, after: 0 }).examined).toBe(1);
     expect(tables()).toEqual(before);
     expect(status(s.db, id)).toBe("proposed");
     // The control: a real run in that mode adopts the same proposal, so a sample that ran it would have shown.

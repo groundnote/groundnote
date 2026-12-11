@@ -18,7 +18,7 @@ import type { SampleJudgeStatus } from "../contracts/sample-judge.js";
 import type { DraftOutcome, PolicyOutcome, PolicyPerson, PreviewOutcome } from "../trust/discard.js";
 import { discardPolicies } from "../trust/discard.js";
 import { DiscardApplyRequest, DiscardAttestRequest, DiscardFilter, DiscardRevokeRequest, type DiscardApplyAnswer, type DiscardPolicyState } from "../trust/discard-schemas.js";
-import { DISCARD_DAILY_LIMIT, discardRejectionsToday, rejectedBehindFallen, standingDiscardsByDay, standingPolicies, StandingAttestRequest, StandingRevokeRequest, StandingSampleRequest, type StandingDiscardList, type StandingSampleAnswer, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
+import { DISCARD_DAILY_LIMIT, discardRejectionsToday, rejectedBehindFallen, standingDiscardsByDay, standingPolicies, StandingAttestRequest, StandingRevokeRequest, StandingSampleRequest, type StandingDiscardList, type StandingSamplePage, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { ruleRef, scopeOfRuleId } from "../domain/ids.js";
 import { RuleId } from "../domain/schemas.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
@@ -159,8 +159,8 @@ export interface StandingOps {
   /** The one entry every person channel calls (`attestStandingDiscard`), with the right to decide read at the call (P-10574). */
   attest: (db: Db, scope: string, person: PolicyPerson, request: { scope: string; hits: readonly StandingHit[] }) => StandingPolicyOutcome;
   revoke: (db: Db, person: PolicyPerson, id: number) => StandingPolicyOutcome;
-  /** The proposals an attestation of one hit would discard now, drawn over the dry run (E-083); stores nothing. */
-  sample: (db: Db, scope: string, request: StandingSampleRequest) => StandingSampleAnswer;
+  /** One page of the proposals an attestation of one hit would discard now, drawn over the dry run (E-083, A-9955); stores nothing. */
+  sample: (db: Db, scope: string, request: StandingSampleRequest) => StandingSamplePage;
 }
 
 /** The writers and readers of the discard policy behind `/ops/approval/:scope/discard-policies` (D465). */

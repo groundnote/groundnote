@@ -17,7 +17,7 @@ import { heldByBound, type Head } from "./decision/policy/duplicate-original.js"
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
 import type { Classification } from "./decision/policy/classify.js";
 import { DISCARD_COUNT_MAX } from "./decision/policy/discard-match.js";
-import { STANDING_HITS, type StandingCount, type StandingDryRun, type StandingHit, type StandingSampleAnswer, type StandingSampleItem, type StandingSampleRequest } from "./trust/standing-discard.js";
+import { bottomK, STANDING_HITS, type StandingCount, type StandingDryRun, type StandingHit, type StandingSampleItem, type StandingSamplePage, type StandingSampleRequest } from "./trust/standing-discard.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
 import { supportAskCost } from "./extraction/support.js";
 import { spentByGrantThisMonthUsd } from "./search/rerank/budget.js";
@@ -224,53 +224,27 @@ export function standingOps(wiring: DiscardWiring): StandingOps {
       return attestStandingDiscard(db, scope, person, request, { now, decides: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, now, wiring.agentEmails) });
     },
     revoke: (db, person, id) => revokeStandingDiscard(db, person, id, wiring.follow().now),
-    sample: (db, scope, request) => standingSample(db, scope, wiring.follow, request),
-  };
-}
-
-/** A small seeded generator (mulberry32): the same seed draws the same sample, so an agent's check can be repeated. */
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 0x1_0000_0000;
+    sample: (db, scope, request) => standingSamplePage(db, scope, wiring.follow, request),
   };
 }
 
 /**
- * The sample an agent checks before a person attests a hit (E-083, F-157): every page of the approval rerun's dry run,
- * so it reads the predicate that will discard, each proposal an attestation of `hit` would discard now kept in a
- * reservoir of `limit` drawn with `seed`, evenly over what it read rather than the first ones. Stores nothing. Read
- * synchronously, so stopped once `countMax` open proposals were read (`DISCARD_COUNT_MAX`, as the page's count, A-9323);
- * `capped` then says the draw covers only that part of the stock.
+ * One page of the sample an agent checks before a person attests a hit (E-083, F-157, A-9955): one page of the approval
+ * rerun's dry run after `request.after`, so it reads the predicate that will discard, and of the proposals an attestation
+ * of `hit` would discard now the `limit` with the smallest key of `seed` (bottom-k). Stores nothing and keeps nothing
+ * between calls. In v0.4.0 one call read every page synchronously and the host's memory grew with each page until the
+ * container was killed at about 2700 open proposals; the CLI now asks page after page and stops at `DISCARD_COUNT_MAX`.
  */
-export function standingSample(db: Db, scope: string, follow: () => TrustRerunContext, request: StandingSampleRequest, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingSampleAnswer {
+export function standingSamplePage(db: Db, scope: string, follow: () => TrustRerunContext, request: StandingSampleRequest, run: typeof rerunApproval = rerunApproval): StandingSamplePage {
   const seed = request.seed ?? randomInt(0, 0xffffffff);
-  const draw = seeded(seed);
-  const sample: StandingSampleItem[] = [];
-  let matched = 0;
-  let examined = 0;
+  const matches: StandingSampleItem[] = [];
   const onUnattested = (row: Head, classification: Classification, hits: readonly StandingHit[]): void => {
     if (!hits.includes(request.hit)) return;
-    matched += 1;
     const at = classification.exceptions.indexOf("volume");
-    const item = { rule_id: row.rule_id, source_id: row.source_id, statement: row.statement, exceptions: [...classification.exceptions], volume_at: at < 0 ? null : at };
-    if (sample.length < request.limit) sample.push(item);
-    else {
-      const slot = Math.floor(draw() * matched);
-      if (slot < request.limit) sample[slot] = item;
-    }
+    matches.push({ rule_id: row.rule_id, source_id: row.source_id, statement: row.statement, exceptions: [...classification.exceptions], volume_at: at < 0 ? null : at });
   };
-  for (let after: number | null = 0; after !== null; ) {
-    if (examined >= countMax) return { scope, hit: request.hit, seed, examined, capped: true, matched, sample };
-    const page = run(db, scope, { ...follow(), onUnattested }, { after, dryRun: true, startedBy: "ops" });
-    examined += page.examined;
-    after = page.next_after;
-  }
-  return { scope, hit: request.hit, seed, examined, capped: false, matched, sample };
+  const page = run(db, scope, { ...follow(), onUnattested }, { after: request.after, dryRun: true, startedBy: "ops" });
+  return { scope, hit: request.hit, seed, examined: page.examined, matched: matches.length, sample: bottomK(matches, seed, request.limit), next_after: page.next_after };
 }
 
 /**
