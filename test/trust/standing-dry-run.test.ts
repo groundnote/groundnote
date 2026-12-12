@@ -59,8 +59,9 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
   });
 
   // In one synchronous run the native memory of every page stayed until the run ended, and the container was killed at
-  // about 2700 open proposals (P-13386, as the sample in D496): between two pages the event loop has to turn.
-  it("turns the event loop between two pages, so the count is no single synchronous run (P-13386)", async () => {
+  // about 2700 open proposals (P-13386, as the sample in D496): between every two pages the event loop has to turn, so
+  // each page queues a callback of the next turn, and a single yield for the whole run stays red.
+  it("turns the event loop between every two pages, so the count is no single synchronous run (P-13386, D497)", async () => {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
@@ -69,12 +70,12 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
     const page = endless(calls);
     const counted: typeof rerunApproval = (db, scope, context, request) => {
       order.push(`page ${String(request.after)}`);
+      setImmediate(() => order.push("turn"));
       return page(db, scope, context, request);
     };
-    setImmediate(() => order.push("turn"));
     const count = await standingDryRun(follow, 3 * TRUST_RERUN_LIMIT, counted)(stores.scopes.open("acme"), "acme");
     expect(count).toEqual({ hits: { volume: 3 }, examined: 3 * TRUST_RERUN_LIMIT, capped: true });
-    expect(order).toEqual(["page 0", "turn", `page ${String(TRUST_RERUN_LIMIT)}`, `page ${String(2 * TRUST_RERUN_LIMIT)}`]);
+    expect(order).toEqual(["page 0", "turn", `page ${String(TRUST_RERUN_LIMIT)}`, "turn", `page ${String(2 * TRUST_RERUN_LIMIT)}`]);
   });
 
   it("the sample reads one page per call and names the page's matches and where the next starts (A-9955)", () => {

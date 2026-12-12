@@ -1274,9 +1274,9 @@ scope, the shared daily limit, the journal per hit and the original named with e
    as „at least“. The dry run is a POST with CSRF, as `/approval/auto`, so another site cannot start it in a person's
    session (A-9288), and only the right `decide` in the scope runs it and sees the button (else 403 as the page's other
    decide paths, before any dry run): only a person who decides may attest (P-10574). The count reads its pages one after
-   the other and lets the event loop turn between two pages (P-13386): up to 0.5.0 it read them in one synchronous run,
-   the native memory of every page stayed until the run ended and the container was killed at about 2700 open
-   proposals, as the sample was in 0.4.0 (D496). **Accepted limit:** the count takes 10.4 to 12.2 s at 5000 read
+   the other and lets the event loop turn between two pages (P-13386, D497): up to 0.5.0 it read them in one
+   synchronous run, the native memory of every page stayed until the run ended and the container was killed at about
+   2700 open proposals, as the sample was in 0.4.0 (D496). **Accepted limit:** the count takes 10.4 to 12.2 s at 5000 read
    (measured on 6005 open proposals), and each page holds the service for its own time; a person who decides can start
    it only by their own requests, under `requests_per_minute`, and may reject anyway.
    Refused: no hit (`400 no-hits`), an agent's or a service grant

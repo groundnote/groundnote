@@ -18,7 +18,7 @@ import { mailRequest } from "../../test/domain/sources-fixtures.js";
 import { validConfig } from "../../test/support/config.js";
 import { closeStores, NOW, openStores, tempDir } from "../../test/support/db.js";
 
-const { values } = parseArgs({ args: process.argv.slice(2).filter((a) => a !== "--"), options: { sources: { type: "string", default: "45" }, "per-source": { type: "string", default: "60" }, "no-yield": { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false } } });
+const { values } = parseArgs({ args: process.argv.slice(2).filter((a) => a !== "--"), options: { sources: { type: "string", default: "45" }, "per-source": { type: "string", default: "60" }, "no-yield": { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, "no-gc": { type: "boolean", default: false } } });
 const SOURCES = Number(values.sources);
 const PER = Number(values["per-source"]);
 const SETTINGS = searchSettings(parseConfig(validConfig()));
@@ -81,7 +81,8 @@ stock(db);
 const follow = () => ({ now: NOW, search: SETTINGS, approval: AUTONOMOUS, feeders: [], release: undefined, log, absorb: absorbCorroborating, agentEmails: new Set<string>() });
 const mb = (n: number): number => Math.round(n / 1048576);
 function measure(page: number, examined: number): void {
-  gc?.();
+  // Without the forced collection the RSS shows what a host sees, where V8 collects on its own schedule (P-13386).
+  if (!values["no-gc"]) gc?.();
   const m = process.memoryUsage();
   const line = { page, examined, heapUsed: mb(m.heapUsed), heapTotal: mb(m.heapTotal), external: mb(m.external), rss: mb(m.rss), maxRss: Math.round(process.resourceUsage().maxRSS / 1024) };
   process.stdout.write(`${JSON.stringify(line)}\n`);

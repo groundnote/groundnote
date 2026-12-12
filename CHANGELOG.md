@@ -11,9 +11,9 @@ All notable changes to this project are documented here. The format follows
 - The approval page's „Standing policy: compute its dry run“ (`POST /approval/discard-policies/standing`, D480 S6) no
   longer gets the container killed at about 2700 open proposals: like the sample in 0.4.0, it read every page of the
   dry run in one synchronous run, and the native memory of every page stayed until the run ended (measured: RSS 380 to
-  1669 MB over 14 pages). It now lets the event loop turn between two pages, which keeps it flat (339 to 478 MB) and
-  serves other requests in between; the count and its lower bound at 5000 read are the same (P-13386,
-  `pnpm eval:standing-sample -- --dry-run`).
+  1669 MB over 14 pages, `gc()` forced before each page). It now lets the event loop turn between every two pages and
+  serves other requests in between: 339 to 478 MB with `gc()` forced, 319 to 667 MB without (326 to 1783 MB before).
+  The count and its lower bound at 5000 read are the same (P-13386, D497, `pnpm eval:standing-sample -- --dry-run`).
 
 ## [0.5.0] - 2026-12-11
 

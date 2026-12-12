@@ -252,7 +252,7 @@ export function standingSamplePage(db: Db, scope: string, follow: () => TrustRer
  * rerun, page by page, so it is the number of the CLI and of what goes; stopped once `countMax` open proposals were read
  * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound. The event loop
  * turns between two pages (P-13386): read in one synchronous run as up to 0.5.0, the native memory of every page stayed
- * until the run ended and the container was killed at about 2700 open proposals, as the sample was in 0.4.0 (D496).
+ * until the run ended and the container was killed at about 2700 open proposals, as the sample was in 0.4.0 (D496, D497).
  */
 export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingDryRun {
   return async (db, scope) => {
