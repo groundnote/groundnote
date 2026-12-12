@@ -7,11 +7,12 @@ The working list with files, constraints and open questions is
 [docs/architecture.md §15](docs/architecture.md#15-next-slices). Search proposals backed by
 measurements are in [docs/roadmap.md](docs/roadmap.md).
 
-## Now: 0.5.0
+## Now: 0.5.1
 
-The fifth release, which draws the sample of the standing discard policy one page per call; 0.4.0 brought that policy,
-which a person attests per scope, and the runner installed from the release image. What each release contains is in
-the [changelog](CHANGELOG.md); the steps are in [docs/releasing.md](docs/releasing.md).
+A patch release, which lets the event loop turn between the pages of the standing discard policy's dry run on the
+approval page, so it no longer holds memory and the server in one synchronous run, as 0.5.0 did for the sample; 0.4.0 brought that policy, which a person attests per scope, and the runner
+installed from the release image. What each release contains is in the [changelog](CHANGELOG.md); the steps are in
+[docs/releasing.md](docs/releasing.md).
 
 Groundnote is early, and the API may still change.
 

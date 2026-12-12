@@ -1,6 +1,6 @@
 {
   "name": "groundnote",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Self-hosted MCP server that keeps rules from meetings and mails with source, date and validity.",
   "license": "Apache-2.0",
   "author": "Ruben Sylvester",
