@@ -320,7 +320,8 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     return send(c, fallenRulesPage(viewer(caller, deps), scope, original, behind, page, statementsOf(db, [original, ...behind.rejected])));
   });
 
-  // The attestation's dry run reads up to DISCARD_COUNT_MAX open proposals, synchronously (10 to 12 s measured at 5000).
+  // The attestation's dry run reads up to DISCARD_COUNT_MAX open proposals (10 to 12 s measured at 5000), page by page with
+  // a turn of the event loop between two pages, so its memory stays flat and other requests are served (P-13386).
   // A POST with CSRF, as `/approval/auto`: a GET would let another site start it in a decider's session (A-9288). Only
   // the right `decide` runs it, since only a person who decides may attest (P-10574); one refused runs none.
   app.post(STANDING_PATH, async (c) => {
@@ -333,7 +334,7 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     const active = standingPolicies(db).some((p) => p.revoked_at === null);
     logAccess([db], { caller, operation: "decide", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
     if (active) throw new ApiError(409, "already-active");
-    return send(c, standingAttestPage(viewer(caller, deps), scope, deps.standingDryRun(db, scope)));
+    return send(c, standingAttestPage(viewer(caller, deps), scope, await deps.standingDryRun(db, scope)));
   });
 
   app.get(`${DISCARD_PAGE_PATH}/:id`, (c) => {

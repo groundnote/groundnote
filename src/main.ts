@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { agentEmailsOf } from "./config/file.js";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
@@ -249,14 +250,17 @@ export function standingSamplePage(db: Db, scope: string, follow: () => TrustRer
 /**
  * The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6): the dry run of the approval
  * rerun, page by page, so it is the number of the CLI and of what goes; stopped once `countMax` open proposals were read
- * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound.
+ * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound. The event loop
+ * turns between two pages (P-13386): read in one synchronous run as up to 0.5.0, the native memory of every page stayed
+ * until the run ended and the container was killed at about 2700 open proposals, as the sample was in 0.4.0 (D496, D497).
  */
 export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingDryRun {
-  return (db, scope) => {
+  return async (db, scope) => {
     const hits: StandingCount["hits"] = {};
     let examined = 0;
     for (let after: number | null = 0; after !== null; ) {
       if (examined >= countMax) return { hits, examined, capped: true };
+      if (after > 0) await nextTurn();
       const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
       examined += page.examined;
       for (const counts of [page.would_discard_unattested, page.would_discard]) {

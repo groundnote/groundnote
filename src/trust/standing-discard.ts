@@ -82,8 +82,11 @@ export interface StandingCount {
   capped: boolean;
 }
 
-/** The count of {@link StandingCount}, handed to the approval page by `src/main.ts`, which alone reaches the approval rerun (AT2c). */
-export type StandingDryRun = (db: Db, scope: string) => StandingCount;
+/**
+ * The count of {@link StandingCount}, handed to the approval page by `src/main.ts`, which alone reaches the approval rerun
+ * (AT2c); asynchronous, so the event loop turns between two pages of the rerun (P-13386).
+ */
+export type StandingDryRun = (db: Db, scope: string) => Promise<StandingCount>;
 
 /**
  * Candidates a count reads at most: a broader policy is refused, so a person never attests a count nobody computed.
