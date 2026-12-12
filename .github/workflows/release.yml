@@ -6,8 +6,9 @@ name: Release image
 # provenance attestation of its index digest (skipped only on a private repository, then
 # marked by attestation.txt), then creates the
 # GitHub Release with the notes from CHANGELOG.md and the image index digest,
-# which it also attaches as image-digest.txt, and last publishes the npm package with
-# provenance. See docs/releasing.md.
+# which it also attaches as image-digest.txt. It packs and checks the npm package in every
+# release, and last publishes it with provenance only when the repository variable
+# NPM_PUBLISH is true. See docs/releasing.md.
 # Publishes only for version tags (v*); a manual run must select a tag as ref, a
 # branch run is skipped.
 on:
@@ -197,7 +198,8 @@ jobs:
   # The CLI and both runners as the npm package `groundnote`, so a server installs them without a checkout
   # (docs/releasing.md, npm package). Three jobs: npm-pack packs from the lockfile and fixes the sha256 before anything
   # outside the lockfile runs; npm-check installs that tarball, whose fresh resolution runs lifecycle scripts of
-  # dependencies, without any right; npm publishes the tarball with that sha256 and runs nothing.
+  # dependencies, without any right; npm publishes the tarball with that sha256 and runs nothing, and only when
+  # NPM_PUBLISH is true.
   npm-pack:
     name: pack npm package
     needs: verify
@@ -271,8 +273,12 @@ jobs:
   npm:
     name: publish npm package
     needs: [npm-pack, npm-check, github-release]
-    # NPM_TOKEN is a secret of this environment, so only an approved run for a v* tag can read it; the run asks for
-    # approval a second time here.
+    # Releases go out without the npm package since 2026-12-08: the image on ghcr.io is the way to install, and nobody
+    # uses the package yet. Without the repository variable NPM_PUBLISH set to true the job is skipped before any runner
+    # gets it, so the run no longer waits for a second approval that nobody gives (docs/releasing.md, npm package).
+    if: vars.NPM_PUBLISH == 'true'
+    # NPM_TOKEN is a secret of this environment, so only an approved run for a v* tag can read it; with NPM_PUBLISH set,
+    # the run asks for approval a second time here.
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 5

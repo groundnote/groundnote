@@ -107,7 +107,8 @@ holds the image and the release page until a maintainer approves the run.
    `private`, attests the build provenance of the image index digest
    ([`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)).
    Then it creates the GitHub Release with the notes from the changelog; last, the job `npm` publishes the npm
-   package ([npm package](#npm-package)). The release names the
+   package, but only when the repository variable `NPM_PUBLISH` is `true`; without it the job is skipped
+   ([npm package](#npm-package)). The release names the
    image index digest of the push in its notes and attaches it as `image-digest.txt` (one line
    `sha256:<64 hex>`), the value `groundnote sealed manifest verify --expect` compares
    (architecture.md §16.16, b6). A release without attestation also gets `attestation.txt`.
@@ -116,8 +117,9 @@ holds the image and the release page until a maintainer approves the run.
    attestation. If the attestation fails, an image without attestation stays under these tags and
    there is no release. Only a digest from a release counts; never take one from a tag.
 
-   After the release, the run waits a second time for approval of the `release` environment: the
-   job `npm` reads the secret `NPM_TOKEN` of that environment. Approve it as well.
+   With `NPM_PUBLISH` set to `true`, the run waits a second time for approval of the `release`
+   environment after the release: the job `npm` reads the secret `NPM_TOKEN` of that environment.
+   Approve it as well. Without the variable there is no second approval.
 6. For the first release only, set the package to public in the organisation's Packages →
    Package settings. Until then `docker pull` needs a login and the MCP Registry cannot read the
    image label. If "Public" is disabled in the dialog, the organisation does not allow public
@@ -134,8 +136,8 @@ holds the image and the release page until a maintainer approves the run.
    a table `Assets` with `image-digest.txt` (and `attestation.txt` on a release without
    attestation). An error such as `no attestations found for release vX.Y.Z` means the release is
    not immutable: check step 2. Then check the digest as described in
-   [Checking the image digest](#checking-the-image-digest), and the npm package as described in
-   [npm package](#npm-package).
+   [Checking the image digest](#checking-the-image-digest), and, if the run published it, the npm
+   package as described in [npm package](#npm-package).
 
 8. Publish the new version to the MCP Registry:
 
@@ -176,6 +178,13 @@ it, never a dependency field (`PUBLISH_CONFIG_WHITELIST` in pnpm 11.10). pnpm re
 in `pnpm-lock.yaml`, so the Docker build copies the file as well. A server whose search uses stage b runs the Docker
 image; without the package, stage b reports `package @huggingface/transformers not installed` and search answers from
 stage a.
+
+**Not published for now.** Since 2026-12-08 releases go out without the npm package: the image on `ghcr.io` is the
+way to install ([examples/runner](../examples/runner/README.md)), and nobody uses the package yet. The job `npm` of
+`release.yml` runs only when the repository variable `NPM_PUBLISH` (**Settings → Secrets and variables → Actions →
+Variables**) is `true`; unset, it is skipped before a runner gets it and asks for no approval. `npm-pack` and
+`npm-check` still run in every release, so the package stays checked. No release has published the package yet: to
+publish it, follow the steps below, then set the variable. To stop publishing again, delete the variable.
 
 **Before the first release** (once):
 
@@ -219,7 +228,8 @@ or published:
   with exit 0. That install
   resolves the dependencies afresh and runs their lifecycle scripts, so this job has no rights beyond reading the
   repository.
-- `npm` (after `create GitHub Release` and `npm-check`, with the second approval) is the only job with
+- `npm` (after `create GitHub Release` and `npm-check`, only with `NPM_PUBLISH` set to `true`, then with the second
+  approval) is the only job with
   `id-token: write` and `NPM_TOKEN`. It downloads the artifact, compares its sha256 with the one from `npm-pack` and
   publishes exactly that tarball with `npm publish --provenance --access public --ignore-scripts`; it installs and
   runs nothing of the package. A pre-release (`vX.Y.Z-rc.1`) goes under the dist-tag `next`, every other version
@@ -373,7 +383,7 @@ The workflows are in [`.github/workflows/`](../.github/workflows/):
 | `codeql.yml`    | pull request, push to `main`, weekly | CodeQL for JavaScript/TypeScript                                                                           |
 | `scorecard.yml` | push to `main`, weekly               | OpenSSF Scorecard, results in code scanning                                                                |
 | `mutation.yml`  | weekly, manual                       | mutation testing with Stryker                                                                              |
-| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance |
+| `release.yml`   | `v*` tag                             | tagged commit on `main` with a green `ci`, version check, image with SBOM and provenance, attested digest unless private, GitHub Release with `image-digest.txt`, npm package with provenance only with `NPM_PUBLISH` |
 
 A new push to a pull request cancels the older runs of `ci.yml`, `dco.yml` and `codeql.yml` for it. Which files count as
 documents is listed at the job `changes` in `ci.yml`: Markdown under `docs/` without the ones a test reads, the
