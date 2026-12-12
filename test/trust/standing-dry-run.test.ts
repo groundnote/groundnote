@@ -46,16 +46,35 @@ function endless(calls: { after: number }[], row?: Head): typeof rerunApproval {
 }
 
 describe("the standing count before an attestation (D480 S6, A-9319)", () => {
-  it("stops at DISCARD_COUNT_MAX by default and names the count a lower bound", () => {
+  it("stops at DISCARD_COUNT_MAX by default and names the count a lower bound", async () => {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
     const calls: { after: number }[] = [];
-    const count = standingDryRun(follow, undefined, endless(calls))(stores.scopes.open("acme"), "acme");
+    const count = await standingDryRun(follow, undefined, endless(calls))(stores.scopes.open("acme"), "acme");
     expect(DISCARD_COUNT_MAX).toBe(5000);
     expect(count).toEqual({ hits: { volume: DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT }, examined: DISCARD_COUNT_MAX, capped: true });
     expect(calls).toHaveLength(DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT);
     expect(calls.at(-1)?.after).toBe(DISCARD_COUNT_MAX - TRUST_RERUN_LIMIT);
+  });
+
+  // In one synchronous run the native memory of every page stayed until the run ended, and the container was killed at
+  // about 2700 open proposals (P-13386, as the sample in D496): between two pages the event loop has to turn.
+  it("turns the event loop between two pages, so the count is no single synchronous run (P-13386)", async () => {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const order: string[] = [];
+    const calls: { after: number }[] = [];
+    const page = endless(calls);
+    const counted: typeof rerunApproval = (db, scope, context, request) => {
+      order.push(`page ${String(request.after)}`);
+      return page(db, scope, context, request);
+    };
+    setImmediate(() => order.push("turn"));
+    const count = await standingDryRun(follow, 3 * TRUST_RERUN_LIMIT, counted)(stores.scopes.open("acme"), "acme");
+    expect(count).toEqual({ hits: { volume: 3 }, examined: 3 * TRUST_RERUN_LIMIT, capped: true });
+    expect(order).toEqual(["page 0", "turn", `page ${String(TRUST_RERUN_LIMIT)}`, `page ${String(2 * TRUST_RERUN_LIMIT)}`]);
   });
 
   it("the sample reads one page per call and names the page's matches and where the next starts (A-9955)", () => {
