@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
+### Changed
+
+- Releases still go out without the npm package, as 0.3.0 to 0.5.0 did: `release.yml` runs its job `npm` only when the
+  repository variable `NPM_PUBLISH` is `true` (#572), so the run no longer waits for an approval nobody gives. Install
+  the runners from the release image ([runner README, Installation](examples/runner/README.md#installation)).
+
 ### Fixed
 
 - The approval page's „Standing policy: compute its dry run“ (`POST /approval/discard-policies/standing`, D480 S6) no
@@ -13,7 +21,11 @@ All notable changes to this project are documented here. The format follows
   dry run in one synchronous run, and the native memory of every page stayed until the run ended (measured: RSS 380 to
   1669 MB over 14 pages, `gc()` forced before each page). It now lets the event loop turn between every two pages and
   serves other requests in between: 339 to 478 MB with `gc()` forced, 319 to 667 MB without (326 to 1783 MB before).
-  The count and its lower bound at 5000 read are the same (P-13386, D497, `pnpm eval:standing-sample -- --dry-run`).
+  The count and its lower bound at 5000 read are the same (#574, P-13386, D497,
+  `pnpm eval:standing-sample -- --dry-run`).
+- AM14 of the [threat model](docs/security/threat-model.md) no longer says that `volume-any` was accepted for the scope
+  `sylvester-ug`: only `volume` was confirmed there; `volume-any` stays a conditionally accepted risk (E-083) that a
+  person attests per scope (#573).
 
 ## [0.5.0] - 2026-12-11
 
@@ -1176,7 +1188,8 @@ The first release. Groundnote is early: the API may still change.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
 
-[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/groundnote/groundnote/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/groundnote/groundnote/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/groundnote/groundnote/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/groundnote/groundnote/compare/v0.2.0...v0.3.0
