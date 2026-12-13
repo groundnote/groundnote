@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format follows
   run per scope; the count is kept for 15 minutes and dropped by an attestation or revocation. The CLI's paged dry run
   is unchanged (#576, D498).
 
+### Changed
+
+- Searches of the lexical index and of duplicate candidates prepare their SQL once per connection instead of once per
+  search; the standing dry run reads 2700 open proposals in 9.7 instead of 12.4 s and 5000 in 18.2 instead of 19.5 s,
+  with the same count (#576, D498, stock of `pnpm eval:standing-sample`, one run each).
+
 ## [0.5.1] - 2026-12-12
 
 ### Changed

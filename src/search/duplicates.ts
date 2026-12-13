@@ -1,3 +1,4 @@
+import type { Statement } from "better-sqlite3";
 import type { Db } from "../db/connection.js";
 import { redactedIds } from "../domain/redacted.js";
 import { todayIn } from "../domain/time.js";
@@ -36,9 +37,18 @@ function maxOrNull(a: number | null, b: number | null): number | null {
   return Math.max(a, b);
 }
 
+/** Prepared once per connection: `expired` runs for every candidate of every duplicate search (#576). */
+const expiredStatements = new WeakMap<Db, Statement>();
+
 /** An expired proposal (D393) left the queues: it is no repeat a new proposal of the same quote would contradict. */
 function expired(db: Db, row: VersionRow): boolean {
-  return row.status === "proposed" && db.prepare("SELECT 1 FROM expired_proposal WHERE rule_id = ? AND version = ?").get(row.rule_id, row.version) !== undefined;
+  if (row.status !== "proposed") return false;
+  let statement = expiredStatements.get(db);
+  if (statement === undefined) {
+    statement = db.prepare("SELECT 1 FROM expired_proposal WHERE rule_id = ? AND version = ?");
+    expiredStatements.set(db, statement);
+  }
+  return statement.get(row.rule_id, row.version) !== undefined;
 }
 
 /**
