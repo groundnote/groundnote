@@ -8,6 +8,12 @@ import { EXIT_NEEDS_TERMINAL } from "../../src/ops/cli-trust.js";
 import { DEFAULT_OPTIONS } from "../../src/search/lexical/options.js";
 import type { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
 import { bottomK, DISCARD_COUNT_MAX, type StandingSampleAnswer } from "../../src/trust/standing-discard.js";
+import { parseConfig } from "../../src/config/file.js";
+import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
+import { searchSettings } from "../../src/domain/rules.js";
+import { jsonLogger } from "../../src/log.js";
+import { standingOps } from "../../src/main.js";
+import { validConfig } from "../support/config.js";
 import { closeStores, NOW } from "../support/db.js";
 import { opsFixture, type OpsFixture } from "../support/ops.js";
 import { file, LINES, MANUAL, openMany, seed } from "../support/standing-discard.js";
@@ -341,5 +347,37 @@ describe("groundnote approval standing-discard sample (E-083)", () => {
     const last = cli(f);
     expect(await runCommand(["approval", "standing-discard", "sample", "acme", "--hit", "volume-any", "--json"], last.io, () => pagedHost(DISCARD_COUNT_MAX / 200, []))).toBe(EXIT.ok);
     expect(JSON.parse(last.out()) as StandingSampleAnswer).toMatchObject({ examined: DISCARD_COUNT_MAX, capped: false });
+  });
+});
+
+// The page's dry run of a scope goes with each standing attestation or revocation written over ops (D498, review R3 of
+// #577), as with those of the page; a refused one leaves it.
+describe("standingOps: the page's dry run is dropped after each write, not after a refusal (D498)", () => {
+  it("calls forget with the scope after an attestation and a revocation that were written, never after a refused one", () => {
+    const f = opsFixture();
+    fixtures.push(f);
+    f.stores.scopes.create("acme");
+    const db = f.stores.scopes.open("acme");
+    const grant = f.stores.ops.createGrant({ kind: "person", auth: "email", identity: "anna@example.org", scopes: ["acme"], rights: ["read", "decide"], label: null });
+    const forgotten: string[] = [];
+    const ops = standingOps(
+      { follow: () => ({ now: NOW, search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger(() => undefined), absorb: absorbCorroborating, agentEmails: new Set() }), lexical: DEFAULT_OPTIONS, approval: undefined, ops: f.stores.ops, agentEmails: new Set() },
+      (scope) => {
+        forgotten.push(scope);
+      },
+    );
+    const person = { grantId: grant.id, identity: "anna@example.org", agentEmails: new Set<string>(), via: "cli" as const };
+    const mismatch = ops.attest(db, "acme", person, { scope: "beta", hits: ["duplicate"] });
+    expect(mismatch.ok).toBe(false);
+    expect(forgotten).toEqual([]);
+    const attested = ops.attest(db, "acme", person, { scope: "acme", hits: ["duplicate"] });
+    if (!attested.ok) throw new Error(attested.error.code);
+    expect(forgotten).toEqual(["acme"]);
+    expect(ops.revoke(db, "acme", person, 77).ok).toBe(false);
+    expect(forgotten).toEqual(["acme"]);
+    expect(ops.revoke(db, "acme", person, attested.policy.id).ok).toBe(true);
+    expect(forgotten).toEqual(["acme", "acme"]);
+    expect(ops.revoke(db, "acme", person, attested.policy.id).ok).toBe(false);
+    expect(forgotten).toEqual(["acme", "acme"]);
   });
 });

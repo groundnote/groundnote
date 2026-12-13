@@ -1290,6 +1290,10 @@ scope, the shared daily limit, the journal per hit and the original named with e
    sample was in 0.4.0 (D496); up to 0.5.1 the POST waited for the whole run, about 69 s at 2230 open proposals in
    production, so the tunnel answered 524 after 100 s at more and every click started another run (D498). The CLI's
    paged dry run stays outside the job: each ops request reads one page, and a client that stops ends it.
+   **Accepted limit:** each page runs synchronously and holds the process for its time (about 6 s a page in production
+   at about 2230 open proposals), and each person with `decide` in a scope can start one run at a time. Accepted, since
+   a scope has at most one run, the start needs CSRF and `decide`, the read stops after 25 pages (`DISCARD_COUNT_MAX`)
+   and other requests are served between two pages.
    Refused: no hit (`400 no-hits`), an agent's or a service grant
    (`403 not-a-person`), a person whose grant does not decide in the scope at the call (`403 not-a-decider`, P-10574: the
    test each discard repeats as `attester-inactive`, so such a policy would never discard and still block the real

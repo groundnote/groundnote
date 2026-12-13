@@ -202,8 +202,8 @@ function standingHref(scope: string, still = false): string {
 
 /** What failed and the next step, per code; the error itself is in the log only (#577 S1). */
 const FAILURE_TEXT: Record<StandingFailure, string> = {
-  "scope-closed": "The scope is no longer open. Compute its dry run again once it is.",
-  "scope-locked": "The scope is locked until its data is restored. Compute its dry run again afterwards.",
+  "scope-closed": "The scope was closed during the run. Compute its dry run again.",
+  "scope-locked": "The scope was locked during the run. Compute its dry run again.",
   internal: "The dry run stopped on an error. Compute it again.",
 };
 
@@ -367,8 +367,8 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
   });
 
   // The attestation's dry run reads up to DISCARD_COUNT_MAX open proposals, page by page with a turn of the event loop
-  // between two pages, so its memory stays flat and other requests are served (P-13386). It takes 17 to 19 s at 2700 and
-  // 54 s at 5000 on a laptop, about 69 s at 2230 in production (D498; the 10 to 12 s of D497 were wrong), so it runs as a
+  // between two pages, so its memory stays flat and other requests are served (P-13386). In production it took about 69 s
+  // at about 2230 open proposals and about 156 s, past the tunnel's 100 s, at about 2623 (D498), so it runs as a
   // job of the scope (`StandingJobs`): the POST starts it, or attaches to the one running, and answers 303 at once.
   // A POST with CSRF, as `/approval/auto`: a GET would let another site start it in a decider's session (A-9288). Only
   // the right `decide` runs it, since only a person who decides may attest (P-10574); one refused runs none.

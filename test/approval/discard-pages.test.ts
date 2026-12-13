@@ -462,7 +462,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(internal).not.toContain("anna@example.org broke it");
     expect(formsBesidesSignOut(internal)).toEqual([DRY_RUN_FORM]);
     fail = new StandingRunEnded("scope-closed");
-    expect(await run()).toContain("The scope is no longer open. Compute its dry run again once it is.</p>");
+    expect(await run()).toContain("The scope was closed during the run. Compute its dry run again.</p>");
   });
 
   it("stops the dry run at the cap and shows each count as „at least“ (Q2, as #432 R3)", async () => {

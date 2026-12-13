@@ -112,6 +112,20 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     expect(jobs.read("acme")).toEqual({ state: "none" });
   });
 
+  it("keeps a new run after forget when the forgotten one ends late (review R4 of #577)", async () => {
+    const { dryRun, runs } = controlled();
+    const { jobs } = jobsOf(dryRun);
+    jobs.start("acme", open, "g1");
+    jobs.forget("acme");
+    expect(jobs.start("acme", open, "g2")).toBe("started");
+    runs[0]?.reject(runs[0].signal.reason);
+    await settle();
+    expect(jobs.read("acme").state).toBe("running");
+    runs[1]?.resolve(COUNT);
+    await settle();
+    expect(jobs.read("acme")).toMatchObject({ state: "done", count: COUNT });
+  });
+
   it("stops every run on close and waits for the page that is running; a start after it runs no page", async () => {
     const { dryRun, runs } = controlled();
     const { jobs } = jobsOf(dryRun);
