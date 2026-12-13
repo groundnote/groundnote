@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
 import type { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
-import { TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
+import { countOpenProposals, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger } from "../../src/log.js";
@@ -9,7 +9,7 @@ import { standingDryRun, standingSamplePage } from "../../src/main.js";
 import { bottomK, DISCARD_COUNT_MAX, type StandingSampleItem } from "../../src/trust/standing-discard.js";
 import type { Head } from "../../src/decision/policy/duplicate-original.js";
 import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
-import { seed } from "../support/standing-discard.js";
+import { attest, seed } from "../support/standing-discard.js";
 import type { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
 import { validConfig } from "../support/config.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
@@ -22,6 +22,9 @@ const opened: Stores[] = [];
 afterEach(() => {
   for (const s of opened.splice(0)) closeStores(s);
 });
+
+/** A run nobody stops and nobody watches. */
+const job = (signal = new AbortController().signal, onPage: (examined: number, of: number) => void = () => undefined) => ({ signal, onPage });
 
 const follow = () => ({ now: NOW, search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating, agentEmails: new Set<string>() });
 
@@ -51,7 +54,7 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
     opened.push(stores);
     stores.scopes.create("acme");
     const calls: { after: number }[] = [];
-    const count = await standingDryRun(follow, undefined, endless(calls))(stores.scopes.open("acme"), "acme");
+    const count = await standingDryRun(follow, undefined, endless(calls))(() => stores.scopes.open("acme"), "acme", job());
     expect(DISCARD_COUNT_MAX).toBe(5000);
     expect(count).toEqual({ hits: { volume: DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT }, examined: DISCARD_COUNT_MAX, capped: true });
     expect(calls).toHaveLength(DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT);
@@ -73,7 +76,7 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
       setImmediate(() => order.push("turn"));
       return page(db, scope, context, request);
     };
-    const count = await standingDryRun(follow, 3 * TRUST_RERUN_LIMIT, counted)(stores.scopes.open("acme"), "acme");
+    const count = await standingDryRun(follow, 3 * TRUST_RERUN_LIMIT, counted)(() => stores.scopes.open("acme"), "acme", job());
     expect(count).toEqual({ hits: { volume: 3 }, examined: 3 * TRUST_RERUN_LIMIT, capped: true });
     expect(order).toEqual(["page 0", "turn", `page ${String(TRUST_RERUN_LIMIT)}`, "turn", `page ${String(2 * TRUST_RERUN_LIMIT)}`]);
   });
@@ -91,6 +94,50 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
     expect(answer.sample).toEqual([expect.objectContaining({ rule_id: id, exceptions: ["payment", "volume"], volume_at: 1 })]);
     // One page per call (A-9955): the host's memory and time do not grow with the stock; the CLI asks the next.
     expect(calls).toEqual([{ after: 400 }]);
+  });
+});
+
+// The dry run as a job of the page (D498): it stops before a page, never inside one, so a page's transaction always rolls back.
+describe("the standing count as a job: where it stops (D498)", () => {
+  it("reads no page after the signal, tells each page's total and reads none before the request's turn ended", async () => {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const calls: { after: number }[] = [];
+    const abort = new AbortController();
+    const page = endless(calls);
+    seed(stores.scopes.open("acme"));
+    const open = countOpenProposals(stores.scopes.open("acme"));
+    expect(open).toBeGreaterThan(0);
+    const heard: [number, number][] = [];
+    const run = standingDryRun(follow, undefined, (db, scope, context, request) => {
+      abort.abort();
+      return page(db, scope, context, request);
+    })(() => stores.scopes.open("acme"), "acme", job(abort.signal, (n, of) => { heard.push([n, of]); }));
+    // The request that starts the run answers before its first page.
+    expect(calls).toEqual([]);
+    await expect(run).rejects.toThrow(/abort/i);
+    expect(calls).toEqual([{ after: 0 }]);
+    // First the bound it reads against, the open proposals of the scope; then each page's total, the bound never below it.
+    expect(heard).toEqual([[0, open], [TRUST_RERUN_LIMIT, Math.max(open, TRUST_RERUN_LIMIT)]]);
+  });
+
+  it("ends before the next page once a standing policy is active, and once the scope file is gone", async () => {
+    const stores = openStores(tempDir());
+    opened.push(stores);
+    stores.scopes.create("acme");
+    const db = stores.scopes.open("acme");
+    const calls: { after: number }[] = [];
+    const page = endless(calls);
+    const activating: typeof rerunApproval = (d, scope, context, request) => {
+      const answer = page(d, scope, context, request);
+      attest(db, "duplicate");
+      return answer;
+    };
+    await expect(standingDryRun(follow, undefined, activating)(() => db, "acme", job())).rejects.toMatchObject({ name: "already-active" });
+    expect(calls).toEqual([{ after: 0 }]);
+    await expect(standingDryRun(follow, undefined, page)(() => undefined, "acme", job())).rejects.toMatchObject({ name: "scope-closed" });
+    expect(calls).toHaveLength(1);
   });
 });
 

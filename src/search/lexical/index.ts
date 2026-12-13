@@ -299,7 +299,7 @@ export class LexicalIndex {
       this.vocab = new Vocabulary(this.db, this.t);
       this.dataVersion = version;
     } else if (this.pendingWords.size > 0 || this.pendingStems.size > 0) {
-      this.vocab.refresh(this.db, this.t, this.pendingWords, this.pendingStems);
+      this.vocab.refresh((sql) => this.stmt(sql), this.t, this.pendingWords, this.pendingStems);
     }
     if (!this.db.inTransaction) {
       this.pendingWords.clear();
@@ -618,12 +618,13 @@ export class LexicalIndex {
   ): void {
     if (cands.length === 0 || terms.length === 0) return;
     const ids = cands.map((c) => c.seq);
+    // Cached per length of the list, at most `poolSize` variants (#576).
     const marks = ids.map(() => "?").join(",");
     const wordRows = new Map(
-      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM ${this.t.word} WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
+      (this.stmt(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM ${this.t.word} WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
     );
     const stemRows = new Map(
-      (this.db.prepare(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM ${this.t.stem} WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
+      (this.stmt(`SELECT rowid AS seq, keywords || ' ' || statement || ' ' || relations || ' ' || quote || ' ' || reading AS t FROM ${this.t.stem} WHERE rowid IN (${marks})`).all(...ids) as { seq: number; t: string }[]).map((r) => [r.seq, r.t]),
     );
     // a phrase weighs as its rarest word
     const termDf = (t: Term): number => (t.special ? (vocab.words.get(t.folded) ?? 0) : Math.min(...tokens(t.lower).map((x) => vocab.prefixDf(x))));

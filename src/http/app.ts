@@ -30,7 +30,7 @@ import { handoffRoutes } from "./routes/handoff.js";
 import { knowledgeRoutes } from "./routes/knowledge.js";
 import { ASK_DISMISS_PATH, ASKS_PAGE_PATH, registerAskPages } from "../approval/ask-routes.js";
 import { DISCARD_ACTION_PATH, DISCARD_READ_PATH, registerDiscardPages } from "../approval/discard-routes.js";
-import type { StandingDryRun } from "../trust/standing-discard.js";
+import type { StandingJobs } from "../approval/standing-jobs.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
 import { approvalErrorPage, BULK_DECISION_PATH, BULK_REVOKE_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
@@ -89,8 +89,8 @@ export interface AppDeps {
   feederCounters: FeederCounters;
   /** The ports of the memory phase, built once per instance (src/memory/runtime.ts). */
   memory: MemoryRuntime;
-  /** The standing discard policy's count before an attestation (D480 S6), built by `src/main.ts` on the approval rerun (AT2c). */
-  standingDryRun: StandingDryRun;
+  /** The standing discard policy's dry runs before an attestation (D480 S6, D498), one per scope, built by `src/main.ts` on the approval rerun (AT2c). */
+  standingJobs: StandingJobs;
   /** Google's signing keys for the Gmail push; {@link googleKeySet} unless a test brings its own. */
   gmailKeys?: JWTVerifyGetKey;
   /** `encryptToRecipients` of `src/keys/age.ts`: the composition root hands it to the sealed store, which imports no key (D422). */

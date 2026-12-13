@@ -20,6 +20,7 @@ import { discardPolicies, type PolicyOutcome } from "../trust/discard.js";
 import type { DiscardPolicyPreview, DiscardPolicyState } from "../trust/discard-schemas.js";
 import { FALLEN_LAST_PAGE, FALLEN_PAGE, fallenOriginals, rejectedBehindPage, standingDiscardsByDay, standingPolicies, STANDING_HITS, type FallenPage, type RejectedPage, type StandingCount, type StandingDay, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { readBody, requireCsrf } from "./identity.js";
+import type { StandingFailure, StandingJobState } from "./standing-jobs.js";
 import { send, viewer } from "./routes.js";
 import { crumbs, day, layout, ruleHref, when, type Html, type Viewer } from "./views.js";
 
@@ -175,18 +176,61 @@ function hitCount(count: StandingCount, hit: StandingHit): Html {
  * run would reject now, the hits and the scope typed again. `volume` and `volume-any` exclude each other (E-083), so the
  * form offers them as one choice (field `volume`, D10); the writer still refuses both together (`hits-conflict`).
  */
-function standingAttestPage(viewer: Viewer, scope: string, count: StandingCount): Html {
+function standingAttestPage(viewer: Viewer, scope: string, count: StandingCount, finished: Html): Html {
   const read = count.capped ? `first ${String(count.examined)}` : String(count.examined);
   const volume = (value: string, label: string, hit: StandingHit | null): Html =>
     html`<label class="check"><input type="radio" name="volume" value="${value}"${hit === null ? html` checked` : ""}> ${label}${hit === null ? "" : html` <span class="meta">${hitCount(count, hit)}</span>`}</label>`;
   const body = html`${crumbs([{ href: discardHref(scope), text: `Discard policies of ${scope}` }, { href: null, text: "Standing policy" }])}
-<div class="claim"><h1>Standing policy of ${scope}</h1><p class="meta">Dry run over ${read} open proposals</p></div>
+<div class="claim"><h1>Standing policy of ${scope}</h1><p class="meta">Dry run over ${read} open proposals, finished ${finished}</p></div>
 <form method="post" action="${STANDING_PATH}/attest" class="standing-attest">${hiddenFields(viewer, scope, {})}
 <fieldset><legend>Hits</legend><label class="check"><input type="checkbox" name="hits" value="duplicate"> duplicate <span class="meta">${hitCount(count, "duplicate")}</span></label></fieldset>
 <fieldset><legend>volume</legend>${volume(VOLUME_NONE, "none", null)}${volume("volume", "first exception", "volume")}${volume("volume-any", "any place", "volume-any")}</fieldset>
 <label for="typed-scope">Type ${scope} to confirm</label><input type="text" id="typed-scope" name="typed_scope" autocomplete="off" spellcheck="false" required>
 <div class="acts"><button type="submit">Attest standing policy for ${scope}</button></div></form>`;
   return layout(`Standing policy of ${scope}`, viewer, body);
+}
+
+/** The page of the standing policy's dry run (D498); the page reloads itself every 5 s while it runs, without script. */
+const REFRESH = html`<meta http-equiv="refresh" content="5">\n`;
+
+/** `refresh=0`: the running page without its reload, for a person who reads at their own pace (WCAG 2.2.1). */
+const StandingQuery = PageQuery.extend({ refresh: z.literal("0").optional() }).strict();
+
+function standingHref(scope: string, still = false): string {
+  return `${STANDING_PATH}?scope=${encodeURIComponent(scope)}${still ? "&refresh=0" : ""}`;
+}
+
+/** What failed and the next step, per code; the error itself is in the log only (#577 S1). */
+const FAILURE_TEXT: Record<StandingFailure, string> = {
+  "scope-closed": "The scope was closed during the run. Compute its dry run again.",
+  "scope-locked": "The scope was locked during the run. Compute its dry run again.",
+  internal: "The dry run stopped on an error. Compute it again.",
+};
+
+function runningState(scope: string, job: Extract<StandingJobState, { state: "running" }>, zone: string, reloads: boolean): Html {
+  const read = job.of === null ? html`${job.examined} open proposals read` : html`${job.examined} of ${job.of} open proposals read`;
+  const toggle = reloads ? html`<a href="${standingHref(scope, true)}">Stop reloading</a>` : html`<a href="${standingHref(scope, true)}">Reload</a>`;
+  return html`<div class="notice" role="status"><p><strong>Dry run running: ${read}</strong></p><p class="meta">Started ${when(job.started_at, zone)} · ${toggle}</p></div>`;
+}
+
+/**
+ * The standing policy's page in each state of its dry run (D498): the attest form only beside a finished count, as before
+ * only after the run; while it runs when it started and how many open proposals it read, no form; without a run or after
+ * a failed one the form that starts it.
+ */
+function standingJobPage(viewer: Viewer, scope: string, job: StandingJobState, zone: string, reloads: boolean): Html {
+  if (job.state === "done") return standingAttestPage(viewer, scope, job.count, when(job.finished_at, zone));
+  const start = (label: string): Html => html`<div class="acts"><form method="post" action="${STANDING_PATH}">${hiddenFields(viewer, scope, {})}<button type="submit">${label}</button></form></div>`;
+  const state =
+    job.state === "running"
+      ? runningState(scope, job, zone, reloads)
+      : job.state === "failed"
+        ? html`<p class="alert" role="alert">Dry run failed ${when(job.finished_at, zone)}. ${FAILURE_TEXT[job.code]}</p>${start("Compute its dry run again")}`
+        : start("Compute its dry run");
+  const body = html`${crumbs([{ href: discardHref(scope), text: `Discard policies of ${scope}` }, { href: null, text: "Standing policy" }])}
+<div class="claim"><h1>Standing policy of ${scope}</h1></div>
+${state}`;
+  return layout(`Standing policy of ${scope}`, viewer, body, job.state === "running" && reloads ? REFRESH : "");
 }
 
 /** Links to the neighbouring pages of `base`, {@link FALLEN_PAGE} a page of `total`; links only, no form. */
@@ -283,6 +327,8 @@ function registerStandingActions(app: App, deps: RouteDeps): void {
       throw new ApiError(status, code);
     }
     deps.scopes.recordWrite(scope);
+    // The page's dry run of the scope no longer describes it (D498).
+    deps.standingJobs.forget(scope);
     deps.log.info(`standing-discard-${action}`, { scope, policy: outcome.policy.id, grant: caller.grant.id });
     return c.redirect(discardHref(scope), 303);
   };
@@ -320,8 +366,10 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     return send(c, fallenRulesPage(viewer(caller, deps), scope, original, behind, page, statementsOf(db, [original, ...behind.rejected])));
   });
 
-  // The attestation's dry run reads up to DISCARD_COUNT_MAX open proposals (10 to 12 s measured at 5000), page by page with
-  // a turn of the event loop between two pages, so its memory stays flat and other requests are served (P-13386).
+  // The attestation's dry run reads up to DISCARD_COUNT_MAX open proposals, page by page with a turn of the event loop
+  // between two pages, so its memory stays flat and other requests are served (P-13386). In production it took about 69 s
+  // at about 2230 open proposals and about 156 s, past the tunnel's 100 s, at about 2623 (D498), so it runs as a
+  // job of the scope (`StandingJobs`): the POST starts it, or attaches to the one running, and answers 303 at once.
   // A POST with CSRF, as `/approval/auto`: a GET would let another site start it in a decider's session (A-9288). Only
   // the right `decide` runs it, since only a person who decides may attest (P-10574); one refused runs none.
   app.post(STANDING_PATH, async (c) => {
@@ -334,7 +382,23 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     const active = standingPolicies(db).some((p) => p.revoked_at === null);
     logAccess([db], { caller, operation: "decide", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
     if (active) throw new ApiError(409, "already-active");
-    return send(c, standingAttestPage(viewer(caller, deps), scope, await deps.standingDryRun(db, scope)));
+    deps.standingJobs.start(scope, () => (deps.scopes.exists(scope) ? deps.scopes.open(scope) : undefined), caller.grant.id);
+    return c.redirect(standingHref(scope), 303);
+  });
+
+  // The job's state, read only: it starts nothing (A-9288). The right `decide` as the POST, since only a person who may
+  // attest sees the count and the form. Before `/:id`, which would read `standing` as a policy id.
+  app.get(STANDING_PATH, (c) => {
+    const caller = callerOf(c);
+    const query = StandingQuery.safeParse(c.req.query());
+    if (!query.success) throw validationFailed(query.error);
+    const { scope, refresh } = query.data;
+    const db = checkAccess(caller, { operation: "decide", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
+    if (db === undefined) throw new Error("checked scope has no handle");
+    const active = standingPolicies(db).some((p) => p.revoked_at === null);
+    logAccess([db], { caller, operation: "decide", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
+    if (active) throw new ApiError(409, "already-active");
+    return send(c, standingJobPage(viewer(caller, deps), scope, deps.standingJobs.read(scope), deps.config.zone, refresh === undefined));
   });
 
   app.get(`${DISCARD_PAGE_PATH}/:id`, (c) => {

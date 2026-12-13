@@ -10,6 +10,7 @@ import { BackupLock } from "../../src/backup/lock.js";
 import { createApp, type App } from "../../src/http/app.js";
 import { jsonLogger } from "../../src/log.js";
 import { newServiceToken } from "../../src/ops/app.js";
+import { StandingJobs } from "../../src/approval/standing-jobs.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
 import { cpuClock } from "../support/work-counters.js";
@@ -61,13 +62,14 @@ export function fuzzApp(): FuzzApp {
   // The fuzzers send thousands of requests from one grant on a frozen clock; the limits have their own tests.
   const config = parseConfig({ ...validConfig(), limits: { requests_per_minute: 100_000, decisions_per_minute: 100_000, login_attempts_per_minute: 100_000 } });
   const memory = testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: new Map(), env, now, log });
+  const standingJobs = new StandingJobs(testStandingDryRun(config, memory, now, log), { now, log });
   const app = createApp({
     sealEncrypt: encryptToRecipients,
     sshKeygen: null,
     env: parseEnv(env),
     config,
     memory,
-    standingDryRun: testStandingDryRun(config, memory, now, log),
+    standingJobs,
     ops: stores.ops,
     scopes: stores.scopes,
     log,
@@ -89,7 +91,7 @@ export function fuzzApp(): FuzzApp {
     label: null,
   });
   const secrets = [token, ...Object.values(env).filter((v): v is string => typeof v === "string" && v.length >= 16)];
-  return { app, stores, root, dataDir, token, secrets, logs, close: () => { closeStores(stores); } };
+  return { app, stores, root, dataDir, token, secrets, logs, close: () => { void standingJobs.stop(); closeStores(stores); } };
 }
 
 export interface Sent {

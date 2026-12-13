@@ -16,7 +16,7 @@ export class Vocabulary {
   private readonly sorted: string[];
 
   constructor(db: Database.Database, tables: LexicalTableSet) {
-    this.docs = countDocs(db, tables);
+    this.docs = countDocs((sql) => db.prepare(sql), tables);
     this.wordMap = load(db, tables.wordVocab);
     this.stemMap = load(db, tables.stemVocab);
     this.byBigram = new Map();
@@ -76,10 +76,11 @@ export class Vocabulary {
   /**
    * Re-reads the document counts of the given terms from SQLite (after writes of this connection).
    * Reading instead of counting keeps the cache equal to the database, also after a rollback.
+   * `prepare` is the index's statement cache: a dry run page searches hundreds of times (#576).
    */
-  refresh(db: Database.Database, tables: LexicalTableSet, wordTerms: Iterable<string>, stemTerms: Iterable<string>): void {
-    this.docs = countDocs(db, tables);
-    const wordStmt = db.prepare(`SELECT doc FROM ${tables.wordVocab} WHERE term = ?`).pluck();
+  refresh(prepare: (sql: string) => Database.Statement, tables: LexicalTableSet, wordTerms: Iterable<string>, stemTerms: Iterable<string>): void {
+    this.docs = countDocs(prepare, tables);
+    const wordStmt = prepare(`SELECT doc FROM ${tables.wordVocab} WHERE term = ?`).pluck();
     for (const term of wordTerms) {
       const df = wordStmt.get(term) as number | undefined;
       const had = this.wordMap.has(term);
@@ -95,7 +96,7 @@ export class Vocabulary {
         this.addBigrams(term);
       }
     }
-    const stemStmt = db.prepare(`SELECT doc FROM ${tables.stemVocab} WHERE term = ?`).pluck();
+    const stemStmt = prepare(`SELECT doc FROM ${tables.stemVocab} WHERE term = ?`).pluck();
     for (const term of stemTerms) {
       const df = stemStmt.get(term) as number | undefined;
       if (df === undefined) this.stemMap.delete(term);
@@ -140,8 +141,8 @@ export class Vocabulary {
   }
 }
 
-function countDocs(db: Database.Database, tables: LexicalTableSet): number {
-  return (db.prepare(`SELECT count(*) AS n FROM ${tables.doc}`).get() as { n: number }).n;
+function countDocs(prepare: (sql: string) => Database.Statement, tables: LexicalTableSet): number {
+  return (prepare(`SELECT count(*) AS n FROM ${tables.doc}`).get() as { n: number }).n;
 }
 
 function lowerBound(list: readonly string[], term: string): number {
