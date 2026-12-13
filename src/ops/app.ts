@@ -158,7 +158,8 @@ type StandingPolicyOutcome = { ok: true; policy: StandingDiscardState } | { ok: 
 export interface StandingOps {
   /** The one entry every person channel calls (`attestStandingDiscard`), with the right to decide read at the call (P-10574). */
   attest: (db: Db, scope: string, person: PolicyPerson, request: { scope: string; hits: readonly StandingHit[] }) => StandingPolicyOutcome;
-  revoke: (db: Db, person: PolicyPerson, id: number) => StandingPolicyOutcome;
+  /** `scope` drops the page's dry run of the scope, as an attestation does (D498). */
+  revoke: (db: Db, scope: string, person: PolicyPerson, id: number) => StandingPolicyOutcome;
   /** One page of the proposals an attestation of one hit would discard now, drawn over the dry run (E-083, A-9955); stores nothing. */
   sample: (db: Db, scope: string, request: StandingSampleRequest) => StandingSamplePage;
 }
@@ -1118,7 +1119,7 @@ async function standingRequest(c: Context, deps: OpsDeps, action: "attest" | "re
   if (!id.success) return { ok: false, response: fail(400, "validation-failed", { message: "invalid policy id" }) };
   const revoke = body.ok ? StandingRevokeRequest.safeParse(body.value) : undefined;
   if (!revoke?.success) return invalid(revoke?.error.issues ?? []);
-  return { ok: true, as: revoke.data.as, policy: id.data, write: (db, _, person) => deps.trust.standing.revoke(db, person, id.data) };
+  return { ok: true, as: revoke.data.as, policy: id.data, write: (db, scope, person) => deps.trust.standing.revoke(db, scope, person, id.data) };
 }
 
 /**

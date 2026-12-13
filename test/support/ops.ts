@@ -149,13 +149,14 @@ export function opsFixture(options: OpsFixtureOptions = {}): OpsFixture {
           ops: stores.ops,
           agentEmails: options.agentApplicationEmails ?? new Set(),
         }),
+      // The ops fixture has no approval page, so no dry run of it to drop.
       standing: options.standing ?? standingOps({
           follow: () => ({ now: now(), search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger((line) => logs.push(line)), absorb: absorbCorroborating, agentEmails: new Set() }),
           lexical: DEFAULT_OPTIONS,
           approval: undefined,
           ops: stores.ops,
           agentEmails: options.agentApplicationEmails ?? new Set(),
-        }),
+        }, () => undefined),
     },
     verify: (scopes) => verifyBackups({ ...base, snapshot: vacuumInto }, scopes),
     run: options.run ?? (() => runBackup({ ...base, configured, snapshot: vacuumInto })),

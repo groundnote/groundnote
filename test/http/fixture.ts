@@ -20,6 +20,7 @@ import { agentEmailsOf } from "../../src/config/file.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { standingDryRun } from "../../src/main.js";
+import { StandingJobs } from "../../src/approval/standing-jobs.js";
 import type { StandingDryRun } from "../../src/trust/standing-discard.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
 import { validConfig } from "../support/config.js";
@@ -172,6 +173,7 @@ function build(
   const config = parseConfig({ ...validConfig(), ...options.config });
   const secrets = feederSecrets(config, env);
   const memory = testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: secrets, env, now, log, ...(options.discard === undefined ? {} : { discard: options.discard }) }, options.memory);
+  const standingJobs = new StandingJobs((options.wrapStandingDryRun ?? ((real: StandingDryRun) => real))(testStandingDryRun(config, memory, now, log, options.standingCountMax)), { now, log });
   const app = createApp({
     sealEncrypt: options.sealEncrypt ?? encryptToRecipients,
     sshKeygen: config.sealed === undefined ? null : resolveSshKeygen(IMAGE_SSH_KEYGEN),
@@ -185,7 +187,7 @@ function build(
     config,
     feederSecrets: secrets,
     memory,
-    standingDryRun: (options.wrapStandingDryRun ?? ((real: StandingDryRun) => real))(testStandingDryRun(config, memory, now, log, options.standingCountMax)),
+    standingJobs,
     feederCounters: new FeederCounters(now, log),
     ops: stores.ops,
     scopes: stores.scopes,
@@ -220,6 +222,8 @@ function build(
     service: (commonName, scopes = ["acme"], rights = ["read", "propose"]) =>
       stores.ops.createGrant({ kind: "service", auth: "access-service", identity: commonName, scopes, rights, label: null }),
     close: () => {
+      // The abort is synchronous: a running dry run stops before its next page, so no page reads the closed files.
+      void standingJobs.stop();
       closeStores(stores);
     },
   };

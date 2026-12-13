@@ -17,7 +17,7 @@ import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { heldByBound, type Head } from "./decision/policy/duplicate-original.js";
 import { rerunApproval } from "./decision/policy/approval-rerun.js";
 import type { Classification } from "./decision/policy/classify.js";
-import { bottomK, DISCARD_COUNT_MAX, STANDING_HITS, type StandingCount, type StandingDryRun, type StandingHit, type StandingSampleItem, type StandingSamplePage, type StandingSampleRequest } from "./trust/standing-discard.js";
+import { activeStandingPolicy, bottomK, DISCARD_COUNT_MAX, STANDING_HITS, StandingRunEnded, type StandingCount, type StandingDryRun, type StandingHit, type StandingSampleItem, type StandingSamplePage, type StandingSampleRequest } from "./trust/standing-discard.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
 import { supportAskCost } from "./extraction/support.js";
 import { spentByGrantThisMonthUsd } from "./search/rerank/budget.js";
@@ -38,6 +38,7 @@ import { listen } from "./http/listen.js";
 import { jsonLogger } from "./log.js";
 import { createOpsApp, startOpsListener } from "./ops/app.js";
 import { BackupLock } from "./backup/lock.js";
+import { StandingJobs } from "./approval/standing-jobs.js";
 import { INSTANCE_KEY, KeyDirectory } from "./keys/directory.js";
 import { fileTokenVault, type VaultCipher } from "./feeders/token-vault.js";
 import { decryptBuffer, encryptBuffer, encryptToRecipients, hasAgeHeader, Undecryptable } from "./keys/age.js";
@@ -215,15 +216,20 @@ export function discardOps(wiring: DiscardWiring): DiscardOps {
 
 /**
  * The standing discard policy behind the ops routes (approval-modes.md §17.8, D480, S6): the person's attestation, with
- * the test each discard repeats (P-10574), and the revocation.
+ * the test each discard repeats (P-10574), and the revocation. Each that is written drops the approval page's dry run of
+ * the scope (`forget` of `StandingJobs`, D498), as the page's own attestation and revocation do.
  */
-export function standingOps(wiring: DiscardWiring): StandingOps {
+export function standingOps(wiring: DiscardWiring, forget: (scope: string) => void): StandingOps {
+  const dropping = <T extends { ok: boolean }>(scope: string, outcome: T): T => {
+    if (outcome.ok) forget(scope);
+    return outcome;
+  };
   return {
     attest: (db, scope, person, request) => {
       const now = wiring.follow().now;
-      return attestStandingDiscard(db, scope, person, request, { now, decides: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, now, wiring.agentEmails) });
+      return dropping(scope, attestStandingDiscard(db, scope, person, request, { now, decides: (grant, on) => personStillDecides(wiring.ops.listGrants(), grant, on, now, wiring.agentEmails) }));
     },
-    revoke: (db, person, id) => revokeStandingDiscard(db, person, id, wiring.follow().now),
+    revoke: (db, scope, person, id) => dropping(scope, revokeStandingDiscard(db, person, id, wiring.follow().now)),
     sample: (db, scope, request) => standingSamplePage(db, scope, wiring.follow, request),
   };
 }
@@ -253,16 +259,24 @@ export function standingSamplePage(db: Db, scope: string, follow: () => TrustRer
  * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound. The event loop
  * turns between two pages (P-13386): read in one synchronous run as up to 0.5.0, the native memory of every page stayed
  * until the run ended and the container was killed at about 2700 open proposals, as the sample was in 0.4.0 (D496, D497).
+ * It runs as a job of the page (D498), so it turns before the first page too: the request that starts it answers before
+ * any page is read. Before each page it stops on the signal (the service closes, the result was dropped), on a scope file
+ * that is gone and on an active standing policy, whose count nobody can attest any more.
  */
 export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingDryRun {
-  return async (db, scope) => {
+  return async (open, scope, job) => {
     const hits: StandingCount["hits"] = {};
     let examined = 0;
     for (let after: number | null = 0; after !== null; ) {
       if (examined >= countMax) return { hits, examined, capped: true };
-      if (after > 0) await nextTurn();
+      await nextTurn();
+      job.signal.throwIfAborted();
+      const db = open();
+      if (db === undefined) throw new StandingRunEnded("scope-closed");
+      if (activeStandingPolicy(db) !== undefined) throw new StandingRunEnded("already-active");
       const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
       examined += page.examined;
+      job.onPage(examined);
       for (const counts of [page.would_discard_unattested, page.would_discard]) {
         for (const hit of STANDING_HITS) if (counts[hit] !== undefined) hits[hit] = (hits[hit] ?? 0) + counts[hit];
       }
@@ -450,7 +464,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const closing: (() => Promise<void>)[] = [];
   // The trust follow-up, the approval rerun and the page's standing count read the same settings at the time of the call.
   const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
-  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, standingDryRun: standingDryRun(followContext), sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
+  const standingJobs = new StandingJobs(standingDryRun(followContext), { now, log });
+  const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, standingJobs, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
     closing.push(step);
   } });
 
@@ -532,7 +547,9 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
         releaseBrake,
         agentEmails: agentEmailsOf(config),
         discard: discardOps(discardWiring),
-        standing: standingOps(discardWiring),
+        standing: standingOps(discardWiring, (scope) => {
+          standingJobs.forget(scope);
+        }),
         sampleJudge: sampleJudgeOps(config, now),
       },
       memory: memoryOps({
@@ -600,6 +617,8 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
       clearInterval(expiry);
       clearInterval(sample);
       clearInterval(discard);
+      // Before the scope files close: a page of the standing dry run would read a closed handle (D498).
+      await standingJobs.stop();
       // Before the listener: an open session stream would keep its connection, and its question ends in the scope file.
       for (const step of closing) await step();
       await publicListener.close();

@@ -99,7 +99,7 @@ async function dryRun(): Promise<void> {
     examined += page.examined;
     return page;
   };
-  const count = await standingDryRun(follow, undefined, counted)(db, "acme");
+  const count = await standingDryRun(follow, undefined, counted)(() => db, "acme", { signal: new AbortController().signal, onPage: () => undefined });
   measure(pages, examined);
   process.stdout.write(`${JSON.stringify({ open: open(), pages, ...count })}\n`);
 }

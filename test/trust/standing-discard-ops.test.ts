@@ -142,7 +142,7 @@ describe("/ops/approval/:scope/standing-discard (D480, S6)", () => {
               return false;
             },
           }),
-        revoke: (db, person, id) => revokeStandingDiscard(db, person, id, NOW),
+        revoke: (db, _scope, person, id) => revokeStandingDiscard(db, person, id, NOW),
         sample: () => {
           throw new Error("no sample in this test");
         },

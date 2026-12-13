@@ -98,7 +98,8 @@ export function knowledgeHome(scope: string): string {
   return `/approval/knowledge?scope=${encodeURIComponent(scope)}`;
 }
 
-export function layout(title: string, viewer: Viewer | null, body: Html): Html {
+/** `head`: what a page adds to the head, e.g. the refresh of a page that shows a running job (D498). */
+export function layout(title: string, viewer: Viewer | null, body: Html, head: Html | "" = ""): Html {
   const who =
     viewer === null
       ? ""
@@ -115,7 +116,7 @@ export function layout(title: string, viewer: Viewer | null, body: Html): Html {
 <meta name="referrer" content="same-origin">
 <title>${title} · Groundnote</title>
 <link rel="stylesheet" href="/approval/style.css">
-</head>
+${head}</head>
 <body>
 <header class="bar"><div class="bar-inner"><a class="brand" href="/approval">Groundnote approval</a>${who}</div></header>
 <main id="main">${body}</main>

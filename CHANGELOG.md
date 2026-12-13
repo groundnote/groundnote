@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The approval page's „Standing policy: compute its dry run“ no longer runs into Cloudflare's 524 after 100 s: the POST
+  waited for the whole dry run, about 69 s at 2230 open proposals in production, and each further click started another
+  run. It now starts the run as a job of the scope and answers 303 at once; `GET /approval/discard-policies/standing`
+  shows the running run (it reloads itself every 5 s, without script), then the count with the attest form. At most one
+  run per scope; the count is kept for 15 minutes and dropped by an attestation or revocation. The CLI's paged dry run
+  is unchanged (#576, D498).
+
 ## [0.5.1] - 2026-12-12
 
 ### Changed
