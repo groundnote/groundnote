@@ -6,20 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- The approval page's „Standing policy: compute its dry run“ no longer runs into Cloudflare's 524 after 100 s: the POST
-  waited for the whole dry run, about 69 s at 2230 open proposals in production, and each further click started another
-  run. It now starts the run as a job of the scope and answers 303 at once; `GET /approval/discard-policies/standing`
-  shows the running run (it reloads itself every 5 s, without script), then the count with the attest form. At most one
-  run per scope; the count is kept for 15 minutes and dropped by an attestation or revocation. The CLI's paged dry run
-  is unchanged (#576, D498).
+## [0.5.2] - 2026-12-13
 
 ### Changed
 
 - Searches of the lexical index and of duplicate candidates prepare their SQL once per connection instead of once per
   search; the standing dry run reads 2700 open proposals in 9.7 instead of 12.4 s and 5000 in 18.2 instead of 19.5 s,
-  with the same count (#576, D498, stock of `pnpm eval:standing-sample`, one run each).
+  with the same count (#577, issue #576, D498, stock of `pnpm eval:standing-sample`, one run each).
+
+### Fixed
+
+- The approval page's „Standing policy: compute its dry run“ (`POST /approval/discard-policies/standing`) no longer
+  runs into Cloudflare's 524 after 100 s: the POST waited for the whole dry run, about 69 s at 2230 and 156 s at 2623
+  open proposals in production, and each further click started another run. It now starts the run as a job of the
+  scope and answers 303 at once; `GET /approval/discard-policies/standing` shows the running run (it reloads itself
+  every 5 s, without script), then the count with the attest form. At most one run per scope; the count is kept for 15
+  minutes and dropped by an attestation or revocation. The CLI's paged dry run and the ops API are unchanged (#577,
+  issue #576, D498).
 
 ## [0.5.1] - 2026-12-12
 
@@ -1203,7 +1206,8 @@ The first release. Groundnote is early: the API may still change.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
 
-[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/groundnote/groundnote/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/groundnote/groundnote/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/groundnote/groundnote/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/groundnote/groundnote/compare/v0.3.0...v0.4.0
