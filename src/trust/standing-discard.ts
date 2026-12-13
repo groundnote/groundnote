@@ -86,9 +86,9 @@ export interface StandingCount {
  * The count of {@link StandingCount}, handed to the approval page by `src/main.ts`, which alone reaches the approval rerun
  * (AT2c); asynchronous, so the event loop turns before each page of the rerun (P-13386). It runs as a job of the page
  * (D498): `open` hands the scope file anew before each page (undefined once it is gone), `signal` stops it before the
- * next page and `onPage` hears how many open proposals were read so far.
+ * next page and `onPage` hears how many open proposals were read so far `of` how many it will read at most.
  */
-export type StandingDryRun = (open: () => Db | undefined, scope: string, run: { signal: AbortSignal; onPage: (examined: number) => void }) => Promise<StandingCount>;
+export type StandingDryRun = (open: () => Db | undefined, scope: string, run: { signal: AbortSignal; onPage: (examined: number, of: number) => void }) => Promise<StandingCount>;
 
 /**
  * A dry run that ended before its last page for a reason of the scope, not of the code (D498): `scope-closed` once the

@@ -1,4 +1,5 @@
 import type { Db } from "../db/connection.js";
+import { ScopeLockedError, ScopeNotCreatedError } from "../db/scope-store.js";
 import type { Logger } from "../log.js";
 import { StandingRunEnded, type StandingCount, type StandingDryRun } from "../trust/standing-discard.js";
 
@@ -9,12 +10,21 @@ import { StandingRunEnded, type StandingCount, type StandingDryRun } from "../tr
  */
 export const STANDING_RESULT_TTL_MS = 15 * 60_000;
 
-/** A scope's dry run as the page reads it; written by {@link StandingJobs} alone. `code` is the error's name, never its message. */
+/** Why a dry run failed, as the page names it; the error itself goes to the log only (review of #577, S1). */
+export type StandingFailure = "scope-closed" | "scope-locked" | "internal";
+
+/** A scope's dry run as the page reads it; written by {@link StandingJobs} alone. `of`: null until the run counted its bound. */
 export type StandingJobState =
   | { state: "none" }
-  | { state: "running"; started_at: string; examined: number }
+  | { state: "running"; started_at: string; examined: number; of: number | null }
   | { state: "done"; started_at: string; finished_at: string; count: StandingCount }
-  | { state: "failed"; started_at: string; finished_at: string; code: string };
+  | { state: "failed"; started_at: string; finished_at: string; code: StandingFailure };
+
+function failureOf(error: unknown): StandingFailure {
+  if (error instanceof StandingRunEnded && error.code === "scope-closed") return "scope-closed";
+  if (error instanceof ScopeLockedError || error instanceof ScopeNotCreatedError) return "scope-locked";
+  return "internal";
+}
 
 interface Job {
   state: StandingJobState;
@@ -47,7 +57,7 @@ export class StandingJobs {
     const abort = new AbortController();
     // A request in the last moments before the service closes runs nothing: the run stops before its first page.
     if (this.#stopped) abort.abort();
-    const job: Job = { state: { state: "running", started_at: this.deps.now().toISOString(), examined: 0 }, abort };
+    const job: Job = { state: { state: "running", started_at: this.deps.now().toISOString(), examined: 0, of: null }, abort };
     this.#jobs.set(scope, job);
     this.deps.log.info("standing-dry-run-started", { scope, grant });
     const run = this.#run(scope, open, job);
@@ -86,8 +96,8 @@ export class StandingJobs {
   /** Never rejects: a detached run's error ends as the scope's state, not as an unhandled rejection. */
   async #run(scope: string, open: () => Db | undefined, job: Job): Promise<void> {
     const started = this.deps.now().getTime();
-    const onPage = (examined: number): void => {
-      if (job.state.state === "running") job.state = { ...job.state, examined };
+    const onPage = (examined: number, of: number): void => {
+      if (job.state.state === "running") job.state = { ...job.state, examined, of };
     };
     try {
       const count = await this.dryRun(open, scope, { signal: job.abort.signal, onPage });
@@ -102,9 +112,9 @@ export class StandingJobs {
         this.deps.log.info("standing-dry-run-ended", { scope, reason: job.abort.signal.aborted ? "stopped" : "already-active" });
         return;
       }
-      const code = error instanceof Error ? error.name : "unknown";
+      const code = failureOf(error);
       job.state = { state: "failed", started_at: job.state.started_at, finished_at: this.deps.now().toISOString(), code };
-      this.deps.log.warn("standing-dry-run-failed", { scope, name: code });
+      this.deps.log.warn("standing-dry-run-failed", { scope, code, name: error instanceof Error ? error.name : typeof error });
     }
   }
 }

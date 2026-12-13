@@ -7,7 +7,7 @@ import { DiscardFilter, type DiscardPolicyState } from "../../src/trust/discard-
 import { accessApp, AUD, PUBLIC_URL, type AppFixture } from "../http/fixture.js";
 import { insert, jamieSource, NOW } from "../support/db.js";
 import { addRule } from "../search/support.js";
-import { FALLEN_COUNT_CAP, FALLEN_LAST_PAGE, FALLEN_PAGE, REJECTED_SHOWN } from "../../src/trust/standing-discard.js";
+import { FALLEN_COUNT_CAP, FALLEN_LAST_PAGE, FALLEN_PAGE, REJECTED_SHOWN, StandingRunEnded } from "../../src/trust/standing-discard.js";
 import { ANNA as STANDING_ANNA, attest, fallenMany, file, journal, LINES, openMany, reject, seed } from "../support/standing-discard.js";
 
 // The discard policies on the approval page (approval-modes.md §17, D465): a person with `decide` attests, revokes and
@@ -404,9 +404,15 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(calls).toEqual(["acme"]);
     const running = await get();
     expect(running).toContain('<meta http-equiv="refresh" content="5">');
-    expect(running).toContain('<p class="meta">Dry run since <time datetime="');
-    expect(running).toContain("0 open proposals read</p>");
+    expect(running).toContain('<div class="notice" role="status"><p><strong>Dry run running: 0 open proposals read</strong></p><p class="meta">Started <time datetime="');
+    expect(running).toContain('<a href="/approval/discard-policies/standing?scope=acme&amp;refresh=0">Stop reloading</a>');
     expect(formsBesidesSignOut(running)).toEqual([]);
+    // WCAG 2.2.1: the same state without the reload, and a link to read it again by hand.
+    const still = await (await f.app.request("/approval/discard-policies/standing?scope=acme&refresh=0", { headers: { "cf-access-jwt-assertion": await jwt(ANNA) } })).text();
+    expect(still).not.toContain('http-equiv="refresh"');
+    expect(still).toContain('<div class="notice" role="status"><p><strong>Dry run running: 0 open proposals read</strong></p>');
+    expect(still).toContain('<a href="/approval/discard-policies/standing?scope=acme&amp;refresh=0">Reload</a>');
+    expect((await f.app.request("/approval/discard-policies/standing?scope=acme&refresh=1", { headers: { "cf-access-jwt-assertion": await jwt(ANNA) } })).status).toBe(400);
     finish({ hits: { duplicate: 3 }, examined: 12, capped: false });
     await new Promise((resolve) => setImmediate(resolve));
     const done = await get();
@@ -434,6 +440,29 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
     expect(revoked.status).toBe(303);
     expect(formsBesidesSignOut(await get())).toEqual([DRY_RUN_FORM]);
     expect(calls).toEqual(["acme"]);
+  });
+
+  it("names a failed dry run by its code with the next step, never the error, and offers a new run (#577 D1, D2, S1)", async () => {
+    let fail: Error = new TypeError("anna@example.org broke it");
+    const f = await accessApp(["acme"], { wrapStandingDryRun: () => () => Promise.reject(fail) });
+    fixtures.push(f);
+    f.person(ANNA, ["acme"], ["read", "decide"]);
+    const jwt = await f.sign({ email: ANNA }, { aud: AUD.approval });
+    const run = async (): Promise<string> => {
+      const started = await f.app.request("/approval/discard-policies/standing", {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": jwt, "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL },
+        body: new URLSearchParams({ scope: "acme", csrf: csrfToken(String(f.env.GROUNDNOTE_SESSION_SECRET), ANNA) }).toString(),
+      });
+      return finished(async (path) => f.app.request(path, { headers: { "cf-access-jwt-assertion": jwt } }), started);
+    };
+    const internal = await run();
+    expect(internal).toMatch(/<p class="alert" role="alert">Dry run failed <time datetime="[^"]+">[^<]+<\/time>\. The dry run stopped on an error\. Compute it again\.<\/p>/);
+    expect(internal).not.toContain("TypeError");
+    expect(internal).not.toContain("anna@example.org broke it");
+    expect(formsBesidesSignOut(internal)).toEqual([DRY_RUN_FORM]);
+    fail = new StandingRunEnded("scope-closed");
+    expect(await run()).toContain("The scope is no longer open. Compute its dry run again once it is.</p>");
   });
 
   it("stops the dry run at the cap and shows each count as „at least“ (Q2, as #432 R3)", async () => {

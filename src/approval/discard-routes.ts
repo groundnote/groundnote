@@ -20,7 +20,7 @@ import { discardPolicies, type PolicyOutcome } from "../trust/discard.js";
 import type { DiscardPolicyPreview, DiscardPolicyState } from "../trust/discard-schemas.js";
 import { FALLEN_LAST_PAGE, FALLEN_PAGE, fallenOriginals, rejectedBehindPage, standingDiscardsByDay, standingPolicies, STANDING_HITS, type FallenPage, type RejectedPage, type StandingCount, type StandingDay, type StandingDiscardState, type StandingHit } from "../trust/standing-discard.js";
 import { readBody, requireCsrf } from "./identity.js";
-import type { StandingJobState } from "./standing-jobs.js";
+import type { StandingFailure, StandingJobState } from "./standing-jobs.js";
 import { send, viewer } from "./routes.js";
 import { crumbs, day, layout, ruleHref, when, type Html, type Viewer } from "./views.js";
 
@@ -193,8 +193,24 @@ function standingAttestPage(viewer: Viewer, scope: string, count: StandingCount,
 /** The page of the standing policy's dry run (D498); the page reloads itself every 5 s while it runs, without script. */
 const REFRESH = html`<meta http-equiv="refresh" content="5">\n`;
 
-function standingHref(scope: string): string {
-  return `${STANDING_PATH}?scope=${encodeURIComponent(scope)}`;
+/** `refresh=0`: the running page without its reload, for a person who reads at their own pace (WCAG 2.2.1). */
+const StandingQuery = PageQuery.extend({ refresh: z.literal("0").optional() }).strict();
+
+function standingHref(scope: string, still = false): string {
+  return `${STANDING_PATH}?scope=${encodeURIComponent(scope)}${still ? "&refresh=0" : ""}`;
+}
+
+/** What failed and the next step, per code; the error itself is in the log only (#577 S1). */
+const FAILURE_TEXT: Record<StandingFailure, string> = {
+  "scope-closed": "The scope is no longer open. Compute its dry run again once it is.",
+  "scope-locked": "The scope is locked until its data is restored. Compute its dry run again afterwards.",
+  internal: "The dry run stopped on an error. Compute it again.",
+};
+
+function runningState(scope: string, job: Extract<StandingJobState, { state: "running" }>, zone: string, reloads: boolean): Html {
+  const read = job.of === null ? html`${job.examined} open proposals read` : html`${job.examined} of ${job.of} open proposals read`;
+  const toggle = reloads ? html`<a href="${standingHref(scope, true)}">Stop reloading</a>` : html`<a href="${standingHref(scope, true)}">Reload</a>`;
+  return html`<div class="notice" role="status"><p><strong>Dry run running: ${read}</strong></p><p class="meta">Started ${when(job.started_at, zone)} · ${toggle}</p></div>`;
 }
 
 /**
@@ -202,19 +218,19 @@ function standingHref(scope: string): string {
  * only after the run; while it runs when it started and how many open proposals it read, no form; without a run or after
  * a failed one the form that starts it.
  */
-function standingJobPage(viewer: Viewer, scope: string, job: StandingJobState, zone: string): Html {
+function standingJobPage(viewer: Viewer, scope: string, job: StandingJobState, zone: string, reloads: boolean): Html {
   if (job.state === "done") return standingAttestPage(viewer, scope, job.count, when(job.finished_at, zone));
   const start = (label: string): Html => html`<div class="acts"><form method="post" action="${STANDING_PATH}">${hiddenFields(viewer, scope, {})}<button type="submit">${label}</button></form></div>`;
   const state =
     job.state === "running"
-      ? html`<p class="meta">Dry run since ${when(job.started_at, zone)}, ${job.examined} open proposals read</p>`
+      ? runningState(scope, job, zone, reloads)
       : job.state === "failed"
-        ? html`<p class="meta">Dry run failed ${when(job.finished_at, zone)} (${job.code})</p>${start("Compute its dry run again")}`
+        ? html`<p class="alert" role="alert">Dry run failed ${when(job.finished_at, zone)}. ${FAILURE_TEXT[job.code]}</p>${start("Compute its dry run again")}`
         : start("Compute its dry run");
   const body = html`${crumbs([{ href: discardHref(scope), text: `Discard policies of ${scope}` }, { href: null, text: "Standing policy" }])}
 <div class="claim"><h1>Standing policy of ${scope}</h1></div>
 ${state}`;
-  return layout(`Standing policy of ${scope}`, viewer, body, job.state === "running" ? REFRESH : "");
+  return layout(`Standing policy of ${scope}`, viewer, body, job.state === "running" && reloads ? REFRESH : "");
 }
 
 /** Links to the neighbouring pages of `base`, {@link FALLEN_PAGE} a page of `total`; links only, no form. */
@@ -374,15 +390,15 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
   // attest sees the count and the form. Before `/:id`, which would read `standing` as a policy id.
   app.get(STANDING_PATH, (c) => {
     const caller = callerOf(c);
-    const query = PageQuery.safeParse(c.req.query());
+    const query = StandingQuery.safeParse(c.req.query());
     if (!query.success) throw validationFailed(query.error);
-    const { scope } = query.data;
+    const { scope, refresh } = query.data;
     const db = checkAccess(caller, { operation: "decide", scopes: [scope], crossScope: false }, deps).dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
     const active = standingPolicies(db).some((p) => p.revoked_at === null);
     logAccess([db], { caller, operation: "decide", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
     if (active) throw new ApiError(409, "already-active");
-    return send(c, standingJobPage(viewer(caller, deps), scope, deps.standingJobs.read(scope), deps.config.zone));
+    return send(c, standingJobPage(viewer(caller, deps), scope, deps.standingJobs.read(scope), deps.config.zone, refresh === undefined));
   });
 
   app.get(`${DISCARD_PAGE_PATH}/:id`, (c) => {

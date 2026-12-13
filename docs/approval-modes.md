@@ -1270,10 +1270,12 @@ scope, the shared daily limit, the journal per hit and the original named with e
    `POST /ops/approval/:scope/standing-discard/attest` and `…/:id/revoke`, and the approval page: the list's button
    posts to `/approval/discard-policies/standing`, which starts the dry run as a job of the scope (D498) and answers 303
    at once to `GET /approval/discard-policies/standing?scope=…`; that page shows the job's state and starts nothing: no
-   run (the button), a running run (since when, how many open proposals read, no form; it reloads itself every 5 s
-   without script), a finished one (per hit what it would reject now beside the form, as a set-bound draft's page,
-   #432 R3, with the time it finished; hits, the scope typed again; CSRF and `decide`) or a failed one (the error's name
-   and the button again). The read stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then
+   run (the button), a running run (as a status: how many of the open proposals it will read are read, since when, no
+   form; it reloads itself every 5 s without script, and `&refresh=0` shows it without reloading, with a link to read
+   it again, WCAG 2.2.1), a finished one (per hit what it would reject now beside the form, as a set-bound draft's page,
+   #432 R3, with the time it finished; hits, the scope typed again; CSRF and `decide`) or a failed one (as an alert:
+   `scope-closed`, `scope-locked` or `internal`, each with its next step, the error itself in the log only; and the
+   button again). The read stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then
    shows each count as „at least“. The start is a POST with CSRF, as `/approval/auto`, so another site cannot start it
    in a person's session (A-9288), and only the right `decide` in the scope starts it, sees the button and reads the
    page (else 403 as the page's other decide paths, before any dry run): only a person who decides may attest

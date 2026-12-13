@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
 import type { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
-import { TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
+import { countOpenProposals, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger } from "../../src/log.js";
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 /** A run nobody stops and nobody watches. */
-const job = (signal = new AbortController().signal, onPage: (examined: number) => void = () => undefined) => ({ signal, onPage });
+const job = (signal = new AbortController().signal, onPage: (examined: number, of: number) => void = () => undefined) => ({ signal, onPage });
 
 const follow = () => ({ now: NOW, search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating, agentEmails: new Set<string>() });
 
@@ -106,16 +106,20 @@ describe("the standing count as a job: where it stops (D498)", () => {
     const calls: { after: number }[] = [];
     const abort = new AbortController();
     const page = endless(calls);
-    const heard: number[] = [];
+    seed(stores.scopes.open("acme"));
+    const open = countOpenProposals(stores.scopes.open("acme"));
+    expect(open).toBeGreaterThan(0);
+    const heard: [number, number][] = [];
     const run = standingDryRun(follow, undefined, (db, scope, context, request) => {
       abort.abort();
       return page(db, scope, context, request);
-    })(() => stores.scopes.open("acme"), "acme", job(abort.signal, (n) => heard.push(n)));
+    })(() => stores.scopes.open("acme"), "acme", job(abort.signal, (n, of) => { heard.push([n, of]); }));
     // The request that starts the run answers before its first page.
     expect(calls).toEqual([]);
     await expect(run).rejects.toThrow(/abort/i);
     expect(calls).toEqual([{ after: 0 }]);
-    expect(heard).toEqual([TRUST_RERUN_LIMIT]);
+    // First the bound it reads against, the open proposals of the scope; then each page's total, the bound never below it.
+    expect(heard).toEqual([[0, open], [TRUST_RERUN_LIMIT, Math.max(open, TRUST_RERUN_LIMIT)]]);
   });
 
   it("ends before the next page once a standing policy is active, and once the scope file is gone", async () => {

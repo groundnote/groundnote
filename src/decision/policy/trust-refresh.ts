@@ -56,6 +56,11 @@ export function openProposals(db: Db, after: number, sources: readonly string[] 
     .all(after, only, only, TRUST_RERUN_LIMIT + 1) as (StoredRow & { seq: number })[];
 }
 
+/** How many proposals `openProposals` pages over in all: the bound the standing dry run shows its progress against (D498). */
+export function countOpenProposals(db: Db): number {
+  return db.prepare(`SELECT count(*) FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE ${FOLLOWED}`).pluck().get() as number;
+}
+
 /** The follow-up would read `ruleId` (the selection of `openProposals`): what the asks page may promise it (V8b review R1). */
 export function followable(db: Db, ruleId: string): boolean {
   return db.prepare(`SELECT 1 FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE r.id = ? AND ${FOLLOWED}`).get(ruleId) !== undefined;

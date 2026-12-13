@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { STANDING_RESULT_TTL_MS, StandingJobs } from "../../src/approval/standing-jobs.js";
 import type { Db } from "../../src/db/connection.js";
+import { ScopeLockedError } from "../../src/db/scope-store.js";
 import { jsonLogger } from "../../src/log.js";
 import { StandingRunEnded, type StandingCount, type StandingDryRun } from "../../src/trust/standing-discard.js";
 
@@ -13,7 +14,7 @@ const open = (): Db | undefined => undefined;
 interface Run {
   scope: string;
   signal: AbortSignal;
-  onPage: (examined: number) => void;
+  onPage: (examined: number, of: number) => void;
   resolve: (count: StandingCount) => void;
   reject: (error: unknown) => void;
 }
@@ -44,8 +45,9 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     expect(runs.map((r) => r.scope)).toEqual(["acme"]);
     expect(jobs.start("beta", open, "g1")).toBe("started");
     expect(runs.map((r) => r.scope)).toEqual(["acme", "beta"]);
-    runs[0]?.onPage(30);
-    expect(jobs.read("acme")).toEqual({ state: "running", started_at: "2026-12-13T10:00:00.000Z", examined: 30 });
+    expect(jobs.read("acme")).toEqual({ state: "running", started_at: "2026-12-13T10:00:00.000Z", examined: 0, of: null });
+    runs[0]?.onPage(30, 40);
+    expect(jobs.read("acme")).toEqual({ state: "running", started_at: "2026-12-13T10:00:00.000Z", examined: 30, of: 40 });
     runs[0]?.resolve(COUNT);
     await settle();
     expect(jobs.read("acme")).toMatchObject({ state: "done", count: COUNT, finished_at: "2026-12-13T10:00:00.000Z" });
@@ -55,20 +57,24 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     expect(logs.map((l) => (JSON.parse(l) as { event: string }).event)).toEqual(["standing-dry-run-started", "standing-dry-run-attached", "standing-dry-run-started", "standing-dry-run-done", "standing-dry-run-attached"]);
   });
 
-  it("ends a failed run with the error's name, never its message, and frees the scope for a new run", async () => {
+  it("ends a failed run with a code of a fixed set, the error's name in the log only, and frees the scope for a new run", async () => {
     const { dryRun, runs } = controlled();
     const { jobs, logs } = jobsOf(dryRun);
     jobs.start("acme", open, "g1");
     runs[0]?.reject(new RangeError("anna@example.org said no"));
     await settle();
-    expect(jobs.read("acme")).toMatchObject({ state: "failed", code: "RangeError" });
+    expect(jobs.read("acme")).toMatchObject({ state: "failed", code: "internal" });
     expect(logs.join("")).not.toContain("anna@example.org");
-    expect(logs.at(-1)).toContain('"event":"standing-dry-run-failed"');
+    expect(JSON.parse(logs.at(-1) ?? "{}")).toMatchObject({ event: "standing-dry-run-failed", scope: "acme", code: "internal", name: "RangeError" });
     expect(jobs.start("acme", open, "g1")).toBe("started");
     expect(runs).toHaveLength(2);
     runs[1]?.reject(new StandingRunEnded("scope-closed"));
     await settle();
     expect(jobs.read("acme")).toMatchObject({ state: "failed", code: "scope-closed" });
+    jobs.start("acme", open, "g1");
+    runs[2]?.reject(new ScopeLockedError("acme", "schema-gap"));
+    await settle();
+    expect(jobs.read("acme")).toMatchObject({ state: "failed", code: "scope-locked" });
   });
 
   it("drops a run that ended on an active policy: the page has no count to show", async () => {

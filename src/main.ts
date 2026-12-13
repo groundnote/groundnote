@@ -28,7 +28,7 @@ import { attestDiscardPolicy, draftDiscardPolicy, previewDiscardPolicy, revokeDi
 import { attestStandingDiscard, revokeStandingDiscard, standingCallDiscarder, standingDiscarder, type StandingDiscardContext } from "./decision/standing-discard.js";
 import { personStillDecides } from "./auth/scope-check.js";
 import type { DiscardOps, OpsDeps, StandingOps } from "./ops/app.js";
-import { rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
+import { countOpenProposals, rerunTrust, type TrustRerunContext } from "./decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "./domain/kinds/proposal-port.js";
 import { searchSettings } from "./domain/rules.js";
 import { FeederCounters } from "./feeders/ops-tables.js";
@@ -267,6 +267,8 @@ export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCA
   return async (open, scope, job) => {
     const hits: StandingCount["hits"] = {};
     let examined = 0;
+    // What the page shows its progress against, read once: proposals filed during the run are read but not added.
+    let of: number | null = null;
     for (let after: number | null = 0; after !== null; ) {
       if (examined >= countMax) return { hits, examined, capped: true };
       await nextTurn();
@@ -274,9 +276,13 @@ export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCA
       const db = open();
       if (db === undefined) throw new StandingRunEnded("scope-closed");
       if (activeStandingPolicy(db) !== undefined) throw new StandingRunEnded("already-active");
+      if (of === null) {
+        of = Math.min(countOpenProposals(db), countMax);
+        job.onPage(0, of);
+      }
       const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
       examined += page.examined;
-      job.onPage(examined);
+      job.onPage(examined, Math.max(of, examined));
       for (const counts of [page.would_discard_unattested, page.would_discard]) {
         for (const hit of STANDING_HITS) if (counts[hit] !== undefined) hits[hit] = (hits[hit] ?? 0) + counts[hit];
       }
