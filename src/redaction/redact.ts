@@ -218,8 +218,8 @@ export interface FollowUpDeps {
   run: () => Promise<RunAnswer>;
   backup: Config["backup"];
   log: Logger;
-  /** The clearing of the other scopes: first, so the new copy holds none of it. */
-  scrub: () => void;
+  /** The clearing of the other scopes: first, so the new copy holds none of it; awaited before the run. */
+  scrub: () => void | Promise<void>;
   /** Settles when the answer has left: nothing here may be measurable in it. */
   answered: Promise<void>;
 }
@@ -233,9 +233,9 @@ export function startFollowUpBackup(deps: FollowUpDeps, scope: string): FollowUp
   const litestream = deps.backup.kind === "litestream";
   deps.lock.handOver(litestream ? "redact" : "run");
   void deps.answered
-    .then(() => {
+    .then(async () => {
       try {
-        deps.scrub();
+        await deps.scrub();
       } catch (error) {
         deps.log.error("redaction-foreign-scrub-failed", { scope, code: failureCode(error) });
       }

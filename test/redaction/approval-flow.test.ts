@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { dirname, join } from "node:path";
@@ -429,6 +429,20 @@ describe("writes to redacted targets (docs/redaction.md 3.4)", () => {
     expect([...signals.entries()].map(([scope, signal]) => [scope, signal.aborted])).toEqual([["acme", false], ["beta", false]]);
     expect((await s.redact(`rule/${RULE}`)).status).toBe(200);
     expect([...signals.entries()].map(([scope, signal]) => [scope, signal.aborted])).toEqual([["acme", true], ["beta", true]]);
+  });
+
+  // A run on another scope that started after the redaction's first stop copied the lines the follow-up's scrub clears
+  // (security review S1 of D499): after the scrub no `.standing-*` with the erased word may stay. The copy is laid down
+  // once the answer is there and before the follow-up's turn, as such a run's copy would lie.
+  it("after the scrub of other scopes no standing copy with the erased word stays in the data dir", async () => {
+    const s = await flow();
+    expect((await s.redact(`rule/${RULE}`)).status).toBe(200);
+    const folder = join(s.f.stores.dataDir, ".standing-late");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "scope.sqlite"), s.word);
+    expect(filesHolding(s.f.stores.dataDir, s.word).filter((file) => file.includes(".standing-"))).toHaveLength(1);
+    await s.f.lock.idle();
+    expect(filesHolding(s.f.stores.dataDir, s.word).filter((file) => file.includes(".standing-"))).toEqual([]);
   });
 
   it("a decision on a redacted rule is 409 redacted, also from a form", async () => {

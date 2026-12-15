@@ -118,8 +118,12 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     jobs.forget("acme");
     expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g2")).toBe("started");
+    // The new run waits for the forgotten one, so the scope never has two copies at once (security review S2 of D499).
+    await settle();
+    expect(runs).toHaveLength(1);
     runs[0]?.reject(runs[0].signal.reason);
     await settle();
+    expect(runs).toHaveLength(2);
     expect(jobs.read("acme").state).toBe("running");
     runs[1]?.resolve(COUNT);
     await settle();

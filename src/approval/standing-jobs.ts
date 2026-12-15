@@ -42,6 +42,8 @@ interface Job {
 export class StandingJobs {
   readonly #jobs = new Map<string, Job>();
   readonly #runs = new Set<Promise<void>>();
+  /** A forgotten run until it ended: a new run of the scope waits for it, so a scope never has two copies (review S2). */
+  readonly #ending = new Map<string, Promise<void>>();
   #stopped = false;
 
   constructor(
@@ -62,7 +64,7 @@ export class StandingJobs {
     const job: Job = { state: { state: "running", started_at: this.deps.now().toISOString(), examined: 0, of: null }, abort };
     this.#jobs.set(scope, job);
     this.deps.log.info("standing-dry-run-started", { scope, grant });
-    const run = this.#run(scope, open, path, job);
+    const run = this.#run(scope, open, path, job, this.#ending.get(scope));
     job.ended = run;
     this.#runs.add(run);
     void run.then(() => this.#runs.delete(run));
@@ -88,8 +90,15 @@ export class StandingJobs {
    * running run stops before its next step and removes its copy of the scope file (D499), so no plaintext outlives an erasure.
    */
   forget(scope: string): void {
-    this.#jobs.get(scope)?.abort.abort();
+    const job = this.#jobs.get(scope);
+    job?.abort.abort();
     this.#jobs.delete(scope);
+    const ended = job?.ended;
+    if (ended === undefined) return;
+    this.#ending.set(scope, ended);
+    void ended.then(() => {
+      if (this.#ending.get(scope) === ended) this.#ending.delete(scope);
+    });
   }
 
   /**
@@ -112,7 +121,8 @@ export class StandingJobs {
   }
 
   /** Never rejects: a detached run's error ends as the scope's state, not as an unhandled rejection. */
-  async #run(scope: string, open: () => Db | undefined, path: string, job: Job): Promise<void> {
+  async #run(scope: string, open: () => Db | undefined, path: string, job: Job, previous?: Promise<void>): Promise<void> {
+    if (previous !== undefined) await previous;
     const started = this.deps.now().getTime();
     const onPage = (examined: number, of: number): void => {
       if (job.state.state === "running") job.state = { ...job.state, examined, of };

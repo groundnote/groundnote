@@ -20,6 +20,7 @@ import {
   startFollowUpBackup,
   type PreviewPage,
 } from "../../redaction/redact.js";
+import { removeWorkLeftovers } from "../../redaction/purge.js";
 import { RedactionRequest, RedactionTarget, type RedactionResult } from "../../redaction/schemas.js";
 import { callerOf } from "../route-context.js";
 import type { App, AppEnv, RouteDeps } from "../app.js";
@@ -208,9 +209,9 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     }
 
     const settled = outcome;
-    // A standing dry run's copy of a scope file may still hold what was erased, in this scope or in one the scrub reaches
-    // (D499): every run stops before its next step and removes its copy. Not awaited, so the answer tells nothing of other
-    // scopes; a copy that is still there holds the purge at `pending` (`workLeftovers`) until it is gone.
+    // A standing dry run's copy of a scope file may still hold what was erased (D499): every run stops before its next
+    // step and removes its copy. Not awaited, so the answer tells nothing of other scopes; a copy still there holds this
+    // scope's purge at `pending` (`workLeftovers`) only where removing it failed, the follow-up below removes it at once.
     void deps.standingJobs.forgetAll();
     const backup = startFollowUpBackup(
       {
@@ -219,8 +220,12 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
         run: deps.backup.run,
         backup: deps.config.backup,
         log: deps.log,
-        scrub: () => {
+        // A run started on another scope before its scrub copied the lines the scrub clears (security review S1 of D499):
+        // after the scrub every run stops, and under the backup lock still held here every copy left goes.
+        scrub: async () => {
           scrubOtherScopes({ ops: deps.ops, scopes: deps.scopes, backup: deps.config.backup, log: deps.log }, payload.scope, settled.foreign);
+          await deps.standingJobs.forgetAll();
+          for (const code of removeWorkLeftovers(deps.scopes.dataDir)) deps.log.error("work-leftover-remove-failed", { code });
         },
         answered: answerLeft(c.env),
       },
