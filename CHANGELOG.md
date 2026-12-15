@@ -12,15 +12,15 @@ All notable changes to this project are documented here. The format follows
 
 - The approval page's standing dry run no longer holds the server process for seconds at a time, and its count is now
   what the real approval rerun would discard from the first open proposal on. Before, each page of 200 proposals was
-  one synchronous dry run that held the event loop for about 6 s in production, so `/health` and every other request
-  went unanswered that long, and no page saw what an earlier page would have adopted. The job now copies the scope
-  file when it starts, runs the real rerun on that copy in pages of 200, so a later page sees what an earlier one
-  adopted, and lets the event loop turn every 50 ms, inside a page too. On a synthetic stock of 2700 open proposals
-  (`pnpm eval:standing-sample`, on a laptop; production is slower) the longest hold fell from 889 ms to 56 to 68 ms
-  and `/health` answered within 108 to 135 ms during the run instead of 1.65 s, with the same count. The copy lies in
-  the data dir as `.standing-*` while the run lasts and is removed when it ends, after a crash at the next start, and
-  when a redaction in the scope is done; `groundnote doctor` (`stale-temp`) names one left over. The live file is only
-  read (#580, D499).
+  one synchronous dry run that held the event loop for about 6 to 17 s in production (derived from the run time), so
+  `/health` and every other request went unanswered that long, and no page saw what an earlier page would have
+  adopted. The job now copies the scope file when it starts, runs the real rerun on that copy in pages of 200, so a
+  later page sees what an earlier one adopted, and lets the event loop turn every 50 ms, inside a page too. On a
+  synthetic stock of 2700 open proposals (`pnpm eval:standing-sample`, on a laptop; production is slower) the longest
+  hold fell from 889 ms to 56 to 68 ms and `/health` answered within 108 to 135 ms during the run instead of 1.65 s,
+  with the same count. The copy lies in the data dir as `.standing-*` while the run lasts and is removed when it ends,
+  after a crash at the next start, and when a redaction in the scope is done; `groundnote doctor` (`stale-temp`) names
+  one left over. The live file is only read (#580, issue #579, D499).
 
 ## [0.5.2] - 2026-12-13
 
