@@ -14,13 +14,13 @@ import {
   previewRedaction,
   redact,
   RedactionRefused,
+  removeLeftoversOrHoldPurge,
   requiredMissing,
   stampUnchanged,
   scrubOtherScopes,
   startFollowUpBackup,
   type PreviewPage,
 } from "../../redaction/redact.js";
-import { removeWorkLeftovers, workLeftovers } from "../../redaction/purge.js";
 import { RedactionRequest, RedactionTarget, type RedactionResult } from "../../redaction/schemas.js";
 import { callerOf } from "../route-context.js";
 import type { App, AppEnv, RouteDeps } from "../app.js";
@@ -211,7 +211,7 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     const settled = outcome;
     // A standing dry run's copy of a scope file may still hold what was erased (D499): every run stops before its next
     // step and removes its copy. Not awaited, so the answer tells nothing of other scopes; a copy still there holds this
-    // scope's purge at `pending` (`workLeftovers`) only where removing it failed, the follow-up below removes it at once.
+    // scope's purge at `pending` (`removeLeftoversOrHoldPurge`) only where removing it failed, the follow-up below removes it at once.
     void deps.standingJobs.forgetAll();
     const backup = startFollowUpBackup(
       {
@@ -225,10 +225,7 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
         scrub: async () => {
           scrubOtherScopes({ ops: deps.ops, scopes: deps.scopes, backup: deps.config.backup, log: deps.log }, payload.scope, settled.foreign);
           await deps.standingJobs.forgetAll();
-          const stuck = removeWorkLeftovers(deps.scopes.dataDir);
-          for (const code of stuck) deps.log.error("work-leftover-remove-failed", { code });
-          // Fail closed: a copy that could not go holds this redaction's purge, and the retry removes it under the lock.
-          if (stuck.length > 0 || workLeftovers(deps.scopes.dataDir).length > 0) deps.ops.setPurgeState(settled.tombstones.map((tombstone) => tombstone.id), "pending");
+          removeLeftoversOrHoldPurge({ ops: deps.ops, scopes: deps.scopes, log: deps.log }, settled.tombstones.map((tombstone) => tombstone.id));
         },
         answered: answerLeft(c.env),
       },
