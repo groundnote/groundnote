@@ -180,6 +180,8 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
       if (requiredMissing(db, payload.primary, request.targets).length > 0) {
         throw new ApiError(400, "validation-failed", { message: "targets must hold every link that copies the quote of the rule" });
       }
+      // Stopped before too, so a run's copy is mostly gone when the purge looks for leftovers; again below for a run started meanwhile.
+      void deps.standingJobs.forgetAll();
       outcome = await redact(
         { ops: deps.ops, scopes: deps.scopes, lexical: searchSettings(deps.config).lexical, backup: deps.config.backup, log: deps.log, now: deps.now, ...(deps.backup.mountGuard === undefined ? {} : { mountGuard: deps.backup.mountGuard }) },
         {
@@ -206,6 +208,10 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     }
 
     const settled = outcome;
+    // A standing dry run's copy of a scope file may still hold what was erased, in this scope or in one the scrub reaches
+    // (D499): every run stops before its next step and removes its copy. Not awaited, so the answer tells nothing of other
+    // scopes; a copy that is still there holds the purge at `pending` (`workLeftovers`) until it is gone.
+    void deps.standingJobs.forgetAll();
     const backup = startFollowUpBackup(
       {
         lock: deps.backup.lock,

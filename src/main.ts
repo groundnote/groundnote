@@ -15,7 +15,7 @@ import type { Db } from "./db/connection.js";
 import { sampleJudgeOf, type ApprovalConfig } from "./config/approval.js";
 import { dueToExpire, expireProposals } from "./decision/policy/expire.js";
 import { heldByBound, type Head } from "./decision/policy/duplicate-original.js";
-import { rerunApproval } from "./decision/policy/approval-rerun.js";
+import { rerunApproval, rerunApprovalOnCopy } from "./decision/policy/approval-rerun.js";
 import type { Classification } from "./decision/policy/classify.js";
 import { activeStandingPolicy, bottomK, DISCARD_COUNT_MAX, STANDING_HITS, StandingRunEnded, type StandingCount, type StandingDryRun, type StandingHit, type StandingSampleItem, type StandingSamplePage, type StandingSampleRequest } from "./trust/standing-discard.js";
 import { rejudgeQuotes, type RejudgeDeps } from "./decision/policy/quote-rejudge.js";
@@ -46,7 +46,8 @@ import { probeBackups } from "./backup/probe.js";
 import { runBackup } from "./backup/run.js";
 import type { RunAnswer } from "./backup/schemas.js";
 import { spawnRunner } from "./backup/runner.js";
-import { vacuumInto } from "./backup/snapshot.js";
+import { vacuumInto, type Snapshot } from "./backup/snapshot.js";
+import { scratchCopy, sweepScratch } from "./db/scratch.js";
 import { rerankerScopes, type Config } from "./config/file.js";
 import type { Logger } from "./log.js";
 import { jevClient } from "./search/rerank/jev-client.js";
@@ -254,50 +255,72 @@ export function standingSamplePage(db: Db, scope: string, follow: () => TrustRer
 }
 
 /**
- * Proposals one page of the standing dry run reads (D499). Each page is one synchronous transaction, rolled back, and the
- * loop turns only between two pages: at the rerun's 200 a page held the HTTP process for about 6 s in production and up to
- * 4.7 s on a laptop, so /health and every other request went unanswered that long. A proposal took 30 to 90 ms in
- * production; ten hold the loop for about 0.3 to 0.9 s there. Measured on 2700 open proposals on a laptop: the same count
- * and the same wall time of the whole run at 10, 20, 50 and 200 a page, the longest hold 146 ms against 889 ms.
+ * How long the standing dry run reads before the event loop turns (D499): the job reads the real rerun on a scratch copy
+ * one proposal after the other and stops a step once this passed, so a step holds the HTTP process for this and one more
+ * proposal (30 to 90 ms in production). Its pages of 200 held it about 6 s each up to 0.5.2.
  */
-export const STANDING_DRY_RUN_PAGE = 10;
+export const STANDING_STEP_MS = 50;
+
+/** What a test hands `standingDryRun` instead of the real copy, page, clock and cap. */
+export interface StandingDryRunParts {
+  countMax?: number;
+  page?: typeof rerunApprovalOnCopy;
+  snapshot?: Snapshot;
+  clock?: () => number;
+}
 
 /**
- * The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6): the dry run of the approval
- * rerun, page by page, so it is the number of the CLI and of what goes; stopped once `countMax` open proposals were read
- * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound. The event loop
- * turns between two pages (P-13386): read in one synchronous run as up to 0.5.0, the native memory of every page stayed
- * until the run ended and the container was killed at about 2700 open proposals, as the sample was in 0.4.0 (D496, D497).
- * It runs as a job of the page (D498), so it turns before the first page too: the request that starts it answers before
- * any page is read. Before each page it stops on the signal (the service closes, the result was dropped), on a scope file
- * that is gone and on an active standing policy, whose count nobody can attest any more.
+ * The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6): the real approval rerun from
+ * the first open proposal on, page after page, on a scratch copy of the scope file taken when the run starts (D499), so
+ * each page reads what the pages before adopted, as the tick and the ops rerun do, and the count is what the real rerun of
+ * the scope as it stood at the start would discard. Stopped once `countMax` open proposals were read (`DISCARD_COUNT_MAX`,
+ * as the set-bound count of #432 R3), the rest unread and the count a lower bound. It runs as a job of the page (D498) and
+ * lets the event loop turn before the copy and before each step of `STANDING_STEP_MS`, also inside a page: the request
+ * that starts it answers before anything is read, and /health and every other request wait at most one step (P-13386,
+ * D497, D499). Before each step it reads the live file and stops on the signal (the service closes, the result was
+ * dropped, the scope was redacted), on a scope file that is gone and on an active standing policy, whose count nobody can
+ * attest any more. The copy is removed when the run ends, by an error and a stop too.
  */
-export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCARD_COUNT_MAX, run: typeof rerunApproval = rerunApproval): StandingDryRun {
-  return async (open, scope, job) => {
-    const hits: StandingCount["hits"] = {};
-    let examined = 0;
-    // What the page shows its progress against, read once: proposals filed during the run are read but not added.
-    let of: number | null = null;
-    for (let after: number | null = 0; after !== null; ) {
-      if (examined >= countMax) return { hits, examined, capped: true };
+export function standingDryRun(follow: () => TrustRerunContext, dataDir: string, parts: StandingDryRunParts = {}): StandingDryRun {
+  const countMax = parts.countMax ?? DISCARD_COUNT_MAX;
+  const page = parts.page ?? rerunApprovalOnCopy;
+  const clock = parts.clock ?? (() => performance.now());
+  return async (open, path, scope, job) => {
+    const live = async (): Promise<Db> => {
       await nextTurn();
       job.signal.throwIfAborted();
       const db = open();
       if (db === undefined) throw new StandingRunEnded("scope-closed");
       if (activeStandingPolicy(db) !== undefined) throw new StandingRunEnded("already-active");
-      if (of === null) {
-        of = Math.min(countOpenProposals(db), countMax);
-        job.onPage(0, of);
+      return db;
+    };
+    // What the page shows its progress against, read once: proposals filed after the start are not on the copy.
+    const of = Math.min(countOpenProposals(await live()), countMax);
+    job.onPage(0, of);
+    const copy = await scratchCopy(path, dataDir, parts.snapshot);
+    try {
+      const hits: StandingCount["hits"] = {};
+      let examined = 0;
+      for (let after: number | null = 0; after !== null; ) {
+        if (examined >= countMax) return { hits, examined, capped: true };
+        await live();
+        const run = page(copy, scope, follow(), after);
+        while (!run.step(clock() + STANDING_STEP_MS, clock)) {
+          job.onPage(examined + run.answer().examined, Math.max(of, examined + run.answer().examined));
+          await live();
+        }
+        const answer = run.answer();
+        examined += answer.examined;
+        job.onPage(examined, Math.max(of, examined));
+        for (const counts of [answer.would_discard_unattested, answer.would_discard]) {
+          for (const hit of STANDING_HITS) if (counts[hit] !== undefined) hits[hit] = (hits[hit] ?? 0) + counts[hit];
+        }
+        after = answer.next_after;
       }
-      const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops", pageSize: STANDING_DRY_RUN_PAGE });
-      examined += page.examined;
-      job.onPage(examined, Math.max(of, examined));
-      for (const counts of [page.would_discard_unattested, page.would_discard]) {
-        for (const hit of STANDING_HITS) if (counts[hit] !== undefined) hits[hit] = (hits[hit] ?? 0) + counts[hit];
-      }
-      after = page.next_after;
+      return { hits, examined, capped: false };
+    } finally {
+      copy.dispose();
     }
-    return { hits, examined, capped: false };
   };
 }
 
@@ -420,6 +443,9 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const log = jsonLogger((line) => process.stdout.write(line), now);
   for (const warning of warnings) log.warn(warning.code, { detail: warning.message });
   for (const code of removeWorkLeftovers(env.dataDir)) log.error("work-leftover-remove-failed", { code });
+  // A standing dry run's copy left by a killed process holds a scope's plaintext (D499); no job runs before the listener.
+  const swept = sweepScratch(env.dataDir).length;
+  if (swept > 0) log.info("standing-copies-removed", { count: swept });
   // Before the ops store: a start that fails on ssh-keygen leaves no ops.sqlite behind (review R7 of 2b).
   const sealed = sealedOps(config, sshKeygen);
   // Before the ops store and any scope handle as well: the refusal leaves nothing open and migrates no file.
@@ -479,7 +505,7 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const closing: (() => Promise<void>)[] = [];
   // The trust follow-up, the approval rerun and the page's standing count read the same settings at the time of the call.
   const followContext = (): TrustRerunContext => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) });
-  const standingJobs = new StandingJobs(standingDryRun(followContext), { now, log });
+  const standingJobs = new StandingJobs(standingDryRun(followContext, env.dataDir), { now, log });
   const app = createApp({ env, config, ops, scopes, log, now, keys, version, stages, backup: { lock, run, ...mounts }, feederSecrets, feederCounters, memory, standingJobs, sealEncrypt: encryptToRecipients, sshKeygen: sealed?.keygen ?? null, callerStore, onClose: (step) => {
     closing.push(step);
   } });

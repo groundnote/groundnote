@@ -8,12 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- The approval page's standing dry run no longer holds the HTTP process for seconds at a time: its job reads pages of
-  10 open proposals instead of 200, and the event loop turns between two of them (D499). At 200 a page each page held
-  the loop for about 6 s in production, so `/health` and every other request went unanswered that long; on 2700
-  invented open proposals the longest hold fell from 889 to 146 ms, `/health` answered within 276 ms during the run
-  instead of 7.4 s, with the same count and the same wall time of the whole run. The page's head classifications for
-  duplicates are bounded by its size (two per proposal), so a page of 200 classifies at most 400 as before.
+- The approval page's standing dry run no longer holds the HTTP process for seconds at a time, and counts what the real
+  approval rerun would discard (D499). Its job copies the scope file when it starts, reads the real rerun from the first
+  open proposal on that copy in pages of 200, so a later page sees what an earlier one adopted, and lets the event loop
+  turn every 50 ms, inside a page too. Before, each page of 200 was one synchronous dry run that held the loop for about
+  6 s in production, so `/health` and every other request went unanswered that long. On 2700 invented open proposals
+  the longest hold fell from 889 to 56 ms and `/health` answered within 108 ms during the run instead of 1.65 s, with
+  the same count. The copy lies in the data dir as `.standing-*` while the run lasts, is removed when it ends, after a
+  crash at the next start, and when a redaction in the scope is done; `groundnote doctor` (`stale-temp`) names one left
+  over. The live file is only read.
 
 ## [0.5.2] - 2026-12-13
 

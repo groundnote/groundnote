@@ -34,7 +34,7 @@ function word(n: number): string {
 
 /** One mail source and the extraction's first proposal on it, filed by intake: the template its copies take after. */
 function template(db: Db, k: number): string {
-  const line = `Die Bauteile der Reihe ${word(k)} kommen aus dem Lager Nord.`;
+  const line = templateStatement(k);
   const mail = mailRequest({ scope: "acme", text: line, attachments: [] });
   const id = `mail:<quelle-${String(k)}@example.org>`;
   const auth = { from: "einkauf@example.org", authentication_results: [TRUSTED] };
@@ -51,8 +51,11 @@ function template(db: Db, k: number): string {
   return rule;
 }
 
-/** `sources` mail sources with `perSource` open first versions each in scope `acme` of fresh stores. */
-export function openStock(sources: number, perSource: number): { stores: Stores; db: Db } {
+/** A further open first version of `template`'s source saying `statement`, by SQL: it takes the next `rule.seq`. */
+export type AddVersion = (template: string, statement: string) => string;
+
+/** Fresh stores with `sources` mail sources in scope `acme`, each with its first proposal filed by intake. */
+export function openSources(sources: number): { stores: Stores; db: Db; templates: string[]; add: AddVersion } {
   const stores = openStores(tempDir());
   stores.scopes.create("acme");
   const db = stores.scopes.open("acme");
@@ -61,14 +64,31 @@ export function openStock(sources: number, perSource: number): { stores: Stores;
   const version = db.prepare(
     "INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading) SELECT ?, 1, kind, ?, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading FROM rule_version WHERE rule_id = ? AND version = 1",
   );
+  const add: AddVersion = (t, statement) => {
+    const seq = (db.prepare("SELECT max(seq) FROM rule").pluck().get() as number) + 1;
+    const id = `acme-${String(seq).padStart(5, "0")}`;
+    rule.run(seq, id, t);
+    version.run(id, statement, t);
+    return id;
+  };
+  return { stores, db, templates, add };
+}
+
+/** An invented statement of the stock, distinct for each `seq`. */
+export const stockStatement = (seq: number, k: number, i: number): string =>
+  `Die Bauteile ${word(seq * 31)} und ${word(seq * 17 + k)} der Reihe ${word(k)} kommen am ${String(1 + (i % 28))}. aus dem Lager ${word(i)}.`;
+
+/** The statement of the first proposal of source `k`, filed by intake. */
+export const templateStatement = (k: number): string => `Die Bauteile der Reihe ${word(k)} kommen aus dem Lager Nord.`;
+
+/** `sources` mail sources with `perSource` open first versions each in scope `acme` of fresh stores. */
+export function openStock(sources: number, perSource: number): { stores: Stores; db: Db } {
+  const { stores, db, templates, add } = openSources(sources);
   db.transaction(() => {
-    let seq = db.prepare("SELECT max(seq) FROM rule").pluck().get() as number;
     for (let i = 1; i < perSource; i += 1) {
       for (const [k, t] of templates.entries()) {
-        seq += 1;
-        const id = `acme-${String(seq).padStart(5, "0")}`;
-        rule.run(seq, id, t);
-        version.run(id, `Die Bauteile ${word(seq * 31)} und ${word(seq * 17 + k)} der Reihe ${word(k)} kommen am ${String(1 + (i % 28))}. aus dem Lager ${word(i)}.`, t);
+        const seq = (db.prepare("SELECT max(seq) FROM rule").pluck().get() as number) + 1;
+        add(t, stockStatement(seq, k, i));
       }
     }
   })();

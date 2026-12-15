@@ -55,7 +55,7 @@ The status columns follow `docs/cli.md` §6 (full conditions there). "Fix" is wh
 | `config-file` | `groundnote.json` parses and is owned by you or root, not writable by others; `cli.json` has mode 0600 | Fix the JSON error shown; `chmod go-w` the file |
 | `data-dir` | Data folder is a real folder, owned by the service user, mode exactly `0700`; `ops.sock` path fits the socket limit (104 bytes macOS, 108 Linux) | `chmod 700`; choose a shorter `GROUNDNOTE_DATA_DIR` |
 | `data-files` | Folders `0700`, files `0600`, right owner | `chmod 700` folders, `chmod 600` files |
-| `stale-temp` | No old temporary files (`.verify-*`, `.probe-*`, `.backup-*`, `.tmp-*`) older than 1 hour | Delete the named leftovers after a crash |
+| `stale-temp` | No old temporary files (`.verify-*`, `.probe-*`, `.backup-*`, `.standing-*`, `.tmp-*`) older than 1 hour | Delete the named leftovers after a crash |
 | `disk-space` | Free space at least 10 % and 1 GiB | Free space; fails below 2 %, 256 MiB, or twice the largest SQLite file |
 | `at-rest` | The data folder is on an encrypted volume | Encrypt it; where undetectable (container, cloud) set `at_rest.attested_at` and renew within 365 days ([Install without Docker](install-bare-metal.md#encrypt-the-disk)) |
 | `ops-socket` | The ops socket accepts connections | Start the service as the data folder's owner (`ops-unreachable`); a socket owned by someone else is refused (`ops-socket-untrusted`) |

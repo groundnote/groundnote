@@ -1,23 +1,29 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { vacuumInto } from "../../src/backup/snapshot.js";
 import { parseConfig } from "../../src/config/file.js";
-import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
+import { openConnection, type Db } from "../../src/db/connection.js";
+import { SCRATCH_PREFIX } from "../../src/db/scratch.js";
+import { rerunApproval, type PageRun, type rerunApprovalOnCopy } from "../../src/decision/policy/approval-rerun.js";
 import { countOpenProposals, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger } from "../../src/log.js";
-import { STANDING_DRY_RUN_PAGE, standingDryRun, standingSamplePage } from "../../src/main.js";
-import { bottomK, DISCARD_COUNT_MAX, type StandingSampleItem } from "../../src/trust/standing-discard.js";
+import { standingDryRun, standingSamplePage, type StandingDryRunParts } from "../../src/main.js";
+import { bottomK, DISCARD_COUNT_MAX, STANDING_HITS, type StandingCount, type StandingSampleItem } from "../../src/trust/standing-discard.js";
 import type { Head } from "../../src/decision/policy/duplicate-original.js";
 import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
 import { attest, seed } from "../support/standing-discard.js";
 import type { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
 import { validConfig } from "../support/config.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
-import { openStock, stockFollow } from "./standing-dry-run-fixtures.js";
+import { openSources, openStock, stockFollow, stockStatement, templateStatement } from "./standing-dry-run-fixtures.js";
 
-// The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6) stops at the production cap,
-// DISCARD_COUNT_MAX, read in pages of the approval rerun (A-9319). A stub page stands in for the rerun, so the cap is
-// proved without filing 5000 proposals.
+// The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6): the real approval rerun on a
+// scratch copy of the scope file, page by page from the first open proposal, stopped at the production cap
+// DISCARD_COUNT_MAX (A-9319), read in steps between which the event loop turns (D499). A stub page stands in for the
+// rerun where the cap and the steps are proved, so no 5000 proposals are filed.
 
 const opened: Stores[] = [];
 afterEach(() => {
@@ -29,57 +35,119 @@ const job = (signal = new AbortController().signal, onPage: (examined: number, o
 
 const follow = () => ({ now: NOW, search: searchSettings(parseConfig(validConfig())), approval: undefined, feeders: [], release: undefined, log: jsonLogger(() => undefined, () => NOW), absorb: absorbCorroborating, agentEmails: new Set<string>() });
 
-/**
- * A rerun page of TRUST_RERUN_LIMIT proposals, one of them a volume match, that always says more remain; with `row` it
- * hands that match to the sample's `onUnattested`, as the real rerun does.
- */
+/** A rerun answer of `examined` proposals, one of them a volume match, that says more remain after `after`. */
+function answerOf(scope: string, after: number, examined = TRUST_RERUN_LIMIT): ApprovalRerunAnswer {
+  return {
+    scope, mode: "manual", run: null, dry_run: true, examined, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, held_doubt_sites: {}, held_exception_sets: {},
+    held_digit_runs: { by_trigger: {}, by_field: {} }, digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 },
+    held_duplicates: { same: { confirmed: 0, open: 0 }, similar: { confirmed: 0, open: 0 }, excluded: {}, truncated: 0, volume: { first: 0, any: 0, excluded: {} }, union: { same_or_volume_first: 0, same_or_volume_any: 0, duplicate_or_volume_first: 0, duplicate_or_volume_any: 0 } },
+    discarded: {}, would_discard: {}, would_discard_unattested: { volume: 1 }, discard_held: {}, next_after: after + TRUST_RERUN_LIMIT,
+  };
+}
+
+/** A rerun page of TRUST_RERUN_LIMIT proposals that always says more remain; with `row` it hands that match to the sample. */
 function endless(calls: { after: number }[], row?: Head): typeof rerunApproval {
   return (db, scope, context, request) => {
     calls.push({ after: request.after });
     if (row !== undefined) context.onUnattested?.(row, { ...classifyRow(db, scope, row, context, []), exceptions: ["payment", "volume"] }, ["volume-any"]);
-    // A cap that never stops would loop for ever: fail long before that.
-    if (calls.length > DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT + 1) throw new Error("the dry run read past its cap");
-    const page: ApprovalRerunAnswer = {
-      scope, mode: "manual", run: null, dry_run: true, examined: TRUST_RERUN_LIMIT, adopted: [], adopted_by: {}, held: {}, held_exceptions: {}, held_without_exception: 0, held_patterns: {}, held_doubt_sites: {}, held_exception_sets: {},
-      held_digit_runs: { by_trigger: {}, by_field: {} }, digit_run_shadow: { would_free: 0, would_leave_no_exception: 0 },
-      held_duplicates: { same: { confirmed: 0, open: 0 }, similar: { confirmed: 0, open: 0 }, excluded: {}, truncated: 0, volume: { first: 0, any: 0, excluded: {} }, union: { same_or_volume_first: 0, same_or_volume_any: 0, duplicate_or_volume_first: 0, duplicate_or_volume_any: 0 } },
-      discarded: {}, would_discard: {}, would_discard_unattested: { volume: 1 }, discard_held: {}, next_after: request.after + TRUST_RERUN_LIMIT,
-    };
-    return page;
+    return answerOf(scope, request.after);
   };
 }
+
+/** A page of TRUST_RERUN_LIMIT on the copy, read in `steps` steps, that always says more remain; `onStep` hears each step. */
+function endlessPages(calls: { after: number; db: Db }[], steps = 1, onStep: () => void = () => undefined): typeof rerunApprovalOnCopy {
+  return (copy, scope, _context, after) => {
+    calls.push({ after, db: copy.db });
+    // A cap that never stops would loop for ever: fail long before that.
+    if (calls.length > DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT + 1) throw new Error("the dry run read past its cap");
+    let left = steps;
+    const answer = answerOf(scope, after, 0);
+    const run: PageRun = {
+      step: () => {
+        onStep();
+        left -= 1;
+        answer.examined = Math.round((TRUST_RERUN_LIMIT * (steps - left)) / steps);
+        return left === 0;
+      },
+      answer: () => answer,
+    };
+    return run;
+  };
+}
+
+/** The job over the scope `acme` of `stores`, as the page starts it. */
+function runJob(stores: Stores, parts: StandingDryRunParts = {}, signal?: AbortSignal, onPage?: (examined: number, of: number) => void, open: () => Db | undefined = () => stores.scopes.open("acme")): Promise<StandingCount> {
+  return standingDryRun(stockFollow, stores.scopes.dataDir, parts)(open, stores.scopes.path("acme"), "acme", job(signal, onPage));
+}
+
+const copies = (stores: Stores): string[] => readdirSync(stores.scopes.dataDir).filter((name) => name.startsWith(SCRATCH_PREFIX));
+
+/** Per hit and in all what a run of pages from 0 on counts. */
+interface Tally {
+  hits: StandingCount["hits"];
+  examined: number;
+}
+
+function tally(pages: (after: number) => ApprovalRerunAnswer): Tally {
+  const out: Tally = { hits: {}, examined: 0 };
+  for (let after: number | null = 0; after !== null; ) {
+    const answer = pages(after);
+    out.examined += answer.examined;
+    for (const counts of [answer.would_discard_unattested, answer.would_discard, answer.discarded]) {
+      for (const hit of STANDING_HITS) if (counts[hit] !== undefined) out.hits[hit] = (out.hits[hit] ?? 0) + counts[hit];
+    }
+    after = answer.next_after;
+  }
+  return out;
+}
+
+/** The real approval rerun of the tick and the ops route, pages of 200 from 0 on, on a file copy of the scope. */
+async function realRerun(stores: Stores): Promise<Tally> {
+  const path = join(tempDir(), "reference.sqlite");
+  await vacuumInto(stores.scopes.path("acme"), path);
+  const db = openConnection(path, { mustExist: true });
+  try {
+    return tally((after) => rerunApproval(db, "acme", stockFollow(), { after, dryRun: false, startedBy: "ops" }));
+  } finally {
+    db.close();
+  }
+}
+
+/** The count up to 0.5.2: the dry run's pages of 200 on the live file, each rolled back. */
+const pagedDryRun = (db: Db): Tally => tally((after) => rerunApproval(db, "acme", stockFollow(), { after, dryRun: true, startedBy: "ops" }));
 
 describe("the standing count before an attestation (D480 S6, A-9319)", () => {
   it("stops at DISCARD_COUNT_MAX by default and names the count a lower bound", async () => {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
-    const calls: { after: number }[] = [];
-    const count = await standingDryRun(follow, undefined, endless(calls))(() => stores.scopes.open("acme"), "acme", job());
+    const calls: { after: number; db: Db }[] = [];
+    const count = await runJob(stores, { page: endlessPages(calls) });
     expect(DISCARD_COUNT_MAX).toBe(5000);
     expect(count).toEqual({ hits: { volume: DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT }, examined: DISCARD_COUNT_MAX, capped: true });
-    expect(calls).toHaveLength(DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT);
-    expect(calls.at(-1)?.after).toBe(DISCARD_COUNT_MAX - TRUST_RERUN_LIMIT);
+    expect(calls.map((call) => call.after)).toEqual(Array.from({ length: DISCARD_COUNT_MAX / TRUST_RERUN_LIMIT }, (_, i) => i * TRUST_RERUN_LIMIT));
+    // Every page on one copy, none on the live file.
+    expect(new Set(calls.map((call) => call.db.name)).size).toBe(1);
+    expect(calls[0]?.db.name).not.toBe(stores.scopes.path("acme"));
+    expect(copies(stores)).toEqual([]);
   });
 
-  // In one synchronous run the native memory of every page stayed until the run ended, and the container was killed at
-  // about 2700 open proposals (P-13386, as the sample in D496): between every two pages the event loop has to turn, so
-  // each page queues a callback of the next turn, and a single yield for the whole run stays red.
-  it("turns the event loop between every two pages, so the count is no single synchronous run (P-13386, D497)", async () => {
+  // In one synchronous run the native memory of every page stayed until the run ended (P-13386, D497), and a page of 200
+  // held the process for about 6 s in production (D499): between every two steps the event loop has to turn, so each step
+  // queues a callback of the next turn, and a single yield a page stays red.
+  it("turns the event loop between every two steps, inside a page too (D499)", async () => {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
     const order: string[] = [];
-    const calls: { after: number }[] = [];
-    const page = endless(calls);
-    const counted: typeof rerunApproval = (db, scope, context, request) => {
-      order.push(`page ${String(request.after)}`);
+    const calls: { after: number; db: Db }[] = [];
+    const onStep = (): void => {
+      order.push("step");
       setImmediate(() => order.push("turn"));
-      return page(db, scope, context, request);
     };
-    const count = await standingDryRun(follow, 3 * TRUST_RERUN_LIMIT, counted)(() => stores.scopes.open("acme"), "acme", job());
-    expect(count).toEqual({ hits: { volume: 3 }, examined: 3 * TRUST_RERUN_LIMIT, capped: true });
-    expect(order).toEqual(["page 0", "turn", `page ${String(TRUST_RERUN_LIMIT)}`, "turn", `page ${String(2 * TRUST_RERUN_LIMIT)}`]);
+    const count = await runJob(stores, { countMax: 2 * TRUST_RERUN_LIMIT, page: endlessPages(calls, 3, onStep) });
+    expect(count).toEqual({ hits: { volume: 2 }, examined: 2 * TRUST_RERUN_LIMIT, capped: true });
+    expect(order).toEqual(Array.from({ length: 6 }, () => ["step", "turn"]).flat().slice(0, 11));
   });
 
   it("the sample reads one page per call and names the page's matches and where the next starts (A-9955)", () => {
@@ -98,68 +166,141 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
   });
 });
 
-// The job reads short pages so the HTTP process answers between them (D499): its count must stay the rerun's of a full
-// page, which the CLI and the real rerun read.
-describe("the standing count in short pages (D499)", () => {
-  it("reads STANDING_DRY_RUN_PAGE a page and counts what one full rerun page counts", async () => {
-    // Two sources of 35 proposals each: from the 31st on a source's proposals are held by `volume`.
-    const { stores, db } = openStock(2, 35);
+// The job counts what the real rerun of the scope as it stood at the start would discard (D499): its pages commit on the
+// copy, so a later page reads what an earlier one adopted, and a page classifies its 400 heads, as the tick's does.
+describe("the standing count is the real rerun's (D499)", () => {
+  it("counts what the real rerun counts in pages of 200 from the start, over more than one page", async () => {
+    // Three sources of 80 proposals each: from the 31st on a source's proposals are held by `volume`.
+    const { stores } = openStock(3, 80);
     opened.push(stores);
-    const full = rerunApproval(db, "acme", stockFollow(), { after: 0, dryRun: true, startedBy: "ops" });
-    expect(full).toMatchObject({ examined: 70, next_after: null, would_discard: {} });
-    const sizes: (number | undefined)[] = [];
-    const counted: typeof rerunApproval = (d, scope, context, request) => {
-      sizes.push(request.pageSize);
-      return rerunApproval(d, scope, context, request);
-    };
-    const count = await standingDryRun(stockFollow, undefined, counted)(() => db, "acme", job());
-    expect(sizes).toEqual(Array.from({ length: 70 / STANDING_DRY_RUN_PAGE }, () => STANDING_DRY_RUN_PAGE));
-    expect(count).toEqual({ hits: full.would_discard_unattested, examined: 70, capped: false });
-    expect(count.hits.volume).toBeGreaterThan(0);
-  });
+    const real = await realRerun(stores);
+    expect(real.examined).toBe(240);
+    expect(real.hits.volume).toBeGreaterThan(0);
+    const count = await runJob(stores);
+    expect(count).toEqual({ hits: real.hits, examined: real.examined, capped: false });
+  }, 60_000);
+
+  it("finds the fit original behind more than 20 held heads that say the same (`duplicate`)", async () => {
+    const { stores, db, templates, add } = openSources(2);
+    opened.push(stores);
+    const [a, b] = templates as [string, string];
+    const same = "Die Muttern der Reihe Q kommen aus dem Lager Mitte.";
+    db.transaction(() => {
+      // Source a over the extraction's bound, so each further version is held by `volume` too.
+      for (let i = 1; i <= 35; i += 1) add(a, stockStatement(1000 + i, 0, i));
+      for (let i = 0; i < 22; i += 1) add(a, same);
+      add(b, same);
+      add(a, same);
+    })();
+    const real = await realRerun(stores);
+    const count = await runJob(stores);
+    expect(count.hits.duplicate).toBe(real.hits.duplicate);
+    expect(count.hits.duplicate).toBeGreaterThan(0);
+  }, 60_000);
+
+  // The original in the first page, its duplicate in the second: a page of the real rerun reads its own index of the
+  // scope's statements and classifies the original again as a head. A proposal with a younger open duplicate is held
+  // by `contra-duplicate` itself (§5.4 reads open proposals too), so the rows of `resolve()` never adopt it before.
+  it("counts a duplicate in the second page behind its original in the first as the real rerun does (#2 and #205)", async () => {
+    const { stores, db, templates, add } = openSources(2);
+    opened.push(stores);
+    const [a] = templates as [string, string];
+    db.transaction(() => {
+      for (let i = 1; i <= 202; i += 1) add(a, stockStatement(2000 + i, 0, i));
+      add(a, templateStatement(1));
+    })();
+    const real = await realRerun(stores);
+    expect(real.examined).toBe(205);
+    const count = await runJob(stores);
+    expect(count.hits).toEqual(real.hits);
+    expect(count.hits.duplicate).toBe(1);
+    expect(pagedDryRun(db).hits).toEqual(real.hits);
+  }, 60_000);
 });
 
-// The dry run as a job of the page (D498): it stops before a page, never inside one, so a page's transaction always rolls back.
+// The job reads only a copy and removes it (D499): the live file is the same after the run, also after an error and a stop.
+describe("the standing count leaves the live file as it was (D499)", () => {
+  it("writes nothing to the live file and leaves no copy, after a run, an error and a stop", async () => {
+    const { stores, db } = openStock(2, 40);
+    opened.push(stores);
+    const live = (): string => JSON.stringify(db.prepare("SELECT r.id, c.version, c.status FROM rule r JOIN current_version c ON c.rule_id = r.id ORDER BY r.seq").all());
+    const before = live();
+    const versions = (): number => db.prepare("SELECT count(*) FROM rule_version").pluck().get() as number;
+    const count = versions();
+    db.pragma("wal_checkpoint(TRUNCATE)");
+    const bytes = readFileSync(stores.scopes.path("acme"));
+    const done = await runJob(stores);
+    expect(done.examined).toBe(80);
+    expect(Object.keys(done.hits).length).toBeGreaterThan(0);
+    expect(live()).toBe(before);
+    expect(versions()).toBe(count);
+    db.pragma("wal_checkpoint(TRUNCATE)");
+    expect(readFileSync(stores.scopes.path("acme")).equals(bytes)).toBe(true);
+    expect(copies(stores)).toEqual([]);
+
+    const failing: typeof rerunApprovalOnCopy = () => {
+      expect(copies(stores)).toHaveLength(1);
+      throw new Error("page failed");
+    };
+    await expect(runJob(stores, { page: failing })).rejects.toThrow("page failed");
+    expect(copies(stores)).toEqual([]);
+
+    const abort = new AbortController();
+    const calls: { after: number; db: Db }[] = [];
+    await expect(runJob(stores, { page: endlessPages(calls, 5, () => {
+      abort.abort();
+    }) }, abort.signal)).rejects.toThrow(/abort/i);
+    expect(calls).toHaveLength(1);
+    expect(copies(stores)).toEqual([]);
+    expect(live()).toBe(before);
+  }, 60_000);
+});
+
+// The dry run as a job of the page (D498): it stops before a step, never inside one, and reads the live file to know when.
 describe("the standing count as a job: where it stops (D498)", () => {
-  it("reads no page after the signal, tells each page's total and reads none before the request's turn ended", async () => {
+  it("reads nothing after the signal, tells each page's total and reads nothing before the request's turn ended", async () => {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
-    const calls: { after: number }[] = [];
+    const calls: { after: number; db: Db }[] = [];
     const abort = new AbortController();
-    const page = endless(calls);
     seed(stores.scopes.open("acme"));
     const open = countOpenProposals(stores.scopes.open("acme"));
     expect(open).toBeGreaterThan(0);
     const heard: [number, number][] = [];
-    const run = standingDryRun(follow, undefined, (db, scope, context, request) => {
+    const run = runJob(stores, { page: endlessPages(calls, 1, () => {
       abort.abort();
-      return page(db, scope, context, request);
-    })(() => stores.scopes.open("acme"), "acme", job(abort.signal, (n, of) => { heard.push([n, of]); }));
-    // The request that starts the run answers before its first page.
+    }) }, abort.signal, (n, of) => {
+      heard.push([n, of]);
+    });
+    // The request that starts the run answers before anything is read.
     expect(calls).toEqual([]);
+    expect(heard).toEqual([]);
     await expect(run).rejects.toThrow(/abort/i);
-    expect(calls).toEqual([{ after: 0 }]);
-    // First the bound it reads against, the open proposals of the scope; then each page's total, the bound never below it.
+    expect(calls).toHaveLength(1);
+    // First the bound it reads against, the open proposals of the scope at the start; then each page's total, never below it.
     expect(heard).toEqual([[0, open], [TRUST_RERUN_LIMIT, Math.max(open, TRUST_RERUN_LIMIT)]]);
   });
 
-  it("ends before the next page once a standing policy is active, and once the scope file is gone", async () => {
+  it("ends before the next step once a standing policy is active, and once the scope file is gone", async () => {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
     const db = stores.scopes.open("acme");
-    const calls: { after: number }[] = [];
-    const page = endless(calls);
-    const activating: typeof rerunApproval = (d, scope, context, request) => {
-      const answer = page(d, scope, context, request);
-      attest(db, "duplicate");
-      return answer;
-    };
-    await expect(standingDryRun(follow, undefined, activating)(() => db, "acme", job())).rejects.toMatchObject({ name: "already-active" });
-    expect(calls).toEqual([{ after: 0 }]);
-    await expect(standingDryRun(follow, undefined, page)(() => undefined, "acme", job())).rejects.toMatchObject({ name: "scope-closed" });
+    const calls: { after: number; db: Db }[] = [];
+    await expect(runJob(stores, { page: endlessPages(calls, 3, () => attest(db, "duplicate")) })).rejects.toMatchObject({ name: "already-active" });
     expect(calls).toHaveLength(1);
+    expect(copies(stores)).toEqual([]);
+    const other = openStores(tempDir());
+    opened.push(other);
+    other.scopes.create("acme");
+    let gone = false;
+    const closing = endlessPages(calls, 3, () => {
+      gone = true;
+    });
+    await expect(runJob(other, { page: closing }, undefined, undefined, () => (gone ? undefined : other.scopes.open("acme")))).rejects.toMatchObject({ name: "scope-closed" });
+    expect(calls).toHaveLength(2);
+    expect(copies(other)).toEqual([]);
   });
 });
 
@@ -171,7 +312,7 @@ describe("the sample's draw over pages (A-9955)", () => {
       const classification = { ...classifyRow(db, scope, row, context, []), exceptions: ["volume" as const] };
       const end = Math.min(request.after + size, total);
       for (let i = request.after; i < end; i += 1) context.onUnattested?.({ ...row, rule_id: `acme-${String(i)}` }, classification, ["volume-any"]);
-      return { ...endless([])(db, scope, context, request), examined: end - request.after, next_after: end < total ? end : null };
+      return { ...answerOf(scope, request.after), examined: end - request.after, next_after: end < total ? end : null };
     };
   }
 

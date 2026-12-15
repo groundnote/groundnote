@@ -21,7 +21,7 @@ interface Run {
 
 function controlled(): { dryRun: StandingDryRun; runs: Run[] } {
   const runs: Run[] = [];
-  const dryRun: StandingDryRun = (_open, scope, run) =>
+  const dryRun: StandingDryRun = (_open, _path, scope, run) =>
     new Promise((resolve, reject) => {
       runs.push({ scope, signal: run.signal, onPage: run.onPage, resolve, reject });
     });
@@ -40,10 +40,10 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
   it("runs one dry run per scope: a second start attaches, another scope runs its own", async () => {
     const { dryRun, runs } = controlled();
     const { jobs, logs } = jobsOf(dryRun);
-    expect(jobs.start("acme", open, "g1")).toBe("started");
-    expect(jobs.start("acme", open, "g2")).toBe("attached");
+    expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1")).toBe("started");
+    expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g2")).toBe("attached");
     expect(runs.map((r) => r.scope)).toEqual(["acme"]);
-    expect(jobs.start("beta", open, "g1")).toBe("started");
+    expect(jobs.start("beta", open, "/data/scopes/beta.sqlite", "g1")).toBe("started");
     expect(runs.map((r) => r.scope)).toEqual(["acme", "beta"]);
     expect(jobs.read("acme")).toEqual({ state: "running", started_at: "2026-12-13T10:00:00.000Z", examined: 0, of: null });
     runs[0]?.onPage(30, 40);
@@ -52,7 +52,7 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     await settle();
     expect(jobs.read("acme")).toMatchObject({ state: "done", count: COUNT, finished_at: "2026-12-13T10:00:00.000Z" });
     // A finished count is the scope's for its lifetime: a start attaches to it and runs nothing.
-    expect(jobs.start("acme", open, "g2")).toBe("attached");
+    expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g2")).toBe("attached");
     expect(runs).toHaveLength(2);
     expect(logs.map((l) => (JSON.parse(l) as { event: string }).event)).toEqual(["standing-dry-run-started", "standing-dry-run-attached", "standing-dry-run-started", "standing-dry-run-done", "standing-dry-run-attached"]);
   });
@@ -60,18 +60,18 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
   it("ends a failed run with a code of a fixed set, the error's name in the log only, and frees the scope for a new run", async () => {
     const { dryRun, runs } = controlled();
     const { jobs, logs } = jobsOf(dryRun);
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     runs[0]?.reject(new RangeError("anna@example.org said no"));
     await settle();
     expect(jobs.read("acme")).toMatchObject({ state: "failed", code: "internal" });
     expect(logs.join("")).not.toContain("anna@example.org");
     expect(JSON.parse(logs.at(-1) ?? "{}")).toMatchObject({ event: "standing-dry-run-failed", scope: "acme", code: "internal", name: "RangeError" });
-    expect(jobs.start("acme", open, "g1")).toBe("started");
+    expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1")).toBe("started");
     expect(runs).toHaveLength(2);
     runs[1]?.reject(new StandingRunEnded("scope-closed"));
     await settle();
     expect(jobs.read("acme")).toMatchObject({ state: "failed", code: "scope-closed" });
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     runs[2]?.reject(new ScopeLockedError("acme", "schema-gap"));
     await settle();
     expect(jobs.read("acme")).toMatchObject({ state: "failed", code: "scope-locked" });
@@ -80,7 +80,7 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
   it("drops a run that ended on an active policy: the page has no count to show", async () => {
     const { dryRun, runs } = controlled();
     const { jobs } = jobsOf(dryRun);
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     runs[0]?.reject(new StandingRunEnded("already-active"));
     await settle();
     expect(jobs.read("acme")).toEqual({ state: "none" });
@@ -89,7 +89,7 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
   it("keeps a finished count for its lifetime after the end only", async () => {
     const { dryRun, runs } = controlled();
     const { jobs, clock } = jobsOf(dryRun);
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     clock.at += 60_000;
     runs[0]?.resolve(COUNT);
     await settle();
@@ -97,13 +97,13 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     expect(jobs.read("acme").state).toBe("done");
     clock.at += 1;
     expect(jobs.read("acme")).toEqual({ state: "none" });
-    expect(jobs.start("acme", open, "g1")).toBe("started");
+    expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1")).toBe("started");
   });
 
   it("forgets a scope's count and stops its running run, whose late end changes nothing", async () => {
     const { dryRun, runs } = controlled();
     const { jobs } = jobsOf(dryRun);
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     jobs.forget("acme");
     expect(runs[0]?.signal.aborted).toBe(true);
     expect(jobs.read("acme")).toEqual({ state: "none" });
@@ -115,9 +115,9 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
   it("keeps a new run after forget when the forgotten one ends late (review R4 of #577)", async () => {
     const { dryRun, runs } = controlled();
     const { jobs } = jobsOf(dryRun);
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     jobs.forget("acme");
-    expect(jobs.start("acme", open, "g2")).toBe("started");
+    expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g2")).toBe("started");
     runs[0]?.reject(runs[0].signal.reason);
     await settle();
     expect(jobs.read("acme").state).toBe("running");
@@ -126,10 +126,32 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     expect(jobs.read("acme")).toMatchObject({ state: "done", count: COUNT });
   });
 
+  // A redaction's erased text may still lie in a run's copy, of its scope or of another it scrubs (D499, security review).
+  it("after a redaction stops the runs of every scope and settles only once each ended; a new start still runs", async () => {
+    const { dryRun, runs } = controlled();
+    const { jobs } = jobsOf(dryRun);
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
+    jobs.start("beta", open, "/data/scopes/beta.sqlite", "g1");
+    let ended = false;
+    const forgotten = jobs.forgetAll().then(() => {
+      ended = true;
+    });
+    expect(runs.map((run) => run.signal.aborted)).toEqual([true, true]);
+    runs[0]?.reject(runs[0].signal.reason);
+    await settle();
+    expect(ended).toBe(false);
+    runs[1]?.reject(runs[1].signal.reason);
+    await forgotten;
+    expect(jobs.read("acme")).toEqual({ state: "none" });
+    expect(jobs.read("beta")).toEqual({ state: "none" });
+    expect(jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1")).toBe("started");
+    expect(runs[2]?.signal.aborted).toBe(false);
+  });
+
   it("stops every run on close and waits for the page that is running; a start after it runs no page", async () => {
     const { dryRun, runs } = controlled();
     const { jobs } = jobsOf(dryRun);
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     let stopped = false;
     const stop = jobs.stop().then(() => {
       stopped = true;
@@ -140,7 +162,7 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     runs[0]?.reject(runs[0].signal.reason);
     await stop;
     expect(jobs.read("acme")).toEqual({ state: "none" });
-    jobs.start("acme", open, "g1");
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
     expect(runs[1]?.signal.aborted).toBe(true);
   });
 });

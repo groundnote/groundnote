@@ -404,6 +404,33 @@ describe("writes to redacted targets (docs/redaction.md 3.4)", () => {
     expect(await body(response)).toMatchObject({ error: "redacted", remedy: REMEDY.redacted });
   });
 
+  // A standing dry run's copy of a scope file holds what the redaction erases, in its scope or in another the scrub
+  // reaches (D499, security review 2): every run stops, also another scope's.
+  it("a redaction stops the standing dry run of every scope, whose copy may still hold what was erased", async () => {
+    const signals = new Map<string, AbortSignal>();
+    const s = await flow(undefined, {
+      wrapStandingDryRun: () => (_open, _path, scope, run) => {
+        signals.set(scope, run.signal);
+        return new Promise((_resolve, reject) => {
+          run.signal.addEventListener("abort", () => {
+            reject(new Error("stopped"));
+          });
+        });
+      },
+    });
+    for (const scope of ["acme", "beta"]) {
+      const started = await s.f.app.request("/approval/discard-policies/standing", {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": s.jwt, "content-type": "application/x-www-form-urlencoded", origin: PUBLIC_URL },
+        body: new URLSearchParams({ scope, csrf: s.csrf }).toString(),
+      });
+      expect(started.status).toBe(303);
+    }
+    expect([...signals.entries()].map(([scope, signal]) => [scope, signal.aborted])).toEqual([["acme", false], ["beta", false]]);
+    expect((await s.redact(`rule/${RULE}`)).status).toBe(200);
+    expect([...signals.entries()].map(([scope, signal]) => [scope, signal.aborted])).toEqual([["acme", true], ["beta", true]]);
+  });
+
   it("a decision on a redacted rule is 409 redacted, also from a form", async () => {
     const s = await flow();
     expect((await s.redact(`rule/${RULE}`)).status).toBe(200);

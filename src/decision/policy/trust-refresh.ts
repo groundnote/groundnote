@@ -41,10 +41,10 @@ export const FOLLOWED = `c.supersedes IS NULL
           AND ${RULE_NOT_REDACTED}`;
 
 /**
- * The proposals of `FOLLOWED` after `after` in `rule.seq`, of `sources` where given; one more than a page of `limit`, so
- * the caller sees whether more remain. Shared with the approval rerun (`approval-rerun.ts`, D455).
+ * The proposals of `FOLLOWED` after `after` in `rule.seq`, of `sources` where given; one more than a page, so the caller
+ * sees whether more remain. Shared with the approval rerun (`approval-rerun.ts`, D455).
  */
-export function openProposals(db: Db, after: number, sources: readonly string[] | null, limit = TRUST_RERUN_LIMIT): (StoredRow & { seq: number })[] {
+export function openProposals(db: Db, after: number, sources: readonly string[] | null): (StoredRow & { seq: number })[] {
   const only = sources === null ? null : JSON.stringify(sources);
   return db
     .prepare(
@@ -53,7 +53,7 @@ export function openProposals(db: Db, after: number, sources: readonly string[] 
         ORDER BY r.seq
         LIMIT ?`,
     )
-    .all(after, only, only, limit + 1) as (StoredRow & { seq: number })[];
+    .all(after, only, only, TRUST_RERUN_LIMIT + 1) as (StoredRow & { seq: number })[];
 }
 
 /** How many proposals `openProposals` pages over in all: the bound the standing dry run shows its progress against (D498). */

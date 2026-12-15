@@ -382,7 +382,7 @@ export function registerDiscardPages(app: App, deps: RouteDeps, quality?: Qualit
     const active = standingPolicies(db).some((p) => p.revoked_at === null);
     logAccess([db], { caller, operation: "decide", outcome: active ? 409 : 200, crossScope: false, refs: [], at: deps.now() });
     if (active) throw new ApiError(409, "already-active");
-    deps.standingJobs.start(scope, () => (deps.scopes.exists(scope) ? deps.scopes.open(scope) : undefined), caller.grant.id);
+    deps.standingJobs.start(scope, () => (deps.scopes.exists(scope) ? deps.scopes.open(scope) : undefined), deps.scopes.path(scope), caller.grant.id);
     return c.redirect(standingHref(scope), 303);
   });
 

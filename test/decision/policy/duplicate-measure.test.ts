@@ -7,7 +7,7 @@ import { decide } from "../../../src/decision/decide.js";
 import { rerunApproval } from "../../../src/decision/policy/approval-rerun.js";
 import type { Classification } from "../../../src/decision/policy/classify.js";
 import { countDuplicates, noDuplicates } from "../../../src/decision/policy/duplicate-measure.js";
-import { duplicatePage, HEAD_CLASSIFICATIONS_PER_PROPOSAL, SAME_HEADS, SIMILAR_CANDIDATES } from "../../../src/decision/policy/duplicate-original.js";
+import { duplicatePage, HEAD_CLASSIFICATIONS, SAME_HEADS, SIMILAR_CANDIDATES } from "../../../src/decision/policy/duplicate-original.js";
 import { intake } from "../../../src/decision/policy/intake.js";
 import type * as Refresh from "../../../src/decision/policy/trust-refresh.js";
 import { classifyRow, TRUST_RERUN_LIMIT } from "../../../src/decision/policy/trust-refresh.js";
@@ -37,8 +37,6 @@ vi.mock("../../../src/decision/policy/trust-refresh.js", async (original) => {
 });
 
 const SETTINGS = searchSettings(parseConfig(validConfig()));
-/** What a page of the rerun's full size classifies at most (D499: the bound follows the page's size). */
-const HEAD_CLASSIFICATIONS = HEAD_CLASSIFICATIONS_PER_PROPOSAL * TRUST_RERUN_LIMIT;
 const MAIL = "mail:<abc@example.org>";
 const TRUSTED = "mx.example.org; dmarc=pass header.from=example.org";
 const LINE = "Bei den schwarzen Haken bitte immer erst die Lieferzeit abfragen.";

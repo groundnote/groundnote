@@ -1,4 +1,5 @@
 import type { Db } from "../../db/connection.js";
+import type { ScratchCopy } from "../../db/scratch.js";
 import { effectivePolicy } from "../../config/approval.js";
 import type { Logger } from "../../log.js";
 import { sourceKindOf } from "../../domain/kinds/stored-request.js";
@@ -22,8 +23,6 @@ export interface ApprovalRerunRequest {
   after: number;
   dryRun: boolean;
   startedBy: "ops" | "tick";
-  /** Proposals the page reads at most, `TRUST_RERUN_LIMIT` where absent; smaller for the standing dry run's job (D499). */
-  pageSize?: number;
 }
 
 /**
@@ -56,12 +55,7 @@ export function rerunApproval(db: Db, scope: string, context: ApprovalRerunConte
   if (!request.dryRun) return page(db, scope, context, request);
   try {
     db.transaction(() => {
-      // Silent: the process log, and the log the release of waiting links writes to (security review S2).
-      const release = context.release;
-      const silentRelease = release === undefined ? undefined : (on: Db, ref: string, at: Date): void => {
-              release(on, ref, at, SILENT);
-            };
-      throw new DryRunDone(page(db, scope, { ...context, log: SILENT, release: silentRelease }, request));
+      throw new DryRunDone(page(db, scope, silent(context), request));
     })();
   } catch (error) {
     if (error instanceof DryRunDone) return error.answer;
@@ -70,14 +64,49 @@ export function rerunApproval(db: Db, scope: string, context: ApprovalRerunConte
   throw new Error("dry run ended without an answer");
 }
 
+/** The process log, and the log the release of waiting links writes to, silent (security review S2). */
+function silent(context: ApprovalRerunContext): ApprovalRerunContext {
+  const release = context.release;
+  const silentRelease = release === undefined ? undefined : (on: Db, ref: string, at: Date): void => {
+          release(on, ref, at, SILENT);
+        };
+  return { ...context, log: SILENT, release: silentRelease };
+}
+
+/** One page of the rerun read in steps: the proposals in their order, each step until a clock passes a time (D499). */
+export interface PageRun {
+  /** Reads at least one proposal and stops once `clock()` reaches `untilMs`; true once the page is read and its lines logged. */
+  step(untilMs: number, clock: () => number): boolean;
+  /** The page's answer, what is read so far until `step` answered true. */
+  answer(): ApprovalRerunAnswer;
+}
+
+/**
+ * The real rerun of one page after `after`, on a scratch copy of the scope file (D499): every write of the real run, the
+ * run's own rows included, each proposal its own transaction as the real run commits it, so the next page reads what this
+ * one adopted, as the tick and the ops rerun do. Only the copy is written, the process log and the release's log stay
+ * silent as in a dry run, and the answer is a dry run's: `dry_run: true`, `run: null`, a discard under `would_discard`.
+ * Read in steps, so the caller can let the event loop turn between two proposals, which a dry run's one transaction a page
+ * cannot.
+ */
+export function rerunApprovalOnCopy(copy: ScratchCopy, scope: string, context: ApprovalRerunContext, after: number): PageRun {
+  return openPage(copy.db, scope, silent(context), { after, dryRun: false, startedBy: "ops" }, true);
+}
+
 function page(db: Db, scope: string, context: ApprovalRerunContext, request: ApprovalRerunRequest): ApprovalRerunAnswer {
+  const run = openPage(db, scope, context, request, false);
+  run.step(Number.POSITIVE_INFINITY, () => 0);
+  return run.answer();
+}
+
+function openPage(db: Db, scope: string, context: ApprovalRerunContext, request: ApprovalRerunRequest, onCopy: boolean): PageRun {
   const { mode } = effectivePolicy({ approval: context.approval }, scope);
   const run = request.dryRun ? null : startRun(db, request, mode, context.now);
   const answer: ApprovalRerunAnswer = {
     scope,
     mode,
-    run,
-    dry_run: request.dryRun,
+    run: onCopy ? null : run,
+    dry_run: request.dryRun || onCopy,
     examined: 0,
     adopted: [],
     adopted_by: {},
@@ -97,12 +126,11 @@ function page(db: Db, scope: string, context: ApprovalRerunContext, request: App
     next_after: null,
   };
   const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
-  const size = request.pageSize ?? TRUST_RERUN_LIMIT;
-  const duplicates = duplicatePage(scope, context, size);
-  const rows = openProposals(db, request.after, null, size);
-  const read = rows.slice(0, size);
+  const duplicates = duplicatePage(scope, context);
+  const rows = openProposals(db, request.after, null);
+  const read = rows.slice(0, TRUST_RERUN_LIMIT);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
-  if (rows.length > size) answer.next_after = read[read.length - 1]?.seq ?? null;
+  if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
   // A held proposal writes no classification here, so the limit and the brake are logged once per run.
   const limit: { count: number | null } = { count: null };
   const braked: { brake: { judged: number; wrong: number } | null } = { brake: null };
@@ -121,14 +149,14 @@ function page(db: Db, scope: string, context: ApprovalRerunContext, request: App
     readBrake: () => (brake ??= brakeOf(db, context.now, context.agentEmails)),
   };
   const step = byMode(db, scope, context, notes, duplicates);
-  for (const row of read) {
+  const one = (row: (typeof read)[number]): void => {
     answer.examined += 1;
     const outcome = db.transaction(() => {
       const done = rerunOne(db, scope, row.rule_id, context, notes, step);
       if (done.ref !== null && run !== null) recordAdoption(db, run, done.adoption);
       return done;
     })();
-    if (outcome.ref === null && outcome.discard !== undefined && countDiscard(answer, outcome.discard, request.dryRun)) continue;
+    if (outcome.ref === null && outcome.discard !== undefined && countDiscard(answer, outcome.discard, answer.dry_run)) return;
     if (outcome.ref === null) {
       // One id each: the resolution's basis, a person's dismissal, or `not-open` for a proposal adopted earlier in the page.
       const [reason] = outcome.reasons;
@@ -139,17 +167,34 @@ function page(db: Db, scope: string, context: ApprovalRerunContext, request: App
         countDoubtSites(outcome.classified, answer, sites);
         countDuplicates(db, row, outcome.classified.classification, answer.held_duplicates, duplicates);
       }
-      continue;
+      return;
     }
     answer.adopted.push(outcome.ref);
     duplicates.adopted.add(outcome.adoption.ruleId);
     answer.adopted_by[outcome.adoption.basis] = (answer.adopted_by[outcome.adoption.basis] ?? 0) + 1;
-  }
-  if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
-  if (braked.brake !== null) context.log.info("approval-brake", { scope, ...braked.brake });
-  // A halt of the standing discard policy is never silent: one line a run, the answer counts it per reason.
-  if (Object.keys(answer.discard_held).length > 0) context.log.warn("standing-discard-held", { scope, ...answer.discard_held });
-  return answer;
+  };
+  let next = 0;
+  let done = false;
+  const finish = (): void => {
+    done = true;
+    if (limit.count !== null) context.log.info("approval-daily-limit", { scope, count: limit.count });
+    if (braked.brake !== null) context.log.info("approval-brake", { scope, ...braked.brake });
+    // A halt of the standing discard policy is never silent: one line a run, the answer counts it per reason.
+    if (Object.keys(answer.discard_held).length > 0) context.log.warn("standing-discard-held", { scope, ...answer.discard_held });
+  };
+  return {
+    step: (untilMs, clock) => {
+      if (done) return true;
+      for (const row of read.slice(next)) {
+        next += 1;
+        one(row);
+        if (next < read.length && clock() >= untilMs) return false;
+      }
+      finish();
+      return true;
+    },
+    answer: () => answer,
+  };
 }
 
 /**

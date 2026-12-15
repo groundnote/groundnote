@@ -5,7 +5,7 @@ import { ApprovalConfig } from "../../src/config/approval.js";
 import { parseConfig } from "../../src/config/file.js";
 import { EXTRACTION_GRANT } from "../../src/contracts/extraction.js";
 import type { Db } from "../../src/db/connection.js";
-import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
+import { rerunApprovalOnCopy } from "../../src/decision/policy/approval-rerun.js";
 import { intake } from "../../src/decision/policy/intake.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { ProposalRequest } from "../../src/domain/proposal-schemas.js";
@@ -88,18 +88,18 @@ function measure(page: number, examined: number): void {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 }
 
-/** The dry run of the approval page in one call (P-13386): measured before each page and after the last. */
+/** The dry run of the approval page in one call (P-13386, D499): measured before each page of the copy and after the last. */
 async function dryRun(): Promise<void> {
   let pages = 0;
   let examined = 0;
-  const counted: typeof rerunApproval = (d, s, context, request) => {
+  const counted: typeof rerunApprovalOnCopy = (copy, s, context, after) => {
     if (pages > 0) measure(pages, examined);
-    const page = rerunApproval(d, s, context, request);
     pages += 1;
-    examined += page.examined;
-    return page;
+    return rerunApprovalOnCopy(copy, s, context, after);
   };
-  const count = await standingDryRun(follow, undefined, counted)(() => db, "acme", { signal: new AbortController().signal, onPage: () => undefined });
+  const count = await standingDryRun(follow, stores.scopes.dataDir, { page: counted })(() => db, stores.scopes.path("acme"), "acme", { signal: new AbortController().signal, onPage: (n) => {
+    examined = n;
+  } });
   measure(pages, examined);
   process.stdout.write(`${JSON.stringify({ open: open(), pages, ...count })}\n`);
 }
