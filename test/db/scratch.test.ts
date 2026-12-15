@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openConnection, type Db } from "../../src/db/connection.js";
-import { SCRATCH_PREFIX, scratchCopy, sweepScratch } from "../../src/db/scratch.js";
+import { SCRATCH_PREFIX, scratchCopy } from "../../src/db/scratch.js";
 import { removeWorkLeftovers, workLeftovers } from "../../src/redaction/purge.js";
 import { tempDir } from "../support/db.js";
 
@@ -74,25 +74,17 @@ describe("scratch copy of a scope file (D499)", () => {
     expect(copies(dataDir)).toEqual([]);
   });
 
-  // A copy holds the scope's plaintext: one still there after a redaction keeps its purge `pending`, and the retry under
-  // the backup lock removes it (docs/redaction.md 4.4, security review of D499).
-  it("a copy left in the data dir holds a purge back and goes with the redaction's leftovers", () => {
-    const dataDir = tempDir();
-    mkdirSync(join(dataDir, `${SCRATCH_PREFIX}abc`));
-    writeFileSync(join(dataDir, `${SCRATCH_PREFIX}abc`, "scope.sqlite"), "x");
-    expect(workLeftovers(dataDir)).toEqual([`${SCRATCH_PREFIX}abc`]);
-    expect(removeWorkLeftovers(dataDir)).toEqual([]);
-    expect(workLeftovers(dataDir)).toEqual([]);
-  });
-
-  it("the sweep at the start removes what a killed process left, and nothing else", () => {
+  // A copy holds the scope's plaintext: one a killed process left goes at the start, one still there after a redaction
+  // keeps its purge `pending` and the retry under the backup lock removes it (docs/redaction.md 4.4, review R6 of D499).
+  it("a copy left in the data dir holds a purge back and goes with the work leftovers, and nothing else does", () => {
     const dataDir = tempDir();
     mkdirSync(join(dataDir, `${SCRATCH_PREFIX}abc`));
     writeFileSync(join(dataDir, `${SCRATCH_PREFIX}abc`, "scope.sqlite"), "x");
     writeFileSync(join(dataDir, "ops.sqlite"), "x");
-    mkdirSync(join(dataDir, ".verify-abc"));
-    expect(sweepScratch(dataDir)).toEqual([`${SCRATCH_PREFIX}abc`]);
-    expect(readdirSync(dataDir).sort()).toEqual([".verify-abc", "ops.sqlite"]);
-    expect(sweepScratch(dataDir)).toEqual([]);
+    mkdirSync(join(dataDir, "scopes"));
+    expect(workLeftovers(dataDir)).toEqual([`${SCRATCH_PREFIX}abc`]);
+    expect(removeWorkLeftovers(dataDir)).toEqual([]);
+    expect(workLeftovers(dataDir)).toEqual([]);
+    expect(readdirSync(dataDir).sort()).toEqual(["ops.sqlite", "scopes"]);
   });
 });

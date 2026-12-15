@@ -1,11 +1,12 @@
-import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { vacuumInto, type Snapshot } from "../backup/snapshot.js";
 import { openConnection, type Db } from "./connection.js";
 
 /**
- * The prefix of a scratch copy's folder in the data dir, beside `.verify-*` and `.probe-*` (doctor `stale-temp`). Not in
- * the backup: it copies the scope files and `ops.sqlite` by their paths and never walks the data dir.
+ * The prefix of a scratch copy's folder in the data dir, beside `.verify-*` and `.probe-*` (doctor `stale-temp`): a work
+ * leftover of `src/redaction/purge.ts`, removed at the start and under the backup lock. Not in the backup: it copies the
+ * scope files and `ops.sqlite` by their paths and never walks the data dir.
  */
 export const SCRATCH_PREFIX = ".standing-";
 
@@ -53,14 +54,4 @@ export async function scratchCopy(live: string, dataDir: string, snapshot: Snaps
       }
     },
   };
-}
-
-/**
- * Removes the scratch copies a killed process left in `dataDir`; at the start, before any job can hold one. Answers the
- * names it removed.
- */
-export function sweepScratch(dataDir: string): string[] {
-  const left = readdirSync(dataDir).filter((name) => name.startsWith(SCRATCH_PREFIX));
-  for (const name of left) rmSync(join(dataDir, name), { recursive: true, force: true });
-  return left;
 }

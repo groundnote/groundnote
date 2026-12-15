@@ -13,8 +13,8 @@ All notable changes to this project are documented here. The format follows
   open proposal on that copy in pages of 200, so a later page sees what an earlier one adopted, and lets the event loop
   turn every 50 ms, inside a page too. Before, each page of 200 was one synchronous dry run that held the loop for about
   6 s in production, so `/health` and every other request went unanswered that long. On 2700 invented open proposals
-  the longest hold fell from 889 to 56 ms and `/health` answered within 108 ms during the run instead of 1.65 s, with
-  the same count. The copy lies in the data dir as `.standing-*` while the run lasts, is removed when it ends, after a
+  the longest hold fell from 889 ms to 56 to 68 ms and `/health` answered within 108 to 135 ms during the run instead
+  of 1.65 s, with the same count. The copy lies in the data dir as `.standing-*` while the run lasts, is removed when it ends, after a
   crash at the next start, and when a redaction in the scope is done; `groundnote doctor` (`stale-temp`) names one left
   over. The live file is only read.
 

@@ -51,8 +51,8 @@ function template(db: Db, k: number): string {
   return rule;
 }
 
-/** A further open first version of `template`'s source saying `statement`, by SQL: it takes the next `rule.seq`. */
-export type AddVersion = (template: string, statement: string) => string;
+/** A further open first version of `template`'s source saying `statement`, by SQL: it takes the next `rule.seq`; `about` sets its relations and keywords. */
+export type AddVersion = (template: string, statement: string, about?: { relations: { kind: string; name: string; ref: null }[]; keywords: string[] }) => string;
 
 /** Fresh stores with `sources` mail sources in scope `acme`, each with its first proposal filed by intake. */
 export function openSources(sources: number): { stores: Stores; db: Db; templates: string[]; add: AddVersion } {
@@ -62,13 +62,13 @@ export function openSources(sources: number): { stores: Stores; db: Db; template
   const templates = Array.from({ length: sources }, (_, k) => template(db, k));
   const rule = db.prepare("INSERT INTO rule (seq, id, created_at, created_by) SELECT ?, ?, created_at, created_by FROM rule WHERE id = ?");
   const version = db.prepare(
-    "INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading) SELECT ?, 1, kind, ?, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading FROM rule_version WHERE rule_id = ? AND version = 1",
+    "INSERT INTO rule_version (rule_id, version, kind, statement, source_id, quote, timestamp_s, source_link, said_at, speaker, relations, keywords, valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading) SELECT ?, 1, kind, ?, source_id, quote, timestamp_s, source_link, said_at, speaker, coalesce(?, relations), coalesce(?, keywords), valid_from, valid_until, expires_on, supersedes, superseded_by, status, reason, changed_by, changed_at, details, reading FROM rule_version WHERE rule_id = ? AND version = 1",
   );
-  const add: AddVersion = (t, statement) => {
+  const add: AddVersion = (t, statement, about) => {
     const seq = (db.prepare("SELECT max(seq) FROM rule").pluck().get() as number) + 1;
     const id = `acme-${String(seq).padStart(5, "0")}`;
     rule.run(seq, id, t);
-    version.run(id, statement, t);
+    version.run(id, statement, about === undefined ? null : JSON.stringify(about.relations), about === undefined ? null : JSON.stringify(about.keywords), t);
     return id;
   };
   return { stores, db, templates, add };

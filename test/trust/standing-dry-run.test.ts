@@ -218,6 +218,29 @@ describe("the standing count is the real rerun's (D499)", () => {
   }, 60_000);
 });
 
+describe("the standing count reads what earlier pages adopted (D499, review R5)", () => {
+  // `contra-overlap` reads confirmed rules only (§5.4): a proposal of the second page that shares a relation and a keyword
+  // with one the first page adopts is held by `contradiction` as well in the real rerun, no longer by `volume` first. A
+  // dry run's page rolls the adoption back, so the next page reads the rule open and counts the `volume` hit.
+  it("counts as the real rerun where an adoption of the first page changes a hit of the second, unlike rolled-back pages", async () => {
+    const { stores, db, templates, add } = openSources(2);
+    opened.push(stores);
+    const [a, b] = templates as [string, string];
+    const about = { relations: [{ kind: "lager", name: "Lager Mitte", ref: null }], keywords: ["muttern"] };
+    db.transaction(() => {
+      add(b, "Die Muttern der Reihe Q kommen aus dem Lager Mitte.", about);
+      for (let i = 1; i <= 205; i += 1) add(a, stockStatement(4000 + i, 0, i));
+      add(a, "Die Muttern der Reihe Q liefert das Lager Mitte montags.", about);
+    })();
+    const real = await realRerun(stores);
+    const count = await runJob(stores);
+    const paged = pagedDryRun(db);
+    expect(count.hits).toEqual(real.hits);
+    // Rolled-back pages count the proposal of the second page under `volume` too; both under `volume-any`.
+    expect(paged.hits).toEqual({ ...real.hits, volume: (real.hits.volume ?? 0) + 1 });
+  }, 60_000);
+});
+
 // The job reads only a copy and removes it (D499): the live file is the same after the run, also after an error and a stop.
 describe("the standing count leaves the live file as it was (D499)", () => {
   it("writes nothing to the live file and leaves no copy, after a run, an error and a stop", async () => {

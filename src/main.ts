@@ -47,7 +47,7 @@ import { runBackup } from "./backup/run.js";
 import type { RunAnswer } from "./backup/schemas.js";
 import { spawnRunner } from "./backup/runner.js";
 import { vacuumInto, type Snapshot } from "./backup/snapshot.js";
-import { scratchCopy, sweepScratch } from "./db/scratch.js";
+import { scratchCopy } from "./db/scratch.js";
 import { rerankerScopes, type Config } from "./config/file.js";
 import type { Logger } from "./log.js";
 import { jevClient } from "./search/rerank/jev-client.js";
@@ -443,9 +443,6 @@ export async function startService(raw: RawEnv, sshKeygen: string = IMAGE_SSH_KE
   const log = jsonLogger((line) => process.stdout.write(line), now);
   for (const warning of warnings) log.warn(warning.code, { detail: warning.message });
   for (const code of removeWorkLeftovers(env.dataDir)) log.error("work-leftover-remove-failed", { code });
-  // A standing dry run's copy left by a killed process holds a scope's plaintext (D499); no job runs before the listener.
-  const swept = sweepScratch(env.dataDir).length;
-  if (swept > 0) log.info("standing-copies-removed", { count: swept });
   // Before the ops store: a start that fails on ssh-keygen leaves no ops.sqlite behind (review R7 of 2b).
   const sealed = sealedOps(config, sshKeygen);
   // Before the ops store and any scope handle as well: the refusal leaves nothing open and migrates no file.
