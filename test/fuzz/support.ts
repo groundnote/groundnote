@@ -62,7 +62,7 @@ export function fuzzApp(): FuzzApp {
   // The fuzzers send thousands of requests from one grant on a frozen clock; the limits have their own tests.
   const config = parseConfig({ ...validConfig(), limits: { requests_per_minute: 100_000, decisions_per_minute: 100_000, login_attempts_per_minute: 100_000 } });
   const memory = testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: new Map(), env, now, log });
-  const standingJobs = new StandingJobs(testStandingDryRun(config, memory, now, log), { now, log });
+  const standingJobs = new StandingJobs(testStandingDryRun(config, memory, now, log, stores.scopes.dataDir), { now, log });
   const app = createApp({
     sealEncrypt: encryptToRecipients,
     sshKeygen: null,

@@ -152,9 +152,9 @@ describe("/approval/discard-policies (§17, D465)", () => {
 
   it("runs the standing dry run only on a POST with CSRF and decide: a GET, no token, another origin or read alone run none (A-9266, A-9288)", async () => {
     const calls: string[] = [];
-    const f = await accessApp(["acme"], { wrapStandingDryRun: (real) => (open, scope, run) => {
+    const f = await accessApp(["acme"], { wrapStandingDryRun: (real) => (open, path, scope, run) => {
       calls.push(scope);
-      return real(open, scope, run);
+      return real(open, path, scope, run);
     } });
     fixtures.push(f);
     f.person(ANNA, ["acme"], ["read", "decide"]);
@@ -377,7 +377,7 @@ describe("/approval/discard-policies: the standing policy's attestation and revo
   it("answers the POST at once with 303, runs one dry run per scope however often it is started, and shows its state (D498)", async () => {
     const calls: string[] = [];
     let finish: (count: { hits: { duplicate: number }; examined: number; capped: boolean }) => void = () => undefined;
-    const f = await accessApp(["acme"], { wrapStandingDryRun: () => (_open, scope) => {
+    const f = await accessApp(["acme"], { wrapStandingDryRun: () => (_open, _path, scope) => {
       calls.push(scope);
       return new Promise((resolve) => {
         finish = resolve;

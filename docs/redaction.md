@@ -818,7 +818,7 @@ the old text before the redaction keeps it in memory until the batch ends and se
 
 ### 4.4 Per redaction
 
-**Before anything else, under the backup lock:** `.backup-*`, `.verify-*`, `.probe-*` and `.eval-*` (the copies of the
+**Before anything else, under the backup lock:** `.backup-*`, `.verify-*`, `.probe-*`, `.standing-*` (the copy of a standing dry run, whose runs the redaction stops in every scope, D499) and `.eval-*` (the copies of the
 nightly quality run, which takes the same lock) in the data dir are removed. A killed run, verify, probe or eval run
 leaves a whole plaintext scope file there, and the steps below would not reach it. The
 service removes them at its start too, before the first file is opened. A folder that cannot be removed is logged

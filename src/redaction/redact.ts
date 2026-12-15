@@ -11,7 +11,7 @@ import type { Logger } from "../log.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import { derivedRowsOf } from "./derived.js";
 import { PREVIEW_LIFETIME_S, signPreview, verifyPreview, type PreviewPayload, type VerifiedPreview } from "./preview.js";
-import { archiveCount, clearForeignLog, describeTarget, failureCode, finishPurge, purgeInTransaction, removeWorkLeftovers, type FinishedPurge, scrubbedLogRows, type PurgeTarget } from "./purge.js";
+import { archiveCount, clearForeignLog, describeTarget, failureCode, finishPurge, purgeInTransaction, removeWorkLeftovers, type FinishedPurge, scrubbedLogRows, type PurgeTarget, workLeftovers } from "./purge.js";
 import type { FollowUpBackup, OldBackups, RedactionPreview } from "./schemas.js";
 import { belongsToScope, contentOf, coveredRows, dependentsOf, parseTarget, requiredLinks, stampOf, targetExists, type ContentLine, type ParsedTarget } from "./targets.js";
 
@@ -218,8 +218,8 @@ export interface FollowUpDeps {
   run: () => Promise<RunAnswer>;
   backup: Config["backup"];
   log: Logger;
-  /** The clearing of the other scopes: first, so the new copy holds none of it. */
-  scrub: () => void;
+  /** The clearing of the other scopes: first, so the new copy holds none of it; awaited before the run. */
+  scrub: () => void | Promise<void>;
   /** Settles when the answer has left: nothing here may be measurable in it. */
   answered: Promise<void>;
 }
@@ -233,9 +233,9 @@ export function startFollowUpBackup(deps: FollowUpDeps, scope: string): FollowUp
   const litestream = deps.backup.kind === "litestream";
   deps.lock.handOver(litestream ? "redact" : "run");
   void deps.answered
-    .then(() => {
+    .then(async () => {
       try {
-        deps.scrub();
+        await deps.scrub();
       } catch (error) {
         deps.log.error("redaction-foreign-scrub-failed", { scope, code: failureCode(error) });
       }
@@ -320,6 +320,17 @@ export function scrubOtherScopes(deps: Pick<RedactDeps, "ops" | "scopes" | "back
       failed(other, error instanceof ScopeLockedError ? "scope-locked" : failureCode(error));
     }
   }
+}
+
+/**
+ * Every work copy left in the data dir goes, under the backup lock the follow-up holds, once the standing dry runs have
+ * stopped (D499). Fail closed: a copy that could not go holds the purge of these tombstones at `pending`, and the retry
+ * removes it under the lock. Here and not in the route, which may not import `purge.ts` (docs/redaction.md §6).
+ */
+export function removeLeftoversOrHoldPurge(deps: Pick<RedactDeps, "ops" | "scopes" | "log">, ids: readonly string[]): void {
+  const stuck = removeWorkLeftovers(deps.scopes.dataDir);
+  for (const code of stuck) deps.log.error("work-leftover-remove-failed", { code });
+  if (stuck.length > 0 || workLeftovers(deps.scopes.dataDir).length > 0) deps.ops.setPurgeState(ids, "pending");
 }
 
 /**

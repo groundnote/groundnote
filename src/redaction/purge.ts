@@ -143,7 +143,8 @@ export function clearForeignLog(ops: Pick<OpsStore, "foreignScrubIds" | "finishF
 }
 
 /** Work folders that may hold a plaintext copy of a scope: backup, verify, probe and the nightly quality run (`.eval-*`). */
-const WORK_FOLDER = /^\.(?:backup|verify|probe|eval)-/;
+/** `.standing-*`: a standing dry run's copy of a scope file (D499), which a redaction stops; one left over holds the purge. */
+const WORK_FOLDER = /^\.(?:backup|verify|probe|eval|standing)-/;
 
 /** The names, read only. A purge is not done while one lies there. */
 export function workLeftovers(dataDir: string): string[] {

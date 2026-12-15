@@ -1275,25 +1275,35 @@ scope, the shared daily limit, the journal per hit and the original named with e
    it again, WCAG 2.2.1), a finished one (per hit what it would reject now beside the form, as a set-bound draft's page,
    #432 R3, with the time it finished; hits, the scope typed again; CSRF and `decide`) or a failed one (as an alert:
    `scope-closed`, `scope-locked` or `internal`, each with its next step, the error itself in the log only; and the
-   button again). The read stops after `DISCARD_COUNT_MAX` (5000) open proposals, in pages of 200, and then
-   shows each count as „at least“. The start is a POST with CSRF, as `/approval/auto`, so another site cannot start it
+   button again). The count is the real approval rerun from the first open proposal on, in pages of 200, on a scratch
+   copy of the scope file taken when the run starts (D499): each page commits on the copy, so a later page reads what an
+   earlier one adopted, as the tick and the ops rerun do, and the count is what the real rerun of the scope as it stood
+   at the start would discard; proposals filed or decided after the start are not in it. The copy lies in the data dir
+   as `.standing-*` (0700, the file 0600, outside the backup, which copies files by their path), the live file is only
+   read, and the copy is removed when the run ends, by an error or a stop too, and at the next start after a crash
+   (doctor `stale-temp` names one older than an hour). The read stops after `DISCARD_COUNT_MAX` (5000) open proposals
+   and then shows each count as „at least“. The start is a POST with CSRF, as `/approval/auto`, so another site cannot start it
    in a person's session (A-9288), and only the right `decide` in the scope starts it, sees the button and reads the
    page (else 403 as the page's other decide paths, before any dry run): only a person who decides may attest
    (P-10574). At most one run per scope and process: a second start, also by another person, attaches to the running
    or finished run (`standing-dry-run-started|attached`). The result lives in memory for 15 minutes after the run ended
    (`STANDING_RESULT_TTL_MS`) and goes with an attestation or revocation in the scope (page or CLI) and with a restart;
    nothing is bound to it, since the attestation sends the typed scope and the hits only. The run stops before its next
-   page when the service closes, once a standing policy is active (the page then answers `409 already-active`, as the
-   start does) and once the scope file is gone (`scope-closed`). The count reads its pages one after the other and lets
-   the event loop turn before each page (P-13386, D497): up to 0.5.0 it read them in one synchronous run, the native
+   step when the service closes, once a standing policy is active (the page then answers `409 already-active`, as the
+   start does), once the scope file is gone (`scope-closed`) and once a redaction is done in any scope, so no copy keeps
+   what was erased; a copy still there holds the purge at `pending` until it is gone. The count reads the copy in steps and lets the event loop turn before each step, inside a
+   page too: a step reads proposals until `STANDING_STEP_MS` (50 ms) passed, at least one (P-13386, D497, D499): up to 0.5.0 it read them in one synchronous run, the native
    memory of every page stayed until the run ended and the container was killed at about 2700 open proposals, as the
    sample was in 0.4.0 (D496); up to 0.5.1 the POST waited for the whole run, about 69 s at 2230 open proposals in
    production, so the tunnel answered 524 after 100 s at more and every click started another run (D498). The CLI's
-   paged dry run stays outside the job: each ops request reads one page, and a client that stops ends it.
-   **Accepted limit:** each page runs synchronously and holds the process for its time (about 6 s a page in production
-   at about 2230 open proposals), and each person with `decide` in a scope can start one run at a time. Accepted, since
-   a scope has at most one run, the start needs CSRF and `decide`, the read stops after 25 pages (`DISCARD_COUNT_MAX`)
-   and other requests are served between two pages.
+   paged dry run stays outside the job: each ops request reads one page, and a client that stops ends it. Its pages are
+   dry runs, each rolled back, so a later page does not see what an earlier one would adopt, and its count can differ
+   from the page's at the borders of 200 (P-17690).
+   **Accepted limit:** a step holds the process for 50 ms and the proposal it reads last (30 to 90 ms a proposal in
+   production); a run writes a whole copy of the scope file into the data dir, which needs the file's size free on the
+   disk and holds the scope's plaintext until the run ends; each person with `decide` in a scope can start one run at a
+   time. Accepted, since a scope has at most one run, the start needs CSRF and `decide`, the read stops after 25 pages
+   (`DISCARD_COUNT_MAX`), the copy lies beside the live file under the same rights and goes with the run.
    Refused: no hit (`400 no-hits`), an agent's or a service grant
    (`403 not-a-person`), a person whose grant does not decide in the scope at the call (`403 not-a-decider`, P-10574: the
    test each discard repeats as `attester-inactive`, so such a policy would never discard and still block the real

@@ -97,8 +97,8 @@ export interface FixtureOptions {
 }
 
 /** The count `src/main.ts` hands the approval page, on the test app's settings and memory runtime. */
-export function testStandingDryRun(config: Config, memory: MemoryRuntime, now: () => Date, log: Logger, countMax?: number): StandingDryRun {
-  return standingDryRun(() => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) }), countMax);
+export function testStandingDryRun(config: Config, memory: MemoryRuntime, now: () => Date, log: Logger, dataDir: string, countMax?: number): StandingDryRun {
+  return standingDryRun(() => ({ now: now(), search: searchSettings(config), approval: config.approval, feeders: config.feeders, release: memory.release, log, gate: memory.gate, absorb: absorbCorroborating, agentEmails: agentEmailsOf(config) }), dataDir, countMax === undefined ? {} : { countMax });
 }
 
 /** The real memory runtime of a test app: no reranker, no network, secrets from `env`. */
@@ -173,7 +173,7 @@ function build(
   const config = parseConfig({ ...validConfig(), ...options.config });
   const secrets = feederSecrets(config, env);
   const memory = testMemory({ config, ops: stores.ops, scopes: stores.scopes, feederSecrets: secrets, env, now, log, ...(options.discard === undefined ? {} : { discard: options.discard }) }, options.memory);
-  const standingJobs = new StandingJobs((options.wrapStandingDryRun ?? ((real: StandingDryRun) => real))(testStandingDryRun(config, memory, now, log, options.standingCountMax)), { now, log });
+  const standingJobs = new StandingJobs((options.wrapStandingDryRun ?? ((real: StandingDryRun) => real))(testStandingDryRun(config, memory, now, log, stores.scopes.dataDir, options.standingCountMax)), { now, log });
   const app = createApp({
     sealEncrypt: options.sealEncrypt ?? encryptToRecipients,
     sshKeygen: config.sealed === undefined ? null : resolveSshKeygen(IMAGE_SSH_KEYGEN),

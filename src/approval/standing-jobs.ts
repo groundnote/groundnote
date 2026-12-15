@@ -29,6 +29,8 @@ function failureOf(error: unknown): StandingFailure {
 interface Job {
   state: StandingJobState;
   readonly abort: AbortController;
+  /** Settles once the run ended and removed its copy; never rejects. */
+  ended?: Promise<void>;
 }
 
 /**
@@ -40,6 +42,8 @@ interface Job {
 export class StandingJobs {
   readonly #jobs = new Map<string, Job>();
   readonly #runs = new Set<Promise<void>>();
+  /** A forgotten run until it ended: a new run of the scope waits for it, so a scope never has two copies (review S2). */
+  readonly #ending = new Map<string, Promise<void>>();
   #stopped = false;
 
   constructor(
@@ -47,8 +51,8 @@ export class StandingJobs {
     private readonly deps: { now: () => Date; log: Logger; ttlMs?: number },
   ) {}
 
-  /** Starts the scope's run, or attaches to the one running or finished; `grant` only for the log. */
-  start(scope: string, open: () => Db | undefined, grant: string): "started" | "attached" {
+  /** Starts the scope's run on its file at `path`, or attaches to the one running or finished; `grant` only for the log. */
+  start(scope: string, open: () => Db | undefined, path: string, grant: string): "started" | "attached" {
     const current = this.read(scope).state;
     if (current === "running" || current === "done") {
       this.deps.log.info("standing-dry-run-attached", { scope, grant });
@@ -60,7 +64,8 @@ export class StandingJobs {
     const job: Job = { state: { state: "running", started_at: this.deps.now().toISOString(), examined: 0, of: null }, abort };
     this.#jobs.set(scope, job);
     this.deps.log.info("standing-dry-run-started", { scope, grant });
-    const run = this.#run(scope, open, job);
+    const run = this.#run(scope, open, path, job, this.#ending.get(scope));
+    job.ended = run;
     this.#runs.add(run);
     void run.then(() => this.#runs.delete(run));
     return "started";
@@ -80,13 +85,33 @@ export class StandingJobs {
     return state;
   }
 
-  /** After a standing attestation or revocation in the scope: its count no longer describes the scope. A running run stops. */
+  /**
+   * After a standing attestation or revocation in the scope, or a redaction: its count no longer describes the scope. A
+   * running run stops before its next step and removes its copy of the scope file (D499), so no plaintext outlives an erasure.
+   */
   forget(scope: string): void {
-    this.#jobs.get(scope)?.abort.abort();
+    const job = this.#jobs.get(scope);
+    job?.abort.abort();
     this.#jobs.delete(scope);
+    const ended = job?.ended;
+    if (ended === undefined) return;
+    this.#ending.set(scope, ended);
+    void ended.then(() => {
+      if (this.#ending.get(scope) === ended) this.#ending.delete(scope);
+    });
   }
 
-  /** When the service closes, before the scope files: every run stops before its next page, and this waits for them. */
+  /**
+   * After a redaction in any scope: every run stops before its next step, and this settles once each removed its copy
+   * (D499). All scopes, since a redaction scrubs what it erased from other scopes too (security review of D499, 2).
+   */
+  async forgetAll(): Promise<void> {
+    for (const scope of [...this.#jobs.keys()]) this.forget(scope);
+    // Every run not ended yet, one forgotten before included (security review of 41062a89).
+    await Promise.all([...this.#runs]);
+  }
+
+  /** When the service closes, before the scope files: every run stops before its next step and removes its copy, and this waits for them. */
   async stop(): Promise<void> {
     this.#stopped = true;
     for (const job of this.#jobs.values()) job.abort.abort();
@@ -94,13 +119,14 @@ export class StandingJobs {
   }
 
   /** Never rejects: a detached run's error ends as the scope's state, not as an unhandled rejection. */
-  async #run(scope: string, open: () => Db | undefined, job: Job): Promise<void> {
+  async #run(scope: string, open: () => Db | undefined, path: string, job: Job, previous?: Promise<void>): Promise<void> {
+    if (previous !== undefined) await previous;
     const started = this.deps.now().getTime();
     const onPage = (examined: number, of: number): void => {
       if (job.state.state === "running") job.state = { ...job.state, examined, of };
     };
     try {
-      const count = await this.dryRun(open, scope, { signal: job.abort.signal, onPage });
+      const count = await this.dryRun(open, path, scope, { signal: job.abort.signal, onPage });
       if (this.#jobs.get(scope) !== job || job.state.state !== "running") return;
       const finished = this.deps.now();
       job.state = { state: "done", started_at: job.state.started_at, finished_at: finished.toISOString(), count };

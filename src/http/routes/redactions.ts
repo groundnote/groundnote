@@ -14,6 +14,7 @@ import {
   previewRedaction,
   redact,
   RedactionRefused,
+  removeLeftoversOrHoldPurge,
   requiredMissing,
   stampUnchanged,
   scrubOtherScopes,
@@ -180,6 +181,8 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
       if (requiredMissing(db, payload.primary, request.targets).length > 0) {
         throw new ApiError(400, "validation-failed", { message: "targets must hold every link that copies the quote of the rule" });
       }
+      // Stopped before too, so a run's copy is mostly gone when the purge looks for leftovers; again below for a run started meanwhile.
+      void deps.standingJobs.forgetAll();
       outcome = await redact(
         { ops: deps.ops, scopes: deps.scopes, lexical: searchSettings(deps.config).lexical, backup: deps.config.backup, log: deps.log, now: deps.now, ...(deps.backup.mountGuard === undefined ? {} : { mountGuard: deps.backup.mountGuard }) },
         {
@@ -206,6 +209,10 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
     }
 
     const settled = outcome;
+    // A standing dry run's copy of a scope file may still hold what was erased (D499): every run stops before its next
+    // step and removes its copy. Not awaited, so the answer tells nothing of other scopes; a copy still there holds this
+    // scope's purge at `pending` (`removeLeftoversOrHoldPurge`) only where removing it failed, the follow-up below removes it at once.
+    void deps.standingJobs.forgetAll();
     const backup = startFollowUpBackup(
       {
         lock: deps.backup.lock,
@@ -213,8 +220,12 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
         run: deps.backup.run,
         backup: deps.config.backup,
         log: deps.log,
-        scrub: () => {
+        // A run started on another scope before its scrub copied the lines the scrub clears (security review S1 of D499):
+        // after the scrub every run stops, and under the backup lock still held here every copy left goes.
+        scrub: async () => {
           scrubOtherScopes({ ops: deps.ops, scopes: deps.scopes, backup: deps.config.backup, log: deps.log }, payload.scope, settled.foreign);
+          await deps.standingJobs.forgetAll();
+          removeLeftoversOrHoldPurge({ ops: deps.ops, scopes: deps.scopes, log: deps.log }, settled.tombstones.map((tombstone) => tombstone.id));
         },
         answered: answerLeft(c.env),
       },
