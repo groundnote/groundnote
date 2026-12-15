@@ -22,6 +22,8 @@ export interface ApprovalRerunRequest {
   after: number;
   dryRun: boolean;
   startedBy: "ops" | "tick";
+  /** Proposals the page reads at most, `TRUST_RERUN_LIMIT` where absent; smaller for the standing dry run's job (D499). */
+  pageSize?: number;
 }
 
 /**
@@ -95,11 +97,12 @@ function page(db: Db, scope: string, context: ApprovalRerunContext, request: App
     next_after: null,
   };
   const sites: SitePage = { named: new Set(), memo: new SiteMemo(), log: context.log };
-  const duplicates = duplicatePage(scope, context);
-  const rows = openProposals(db, request.after, null);
-  const read = rows.slice(0, TRUST_RERUN_LIMIT);
+  const size = request.pageSize ?? TRUST_RERUN_LIMIT;
+  const duplicates = duplicatePage(scope, context, size);
+  const rows = openProposals(db, request.after, null, size);
+  const read = rows.slice(0, size);
   // A held proposal stays open and would come first again: the next run starts after the last one read.
-  if (rows.length > TRUST_RERUN_LIMIT) answer.next_after = read[read.length - 1]?.seq ?? null;
+  if (rows.length > size) answer.next_after = read[read.length - 1]?.seq ?? null;
   // A held proposal writes no classification here, so the limit and the brake are logged once per run.
   const limit: { count: number | null } = { count: null };
   const braked: { brake: { judged: number; wrong: number } | null } = { brake: null };

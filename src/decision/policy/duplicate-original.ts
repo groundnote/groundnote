@@ -42,11 +42,13 @@ export const SIMILAR_CANDIDATES = 50;
 export const SAME_HEADS = 50;
 
 /**
- * Open heads one page classifies at most, for `same` and `similar` together: two per proposal of a full page, a fixed
- * number, so a page with fewer proposals may classify more heads than that for each. A head classified before in the page
- * is free, a confirmed one needs none. What it leaves unclassified is never an original (`same|unchecked`, `similar|unchecked`).
+ * Open heads one page classifies at most per proposal of its size, for `same` and `similar` together: a fixed number for
+ * the page, so a page with fewer proposals than its size may classify more heads than that for each. A head classified
+ * before in the page is free, a confirmed one needs none. What it leaves unclassified is never an original
+ * (`same|unchecked`, `similar|unchecked`). Bound to the page's size, so a short page of the standing dry run (D499) stays
+ * short in its head classifications too; a page of `TRUST_RERUN_LIMIT` classifies 400 as before.
  */
-export const HEAD_CLASSIFICATIONS = 2 * TRUST_RERUN_LIMIT;
+export const HEAD_CLASSIFICATIONS_PER_PROPOSAL = 2;
 
 /**
  * Open heads one call (intake, settle, source refresh) classifies at most for its one proposal: the two of a proposal of a
@@ -89,13 +91,13 @@ export interface DuplicatePage {
   index?: StatementIndex;
 }
 
-export const duplicatePage = (scope: string, context: PairReading): DuplicatePage => ({
+export const duplicatePage = (scope: string, context: PairReading, size = TRUST_RERUN_LIMIT): DuplicatePage => ({
   scope,
   context,
   heads: new Map(),
   adopted: new Set(),
   reach: "scope",
-  classifications: HEAD_CLASSIFICATIONS,
+  classifications: HEAD_CLASSIFICATIONS_PER_PROPOSAL * size,
 });
 
 /** The page of one call for one proposal (intake, settle, source refresh): never used for a second proposal. */

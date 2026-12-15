@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The approval page's standing dry run no longer holds the HTTP process for seconds at a time: its job reads pages of
+  10 open proposals instead of 200, and the event loop turns between two of them (D499). At 200 a page each page held
+  the loop for about 6 s in production, so `/health` and every other request went unanswered that long; on 2700
+  invented open proposals the longest hold fell from 889 to 146 ms, `/health` answered within 276 ms during the run
+  instead of 7.4 s, with the same count and the same wall time of the whole run. The page's head classifications for
+  duplicates are bounded by its size (two per proposal), so a page of 200 classifies at most 400 as before.
+
 ## [0.5.2] - 2026-12-13
 
 ### Changed

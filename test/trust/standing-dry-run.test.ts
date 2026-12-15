@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../../src/config/file.js";
-import type { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
+import { rerunApproval } from "../../src/decision/policy/approval-rerun.js";
 import { countOpenProposals, TRUST_RERUN_LIMIT } from "../../src/decision/policy/trust-refresh.js";
 import { absorbCorroborating } from "../../src/domain/kinds/proposal-port.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger } from "../../src/log.js";
-import { standingDryRun, standingSamplePage } from "../../src/main.js";
+import { STANDING_DRY_RUN_PAGE, standingDryRun, standingSamplePage } from "../../src/main.js";
 import { bottomK, DISCARD_COUNT_MAX, type StandingSampleItem } from "../../src/trust/standing-discard.js";
 import type { Head } from "../../src/decision/policy/duplicate-original.js";
 import { classifyRow } from "../../src/decision/policy/trust-refresh.js";
@@ -13,6 +13,7 @@ import { attest, seed } from "../support/standing-discard.js";
 import type { ApprovalRerunAnswer } from "../../src/trust/rerun-schemas.js";
 import { validConfig } from "../support/config.js";
 import { closeStores, NOW, openStores, tempDir, type Stores } from "../support/db.js";
+import { openStock, stockFollow } from "./standing-dry-run-fixtures.js";
 
 // The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6) stops at the production cap,
 // DISCARD_COUNT_MAX, read in pages of the approval rerun (A-9319). A stub page stands in for the rerun, so the cap is
@@ -94,6 +95,27 @@ describe("the standing count before an attestation (D480 S6, A-9319)", () => {
     expect(answer.sample).toEqual([expect.objectContaining({ rule_id: id, exceptions: ["payment", "volume"], volume_at: 1 })]);
     // One page per call (A-9955): the host's memory and time do not grow with the stock; the CLI asks the next.
     expect(calls).toEqual([{ after: 400 }]);
+  });
+});
+
+// The job reads short pages so the HTTP process answers between them (D499): its count must stay the rerun's of a full
+// page, which the CLI and the real rerun read.
+describe("the standing count in short pages (D499)", () => {
+  it("reads STANDING_DRY_RUN_PAGE a page and counts what one full rerun page counts", async () => {
+    // Two sources of 35 proposals each: from the 31st on a source's proposals are held by `volume`.
+    const { stores, db } = openStock(2, 35);
+    opened.push(stores);
+    const full = rerunApproval(db, "acme", stockFollow(), { after: 0, dryRun: true, startedBy: "ops" });
+    expect(full).toMatchObject({ examined: 70, next_after: null, would_discard: {} });
+    const sizes: (number | undefined)[] = [];
+    const counted: typeof rerunApproval = (d, scope, context, request) => {
+      sizes.push(request.pageSize);
+      return rerunApproval(d, scope, context, request);
+    };
+    const count = await standingDryRun(stockFollow, undefined, counted)(() => db, "acme", job());
+    expect(sizes).toEqual(Array.from({ length: 70 / STANDING_DRY_RUN_PAGE }, () => STANDING_DRY_RUN_PAGE));
+    expect(count).toEqual({ hits: full.would_discard_unattested, examined: 70, capped: false });
+    expect(count.hits.volume).toBeGreaterThan(0);
   });
 });
 

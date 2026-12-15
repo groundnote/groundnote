@@ -254,6 +254,15 @@ export function standingSamplePage(db: Db, scope: string, follow: () => TrustRer
 }
 
 /**
+ * Proposals one page of the standing dry run reads (D499). Each page is one synchronous transaction, rolled back, and the
+ * loop turns only between two pages: at the rerun's 200 a page held the HTTP process for about 6 s in production and up to
+ * 4.7 s on a laptop, so /health and every other request went unanswered that long. A proposal took 30 to 90 ms in
+ * production; ten hold the loop for about 0.3 to 0.9 s there. Measured on 2700 open proposals on a laptop: the same count
+ * and the same wall time of the whole run at 10, 20, 50 and 200 a page, the longest hold 146 ms against 889 ms.
+ */
+export const STANDING_DRY_RUN_PAGE = 10;
+
+/**
  * The count the approval page shows before a standing attestation (Q2 of the cut, D480 S6): the dry run of the approval
  * rerun, page by page, so it is the number of the CLI and of what goes; stopped once `countMax` open proposals were read
  * (`DISCARD_COUNT_MAX`, as the set-bound count of #432 R3), the rest unread and the count a lower bound. The event loop
@@ -280,7 +289,7 @@ export function standingDryRun(follow: () => TrustRerunContext, countMax = DISCA
         of = Math.min(countOpenProposals(db), countMax);
         job.onPage(0, of);
       }
-      const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops" });
+      const page = run(db, scope, follow(), { after, dryRun: true, startedBy: "ops", pageSize: STANDING_DRY_RUN_PAGE });
       examined += page.examined;
       job.onPage(examined, Math.max(of, examined));
       for (const counts of [page.would_discard_unattested, page.would_discard]) {
