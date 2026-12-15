@@ -106,11 +106,9 @@ export class StandingJobs {
    * (D499). All scopes, since a redaction scrubs what it erased from other scopes too (security review of D499, 2).
    */
   async forgetAll(): Promise<void> {
-    const ended = [...this.#jobs.entries()].map(([scope, job]) => {
-      this.forget(scope);
-      return job.ended ?? Promise.resolve();
-    });
-    await Promise.all(ended);
+    for (const scope of [...this.#jobs.keys()]) this.forget(scope);
+    // Every run not ended yet, one forgotten before included (security review of 41062a89).
+    await Promise.all([...this.#runs]);
   }
 
   /** When the service closes, before the scope files: every run stops before its next step and removes its copy, and this waits for them. */

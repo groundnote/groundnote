@@ -152,6 +152,22 @@ describe("StandingJobs: the standing dry run as a job per scope (D498)", () => {
     expect(runs[2]?.signal.aborted).toBe(false);
   });
 
+  it("a second forgetAll waits for a run the first one already forgot", async () => {
+    const { dryRun, runs } = controlled();
+    const { jobs } = jobsOf(dryRun);
+    jobs.start("acme", open, "/data/scopes/acme.sqlite", "g1");
+    void jobs.forgetAll();
+    let ended = false;
+    const second = jobs.forgetAll().then(() => {
+      ended = true;
+    });
+    await settle();
+    expect(ended).toBe(false);
+    runs[0]?.reject(runs[0].signal.reason);
+    await second;
+    expect(ended).toBe(true);
+  });
+
   it("stops every run on close and waits for the page that is running; a start after it runs no page", async () => {
     const { dryRun, runs } = controlled();
     const { jobs } = jobsOf(dryRun);

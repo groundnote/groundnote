@@ -20,7 +20,7 @@ import {
   startFollowUpBackup,
   type PreviewPage,
 } from "../../redaction/redact.js";
-import { removeWorkLeftovers } from "../../redaction/purge.js";
+import { removeWorkLeftovers, workLeftovers } from "../../redaction/purge.js";
 import { RedactionRequest, RedactionTarget, type RedactionResult } from "../../redaction/schemas.js";
 import { callerOf } from "../route-context.js";
 import type { App, AppEnv, RouteDeps } from "../app.js";
@@ -225,7 +225,10 @@ export function registerRedactions(app: App, deps: RouteDeps): void {
         scrub: async () => {
           scrubOtherScopes({ ops: deps.ops, scopes: deps.scopes, backup: deps.config.backup, log: deps.log }, payload.scope, settled.foreign);
           await deps.standingJobs.forgetAll();
-          for (const code of removeWorkLeftovers(deps.scopes.dataDir)) deps.log.error("work-leftover-remove-failed", { code });
+          const stuck = removeWorkLeftovers(deps.scopes.dataDir);
+          for (const code of stuck) deps.log.error("work-leftover-remove-failed", { code });
+          // Fail closed: a copy that could not go holds this redaction's purge, and the retry removes it under the lock.
+          if (stuck.length > 0 || workLeftovers(deps.scopes.dataDir).length > 0) deps.ops.setPurgeState(settled.tombstones.map((tombstone) => tombstone.id), "pending");
         },
         answered: answerLeft(c.env),
       },

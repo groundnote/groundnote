@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { dirname, join } from "node:path";
@@ -443,6 +443,22 @@ describe("writes to redacted targets (docs/redaction.md 3.4)", () => {
     expect(filesHolding(s.f.stores.dataDir, s.word).filter((file) => file.includes(".standing-"))).toHaveLength(1);
     await s.f.lock.idle();
     expect(filesHolding(s.f.stores.dataDir, s.word).filter((file) => file.includes(".standing-"))).toEqual([]);
+  });
+
+  // Fail closed (security review of 41062a89): a copy the follow-up cannot remove holds the purge at `pending`.
+  it("a standing copy the follow-up cannot remove holds the redaction's purge at pending", async () => {
+    const s = await flow();
+    expect((await s.redact(`rule/${RULE}`)).status).toBe(200);
+    const locked = join(s.f.stores.dataDir, ".standing-stuck", "locked");
+    mkdirSync(locked, { recursive: true });
+    writeFileSync(join(locked, "scope.sqlite"), s.word);
+    chmodSync(locked, 0o500);
+    try {
+      await s.f.lock.idle();
+      expect(s.f.stores.ops.purgeState("acme-t0001")).toBe("pending");
+    } finally {
+      chmodSync(locked, 0o700);
+    }
   });
 
   it("a decision on a redacted rule is 409 redacted, also from a form", async () => {
