@@ -7,11 +7,11 @@ The working list with files, constraints and open questions is
 [docs/architecture.md §15](docs/architecture.md#15-next-slices). Search proposals backed by
 measurements are in [docs/roadmap.md](docs/roadmap.md).
 
-## Now: 0.5.2
+## Now: 0.5.3
 
-A patch release, which runs the standing discard policy's dry run on the approval page as a job per scope: the POST
-answers at once and a status page shows the run, so Cloudflare no longer cuts it off after 100 s; 0.5.1 let the event
-loop turn between the pages of that dry run, and 0.4.0 brought that policy, which a person attests per scope, and the
+A patch release, whose standing dry run on the approval page no longer holds the server for seconds and counts what
+the real rerun would discard from the first open proposal on, on a copy of the scope in steps of 50 ms; 0.5.2 ran that
+dry run as a job per scope with a status page, and 0.4.0 brought that policy, which a person attests per scope, and the
 runner installed from the release image. What each release contains is in the [changelog](CHANGELOG.md); the steps are in
 [docs/releasing.md](docs/releasing.md).
 
