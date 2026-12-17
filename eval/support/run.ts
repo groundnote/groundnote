@@ -15,9 +15,9 @@ import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { SUPPORT_QUESTION, SUPPORT_TIMEOUT_MS, supportAskCost } from "../../src/extraction/support.js";
-import { jevAskBody, jevClient, MAX_REQUESTS_PER_SCORE, type JevAsk, type JevModel, type JevResult } from "../../src/search/rerank/jev-client.js";
+import { jevAskBody, jevClient, type JevAsk, type JevModel, type JevResult } from "../../src/search/rerank/jev-client.js";
 import { percentile, typesafeKey } from "../semantic/harness.js";
-import { AnsweredModels, jevModelArg, jevUsd } from "../semantic/jev-model.js";
+import { AnsweredModels, bodyCeilingTokens, bookedTokens, jevModelArg, jevUsd } from "../semantic/jev-model.js";
 import { loadCases, type SupportCase } from "./cases.js";
 import { supportMetrics, type ScoredCase } from "./metrics.js";
 
@@ -39,13 +39,9 @@ export function supportAskOf(c: Pick<SupportCase, "window" | "statement">): Pick
   return { ...SUPPORT_QUESTION, state: { source: c.window }, items: [{ statement: c.statement }] };
 }
 
-/**
- * The most input tokens one case can cost: a token per byte of the body, for the request and its one retry. The estimate of
- * the JEV client (four characters per token) is no ceiling: on short bodies the provider counted 2.3 times as much
- * (eval/prefilter/results/jev-synthetic.json, 17485 tokens against 7669).
- */
+/** The most input tokens one case can cost (`bodyCeilingTokens`). */
 export function ceilingTokens(model: JevModel, c: Pick<SupportCase, "window" | "statement">): number {
-  return Buffer.byteLength(jevAskBody(model, supportAskOf(c)), "utf8") * MAX_REQUESTS_PER_SCORE;
+  return bodyCeilingTokens(jevAskBody(model, supportAskOf(c)));
 }
 
 const usd = (x: number): number => Number(x.toFixed(5));
@@ -91,8 +87,7 @@ export async function supportEval(argv: readonly string[], deps: SupportDeps): P
     const t0 = performance.now();
     const result = await client.ask({ ...supportAskOf(c), deadline: t0 + SUPPORT_TIMEOUT_MS, signal: AbortSignal.timeout(SUPPORT_TIMEOUT_MS), stillSendable: FROM_FILE });
     times.push(performance.now() - t0);
-    // a request without reported usage counts with its ceiling, since the client books only its estimate
-    spentTokens += result.usage.unmeteredCalls === 0 ? result.usage.inputTokens : Math.max(most, result.usage.inputTokens);
+    spentTokens += bookedTokens(result.usage, most);
     const score = result.ok ? result.scores[0] : undefined;
     if (score === undefined) {
       const reason = result.ok ? "invalid" : failureOf(result);

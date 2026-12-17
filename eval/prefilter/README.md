@@ -8,16 +8,19 @@ measured scores themselves, so the saving is an upper bound until it is checked 
 
 ```sh
 pnpm eval:prefilter -- --dry-run                                        # tokens and cost, no key, no network
-pnpm eval:prefilter                                                     # synthetic mails.json → results/jev-synthetic.json
+pnpm eval:prefilter                                                     # synthetic mails.json → results/jev-1.14.0-synthetic.json
 pnpm eval:prefilter -- --jev-model jev-1.16.0                            # another JEV model → results/jev-1.16.0-synthetic.json
+pnpm eval:prefilter -- --out <name>                                     # results/<name>.json, for a repeated run
 pnpm eval:prefilter -- --input <jsonl> --scopes <scope>                # local labels, prints numbers only
 pnpm eval:prefilter-gemini                                              # Gemini Decision 1 → results/gemini-synthetic.json
 ```
 
 - **JEV** (`jev.ts`): one `noul` per mail with the fixed question `PREFILTER_QUESTION`; the mail
   text goes to TypeSafe AI in the USA. Only items of `--scopes` (default `synthetic`) are sent,
-  `privat` is refused outright. Hard cap `--cap-usd` (default 0.05): a call whose estimate would
-  pass it is not sent. Key from `TYPESAFE_API_KEY` or the keychain item `typesafe-api-key`.
+  `privat` is refused outright, in any case and with spaces around it. Hard cap `--cap-usd`
+  (default 0.05): a call that could pass it is not sent; it counts with a token per byte of its
+  body and its one retry, as in `eval/support`. `results/jev-synthetic.json` is the recorded
+  jev-1.14.0 run of 2026-11; no run writes that name. Key from `TYPESAFE_API_KEY` or the keychain item `typesafe-api-key`.
   `--jev-model` takes `jev-1.14.0` (default) or `jev-1.16.0`; any other value stops the run before the key
   and the network. The result names the requested model (`model`) and counts the model each answer names
   (`answeredModels`, `unreported` where it names none).
