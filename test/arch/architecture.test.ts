@@ -864,6 +864,10 @@ describe("architecture", () => {
     expect(flatText(embedder)).toMatch(/await import\(PACKAGE\)/);
   });
 
+  it("names jev-1.16.0, the model for eval/ only, in the price table of the JEV client and nowhere else in src/", () => {
+    expect(filesContaining(/jev-1\.16/)).toEqual(["src/search/rerank/jev-client.ts"]);
+  });
+
   it("AT6: api.typesafe.ai is called only by the JEV client", () => {
     expect(filesContaining(/api\.typesafe\.ai/i)).toEqual(["src/search/rerank/jev-client.ts"]);
   });

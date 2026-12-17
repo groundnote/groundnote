@@ -6,7 +6,8 @@
  *   pnpm eval:semantic -- --scale 20000,50000        # plus nearest() latency over random vectors
  *   pnpm eval:semantic -- --model-dir <dir>          # default ~/.groundnote-eval/models
  *   pnpm eval:semantic -- --model <id>               # an id of src/search/semantic/models.ts, default granite-embedding-311m-multilingual-r2
- *   pnpm eval:semantic -- --out <name>               # results/<name>.md and .json, default latest
+ *   pnpm eval:semantic -- --jev-model jev-1.16.0     # the JEV model of stage c, default jev-1.14.0
+ *   pnpm eval:semantic -- --out <name>               # results/<name>.md and .json, default latest (latest-<jev model> for another JEV model)
  *   pnpm eval:semantic -- --no-answer-extra          # plus the no-answer queries of no-answer-extra.json
  *   pnpm eval:semantic -- --sweep 0.3,0.4,0.5        # abc once at threshold 0 and limit 50, then each threshold
  *   pnpm eval:semantic -- --judge gemini-relevance   # stage c with Gemini Decision 1 (eval/gemini), paced to its free tier
@@ -15,10 +16,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { searchSettings } from "../../src/domain/rules.js";
 import { textSha256 } from "../../src/search/semantic/text.js";
 import { missingVectors, nearest, writeVectors } from "../../src/search/semantic/vector-store.js";
+import type { EmbedderHandle } from "../../src/search/semantic/embedder.js";
 import type { ModelSpec } from "../../src/search/semantic/models.js";
 import type { JevClient } from "../../src/search/rerank/jev-client.js";
 import { geminiClient, geminiKey, JUDGES, Pacer, usdOf, type Judge } from "../gemini/decisions.js";
@@ -52,6 +54,7 @@ import {
   type Usage,
   type Variant,
 } from "./harness.js";
+import { AnsweredModels, DEFAULT_JEV_MODEL, jevModelArg, jevUsd } from "./jev-model.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCOPE = "eval";
@@ -92,10 +95,16 @@ function loadSynthetic(extraNoAnswer: boolean): { rules: EvalRule[]; queries: Ev
   };
 }
 
-function arg(name: string): string | undefined {
-  const args = process.argv.slice(2);
-  const i = args.indexOf(name);
-  return i < 0 ? undefined : args[i + 1];
+/**
+ * What a run reaches outside its own code: JEV, the key, the model files, the output. The tests script them, so a test
+ * imports this file without a run, a key or a network.
+ */
+export interface SemanticDeps {
+  fetch: typeof fetch;
+  typesafeKey: () => string | null;
+  loadEmbedder: (modelDir: string, spec: ModelSpec) => Promise<EmbedderHandle>;
+  out: (text: string) => void;
+  resultsDir: string;
 }
 
 // ---------- scale ----------
@@ -241,47 +250,42 @@ function geminiJudge(judge: Judge): StageJudge {
 
 // ---------- main ----------
 
-async function main(): Promise<void> {
+export async function semantic(argv: readonly string[], deps: SemanticDeps): Promise<void> {
+  const arg = (name: string): string | undefined => {
+    const i = argv.indexOf(name);
+    return i < 0 ? undefined : argv[i + 1];
+  };
   const modelDir = arg("--model-dir") ?? join(homedir(), ".groundnote-eval", "models");
   const SPEC = specOf(arg("--model"));
-  const out = arg("--out") ?? "latest";
+  const jevModel = jevModelArg(argv);
+  const out = arg("--out") ?? (jevModel === DEFAULT_JEV_MODEL ? "latest" : `latest-${jevModel}`);
   if (!/^[\w.-]+$/.test(out)) throw new Error("--out must be a plain file name");
   const sweep = (arg("--sweep") ?? "").split(",").filter((s) => s !== "").map(Number);
   if (sweep.some((t) => !(t >= 0 && t <= 1))) throw new Error("--sweep takes thresholds between 0 and 1");
   const variants = sweep.length > 0 ? (["abc"] as Variant[]) : ((arg("--variants") ?? "a,ab,abc").split(",") as Variant[]);
   const scaleList = (arg("--scale") ?? "").split(",").filter((s) => s !== "").map(Number);
   const judge = judgeOf(arg("--judge"));
+  if (judge !== "jev" && jevModel !== DEFAULT_JEV_MODEL) throw new Error("--jev-model needs --judge jev");
+  const answered = new AnsweredModels(deps.fetch);
   const report: Record<string, unknown> = { at: AT, model: SPEC.id, limit: 10, judge };
   const lines: string[] = [];
 
   // before the model, the temp directory and any network: a missing or open key file stops here
   const gemini = judge === "jev" ? null : judge.slice("gemini-".length) as Judge;
-  let stageJudge: StageJudge | null = null;
-  try {
-    if (variants.includes("abc") && gemini !== null) stageJudge = geminiJudge(gemini);
-  } catch (error) {
-    // a missing or open key file: the message names the file, never a key
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  }
+  // a missing or open key file throws a message that names the file, never a key
+  const stageJudge: StageJudge | null = variants.includes("abc") && gemini !== null ? geminiJudge(gemini) : null;
 
   // scale first: it needs no model and no network, so a failure there costs no JEV call
   const scaleRows = scaleList.map((n) => scale(SPEC, n));
-  const { rules, queries } = loadSynthetic(process.argv.includes("--no-answer-extra"));
-  let handle;
-  try {
-    handle = await loadEmbedder(modelDir, SPEC);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  }
+  const { rules, queries } = loadSynthetic(argv.includes("--no-answer-extra"));
+  const handle = await deps.loadEmbedder(modelDir, SPEC);
   if (handle.state.state !== "ready") throw new Error("embedder not ready");
   const embedder = handle.state.embedder;
   const rssModel = rssMb();
 
   const dir = mkdtempSync(join(tmpdir(), "groundnote-semantic-"));
   try {
-    const key = variants.includes("abc") && gemini === null ? typesafeKey() : null;
+    const key = variants.includes("abc") && gemini === null ? deps.typesafeKey() : null;
     const reranked = key !== null || stageJudge !== null;
     const config = evalConfig([SCOPE], modelDir, reranked, SPEC.id, sweep.length > 0 ? 0 : undefined, stageJudge === null ? undefined : GEMINI_TIMEOUT_MS);
     const settings = searchSettings(config);
@@ -293,7 +297,7 @@ async function main(): Promise<void> {
     const embedSeconds = (performance.now() - t0) / 1000;
     const logs = sink();
     const b = stageB(handle, logs.log);
-    const client = stageJudge?.client ?? (key === null ? null : jevStageClient(config, key));
+    const client = stageJudge?.client ?? (key === null ? null : jevStageClient(key, jevModel, answered.fetch));
     const c = client === null ? null : stageC(config, client, built.stores.ops, logs.log);
     const before = stageJudge?.before;
 
@@ -335,6 +339,9 @@ async function main(): Promise<void> {
     lines.push("Stage states per variant (queries):\n");
     for (const { name, m } of rows) lines.push(`- ${name}: b ${JSON.stringify(m.stageB)}; c ${JSON.stringify(m.stageC)}`);
     if (jev !== null && stageJudge === null) {
+      jev.costUsd = jevUsd(jevModel, jev.inputTokens);
+      report.jevModel = { requested: jevModel, answered: answered.counts };
+      lines.push(`\nJEV model: requested ${jevModel}, answers by model ${JSON.stringify(answered.counts)}.`);
       lines.push(`\nJEV (variant abc): ${String(jev.calls)} calls, ${String(jev.failed)} queries where stage c did not run, ${String(jev.unmetered)} unmetered, ${String(jev.inputTokens)} input tokens, ${String(jev.outputTokens)} output tokens, ${jev.costUsd.toFixed(4)} USD (cap 0.5 USD).`);
     }
     if (jev !== null && stageJudge !== null) {
@@ -379,10 +386,27 @@ async function main(): Promise<void> {
   }
 
   const text = lines.join("\n");
-  console.log(text);
-  mkdirSync(join(here, "results"), { recursive: true });
-  writeFileSync(join(here, `results/${out}.json`), JSON.stringify(report, null, 1) + "\n");
-  writeFileSync(join(here, `results/${out}.md`), text + "\n");
+  deps.out(text);
+  mkdirSync(deps.resultsDir, { recursive: true });
+  writeFileSync(join(deps.resultsDir, `${out}.json`), JSON.stringify(report, null, 1) + "\n");
+  writeFileSync(join(deps.resultsDir, `${out}.md`), text + "\n");
 }
 
-await main();
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const deps: SemanticDeps = {
+    fetch: (input, init) => fetch(input, init),
+    typesafeKey,
+    loadEmbedder,
+    out: (text) => {
+      console.log(text);
+    },
+    resultsDir: join(here, "results"),
+  };
+  try {
+    await semantic(process.argv.slice(2), deps);
+  } catch (error) {
+    // our checks name a flag, a missing model or key file names the file; never a key
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+}

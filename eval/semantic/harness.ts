@@ -12,7 +12,7 @@ import { reindexRule } from "../../src/db/fts.js";
 import type { OpsStore } from "../../src/db/ops-store.js";
 import { searchSettings } from "../../src/domain/rules.js";
 import { jsonLogger, type Logger } from "../../src/log.js";
-import { jevClient, type JevClient } from "../../src/search/rerank/jev-client.js";
+import { jevClient, type JevClient, type JevModel } from "../../src/search/rerank/jev-client.js";
 import { RerankStage } from "../../src/search/rerank/stage-c.js";
 import { SearchRequest } from "../../src/search/schemas.js";
 import { NO_STAGES, search, type SearchRunSettings, type SearchStages } from "../../src/search/search.js";
@@ -196,11 +196,12 @@ export function stageB(handle: EmbedderHandle, log: Logger): SemanticStage {
   return new SemanticStage({ handle, allowed: () => true, monotonic: () => performance.now(), log });
 }
 
-/** The JEV client of the evaluation config. */
-export function jevStageClient(config: Config, apiKey: string): JevClient {
-  const reranker = config.search.reranker;
-  if (!reranker.enabled) throw new Error("reranker off in the evaluation config");
-  return jevClient({ apiKey, model: reranker.model, fetch: (input, init) => fetch(input, init), now: () => performance.now() });
+/**
+ * The JEV client of the evaluation with the model under test. The config keeps its pinned model, since its schema takes no
+ * other; stage c then books usage under that name, at the same price for both models of `JEV_MODELS`.
+ */
+export function jevStageClient(apiKey: string, model: JevModel, send: typeof fetch): JevClient {
+  return jevClient({ apiKey, model, fetch: send, now: () => performance.now() });
 }
 
 /**
