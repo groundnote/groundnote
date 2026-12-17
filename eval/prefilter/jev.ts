@@ -4,6 +4,7 @@
  *
  *   pnpm eval:prefilter -- --dry-run                         # tokens and cost estimate, no key, no network
  *   pnpm eval:prefilter                                      # synthetic set mails.json, writes results/
+ *   pnpm eval:prefilter -- --jev-model jev-1.16.0            # another JEV model (default jev-1.14.0), results/ under its name
  *   pnpm eval:prefilter -- --input <jsonl> --scopes <scope>   # local labels, prints numbers only
  *
  * Items: `{ id, scope, label: 0|1, text }`, as JSON array or JSON lines. Only items of `--scopes`
@@ -14,14 +15,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { fileURLToPath } from "node:url";
-import { estimatedInputTokens, JEV_MODELS, jevAskBody, jevClient, type JevAsk } from "../../src/search/rerank/jev-client.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { estimatedInputTokens, jevAskBody, jevClient, type JevAsk } from "../../src/search/rerank/jev-client.js";
 import { typesafeKey } from "../semantic/harness.js";
+import { AnsweredModels, DEFAULT_JEV_MODEL, jevModelArg, jevUsd } from "../semantic/jev-model.js";
 import { load, PREFILTER_QUESTION } from "./items.js";
 import { auc, bestCut, cutAt, type Scored } from "./metrics.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const MODEL = "jev-1.14.0";
 const REFUSED = new Set(["privat"]);
 const TIMEOUT_MS = 20_000;
 /**
@@ -30,20 +31,25 @@ const TIMEOUT_MS = 20_000;
  */
 const FROM_FILE = (): boolean => true;
 
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(name);
-  return i < 0 ? undefined : process.argv[i + 1];
+/** What a run reaches outside its own code; the tests script it, so none of them has a network or a key. */
+export interface PrefilterDeps {
+  fetch: typeof fetch;
+  key: () => string | null;
+  out: (line: string) => void;
+  resultsDir: string;
 }
 
 function askOf(text: string): Pick<JevAsk, "question" | "criteria" | "state" | "items"> {
   return { ...PREFILTER_QUESTION, state: { mail: text }, items: [{}] };
 }
 
-function usdOf(tokens: number): number {
-  return (tokens * JEV_MODELS[MODEL].nanoUsdPerInputToken) / 1e9;
-}
-
-async function main(): Promise<void> {
+export async function prefilter(argv: readonly string[], deps: PrefilterDeps): Promise<void> {
+  const arg = (name: string): string | undefined => {
+    const i = argv.indexOf(name);
+    return i < 0 ? undefined : argv[i + 1];
+  };
+  const model = jevModelArg(argv);
+  const usdOf = (tokens: number): number => jevUsd(model, tokens);
   const synthetic = arg("--input") === undefined;
   const input = arg("--input") ?? join(here, "mails.json");
   const scopes = new Set((arg("--scopes") ?? "synthetic").split(","));
@@ -52,15 +58,16 @@ async function main(): Promise<void> {
   if (!(cap > 0 && cap <= 1)) throw new Error("--cap-usd must be in (0, 1]");
   const all = load(input);
   const items = all.filter((i) => scopes.has(i.scope) && !REFUSED.has(i.scope));
-  const estimate = items.reduce((s, i) => s + estimatedInputTokens(jevAskBody(MODEL, askOf(i.text))), 0);
-  const head = { input: synthetic ? "eval/prefilter/mails.json" : "local file", items: items.length, skippedOtherScope: all.length - items.length, useful: items.filter((i) => i.label === 1).length, empty: items.filter((i) => i.label === 0).length, estimatedTokens: estimate, estimatedUsd: Number(usdOf(estimate).toFixed(5)), capUsd: cap };
-  if (process.argv.includes("--dry-run")) {
-    console.log(JSON.stringify(head));
+  const estimate = items.reduce((s, i) => s + estimatedInputTokens(jevAskBody(model, askOf(i.text))), 0);
+  const head = { input: synthetic ? "eval/prefilter/mails.json" : "local file", model, items: items.length, skippedOtherScope: all.length - items.length, useful: items.filter((i) => i.label === 1).length, empty: items.filter((i) => i.label === 0).length, estimatedTokens: estimate, estimatedUsd: Number(usdOf(estimate).toFixed(5)), capUsd: cap };
+  if (argv.includes("--dry-run")) {
+    deps.out(JSON.stringify(head));
     return;
   }
-  const key = typesafeKey();
+  const key = deps.key();
   if (key === null) throw new Error("no TYPESAFE_API_KEY and no keychain item typesafe-api-key");
-  const client = jevClient({ apiKey: key, model: MODEL, fetch: (i, init) => fetch(i, init), now: () => performance.now() });
+  const answered = new AnsweredModels(deps.fetch);
+  const client = jevClient({ apiKey: key, model, fetch: answered.fetch, now: () => performance.now() });
   const scored: Scored[] = [];
   let spentTokens = 0;
   let failed = 0;
@@ -68,7 +75,7 @@ async function main(): Promise<void> {
   const times: number[] = [];
   for (const item of items) {
     const ask = askOf(item.text);
-    const next = estimatedInputTokens(jevAskBody(MODEL, ask));
+    const next = estimatedInputTokens(jevAskBody(model, ask));
     if (usdOf(spentTokens + next) > cap) {
       stoppedAtCap = true;
       break;
@@ -88,7 +95,7 @@ async function main(): Promise<void> {
   times.sort((a, b) => a - b);
   const report = {
     ...head,
-    model: MODEL,
+    answeredModels: answered.counts,
     scored: scored.length,
     failed,
     stoppedAtCap,
@@ -99,15 +106,26 @@ async function main(): Promise<void> {
     best98: bestCut(scored, 0.98),
     cuts: [0.05, 0.1, 0.2, 0.3, 0.5].map((t) => cutAt(scored, t)),
   };
-  console.log(JSON.stringify(report));
+  deps.out(JSON.stringify(report));
   if (!synthetic) return;
-  mkdirSync(join(here, "results"), { recursive: true });
-  writeFileSync(join(here, "results/jev-synthetic.json"), JSON.stringify(report, null, 1) + "\n");
+  mkdirSync(deps.resultsDir, { recursive: true });
+  // the recorded jev-1.14.0 result keeps its name, so another model never overwrites it
+  writeFileSync(join(deps.resultsDir, model === DEFAULT_JEV_MODEL ? "jev-synthetic.json" : `${model}-synthetic.json`), JSON.stringify(report, null, 1) + "\n");
 }
 
-main().catch((error: unknown) => {
-  // our own checks carry no data; a library message could
-  const own = error instanceof Error && /^(no |--|item without)/.test(error.message);
-  console.error(`failed: ${error instanceof Error ? error.name : typeof error}${own && error instanceof Error ? `: ${error.message}` : ""}`);
-  process.exit(1);
-});
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const deps: PrefilterDeps = {
+    fetch: (input, init) => fetch(input, init),
+    key: typesafeKey,
+    out: (line) => {
+      console.log(line);
+    },
+    resultsDir: join(here, "results"),
+  };
+  prefilter(process.argv.slice(2), deps).catch((error: unknown) => {
+    // our own checks carry no data; a library message could
+    const own = error instanceof Error && /^(no |--|item without)/.test(error.message);
+    console.error(`failed: ${error instanceof Error ? error.name : typeof error}${own && error instanceof Error ? `: ${error.message}` : ""}`);
+    process.exit(1);
+  });
+}

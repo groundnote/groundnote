@@ -10,6 +10,7 @@ pnpm eval:semantic -- --variants a,ab       # without stage c (no network)
 pnpm eval:semantic -- --scale 20000,50000   # plus nearest() latency over random vectors
 pnpm eval:semantic -- --model-dir <dir>     # default ~/.groundnote-eval/models
 pnpm eval:semantic -- --model <id>          # any id of src/search/semantic/models.ts, default granite-embedding-311m-multilingual-r2
+pnpm eval:semantic -- --jev-model jev-1.16.0   # JEV model of stage c, default jev-1.14.0
 pnpm eval:semantic -- --out <name>          # results/<name>.md and .json, default latest
 pnpm eval:semantic -- --no-answer-extra     # plus the 26 no-answer queries of no-answer-extra.json
 pnpm eval:semantic -- --sweep 0.3,0.4,0.5,0.6,0.7 --no-answer-extra   # stage c threshold sweep (JEV)
@@ -22,6 +23,14 @@ pnpm eval:semantic -- --judge gemini-relevance --sweep 0.3,0.4,0.5,0.6,0.7,0.8,0
   part; the stage books tokens at the JEV price, the runner reports them at Gemini's list price.
   Key from `~/.config/groundnote/gemini-test.key` only; without it the run stops before any model
   or network work. Results and recommendation: `eval/gemini/README.md`.
+
+- **JEV model:** `--jev-model jev-1.14.0` (default) or `jev-1.16.0` (`jev-model.ts`); any other value stops the run
+  before the model, the key and the network. Everything else of the run stays the same, so two runs with the same
+  `--model` differ in the JEV model only. The result names the requested model and counts the model each answer
+  names (`unreported` where it names none). Without `--out`, another model than the default writes
+  `results/latest-<jev model>.*`. Only the measurements can choose: `search.reranker.model` of a server takes
+  jev-1.14.0 alone. Cost is booked at 0.042 USD per million input tokens for both; jev-1.16.0 costs half until
+  2026-12-31 (<https://docs.typesafe.ai/models>).
 
 - **Sweep:** one abc run at reranker threshold 0 and limit 50 with the c score of every head; each
   threshold then filters that list (`atThreshold`), which is what a run at that threshold returns

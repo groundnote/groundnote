@@ -9,6 +9,7 @@ measured scores themselves, so the saving is an upper bound until it is checked 
 ```sh
 pnpm eval:prefilter -- --dry-run                                        # tokens and cost, no key, no network
 pnpm eval:prefilter                                                     # synthetic mails.json → results/jev-synthetic.json
+pnpm eval:prefilter -- --jev-model jev-1.16.0                            # another JEV model → results/jev-1.16.0-synthetic.json
 pnpm eval:prefilter -- --input <jsonl> --scopes <scope>                # local labels, prints numbers only
 pnpm eval:prefilter-gemini                                              # Gemini Decision 1 → results/gemini-synthetic.json
 ```
@@ -17,6 +18,9 @@ pnpm eval:prefilter-gemini                                              # Gemini
   text goes to TypeSafe AI in the USA. Only items of `--scopes` (default `synthetic`) are sent,
   `privat` is refused outright. Hard cap `--cap-usd` (default 0.05): a call whose estimate would
   pass it is not sent. Key from `TYPESAFE_API_KEY` or the keychain item `typesafe-api-key`.
+  `--jev-model` takes `jev-1.14.0` (default) or `jev-1.16.0`; any other value stops the run before the key
+  and the network. The result names the requested model (`model`) and counts the model each answer names
+  (`answeredModels`, `unreported` where it names none).
 - **Gemini** (`gemini.ts`): the same question through `eval/gemini/decisions.ts`, Google, Gemini
   Developer API v1beta. Synthetic set only and no `--input`: the free tier of the key may train on
   what it receives. Key from `~/.config/groundnote/gemini-test.key` (mode 0600, never printed),

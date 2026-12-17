@@ -140,7 +140,7 @@ export interface VectorIndexer {
 }
 
 // src/search/rerank/jev-client.ts
-export const JEV_MODELS = { "jev-1.14.0": { nanoUsdPerInputToken: 42 } } as const;   // 0.042 USD / 1M
+export const JEV_MODELS = { "jev-1.14.0": { nanoUsdPerInputToken: 42 }, "jev-1.16.0": { nanoUsdPerInputToken: 42 } } as const;   // 0.042 USD / 1M; 1.16 for eval/ only, the config refuses it
 export type JevResult =
   | { ok: true; scores: number[]; inputTokens: number; outputTokens: number; attempts: number }
   | { ok: false; reason: "timeout" | "network" | "http"; status: number | null; inputTokens: number | null };

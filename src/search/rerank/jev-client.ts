@@ -7,8 +7,13 @@ import { z } from "zod";
  * nowhere else: never into a result, an error text or a log line.
  */
 
-/** Price table of the pinned JEV models in nano-USD per input token (0.042 USD per million; output is free). */
-export const JEV_MODELS = { "jev-1.14.0": { nanoUsdPerInputToken: 42 } } as const;
+/**
+ * Price table of the pinned JEV models in nano-USD per input token (0.042 USD per million; output is free).
+ * jev-1.16.0 is here for the measurements in `eval/` only: `search.reranker.model` accepts jev-1.14.0 alone, and every
+ * server path takes its model from there. It costs half until 2026-12-31 (https://docs.typesafe.ai/models); the table
+ * holds the price after that, so a cap never books too little.
+ */
+export const JEV_MODELS = { "jev-1.14.0": { nanoUsdPerInputToken: 42 }, "jev-1.16.0": { nanoUsdPerInputToken: 42 } } as const;
 export type JevModel = keyof typeof JEV_MODELS;
 
 export const JEV_URL = "https://api.typesafe.ai/v1/systemone";

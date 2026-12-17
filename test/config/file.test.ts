@@ -112,6 +112,7 @@ describe("parseConfig", () => {
     ["key on a disabled stage", { semantic: { enabled: false, model: "granite-embedding-97m-multilingual-r2" } }, "model"],
     ["other reranker provider", { reranker: { enabled: true, provider: "jina" } }, "search.reranker.provider"],
     ["other reranker model", { reranker: { enabled: true, model: "jev-2" } }, "search.reranker.model"],
+    ["the JEV model only the measurements may ask", { reranker: { enabled: true, model: "jev-1.16.0" } }, "search.reranker.model"],
     ["cap above 1000", { reranker: { enabled: true, monthly_cap_usd: 1001 } }, "monthly_cap_usd"],
     ["negative cap", { reranker: { enabled: true, monthly_cap_usd: -1 } }, "monthly_cap_usd"],
     ["grant cap above 1000", { reranker: { enabled: true, monthly_cap_usd_per_grant: 1001 } }, "monthly_cap_usd_per_grant"],

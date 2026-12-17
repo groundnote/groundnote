@@ -6,7 +6,8 @@
  *   pnpm eval:semantic -- --scale 20000,50000        # plus nearest() latency over random vectors
  *   pnpm eval:semantic -- --model-dir <dir>          # default ~/.groundnote-eval/models
  *   pnpm eval:semantic -- --model <id>               # an id of src/search/semantic/models.ts, default granite-embedding-311m-multilingual-r2
- *   pnpm eval:semantic -- --out <name>               # results/<name>.md and .json, default latest
+ *   pnpm eval:semantic -- --jev-model jev-1.16.0     # the JEV model of stage c, default jev-1.14.0
+ *   pnpm eval:semantic -- --out <name>               # results/<name>.md and .json, default latest (latest-<jev model> for another JEV model)
  *   pnpm eval:semantic -- --no-answer-extra          # plus the no-answer queries of no-answer-extra.json
  *   pnpm eval:semantic -- --sweep 0.3,0.4,0.5        # abc once at threshold 0 and limit 50, then each threshold
  *   pnpm eval:semantic -- --judge gemini-relevance   # stage c with Gemini Decision 1 (eval/gemini), paced to its free tier
@@ -52,6 +53,7 @@ import {
   type Usage,
   type Variant,
 } from "./harness.js";
+import { AnsweredModels, DEFAULT_JEV_MODEL, jevModelArg, jevUsd } from "./jev-model.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCOPE = "eval";
@@ -244,13 +246,16 @@ function geminiJudge(judge: Judge): StageJudge {
 async function main(): Promise<void> {
   const modelDir = arg("--model-dir") ?? join(homedir(), ".groundnote-eval", "models");
   const SPEC = specOf(arg("--model"));
-  const out = arg("--out") ?? "latest";
+  const jevModel = jevModelArg(process.argv.slice(2));
+  const out = arg("--out") ?? (jevModel === DEFAULT_JEV_MODEL ? "latest" : `latest-${jevModel}`);
   if (!/^[\w.-]+$/.test(out)) throw new Error("--out must be a plain file name");
   const sweep = (arg("--sweep") ?? "").split(",").filter((s) => s !== "").map(Number);
   if (sweep.some((t) => !(t >= 0 && t <= 1))) throw new Error("--sweep takes thresholds between 0 and 1");
   const variants = sweep.length > 0 ? (["abc"] as Variant[]) : ((arg("--variants") ?? "a,ab,abc").split(",") as Variant[]);
   const scaleList = (arg("--scale") ?? "").split(",").filter((s) => s !== "").map(Number);
   const judge = judgeOf(arg("--judge"));
+  if (judge !== "jev" && jevModel !== DEFAULT_JEV_MODEL) throw new Error("--jev-model needs --judge jev");
+  const answered = new AnsweredModels((input, init) => fetch(input, init));
   const report: Record<string, unknown> = { at: AT, model: SPEC.id, limit: 10, judge };
   const lines: string[] = [];
 
@@ -293,7 +298,7 @@ async function main(): Promise<void> {
     const embedSeconds = (performance.now() - t0) / 1000;
     const logs = sink();
     const b = stageB(handle, logs.log);
-    const client = stageJudge?.client ?? (key === null ? null : jevStageClient(config, key));
+    const client = stageJudge?.client ?? (key === null ? null : jevStageClient(key, jevModel, answered.fetch));
     const c = client === null ? null : stageC(config, client, built.stores.ops, logs.log);
     const before = stageJudge?.before;
 
@@ -335,6 +340,9 @@ async function main(): Promise<void> {
     lines.push("Stage states per variant (queries):\n");
     for (const { name, m } of rows) lines.push(`- ${name}: b ${JSON.stringify(m.stageB)}; c ${JSON.stringify(m.stageC)}`);
     if (jev !== null && stageJudge === null) {
+      jev.costUsd = jevUsd(jevModel, jev.inputTokens);
+      report.jevModel = { requested: jevModel, answered: answered.counts };
+      lines.push(`\nJEV model: requested ${jevModel}, answers by model ${JSON.stringify(answered.counts)}.`);
       lines.push(`\nJEV (variant abc): ${String(jev.calls)} calls, ${String(jev.failed)} queries where stage c did not run, ${String(jev.unmetered)} unmetered, ${String(jev.inputTokens)} input tokens, ${String(jev.outputTokens)} output tokens, ${jev.costUsd.toFixed(4)} USD (cap 0.5 USD).`);
     }
     if (jev !== null && stageJudge !== null) {
