@@ -51,6 +51,15 @@ describe("AnsweredModels", () => {
     expect(models.counts).toEqual({ unreported: 1 });
     expect(pulled).toBeLessThanOrEqual(MAX_ANSWER_BYTES + 4 * chunk.byteLength);
   });
+
+  it("lets the JEV client refuse an answer whose content-length is over the limit at once, instead of holding its cancel back (A-14376)", async () => {
+    const oversized = (): Response => new Response(new Uint8Array(1024), { status: 200, headers: { "content-length": String(MAX_ANSWER_BYTES + 1) } });
+    const models = new AnsweredModels(() => Promise.resolve(oversized()));
+    const client = jevStageClient(KEY, "jev-1.16.0", models.fetch);
+    const result = await client.score({ query: "q", statements: ["r"], deadline: performance.now() + 5000, signal: new AbortController().signal, stillSendable: () => true });
+    expect(result).toMatchObject({ ok: false, reason: "invalid" });
+    expect(models.counts).toEqual({ unreported: 1 });
+  }, 10_000);
 });
 
 describe("eval:semantic with --jev-model", () => {

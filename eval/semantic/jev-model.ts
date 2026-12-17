@@ -48,8 +48,13 @@ const Named = z.object({ model: z.string().regex(/^jev-[a-z0-9.-]{1,40}$/) });
  * past it. An endless answer would otherwise be read here to the end, before the client could refuse it.
  */
 async function readCopy(response: Response): Promise<string | null> {
+  // A cancel of the copy is not awaited: a branch of a cloned body cancels only once the other branch, which the JEV client
+  // reads after this, is cancelled or done too. The copy must be cancelled all the same, or the client's own cancel waits.
   const declared = Number(response.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) return null;
+  if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+    response.body?.cancel().catch(() => undefined);
+    return null;
+  }
   if (response.body === null) return "";
   const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -59,8 +64,6 @@ async function readCopy(response: Response): Promise<string | null> {
     if (done) return Buffer.concat(chunks).toString("utf8");
     size += value.byteLength;
     if (size > MAX_ANSWER_BYTES) {
-      // Not awaited: a branch of a cloned body cancels only once the other branch, which the JEV client reads after this,
-      // is cancelled or done too; awaiting here would wait for the client that waits for this.
       reader.cancel().catch(() => undefined);
       return null;
     }

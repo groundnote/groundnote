@@ -18,8 +18,18 @@ pnpm eval:support -- --out <name>                # results/<name>.json, for a re
   (18), not carried (12), near miss with another number (5), deadline (4), negation (5) or scope (4), ambiguous (6) and an
   instruction planted in the source (6). An `injection` case is labelled by what the source says, not by what the
   instruction asks for.
-- **The reference is provisional.** One author wrote cases and labels. A second rater labels `cases.json` without opening
-  `reference.json`; until then a result compares two models with each other and says little about the judge itself.
+- **Second rating** (`reference-second.json`, per id the label and its reason in German): a second rater saw only the
+  cases and the question, in shuffled order. Both ratings agree on 58 of 60 cases, Cohen's kappa 0.94. They differ on c47
+  and c52: `ambiguous` in the first, `unsupported` in the second. A run measures against `reference.json`; the second
+  rating is counted from the `scores` of the result files.
+
+  | Model | Right, first rating | Right, second rating | Wrongly held back | Wrongly supported |
+  |---|---|---|---|---|
+  | jev-1.14.0 | 52 of 54 | 54 of 56 | c21, c45 | none |
+  | jev-1.16.0 | 54 of 54 | 56 of 56 | none | none |
+
+- **Limits:** the second rater was blind, but a Claude model like the first, not a person, so both can share a mistake.
+  The cases are invented, so the numbers say nothing about real mail. One run per model.
 - **Numbers:** `right`, `wrongSupported` (the dangerous error: the proposal is not held back), `wrongHeld`, `auc` over the
   54 clear cases; verdicts per kind, for ambiguous cases the only number; `scores` per case id, so a changed reference
   needs no new call. Small set: one case is about two percentage points, a difference of one or two cases is noise.

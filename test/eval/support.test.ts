@@ -61,6 +61,16 @@ describe("the cases", () => {
     expect(new Set(raw.flatMap((c) => Object.keys(c)))).toEqual(new Set(["id", "window", "statement"]));
   });
 
+  it("have a second rating for exactly their ids, sorted, with the allowed labels and a reason each", () => {
+    const second = JSON.parse(readFileSync(join(DIR, "reference-second.json"), "utf8")) as Record<string, string>[];
+    expect(second.map((r) => r.id)).toEqual(cases.map((c) => c.id).sort());
+    for (const r of second) {
+      expect(Object.keys(r), r.id).toEqual(["id", "support", "grund"]);
+      expect(["supported", "unsupported", "ambiguous"], r.id).toContain(r.support);
+      expect(r.grund, r.id).toMatch(/\S/);
+    }
+  });
+
   it("are refused when case and reference do not match", () => {
     const dir = mkdtempSync(join(tmpdir(), "support-cases-"));
     const file = (name: string, rows: unknown): string => {
