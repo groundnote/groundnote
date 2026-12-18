@@ -427,7 +427,8 @@ before it is read.
     Anbieter gelangen … Diese Prüfung muss künftig technisch vor jeder entsprechenden Messung stattfinden."). `run
     --stages abc` needs `--bestand <scope>=<file>` for every scope it measures: the output of the server verb
     `groundnote-lesen bestand <scope> <seit>`, lines `key=number` with `bestand.stand_utc`, `bestand.seit_utc` (unix
-    seconds) and per blocked rule id or source id `bestand.gesperrt.<sha256 hex of the UTF-8 id>=1`; other keys are
+    seconds) and per blocked target `bestand.gesperrt.<sha256 hex>=1`, the hash (UTF-8, lower-case hex) of the target in
+    the form of `redaction.target`, `rule/<rule id>` or `source/<source id>`, never of the bare id; other keys are
     ignored. A file of this user, 600, in a directory of this user, 700, as `cases.json`. Before the first copy every
     scope's list is checked; a missing, unsafe or unreadable list, one older than 24 h or from the future, or one whose
     `seit_utc` lies after the copy's `frozen_at` stops the whole run before any copy and call (`bestand-refused`, 69).

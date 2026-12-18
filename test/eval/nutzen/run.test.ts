@@ -416,12 +416,18 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(bodies(w)).toContain(CONFIRMED);
     expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 faelle_ausgenommen=0");
     w.sent.length = 0;
-    const rule = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["acme-0001"] })}`];
+    // the server hashes the tombstone form `rule/<id>`: the bare id blocks nothing
+    const bare = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["acme-0001", MAIL] })}`];
+    expect(await main(["run", ...ABC, ...bare], w.deps)).toBe(2);
+    expect(bodies(w)).toContain(CONFIRMED);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 faelle_ausgenommen=0");
+    w.sent.length = 0;
+    const rule = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["rule/acme-0001"] })}`];
     expect(await main(["run", ...ABC, ...rule], w.deps)).toBe(2);
     expect(bodies(w)).not.toContain(CONFIRMED);
     expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 faelle_ausgenommen=0");
     w.sent.length = 0;
-    const source = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: [MAIL] })}`];
+    const source = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: [`source/${MAIL}`] })}`];
     // nothing is left to rerank: stage c counts as run, so no stage-c-missing
     expect(await main(["run", ...ABC, ...source], w.deps)).toBe(2);
     for (const text of [CONFIRMED, PROPOSED, QUOTE, "hooks"]) expect(bodies(w)).not.toContain(text);
@@ -435,7 +441,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(bodies(w)).toContain(CONFIRMED);
     // no hash, id or path of the list reaches an output
     const seen = [...w.out, ...w.err].join("\n");
-    for (const value of [sha("acme-0001"), sha(MAIL), "listen"]) expect(seen).not.toContain(value);
+    for (const value of [sha("rule/acme-0001"), sha(`source/${MAIL}`), "listen"]) expect(seen).not.toContain(value);
   });
 
   it("a missing, unsafe, unreadable, stale or future list, or one beginning after the copy, ends bestand-refused (69) before any copy or call", async () => {

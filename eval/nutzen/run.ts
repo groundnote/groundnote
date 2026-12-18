@@ -205,7 +205,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
   if (sha256Of(frozen) !== meta.sha256) throw new UseRunError("frozen-missing", `scope ${scope}: ${FROZEN_FILE} does not match frozen.json; freeze again`);
   const before = guard === null ? null : { ...guard.totals };
   // a case whose expected source the server blocks would measure what may no longer be read: left out, counted
-  const cases = bestand === null ? loaded.file.cases : loaded.file.cases.filter((c) => !c.expected.some((e) => isBlocked(bestand, e.source.id)));
+  const cases = bestand === null ? loaded.file.cases : loaded.file.cases.filter((c) => !c.expected.some((e) => isBlocked(bestand, `source/${e.source.id}`)));
   const { first, differs, judged, stageC, withheld } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), cases, shownBefore(useDir, scope), guard, bestand);
   const held = bestand === null || withheld === null ? undefined : { stand_utc: bestand.standUtc, gesperrt_aussagen: withheld.rules, gesperrt_quellen: withheld.sources, faelle_ausgenommen: loaded.file.cases.length - cases.length };
   const durationMs = Math.round(performance.now() - started);

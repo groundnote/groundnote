@@ -29,13 +29,17 @@ export interface Bestand {
   standUtc: number;
   /** From when the list reaches back, unix seconds (`bestand.seit_utc`); at most the copy's `frozen_at`. */
   seitUtc: number;
-  /** SHA-256 (lower-case hex, of the UTF-8 bytes) of every blocked rule id and source id. */
+  /**
+   * SHA-256 (lower-case hex, of the UTF-8 bytes) of every blocked target in the form of `redaction.target`:
+   * `rule/<rule id>` or `source/<source id>`, as the server verb hashes them; a bare id blocks nothing.
+   */
   blocked: ReadonlySet<string>;
 }
 
 export const sha256Hex = (id: string): string => createHash("sha256").update(id, "utf8").digest("hex");
 
-export const isBlocked = (bestand: Bestand, id: string): boolean => bestand.blocked.has(sha256Hex(id));
+/** `target` in the form of `redaction.target`: `rule/<id>` or `source/<id>`. */
+export const isBlocked = (bestand: Bestand, target: string): boolean => bestand.blocked.has(sha256Hex(target));
 
 const refused = (scope: string, why: string): UseRunError => new UseRunError("bestand-refused", `scope ${scope}: the bestand file ${why}`);
 
@@ -124,9 +128,9 @@ const WITHHELD_BY = "person:eval-nutzen-bestand";
  * its statement was written from that source's text. A `manual:` source takes no tombstone; its rules carry it.
  */
 export function withhold(db: Db, scope: string, bestand: Bestand, lexical: LexicalOptions, now: Date): Withheld {
-  const sources = (db.prepare("SELECT id FROM source").pluck().all() as string[]).filter((id) => isBlocked(bestand, id));
+  const sources = (db.prepare("SELECT id FROM source").pluck().all() as string[]).filter((id) => isBlocked(bestand, `source/${id}`));
   const fromSources = sources.length === 0 ? [] : (db.prepare("SELECT DISTINCT rule_id FROM rule_version WHERE source_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(sources)) as string[]);
-  const ruleIds = new Set([...(db.prepare("SELECT id FROM rule").pluck().all() as string[]).filter((id) => isBlocked(bestand, id)), ...fromSources]);
+  const ruleIds = new Set([...(db.prepare("SELECT id FROM rule").pluck().all() as string[]).filter((id) => isBlocked(bestand, `rule/${id}`)), ...fromSources]);
   const present = new Set(db.prepare("SELECT target FROM redaction").pluck().all() as string[]);
   const targets = [...[...ruleIds].map((id) => `rule/${id}`), ...sources.filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`)].filter((target) => !present.has(target));
   if (targets.length === 0) return { rules: ruleIds.size, sources: sources.length };
