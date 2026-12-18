@@ -15,6 +15,8 @@ import { catchUpVectors } from "../../src/search/semantic/indexer.js";
 import type { ModelId } from "../../src/search/semantic/models.js";
 import type { SemanticStage } from "../../src/search/semantic/stage-b.js";
 import { missingVectors } from "../../src/search/semantic/vector-store.js";
+import { searchSettings } from "../../src/domain/rules.js";
+import { withhold, type Bestand, type Withheld } from "./bestand.js";
 import { FROZEN_FILE, writeFrozenMeta, type FrozenMeta } from "./history.js";
 
 /**
@@ -34,7 +36,9 @@ export type RunErrorCode =
   | "stage-b-missing"
   | "key-missing"
   | "cost-cap"
-  | "jev-model-mismatch";
+  | "jev-model-mismatch"
+  | "bestand-refused"
+  | "stage-c-missing";
 
 /** An expected refusal: a code, and a message that names a file or a scope, never a value of it. */
 export class UseRunError extends Error {
@@ -209,14 +213,25 @@ export interface OpenedCopy {
   /** The ops store of the run directory: stage c books its usage there. */
   ops: OpsStore;
   vectorsMissing: () => number;
+  /** What the bestand list withheld in this copy; null without one (stages `a` and `ab`). */
+  withheld: Withheld | null;
   close(): void;
 }
 
 /**
  * Opens `<runDir>/scopes/<scope>.sqlite`, a byte copy of the frozen file, as the instance opens a scope file
- * (migrations of the current code, rehash). With stage b on it waits for the model and catches the vectors up.
+ * (migrations of the current code, rehash). With a bestand list (`--stages abc`) it tombstones what the list blocks
+ * before anything reads the copy, the vectors included. With stage b on it waits for the model and catches the vectors up.
  */
-export async function openCopy(runDir: string, frozen: string, scope: string, config: Config, log: Logger, handleOf: HandleFactory = embedderHandle): Promise<OpenedCopy> {
+export async function openCopy(
+  runDir: string,
+  frozen: string,
+  scope: string,
+  config: Config,
+  log: Logger,
+  handleOf: HandleFactory = embedderHandle,
+  bestand: Bestand | null = null,
+): Promise<OpenedCopy> {
   const copy = join(runDir, "scopes", `${scope}.sqlite`);
   copyInto(frozen, copy);
   const now = (): Date => new Date();
@@ -228,7 +243,8 @@ export async function openCopy(runDir: string, frozen: string, scope: string, co
   };
   try {
     const db = scopes.open(scope);
-    if (!config.search.semantic.enabled) return { db, config, b: null, model: null, ops, vectorsMissing: () => 0, close };
+    const withheld = bestand === null ? null : withhold(db, scope, bestand, searchSettings(config).lexical, now());
+    if (!config.search.semantic.enabled) return { db, config, b: null, model: null, ops, vectorsMissing: () => 0, withheld, close };
     const handle = handleOf(config, runDir, log);
     const state = handle === null ? null : await handle.ready;
     if (handle === null || state?.state !== "ready") throw new UseRunError("model-missing", "the model did not load; run `groundnote model fetch`");
@@ -237,7 +253,7 @@ export async function openCopy(runDir: string, frozen: string, scope: string, co
     const failed = await catchUpVectors(db, model, state.embedder, { scope, force: false, now, log, stopped: () => false });
     const vectorsMissing = (): number => missingVectors(db, model).length;
     if (failed > 0 || vectorsMissing() > 0) throw new UseRunError("vectors-incomplete", `scope ${scope}: vectors are missing after the catch-up`);
-    return { db, config, b: semanticStageOf(config, handle, log), model: model.id, ops, vectorsMissing, close };
+    return { db, config, b: semanticStageOf(config, handle, log), model: model.id, ops, vectorsMissing, withheld, close };
   } catch (error) {
     close();
     throw error;

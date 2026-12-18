@@ -49,6 +49,14 @@ const JevNumbers = z
   })
   .strict();
 
+/**
+ * Per scope and run with stage c: what the server's bestand list withheld in the run copy (SCHNITT §7.11). The cases
+ * counted in `cases` are those left after `faelle_ausgenommen`.
+ */
+const BestandNumbers = z
+  .object({ stand_utc: Int, gesperrt_aussagen: Int, gesperrt_quellen: Int, faelle_ausgenommen: Int })
+  .strict();
+
 const Common = {
   at: Instant,
   scope: ScopeName,
@@ -96,6 +104,7 @@ export const HistoryLineV2 = z
         unconfirmed_wrong: Fraction,
         unconfirmed_unjudged: Int,
         jev: JevNumbers.optional(),
+        bestand: BestandNumbers.optional(),
       })
       .strict(),
     /** The unconfirmed or disputed top-5 heads of the default request: ids only, never text (SCHNITT §1). */

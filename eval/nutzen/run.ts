@@ -21,6 +21,7 @@ import type { Fraction } from "../../src/quality/suites.js";
 import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type Baseline, type HistoryLine, type HistoryLineV2 } from "./history.js";
 import { freeze, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
 import { JevGuard, useStageC } from "./jev.js";
+import { bestandPaths, checkReach, isBlocked, readBestand, type Bestand, type Withheld } from "./bestand.js";
 import { typesafeKey } from "../semantic/harness.js";
 import { jevUsd } from "../semantic/jev-model.js";
 import type { JevModel } from "../../src/search/rerank/jev-client.js";
@@ -42,7 +43,7 @@ export interface RunDeps {
 }
 
 const USAGE =
-  "usage: eval:nutzen freeze --scope <s> --from <file> | run [--scope <s>] [--stages a|ab|abc --model <id> [--jev-model <jev>] [--max-usd <n>]] | report [--scope <s>] [--last <n>] | baseline set --scope <s> [--from-line <n>]";
+  "usage: eval:nutzen freeze --scope <s> --from <file> | run [--scope <s>] [--stages a|ab|abc --model <id> [--jev-model <jev>] [--max-usd <n>] --bestand <s>=<file> ...] | report [--scope <s>] [--last <n>] | baseline set --scope <s> [--from-line <n>]";
 
 /** §6: counts warn and error events by name and prints no field. */
 export class CountingLogger implements Logger {
@@ -144,12 +145,13 @@ async function measureTwice(
   cases: Parameters<typeof measureUse>[1],
   shown: readonly string[],
   guard: JevGuard | null,
-): Promise<{ first: UseNumbers; differs: number; judged: UseVerdicts; stageC: Record<string, number> }> {
+  bestand: Bestand | null,
+): Promise<{ first: UseNumbers; differs: number; judged: UseVerdicts; stageC: Record<string, number>; withheld: Withheld | null }> {
   const useDir = useDirOf(deps.evalDir);
   const runDir = makeRunDir(useDir);
   try {
     const config = useConfig(scope, deps.modelDir, what);
-    const opened = await openCopy(runDir, join(useDir, scope, FROZEN_FILE), scope, config, log, deps.handleOf);
+    const opened = await openCopy(runDir, join(useDir, scope, FROZEN_FILE), scope, config, log, deps.handleOf, bestand);
     try {
       if (opened.model !== what.model) throw new UseRunError("model-missing", `scope ${scope}: stage b loaded another model`);
       const c = guard === null ? null : useStageC(config, guard, opened.ops, log);
@@ -165,7 +167,10 @@ async function measureTwice(
       const why = stopped();
       if (why !== null) throw why;
       if (!first.ok || !second.ok) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
-      return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC };
+      // a comparison of JEV models that fell back to stage b measured no JEV model; "nothing to rerank" is `ran`
+      const without = Object.entries(stageC).filter(([state]) => state !== "ran");
+      if (guard !== null && without.length > 0) throw new UseRunError("stage-c-missing", `scope ${scope}: stage c did not run for every search: ${JSON.stringify(Object.fromEntries(without))}`);
+      return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC, withheld: opened.withheld };
     } finally {
       opened.close();
     }
@@ -189,7 +194,7 @@ export function summaryOf(scope: string, verdict: string, metrics: UseNumbers["m
   return wrong === "none" ? line : `${line} unbestätigt_falsch ${wrong}`;
 }
 
-async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logger, guard: JevGuard | null): Promise<ScopeResult> {
+async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logger, guard: JevGuard | null, bestand: Bestand | null): Promise<ScopeResult> {
   const started = performance.now();
   const useDir = useDirOf(deps.evalDir);
   const scopeDir = join(useDir, scope);
@@ -199,7 +204,10 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
   if (meta === null || !existsSync(frozen)) throw new UseRunError("frozen-missing", `scope ${scope}: no frozen copy; run freeze first`);
   if (sha256Of(frozen) !== meta.sha256) throw new UseRunError("frozen-missing", `scope ${scope}: ${FROZEN_FILE} does not match frozen.json; freeze again`);
   const before = guard === null ? null : { ...guard.totals };
-  const { first, differs, judged, stageC } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases, shownBefore(useDir, scope), guard);
+  // a case whose expected source the server blocks would measure what may no longer be read: left out, counted
+  const cases = bestand === null ? loaded.file.cases : loaded.file.cases.filter((c) => !c.expected.some((e) => isBlocked(bestand, e.source.id)));
+  const { first, differs, judged, stageC, withheld } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), cases, shownBefore(useDir, scope), guard, bestand);
+  const held = bestand === null || withheld === null ? undefined : { stand_utc: bestand.standUtc, gesperrt_aussagen: withheld.rules, gesperrt_quellen: withheld.sources, faelle_ausgenommen: loaded.file.cases.length - cases.length };
   const durationMs = Math.round(performance.now() - started);
   const measured: Measured = {
     cases_sha256: loaded.sha256,
@@ -229,7 +237,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     jev_model: what.jevModel,
     cases: first.cases,
     metrics: first.metrics,
-    reported: { by_art: first.by_art, ...first.reported, ...judged, duration_ms: durationMs, ...(jev === undefined ? {} : { jev }) },
+    reported: { by_art: first.by_art, ...first.reported, ...judged, duration_ms: durationMs, ...(jev === undefined ? {} : { jev }), ...(held === undefined ? {} : { bestand: held }) },
     verdict,
     changed: comparison.changed,
     top5_hits: first.top5_hits,
@@ -237,6 +245,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     wrong_verdict: comparison.wrong,
   };
   appendHistory(useDir, line);
+  if (held !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(held.gesperrt_aussagen)} gesperrt_quellen=${String(held.gesperrt_quellen)} faelle_ausgenommen=${String(held.faelle_ausgenommen)}`);
   deps.out(numbersLine(scope, verdict, comparison.wrong, what, first, judged, durationMs));
   if (jev !== undefined) deps.out(jevLine(scope, jev));
   const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
@@ -285,7 +294,8 @@ function failure(deps: RunDeps, scope: string, error: unknown): number {
   }
   if (error instanceof UseRunError) {
     deps.err(`${scope} error=${error.code} ${error.message}`);
-    // key-missing, cost-cap and jev-model-mismatch are 69 as well: the run could not measure what was asked
+    // key-missing, cost-cap, jev-model-mismatch, stage-c-missing and bestand-refused are 69 as well: the run could not
+    // measure what was asked
     return error.code === "usage" || error.code === "model-refused" ? EXIT.usage : EXIT.missing;
   }
   deps.err(`${scope} error=run-failed class=${error instanceof Error ? error.name : typeof error}`);
@@ -299,7 +309,7 @@ function worst(codes: readonly number[]): number {
   return SEVERITY.find((code) => codes.includes(code)) ?? EXIT.ok;
 }
 
-async function run(deps: RunDeps, only: string | undefined, what: UseStages): Promise<number> {
+async function run(deps: RunDeps, only: string | undefined, what: UseStages, paths: ReadonlyMap<string, string>): Promise<number> {
   // before any directory, copy or model: without a key nothing runs
   const guard = what.stages === "abc" ? jevGuardOf(deps, what.jevModel, what.capUsd) : null;
   const useDir = useDirOf(deps.evalDir);
@@ -311,11 +321,29 @@ async function run(deps: RunDeps, only: string | undefined, what: UseStages): Pr
     deps.err("error=usage no scope below nutzen/ holds cases.json");
     return EXIT.usage;
   }
+  const stocks = new Map<string, Bestand>();
+  if (guard !== null) {
+    // every scope's list before the first copy: one missing, stale or unreadable list stops the run before any call
+    for (const scope of paths.keys()) if (!scopes.includes(scope)) throw new UseRunError("usage", `--bestand names scope ${scope}, which this run does not measure`);
+    const refusals: ScopeResult[] = [];
+    for (const scope of scopes) {
+      try {
+        stocks.set(scope, bestandOf(deps, useDir, scope, paths.get(scope)));
+      } catch (error) {
+        refusals.push({ code: failure(deps, scope, error), summary: `${scope} fehler ${errorCode(error)}` });
+      }
+    }
+    if (refusals.length > 0) {
+      for (const refusal of refusals) deps.out(refusal.summary);
+      deps.out(costLine(guard));
+      return worst(refusals.map((refusal) => refusal.code));
+    }
+  }
   const log = new CountingLogger();
   const results: ScopeResult[] = [];
   for (const scope of scopes) {
     try {
-      results.push(await runScope(deps, scope, what, log, guard));
+      results.push(await runScope(deps, scope, what, log, guard, stocks.get(scope) ?? null));
     } catch (error) {
       const code = failure(deps, scope, error);
       results.push({ code, summary: `${scope} fehler ${errorCode(error)}` });
@@ -325,6 +353,15 @@ async function run(deps: RunDeps, only: string | undefined, what: UseStages): Pr
   for (const result of results) deps.out(result.summary);
   if (guard !== null) deps.out(costLine(guard));
   return worst(results.map((result) => result.code));
+}
+
+/** The checked list of one scope; it must reach back to the scope's frozen copy (without one `runScope` refuses anyway). */
+function bestandOf(deps: RunDeps, useDir: string, scope: string, path: string | undefined): Bestand {
+  if (path === undefined) throw new UseRunError("bestand-refused", `scope ${scope}: no --bestand file; --stages abc sends only what the server still holds`);
+  const bestand = readBestand(path, scope, deps.now());
+  const meta = readFrozenMeta(join(useDir, scope), scope);
+  if (meta !== null) checkReach(bestand, scope, new Date(meta.frozen_at));
+  return bestand;
 }
 
 function jevGuardOf(deps: RunDeps, model: JevModel, capUsd: number): JevGuard {
@@ -412,7 +449,7 @@ async function dispatch(argv: readonly string[], deps: RunDeps): Promise<number>
   const { values, positionals } = parseArgs({
     args: argv[0] === "--" ? argv.slice(1) : [...argv],
     allowPositionals: true,
-    options: { scope: { type: "string" }, from: { type: "string" }, "from-line": { type: "string" }, stages: { type: "string" }, model: { type: "string" }, "jev-model": { type: "string" }, "max-usd": { type: "string" }, last: { type: "string" } },
+    options: { scope: { type: "string" }, from: { type: "string" }, "from-line": { type: "string" }, stages: { type: "string" }, model: { type: "string" }, "jev-model": { type: "string" }, "max-usd": { type: "string" }, bestand: { type: "string", multiple: true }, last: { type: "string" } },
   });
   const [command, sub] = positionals;
   if (command === "freeze" && positionals.length === 1) {
@@ -422,7 +459,10 @@ async function dispatch(argv: readonly string[], deps: RunDeps): Promise<number>
     deps.out(`${scope} frozen bytes=${String(meta.bytes)} schema_version=${String(meta.schema_version)}`);
     return EXIT.ok;
   }
-  if (command === "run" && positionals.length === 1) return run(deps, scopeArg(values.scope, false), stagesOf(values.stages, values.model, values["jev-model"], values["max-usd"]));
+  if (command === "run" && positionals.length === 1) {
+    const what = stagesOf(values.stages, values.model, values["jev-model"], values["max-usd"]);
+    return run(deps, scopeArg(values.scope, false), what, bestandPaths(values.bestand, what.stages));
+  }
   if (command === "report" && positionals.length === 1) {
     const last = values.last ?? "10";
     if (!/^[1-9]\d{0,4}$/.test(last)) throw new UseRunError("usage", "--last is a count of runs");

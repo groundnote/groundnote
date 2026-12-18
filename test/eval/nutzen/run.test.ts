@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,27 +27,27 @@ const NEGATIVE = "Wer plant die Urlaubsvertretung im August?";
 
 const PROPOSED_QUOTE = "Die schwarzen Haken kommen künftig immer aus dem Lager in Hamburg";
 
-/** A closed scope file `acme` with one mail and one confirmed statement from it; with `proposal` also a classified proposal. */
-function sourceFile(proposal = false): string {
+/** A closed scope file (`acme`) with one mail and one confirmed statement from it; with `proposal` also a classified proposal. */
+function sourceFile(proposal = false, scope = "acme"): string {
   const dataDir = tempDir("groundnote-nutzen-src-");
   const stores = openStores(dataDir);
-  stores.scopes.create("acme");
-  const db = stores.scopes.open("acme");
+  stores.scopes.create(scope);
+  const db = stores.scopes.open(scope);
   const request = SourceRequest.parse({
-    scope: "acme",
+    scope,
     source: { kind: "mail", id: MAIL, title: "Haken", occurred_at: "2026-03-12T09:00:00Z", sender: "einkauf@example.org", thread: null, link: null },
     text: `Hallo,\n\n${QUOTE}.\n\n${PROPOSED_QUOTE}.\n\nGruß`,
     attachments: [],
   });
   const stored = storeSource(db, request, { feeder: "service:1", now: NOW });
   if (!stored.ok) throw new Error(stored.conflict);
-  addRule(db, { status: "confirmed", statement: "Ask for the delivery time of black hooks first.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: QUOTE, timestampS: null });
+  addRule(db, { scope, status: "confirmed", statement: "Ask for the delivery time of black hooks first.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: QUOTE, timestampS: null });
   if (proposal) {
-    const id = addRule(db, { status: "proposed", statement: "Black hooks come from the warehouse in Hamburg.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: PROPOSED_QUOTE, timestampS: null });
+    const id = addRule(db, { scope, status: "proposed", statement: "Black hooks come from the warehouse in Hamburg.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: PROPOSED_QUOTE, timestampS: null });
     addClassification(db, id);
   }
   closeStores(stores);
-  return join(dataDir, "scopes", "acme.sqlite");
+  return join(dataDir, "scopes", `${scope}.sqlite`);
 }
 
 /** A person rejects the proposal `acme-0002` in the closed scope file. */
@@ -59,22 +60,45 @@ function rejectProposal(file: string): void {
   closeStores(stores);
 }
 
-function evalDir(): string {
+function evalDir(scopes: readonly string[] = ["acme"]): string {
   const dir = tempDir("groundnote-nutzen-eval-");
   chmodSync(dir, 0o700);
-  mkdirSync(join(dir, "nutzen", "acme"), { recursive: true, mode: 0o700 });
+  for (const scope of scopes) {
+    mkdirSync(join(dir, "nutzen", scope), { recursive: true, mode: 0o700 });
+    const cases = {
+      version: 1,
+      scope,
+      cases: [
+        { id: "gu-fixture-question", art: "question", text: QUESTION, expected: [{ quote: QUOTE, source: { id: MAIL, title: "Haken" } }] },
+        { id: "gu-fixture-negative", art: "mail", text: NEGATIVE, expected: [] },
+      ],
+    };
+    writeFileSync(join(dir, "nutzen", scope, "cases.json"), JSON.stringify(cases), { mode: 0o600 });
+  }
   chmodSync(join(dir, "nutzen"), 0o700);
-  const cases = {
-    version: 1,
-    scope: "acme",
-    cases: [
-      { id: "gu-fixture-question", art: "question", text: QUESTION, expected: [{ quote: QUOTE, source: { id: MAIL, title: "Haken" } }] },
-      { id: "gu-fixture-negative", art: "mail", text: NEGATIVE, expected: [] },
-    ],
-  };
-  writeFileSync(join(dir, "nutzen", "acme", "cases.json"), JSON.stringify(cases), { mode: 0o600 });
   return dir;
 }
+
+/** The clock of `world`, in unix seconds; `freeze` takes it as `frozen_at`. */
+const NOW_S = Date.parse("2026-11-17T06:00:00.000Z") / 1000;
+const sha = (id: string): string => createHash("sha256").update(id, "utf8").digest("hex");
+
+/**
+ * What `groundnote-lesen bestand <scope> <seit>` prints, in a 700 directory as a 600 file: written a minute before the
+ * run's clock, reaching back an hour before the copy, blocking the ids given; `raw` replaces the whole text.
+ */
+function bestandFile(dir: string, scope: string, opts: { blocked?: readonly string[]; stand?: number; seit?: number; raw?: string } = {}): string {
+  const lists = join(dir, "listen");
+  mkdirSync(lists, { recursive: true, mode: 0o700 });
+  const path = join(lists, scope);
+  const lines = [`bestand.stand_utc=${String(opts.stand ?? NOW_S - 60)}`, `bestand.seit_utc=${String(opts.seit ?? NOW_S - 3600)}`, "bestand.regeln=7", ...(opts.blocked ?? []).map((id) => `bestand.gesperrt.${sha(id)}=1`)];
+  writeFileSync(path, opts.raw ?? `${lines.join("\n")}\n`, { mode: 0o600 });
+  chmodSync(path, 0o600);
+  return path;
+}
+
+/** `--stages abc` with an empty, current list for every scope given. */
+const abcOf = (w: World, scopes: readonly string[] = ["acme"]): string[] => [...ABC, ...scopes.flatMap((scope) => ["--bestand", `${scope}=${bestandFile(w.dir, scope)}`])];
 
 /** A scripted JEV answer naming `model`, the same `noul` for every question. */
 function jevAnswer(model: string, score: () => number = () => 0.9): (body: string) => Response {
@@ -98,8 +122,9 @@ function world(
   handle: () => EmbedderHandle = () => fakeHandle(new FakeEmbedder(GRANITE), GRANITE),
   key: string | null = null,
   reply: (body: string, n: number) => Response = () => new Response("", { status: 500 }),
+  scopes: readonly string[] = ["acme"],
 ): World {
-  const dir = evalDir();
+  const dir = evalDir(scopes);
   const jev = provider(reply);
   const out: string[] = [];
   const err: string[] = [];
@@ -263,7 +288,7 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(true)], w.deps)).toBe(0);
     expect(await main(["run", ...AB], w.deps)).toBe(2);
     expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
-    expect(await main(["run", ...ABC], w.deps)).toBe(2);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
     expect(w.sent.length).toBeGreaterThan(0);
     expect(w.sent.map(modelIn)).toEqual(w.sent.map(() => "jev-1.16.0"));
     expect(w.sent.map((sent) => sent.authorization)).toEqual(w.sent.map(() => `Bearer ${KEY}`));
@@ -278,11 +303,11 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     ]);
     // a baseline of jev-1.16.0 is no baseline for jev-1.14.0
     expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
-    expect(await main(["run", ...ABC], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(0);
     expect(w.out.at(-4)).toMatch(/^acme verdict=ok /);
     const other = world(undefined, KEY, jevAnswer("jev-1.14.0"));
     other.deps.evalDir = w.dir;
-    expect(await main(["run", "--stages", "abc", "--model", GRANITE.id], other.deps)).toBe(2);
+    expect(await main(["run", "--stages", "abc", "--model", GRANITE.id, "--bestand", `acme=${bestandFile(w.dir, "acme")}`], other.deps)).toBe(2);
     expect(other.sent.map(modelIn)).toEqual(other.sent.map(() => "jev-1.14.0"));
     expect(await main(["report", "--last", "1"], w.deps)).toBe(0);
     expect(w.out.at(-1)).toMatch(new RegExp(` abc:${GRANITE.id}\\+jev-1\\.14\\.0 `));
@@ -291,7 +316,7 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
   it("an answer naming another JEV model stops the run with jev-model-mismatch (69) after that one call", async () => {
     const w = world(undefined, KEY, jevAnswer("jev-1.14.0"));
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
-    expect(await main(["run", ...ABC], w.deps)).toBe(69);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(69);
     expect(w.sent).toHaveLength(1);
     expect(w.err).toContain("acme error=jev-model-mismatch asked jev-1.16.0, answered jev-1.14.0 1");
     expect(w.out.at(-2)).toBe("acme fehler jev-model-mismatch");
@@ -303,14 +328,14 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
   it("passes of stage c that rank differently are a number, rank_differs, not unstable (3): the numbers stay", async () => {
     const count = world(undefined, KEY, jevAnswer("jev-1.16.0"));
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(true)], count.deps)).toBe(0);
-    expect(await main(["run", ...ABC], count.deps)).toBe(2);
+    expect(await main(["run", ...abcOf(count)], count.deps)).toBe(2);
     const half = count.sent.length / 2;
     // the second pass scores the confirmed statement below the server's threshold of 0.3, so stage c drops it there
     const kept = jevAnswer("jev-1.16.0", () => 0.9);
     const dropped = jevAnswer("jev-1.16.0", () => 0.1);
     const w = world(undefined, KEY, (body, n) => (n <= half ? kept(body) : dropped(body)));
     w.deps.evalDir = count.dir;
-    expect(await main(["run", ...ABC], w.deps)).toBe(2);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
     expect(w.out.at(-4)).toMatch(/^acme verdict=no-baseline .* top1=\d\/1 top5=1\/1 /);
     expect(w.out.at(-3)).toMatch(/ rank_differs=1 /);
     const last = history(count.dir).trim().split("\n").at(-1) ?? "";
@@ -336,7 +361,7 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(true)], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
     expect(await main(["run", ...AB], w.deps)).toBe(2);
-    expect(await main(["run", ...ABC], w.deps)).toBe(2);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
     expect(await main(["report"], w.deps)).toBe(0);
     const lines = history(w.dir)
       .trim()
@@ -375,5 +400,107 @@ describe("pnpm eval:nutzen (SCHNITT §3.1)", () => {
     expect(await main(["bogus"], w.deps)).toBe(64);
     expect(await main(["run", "--scope", "Not A Scope"], w.deps)).toBe(64);
     expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(64);
+  });
+});
+
+describe("eval:nutzen run --stages abc against the server's bestand list (SCHNITT §7.11, S1 of V-29)", () => {
+  const CONFIRMED = "Ask for the delivery time of black hooks first.";
+  const PROPOSED = "Black hooks come from the warehouse in Hamburg.";
+  const bodies = (w: World): string => w.sent.map((sent) => sent.body).join("\n");
+
+  it("a blocked statement never reaches a body; a blocked source withholds its statements and leaves out the case expecting it", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(true)], w.deps)).toBe(0);
+    // without a block the confirmed statement is sent: the filter below is what keeps it out
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(bodies(w)).toContain(CONFIRMED);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 faelle_ausgenommen=0");
+    w.sent.length = 0;
+    const rule = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["acme-0001"] })}`];
+    expect(await main(["run", ...ABC, ...rule], w.deps)).toBe(2);
+    expect(bodies(w)).not.toContain(CONFIRMED);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 faelle_ausgenommen=0");
+    w.sent.length = 0;
+    const source = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: [MAIL] })}`];
+    // nothing is left to rerank: stage c counts as run, so no stage-c-missing
+    expect(await main(["run", ...ABC, ...source], w.deps)).toBe(2);
+    for (const text of [CONFIRMED, PROPOSED, QUOTE, "hooks"]) expect(bodies(w)).not.toContain(text);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=2 gesperrt_quellen=1 faelle_ausgenommen=1");
+    expect(w.out.at(-4)).toMatch(/^acme verdict=no-baseline .* cases\.question=0 cases\.mail=0 cases\.negative=1 /);
+    const last = JSON.parse(history(w.dir).trim().split("\n").at(-1) ?? "") as { reported: { bestand?: unknown } };
+    expect(last.reported.bestand).toEqual({ stand_utc: NOW_S - 60, gesperrt_aussagen: 2, gesperrt_quellen: 1, faelle_ausgenommen: 1 });
+    // the frozen file is untouched: its hash still matches frozen.json, and an empty list sends the statements again
+    w.sent.length = 0;
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(bodies(w)).toContain(CONFIRMED);
+    // no hash, id or path of the list reaches an output
+    const seen = [...w.out, ...w.err].join("\n");
+    for (const value of [sha("acme-0001"), sha(MAIL), "listen"]) expect(seen).not.toContain(value);
+  });
+
+  it("a missing, unsafe, unreadable, stale or future list, or one beginning after the copy, ends bestand-refused (69) before any copy or call", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    const refused = async (args: readonly string[]): Promise<void> => {
+      expect(await main(["run", ...ABC, ...args], w.deps)).toBe(69);
+      expect(w.err.at(-1)).toMatch(/^acme error=bestand-refused scope acme: /);
+      expect(w.out.slice(-2)).toEqual(["acme fehler bestand-refused", "jev total jev_model=jev-1.16.0 calls=0 unmetered_calls=0 input_tokens=0 booked_tokens=0 usd=0.00000 max_usd=0.25"]);
+    };
+    await refused([]);
+    const list = (opts: Parameters<typeof bestandFile>[2]): string[] => ["--bestand", `acme=${bestandFile(w.dir, "acme", opts)}`];
+    await refused(list({ stand: NOW_S - 24 * 3600 - 1 }));
+    await refused(list({ stand: NOW_S + 1 }));
+    await refused(list({ seit: NOW_S + 1 }));
+    await refused(list({ raw: "bestand.stand_utc=gestern\n" }));
+    await refused(list({ raw: `bestand.stand_utc=${String(NOW_S)}\n` }));
+    await refused(list({ raw: `bestand.stand_utc=${String(NOW_S)}\nbestand.seit_utc=1\nbestand.gesperrt.${sha("x")}=2\n` }));
+    const open = list({});
+    chmodSync(join(w.dir, "listen", "acme"), 0o644);
+    await refused(open);
+    chmodSync(join(w.dir, "listen", "acme"), 0o600);
+    chmodSync(join(w.dir, "listen"), 0o755);
+    await refused(open);
+    chmodSync(join(w.dir, "listen"), 0o700);
+    expect(w.sent).toEqual([]);
+    expect(w.runDirModes).toEqual([]);
+    expect(runDirs(w.dir)).toEqual([]);
+    expect(existsSync(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(false);
+    // the list belongs to --stages abc, once per measured scope
+    const good = `acme=${bestandFile(w.dir, "acme")}`;
+    expect(await main(["run", ...AB, "--bestand", good], w.deps)).toBe(64);
+    expect(await main(["run", ...ABC, "--bestand", good, "--bestand", good], w.deps)).toBe(64);
+    expect(await main(["run", ...ABC, "--bestand", good, "--bestand", `beta=${bestandFile(w.dir, "beta")}`], w.deps)).toBe(64);
+    expect(await main(["run", ...ABC, "--bestand", "acme"], w.deps)).toBe(64);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("R2: a search where stage c did not run ends stage-c-missing (69), without a history line", async () => {
+    const w = world(undefined, KEY);
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(69);
+    expect(w.sent.length).toBeGreaterThan(0);
+    expect(w.err).toContainEqual(expect.stringMatching(/^acme error=stage-c-missing scope acme: stage c did not run for every search: \{"failed: provider answered 500":\d+\}$/));
+    expect(w.out.at(-2)).toBe("acme fehler stage-c-missing");
+    expect(existsSync(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(false);
+  });
+
+  it("R1: with two scopes the jev lines add up to jev total; a cap below one call's ceiling ends cost-cap (69) without a call", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["acme", "beta"]);
+    for (const scope of ["acme", "beta"]) expect(await main(["freeze", "--scope", scope, "--from", sourceFile(false, scope)], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w, ["acme", "beta"])], w.deps)).toBe(2);
+    const jevLines = w.out.filter((line) => line.includes(" jev calls="));
+    expect(jevLines.map((line) => line.split(" ")[0])).toEqual(["acme", "beta"]);
+    const field = (line: string, name: string): number => Number(new RegExp(` ${name}=([0-9.]+)`).exec(line)?.[1]);
+    const total = w.out.at(-1) ?? "";
+    expect(total).toMatch(/^jev total /);
+    for (const name of ["calls", "input_tokens"]) expect(jevLines.reduce((sum, line) => sum + field(line, name), 0)).toBe(field(total, name));
+    expect(field(total, "calls")).toBe(w.sent.length);
+    // each line rounds its USD to five places: the sum may differ from the total by half a unit per line
+    expect(Math.abs(jevLines.reduce((sum, line) => sum + field(line, "usd"), 0) - field(total, "usd"))).toBeLessThanOrEqual(0.000005 * jevLines.length + 1e-12);
+    w.sent.length = 0;
+    expect(await main(["run", ...abcOf(w, ["acme", "beta"]), "--max-usd", "0.0000001"], w.deps)).toBe(69);
+    expect(w.sent).toEqual([]);
+    expect(w.err).toContainEqual(expect.stringMatching(/^acme error=cost-cap /));
+    expect(w.out.at(-1)).toBe("jev total jev_model=jev-1.16.0 calls=0 unmetered_calls=0 input_tokens=0 booked_tokens=0 usd=0.00000 max_usd=1e-7");
   });
 });

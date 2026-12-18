@@ -21,7 +21,7 @@ file for the ids, texts and expected quotes of the real set.
 pnpm eval:nutzen -- freeze --scope <s> --from <scope file>   # copy a scope file into <s>/frozen.sqlite
 pnpm eval:nutzen -- run [--scope <s>]                         # measure every scope with a cases.json, stage a
 pnpm eval:nutzen -- run --stages ab --model <id>              # comparison run with stage b (granite-… only)
-pnpm eval:nutzen -- run --stages abc --model <id> --jev-model <jev> [--max-usd <n>] [--scope <s>] # stage c (JEV), V-29
+pnpm eval:nutzen -- run --stages abc --model <id> --jev-model <jev> [--max-usd <n>] [--scope <s>] --bestand <s>=<file> ... # stage c (JEV), V-29
 pnpm eval:nutzen -- report [--scope <s>] [--last <n>]         # the history as a table of numbers
 pnpm eval:nutzen -- baseline set --scope <s> [--from-line <n>] # adopt a history line as the baseline
 ```
@@ -37,8 +37,20 @@ server's threshold and timeout), with `--jev-model` `jev-1.14.0` (default) or `j
 `TYPESAFE_API_KEY` or the keychain item `typesafe-api-key` and sends to TypeSafe what the server's stage c sends.
 Every call is counted with its body ceiling against the cap of the whole run (`--max-usd`, default 0.25, at most
 0.5 USD); one that could pass it is not sent (`cost-cap`). The last line, `jev total …`, gives the cost of the run:
-tokens as the provider reported them, tokens booked with the ceiling, USD and the cap. An answer naming another model than the one asked stops the run (`jev-model-mismatch`). `baseline set` is the only way a baseline changes; `--from-line`
+tokens as the provider reported them, tokens booked with the ceiling, USD and the cap. An answer naming another model than the one asked stops the run (`jev-model-mismatch`). Every
+search must run stage c; one that fell back (provider error, timeout, budget) stops the scope with `stage-c-missing`,
+"nothing to rerank" counts as run. `baseline set` is the only way a baseline changes; `--from-line`
 is a line number of `verlauf.jsonl`, the default the scope's last line.
+
+The frozen copy does not know what the server redacted, rejected or withdrew after `freeze`. So `--stages abc` needs,
+for every scope it measures, `--bestand <scope>=<file>` (SCHNITT §7.11): the output of `groundnote-lesen bestand
+<scope> <seit>` on the server, a file of this user with mode 600 in a directory with mode 700. Lines `key=number`;
+read are `bestand.stand_utc` and `bestand.seit_utc` (unix seconds) and every `bestand.gesperrt.<sha256 hex>=1`, the
+hash of a blocked rule id or source id; other keys are ignored. Without a file for a scope, or with one that does not
+parse, is older than 24 h, comes from the future or begins after the copy's `frozen_at`, nothing is copied and nothing
+is sent (`bestand-refused`, 69). What it blocks is tombstoned in the run copy before the first search, together with
+every statement taken from a blocked source; cases expecting a blocked source are left out. Per scope one line
+`<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… faelle_ausgenommen=…` comes before the numbers line.
 
 ## Files
 
@@ -68,9 +80,9 @@ name. Neither ever holds a case text, a quote, a source id or a ref.
 | 1 | loud: two cases fewer at top-1 or top-5, two more false hits, or any unfaithful quote more |
 | 2 | no valid baseline (new cases, new frozen copy, other stages or another model) |
 | 3 | unstable: the two passes ranked different refs (not with stage c: there `rank_differs` counts them) |
-| 64 | usage (also `--jev-model` without `--stages abc`), or a refused model |
+| 64 | usage (also `--jev-model` or `--bestand` without `--stages abc`, or `--bestand` for a scope the run does not measure), or a refused model |
 | 65 | case file, history or baseline invalid, or a directory or file with the wrong mode or owner |
-| 69 | frozen copy, model, stage b or vectors missing, WAL pending, source of another scope; with stage c the key missing (`key-missing`), the cap reached (`cost-cap`) or another JEV model answering (`jev-model-mismatch`) |
+| 69 | frozen copy, model, stage b or vectors missing, WAL pending, source of another scope; with stage c the key missing (`key-missing`), the cap reached (`cost-cap`), another JEV model answering (`jev-model-mismatch`), a search without stage c (`stage-c-missing`) or a bestand list missing or refused (`bestand-refused`) |
 | 70 | an unexpected error (its class name only) |
 
 Several scopes: the worst code wins, in the order 70, 69, 65, 3, 1, 2, 0.

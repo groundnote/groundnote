@@ -221,7 +221,8 @@ are (`vectors_missing` says how many are absent).
    that model from `~/.groundnote-eval/models`; the scope `providers_allowed: ["local"]`, `reranker: false`,
    `search.reranker.enabled: false`. Only `--stages abc --model <id> [--jev-model <jev>]` (§7.10) sets the scope as a
    server scope with `reranker: true` (`providers_allowed: ["local", "typesafe"]`, every reranker value the server's
-   default, `monthly_cap_usd` the run's cap of `--max-usd`);
+   default, `monthly_cap_usd` the run's cap of `--max-usd`); with stage c, before anything reads the copy, the
+   bestand list of the scope (§7.11) tombstones in the copy what the server blocks;
 4. with stage b only: `catchUpVectors` until no current version misses a vector (failed batch:
    `vectors-incomplete`, 69);
 5. `measureUse` twice; differing ranked refs end the run `unstable` (3), because the tolerance below
@@ -261,7 +262,7 @@ more lost cases. So the tolerance is counted in cases:
 One case is about 3 points at 30 cases; a single flip can come from a float tie in the embedder, two
 cannot be explained that way. Exit codes: 0 ok, 1 loud, 2 no valid baseline, 3 unstable, 64 usage,
 65 case file invalid, 69 frozen copy, model, stage b or vectors missing (with stage c also: key missing, cost cap,
-another JEV model in an answer). The weekly automation on the mini
+another JEV model in an answer, a search without stage c, a bestand list missing or refused). The weekly automation on the mini
 (separate) turns exit 1, 2 and 3 into a loud message.
 
 History line (one per scope and run, numbers, hashes and case ids only; from V5 `v: 2` with the six metrics, the
@@ -269,19 +270,27 @@ numbers of §2.3 "From V5" and `unconfirmed_refs`, the refs of the unconfirmed h
 `v: 1` stay readable, `eval/nutzen/history.ts`):
 
 ```ts
-const HistoryLine = z.object({
-  v: z.literal(1),
+const HistoryLineV2 = z.object({
+  v: z.literal(2),                               // v: 1 lines (before V5) stay readable
   at: Instant,                                   // UTC
   scope: ScopeName,
   commit: z.string().regex(/^[0-9a-f]{40}$/), dirty: z.boolean(),
   cases_sha256: Sha256, frozen_sha256: Sha256,
-  stages: z.enum(["a", "ab"]), model: ModelName.nullable(),   // null with stages a
-  cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
-  metrics: z.record(z.enum(["top1", "top5", "quote_fidelity", "false_hits"]), Fraction),
-  reported: z.object({ /* §2.2 reported numbers */ }).strict(),
+  stages: z.enum(["a", "ab", "abc"]), model: ModelName.nullable(),   // null with stages a
+  jev_model: JevModelName.nullable(),            // null without stage c (§7.10)
+  cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),   // with a bestand list: after faelle_ausgenommen
+  metrics: z.object({ top1, top5, quote_fidelity, false_hits, default_top1, default_top5 }),   // each a Fraction
+  reported: z.object({
+    /* §2.2 reported numbers, by_art, duration_ms, the §2.3 numbers from V5 */
+    jev: z.object({ calls, unmetered_calls, input_tokens, output_tokens, usd, stage_c, rank_differs }).optional(),   // stage c only
+    bestand: z.object({ stand_utc, gesperrt_aussagen, gesperrt_quellen, faelle_ausgenommen }).optional(),           // stage c only (§7.11)
+  }).strict(),
   verdict: z.enum(["ok", "drift", "loud", "no-baseline", "unstable"]),
   /** Case ids that lost or won a top-5 hit against the baseline: where to look, without content. */
   changed: z.object({ lost: z.array(UseCaseId), won: z.array(UseCaseId) }).strict(),
+  top5_hits: z.array(UseCaseId),
+  unconfirmed_refs: z.array(RuleRef),            // ids without text (§17.8)
+  wrong_verdict: z.enum(["ok", "drift", "loud", "none"]),
 }).strict();
 ```
 
@@ -411,6 +420,24 @@ before it is read.
     output tokens as the provider reported them, USD as booked against the cap, the stage c states per search and
     `rank_differs`, the cases the two passes ranked differently, which ends no run `unstable`; at the end one
     `jev total` line with the cost of the whole run (reported and booked tokens, USD, cap), also after an error.
+    Every search of a stage c run must run stage c: a fallback to stage b (provider error, timeout, budget) measured
+    no JEV model and stops the scope (`stage-c-missing`, 69); "nothing to rerank" counts as run (review R2).
+11. **No historical copy sends what the server no longer holds** (V-29, finding S1, Ruben 2026-12-18: "Gelöschte,
+    gesperrte, widerrufene oder inzwischen geschwärzte Inhalte dürfen nicht über historische Kopien erneut an externe
+    Anbieter gelangen … Diese Prüfung muss künftig technisch vor jeder entsprechenden Messung stattfinden."). `run
+    --stages abc` needs `--bestand <scope>=<file>` for every scope it measures: the output of the server verb
+    `groundnote-lesen bestand <scope> <seit>`, lines `key=number` with `bestand.stand_utc`, `bestand.seit_utc` (unix
+    seconds) and per blocked rule id or source id `bestand.gesperrt.<sha256 hex of the UTF-8 id>=1`; other keys are
+    ignored. A file of this user, 600, in a directory of this user, 700, as `cases.json`. Before the first copy every
+    scope's list is checked; a missing, unsafe or unreadable list, one older than 24 h or from the future, or one whose
+    `seit_utc` lies after the copy's `frozen_at` stops the whole run before any copy and call (`bestand-refused`, 69).
+    `eval/nutzen/bestand.ts` then tombstones the blocked rules and sources in the run copy, never in `frozen.sqlite`,
+    with the purge a redaction runs, so the filters every external judge already passes (`redactedIds`,
+    `targetsSendable`, `passageForJudge`) and stage a withhold them; a list of its own beside those filters would be a
+    second path to keep in step. Stricter than the server: a statement taken from a blocked source is withheld as
+    well, its wording comes from that source. Cases whose expected source is blocked are left out of the run, counted,
+    never sent. Per scope `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… faelle_ausgenommen=…` and
+    `reported.bestand`; neither carries a hash or an id.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)
 
