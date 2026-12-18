@@ -33,6 +33,10 @@ export interface Bestand {
   seitUtc: number;
   /** SHA-256 of the scope name the server wrote the list for (`bestand.bereich.<hex>=1`). */
   scopeHash: string;
+  /** What the server holds before `seit` (`bestand.anzahl.*`): a copy holding more was taken from a newer state. */
+  server: Counts;
+  /** `bestand.anzahl.gesperrt`: the hashes the server wrote; it must equal the hash lines read. */
+  blockedCount: number;
   /**
    * SHA-256 (lower-case hex, of the UTF-8 bytes) of every blocked target in the form of `redaction.target`:
    * `rule/<rule id>` or `source/<source id>`, as the server verb hashes them; a bare id blocks nothing.
@@ -45,16 +49,38 @@ export const sha256Hex = (id: string): string => createHash("sha256").update(id,
 /** `target` in the form of `redaction.target`: `rule/<id>` or `source/<id>`. */
 export const isBlocked = (bestand: Bestand, target: string): boolean => bestand.blocked.has(sha256Hex(target));
 
+/**
+ * Rules and sources created or fetched before `seit`, and the highest rule number, as the server verb counts them. rule,
+ * source and decision are append-only, so an id can be missing on the server only when it went back to an older backup;
+ * the list cannot name what the server no longer knows, so a copy ahead of it is refused.
+ */
+export interface Counts {
+  rulesBefore: number;
+  sourcesBefore: number;
+  highestRule: number;
+}
+
+/** The scalar keys every list carries, once each. */
+const REQUIRED = {
+  stand: "bestand.stand_utc",
+  seit: "bestand.seit_utc",
+  blockedCount: "bestand.anzahl.gesperrt",
+  rulesBefore: "bestand.anzahl.regeln_vor_stichtag",
+  sourcesBefore: "bestand.anzahl.quellen_vor_stichtag",
+  highestRule: "bestand.anzahl.regel_hoechste_nummer",
+} as const;
+type Required = keyof typeof REQUIRED;
+const REQUIRED_KEYS = new Map<string, Required>(Object.entries(REQUIRED).map(([name, key]) => [key, name as Required]));
+
 const refused = (scope: string, why: string): UseRunError => new UseRunError("bestand-refused", `scope ${scope}: the bestand file ${why}`);
 
 /**
- * Lines `key=number`; `stand_utc`, `seit_utc` and one `bereich.<hex>` required, once each. A key under
+ * Lines `key=number`; the keys of {@link REQUIRED} and one `bereich.<hex>` required, once each. A key under
  * `bestand.gesperrt.` or `bestand.bereich.` carries exactly 64 lower-case hex characters and the value 1: a hash the
  * server wrote in another form would block nothing, so it refuses the list instead of passing it. Null when it does not parse.
  */
 export function parseBestand(text: string): Bestand | null {
-  let standUtc: number | null = null;
-  let seitUtc: number | null = null;
+  const values = new Map<Required, number>();
   let scopeHash: string | null = null;
   const blocked = new Set<string>();
   for (const raw of text.split("\n")) {
@@ -64,10 +90,10 @@ export function parseBestand(text: string): Bestand | null {
     if (match === null) return null;
     const [, key = "", value = ""] = match;
     const n = Number(value);
-    if (key === "bestand.stand_utc" || key === "bestand.seit_utc") {
-      if ((key === "bestand.stand_utc" ? standUtc : seitUtc) !== null) return null;
-      if (key === "bestand.stand_utc") standUtc = n;
-      else seitUtc = n;
+    const name = REQUIRED_KEYS.get(key);
+    if (name !== undefined) {
+      if (values.has(name)) return null;
+      values.set(name, n);
       continue;
     }
     const prefix = [BLOCKED_PREFIX, SCOPE_PREFIX].find((p) => key.startsWith(p));
@@ -75,14 +101,23 @@ export function parseBestand(text: string): Bestand | null {
     const hash = key.slice(prefix.length);
     if (!HEX64.test(hash) || n !== 1) return null;
     if (prefix === BLOCKED_PREFIX) {
+      if (blocked.has(hash)) return null;
       blocked.add(hash);
       continue;
     }
     if (scopeHash !== null) return null;
     scopeHash = hash;
   }
-  if (standUtc === null || seitUtc === null || scopeHash === null) return null;
-  return { standUtc, seitUtc, scopeHash, blocked };
+  if (scopeHash === null || values.size !== REQUIRED_KEYS.size) return null;
+  const v = (name: Required): number => values.get(name) ?? 0;
+  return {
+    standUtc: v("stand"),
+    seitUtc: v("seit"),
+    scopeHash,
+    server: { rulesBefore: v("rulesBefore"), sourcesBefore: v("sourcesBefore"), highestRule: v("highestRule") },
+    blockedCount: v("blockedCount"),
+    blocked,
+  };
 }
 
 /**
@@ -100,7 +135,9 @@ export function readBestand(path: string, scope: string, now: Date): Bestand {
   }
   if (statSync(path).size > MAX_BESTAND_BYTES) throw refused(scope, `is larger than ${String(MAX_BESTAND_BYTES / 1024 / 1024)} MiB`);
   const bestand = parseBestand(readFileSync(path, "utf8"));
-  if (bestand === null) throw refused(scope, "does not parse (lines key=number with bestand.stand_utc, bestand.seit_utc, bestand.bereich and hashes of 64 lower-case hex characters)");
+  if (bestand === null) throw refused(scope, "does not parse (lines key=number with bestand.stand_utc, bestand.seit_utc, bestand.bereich, the bestand.anzahl counts and hashes of 64 lower-case hex characters)");
+  // a list cut short in transit blocks less than the server wrote
+  if (bestand.blockedCount !== bestand.blocked.size) throw refused(scope, "holds another number of blocked hashes than bestand.anzahl.gesperrt");
   // a list of another scope blocks that scope's ids, none of this one's: swapped files must not pass
   if (bestand.scopeHash !== sha256Hex(scope)) throw refused(scope, "was written for another scope");
   const nowS = Math.floor(now.getTime() / 1000);
@@ -115,6 +152,28 @@ export function readBestand(path: string, scope: string, now: Date): Bestand {
  */
 export function checkReach(bestand: Bestand, scope: string, dataAt: Date): void {
   if (bestand.seitUtc * 1000 > dataAt.getTime()) throw refused(scope, "begins after the data state of the frozen copy (seit_utc after data_at)");
+}
+
+/** {@link Counts} of a scope file, with the queries of the server verb (`groundnote-lesen bestand`). */
+export function countsOf(db: Db, seitUtc: number): Counts {
+  const seit = new Date(seitUtc * 1000).toISOString();
+  const rules = db
+    .prepare(
+      `SELECT coalesce(sum(julianday(r.created_at) < julianday(@seit)), 0) AS before,
+              coalesce(max(CAST(substr(r.id, length(m.scope) + 2) AS INTEGER)), 0) AS highest
+         FROM rule r, meta m`,
+    )
+    .get({ seit }) as { before: number; highest: number };
+  const sources = db.prepare("SELECT coalesce(sum(julianday(fetched_at) < julianday(@seit)), 0) AS before FROM source").get({ seit }) as { before: number };
+  return { rulesBefore: rules.before, sourcesBefore: sources.before, highestRule: rules.highest };
+}
+
+/** The server must hold at least what the copy holds before `seit`; otherwise it went back to an older state since. */
+export function checkNotBehind(bestand: Bestand, scope: string, copy: Counts): void {
+  const { server } = bestand;
+  if (copy.rulesBefore > server.rulesBefore || copy.sourcesBefore > server.sourcesBefore || copy.highestRule > server.highestRule) {
+    throw refused(scope, "counts fewer rules or sources than the frozen copy: the server holds an older state, what it lost cannot be blocked");
+  }
 }
 
 /** The columns that date a change of a scope file; a table or column an older schema lacks is skipped. */

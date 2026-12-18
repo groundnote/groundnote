@@ -438,6 +438,13 @@ before it is read.
     `freeze` reads from the copy: the latest of `rule_version.changed_at`, `decision.decided_at`, `source.fetched_at`,
     `source_version.fetched_at` and `redaction.redacted_at`. `frozen_at` is no bound: a file last changed a week before
     `freeze` misses what the server blocked in that week. A `frozen.json` without `data_at` asks to freeze again.
+    Required as well (finding S5, S6): `bestand.anzahl.gesperrt`, equal to the hash lines read (a hash twice refuses),
+    and the server's counts `bestand.anzahl.regeln_vor_stichtag`, `quellen_vor_stichtag` (rules created, sources
+    fetched before `seit`) and `regel_hoechste_nummer`. rule, source and decision are append-only, so an id the copy
+    holds can be missing on the server only after a restore to an older backup, and no hash can name it. A byte copy
+    of `frozen.sqlite` in a run directory is counted with the server's queries before any copy is opened for a search;
+    more rules or sources before `seit`, or a higher rule number, than the server counts stop the run
+    (`bestand-refused`, 69).
     `eval/nutzen/bestand.ts` then tombstones the blocked rules and sources in the run copy, never in `frozen.sqlite`,
     with the purge a redaction runs, so the filters every external judge already passes (`redactedIds`,
     `targetsSendable`, `passageForJudge`) and stage a withhold them; a list of its own beside those filters would be a

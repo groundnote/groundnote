@@ -28,7 +28,7 @@ const NEGATIVE = "Wer plant die Urlaubsvertretung im August?";
 const PROPOSED_QUOTE = "Die schwarzen Haken kommen künftig immer aus dem Lager in Hamburg";
 
 /** A closed scope file (`acme`) with one mail and one confirmed statement from it; with `proposal` also a classified proposal. */
-function sourceFile(proposal = false, scope = "acme"): string {
+function sourceFile(proposal = false, scope = "acme", more = 0): string {
   const dataDir = tempDir("groundnote-nutzen-src-");
   const stores = openStores(dataDir);
   stores.scopes.create(scope);
@@ -42,6 +42,7 @@ function sourceFile(proposal = false, scope = "acme"): string {
   const stored = storeSource(db, request, { feeder: "service:1", now: NOW });
   if (!stored.ok) throw new Error(stored.conflict);
   addRule(db, { scope, status: "confirmed", statement: "Ask for the delivery time of black hooks first.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: QUOTE, timestampS: null });
+  for (let i = 0; i < more; i++) addRule(db, { scope, status: "confirmed", statement: `Invented rule number ${String(i + 2)}.`, keywords: ["urlaub"], sourceId: MAIL, quote: QUOTE, timestampS: null });
   if (proposal) {
     const id = addRule(db, { scope, status: "proposed", statement: "Black hooks come from the warehouse in Hamburg.", keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: PROPOSED_QUOTE, timestampS: null });
     addClassification(db, id);
@@ -94,17 +95,34 @@ const BEFORE_DATA_S = Date.parse("2026-11-01T00:00:00.000Z") / 1000;
 function bestandFile(
   dir: string,
   scope: string,
-  opts: { blocked?: readonly string[]; stand?: number; seit?: number; bereich?: string | null; extra?: readonly string[]; raw?: string } = {},
+  opts: {
+    blocked?: readonly string[];
+    stand?: number;
+    seit?: number;
+    bereich?: string | null;
+    /** `bestand.anzahl.*`; null leaves the line out. Default: as many blocked as given, the server ahead of every copy. */
+    counts?: { gesperrt?: number | null; regeln?: number | null; quellen?: number | null; hoechste?: number | null };
+    extra?: readonly string[];
+    raw?: string;
+  } = {},
 ): string {
   const lists = join(dir, "listen");
   mkdirSync(lists, { recursive: true, mode: 0o700 });
   const path = join(lists, scope);
   const bereich = opts.bereich === undefined ? scope : opts.bereich;
+  const pick = (given: number | null | undefined, fallback: number): number | null => (given === undefined ? fallback : given);
+  const counts: Record<string, number | null> = {
+    gesperrt: pick(opts.counts?.gesperrt, opts.blocked?.length ?? 0),
+    regeln_vor_stichtag: pick(opts.counts?.regeln, 100),
+    quellen_vor_stichtag: pick(opts.counts?.quellen, 100),
+    regel_hoechste_nummer: pick(opts.counts?.hoechste, 100),
+  };
   const lines = [
     `bestand.stand_utc=${String(opts.stand ?? NOW_S - 60)}`,
     `bestand.seit_utc=${String(opts.seit ?? BEFORE_DATA_S)}`,
     ...(bereich === null ? [] : [`bestand.bereich.${sha(bereich)}=1`]),
-    "bestand.regeln=7",
+    "bestand.anzahl.regeln=7",
+    ...Object.entries(counts).flatMap(([key, n]) => (n === null ? [] : [`bestand.anzahl.${key}=${String(n)}`])),
     ...(opts.blocked ?? []).map((id) => `bestand.gesperrt.${sha(id)}=1`),
     ...(opts.extra ?? []),
   ];
@@ -482,6 +500,12 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     await refused(list({ extra: [`bestand.gesperrt.${sha("rule/acme-0001").toUpperCase()}=1`] }));
     await refused(list({ extra: ["bestand.gesperrt.abc=1"] }));
     await refused(list({ extra: [`bestand.bereich.${sha("acme")}=1`] }));
+    // S6: the count of blocked hashes is required and must match the hash lines; a hash twice refuses as well
+    await refused(list({ counts: { gesperrt: null } }));
+    await refused(list({ blocked: ["rule/acme-0001"], counts: { gesperrt: 2 } }));
+    expect(w.err.at(-1)).toContain("another number of blocked hashes");
+    await refused(list({ blocked: ["rule/acme-0001", "rule/acme-0001"] }));
+    for (const counts of [{ regeln: null }, { quellen: null }, { hoechste: null }]) await refused(list({ counts }));
     // a frozen.json written before the data state was kept: freeze again
     const metaPath = join(w.dir, "nutzen", "acme", "frozen.json");
     const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, unknown>;
@@ -511,6 +535,23 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await main(["run", ...ABC, "--bestand", good, "--bestand", `beta=${bestandFile(w.dir, "beta")}`], w.deps)).toBe(64);
     expect(await main(["run", ...ABC, "--bestand", "acme"], w.deps)).toBe(64);
     expect(w.sent).toEqual([]);
+  });
+
+  it("S5: a server behind the copy (fewer rules before seit, a lower highest rule number) is refused (69) before any call", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    // acme-0001 to acme-0005, all created before seit
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(false, "acme", 4)], w.deps)).toBe(0);
+    const run = async (counts: { regeln?: number; quellen?: number; hoechste?: number }): Promise<number> => main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { counts })}`], w.deps);
+    expect(await run({ regeln: 3, hoechste: 3 })).toBe(69);
+    expect(w.err.at(-1)).toMatch(/^acme error=bestand-refused scope acme: the bestand file counts fewer rules or sources than the frozen copy/);
+    expect(await run({ regeln: 5, hoechste: 4 })).toBe(69);
+    expect(await run({ regeln: 4, hoechste: 5 })).toBe(69);
+    expect(w.sent).toEqual([]);
+    expect(runDirs(w.dir)).toEqual([]);
+    expect(existsSync(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(false);
+    // the mail was fetched after seit: no source before it, so a server counting none is not behind
+    expect(await run({ regeln: 5, hoechste: 5, quellen: 0 })).toBe(2);
+    expect(w.sent.length).toBeGreaterThan(0);
   });
 
   it("B2: lists swapped between two scopes are refused (69) before any call", async () => {

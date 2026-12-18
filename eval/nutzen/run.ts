@@ -19,9 +19,9 @@ import { useQuotePort, useRecordPort, useSearchPort } from "../../src/quality/nu
 import { judgeShown, type UseVerdicts } from "../../src/quality/nutzen/verdicts.js";
 import type { Fraction } from "../../src/quality/suites.js";
 import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type Baseline, type HistoryLine, type HistoryLineV2 } from "./history.js";
-import { freeze, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
+import { freeze, frozenCounts, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
 import { JevGuard, useStageC } from "./jev.js";
-import { bestandPaths, checkReach, isBlocked, readBestand, type Bestand, type Withheld } from "./bestand.js";
+import { bestandPaths, checkNotBehind, checkReach, isBlocked, readBestand, type Bestand, type Withheld } from "./bestand.js";
 
 /** What the bestand list withheld in one scope's copy, and the cases it left out. */
 type Held = Withheld & { casesLeftOut: number };
@@ -370,6 +370,7 @@ function bestandOf(deps: RunDeps, useDir: string, scope: string, path: string | 
   if (meta.data_at === undefined) throw new UseRunError("bestand-refused", `scope ${scope}: frozen.json has no data state; freeze again`);
   // a copy without any dated row holds nothing to send; frozen_at is then the only bound
   checkReach(bestand, scope, new Date(meta.data_at ?? meta.frozen_at));
+  checkNotBehind(bestand, scope, frozenCounts(useDir, scope, bestand.seitUtc));
   return bestand;
 }
 

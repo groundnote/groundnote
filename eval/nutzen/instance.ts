@@ -16,7 +16,7 @@ import type { ModelId } from "../../src/search/semantic/models.js";
 import type { SemanticStage } from "../../src/search/semantic/stage-b.js";
 import { missingVectors } from "../../src/search/semantic/vector-store.js";
 import { searchSettings } from "../../src/domain/rules.js";
-import { dataAtOf, withhold, type Bestand, type Withheld } from "./bestand.js";
+import { countsOf, dataAtOf, withhold, type Bestand, type Counts, type Withheld } from "./bestand.js";
 import { FROZEN_FILE, writeFrozenMeta, type FrozenMeta } from "./history.js";
 
 /**
@@ -123,6 +123,26 @@ export function removeStaleRuns(useDir: string, now: Date): number {
     removed += 1;
   }
   return removed;
+}
+
+/**
+ * {@link Counts} of a scope's frozen file, read from a byte copy in a run directory: SQLite never opens `frozen.sqlite`
+ * itself (a WAL file would get its `-shm` beside it), and the copy is gone when this returns.
+ */
+export function frozenCounts(useDir: string, scope: string, seitUtc: number): Counts {
+  const dir = makeRunDir(useDir);
+  try {
+    const copy = join(dir, `${scope}.sqlite`);
+    copyInto(join(useDir, scope, FROZEN_FILE), copy);
+    const db = openConnection(copy, { mustExist: true });
+    try {
+      return countsOf(db, seitUtc);
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function makeRunDir(useDir: string): string {

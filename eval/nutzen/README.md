@@ -45,8 +45,11 @@ is a line number of `verlauf.jsonl`, the default the scope's last line.
 The frozen copy does not know what the server redacted, rejected or withdrew after `freeze`. So `--stages abc` needs,
 for every scope it measures, `--bestand <scope>=<file>` (SCHNITT §7.11): the output of `groundnote-lesen bestand
 <scope> <seit>` on the server, a file of this user with mode 600 in a directory with mode 700. Lines `key=number`;
-required are `bestand.stand_utc` and `bestand.seit_utc` (unix seconds) and `bestand.bereich.<sha256 hex>=1`, the hash
-of the scope name; read is every `bestand.gesperrt.<sha256 hex>=1`, the hash of a blocked target as
+required are `bestand.stand_utc` and `bestand.seit_utc` (unix seconds), `bestand.bereich.<sha256 hex>=1`, the hash
+of the scope name, `bestand.anzahl.gesperrt` (the number of hash lines below) and `bestand.anzahl.regeln_vor_stichtag`,
+`bestand.anzahl.quellen_vor_stichtag` and `bestand.anzahl.regel_hoechste_nummer`; a frozen copy with more rules or
+sources before `seit`, or a higher rule number, than the server counts is refused, because the server went back to an
+older state and cannot name what it lost; read is every `bestand.gesperrt.<sha256 hex>=1`, the hash of a blocked target as
 `redaction.target` names it (`rule/<rule id>` or `source/<source id>`, UTF-8, lower-case hex), never of the bare id.
 Every hash has exactly 64 lower-case hex characters and the value 1; other keys are ignored. Without a file for a
 scope, or with one that does not parse, is older than 24 h, comes from the future, was written for another scope or
