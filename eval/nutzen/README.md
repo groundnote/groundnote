@@ -65,8 +65,9 @@ cases whose expected source is blocked or holds a blocked statement are left out
 `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=… nicht_vorhanden_quellen=…
 fassung_fehlt_aussagen=… fassung_fehlt_quellen=… faelle_ausgenommen=…` comes before the numbers line. A case is left
 out when its expected source is withheld or holds a withheld statement, whatever withheld it. A baseline holds only
-for the same cases measured (`kept_sha256`); one set before that key existed holds for no run, so every scope needs one
-`baseline set` after this change.
+for the same cases measured (`kept_sha256`). One set before that key existed still holds with stages `a` and `ab`,
+which measure every case of the file; with stage c it holds for no run, and `baseline set` refuses a stage c line
+without it.
 
 ## Files
 
@@ -94,7 +95,7 @@ name. Neither ever holds a case text, a quote, a source id or a ref.
 |---|---|
 | 0 | every scope ok, or one case off (`drift`, history only) |
 | 1 | loud: two cases fewer at top-1 or top-5, two more false hits, or any unfaithful quote more |
-| 2 | no valid baseline (new cases, new frozen copy, other stages or another model) |
+| 2 | no valid baseline (new cases, other cases measured, new frozen copy, other stages or another model) |
 | 3 | unstable: the two passes ranked different refs (not with stage c: there `rank_differs` counts them) |
 | 64 | usage (also `--jev-model` or `--bestand` without `--stages abc`, or `--bestand` for a scope the run does not measure), or a refused model |
 | 65 | case file, history or baseline invalid, or a directory or file with the wrong mode or owner |

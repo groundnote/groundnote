@@ -769,17 +769,53 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(lines.map((line) => line.kept_sha256)).toEqual([sha(["gu-fixture-negative", "gu-fixture-other", "gu-fixture-question"].join("\n")), lines[0]?.kept_sha256, sha("gu-fixture-negative")]);
   });
 
-  it("R1: a baseline set before the cases measured were kept holds for no run", async () => {
+  /** Drops `kept_sha256` from the baseline, or from the last history line, as 9300c200 wrote them. */
+  function withoutKept(w: World, what: "baseline" | "history"): void {
+    if (what === "baseline") {
+      const path = join(w.dir, "nutzen", "acme", "baseline.json");
+      const baseline = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      writeFileSync(path, JSON.stringify({ ...baseline, kept_sha256: undefined }), { mode: 0o600 });
+      return;
+    }
+    const path = join(w.dir, "nutzen", "verlauf.jsonl");
+    const lines = readFileSync(path, "utf8").trim().split("\n");
+    const last = JSON.parse(lines.pop() ?? "") as Record<string, unknown>;
+    writeFileSync(path, `${[...lines, JSON.stringify({ ...last, kept_sha256: undefined })].join("\n")}\n`, { mode: 0o600 });
+  }
+
+  it("R11 (a): a stage a baseline without the cases measured stands for every case of the same file and stays valid", async () => {
     const w = world();
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     expect(await main(["run"], w.deps)).toBe(2);
     expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
+    withoutKept(w, "baseline");
     expect(await main(["run"], w.deps)).toBe(0);
-    const path = join(w.dir, "nutzen", "acme", "baseline.json");
-    const baseline = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    writeFileSync(path, JSON.stringify({ ...baseline, kept_sha256: undefined }), { mode: 0o600 });
-    expect(await main(["run"], w.deps)).toBe(2);
-    expect(w.out.at(-2)).toMatch(/^acme verdict=no-baseline /);
+    expect(w.out.at(-2)).toMatch(/^acme verdict=ok /);
+    // a stage a line without it may be set as well, and holds
+    withoutKept(w, "history");
+    expect(await main(["baseline", "set", "--scope", "acme", "--from-line", "2"], w.deps)).toBe(0);
+    expect(await main(["run"], w.deps)).toBe(0);
+  });
+
+  it("R11 (b): a stage c baseline without the cases measured holds for no run", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(0);
+    withoutKept(w, "baseline");
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(w.out.at(-4)).toMatch(/^acme verdict=no-baseline /);
+  });
+
+  it("R11 (c): baseline set refuses a stage c line without the cases measured (64)", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    withoutKept(w, "history");
+    expect(await main(["baseline", "set", "--scope", "acme", "--from-line", "1"], w.deps)).toBe(64);
+    expect(w.err.at(-1)).toBe("acme error=usage line 1 measured stage c before the cases measured were kept; run again and set that line");
+    expect(existsSync(join(w.dir, "nutzen", "acme", "baseline.json"))).toBe(false);
   });
 
   it("R4, R5: a link to a list and a list above the size limit are refused (69) before any call", async () => {

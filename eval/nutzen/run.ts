@@ -240,7 +240,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     top5_hits: first.top5_hits,
     unconfirmed_wrong: judged.unconfirmed_wrong,
   };
-  const comparison = compareUse(measuredOf(readBaseline(scopeDir, scope)), measured);
+  const comparison = compareUse(measuredOf(readBaseline(scopeDir, scope), keptSha256Of(loaded.file.cases)), measured);
   // with stage c a network model scores: differing passes are expected and reported as `rank_differs`, not `unstable`
   const verdict = differs === 0 || guard !== null ? comparison.verdict : "unstable";
   const jev = guard === null || before === null ? undefined : jevNumbers(guard, before, stageC, differs);
@@ -296,9 +296,15 @@ function shownBefore(useDir: string, scope: string): string[] {
   return previous?.v === 2 ? previous.unconfirmed_refs : [];
 }
 
-function measuredOf(baseline: Baseline | null): Measured | null {
+/**
+ * A baseline set before `kept_sha256` (review R11): stages `a` and `ab` never take a bestand list, so they measured every
+ * case of the file `cases_sha256` names, and `allCases` (the hash of this file's ids) stands for it; `validFor` checks
+ * `cases_sha256` beside it. A stage c baseline without it may have measured fewer cases and holds for no run.
+ */
+function measuredOf(baseline: Baseline | null, allCases: string): Measured | null {
   if (baseline === null) return null;
-  return { ...baseline, kept_sha256: baseline.kept_sha256 ?? null, unconfirmed_wrong: baseline.v === 2 ? baseline.unconfirmed_wrong : null };
+  const kept = baseline.kept_sha256 ?? (baseline.stages === "abc" ? null : allCases);
+  return { ...baseline, kept_sha256: kept, unconfirmed_wrong: baseline.v === 2 ? baseline.unconfirmed_wrong : null };
 }
 
 /**
@@ -455,6 +461,11 @@ function baselineSet(deps: RunDeps, scope: string, fromLine: number | undefined)
   }
   if (picked.entry.verdict === "unstable") {
     deps.err(`${scope} error=usage line ${String(picked.line)} is unstable`);
+    return EXIT.usage;
+  }
+  // the rule of measuredOf: a stage c line without the cases it measured would give a baseline that never holds
+  if (picked.entry.stages === "abc" && picked.entry.kept_sha256 === undefined) {
+    deps.err(`${scope} error=usage line ${String(picked.line)} measured stage c before the cases measured were kept; run again and set that line`);
     return EXIT.usage;
   }
   writeBaseline(join(useDir, scope), baselineOf(picked.entry, deps.now()));

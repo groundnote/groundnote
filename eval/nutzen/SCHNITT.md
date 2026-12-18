@@ -240,7 +240,8 @@ into `baseline.json`. It is a deliberate step, never automatic.
 
 ### 3.2 Baseline, tolerance, exit code
 
-A baseline is valid only for the same `cases_sha256`, `frozen_sha256`, stages and model (null for `a`). A new case file or a
+A baseline is valid only for the same `cases_sha256`, `kept_sha256` (the cases measured, §7.11), `frozen_sha256`, stages,
+model (null for `a`) and `jev_model` (null without stage c). A new case file or a
 new frozen copy leaves the scope without baseline (`no-baseline`, exit 2) until the operator sets one;
 the run never adopts its own numbers, so a regression that lands together with new cases is not
 swallowed.
@@ -275,7 +276,8 @@ const HistoryLineV2 = z.object({
   at: Instant,                                   // UTC
   scope: ScopeName,
   commit: z.string().regex(/^[0-9a-f]{40}$/), dirty: z.boolean(),
-  cases_sha256: Sha256, frozen_sha256: Sha256,
+  cases_sha256: Sha256, kept_sha256: Sha256.optional(),   // the ids of the cases measured; absent before review R1
+  frozen_sha256: Sha256,
   stages: z.enum(["a", "ab", "abc"]), model: ModelName.nullable(),   // null with stages a
   jev_model: JevModelName.nullable(),            // null without stage c (§7.10)
   cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),   // with a bestand list: after faelle_ausgenommen
@@ -459,8 +461,10 @@ before it is read.
     holds a withheld statement, whatever withheld it (blocked, absent, a version missing). The blocks and count checks
     above stay. A baseline holds only for the same cases measured (review R1): the history line and the baseline keep
     `kept_sha256`, SHA-256 of the ids of the cases measured, sorted, one per line, and `validFor` compares it; a list that
-    leaves other cases out ends `no-baseline`, never `loud` over cases it did not measure. A baseline without the key
-    (set before it) is valid for no run: every scope needs one `baseline set` after this change. The list is read
+    leaves other cases out ends `no-baseline`, never `loud` over cases it did not measure. A baseline or history line
+    without the key (written before it) stands for every case of its file with stages `a` and `ab`, which never take a
+    list and whose file `cases_sha256` pins (review R11); with stage c it holds for no run, and `baseline set` refuses
+    such a line. The list is read
     through one descriptor (`O_NOFOLLOW`, `fstat` for type, mode, owner and size), so no path can be swapped between
     the check and the read.
     `eval/nutzen/bestand.ts` then tombstones the blocked rules and sources in the run copy, never in `frozen.sqlite`,
