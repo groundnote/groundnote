@@ -83,15 +83,31 @@ function evalDir(scopes: readonly string[] = ["acme"]): string {
 const NOW_S = Date.parse("2026-11-17T06:00:00.000Z") / 1000;
 const sha = (id: string): string => createHash("sha256").update(id, "utf8").digest("hex");
 
+/** Before the data state of `sourceFile` (its mail was fetched at `NOW` of the test support, 2026-11-05). */
+const BEFORE_DATA_S = Date.parse("2026-11-01T00:00:00.000Z") / 1000;
+
 /**
  * What `groundnote-lesen bestand <scope> <seit>` prints, in a 700 directory as a 600 file: written a minute before the
- * run's clock, reaching back an hour before the copy, blocking the ids given; `raw` replaces the whole text.
+ * run's clock, reaching back before the copy's data state, bound to `bereich` (default the scope; null: no such line),
+ * blocking the targets given, with `extra` lines; `raw` replaces the whole text.
  */
-function bestandFile(dir: string, scope: string, opts: { blocked?: readonly string[]; stand?: number; seit?: number; raw?: string } = {}): string {
+function bestandFile(
+  dir: string,
+  scope: string,
+  opts: { blocked?: readonly string[]; stand?: number; seit?: number; bereich?: string | null; extra?: readonly string[]; raw?: string } = {},
+): string {
   const lists = join(dir, "listen");
   mkdirSync(lists, { recursive: true, mode: 0o700 });
   const path = join(lists, scope);
-  const lines = [`bestand.stand_utc=${String(opts.stand ?? NOW_S - 60)}`, `bestand.seit_utc=${String(opts.seit ?? NOW_S - 3600)}`, "bestand.regeln=7", ...(opts.blocked ?? []).map((id) => `bestand.gesperrt.${sha(id)}=1`)];
+  const bereich = opts.bereich === undefined ? scope : opts.bereich;
+  const lines = [
+    `bestand.stand_utc=${String(opts.stand ?? NOW_S - 60)}`,
+    `bestand.seit_utc=${String(opts.seit ?? BEFORE_DATA_S)}`,
+    ...(bereich === null ? [] : [`bestand.bereich.${sha(bereich)}=1`]),
+    "bestand.regeln=7",
+    ...(opts.blocked ?? []).map((id) => `bestand.gesperrt.${sha(id)}=1`),
+    ...(opts.extra ?? []),
+  ];
   writeFileSync(path, opts.raw ?? `${lines.join("\n")}\n`, { mode: 0o600 });
   chmodSync(path, 0o600);
   return path;
@@ -425,7 +441,8 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     const rule = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["rule/acme-0001"] })}`];
     expect(await main(["run", ...ABC, ...rule], w.deps)).toBe(2);
     expect(bodies(w)).not.toContain(CONFIRMED);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 faelle_ausgenommen=0");
+    // B4: the blocked statement comes from the case's expected source, so the case is left out as well
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 faelle_ausgenommen=1");
     w.sent.length = 0;
     const source = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: [`source/${MAIL}`] })}`];
     // nothing is left to rerank: stage c counts as run, so no stage-c-missing
@@ -457,6 +474,22 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     await refused(list({ stand: NOW_S - 24 * 3600 - 1 }));
     await refused(list({ stand: NOW_S + 1 }));
     await refused(list({ seit: NOW_S + 1 }));
+    // B1: seit equal to frozen_at is after the copy's data state (2026-11-05): what the server blocked in between is missing
+    await refused(list({ seit: NOW_S }));
+    expect(w.err.at(-1)).toContain("seit_utc after data_at");
+    // B3: a missing scope line, a hash in capitals or too short, or another value refuses the whole list
+    await refused(list({ bereich: null }));
+    await refused(list({ extra: [`bestand.gesperrt.${sha("rule/acme-0001").toUpperCase()}=1`] }));
+    await refused(list({ extra: ["bestand.gesperrt.abc=1"] }));
+    await refused(list({ extra: [`bestand.bereich.${sha("acme")}=1`] }));
+    // a frozen.json written before the data state was kept: freeze again
+    const metaPath = join(w.dir, "nutzen", "acme", "frozen.json");
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, unknown>;
+    expect(meta.data_at).toBe("2026-11-05T12:00:00.000Z");
+    writeFileSync(metaPath, JSON.stringify({ ...meta, data_at: undefined }));
+    await refused(list({}));
+    expect(w.err.at(-1)).toContain("freeze again");
+    writeFileSync(metaPath, JSON.stringify(meta));
     await refused(list({ raw: "bestand.stand_utc=gestern\n" }));
     await refused(list({ raw: `bestand.stand_utc=${String(NOW_S)}\n` }));
     await refused(list({ raw: `bestand.stand_utc=${String(NOW_S)}\nbestand.seit_utc=1\nbestand.gesperrt.${sha("x")}=2\n` }));
@@ -478,6 +511,18 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await main(["run", ...ABC, "--bestand", good, "--bestand", `beta=${bestandFile(w.dir, "beta")}`], w.deps)).toBe(64);
     expect(await main(["run", ...ABC, "--bestand", "acme"], w.deps)).toBe(64);
     expect(w.sent).toEqual([]);
+  });
+
+  it("B2: lists swapped between two scopes are refused (69) before any call", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["acme", "beta"]);
+    for (const scope of ["acme", "beta"]) expect(await main(["freeze", "--scope", scope, "--from", sourceFile(false, scope)], w.deps)).toBe(0);
+    const acme = bestandFile(w.dir, "acme");
+    const beta = bestandFile(w.dir, "beta");
+    expect(await main(["run", ...ABC, "--bestand", `acme=${beta}`, "--bestand", `beta=${acme}`], w.deps)).toBe(69);
+    expect(w.err).toEqual(["acme error=bestand-refused scope acme: the bestand file was written for another scope", "beta error=bestand-refused scope beta: the bestand file was written for another scope"]);
+    expect(w.sent).toEqual([]);
+    expect(runDirs(w.dir)).toEqual([]);
+    expect(await main(["run", ...ABC, "--bestand", `acme=${acme}`, "--bestand", `beta=${beta}`], w.deps)).toBe(2);
   });
 
   it("R2: a search where stage c did not run ends stage-c-missing (69), without a history line", async () => {

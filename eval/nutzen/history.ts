@@ -137,7 +137,11 @@ export const Baseline = z.discriminatedUnion("v", [
 ]);
 export type Baseline = z.infer<typeof Baseline>;
 
-export const FrozenMeta = z.object({ sha256: Sha256, bytes: Int, schema_version: Int, frozen_at: Instant }).strict();
+/**
+ * `data_at`: the latest change in the copy (rule versions, decisions, sources, tombstones), null when it holds none; a
+ * `frozen.json` written before it has none, and `run --stages abc` asks to freeze again (SCHNITT §7.11).
+ */
+export const FrozenMeta = z.object({ sha256: Sha256, bytes: Int, schema_version: Int, frozen_at: Instant, data_at: Instant.nullable().optional() }).strict();
 export type FrozenMeta = z.infer<typeof FrozenMeta>;
 
 /** Writes a file of mode 600 by a rename, so a reader never sees half of it. */

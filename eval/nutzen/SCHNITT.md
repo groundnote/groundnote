@@ -197,7 +197,7 @@ are (`vectors_missing` says how many are absent).
     <scope>/                             700
       cases.json                         600, written by the operator only
       frozen.sqlite                      600, written by `freeze` only
-      frozen.json                        600, { sha256, bytes, schema_version, frozen_at }
+      frozen.json                        600, { sha256, bytes, schema_version, frozen_at, data_at }
       baseline.json                      600, written by `baseline set` only
 ```
 
@@ -427,17 +427,23 @@ before it is read.
     Anbieter gelangen … Diese Prüfung muss künftig technisch vor jeder entsprechenden Messung stattfinden."). `run
     --stages abc` needs `--bestand <scope>=<file>` for every scope it measures: the output of the server verb
     `groundnote-lesen bestand <scope> <seit>`, lines `key=number` with `bestand.stand_utc`, `bestand.seit_utc` (unix
-    seconds) and per blocked target `bestand.gesperrt.<sha256 hex>=1`, the hash (UTF-8, lower-case hex) of the target in
-    the form of `redaction.target`, `rule/<rule id>` or `source/<source id>`, never of the bare id; other keys are
-    ignored. A file of this user, 600, in a directory of this user, 700, as `cases.json`. Before the first copy every
-    scope's list is checked; a missing, unsafe or unreadable list, one older than 24 h or from the future, or one whose
-    `seit_utc` lies after the copy's `frozen_at` stops the whole run before any copy and call (`bestand-refused`, 69).
+    seconds), `bestand.bereich.<sha256 hex of the scope name>=1` and per blocked target `bestand.gesperrt.<sha256 hex>=1`,
+    the hash (UTF-8, lower-case hex) of the target in the form of `redaction.target`, `rule/<rule id>` or
+    `source/<source id>`, never of the bare id. A key under `bestand.gesperrt.` or `bestand.bereich.` with anything but
+    64 lower-case hex characters and the value 1 refuses the list (a hash in another form would block nothing); other
+    keys are ignored. A file of this user, 600, in a directory of this user, 700, as `cases.json`. Before the first
+    copy every scope's list is checked; a missing, unsafe or unreadable list, one older than 24 h or from the future,
+    one written for another scope (swapped files), or one whose `seit_utc` lies after the copy's data state stops the
+    whole run before any copy and call (`bestand-refused`, 69). The data state is `data_at` of `frozen.json`, which
+    `freeze` reads from the copy: the latest of `rule_version.changed_at`, `decision.decided_at`, `source.fetched_at`,
+    `source_version.fetched_at` and `redaction.redacted_at`. `frozen_at` is no bound: a file last changed a week before
+    `freeze` misses what the server blocked in that week. A `frozen.json` without `data_at` asks to freeze again.
     `eval/nutzen/bestand.ts` then tombstones the blocked rules and sources in the run copy, never in `frozen.sqlite`,
     with the purge a redaction runs, so the filters every external judge already passes (`redactedIds`,
     `targetsSendable`, `passageForJudge`) and stage a withhold them; a list of its own beside those filters would be a
     second path to keep in step. Stricter than the server: a statement taken from a blocked source is withheld as
-    well, its wording comes from that source. Cases whose expected source is blocked are left out of the run, counted,
-    never sent. Per scope `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… faelle_ausgenommen=…` and
+    well, its wording comes from that source. Cases whose expected source is blocked, or is the source of a blocked
+    statement, are left out of the run, counted, never sent. Per scope `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… faelle_ausgenommen=…` and
     `reported.bestand`; neither carries a hash or an id.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)

@@ -22,13 +22,17 @@ export const BESTAND_MAX_AGE_S = 24 * 3600;
 export const MAX_BESTAND_BYTES = 16 * 1024 * 1024;
 
 const LINE = /^([A-Za-z0-9_.:-]{1,200})=(\d{1,15})$/;
-const BLOCKED = /^bestand\.gesperrt\.([0-9a-f]{64})$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const BLOCKED_PREFIX = "bestand.gesperrt.";
+const SCOPE_PREFIX = "bestand.bereich.";
 
 export interface Bestand {
   /** When the server wrote the list, unix seconds (`bestand.stand_utc`). */
   standUtc: number;
-  /** From when the list reaches back, unix seconds (`bestand.seit_utc`); at most the copy's `frozen_at`. */
+  /** From when the list reaches back, unix seconds (`bestand.seit_utc`); at most the copy's data state ({@link dataAtOf}). */
   seitUtc: number;
+  /** SHA-256 of the scope name the server wrote the list for (`bestand.bereich.<hex>=1`). */
+  scopeHash: string;
   /**
    * SHA-256 (lower-case hex, of the UTF-8 bytes) of every blocked target in the form of `redaction.target`:
    * `rule/<rule id>` or `source/<source id>`, as the server verb hashes them; a bare id blocks nothing.
@@ -43,10 +47,15 @@ export const isBlocked = (bestand: Bestand, target: string): boolean => bestand.
 
 const refused = (scope: string, why: string): UseRunError => new UseRunError("bestand-refused", `scope ${scope}: the bestand file ${why}`);
 
-/** Lines `key=number`; `stand_utc` and `seit_utc` once each, a blocked hash only with `1`. Null when it does not parse. */
+/**
+ * Lines `key=number`; `stand_utc`, `seit_utc` and one `bereich.<hex>` required, once each. A key under
+ * `bestand.gesperrt.` or `bestand.bereich.` carries exactly 64 lower-case hex characters and the value 1: a hash the
+ * server wrote in another form would block nothing, so it refuses the list instead of passing it. Null when it does not parse.
+ */
 export function parseBestand(text: string): Bestand | null {
   let standUtc: number | null = null;
   let seitUtc: number | null = null;
+  let scopeHash: string | null = null;
   const blocked = new Set<string>();
   for (const raw of text.split("\n")) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
@@ -61,13 +70,19 @@ export function parseBestand(text: string): Bestand | null {
       else seitUtc = n;
       continue;
     }
-    const hash = BLOCKED.exec(key)?.[1];
-    if (hash === undefined) continue;
-    if (n !== 1) return null;
-    blocked.add(hash);
+    const prefix = [BLOCKED_PREFIX, SCOPE_PREFIX].find((p) => key.startsWith(p));
+    if (prefix === undefined) continue;
+    const hash = key.slice(prefix.length);
+    if (!HEX64.test(hash) || n !== 1) return null;
+    if (prefix === BLOCKED_PREFIX) {
+      blocked.add(hash);
+      continue;
+    }
+    if (scopeHash !== null) return null;
+    scopeHash = hash;
   }
-  if (standUtc === null || seitUtc === null) return null;
-  return { standUtc, seitUtc, blocked };
+  if (standUtc === null || seitUtc === null || scopeHash === null) return null;
+  return { standUtc, seitUtc, scopeHash, blocked };
 }
 
 /**
@@ -85,16 +100,44 @@ export function readBestand(path: string, scope: string, now: Date): Bestand {
   }
   if (statSync(path).size > MAX_BESTAND_BYTES) throw refused(scope, `is larger than ${String(MAX_BESTAND_BYTES / 1024 / 1024)} MiB`);
   const bestand = parseBestand(readFileSync(path, "utf8"));
-  if (bestand === null) throw refused(scope, "does not parse (lines key=number with bestand.stand_utc and bestand.seit_utc)");
+  if (bestand === null) throw refused(scope, "does not parse (lines key=number with bestand.stand_utc, bestand.seit_utc, bestand.bereich and hashes of 64 lower-case hex characters)");
+  // a list of another scope blocks that scope's ids, none of this one's: swapped files must not pass
+  if (bestand.scopeHash !== sha256Hex(scope)) throw refused(scope, "was written for another scope");
   const nowS = Math.floor(now.getTime() / 1000);
   if (bestand.standUtc > nowS) throw refused(scope, "was written in the future");
   if (nowS - bestand.standUtc > BESTAND_MAX_AGE_S) throw refused(scope, `is older than ${String(BESTAND_MAX_AGE_S / 3600)} h`);
   return bestand;
 }
 
-/** The list must reach back to the copy: what the server blocked between `frozen_at` and `seit` would be missing. */
-export function checkReach(bestand: Bestand, scope: string, frozenAt: Date): void {
-  if (bestand.seitUtc * 1000 > frozenAt.getTime()) throw refused(scope, "begins after the frozen copy (seit_utc after frozen_at)");
+/**
+ * The list must reach back to the copy's data state, not to `frozen_at`: a copy frozen today from a file last changed a
+ * week ago misses what the server blocked during that week, and a list from today would not name it.
+ */
+export function checkReach(bestand: Bestand, scope: string, dataAt: Date): void {
+  if (bestand.seitUtc * 1000 > dataAt.getTime()) throw refused(scope, "begins after the data state of the frozen copy (seit_utc after data_at)");
+}
+
+/** The columns that date a change of a scope file; a table or column an older schema lacks is skipped. */
+const DATED: readonly (readonly [string, string])[] = [
+  ["rule_version", "changed_at"],
+  ["decision", "decided_at"],
+  ["source", "fetched_at"],
+  ["source_version", "fetched_at"],
+  ["redaction", "redacted_at"],
+];
+
+/** The data state of a scope file: its latest change over {@link DATED}, ISO UTC; null when it holds none. */
+export function dataAtOf(db: Db): string | null {
+  let latest: number | null = null;
+  for (const [table, column] of DATED) {
+    if (db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column) === undefined) continue;
+    // julianday reads every ISO form the code writes (with or without milliseconds), unlike a string comparison
+    const jd = db.prepare(`SELECT max(julianday(${column})) FROM ${table}`).pluck().get() as number | null;
+    if (jd === null) continue;
+    const ms = Math.round((jd - 2440587.5) * 86_400_000);
+    latest = latest === null ? ms : Math.max(latest, ms);
+  }
+  return latest === null ? null : new Date(latest).toISOString();
 }
 
 /** `--bestand <scope>=<file>`, once per scope; only with `--stages abc`. */
@@ -118,6 +161,8 @@ export interface Withheld {
   rules: number;
   /** Blocked sources the copy holds. */
   sources: number;
+  /** Source ids blocked themselves or holding a blocked statement: a case expecting one is left out. */
+  tainted: ReadonlySet<string>;
 }
 
 const WITHHELD_BY = "person:eval-nutzen-bestand";
@@ -130,10 +175,13 @@ const WITHHELD_BY = "person:eval-nutzen-bestand";
 export function withhold(db: Db, scope: string, bestand: Bestand, lexical: LexicalOptions, now: Date): Withheld {
   const sources = (db.prepare("SELECT id FROM source").pluck().all() as string[]).filter((id) => isBlocked(bestand, `source/${id}`));
   const fromSources = sources.length === 0 ? [] : (db.prepare("SELECT DISTINCT rule_id FROM rule_version WHERE source_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(sources)) as string[]);
-  const ruleIds = new Set([...(db.prepare("SELECT id FROM rule").pluck().all() as string[]).filter((id) => isBlocked(bestand, `rule/${id}`)), ...fromSources]);
+  const listed = (db.prepare("SELECT id FROM rule").pluck().all() as string[]).filter((id) => isBlocked(bestand, `rule/${id}`));
+  const ruleIds = new Set([...listed, ...fromSources]);
+  const ofListed = listed.length === 0 ? [] : (db.prepare("SELECT DISTINCT source_id FROM rule_version WHERE source_id IS NOT NULL AND rule_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(listed)) as string[]);
+  const tainted = new Set([...sources, ...ofListed]);
   const present = new Set(db.prepare("SELECT target FROM redaction").pluck().all() as string[]);
   const targets = [...[...ruleIds].map((id) => `rule/${id}`), ...sources.filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`)].filter((target) => !present.has(target));
-  if (targets.length === 0) return { rules: ruleIds.size, sources: sources.length };
+  if (targets.length === 0) return { rules: ruleIds.size, sources: sources.length, tainted };
   const described = targets.map((target) => describeTarget(db, target));
   const { n } = db.prepare("SELECT coalesce(max(seq), 0) AS n FROM redaction").get() as { n: number };
   const insert = db.prepare("INSERT INTO redaction (seq, id, target, category, decided_by, decided_by_identity, redacted_at) VALUES (?, ?, ?, 'other', ?, ?, ?)");
@@ -145,5 +193,5 @@ export function withhold(db: Db, scope: string, bestand: Bestand, lexical: Lexic
     });
     purgeInTransaction(db, described, { lexical });
   })();
-  return { rules: ruleIds.size, sources: sources.length };
+  return { rules: ruleIds.size, sources: sources.length, tainted };
 }

@@ -22,6 +22,9 @@ import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFr
 import { freeze, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
 import { JevGuard, useStageC } from "./jev.js";
 import { bestandPaths, checkReach, isBlocked, readBestand, type Bestand, type Withheld } from "./bestand.js";
+
+/** What the bestand list withheld in one scope's copy, and the cases it left out. */
+type Held = Withheld & { casesLeftOut: number };
 import { typesafeKey } from "../semantic/harness.js";
 import { jevUsd } from "../semantic/jev-model.js";
 import type { JevModel } from "../../src/search/rerank/jev-client.js";
@@ -146,7 +149,7 @@ async function measureTwice(
   shown: readonly string[],
   guard: JevGuard | null,
   bestand: Bestand | null,
-): Promise<{ first: UseNumbers; differs: number; judged: UseVerdicts; stageC: Record<string, number>; withheld: Withheld | null }> {
+): Promise<{ first: UseNumbers; differs: number; judged: UseVerdicts; stageC: Record<string, number>; held: Held | null }> {
   const useDir = useDirOf(deps.evalDir);
   const runDir = makeRunDir(useDir);
   try {
@@ -162,15 +165,19 @@ async function measureTwice(
       // a stopped guard ends the pass at the next case; its own code, not stage-b-missing, says why
       const stopped = (): UseRunError | null => guard?.stopped ?? null;
       const stop = (): boolean => stopped() !== null;
-      const first = await measureUse(scope, cases, ports, fallbackAt, requireB, stop);
-      const second = first.ok ? await measureUse(scope, cases, ports, fallbackAt, requireB, stop) : first;
+      const { withheld } = opened;
+      // a case whose expected source the server blocks, or holds a blocked statement of, would measure what may no
+      // longer be read: left out, counted; the hash catches an expected source the copy does not hold
+      const kept = withheld === null || bestand === null ? cases : cases.filter((c) => !c.expected.some((e) => withheld.tainted.has(e.source.id) || isBlocked(bestand, `source/${e.source.id}`)));
+      const first = await measureUse(scope, kept, ports, fallbackAt, requireB, stop);
+      const second = first.ok ? await measureUse(scope, kept, ports, fallbackAt, requireB, stop) : first;
       const why = stopped();
       if (why !== null) throw why;
       if (!first.ok || !second.ok) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
       // a comparison of JEV models that fell back to stage b measured no JEV model; "nothing to rerank" is `ran`
       const without = Object.entries(stageC).filter(([state]) => state !== "ran");
       if (guard !== null && without.length > 0) throw new UseRunError("stage-c-missing", `scope ${scope}: stage c did not run for every search: ${JSON.stringify(Object.fromEntries(without))}`);
-      return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC, withheld: opened.withheld };
+      return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC, held: withheld === null ? null : { ...withheld, casesLeftOut: cases.length - kept.length } };
     } finally {
       opened.close();
     }
@@ -204,10 +211,9 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
   if (meta === null || !existsSync(frozen)) throw new UseRunError("frozen-missing", `scope ${scope}: no frozen copy; run freeze first`);
   if (sha256Of(frozen) !== meta.sha256) throw new UseRunError("frozen-missing", `scope ${scope}: ${FROZEN_FILE} does not match frozen.json; freeze again`);
   const before = guard === null ? null : { ...guard.totals };
-  // a case whose expected source the server blocks would measure what may no longer be read: left out, counted
-  const cases = bestand === null ? loaded.file.cases : loaded.file.cases.filter((c) => !c.expected.some((e) => isBlocked(bestand, `source/${e.source.id}`)));
-  const { first, differs, judged, stageC, withheld } = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), cases, shownBefore(useDir, scope), guard, bestand);
-  const held = bestand === null || withheld === null ? undefined : { stand_utc: bestand.standUtc, gesperrt_aussagen: withheld.rules, gesperrt_quellen: withheld.sources, faelle_ausgenommen: loaded.file.cases.length - cases.length };
+  const twice = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases, shownBefore(useDir, scope), guard, bestand);
+  const { first, differs, judged, stageC } = twice;
+  const held = bestand === null || twice.held === null ? undefined : { stand_utc: bestand.standUtc, gesperrt_aussagen: twice.held.rules, gesperrt_quellen: twice.held.sources, faelle_ausgenommen: twice.held.casesLeftOut };
   const durationMs = Math.round(performance.now() - started);
   const measured: Measured = {
     cases_sha256: loaded.sha256,
@@ -355,12 +361,15 @@ async function run(deps: RunDeps, only: string | undefined, what: UseStages, pat
   return worst(results.map((result) => result.code));
 }
 
-/** The checked list of one scope; it must reach back to the scope's frozen copy (without one `runScope` refuses anyway). */
+/** The checked list of one scope; it must reach back to the data state of the scope's frozen copy (without one `runScope` refuses anyway). */
 function bestandOf(deps: RunDeps, useDir: string, scope: string, path: string | undefined): Bestand {
   if (path === undefined) throw new UseRunError("bestand-refused", `scope ${scope}: no --bestand file; --stages abc sends only what the server still holds`);
   const bestand = readBestand(path, scope, deps.now());
   const meta = readFrozenMeta(join(useDir, scope), scope);
-  if (meta !== null) checkReach(bestand, scope, new Date(meta.frozen_at));
+  if (meta === null) return bestand;
+  if (meta.data_at === undefined) throw new UseRunError("bestand-refused", `scope ${scope}: frozen.json has no data state; freeze again`);
+  // a copy without any dated row holds nothing to send; frozen_at is then the only bound
+  checkReach(bestand, scope, new Date(meta.data_at ?? meta.frozen_at));
   return bestand;
 }
 

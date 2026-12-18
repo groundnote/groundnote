@@ -16,7 +16,7 @@ import type { ModelId } from "../../src/search/semantic/models.js";
 import type { SemanticStage } from "../../src/search/semantic/stage-b.js";
 import { missingVectors } from "../../src/search/semantic/vector-store.js";
 import { searchSettings } from "../../src/domain/rules.js";
-import { withhold, type Bestand, type Withheld } from "./bestand.js";
+import { dataAtOf, withhold, type Bestand, type Withheld } from "./bestand.js";
 import { FROZEN_FILE, writeFrozenMeta, type FrozenMeta } from "./history.js";
 
 /**
@@ -89,9 +89,9 @@ export function freeze(evalDir: string, scope: string, from: string, now: Date):
   chmodSync(tmp, 0o600);
   try {
     if (fingerprint(source) !== before) throw new UseRunError("wal-pending", "the source changed while it was copied");
-    const version = checkedCopy(tmp, scope);
+    const { version, dataAt } = checkedCopy(tmp, scope);
     renameSync(tmp, target);
-    const meta: FrozenMeta = { sha256: sha256Of(target), bytes: statSync(target).size, schema_version: version, frozen_at: now.toISOString() };
+    const meta: FrozenMeta = { sha256: sha256Of(target), bytes: statSync(target).size, schema_version: version, frozen_at: now.toISOString(), data_at: dataAt };
     writeFrozenMeta(scopeDir, meta);
     return meta;
   } finally {
@@ -99,14 +99,14 @@ export function freeze(evalDir: string, scope: string, from: string, now: Date):
   }
 }
 
-/** The schema version of a copy that passes quick_check and belongs to `scope`. */
-function checkedCopy(path: string, scope: string): number {
+/** The schema version and data state of a copy that passes quick_check and belongs to `scope`. */
+function checkedCopy(path: string, scope: string): { version: number; dataAt: string | null } {
   const db = openConnection(path, { mustExist: true });
   try {
     if (db.pragma("quick_check", { simple: true }) !== "ok") throw new UseRunError("copy-invalid", "the copy fails quick_check");
     const meta = db.prepare("SELECT scope FROM meta WHERE singleton = 1").get() as { scope: string } | undefined;
     if (meta?.scope !== scope) throw new UseRunError("scope-mismatch", `the source is not a file of scope ${scope}`);
-    return schemaVersion(db);
+    return { version: schemaVersion(db), dataAt: dataAtOf(db) };
   } finally {
     db.close();
   }

@@ -45,12 +45,15 @@ is a line number of `verlauf.jsonl`, the default the scope's last line.
 The frozen copy does not know what the server redacted, rejected or withdrew after `freeze`. So `--stages abc` needs,
 for every scope it measures, `--bestand <scope>=<file>` (SCHNITT §7.11): the output of `groundnote-lesen bestand
 <scope> <seit>` on the server, a file of this user with mode 600 in a directory with mode 700. Lines `key=number`;
-read are `bestand.stand_utc` and `bestand.seit_utc` (unix seconds) and every `bestand.gesperrt.<sha256 hex>=1`, the
-hash of a blocked target as `redaction.target` names it (`rule/<rule id>` or `source/<source id>`, UTF-8, lower-case
-hex), never of the bare id; other keys are ignored. Without a file for a scope, or with one that does not
-parse, is older than 24 h, comes from the future or begins after the copy's `frozen_at`, nothing is copied and nothing
-is sent (`bestand-refused`, 69). What it blocks is tombstoned in the run copy before the first search, together with
-every statement taken from a blocked source; cases expecting a blocked source are left out. Per scope one line
+required are `bestand.stand_utc` and `bestand.seit_utc` (unix seconds) and `bestand.bereich.<sha256 hex>=1`, the hash
+of the scope name; read is every `bestand.gesperrt.<sha256 hex>=1`, the hash of a blocked target as
+`redaction.target` names it (`rule/<rule id>` or `source/<source id>`, UTF-8, lower-case hex), never of the bare id.
+Every hash has exactly 64 lower-case hex characters and the value 1; other keys are ignored. Without a file for a
+scope, or with one that does not parse, is older than 24 h, comes from the future, was written for another scope or
+begins after the copy's data state (`data_at` in `frozen.json`, the latest change in the copy; a `frozen.json`
+without it asks to freeze again), nothing is copied and nothing is sent (`bestand-refused`, 69). What it blocks is
+tombstoned in the run copy before the first search, together with every statement taken from a blocked source;
+cases whose expected source is blocked or holds a blocked statement are left out. Per scope one line
 `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… faelle_ausgenommen=…` comes before the numbers line.
 
 ## Files
