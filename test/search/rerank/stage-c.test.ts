@@ -770,10 +770,16 @@ describe("order apart from scoring (search_order, stages-b-c.md §17)", () => {
     expect(usageRows(w.stores).map((row) => row.calls)).toEqual([1]);
   });
 
-  it("TV3: a judged head erased while the verdict waits voids the verdict, with a log line without content", async () => {
+  // A void verdict judged heads the agent does not get: a low one still holds for the delivered part (fewer heads never
+  // answer more), a high one cannot vouch for it, so it caps at partial (S4, R7).
+  it.each([
+    [0.1, "none"],
+    [0.3, "partial"],
+    [0.9, "partial"],
+  ] as const)("TV3: a judged head erased while the verdict waits voids verdict %s: at most %s, with a log line without content", async (given, expected) => {
     const w = fixture();
     const lines: string[] = [];
-    const { stages } = judging(w, scopesIn("reranker"), [0.1]);
+    const { stages } = judging(w, scopesIn("reranker"), [given]);
     const verdictErasing = stages.c as RerankStage;
     const cover = verdictErasing.cover.bind(verdictErasing);
     verdictErasing.cover = async (input) => {
@@ -783,8 +789,8 @@ describe("order apart from scoring (search_order, stages-b-c.md §17)", () => {
     };
     const r = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, stages, { log: jsonLogger((line) => lines.push(line)) });
     expect(names(w, r)).toEqual(["C2", "P1"]);
-    // verdict 0.1 would say none; voided, the delivered C2 at 0.6 claims covered
-    expect(r.coverage).toBe("covered");
+    // the delivered C2 at 0.6 alone would claim covered
+    expect(r.coverage).toBe(expected);
     const dropped = lines.filter((line) => line.includes("coverage-verdict-dropped"));
     expect(dropped).toHaveLength(1);
     for (const s of Object.values(STATEMENTS)) expect(dropped[0]).not.toContain(s);
@@ -807,9 +813,15 @@ describe("order apart from scoring (search_order, stages-b-c.md §17)", () => {
     const w = fixture();
     const cut = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("pool"), null), { output: strict, delivered: () => 2 });
     expect(cut.coverage).toBe("partial");
-    // a judged head the cut drops voids the verdict: 0.1 would say none
-    const judgedCut = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker"), 0.1), { delivered: () => 1 });
-    expect(judgedCut.coverage).toBe("covered");
+    // a judged head the cut drops voids the verdict: a low one still holds, a high one caps at partial (S4, R7)
+    for (const [given, expected] of [
+      [0.1, "none"],
+      [0.3, "partial"],
+      [0.9, "partial"],
+    ] as const) {
+      const judgedCut = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker"), given), { delivered: () => 1 });
+      expect([given, judgedCut.coverage]).toEqual([given, expected]);
+    }
     // the first bundle alone over the cap: nothing delivered but the note that something is on record (§17.11)
     const none = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker"), null), { delivered: () => 0 });
     expect(none.coverage).toBe("partial");

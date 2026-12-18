@@ -101,7 +101,7 @@ describe("search_rules assesses coverage on what the tool delivers (option A, §
     expect(answer.coverage).toBe("partial");
   });
 
-  it("c's order: a verdict over heads the cap drops does not count, the delivered TOP claims covered", async () => {
+  it("c's order: a low verdict over heads the cap drops still holds for the delivered part, as over HTTP", async () => {
     const w = await world("reranker", 0.1, crowd(4000));
     const uncapped = await w.http(QUERY);
     // over HTTP every judged head is delivered, so the low verdict lowers the answer
@@ -111,7 +111,9 @@ describe("search_rules assesses coverage on what the tool delivers (option A, §
     expect(kept[0]).toBe(TOP);
     const judged = verdictCalls(w.jev).at(-1) ?? [];
     expect(judged.length).toBeGreaterThan(kept.length);
-    expect(answer.coverage).toBe("covered");
+    // the verdict judged more heads than the agent gets: fewer heads never answer more, so its 0.1 still says none;
+    // voiding it must not raise the claim (S4, R7)
+    expect(answer.coverage).toBe("none");
   });
 
   it("detail full: the cap already cuts the first bundle, the answer delivers no head and claims partial (§17.11)", async () => {

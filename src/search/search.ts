@@ -14,7 +14,7 @@ import { hasRelation, resolveHead, targetDay, type Visibility } from "./filter.j
 import { linkedEntities, selfAndAncestors, type GraphView } from "./graph-links.js";
 import type { LexicalOptions } from "./lexical/options.js";
 import { notConnected } from "../knowledge/connected.js";
-import { coverageOf, type RelevanceThresholds } from "../knowledge/coverage.js";
+import { coverageOf, coverageRank, verdictCeiling, type RelevanceThresholds } from "../knowledge/coverage.js";
 import type { Channel as ConnectedChannel, LiveEntry } from "../contracts/output.js";
 import type { Logger } from "../log.js";
 import { currentVersionsNotRejected, type VersionRow } from "./rows.js";
@@ -573,10 +573,10 @@ async function coverageVerdict(deps: SearchDeps, monotonic: () => number, reques
   }
 }
 
-/** The best verdict given in any scope (D332); null when none was. */
-function bestVerdict(verdicts: readonly (number | null)[]): number | null {
-  const given = verdicts.filter((verdict) => verdict !== null);
-  return given.length === 0 ? null : Math.max(...given);
+/** The verdict given in any scope that allows the most (D332); null when none was. A void one allows `partial` at most (S4). */
+function bestVerdict(verdicts: readonly { verdict: number; voided: boolean }[]): { verdict: number; voided: boolean } | null {
+  const allows = (v: { verdict: number; voided: boolean }): number => coverageRank(verdictCeiling(v.verdict, v.voided));
+  return verdicts.reduce<{ verdict: number; voided: boolean } | null>((best, v) => (best === null || allows(v) > allows(best) ? v : best), null);
 }
 
 /** The key of a passage head within one answer: one head per page and scope. */
@@ -883,18 +883,19 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const delivered = bundles.slice(0, Math.max(0, Math.min(bundles.length, deps.delivered?.(answer) ?? bundles.length)));
   const deliveredRules = new Set(delivered.flatMap((b) => (isPassageHead(b.head) ? [] : [`${b.head.scope}\u0000${b.head.ref.split("@")[0] ?? ""}`])));
   const verdict = bestVerdict(
-    kept.map(({ scope, candidates }, i) => {
+    kept.flatMap(({ scope, candidates }, i): { verdict: number; voided: boolean }[] => {
       const given = verdicts[i] ?? null;
-      if (given === null || candidates.every((k) => deliveredRules.has(`${scope}\u0000${ruleRef(k.ruleId)}`))) return given;
-      // a judged head was erased meanwhile or cut from the delivery: the verdict judged something else (D332)
+      if (given === null) return [];
+      if (candidates.every((k) => deliveredRules.has(`${scope}\u0000${ruleRef(k.ruleId)}`))) return [{ verdict: given, voided: false }];
+      // a judged head was erased meanwhile or cut from the delivery: the verdict judged more than the agent gets
       deps.log.info("coverage-verdict-dropped", { scope, judged: candidates.length });
-      return null;
+      return [{ verdict: given, voided: true }];
     }),
   );
   // §17.11: a first bundle alone over the cap delivers only the note that something is on record (knowledge/read.ts)
   const coverage =
     delivered.length === 0 && bundles.length > 0
       ? "partial"
-      : coverageOf({ scores: delivered.map((b) => b.head.rank.reranker), reranked: cStates.some((c) => c.outcome?.state === "ran"), proactive, verdict }, output.thresholds);
+      : coverageOf({ scores: delivered.map((b) => b.head.rank.reranker), reranked: cStates.some((c) => c.outcome?.state === "ran"), proactive, verdict: verdict?.verdict ?? null, verdictVoided: verdict?.voided ?? false }, output.thresholds);
   return { ...answer, coverage };
 }

@@ -667,7 +667,7 @@ Consequences:
   run of §17.8 shows.
 - Inside `limit` an answer may now hold proposals in front of scored heads: that is the intent of the separation.
 - **Data flow and cost as today:** a `privat` search still sends the query and up to 50 rule statements and its passage
-  texts to TypeSafe AI in the USA, plus the verdict call over 10 statements, booked on the same caps. This is the
+  texts to TypeSafe AI in the USA, plus the verdict call over at most 10 delivered statements (§17.10), booked on the same caps. This is the
   existing release of `privat` for stage c (`reranker: true`, `typesafe` allowed); nothing new leaves, nothing less.
 - Scopes without the key (default `"reranker"`) run today's code path unchanged.
 - The two effects of #592 that blocked the rollout (hq `rollout-0.5.4.md`, „Sperre“) disappear; that note and the
@@ -714,7 +714,7 @@ Consequences:
 | `src/search/rerank/stage-c.ts` | `RerankScope.search_order?`; `orderOf(scope)`, absent = `"reranker"`. `readiness`, `run`, `cover`, `ask` as on `main`: the search switch of #592 is gone. |
 | `src/search/search.ts`, `RerankSearchStage` | `orderOf?(scope)` |
 | `src/search/search.ts`, `runStageC` | as on `main` |
-| `src/search/search.ts`, assembly (`perScope`, ~750) | per scope `reference = mergeHeads(scopeHeads(…), passageHeads(…), reranked !== null)` as today; `shown = inPoolOrder(reference, …)` when `orderOf(scope) === "pool"` and c ran, else `reference`; per-scope `limit` and `interleave` for both; `coverageOf.scores` from the reference heads (§17.3) |
+| `src/search/search.ts`, assembly (`perScope`, ~750) | per scope `heads = mergeHeads(scopeHeads(…), passageHeads(…), reranked !== null)` as today; `inPoolOrder(heads, …)` when `orderOf(scope) === "pool"` and c ran; then per-scope `limit` and `interleave`; `coverageOf.scores` from the delivered bundles (§17.10) |
 | new pure `inPoolOrder(heads, candidates, pool)` in `search.ts` | rules by index in `candidates`, passages by index in `pool.heads`, interleaved by position; same heads in, same heads out |
 | docs | §7, §8, §9 of this file (drop `search disabled for this scope`), `docs/configuration.md`, `docs/guide/configuration-reference.md`, `CHANGELOG.md` |
 
@@ -734,10 +734,10 @@ Written against the head of #592 first (red there: unknown key, or c off), then 
 | T3 | proactive: all below `threshold_proactive` → empty, `below-reranker-threshold` in both; one above → the same non-empty set | same |
 | T4 | Q10: purpose message, nothing kept → same heads, `weak`, `partial` in both | same |
 | T5 | without the key and with `"reranker"`: answer, `abstained`, `stages` and the `search_log` row equal to `main`; the existing suites green unchanged | `stage-c.test.ts`; the suites `search.test.ts`, `stages-bc.test.ts` unchanged |
-| T6 | a search over a `"pool"` and a `"reranker"` scope: c runs for both in one pass, one request per scope (§7), each scope in its own order, interleaved by position; coverage at `limit` 1 and 3 as for two `"reranker"` scopes | `stage-c.test.ts` |
+| T6 | a search over a `"pool"` and a `"reranker"` scope: c runs for both in one pass, one request per scope (§7), each scope in its own order, interleaved by position; coverage from the delivered bundles at `limit` 1 and 2 (T2x of §17.10) | `stage-c.test.ts` |
 | T7 | passages in a `"pool"` scope: the heads of today, interleaved by position as without c | `test/search/passage-answer.test.ts` |
 | T8 | config: default `"reranker"`, refuses another value and `rerank_search`, accepts `jev_uses` with `reranker: true` and `"pool"` | `test/config/file.test.ts` |
-| T9 | a `"pool"` scope sends the same JEV request body and the same verdict call as a `"reranker"` scope (recording fake client) | `stage-c.test.ts` |
+| T9 | a `"pool"` scope sends the same JEV request body as a `"reranker"` scope (recording fake client); its verdict call holds the delivered scored heads in delivered order (TV1 of §17.10) | `stage-c.test.ts` |
 | T10 | a head erased between the stages: a `"pool"` answer emptied by it claims `none` (TR2); with heads left, coverage and abstention equal in both orders; an erased scored head adds no score (S3) | `stage-c.test.ts` |
 
 ### 17.8 Proof on the real cases (`eval:nutzen`)
@@ -789,7 +789,9 @@ delivered, not fed by what is not, and it only lowers.
    (`coverageAsk(query, statements)`), only the list differs; the statements are a subset of what stage c of the same
    search already sent, so nothing new leaves. Still in parallel with `runCheck` (latency as today). After the bundles
    and the cut: if a judged head is not delivered (F3, F4), the verdict counts as not given, as a failed call does today
-   (D332), with a log line without content. Several scopes: the best verdict, as today. Cost: never more calls than
+   (D332), with a log line without content. Built with a ceiling instead (S4, R7, 19.12.2026): voiding must not raise the
+   claim, and fewer heads never answer more, so such a verdict still lowers: its ceiling is the lower of what it says
+   and `partial` (0.1 → `none`, 0.3 and 0.9 → `partial`). A failed call stays not given, as in D332. Several scopes: the best verdict, as today. Cost: never more calls than
    today, fewer statements when `limit` or the cut keeps fewer heads, no call where no scored rule head is delivered.
    Passages stay out of the verdict: J1's bounds (`COVERAGE_NONE_BELOW`, `COVERAGE_PARTIAL_BELOW`) were measured on rule
    statements, and adding passages is a re-measure.
