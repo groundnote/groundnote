@@ -15,8 +15,8 @@ export const COVERAGE_PARTIAL_BELOW = 0.5;
 
 export interface CoverageFacts {
   /**
-   * Stage c scores of the heads of the answer, or for a scope with `search_order: "pool"` of the heads c's order would
-   * show there (stages-b-c.md §17.3); null where a head was not sent (a proposal). Empty when the answer is.
+   * Stage c scores of the heads the agent receives (stages-b-c.md §17.10: after `limit`, redactions and the delivery
+   * cut, in every order); null where a head was not sent (a proposal).
    */
   scores: readonly (number | null)[];
   /** Stage c ran for the search, so a score can vouch for relevance at all. */

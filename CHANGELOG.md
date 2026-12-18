@@ -12,9 +12,17 @@ All notable changes to this project are documented here. The format follows
   `scopes[].search_order: "pool"` (default `"reranker"`). Stage c runs there as before, with the same request, the same
   thresholds (`threshold`, `threshold_proactive`), the Q10 weak head, the abstention `below-reranker-threshold` and the
   coverage verdict; only the heads it keeps stand in the order a and b gave them, entries and passages in turn, instead
-  of by score with proposals last. `coverage` and the proactive decision are the same as with `"reranker"`, where
-  stage c keeps putting every head it scored before every proposal (stages-b-c.md §17). Roll out the image before the configuration:
+  of by score with proposals last. The proactive decision is the same as with `"reranker"`, where stage c keeps putting
+  every head it scored before every proposal; `coverage` reads the delivered bundles, see below (stages-b-c.md §17). Roll out the image before the configuration:
   the scope schema is strict, so an older image refuses the key and does not start.
+
+### Changed
+
+- `coverage` and the JEV verdict are assessed on what the agent receives: the scores of the delivered bundles after
+  `limit`, redactions and, over MCP, the size cap, in every `search_order`; the verdict judges the delivered scored rule
+  heads in delivered order (at most ten, no call without one) and counts as not given when a judged head is not
+  delivered in the end. An MCP answer whose first bundle alone exceeds the cap claims `partial`. Before, both read
+  stage c's first ten kept heads, whatever `limit`, the order or the cap let through (stages-b-c.md §17.10).
 
 ## [0.5.3] - 2026-12-15
 

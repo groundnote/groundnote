@@ -184,6 +184,14 @@ export function largestFitting<T>(lo: number, hi: number, render: (x: number) =>
 }
 
 /**
+ * The answer `search_rules` sends for `detail`, within `maxChars`. `search()` counts its bundles through
+ * `SearchDeps.delivered` before it assesses coverage, so the count and the answer come from this one function.
+ */
+export function cappedAnswer(full: SearchResponse, detail: "compact" | "full", size: (value: CompactSearchResponse | FullSearchAnswer) => number, maxChars: number = SEARCH_COMPACT_MAX_CHARS): CompactSearchResponse | FullSearchAnswer {
+  return detail === "full" ? cappedFull(full, size, maxChars) : compactResponse(full, size, maxChars);
+}
+
+/**
  * The full answer within `maxChars`: whole bundles are dropped from the end and counted in
  * `truncated.omitted`. A first bundle over the cap alone leaves none; `read_rule` reads it.
  */

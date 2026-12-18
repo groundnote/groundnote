@@ -652,16 +652,13 @@ them, rules by their position in `result.candidates`, passages by their position
 interleaved by position as in an answer without c (`mergeHeads(…, false)`). The weak head of Q10 keeps its flag at its
 pool position.
 
-`coverageOf` reads `scores` from the **reference list**: the heads the reranker order would show, built by today's
-`scopeHeads` and `mergeHeads(…, true)`, cut by the same per-scope `limit`, `interleave` and `stands`, and dropping a
-passage whose bundle cannot be built as `buildPassageBundle` does (`passage-bundle.ts:97`). For a scope in reranker
-order the reference list is the shown list, so its coverage comes from the same heads as today.
+~~`coverageOf` reads `scores` from a reference list in c's order.~~ Replaced by §17.10 (operator, 18.12.2026):
+coverage and the JEV verdict read the bundles the agent receives, in every order.
 
 Consequences:
 
-- **Coverage** equals today's for every search: same function on the same input. One exception: when every shown head
-  of a `"pool"` scope up to `limit` is erased or replaced between the stages, the answer is empty and claims `none`,
-  even where a head of the reference list still stands; an empty answer claims nothing.
+- **Coverage** comes from the delivered bundles (§17.10), so at a small `limit` a `"pool"` answer that delivers a
+  proposal first claims less than c's order would: deliberately, it says what the agent gets.
 - **Proactive** decision equals today's: the set before `limit` is today's set, so an empty answer stays empty and
   `threshold_proactive` holds. Abstention, its reason and `best_coverage` stay as well.
 - **Rank 1 is not certainly the measured a+b rank 1.** It differs where the a+b first head is a confirmed or superseded
@@ -733,7 +730,7 @@ Written against the head of #592 first (red there: unknown key, or c off), then 
 | # | Proves | Where |
 |---|---|---|
 | T1 | `"pool"` answers `P1, C2, C3` with the same `rank.reranker` per head as `"reranker"` | `test/search/rerank/stage-c.test.ts`, replaces #592's block at `:552`–`:598` |
-| T2 | `coverage` equal in both modes over {conversation, proactive} × verdict {none, 0.1, 0.4, 0.9} × `limit` {1, 3}; `limit` 1 is the case a naive reorder breaks | same |
+| T2 | replaced by T2′ of §17.10: coverage from the delivered bundles, not equal across the orders | same |
 | T3 | proactive: all below `threshold_proactive` → empty, `below-reranker-threshold` in both; one above → the same non-empty set | same |
 | T4 | Q10: purpose message, nothing kept → same heads, `weak`, `partial` in both | same |
 | T5 | without the key and with `"reranker"`: answer, `abstained`, `stages` and the `search_log` row equal to `main`; the existing suites green unchanged | `stage-c.test.ts`; the suites `search.test.ts`, `stages-bc.test.ts` unchanged |
@@ -741,7 +738,7 @@ Written against the head of #592 first (red there: unknown key, or c off), then 
 | T7 | passages in a `"pool"` scope: the heads of today, interleaved by position as without c | `test/search/passage-answer.test.ts` |
 | T8 | config: default `"reranker"`, refuses another value and `rerank_search`, accepts `jev_uses` with `reranker: true` and `"pool"` | `test/config/file.test.ts` |
 | T9 | a `"pool"` scope sends the same JEV request body and the same verdict call as a `"reranker"` scope (recording fake client) | `stage-c.test.ts` |
-| T10 | a head erased between the stages: a `"pool"` answer emptied by it claims `none`; with heads left, coverage and abstention equal in both orders; an erased scored head adds no score (S3) | `stage-c.test.ts` |
+| T10 | a head erased between the stages: a `"pool"` answer emptied by it claims `none` (TR2); with heads left, coverage and abstention equal in both orders; an erased scored head adds no score (S3) | `stage-c.test.ts` |
 
 ### 17.8 Proof on the real cases (`eval:nutzen`)
 
@@ -761,3 +758,88 @@ Written against the head of #592 first (red there: unknown key, or c off), then 
 1. If the run shows that c's filter drops right a+b rank-1 heads (rank 1 worse than 5/28 in `privat`): accept that
    gap and keep the proactive behaviour of today (§17.3), or show every a+b head (option B), which changes the proactive
    decision and abstention? Proposed: decide on the numbers; until then §17.3, because it changes nothing but order.
+
+### 17.10 Coverage from what is delivered (built 2026-12-18, operator decision option A, hq#2090)
+
+Operator, 18.12.2026: coverage is assessed on the information actually delivered to the agent, for every hit limit and
+for searches over several scopes; this includes R2 and the separate JEV verdict. An unconfirmed proposal may still be
+shown and used as such, with its status clearly visible. This replaces the reference list of §17.3.
+
+**Findings on head 4d566109:**
+
+| # | Where | What reaches coverage without reaching the agent |
+|---|---|---|
+| F1 | `search.ts:785`–`:790`, `:805`, `:876` | in a `"pool"` scope `scores` come from the reference list in c's order, not from the bundles; at `limit` 1 a proposal is delivered and `covered` comes from a head the agent never gets |
+| F2 | `search.ts:794`–`:798` | the verdict judges `c.candidates.slice(0, COVERAGE_CANDIDATES)`: up to 10 kept rule heads by score, however few of them `limit` (default 10, minimum 1, `schemas.ts:26`), the per-scope cut, `interleave` across scopes, the pool order or passages in front let through |
+| F3 | `search.ts:800` against `:803` | the verdict runs during the check wait, before `chosen = picked.filter(stands)`: a head erased meanwhile was judged and is not delivered |
+| F4 | `compact.ts:143`, `:191`; `mcp/tools/search-rules.ts:50` | the MCP cap (`SEARCH_COMPACT_MAX_CHARS`) drops bundles from the end and passes `full.coverage` on unchanged; in pool order the dropped end can hold the only head at the threshold, and with `detail: "full"` a first bundle alone over the cap leaves none (`compact.ts:188`) while coverage still says `covered` |
+
+The verdict sees no proposal and no passage (`stage-c.ts:292`, rule heads only): it is blind to part of what is
+delivered, not fed by what is not, and it only lowers.
+
+**Decision (built):**
+
+1. **Scores, for every order.** `coverageOf.scores` = `rank.reranker` of the delivered bundles, after `limit`,
+   `interleave`, `stands` and the delivery cut (4). In c's order this is today's code (`bundles.map(…)`); in `"pool"` the
+   reference list goes (`reference`, `referenced`, `referenceScores`), and with it R4 (the same `stands` moment for the
+   reference) and the guard of R2 (`bundles.length === 0 ? []`): an empty answer has no scores, and `coverageOf` answers
+   `none` by its first line. R2's test stays as a regression test. `inPoolOrder` stays.
+2. **Verdict over delivered heads.** Candidates per scope: the scored rule heads of `picked` in delivered order, at most
+   `COVERAGE_CANDIDATES`; no call when a scope delivers none. Same question and request form to TypeSafe
+   (`coverageAsk(query, statements)`), only the list differs; the statements are a subset of what stage c of the same
+   search already sent, so nothing new leaves. Still in parallel with `runCheck` (latency as today). After the bundles
+   and the cut: if a judged head is not delivered (F3, F4), the verdict counts as not given, as a failed call does today
+   (D332), with a log line without content. Several scopes: the best verdict, as today. Cost: never more calls than
+   today, fewer statements when `limit` or the cut keeps fewer heads, no call where no scored rule head is delivered.
+   Passages stay out of the verdict: J1's bounds (`COVERAGE_NONE_BELOW`, `COVERAGE_PARTIAL_BELOW`) were measured on rule
+   statements, and adding passages is a re-measure.
+3. **Status.** Unchanged and sufficient: every rule head carries `status` in the full form (`schemas.ts:128`) and the
+   compact one (`schemas.ts:310`); the line opens with „Unconfirmed“ and says „proposed … ago, not confirmed“
+   (`line.ts:43`–`:51`, `:69`–`:70`). A proposal never has `rank.reranker`, so alone it claims at most `partial` (D331).
+   In pool order a proposal can be rank 1; the test pins its status there.
+4. **Delivery cut in `search()`.** New optional port `SearchDeps.delivered?: (bundles: readonly Bundle[]) => number`
+   (bundles the caller delivers; absent = all, as for HTTP). The MCP tool passes the count `compactResponse` or
+   `cappedFull` would keep for `answerChars`, and passes the same count to the renderer, so coverage and verdict are
+   assessed on the bundles the agent receives. `SearchResponse` keeps its schema; no wire change.
+   Built with the port taking the whole provisional answer (`(answer: SearchResponse) => number`) instead of the
+   bundles alone: the size cap measures the whole answer (stages, query, `live`), so the bundles alone cannot give the
+   count. The provisional answer carries `coverage: "partial"`, the longest word, so the final answer never fits fewer
+   bundles than counted; the tool counts and renders with one function, `cappedAnswer` in `compact.ts`.
+
+**Consequences for scopes in c's order** (deliberate, „grundsätzlich“; not byte-equal in every case):
+
+- Equal to `main` when one scope is searched, `limit` ≥ 10, no passage stands among the first ten heads and the MCP cap
+  drops nothing: then the delivered scored rule heads are c's first ten.
+- Different, on purpose: the verdict judges fewer heads when `limit` < 10, passages take places, several scopes share
+  `limit` or a head is erased during the wait; MCP answers whose cap drops bundles assess the kept ones only.
+- Proactive decision and abstention stay as in §17.3: they depend on the set, not on coverage; no consumer decides on
+  `coverage` (only `approval/knowledge/parts.ts:186` shows it).
+
+**Tests (red on 4d566109, then green; all in `test/search/rerank/stage-c.test.ts`):**
+
+| # | Proves |
+|---|---|
+| T2′ | fixture §17.7, `"pool"`: `limit` 1 delivers `P1` → `partial`; `limit` 3 (`P1, C2, C3`) → `covered`; proactive `limit` 2 (`P1, C2` at 0.6) → `covered`; c's order `limit` 1 (`C3`) → `covered` as today |
+| T2x | scope A `"pool"` (`P1` first), scope B c's order (`C` 0.9 first): `limit` 1 delivers `A.P1` → `partial`; `limit` 2 → `covered` |
+| TR2 | a `"pool"` answer emptied by erasure → `none` without the guard (R2 test kept) |
+| TV1 | recording asker: c's order, 5 kept, `limit` 2 → the verdict request holds 2 statements; `"pool"`, `limit` 3 → `C2, C3` in delivered order, never `P1` |
+| TV2 | `"pool"`, `limit` 1 (`P1` only) → no verdict call, no usage booked |
+| TV3 | a judged head erased during the check wait → verdict not given, coverage from scores alone, log line without content |
+| TV4 | two scopes: one verdict per scope over its delivered heads, the best counts |
+| TM1 | MCP compact cap dropping the only head at the threshold → coverage from the kept bundles; a dropped judged head → verdict not given; first bundle alone over the cap → the answer of question 2 in §17.11 |
+| TS1 | `"pool"` with a proposal at rank 1: full and compact head `status: "proposed"`, line starts with „Unconfirmed“ |
+| T5′ | c's order, one scope, `limit` 10, no passages, no cap: answer and `search_log` row equal to `main` |
+
+**Files:** `src/search/search.ts` (assembly, `kept`, verdict check after the cut, port), `src/search/compact.ts`
+(count function shared by the port and the renderer), `src/mcp/tools/search-rules.ts` (passes the port),
+`src/knowledge/coverage.ts` (comment of `CoverageFacts.scores`: delivered bundles), tests above; docs §17.3, §17.7,
+`docs/memory/output.md` D331 and D332 (verdict over delivered heads), `CHANGELOG.md`. `stage-c.ts` unchanged.
+
+### 17.11 Questions for the operator (addendum)
+
+2. An MCP answer with `detail: "full"` whose first bundle alone exceeds the cap delivers no head, only `truncated.omitted` and the hint to
+   `read_rule`. Assessed on that, coverage is `none`, and agents are told to say that nothing is on record, which is
+   false. Proposed: `partial` there, as the delivered truncation note says something is on record (precedent:
+   `knowledge/read.ts:98` lowers a truncated page to `partial`).
+   **Decided (operator, 18.12.2026): `partial`** when the MCP cap already cuts the first bundle, after the precedent of
+   `knowledge/read.ts:98`. Built in `search()`: no bundle delivered while the answer holds one → `partial`.

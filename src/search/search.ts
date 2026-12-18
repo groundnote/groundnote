@@ -127,6 +127,11 @@ export interface SearchDeps {
   /** Errors of stages b and c that end in `failed: internal error` (class and code only). */
   log: Logger;
   output?: SearchOutput;
+  /**
+   * How many bundles of the answer the caller delivers, from the front (stages-b-c.md §17.10): the MCP tool's size cap.
+   * Coverage and the JEV verdict are assessed on those only. Absent: all, as for HTTP.
+   */
+  delivered?: (answer: SearchResponse) => number;
 }
 
 export type Channel = "mcp" | "api" | "approval" | "proactive" | "task";
@@ -546,14 +551,14 @@ async function runStageC(
  * keeps, with a time limit of its own. Several scopes: the best verdict, as any of them can answer.
  * Absent on a failure, which leaves the score's claim as it is.
  */
-async function coverageVerdict(deps: SearchDeps, monotonic: () => number, request: SearchRequest, caller: SearchCaller, kept: readonly { scope: string; db: Db; candidates: readonly Candidate[] }[]): Promise<number | null> {
+async function coverageVerdict(deps: SearchDeps, monotonic: () => number, request: SearchRequest, caller: SearchCaller, kept: readonly { scope: string; db: Db; candidates: readonly Candidate[] }[]): Promise<(number | null)[]> {
   const stageC = deps.stages.c;
-  if (stageC?.cover === undefined) return null;
+  if (stageC?.cover === undefined) return kept.map(() => null);
   const query = stageQuery(request, caller.channel);
   const controller = new AbortController();
   const deadline = monotonic() + stageC.timeoutMs;
   try {
-    const verdicts = await Promise.all(
+    return await Promise.all(
       kept.map(async ({ scope, db, candidates }) => {
         try {
           return (await stageC.cover?.({ query, grantId: caller.grantId, scope, db, candidates, deadline, signal: controller.signal })) ?? null;
@@ -563,11 +568,15 @@ async function coverageVerdict(deps: SearchDeps, monotonic: () => number, reques
         }
       }),
     );
-    const given = verdicts.filter((verdict) => verdict !== null);
-    return given.length === 0 ? null : Math.max(...given);
   } finally {
     controller.abort();
   }
+}
+
+/** The best verdict given in any scope (D332); null when none was. */
+function bestVerdict(verdicts: readonly (number | null)[]): number | null {
+  const given = verdicts.filter((verdict) => verdict !== null);
+  return given.length === 0 ? null : Math.max(...given);
 }
 
 /** The key of a passage head within one answer: one head per page and scope. */
@@ -757,19 +766,18 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const cStates = await runStageC(deps, monotonic, request, caller, results);
 
   const finishing = performance.now();
-  // `reference`: the heads in stage c's order. A scope with `search_order: "pool"` shows the same heads in a+b
-  // order, but coverage keeps reading the reference, so it and the proactive decision stay as in c's order (§17.3).
-  const perScope: { shown: ScopedHit[]; reference: ScopedHit[] | null }[] = results.map(({ scope, db, result, passages }, i) => {
+  const perScope: ScopedHit[][] = results.map(({ scope, db, result, passages }, i) => {
     const c = cStates[i]?.outcome;
     const reranked = c?.state === "ran" ? c.candidates : null;
     const keepWeak = request.purpose === "message" && c?.state === "ran" && c.reason === null && c.candidates.length === 0;
     const rules = scopeHeads(result.candidates, reranked, settings.minCoverage, keepWeak);
     const pieces = passageHeads(passages, c?.state === "ran" ? (c.passages ?? []) : undefined, cStates[i]?.withheld ?? new Set(), settings.minCoverage);
-    const reference = mergeHeads(rules, pieces, reranked !== null);
-    const pool = reranked !== null && deps.stages.c?.orderOf?.(scope) === "pool";
-    const scoped = (heads: readonly ScopeHead[]): ScopedHit[] =>
-      heads.slice(0, request.limit).map((h): ScopedHit => ("hit" in h ? { scope, db, hit: h.hit } : { scope, db, passage: h.passage, others: passages.others.get(h.passage.hit.sourceId) ?? [] }));
-    return pool ? { shown: scoped(inPoolOrder(reference, result.candidates, passages)), reference: scoped(reference) } : { shown: scoped(reference), reference: null };
+    const heads = mergeHeads(rules, pieces, reranked !== null);
+    // §17.3: a scope with `search_order: "pool"` shows the same heads in a+b order
+    const ordered = reranked !== null && deps.stages.c?.orderOf?.(scope) === "pool" ? inPoolOrder(heads, result.candidates, passages) : heads;
+    return ordered
+      .slice(0, request.limit)
+      .map((h): ScopedHit => ("hit" in h ? { scope, db, hit: h.hit } : { scope, db, passage: h.passage, others: passages.others.get(h.passage.hit.sourceId) ?? [] }));
   });
   const scores = results.flatMap(({ result, passages }) => [result.best, passages.best].filter((best) => best !== null));
   const bestCandidate = scores.length === 0 ? null : Math.max(...scores);
@@ -779,30 +787,29 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const stands = (h: ScopedHit): boolean =>
     "hit" in h ? tombstoneOf(h.db, ruleRef(h.hit.row.rule_id)) === undefined : tombstoneOf(h.db, sourceRef(h.passage.hit.sourceId)) === undefined && passageStands(h.db, h.passage.hit);
   const picked = interleave(
-    perScope.map(({ shown }) => shown.filter(stands)),
+    perScope.map((hits) => hits.filter(stands)),
     request.limit,
   );
-  const referenced = perScope.every(({ reference }) => reference === null)
-    ? null
-    : interleave(
-        perScope.map(({ shown, reference }) => (reference ?? shown).filter(stands)),
-        request.limit,
-      );
   const proactive = stageQuery(request, caller.channel).proactive;
   const output = deps.output ?? NO_OUTPUT;
-  // The coverage verdict reads what stage c kept, not the bundles: it runs while the passage heads are checked.
+  // §17.10: the verdict judges the scored rule heads the agent is to receive, in delivered order, while the passage
+  // heads are checked; it counts only if every judged head is delivered in the end. Proposals and passages carry no
+  // score, so they stay out, as before.
   const kept = results.flatMap(({ scope, db }, i) => {
     const c = cStates[i]?.outcome;
-    const candidates = c?.state === "ran" ? c.candidates.slice(0, COVERAGE_CANDIDATES) : [];
+    if (c?.state !== "ran") return [];
+    const scored = new Map(c.candidates.map((k) => [k.seq, k]));
+    const candidates = picked
+      .flatMap((h) => (h.scope === scope && "hit" in h && h.hit.rankReranker !== null ? [scored.get(h.hit.row.seq)] : []))
+      .filter((k): k is Candidate => k !== undefined)
+      .slice(0, COVERAGE_CANDIDATES);
     return candidates.length === 0 ? [] : [{ scope, db, candidates }];
   });
   const waited = performance.now();
-  const [verdict, checked] = await Promise.all([coverageVerdict(deps, monotonic, request, caller, kept), runCheck(output, monotonic, scopes, picked, caller, proactive)]);
+  const [verdicts, checked] = await Promise.all([coverageVerdict(deps, monotonic, request, caller, kept), runCheck(output, monotonic, scopes, picked, caller, proactive)]);
   const waiting = performance.now() - waited;
   // A redaction may also have committed while the check waited.
   const chosen = picked.filter(stands);
-  // the scores of the heads c's order would show, read at the same moment as the bundles (§17.3)
-  const referenceScores = referenced?.filter(stands).map((h) => ("hit" in h ? h.hit.rankReranker : h.passage.rankReranker)) ?? null;
   const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
   // Relevance alone orders the bundles; trust only marks them (architecture.md §17.2 "Order", E-051).
   const bundleOf = (h: ScopedHit): Bundle | null => {
@@ -870,15 +877,24 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const belowThreshold = cStates.some((c) => c.outcome?.state === "ran" && c.outcome.reason === null);
   const abstained = abstention(bundles.length, bestCandidate, settings.minCoverage, belowThreshold);
   const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.flatMap((b) => (b.head.scope !== scope || isPassageHead(b.head) ? [] : b.head.entities.map((e) => e.ref))))));
-  const coverage = coverageOf(
-    {
-      // an empty answer claims nothing, even where a head of c's order still stands (§17.3)
-      scores: bundles.length === 0 ? [] : (referenceScores ?? bundles.map((b) => b.head.rank.reranker)),
-      reranked: cStates.some((c) => c.outcome?.state === "ran"),
-      proactive,
-      verdict,
-    },
-    output.thresholds,
+  const answer: SearchResponse = { coverage: "partial", not_connected: output.notConnected(scopes), live: live.flat(), search_id: searchId, scopes, stages, query, bundles, abstained };
+  // §17.10: coverage is assessed on what the agent receives. The caller measures the answer with the longest coverage
+  // word, so the final one never delivers fewer bundles than counted here.
+  const delivered = bundles.slice(0, Math.max(0, Math.min(bundles.length, deps.delivered?.(answer) ?? bundles.length)));
+  const deliveredRules = new Set(delivered.flatMap((b) => (isPassageHead(b.head) ? [] : [`${b.head.scope}\u0000${b.head.ref.split("@")[0] ?? ""}`])));
+  const verdict = bestVerdict(
+    kept.map(({ scope, candidates }, i) => {
+      const given = verdicts[i] ?? null;
+      if (given === null || candidates.every((k) => deliveredRules.has(`${scope}\u0000${ruleRef(k.ruleId)}`))) return given;
+      // a judged head was erased meanwhile or cut from the delivery: the verdict judged something else (D332)
+      deps.log.info("coverage-verdict-dropped", { scope, judged: candidates.length });
+      return null;
+    }),
   );
-  return { coverage, not_connected: output.notConnected(scopes), live: live.flat(), search_id: searchId, scopes, stages, query, bundles, abstained };
+  // §17.11: a first bundle alone over the cap delivers only the note that something is on record (knowledge/read.ts)
+  const coverage =
+    delivered.length === 0 && bundles.length > 0
+      ? "partial"
+      : coverageOf({ scores: delivered.map((b) => b.head.rank.reranker), reranked: cStates.some((c) => c.outcome?.state === "ran"), proactive, verdict }, output.thresholds);
+  return { ...answer, coverage };
 }
