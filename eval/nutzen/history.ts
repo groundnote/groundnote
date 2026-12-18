@@ -22,11 +22,32 @@ export const Fraction = z.object({ numerator: Int, denominator: Int }).strict();
 const Metrics = z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict();
 const MetricsV2 = Metrics.extend({ default_top1: Fraction, default_top5: Fraction }).strict();
 const ArtNumbers = z.object({ top1: Fraction, top5: Fraction }).strict();
-/** `a`: lexical only, as production runs; `ab`: with an embedding model, for a comparison run. */
-export const Stages = z.enum(["a", "ab"]);
+/**
+ * `a`: lexical only, as production runs; `ab`: with an embedding model, for a comparison run; `abc`: with the JEV
+ * reranker as well, an explicit comparison of JEV models (V-29).
+ */
+export const Stages = z.enum(["a", "ab", "abc"]);
 export type Stages = z.infer<typeof Stages>;
 /** The model of stage b; null with stages `a`. */
 const ModelName = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,79}$/).nullable();
+/** The JEV model of stage c; null with stages `a` and `ab`, and in every line written before stage c could run. */
+const JevModelName = z.string().regex(/^jev-[a-z0-9.-]{1,40}$/).nullable().default(null);
+/** Per scope and run with stage c, both passes together: what JEV cost and how stage c ended, counts only. */
+const JevNumbers = z
+  .object({
+    calls: Int,
+    unmetered_calls: Int,
+    /** As the provider reported them; an unmetered request adds nothing here. */
+    input_tokens: Int,
+    output_tokens: Int,
+    /** Booked against the cap: reported tokens, the body ceiling where a request reported nothing. */
+    usd: z.number().min(0),
+    /** Searches per stage c state (`ran`, or state and reason), as eval/semantic tallies them. */
+    stage_c: z.record(z.string().max(200), Int),
+    /** Cases the two passes ranked differently; a network model may, so this is a number, not `unstable`. */
+    rank_differs: Int,
+  })
+  .strict();
 
 const Common = {
   at: Instant,
@@ -37,6 +58,7 @@ const Common = {
   frozen_sha256: Sha256,
   stages: Stages,
   model: ModelName,
+  jev_model: JevModelName,
   cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
   verdict: z.enum(["ok", "drift", "loud", "no-baseline", "unstable"]),
   /** Case ids that lost or won a top-5 hit against the baseline: where to look, without content. */
@@ -73,6 +95,7 @@ export const HistoryLineV2 = z
         /** Person verdicts on the unconfirmed heads of the previous line of the scope, read from this run's copy. */
         unconfirmed_wrong: Fraction,
         unconfirmed_unjudged: Int,
+        jev: JevNumbers.optional(),
       })
       .strict(),
     /** The unconfirmed or disputed top-5 heads of the default request: ids only, never text (SCHNITT §1). */
@@ -95,6 +118,7 @@ const BaselineCommon = {
   frozen_sha256: Sha256,
   stages: Stages,
   model: ModelName,
+  jev_model: JevModelName,
   top5_hits: z.array(UseCaseId),
 };
 
@@ -170,8 +194,8 @@ export function readBaseline(scopeDir: string, scope: string): Baseline | null {
 
 /** The baseline of a history line; a line before V5 gives a baseline without the default request and the verdicts. */
 export function baselineOf(line: HistoryLine, setAt: Date): Baseline {
-  const { scope, at, cases_sha256, frozen_sha256, stages, model, top5_hits } = line;
-  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, frozen_sha256, stages, model, top5_hits };
+  const { scope, at, cases_sha256, frozen_sha256, stages, model, jev_model, top5_hits } = line;
+  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, frozen_sha256, stages, model, jev_model, top5_hits };
   return line.v === 1 ? { v: 1, ...common, metrics: line.metrics } : { v: 2, ...common, metrics: line.metrics, unconfirmed_wrong: line.reported.unconfirmed_wrong };
 }
 

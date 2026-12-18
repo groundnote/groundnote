@@ -12,7 +12,8 @@ Two stages share one measuring core:
 - **Stage 1 (now)**: local, on the Mac mini, weekly. Cases and a frozen copy of a real scope file live
   below `~/.groundnote-eval/nutzen/` (mode 700). The real `search()` runs with stage a only, as the server
   instance does (§7.8); a comparison run may add stage b with an allowed model (§7.9). Code of the current
-  `main`. Stage c (JEV, network) never runs.
+  `main`. Stage c (JEV, network) never runs in the weekly watch; only the explicit comparison run
+  `--stages abc` takes it (§7.10).
 - **Stage 2**: the same core as `groundnote eval nutzen` on the server instance, with the stages the
   instance has configured, output numbers only, read by a new verb `groundnote-lesen nutzen <bereich>` in
   the hq repository.
@@ -218,11 +219,14 @@ are (`vectors_missing` says how many are absent).
    directory: migrations of the current `main`, `rehashOnOpen`, passage index; config from
    `parseConfig` with `search.semantic` off (stage a, as production) or, for `--stages ab --model <id>`, on with
    that model from `~/.groundnote-eval/models`; the scope `providers_allowed: ["local"]`, `reranker: false`,
-   `search.reranker.enabled: false`;
+   `search.reranker.enabled: false`. Only `--stages abc --model <id> [--jev-model <jev>]` (§7.10) sets the scope as a
+   server scope with `reranker: true` (`providers_allowed: ["local", "typesafe"]`, every reranker value the server's
+   default, `monthly_cap_usd` the run's cap of `--max-usd`);
 4. with stage b only: `catchUpVectors` until no current version misses a vector (failed batch:
    `vectors-incomplete`, 69);
 5. `measureUse` twice; differing ranked refs end the run `unstable` (3), because the tolerance below
-   rests on a deterministic measure;
+   rests on a deterministic measure. With stage c a network model scores: differing passes are counted as
+   `rank_differs` and the run keeps its verdict;
 6. compare with `baseline.json` (§3.2), append one line to `verlauf.jsonl`, print one numbers line per
    scope, remove the run directory; at the end one summary line per scope for an Orca comment
    (`acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10`, invented numbers).
@@ -256,7 +260,8 @@ more lost cases. So the tolerance is counted in cases:
 
 One case is about 3 points at 30 cases; a single flip can come from a float tie in the embedder, two
 cannot be explained that way. Exit codes: 0 ok, 1 loud, 2 no valid baseline, 3 unstable, 64 usage,
-65 case file invalid, 69 frozen copy, model, stage b or vectors missing. The weekly automation on the mini
+65 case file invalid, 69 frozen copy, model, stage b or vectors missing (with stage c also: key missing, cost cap,
+another JEV model in an answer). The weekly automation on the mini
 (separate) turns exit 1, 2 and 3 into a loud message.
 
 History line (one per scope and run, numbers, hashes and case ids only; from V5 `v: 2` with the six metrics, the
@@ -366,8 +371,9 @@ before it is read.
   content; the stage 2 answer names none.
 - Logger of the stage 1 run: counts warn/error events by name, prints no fields.
 - No external model on real data: config with `reranker` off and `providers_allowed: ["local"]`, the
-  runner asserts `stages.c === null` before the first search; the only network use is `model fetch`,
-  which carries no data.
+  probe passes no stage c; the only network use is `model fetch`, which carries no data. The one exception is
+  the explicit comparison run `--stages abc` of §7.10, started by the operator with the key in the environment
+  or the keychain; it sends to TypeSafe what the server's stage c sends (request and statements, no ids).
 - SQLite never opens the source of a freeze: its bytes are copied and only the copy is opened and checked; the
   copy is the only file a freeze writes. Files of stage 1 are written by an exclusive temporary file and a
   rename; `verlauf.jsonl` is checked (regular file, 600, own user) and opened with `O_NOFOLLOW`.
@@ -394,6 +400,17 @@ before it is read.
 9. **No model of Chinese origin** (coordinator, 2026-11-17): a comparison run `--stages ab --model <id>` takes
    only `granite-embedding-311m-multilingual-r2` or `granite-embedding-97m-multilingual-r2`; `bge-m3` (BAAI) and
    Qwen are refused with `model-refused` (exit 64). embeddinggemma is not in the model table yet.
+10. **Stage c only as an explicit comparison of JEV models** (V-29, 2026-12-18): to measure jev-1.14.0 against
+    jev-1.16.0 on real cases, `run --stages abc --model <granite-…> [--jev-model jev-1.14.0|jev-1.16.0]` (default
+    jev-1.14.0, the server's model) adds stage c as the server runs it for a scope with `reranker: true`. Without a
+    key (`TYPESAFE_API_KEY` or keychain item `typesafe-api-key`) nothing runs (`key-missing`, 69); `--jev-model`
+    without `abc` is a usage error (64). A guard over the whole run (`eval/nutzen/jev.ts`) sends no call that could
+    pass the run's cap with its body ceiling (`--max-usd`, default 0.25, at most 0.5 USD; `cost-cap`, 69) and stops at the first answer naming another model
+    (`jev-model-mismatch`, 69). The history line carries `stages: "abc"` and `jev_model`; a baseline is valid only
+    for the same JEV model. Per scope the run adds a `jev` line and `reported.jev`: calls, unmetered calls, input and
+    output tokens as the provider reported them, USD as booked against the cap, the stage c states per search and
+    `rank_differs`, the cases the two passes ranked differently, which ends no run `unstable`; at the end one
+    `jev total` line with the cost of the whole run (reported and booked tokens, USD, cap), also after an error.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)
 

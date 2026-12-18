@@ -27,6 +27,8 @@ export interface UseSearchAnswer {
   heads: readonly UseHead[];
   /** `stages.b.state` of the answer. */
   stageB: string;
+  /** `ran`, or `stages.c.state: reason` of the answer (as eval/semantic tallies it); codes and counts, never content. */
+  stageC: string;
 }
 
 export interface UseSearchPort {
@@ -210,13 +212,21 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
   return { ok: true, numbers: out };
 }
 
-function sameRefs(a: Record<string, string[]>, b: Record<string, string[]>): boolean {
-  const ids = Object.keys(a);
-  if (ids.length !== Object.keys(b).length) return false;
-  return ids.every((id) => JSON.stringify(a[id]) === JSON.stringify(b[id]));
+/** The case ids whose ranked refs differ between `a` and `b`, a case present in only one of them included. */
+function differingRefs(a: Record<string, string[]>, b: Record<string, string[]>): Set<string> {
+  const ids = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return new Set([...ids].filter((id) => JSON.stringify(a[id]) !== JSON.stringify(b[id])));
+}
+
+/**
+ * How many cases two passes ranked differently, with proposals or with the default request. With stage c a network model
+ * scores, so a pass may differ from the other one; the runner reports this count instead of ending `unstable` (V-29).
+ */
+export function rankingDiffs(a: UseNumbers, b: UseNumbers): number {
+  return new Set([...differingRefs(a.ranked, b.ranked), ...differingRefs(a.ranked_default, b.ranked_default)]).size;
 }
 
 /** Whether two passes ranked the same refs for every case, with proposals and with the default request. */
 export function sameRanking(a: UseNumbers, b: UseNumbers): boolean {
-  return sameRefs(a.ranked, b.ranked) && sameRefs(a.ranked_default, b.ranked_default);
+  return rankingDiffs(a, b) === 0;
 }

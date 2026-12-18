@@ -2,7 +2,8 @@
 
 Measures every week whether an agent finds a statement from a mail or a meeting by itself when a fitting
 question or incoming mail arrives: the real `search()` with stage a, as the server runs it (a comparison
-run adds stage b with an allowed model), never stage c, on a frozen copy of a real scope file, on the code
+run adds stage b with an allowed model; only the explicit comparison of JEV models adds stage c, SCHNITT §7.10),
+on a frozen copy of a real scope file, on the code
 of the current checkout. The four metrics count proposed statements; `default_top1` and `default_top5`
 ask an agent's default request, which shows proposals marked unconfirmed and holds some for a person
 (architecture.md §17.2, §17.8). A run keeps the refs of the unconfirmed heads it showed and reads, in the
@@ -20,6 +21,7 @@ file for the ids, texts and expected quotes of the real set.
 pnpm eval:nutzen -- freeze --scope <s> --from <scope file>   # copy a scope file into <s>/frozen.sqlite
 pnpm eval:nutzen -- run [--scope <s>]                         # measure every scope with a cases.json, stage a
 pnpm eval:nutzen -- run --stages ab --model <id>              # comparison run with stage b (granite-… only)
+pnpm eval:nutzen -- run --stages abc --model <id> --jev-model <jev> [--max-usd <n>] [--scope <s>] # stage c (JEV), V-29
 pnpm eval:nutzen -- report [--scope <s>] [--last <n>]         # the history as a table of numbers
 pnpm eval:nutzen -- baseline set --scope <s> [--from-line <n>] # adopt a history line as the baseline
 ```
@@ -27,8 +29,15 @@ pnpm eval:nutzen -- baseline set --scope <s> [--from-line <n>] # adopt a history
 `freeze` refuses a source with WAL content or a rollback journal and a file whose `meta.scope` is
 another scope; SQLite never opens the source. `run` copies the frozen file into a run directory, opens
 it through the instance's wiring (migrations, rehash; with stage b the passage index and a vector catch-up),
-measures twice and compares with the baseline of the same stages and model. bge-m3 and Qwen are refused
-(`model-refused`). `baseline set` is the only way a baseline changes; `--from-line`
+measures twice and compares with the baseline of the same stages, model and JEV model. bge-m3 and Qwen are refused
+(`model-refused`).
+
+`--stages abc` measures stage c as the server runs it for a scope with `reranker: true` (TypeSafe allowed, the
+server's threshold and timeout), with `--jev-model` `jev-1.14.0` (default) or `jev-1.16.0`. It needs the key in
+`TYPESAFE_API_KEY` or the keychain item `typesafe-api-key` and sends to TypeSafe what the server's stage c sends.
+Every call is counted with its body ceiling against the cap of the whole run (`--max-usd`, default 0.25, at most
+0.5 USD); one that could pass it is not sent (`cost-cap`). The last line, `jev total …`, gives the cost of the run:
+tokens as the provider reported them, tokens booked with the ceiling, USD and the cap. An answer naming another model than the one asked stops the run (`jev-model-mismatch`). `baseline set` is the only way a baseline changes; `--from-line`
 is a line number of `verlauf.jsonl`, the default the scope's last line.
 
 ## Files
@@ -46,6 +55,8 @@ The models of a comparison run come from `<evalDir>/models` (`groundnote model f
 ## Output and exit codes
 
 stdout carries one line per scope: verdict, stages, case counts and every number as `numerator/denominator`;
+with stage c a second line `<scope> jev calls=… unmetered_calls=… input_tokens=… output_tokens=… usd=… rank_differs=…
+stage_c={…}` (both passes, tokens as the provider reported them, `stage_c` the stage c state per search);
 at the end one summary line per scope for an Orca comment
 (`acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10`, or `acme fehler <code>`).
 stderr carries errors as a code with a file name or a JSON path, and the count of warn/error events by
@@ -56,10 +67,10 @@ name. Neither ever holds a case text, a quote, a source id or a ref.
 | 0 | every scope ok, or one case off (`drift`, history only) |
 | 1 | loud: two cases fewer at top-1 or top-5, two more false hits, or any unfaithful quote more |
 | 2 | no valid baseline (new cases, new frozen copy, other stages or another model) |
-| 3 | unstable: the two passes ranked different refs |
-| 64 | usage, or a refused model |
+| 3 | unstable: the two passes ranked different refs (not with stage c: there `rank_differs` counts them) |
+| 64 | usage (also `--jev-model` without `--stages abc`), or a refused model |
 | 65 | case file, history or baseline invalid, or a directory or file with the wrong mode or owner |
-| 69 | frozen copy, model, stage b or vectors missing, WAL pending, source of another scope |
+| 69 | frozen copy, model, stage b or vectors missing, WAL pending, source of another scope; with stage c the key missing (`key-missing`), the cap reached (`cost-cap`) or another JEV model answering (`jev-model-mismatch`) |
 | 70 | an unexpected error (its class name only) |
 
 Several scopes: the worst code wins, in the order 70, 69, 65, 3, 1, 2, 0.
