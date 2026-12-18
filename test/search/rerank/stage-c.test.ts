@@ -8,7 +8,7 @@ import { recordUsage } from "../../../src/search/rerank/budget.js";
 import { estimatedInputTokens, jevClient } from "../../../src/search/rerank/jev-client.js";
 import { RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE, RERANK_CANDIDATES, RerankStage, type RerankScope } from "../../../src/search/rerank/stage-c.js";
 import type { SearchRunSettings, SearchStages } from "../../../src/search/search.js";
-import { NOW, type Stores } from "../../support/db.js";
+import { insert, jamieSource, NOW, openStores, tempDir, type Stores } from "../../support/db.js";
 import { addRule, run, searchScopes, SETTINGS } from "../support.js";
 import { API_KEY, answerWith, FakeJev, type Reply } from "./fake-jev.js";
 import { ruleHead } from "../../support/heads.js";
@@ -547,6 +547,52 @@ describe("a scope that keeps stage c from its searches (rerank_search: false)", 
     expect(jev.calls).toHaveLength(2);
     expect(jev.calls[1]?.body).not.toContain("Hooks for the hall are ordered in spring.");
     expect(usageRows(w.stores).map((row) => row.scope)).toEqual(["beta"]);
+  });
+
+  it("claims at most partial coverage for a search of it alone, where a sorting scope claims covered (D331)", async () => {
+    const w = withBeta();
+    const minCoverage = { ...SETTINGS, minCoverage: 0.1 };
+    const off = await run(w.stores, BODY, NOW, minCoverage, stagesWith(w, new FakeJev([SCORED]), ON, SEARCH_OFF));
+    expect(off.bundles).not.toEqual([]);
+    expect(off.abstained).toBeNull();
+    expect(off.coverage).toBe("partial");
+    const sorted = await run(w.stores, BODY, NOW, minCoverage, stagesWith(w, new FakeJev([SCORED])));
+    expect(sorted.coverage).toBe("covered");
+  });
+
+  it("keeps a proactive search of it to the a+b heads, without threshold_proactive of stage c", async () => {
+    const w = withBeta();
+    const strict: RerankerConfig = { ...ON, threshold: 0.3, threshold_proactive: 0.7 };
+    const proactive = { caller: { grantId: "service:1", kind: "service", channel: "proactive" } } as const;
+    const plain = await run(w.stores, BODY, NOW, SETTINGS, undefined, proactive);
+    const off = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev([SCORED]), strict, SEARCH_OFF), proactive);
+    expect(off.stages.c).toEqual(OFF_STATE);
+    expect(stable(off)).toEqual(stable(plain));
+    expect(off.bundles.length).toBeGreaterThan(1);
+    expect(off.bundles.map((b) => b.head.rank.reranker)).toEqual(off.bundles.map(() => null));
+    const sorted = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, new FakeJev([SCORED]), strict), proactive);
+    expect(sorted.bundles.map((b) => b.head.rank.reranker)).toEqual([0.912]);
+  });
+
+  it("in a search with a scope that forbids the reranker: it stays off with its own reason, the allowed scope is skipped, no call", async () => {
+    const stores = openStores(tempDir("groundnote-search-"), ["acme", "beta", "gamma"]);
+    for (const name of ["acme", "beta", "gamma"]) {
+      stores.scopes.create(name);
+      const db = stores.scopes.open(name);
+      insert(db, "source", jamieSource());
+      addRule(db, { scope: name, status: "confirmed", statement: "Black hooks are out of stock until May.", keywords: ["haken"] });
+    }
+    const w: World = { stores, ids: [], lines: [] };
+    const jev = new FakeJev([SCORED]);
+    const scopes: RerankScope[] = [...SEARCH_OFF, { name: "gamma", reranker: false, providers_allowed: ["typesafe"] }];
+    const r = await run(w.stores, { ...BODY, scopes: ["acme", "beta", "gamma"], cross_scope: true }, NOW, SETTINGS, stagesWith(w, jev, ON, scopes));
+    expect(r.stages.c).toEqual({
+      state: "skipped",
+      duration_ms: null,
+      reason: "acme: search disabled for this scope; beta: another scope of this search does not allow the reranker; gamma: disabled for this scope",
+    });
+    expect(jev.calls).toHaveLength(0);
+    expect(usageRows(w.stores)).toEqual([]);
   });
 
   it("still asks JEV for quote support, gives no coverage verdict and reports readiness off for it alone", async () => {

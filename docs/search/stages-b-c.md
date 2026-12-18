@@ -428,7 +428,7 @@ query and candidate statements are processed by TypeSafe AI **in the USA**.
 | b | `failed` | `index empty: 0 of <n> rules embedded, indexing in background` |
 | b | `failed` | `deadline of <ms> ms exceeded` · `embedder busy` · `embedding error` (detail only in the log) |
 | b | `ran` | null, or `index incomplete: <m> of <n> rules (<p> %) not embedded yet` |
-| c | `off` | `disabled in config` · `disabled for this scope` · `search disabled for this scope` (`rerank_search: false`; asks of the other JEV uses still run) |
+| c | `off` | `disabled in config` · `disabled for this scope` · `search disabled for this scope` (`rerank_search: false`; asks of the other JEV uses still run; a search of that scope alone claims at most `coverage: "partial"` (D331), and a proactive one keeps its a+b heads without `threshold_proactive`) |
 | c | `not-allowed` | `provider typesafe not allowed for this scope` |
 | c | `budget` | `monthly cap of <cap> USD reached (<YYYY-MM>, <zone>)` · `monthly cap of <cap> USD per grant reached (<YYYY-MM>, <zone>)` |
 | c | `skipped` | `another scope of this search does not allow the reranker` |

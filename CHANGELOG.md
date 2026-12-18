@@ -13,7 +13,10 @@ All notable changes to this project are documented here. The format follows
   scope` and no coverage verdict, while quote support (`memory.scopes.<name>.jev_uses`) keeps asking JEV and
   `TYPESAFE_API_KEY` stays required. Before, `scopes[].reranker` switched search sorting, coverage verdict and quote
   support only together, and `jev_uses` requires `reranker: true`. Such a scope allows the provider, so in a search over
-  several scopes the others still run stage c and it sends nothing of its own.
+  several scopes the others still run stage c and it sends nothing of its own. A search of such a scope alone claims at
+  most `coverage: "partial"`, never `covered` (D331), and a proactive search there keeps its a and b heads without
+  `threshold_proactive`. Roll out the image before the configuration: the scope schema is strict, so an older image
+  refuses the key and does not start.
 
 ## [0.5.3] - 2026-12-15
 
