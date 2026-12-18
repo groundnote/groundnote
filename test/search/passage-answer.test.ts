@@ -133,6 +133,27 @@ describe("passages in stage c (D405)", () => {
       ["rule", 0.7],
     ]);
   });
+  it("under search_order pool keeps the same heads, entry and passage in turn as without c (stages-b-c.md §17, T7)", async () => {
+    const w = world();
+    addRule(w.acme, { status: "confirmed", statement: "Black hooks are out of stock until May.", keywords: ["haken"] });
+    const answer = async (search_order: "reranker" | "pool") => {
+      const jev = new FakeJev([answerWith((text) => (text.includes("Spedition") ? 0.9 : text.startsWith("Black") ? 0.7 : 0.1))]);
+      const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+      const stages: SearchStages = { b: null, c: new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, search_order, providers_allowed: ["typesafe"] }], client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log }) };
+      return run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, stages);
+    };
+    const plain = await run(w.stores, { scopes: ["acme"], text: "Haken" });
+    const reranker = await answer("reranker");
+    const pool = await answer("pool");
+    const heads = (r: Awaited<ReturnType<typeof run>>) => r.bundles.map((b) => [b.head.kind, b.head.ref, b.head.rank.reranker]);
+    expect(plain.bundles.map((b) => b.head.kind)).toEqual(["rule", "passage"]);
+    expect(heads(pool)).toEqual([heads(reranker)[1], heads(reranker)[0]]);
+    expect(heads(pool).map(([kind, , score]) => [kind, score])).toEqual([
+      ["rule", 0.7],
+      ["passage", 0.9],
+    ]);
+    expect(pool.coverage).toBe(reranker.coverage);
+  });
   it("a passage whose page was erased between the 429 and the retry sends no retry: c fails, a+b stays (D472)", async () => {
     const w = world();
     const jev = new FakeJev([

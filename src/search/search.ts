@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import type { Config } from "../config/file.js";
+import type { Config, SearchOrder } from "../config/file.js";
 import type { Db } from "../db/connection.js";
 import type { GrantKind } from "../db/ops-store.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
@@ -54,11 +54,8 @@ export interface ScopeOpener {
 /** Stage c also names its time limit (`reranker.timeout_ms`), from which `search()` sets its deadline. */
 export interface RerankSearchStage extends SearchStage {
   readonly timeoutMs: number;
-  /**
-   * Non-null: the scope allows the reranker (`availability` is null) but does not let it sort its searches
-   * (`scopes[].rerank_search: false`); it gets this state and keeps no other scope of the search from stage c.
-   */
-  searchOff?(scope: string): StageState | null;
+  /** `"pool"`: the heads stage c keeps in the scope stand in a+b order (stages-b-c.md §17); absent counts as `"reranker"`. */
+  orderOf?(scope: string): SearchOrder;
   /** The coverage verdict over the kept heads of one scope; null when none was given. */
   cover?(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null>;
 }
@@ -272,13 +269,10 @@ function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
 }
 
 /**
- * Section 7.6a and §14.3: where stage c ran, its scored heads in its order (threshold already applied,
- * `min_coverage` does not), then the proposal heads it never saw in a+b order as a+b would keep them;
- * otherwise `min_coverage` (only when > 0). Then top `limit`.
- */
-/**
- * The heads of one scope. `keepWeak`: stage c ran on this scope and put every head below its
- * threshold, and the search serves a message; the best a+b head then stays, marked weak (Q10).
+ * The heads of one scope (section 7.6a, §14.3): where stage c ran, its scored heads in its order (threshold
+ * already applied, `min_coverage` does not), then the proposal heads it never saw in a+b order as a+b would keep
+ * them; otherwise `min_coverage` (only when > 0). `keepWeak`: stage c ran on this scope and put every head below
+ * its threshold, and the search serves a message; the best a+b head then stays, marked weak (Q10).
  */
 function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, minCoverage: number, keepWeak: boolean): HeadHit[] {
   const bySeq = new Map(candidates.map((c) => [c.row.seq, c]));
@@ -345,6 +339,22 @@ function mergeHeads(rules: readonly HeadHit[], passages: readonly PassageHeadHit
   const all: ScopeHead[] = [...rules.map((hit) => ({ hit })), ...passages.map((passage) => ({ passage }))];
   const position = new Map(all.map((h, i) => [h, i]));
   return all.sort((x, y) => key(y) - key(x) || (position.get(x) ?? 0) - (position.get(y) ?? 0));
+}
+
+/**
+ * §17.3: the heads of one scope in the order stages a and b gave them, for `search_order: "pool"`. Entries by
+ * their position in the candidates, passages by theirs in the passage pool, the two in turn as in an answer
+ * without stage c (`mergeHeads(…, false)`). Same heads in, same heads out: the weak head of Q10 keeps its flag
+ * where the pool puts it.
+ */
+function inPoolOrder(heads: readonly ScopeHead[], candidates: readonly Merged[], pool: PassagePool): ScopeHead[] {
+  const ruleAt = new Map(candidates.map((c, i) => [c.row.seq, i]));
+  const passageAt = new Map(pool.heads.map((h, i) => [h.seq, i]));
+  const at = (h: ScopeHead): number => ("hit" in h ? ruleAt.get(h.hit.row.seq) : passageAt.get(h.passage.hit.seq)) ?? Number.MAX_SAFE_INTEGER;
+  const byPosition = (list: ScopeHead[]): ScopeHead[] => list.sort((x, y) => at(x) - at(y));
+  const rules = byPosition(heads.filter((h) => "hit" in h));
+  const passages = byPosition(heads.filter((h) => !("hit" in h)));
+  return interleave([rules, passages], heads.length);
 }
 
 /**
@@ -486,9 +496,8 @@ interface CRun {
  * Stage c over the heads of every scope of the search (§7), in parallel: the first
  * {@link RERANK_CANDIDATES} confirmed or superseded heads in pool order. All or nothing: the query names
  * what it is about, whichever scope's heads go with it, so one scope that does not allow the reranker
- * keeps the query from the provider for all of them. A scope that allows it but switched it off for its
- * searches (`rerank_search: false`) consents to the provider, so it only drops out itself. A stage-c outcome
- * other than `ran` leaves that scope exactly as stages a and b left it.
+ * keeps the query from the provider for all of them. A stage-c outcome other than `ran` leaves that
+ * scope exactly as stages a and b left it.
  */
 async function runStageC(
   deps: SearchDeps,
@@ -499,12 +508,11 @@ async function runStageC(
 ): Promise<CRun[]> {
   const stageC = deps.stages.c;
   const availability = results.map(({ scope }) => (stageC === null ? { ...STAGE_OFF } : stageC.availability(scope)));
-  const sorting = results.map(({ scope }, i) => availability[i] ?? stageC?.searchOff?.(scope) ?? null);
-  if (stageC === null || sorting.every((a) => a !== null)) {
-    return sorting.map((a) => ({ outcome: null, state: a ?? { ...STAGE_OFF } }));
+  if (stageC === null || availability.every((a) => a !== null)) {
+    return availability.map((a) => ({ outcome: null, state: a ?? { ...STAGE_OFF } }));
   }
   if (availability.some((a) => a !== null)) {
-    return sorting.map((a) => ({ outcome: null, state: a ?? { state: "skipped", duration_ms: null, reason: "another scope of this search does not allow the reranker" } }));
+    return availability.map((a) => ({ outcome: null, state: a ?? { state: "skipped", duration_ms: null, reason: "another scope of this search does not allow the reranker" } }));
   }
   const controller = new AbortController();
   const started = monotonic();
@@ -516,9 +524,7 @@ async function runStageC(
   });
   try {
     return await Promise.all(
-      results.map(async ({ scope, db, result, passages }, i): Promise<CRun> => {
-        const off = sorting[i] ?? null;
-        if (off !== null) return { outcome: null, state: off };
+      results.map(async ({ scope, db, result, passages }): Promise<CRun> => {
         const candidates: Candidate[] = result.candidates
           .filter(rerankable)
           .slice(0, RERANK_CANDIDATES)
@@ -751,15 +757,19 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const cStates = await runStageC(deps, monotonic, request, caller, results);
 
   const finishing = performance.now();
-  const perScope: ScopedHit[][] = results.map(({ scope, db, result, passages }, i) => {
+  // `reference`: the heads in stage c's order. A scope with `search_order: "pool"` shows the same heads in a+b
+  // order, but coverage keeps reading the reference, so it and the proactive decision stay as in c's order (§17.3).
+  const perScope: { shown: ScopedHit[]; reference: ScopedHit[] | null }[] = results.map(({ scope, db, result, passages }, i) => {
     const c = cStates[i]?.outcome;
     const reranked = c?.state === "ran" ? c.candidates : null;
     const keepWeak = request.purpose === "message" && c?.state === "ran" && c.reason === null && c.candidates.length === 0;
     const rules = scopeHeads(result.candidates, reranked, settings.minCoverage, keepWeak);
     const pieces = passageHeads(passages, c?.state === "ran" ? (c.passages ?? []) : undefined, cStates[i]?.withheld ?? new Set(), settings.minCoverage);
-    return mergeHeads(rules, pieces, reranked !== null)
-      .slice(0, request.limit)
-      .map((h): ScopedHit => ("hit" in h ? { scope, db, hit: h.hit } : { scope, db, passage: h.passage, others: passages.others.get(h.passage.hit.sourceId) ?? [] }));
+    const reference = mergeHeads(rules, pieces, reranked !== null);
+    const pool = reranked !== null && deps.stages.c?.orderOf?.(scope) === "pool";
+    const scoped = (heads: readonly ScopeHead[]): ScopedHit[] =>
+      heads.slice(0, request.limit).map((h): ScopedHit => ("hit" in h ? { scope, db, hit: h.hit } : { scope, db, passage: h.passage, others: passages.others.get(h.passage.hit.sourceId) ?? [] }));
+    return pool ? { shown: scoped(inPoolOrder(reference, result.candidates, passages)), reference: scoped(reference) } : { shown: scoped(reference), reference: null };
   });
   const scores = results.flatMap(({ result, passages }) => [result.best, passages.best].filter((best) => best !== null));
   const bestCandidate = scores.length === 0 ? null : Math.max(...scores);
@@ -769,9 +779,15 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const stands = (h: ScopedHit): boolean =>
     "hit" in h ? tombstoneOf(h.db, ruleRef(h.hit.row.rule_id)) === undefined : tombstoneOf(h.db, sourceRef(h.passage.hit.sourceId)) === undefined && passageStands(h.db, h.passage.hit);
   const picked = interleave(
-    perScope.map((hits) => hits.filter(stands)),
+    perScope.map(({ shown }) => shown.filter(stands)),
     request.limit,
   );
+  const referenced = perScope.every(({ reference }) => reference === null)
+    ? null
+    : interleave(
+        perScope.map(({ shown, reference }) => (reference ?? shown).filter(stands)),
+        request.limit,
+      );
   const proactive = stageQuery(request, caller.channel).proactive;
   const output = deps.output ?? NO_OUTPUT;
   // The coverage verdict reads what stage c kept, not the bundles: it runs while the passage heads are checked.
@@ -787,32 +803,30 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const chosen = picked.filter(stands);
   const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
   // Relevance alone orders the bundles; trust only marks them (architecture.md §17.2 "Order", E-051).
-  const bundles: Bundle[] = chosen.flatMap((h): Bundle[] => {
+  const bundleOf = (h: ScopedHit): Bundle | null => {
     const { scope, db } = h;
     if (!("hit" in h)) {
       const check = checked.states.get(passageKey(scope, h.passage.hit.sourceId)) ?? { state: "unchecked", reason: "off" };
-      const built = buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility: groupVisibility, others: h.others, headRules, check });
-      return built === null ? [] : [built];
+      return buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility: groupVisibility, others: h.others, headRules, check });
     }
-    return [
-      buildBundle(db, h.hit, {
-        scope,
-        zone: settings.zone,
-        now,
-        recheckAfterDays: settings.recheckAfterDays,
-        visibility: groupVisibility,
-        conflictView: request.include_proposals === true ? "all" : "default",
-        proposedMinConfidence: settings.proposedMinConfidence,
-        visibleRules: () => {
-          const cached = rulesByScope.get(scope);
-          if (cached !== undefined) return cached;
-          const rules = currentVersionsNotRejected(db);
-          rulesByScope.set(scope, rules);
-          return rules;
-        },
-      }),
-    ];
-  });
+    return buildBundle(db, h.hit, {
+      scope,
+      zone: settings.zone,
+      now,
+      recheckAfterDays: settings.recheckAfterDays,
+      visibility: groupVisibility,
+      conflictView: request.include_proposals === true ? "all" : "default",
+      proposedMinConfidence: settings.proposedMinConfidence,
+      visibleRules: () => {
+        const cached = rulesByScope.get(scope);
+        if (cached !== undefined) return cached;
+        const rules = currentVersionsNotRejected(db);
+        rulesByScope.set(scope, rules);
+        return rules;
+      },
+    });
+  };
+  const bundles: Bundle[] = chosen.flatMap((h) => bundleOf(h) ?? []);
   const stageA: StageState = {
     state: "ran",
     duration_ms: Math.round(aDuration + resolving + performance.now() - finishing - waiting),
@@ -856,7 +870,11 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.flatMap((b) => (b.head.scope !== scope || isPassageHead(b.head) ? [] : b.head.entities.map((e) => e.ref))))));
   const coverage = coverageOf(
     {
-      scores: bundles.map((b) => b.head.rank.reranker),
+      // the scores of the heads c's order would show: the same heads, `limit`, redactions and lost passages (§17.3)
+      scores:
+        referenced === null
+          ? bundles.map((b) => b.head.rank.reranker)
+          : referenced.filter(stands).flatMap((h) => ("hit" in h ? [h.hit.rankReranker] : bundleOf(h) === null ? [] : [h.passage.rankReranker])),
       reranked: cStates.some((c) => c.outcome?.state === "ran"),
       proactive,
       verdict,

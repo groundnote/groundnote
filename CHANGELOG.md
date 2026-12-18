@@ -8,15 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- A scope can keep stage c from its searches and still use JEV for its other uses: `scopes[].rerank_search: false`
-  (default `true`) answers the scope's searches with stages a and b alone, stage c `off` with `search disabled for this
-  scope` and no coverage verdict, while quote support (`memory.scopes.<name>.jev_uses`) keeps asking JEV and
-  `TYPESAFE_API_KEY` stays required. Before, `scopes[].reranker` switched search sorting, coverage verdict and quote
-  support only together, and `jev_uses` requires `reranker: true`. Such a scope allows the provider, so in a search over
-  several scopes the others still run stage c and it sends nothing of its own. A search of such a scope alone claims at
-  most `coverage: "partial"`, never `covered` (D331), and a proactive search there keeps its a and b heads without
-  `threshold_proactive`. Roll out the image before the configuration: the scope schema is strict, so an older image
-  refuses the key and does not start.
+- A scope can keep the order of stages a and b while stage c still filters and judges its searches:
+  `scopes[].search_order: "pool"` (default `"reranker"`). Stage c runs there as before, with the same request, the same
+  thresholds (`threshold`, `threshold_proactive`), the Q10 weak head, the abstention `below-reranker-threshold` and the
+  coverage verdict; only the heads it keeps stand in the order a and b gave them, entries and passages in turn, instead
+  of by score with proposals last. `coverage` and the proactive decision are the same as with `"reranker"`, where
+  stage c keeps putting every head it scored before every proposal (stages-b-c.md §17). Roll out the image before the configuration:
+  the scope schema is strict, so an older image refuses the key and does not start.
 
 ## [0.5.3] - 2026-12-15
 

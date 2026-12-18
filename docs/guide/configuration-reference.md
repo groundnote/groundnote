@@ -39,7 +39,7 @@ keys you choose (a scope name, a status name).
 | `scopes[].name` | string | yes |  | pattern `^[a-z][a-z0-9-]{1,39}$` | Name of the scope; `groundnote scope create <name>` creates its file. |
 | `scopes[].providers_allowed` | array of string | yes |  | each: one of `"local"`, `"voyage"`, `"openai"`, `"jina"`, `"typesafe"`, `"anthropic"` | Providers that may process this scope's data, such as `local` for stage b, `typesafe` for stage c and the extraction provider; empty allows none. |
 | `scopes[].reranker` | boolean | no | `false` |  | `true` lets stage c run in this scope when `search.reranker` is on and `typesafe` is allowed. |
-| `scopes[].rerank_search` | boolean | no | `true` |  | `false` keeps stage c from sorting this scope's searches and from giving them a coverage verdict; the other JEV uses of `memory.scopes.<name>.jev_uses` still run. Without `reranker: true` it changes nothing. |
+| `scopes[].search_order` | string | no | `"reranker"` | one of `"reranker"`, `"pool"` | Order of the heads stage c keeps in this scope's searches: `reranker` by its score, before the proposals; `pool` in the order of stages a and b. Stage c filters and judges the same in both. Without `reranker: true` it changes nothing. |
 | `scopes[].accept_mcp_sources` | boolean | no | `false` |  | `true` lets the MCP tool `source_store` write mail and chat sources into this scope. |
 | `scopes[].connected_externally` | array of string | no | `[]` | each: one of `"jamie"`, `"outlook"`, `"teams"`, `"gmail"`, `"proton"`, `"notion"`, `"clickup"` | Channels this scope reads through something outside Groundnote (a connector of the client, an own MCP server, a script); `not_connected` no longer names them. Display only: grants no right. |
 

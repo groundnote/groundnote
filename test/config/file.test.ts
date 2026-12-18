@@ -105,26 +105,28 @@ describe("parseConfig", () => {
     expect(parsed.scopes[0]?.reranker).toBe(true);
   });
 
-  it("loads a scope that keeps stage c from its searches but asks JEV for quote support; the key stays required", () => {
+  it("loads search_order, default reranker, next to quote support; refuses another value and rerank_search (stages-b-c.md §17.5)", () => {
     const config = {
       ...validConfig(),
       scopes: [
-        { name: "privat", providers_allowed: ["typesafe"], reranker: true, rerank_search: false },
+        { name: "privat", providers_allowed: ["typesafe"], reranker: true, search_order: "pool" },
         { name: "acme", providers_allowed: ["typesafe"], reranker: true },
-        { name: "beta", providers_allowed: [], rerank_search: false },
+        { name: "beta", providers_allowed: [], search_order: "pool" },
       ],
       search: { semantic: { enabled: false }, reranker: { enabled: true } },
       memory: { scopes: { privat: { jev_uses: ["support"] } } },
     };
     const parsed = parseConfig(config);
-    expect(parsed.scopes.map((s) => [s.name, s.rerank_search])).toEqual([
-      ["privat", false],
-      ["acme", true],
-      ["beta", false],
+    expect(parsed.scopes.map((s) => [s.name, s.search_order])).toEqual([
+      ["privat", "pool"],
+      ["acme", "reranker"],
+      ["beta", "pool"],
     ]);
     expect(parsed.memory.scopes.privat?.jev_uses).toEqual(["support"]);
     expect(rerankerScopes(parsed)).toEqual(["privat", "acme"]);
-    expect(refusalOf({ ...config, scopes: [{ name: "privat", providers_allowed: ["typesafe"], reranker: true, rerank_search: "no" }] }).message).toContain("scopes.0.rerank_search");
+    expect(refusalOf({ ...config, scopes: [{ name: "privat", providers_allowed: ["typesafe"], reranker: true, search_order: "score" }] }).message).toContain("scopes.0.search_order");
+    // never released: a configuration written for #592 refuses to start instead of losing its meaning silently
+    expect(refusalOf({ ...config, scopes: [{ name: "privat", providers_allowed: ["typesafe"], reranker: true, rerank_search: false }] }).message).toContain("rerank_search");
   });
 
   it.each([

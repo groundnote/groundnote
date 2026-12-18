@@ -68,7 +68,7 @@ backup key (`scope-keys`). Create the keys with `groundnote key create` after `s
 stage b for every scope whose `providers_allowed` names `local`; fetch the model once with
 `groundnote model fetch` and check it with `groundnote doctor`. `search.reranker` (`{enabled,
 monthly_cap_usd, monthly_cap_usd_per_grant, monthly_cap_usd_agents, timeout_ms, threshold, threshold_proactive}`) switches on stage c for scopes with `reranker: true`
-and `typesafe` allowed; a search over several scopes reranks only when every one of them allows it. `rerank_search: false` in a scope entry (default `true`) keeps stage c from that scope's searches and their coverage verdict, while its other JEV uses (`jev_uses` below) still run; such a scope allows the provider, so it keeps no other scope of a search from stage c. A search of that scope alone claims at most `coverage: "partial"`, never `covered`, as only stage c measures relevance ([memory/output.md](memory/output.md) D331), and a proactive search there keeps its a and b heads without `threshold_proactive`. Roll out the image before a configuration with `rerank_search`: the scope schema is strict, so an older image refuses the key and does not start. `monthly_cap_usd_agents` (default 1) caps all agent grants together, so agents cannot use up the month's stage c for persons (D435). Keys and defaults: [search/stages-b-c.md](search/stages-b-c.md) §8.
+and `typesafe` allowed; a search over several scopes reranks only when every one of them allows it. `search_order: "pool"` in a scope entry (default `"reranker"`) keeps the order stages a and b gave that scope's heads: stage c still runs there with the same request, thresholds and coverage verdict and drops the same heads, so `coverage` and the proactive decision stay as with `"reranker"`, which puts every head c scored before every proposal ([search/stages-b-c.md](search/stages-b-c.md) §17). Roll out the image before a configuration with `search_order`: the scope schema is strict, so an older image refuses the key and does not start. `monthly_cap_usd_agents` (default 1) caps all agent grants together, so agents cannot use up the month's stage c for persons (D435). Keys and defaults: [search/stages-b-c.md](search/stages-b-c.md) §8.
 `accept_mcp_sources` (default `false`) in a scope entry lets the MCP tool `source_store` write mail and chat sources into
 that scope, for person grants with `propose` ([agents.md](agents.md) §2, [architecture.md](architecture.md) §9). Without
 it the tool answers `source-store-off` and stores nothing; `POST /v1/sources`, `source_known` and search do not read it.
@@ -215,7 +215,7 @@ sent. Notes written before this proof existed never count. An IMAP feeder notes 
 ```
 
 Quote support sends quote windows to the scope's reranker provider (`jev_uses`, [memory](memory.md)), so the scope needs
-`reranker: true` and that provider in `providers_allowed`; with `rerank_search: false` it keeps quote support without stage c in its searches.
+`reranker: true` and that provider in `providers_allowed`, whatever its `search_order`.
 
 `Mail.Read` (Application) reads every mailbox of the tenant: limit the app in Exchange to the configured mailboxes (the setup script
 does it with RBAC for Applications, [m365.md](m365.md) §2).
