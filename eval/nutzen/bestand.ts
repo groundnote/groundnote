@@ -25,6 +25,7 @@ const LINE = /^([A-Za-z0-9_.:-]{1,200})=(\d{1,15})$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const BLOCKED_PREFIX = "bestand.gesperrt.";
 const SCOPE_PREFIX = "bestand.bereich.";
+const PRESENT_PREFIX = "bestand.vorhanden.";
 
 export interface Bestand {
   /** When the server wrote the list, unix seconds (`bestand.stand_utc`). */
@@ -42,6 +43,14 @@ export interface Bestand {
    * `rule/<rule id>` or `source/<source id>`, as the server verb hashes them; a bare id blocks nothing.
    */
   blocked: ReadonlySet<string>;
+  /** `bestand.anzahl.vorhanden`: the present pairs the server wrote; it must equal the pair lines read. */
+  presentCount: number;
+  /**
+   * The positive list (S8): SHA-256 of `rule/<id>@<rule.created_at>` for every rule and `source/<id>@<source.fetched_at>`
+   * for every source the server holds, the time as its stored text. Counts can miss a restore whose new rows reuse the
+   * old numbers; a pair cannot, because the creation time differs. Whatever of the copy has no pair here is withheld.
+   */
+  present: ReadonlySet<string>;
 }
 
 export const sha256Hex = (id: string): string => createHash("sha256").update(id, "utf8").digest("hex");
@@ -65,6 +74,7 @@ const REQUIRED = {
   stand: "bestand.stand_utc",
   seit: "bestand.seit_utc",
   blockedCount: "bestand.anzahl.gesperrt",
+  presentCount: "bestand.anzahl.vorhanden",
   rulesBefore: "bestand.anzahl.regeln_vor_stichtag",
   sourcesBefore: "bestand.anzahl.quellen_vor_stichtag",
   highestRule: "bestand.anzahl.regel_hoechste_nummer",
@@ -76,13 +86,15 @@ const refused = (scope: string, why: string): UseRunError => new UseRunError("be
 
 /**
  * Lines `key=number`; the keys of {@link REQUIRED} and one `bereich.<hex>` required, once each. A key under
- * `bestand.gesperrt.` or `bestand.bereich.` carries exactly 64 lower-case hex characters and the value 1: a hash the
+ * `bestand.gesperrt.`, `bestand.vorhanden.` or `bestand.bereich.` carries exactly 64 lower-case hex characters and the
+ * value 1, and a hash appears once: a hash the
  * server wrote in another form would block nothing, so it refuses the list instead of passing it. Null when it does not parse.
  */
 export function parseBestand(text: string): Bestand | null {
   const values = new Map<Required, number>();
   let scopeHash: string | null = null;
   const blocked = new Set<string>();
+  const present = new Set<string>();
   for (const raw of text.split("\n")) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (line === "") continue;
@@ -96,13 +108,14 @@ export function parseBestand(text: string): Bestand | null {
       values.set(name, n);
       continue;
     }
-    const prefix = [BLOCKED_PREFIX, SCOPE_PREFIX].find((p) => key.startsWith(p));
+    const prefix = [BLOCKED_PREFIX, PRESENT_PREFIX, SCOPE_PREFIX].find((p) => key.startsWith(p));
     if (prefix === undefined) continue;
     const hash = key.slice(prefix.length);
     if (!HEX64.test(hash) || n !== 1) return null;
-    if (prefix === BLOCKED_PREFIX) {
-      if (blocked.has(hash)) return null;
-      blocked.add(hash);
+    if (prefix !== SCOPE_PREFIX) {
+      const set = prefix === BLOCKED_PREFIX ? blocked : present;
+      if (set.has(hash)) return null;
+      set.add(hash);
       continue;
     }
     if (scopeHash !== null) return null;
@@ -117,6 +130,8 @@ export function parseBestand(text: string): Bestand | null {
     server: { rulesBefore: v("rulesBefore"), sourcesBefore: v("sourcesBefore"), highestRule: v("highestRule") },
     blockedCount: v("blockedCount"),
     blocked,
+    presentCount: v("presentCount"),
+    present,
   };
 }
 
@@ -138,6 +153,7 @@ export function readBestand(path: string, scope: string, now: Date): Bestand {
   if (bestand === null) throw refused(scope, "does not parse (lines key=number with bestand.stand_utc, bestand.seit_utc, bestand.bereich, the bestand.anzahl counts and hashes of 64 lower-case hex characters)");
   // a list cut short in transit blocks less than the server wrote
   if (bestand.blockedCount !== bestand.blocked.size) throw refused(scope, "holds another number of blocked hashes than bestand.anzahl.gesperrt");
+  if (bestand.presentCount !== bestand.present.size) throw refused(scope, "holds another number of present pairs than bestand.anzahl.vorhanden");
   // a list of another scope blocks that scope's ids, none of this one's: swapped files must not pass
   if (bestand.scopeHash !== sha256Hex(scope)) throw refused(scope, "was written for another scope");
   const nowS = Math.floor(now.getTime() / 1000);
@@ -220,27 +236,45 @@ export interface Withheld {
   rules: number;
   /** Blocked sources the copy holds. */
   sources: number;
-  /** Source ids blocked themselves or holding a blocked statement: a case expecting one is left out. */
+  /** Rules of the copy without a pair in the positive list, or taken from such a source, and not blocked already. */
+  absentRules: number;
+  /** Sources of the copy without a pair in the positive list, and not blocked already. */
+  absentSources: number;
+  /** Source ids blocked, withheld as absent, or holding a blocked statement: a case expecting one is left out. */
   tainted: ReadonlySet<string>;
 }
 
 const WITHHELD_BY = "person:eval-nutzen-bestand";
 
 /**
- * Tombstones in the run copy, never in the frozen file, what the list blocks, with the purge a redaction runs (lexical
- * index, vectors, passages). Stricter than the server: a rule taken from a blocked source is withheld as well, because
- * its statement was written from that source's text. A `manual:` source takes no tombstone; its rules carry it.
+ * Tombstones in the run copy, never in the frozen file, what the list blocks and what its positive list does not hold,
+ * with the purge a redaction runs (lexical index, vectors, passages). Stricter than the server: a rule taken from a
+ * blocked or absent source is withheld as well, because its statement was written from that source's text. A `manual:`
+ * source takes no tombstone; its rules carry it.
  */
 export function withhold(db: Db, scope: string, bestand: Bestand, lexical: LexicalOptions, now: Date): Withheld {
-  const sources = (db.prepare("SELECT id FROM source").pluck().all() as string[]).filter((id) => isBlocked(bestand, `source/${id}`));
-  const fromSources = sources.length === 0 ? [] : (db.prepare("SELECT DISTINCT rule_id FROM rule_version WHERE source_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(sources)) as string[]);
-  const listed = (db.prepare("SELECT id FROM rule").pluck().all() as string[]).filter((id) => isBlocked(bestand, `rule/${id}`));
-  const ruleIds = new Set([...listed, ...fromSources]);
+  const rows = (sql: string): { id: string; at: string }[] => db.prepare(sql).all() as { id: string; at: string }[];
+  // the pair exactly as the server verb forms it: the id and the stored time text, never a parsed time
+  const held = (kind: "rule" | "source", row: { id: string; at: string }): boolean => bestand.present.has(sha256Hex(`${kind}/${row.id}@${row.at}`));
+  const rulesOf = (sourceIds: readonly string[]): string[] =>
+    sourceIds.length === 0 ? [] : (db.prepare("SELECT DISTINCT rule_id FROM rule_version WHERE source_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(sourceIds)) as string[]);
+  const allSources = rows("SELECT id, fetched_at AS at FROM source");
+  const allRules = rows("SELECT id, created_at AS at FROM rule");
+  const sources = allSources.filter((s) => isBlocked(bestand, `source/${s.id}`)).map((s) => s.id);
+  const blockedSources = new Set(sources);
+  const absentSources = allSources.filter((s) => !blockedSources.has(s.id) && !held("source", s)).map((s) => s.id);
+  const listed = allRules.filter((r) => isBlocked(bestand, `rule/${r.id}`)).map((r) => r.id);
+  const ruleIds = new Set([...listed, ...rulesOf(sources)]);
+  const absentRules = new Set([...allRules.filter((r) => !held("rule", r)).map((r) => r.id), ...rulesOf(absentSources)].filter((id) => !ruleIds.has(id)));
   const ofListed = listed.length === 0 ? [] : (db.prepare("SELECT DISTINCT source_id FROM rule_version WHERE source_id IS NOT NULL AND rule_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(listed)) as string[]);
-  const tainted = new Set([...sources, ...ofListed]);
+  const tainted = new Set([...sources, ...ofListed, ...absentSources]);
+  const counts = { rules: ruleIds.size, sources: sources.length, absentRules: absentRules.size, absentSources: absentSources.length, tainted };
   const present = new Set(db.prepare("SELECT target FROM redaction").pluck().all() as string[]);
-  const targets = [...[...ruleIds].map((id) => `rule/${id}`), ...sources.filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`)].filter((target) => !present.has(target));
-  if (targets.length === 0) return { rules: ruleIds.size, sources: sources.length, tainted };
+  const targets = [
+    ...[...ruleIds, ...absentRules].map((id) => `rule/${id}`),
+    ...[...sources, ...absentSources].filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`),
+  ].filter((target) => !present.has(target));
+  if (targets.length === 0) return counts;
   const described = targets.map((target) => describeTarget(db, target));
   const { n } = db.prepare("SELECT coalesce(max(seq), 0) AS n FROM redaction").get() as { n: number };
   const insert = db.prepare("INSERT INTO redaction (seq, id, target, category, decided_by, decided_by_identity, redacted_at) VALUES (?, ?, ?, 'other', ?, ?, ?)");
@@ -252,5 +286,5 @@ export function withhold(db: Db, scope: string, bestand: Bestand, lexical: Lexic
     });
     purgeInTransaction(db, described, { lexical });
   })();
-  return { rules: ruleIds.size, sources: sources.length, tainted };
+  return counts;
 }

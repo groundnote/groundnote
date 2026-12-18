@@ -213,7 +213,14 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
   const before = guard === null ? null : { ...guard.totals };
   const twice = await measureTwice(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases, shownBefore(useDir, scope), guard, bestand);
   const { first, differs, judged, stageC } = twice;
-  const held = bestand === null || twice.held === null ? undefined : { stand_utc: bestand.standUtc, gesperrt_aussagen: twice.held.rules, gesperrt_quellen: twice.held.sources, faelle_ausgenommen: twice.held.casesLeftOut };
+  const held = bestand === null || twice.held === null ? undefined : {
+          stand_utc: bestand.standUtc,
+          gesperrt_aussagen: twice.held.rules,
+          gesperrt_quellen: twice.held.sources,
+          nicht_vorhanden_aussagen: twice.held.absentRules,
+          nicht_vorhanden_quellen: twice.held.absentSources,
+          faelle_ausgenommen: twice.held.casesLeftOut,
+        };
   const durationMs = Math.round(performance.now() - started);
   const measured: Measured = {
     cases_sha256: loaded.sha256,
@@ -251,7 +258,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     wrong_verdict: comparison.wrong,
   };
   appendHistory(useDir, line);
-  if (held !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(held.gesperrt_aussagen)} gesperrt_quellen=${String(held.gesperrt_quellen)} faelle_ausgenommen=${String(held.faelle_ausgenommen)}`);
+  if (held !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(held.gesperrt_aussagen)} gesperrt_quellen=${String(held.gesperrt_quellen)} nicht_vorhanden_aussagen=${String(held.nicht_vorhanden_aussagen)} nicht_vorhanden_quellen=${String(held.nicht_vorhanden_quellen)} faelle_ausgenommen=${String(held.faelle_ausgenommen)}`);
   deps.out(numbersLine(scope, verdict, comparison.wrong, what, first, judged, durationMs));
   if (jev !== undefined) deps.out(jevLine(scope, jev));
   const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
