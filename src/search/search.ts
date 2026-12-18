@@ -801,6 +801,8 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const waiting = performance.now() - waited;
   // A redaction may also have committed while the check waited.
   const chosen = picked.filter(stands);
+  // the scores of the heads c's order would show, read at the same moment as the bundles (§17.3)
+  const referenceScores = referenced?.filter(stands).map((h) => ("hit" in h ? h.hit.rankReranker : h.passage.rankReranker)) ?? null;
   const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
   // Relevance alone orders the bundles; trust only marks them (architecture.md §17.2 "Order", E-051).
   const bundleOf = (h: ScopedHit): Bundle | null => {
@@ -870,11 +872,8 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.flatMap((b) => (b.head.scope !== scope || isPassageHead(b.head) ? [] : b.head.entities.map((e) => e.ref))))));
   const coverage = coverageOf(
     {
-      // the scores of the heads c's order would show: the same heads, `limit`, redactions and lost passages (§17.3)
-      scores:
-        referenced === null
-          ? bundles.map((b) => b.head.rank.reranker)
-          : referenced.filter(stands).flatMap((h) => ("hit" in h ? [h.hit.rankReranker] : bundleOf(h) === null ? [] : [h.passage.rankReranker])),
+      // an empty answer claims nothing, even where a head of c's order still stands (§17.3)
+      scores: bundles.length === 0 ? [] : (referenceScores ?? bundles.map((b) => b.head.rank.reranker)),
       reranked: cStates.some((c) => c.outcome?.state === "ran"),
       proactive,
       verdict,

@@ -14,7 +14,10 @@ export const COVERAGE_NONE_BELOW = 0.2;
 export const COVERAGE_PARTIAL_BELOW = 0.5;
 
 export interface CoverageFacts {
-  /** Stage c scores of the heads of the answer; null where a head was not sent (a proposal). */
+  /**
+   * Stage c scores of the heads of the answer, or for a scope with `search_order: "pool"` of the heads c's order would
+   * show there (stages-b-c.md §17.3); null where a head was not sent (a proposal). Empty when the answer is.
+   */
   scores: readonly (number | null)[];
   /** Stage c ran for the search, so a score can vouch for relevance at all. */
   reranked: boolean;

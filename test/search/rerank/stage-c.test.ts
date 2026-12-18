@@ -7,7 +7,7 @@ import { RELATION_GRANT, SUPPORT_GRANT } from "../../../src/memory/runtime.js";
 import { recordUsage } from "../../../src/search/rerank/budget.js";
 import { estimatedInputTokens, jevClient } from "../../../src/search/rerank/jev-client.js";
 import { RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE, RERANK_CANDIDATES, RerankStage, type RerankScope } from "../../../src/search/rerank/stage-c.js";
-import type { SearchRunSettings, SearchStages } from "../../../src/search/search.js";
+import type { SearchOutput, SearchRunSettings, SearchStages } from "../../../src/search/search.js";
 import { NOW, type Stores } from "../../support/db.js";
 import { addRule, run, searchScopes, SETTINGS } from "../support.js";
 import { API_KEY, answerWith, FakeJev, type Reply } from "./fake-jev.js";
@@ -663,6 +663,71 @@ describe("order apart from scoring (search_order, stages-b-c.md §17)", () => {
     const reranker = await bodies("reranker");
     expect(reranker).toHaveLength(2);
     expect(await bodies("pool")).toEqual(reranker);
+  });
+
+  /** `rule/<id>` of a fixture head in a scope. */
+  function refOf(w: { named: Map<string, Name> }, scope: string, name: Name): string {
+    const key = [...w.named.entries()].find(([k, v]) => v === name && k.startsWith(`${scope}:`))?.[0];
+    if (key === undefined) throw new Error(`no ${name} in ${scope}`);
+    return key.slice(scope.length + 1);
+  }
+
+  /** Stage c's answer, after the head was erased while the call was on its way (a redaction between the stages). */
+  function erasing(w: World & { named: Map<string, Name> }, name: Name, score = BY_SCORE): (body: string) => Reply {
+    return (body) => {
+      tombstone(w.stores.scopes.open("acme"), refOf(w, "acme", name));
+      return score(body);
+    };
+  }
+
+  it("R2: a pool head erased while c answers leaves an empty answer, and an empty answer claims none", async () => {
+    const answer = async (order: Order) => {
+      const w = fixture();
+      const r = await run(w.stores, { ...BODY, limit: 1 }, NOW, SETTINGS, staged(w, new FakeJev([erasing(w, "P1")]), scopesIn(order), null));
+      return { names: names(w, r), coverage: r.coverage, abstained: r.abstained };
+    };
+    expect(await answer("reranker")).toMatchObject({ names: ["C3"], coverage: "covered", abstained: null });
+    const pool = await answer("pool");
+    expect(pool.names).toEqual([]);
+    expect(pool.coverage).toBe("none");
+    expect(pool.abstained).not.toBeNull();
+  });
+
+  it("R2: a scored head erased while c answers drops from both orders alike (limit 3)", async () => {
+    const answer = async (order: Order) => {
+      const w = fixture();
+      const r = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([erasing(w, "C3")]), scopesIn(order), null));
+      return { names: names(w, r), coverage: r.coverage, abstained: r.abstained };
+    };
+    const reranker = await answer("reranker");
+    const pool = await answer("pool");
+    expect(reranker.names).toEqual(["C2", "P1"]);
+    expect(pool.names).toEqual(["P1", "C2"]);
+    expect([pool.coverage, pool.abstained]).toEqual([reranker.coverage, reranker.abstained]);
+  });
+
+  it.each([1, 3])("R2: a pool and a reranker scope claim the coverage of two reranker scopes (limit %s)", async (limit) => {
+    const coverage = async (acme: Order) => {
+      const w = fixture();
+      const r = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true, limit }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE, BY_SCORE]), scopesIn(acme, "reranker"), null));
+      return [r.coverage, r.abstained, r.bundles.length];
+    };
+    expect(await coverage("pool")).toEqual(await coverage("reranker"));
+  });
+
+  it("S3: a head erased before c answers is missing from the bundles and from the coverage scores in both orders", async () => {
+    // only C3 reaches this relevance threshold, so a coverage that still read its score would say covered
+    const output: SearchOutput = { thresholds: { relevance_conversation: 0.7, relevance_proactive: 0.9 }, notConnected: () => [], live: () => Promise.resolve([]) };
+    const answer = async (order: Order) => {
+      const w = fixture();
+      const r = await run(w.stores, BODY, NOW, SETTINGS, staged(w, new FakeJev([erasing(w, "C3")]), scopesIn(order), null), { output });
+      return { names: names(w, r), coverage: r.coverage };
+    };
+    const reranker = await answer("reranker");
+    const pool = await answer("pool");
+    expect(pool.names).not.toContain("C3");
+    expect(pool.coverage).toBe("partial");
+    expect(pool.coverage).toBe(reranker.coverage);
   });
 
   it("orderOf reads the scope's key; absent is reranker", () => {

@@ -605,7 +605,7 @@ An incremental update of the cached matrix is not built.
 
 **Model comparison** bge-m3 against qwen3-embedding-0.6b: see section 14.8 (both removed since 2026-11-17, D443; the default is granite-embedding-311m-multilingual-r2).
 
-## 17. Order apart from scoring (draft, proposed 2026-12-18, V-29)
+## 17. Order apart from scoring (built 2026-12-18, V-29)
 
 Status: **built** on groundnote#592 (2026-12-18), the run of §17.8 open. Replaces `scopes[].rerank_search` of that PR before it is released.
 
@@ -659,7 +659,9 @@ order the reference list is the shown list, so its coverage comes from the same 
 
 Consequences:
 
-- **Coverage** equals today's for every search: same function on the same input.
+- **Coverage** equals today's for every search: same function on the same input. One exception: when every shown head
+  of a `"pool"` scope up to `limit` is erased or replaced between the stages, the answer is empty and claims `none`,
+  even where a head of the reference list still stands; an empty answer claims nothing.
 - **Proactive** decision equals today's: the set before `limit` is today's set, so an empty answer stays empty and
   `threshold_proactive` holds. Abstention, its reason and `best_coverage` stay as well.
 - **Rank 1 is not certainly the measured a+b rank 1.** It differs where the a+b first head is a confirmed or superseded
@@ -712,8 +714,8 @@ Consequences:
 | File, function | Change |
 |---|---|
 | `src/config/file.ts`, scope entry | `rerank_search` → `search_order` (enum above) |
-| `src/search/rerank/stage-c.ts` | #592's `searchOff`, `SEARCH_OFF_REASON` and the guards in `readiness` and `cover` go; `RerankScope.search_order?`; new `orderOf(scope)`, absent = `"reranker"`. `run`, `cover`, `ask` as on `main`. |
-| `src/search/search.ts`, `RerankSearchStage` | `orderOf?(scope)` instead of `searchOff?` |
+| `src/search/rerank/stage-c.ts` | `RerankScope.search_order?`; `orderOf(scope)`, absent = `"reranker"`. `readiness`, `run`, `cover`, `ask` as on `main`: the search switch of #592 is gone. |
+| `src/search/search.ts`, `RerankSearchStage` | `orderOf?(scope)` |
 | `src/search/search.ts`, `runStageC` | as on `main` |
 | `src/search/search.ts`, assembly (`perScope`, ~750) | per scope `reference = mergeHeads(scopeHeads(…), passageHeads(…), reranked !== null)` as today; `shown = inPoolOrder(reference, …)` when `orderOf(scope) === "pool"` and c ran, else `reference`; per-scope `limit` and `interleave` for both; `coverageOf.scores` from the reference heads (§17.3) |
 | new pure `inPoolOrder(heads, candidates, pool)` in `search.ts` | rules by index in `candidates`, passages by index in `pool.heads`, interleaved by position; same heads in, same heads out |
@@ -734,11 +736,12 @@ Written against the head of #592 first (red there: unknown key, or c off), then 
 | T2 | `coverage` equal in both modes over {conversation, proactive} × verdict {none, 0.1, 0.4, 0.9} × `limit` {1, 3}; `limit` 1 is the case a naive reorder breaks | same |
 | T3 | proactive: all below `threshold_proactive` → empty, `below-reranker-threshold` in both; one above → the same non-empty set | same |
 | T4 | Q10: purpose message, nothing kept → same heads, `weak`, `partial` in both | same |
-| T5 | without the key and with `"reranker"`: answer, `abstained`, `stages` and the `search_log` row equal to `main`; the existing suites green unchanged | `test/search/search.test.ts`, `stages-bc.test.ts` |
-| T6 | a search over a `"pool"` and a `"reranker"` scope: one c request for both, each scope in its own order, interleaved by position | `stage-c.test.ts` |
+| T5 | without the key and with `"reranker"`: answer, `abstained`, `stages` and the `search_log` row equal to `main`; the existing suites green unchanged | `stage-c.test.ts`; the suites `search.test.ts`, `stages-bc.test.ts` unchanged |
+| T6 | a search over a `"pool"` and a `"reranker"` scope: c runs for both in one pass, one request per scope (§7), each scope in its own order, interleaved by position; coverage at `limit` 1 and 3 as for two `"reranker"` scopes | `stage-c.test.ts` |
 | T7 | passages in a `"pool"` scope: the heads of today, interleaved by position as without c | `test/search/passage-answer.test.ts` |
 | T8 | config: default `"reranker"`, refuses another value and `rerank_search`, accepts `jev_uses` with `reranker: true` and `"pool"` | `test/config/file.test.ts` |
 | T9 | a `"pool"` scope sends the same JEV request body and the same verdict call as a `"reranker"` scope (recording fake client) | `stage-c.test.ts` |
+| T10 | a head erased between the stages: a `"pool"` answer emptied by it claims `none`; with heads left, coverage and abstention equal in both orders; an erased scored head adds no score (S3) | `stage-c.test.ts` |
 
 ### 17.8 Proof on the real cases (`eval:nutzen`)
 
