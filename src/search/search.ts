@@ -54,6 +54,11 @@ export interface ScopeOpener {
 /** Stage c also names its time limit (`reranker.timeout_ms`), from which `search()` sets its deadline. */
 export interface RerankSearchStage extends SearchStage {
   readonly timeoutMs: number;
+  /**
+   * Non-null: the scope allows the reranker (`availability` is null) but does not let it sort its searches
+   * (`scopes[].rerank_search: false`); it gets this state and keeps no other scope of the search from stage c.
+   */
+  searchOff?(scope: string): StageState | null;
   /** The coverage verdict over the kept heads of one scope; null when none was given. */
   cover?(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null>;
 }
@@ -481,8 +486,9 @@ interface CRun {
  * Stage c over the heads of every scope of the search (§7), in parallel: the first
  * {@link RERANK_CANDIDATES} confirmed or superseded heads in pool order. All or nothing: the query names
  * what it is about, whichever scope's heads go with it, so one scope that does not allow the reranker
- * keeps the query from the provider for all of them. A stage-c outcome other than `ran` leaves that
- * scope exactly as stages a and b left it.
+ * keeps the query from the provider for all of them. A scope that allows it but switched it off for its
+ * searches (`rerank_search: false`) consents to the provider, so it only drops out itself. A stage-c outcome
+ * other than `ran` leaves that scope exactly as stages a and b left it.
  */
 async function runStageC(
   deps: SearchDeps,
@@ -493,11 +499,12 @@ async function runStageC(
 ): Promise<CRun[]> {
   const stageC = deps.stages.c;
   const availability = results.map(({ scope }) => (stageC === null ? { ...STAGE_OFF } : stageC.availability(scope)));
-  if (stageC === null || availability.every((a) => a !== null)) {
-    return availability.map((a) => ({ outcome: null, state: a ?? { ...STAGE_OFF } }));
+  const sorting = results.map(({ scope }, i) => availability[i] ?? stageC?.searchOff?.(scope) ?? null);
+  if (stageC === null || sorting.every((a) => a !== null)) {
+    return sorting.map((a) => ({ outcome: null, state: a ?? { ...STAGE_OFF } }));
   }
   if (availability.some((a) => a !== null)) {
-    return availability.map((a) => ({ outcome: null, state: a ?? { state: "skipped", duration_ms: null, reason: "another scope of this search does not allow the reranker" } }));
+    return sorting.map((a) => ({ outcome: null, state: a ?? { state: "skipped", duration_ms: null, reason: "another scope of this search does not allow the reranker" } }));
   }
   const controller = new AbortController();
   const started = monotonic();
@@ -509,7 +516,9 @@ async function runStageC(
   });
   try {
     return await Promise.all(
-      results.map(async ({ scope, db, result, passages }): Promise<CRun> => {
+      results.map(async ({ scope, db, result, passages }, i): Promise<CRun> => {
+        const off = sorting[i] ?? null;
+        if (off !== null) return { outcome: null, state: off };
         const candidates: Candidate[] = result.candidates
           .filter(rerankable)
           .slice(0, RERANK_CANDIDATES)

@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A scope can keep stage c from its searches and still use JEV for its other uses: `scopes[].rerank_search: false`
+  (default `true`) answers the scope's searches with stages a and b alone, stage c `off` with `search disabled for this
+  scope` and no coverage verdict, while quote support (`memory.scopes.<name>.jev_uses`) keeps asking JEV and
+  `TYPESAFE_API_KEY` stays required. Before, `scopes[].reranker` switched search sorting, coverage verdict and quote
+  support only together, and `jev_uses` requires `reranker: true`. Such a scope allows the provider, so in a search over
+  several scopes the others still run stage c and it sends nothing of its own.
+
 ## [0.5.3] - 2026-12-15
 
 ### Fixed

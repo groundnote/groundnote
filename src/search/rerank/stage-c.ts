@@ -26,8 +26,16 @@ export const RERANK_CALLS_PER_INSTANCE = 8;
 export interface RerankScope {
   name: string;
   reranker: boolean;
+  /**
+   * `scopes[].rerank_search`; `false` keeps the scope's searches from stage c and the coverage verdict, while
+   * {@link RerankStage.ask} still runs there. Absent counts as `true`, the schema's default.
+   */
+  rerank_search?: boolean;
   providers_allowed: readonly string[];
 }
+
+/** Reason of a scope that allows the reranker but switched it off for its searches (`rerank_search: false`). */
+export const SEARCH_OFF_REASON = "search disabled for this scope";
 
 export interface RerankStageDeps {
   reranker: RerankerConfig;
@@ -212,10 +220,20 @@ export class RerankStage implements SearchStage {
   readiness(scopes: readonly string[], grantId: string): StageReadiness {
     const { reranker, client, now } = this.deps;
     if (!reranker.enabled || client === null) return "off";
-    if (!scopes.some((scope) => this.availability(scope) === null)) return "off";
+    if (!scopes.some((scope) => this.availability(scope) === null && this.searchOff(scope) === null)) return "off";
     return this.#reachedCap(grantId, now()) === null ? "on" : "budget";
   }
 
+  /**
+   * Non-null where the scope allows the reranker but `rerank_search: false` keeps it from sorting the scope's
+   * searches. Apart from {@link availability}: such a scope consents to JEV, so it keeps no other scope of a
+   * search from stage c, and the other JEV uses ({@link ask}) still run in it.
+   */
+  searchOff(scope: string): StageState | null {
+    return this.deps.scopes.find((s) => s.name === scope)?.rerank_search === false ? off(SEARCH_OFF_REASON) : null;
+  }
+
+  /** Non-null: the scope may send nothing to JEV at all, neither for a search nor for {@link ask}. */
   availability(scope: string): StageState | null {
     const { reranker, scopes, client } = this.deps;
     if (!reranker.enabled) return off("disabled in config");
@@ -284,7 +302,8 @@ export class RerankStage implements SearchStage {
    */
   async cover(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null> {
     const { log } = this.deps;
-    if (input.candidates.length === 0) return null;
+    // part of the search: a scope whose searches stage c does not sort gets no verdict either
+    if (input.candidates.length === 0 || this.searchOff(input.scope) !== null) return null;
     const query = input.query.text ?? input.query.terms.join(" ");
     const redacted = redactedIds(input.db, "rule");
     const heads = input.candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, COVERAGE_CANDIDATES);

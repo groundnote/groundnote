@@ -512,6 +512,64 @@ describe("the agents' cap (D435)", () => {
   });
 });
 
+describe("a scope that keeps stage c from its searches (rerank_search: false)", () => {
+  const SEARCH_OFF: RerankScope[] = [
+    { name: "acme", reranker: true, rerank_search: false, providers_allowed: ["typesafe"] },
+    { name: "beta", reranker: true, providers_allowed: ["typesafe"] },
+  ];
+  const OFF_STATE = { state: "off", duration_ms: null, reason: "search disabled for this scope" };
+
+  function withBeta(): World {
+    const w = world();
+    addRule(w.stores.scopes.open("beta"), { scope: "beta", status: "confirmed", statement: "Black hooks are out of stock until May.", keywords: ["haken"] });
+    return w;
+  }
+
+  it("answers its searches with a and b alone, stage c off with its reason and no call", async () => {
+    const w = withBeta();
+    const jev = new FakeJev([SCORED]);
+    const plain = await run(w.stores, BODY, NOW, SETTINGS);
+    const r = await run(w.stores, BODY, NOW, SETTINGS, stagesWith(w, jev, ON, SEARCH_OFF));
+    expect(r.stages.c).toEqual(OFF_STATE);
+    expect(stable(r)).toEqual(stable(plain));
+    expect(jev.calls).toHaveLength(0);
+    expect(usageRows(w.stores)).toEqual([]);
+  });
+
+  it("another scope still sorts, alone and in a search together with it, and sends nothing of the switched-off scope", async () => {
+    const w = withBeta();
+    const jev = new FakeJev([SCORED, SCORED]);
+    const stages = stagesWith(w, jev, ON, SEARCH_OFF);
+    const beta = await run(w.stores, { ...BODY, scopes: ["beta"] }, NOW, SETTINGS, stages);
+    expect(beta.stages.c).toMatchObject({ state: "ran", reason: null });
+    const both = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true }, NOW, SETTINGS, stages);
+    expect(both.stages.c).toMatchObject({ state: "ran", reason: "acme: search disabled for this scope" });
+    expect(jev.calls).toHaveLength(2);
+    expect(jev.calls[1]?.body).not.toContain("Hooks for the hall are ordered in spring.");
+    expect(usageRows(w.stores).map((row) => row.scope)).toEqual(["beta"]);
+  });
+
+  it("still asks JEV for quote support, gives no coverage verdict and reports readiness off for it alone", async () => {
+    const w = withBeta();
+    const acme = w.stores.scopes.open("acme");
+    const jev = new FakeJev([{ kind: "json", body: { answers: { "0": { noul: 0.9 } }, usage: { input_tokens: 10, output_tokens: 1 } } }]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const c = new RerankStage({ reranker: ON, scopes: SEARCH_OFF, client, asker: client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) });
+    const query = { text: "hooks", terms: ["hooks"], variants: {}, includeProposals: true, proactive: false };
+    const candidates = [{ scope: "acme", ruleId: String(w.ids[1]), seq: 2, version: 1, score: 1 }];
+    expect(await c.cover({ query, grantId: "service:1", scope: "acme", db: acme, candidates, deadline: performance.now() + 5_000, signal: new AbortController().signal })).toBeNull();
+    expect(jev.calls).toHaveLength(0);
+    const question = { question: "q", criteria: { true: "yes", false: "no" }, state: {}, items: [{ statement: "s" }], deadline: performance.now() + 60_000, signal: new AbortController().signal, stillSendable: () => true };
+    expect(await c.ask("acme", SUPPORT_GRANT, question)).toMatchObject({ state: "called", result: { ok: true } });
+    expect(jev.calls).toHaveLength(1);
+    expect(c.availability("acme")).toBeNull();
+    expect(c.searchOff("acme")).toEqual(OFF_STATE);
+    expect(c.searchOff("beta")).toBeNull();
+    expect(c.readiness(["acme"], "service:1")).toBe("off");
+    expect(c.readiness(["acme", "beta"], "service:1")).toBe("on");
+  });
+});
+
 describe("stage c readiness for GET /v1/status", () => {
   it("is off when disabled, without a client or without a scope that may run it; budget once the cap is reached", () => {
     const w = world();

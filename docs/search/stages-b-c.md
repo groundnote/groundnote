@@ -332,6 +332,7 @@ async search(deps, caller, request)
              b-only hits: coverage, matched_terms, found_via via LexicalResult.explain(seqs); found_via += "semantic"
              heads = resolve → relation → entity → dedupe (as scopeHeads today)
   any scope with availability(scope) ≠ null, not all of them → no c at all, no request to TypeSafe: those scopes keep their state, the others `skipped`
+  a scope with searchOff(scope) ≠ null (`rerank_search: false`) → `off` for itself only; the other scopes run c
   c = stages.c.start({query, grantId, deadline: now + reranker.timeout_ms, signal})
   per scope (parallel): c-outcome = await c.run({scope, db, candidates: heads[0..50)})
              c ran: keep heads with score ≥ threshold of the use (`threshold`, or `threshold_proactive` for purpose message and the proactive channel), order by score desc (ties rrf, then seq); heads past 50 drop
@@ -350,7 +351,10 @@ async search(deps, caller, request)
   timeout, network or other status. Any missing or out-of-range answer → `failed`.
 - **All scopes or none.** The query says what it is about, whichever scope's heads travel with it, so a
   cross-scope search must not reach TypeSafe because of one allowed scope when it concerns one that is not. A
-  scope with `reranker: false` blocks like one without `typesafe`.
+  scope with `reranker: false` blocks like one without `typesafe`. A scope with `reranker: true` and
+  `rerank_search: false` does not block: it allows the provider and only keeps its own heads from c, so it
+  sends nothing of its own, gets `off` with `search disabled for this scope` and no coverage verdict, and
+  the other scopes of the search run c as they would alone.
 - Before the call: `spentThisMonthUsd(…) ≥ monthly_cap_usd`, for a grant id other than `person:…` and `service:…` (`cappedAsAgent`, also an id without a colon or an empty one) `spentByAgentsThisMonthUsd(…) ≥ monthly_cap_usd_agents` (all agent grants together, D435), or `spentByGrantThisMonthUsd(…) ≥ monthly_cap_usd_per_grant` (only this grant's search), → `budget`, no call. After it:
   `recordUsage` (also for a failed call: `unmetered_calls + 1` when tokens are unknown).
 - **Cross-scope aggregation**: `stages.x.state` = `ran` if the stage
@@ -394,13 +398,14 @@ const Reranker = z.discriminatedUnion("enabled", [
   }).strict(),
 ]);
 // search: { …, semantic: Semantic.prefault({ enabled: false }), reranker: Reranker.prefault({ enabled: false }) }
-// scopes[]: { name, providers_allowed, reranker: z.boolean().default(false) }
+// scopes[]: { name, providers_allowed, reranker: z.boolean().default(false), rerank_search: z.boolean().default(true) }
 ```
 
 | Owner | Rule |
 |---|---|
 | `search.semantic` | b runs in a scope only with `enabled: true` **and** `local` in its `providers_allowed`. |
 | `search.reranker` + `scopes[].reranker` | c runs in a scope only with `enabled: true`, `scopes[].reranker: true` **and** `typesafe` in `providers_allowed`; default off everywhere. |
+| `scopes[].rerank_search` | `false` keeps c from the scope's searches and from their coverage verdict; the other JEV uses of the scope (`memory.scopes.<s>.jev_uses`, such as quote support) still run, and the key stays required, as the scope still counts for `rerankerScopes`. Default `true`. Without `reranker: true` it changes nothing and is no error: it is redundant there, not contradictory. |
 | `TYPESAFE_API_KEY` (env, never config) | Required (start refused, `reranker-key-missing`) when at least one scope can run c; must differ from every other secret; never logged. |
 | start warnings | `scopes[].reranker: true` without `typesafe` allowed (`reranker-not-allowed`); semantic enabled but package or model missing or the model directory unsafe (`semantic-unavailable`). Neither refuses the start. |
 | `model_dir` | Not inside `scopes/` (start refused, `config-invalid`); files are checked by hash. Outside the data directory it gets the permission check of threat model F2 (`modelDirPermissionProblem`): resolved to its real path, it and every entry below it are owned by this user, not group- or world-writable and no symlinks; every parent is owned by root or this user and not writable by others unless sticky. A problem, or a path the check cannot read (EACCES), is no refusal: the load fails with a `ModelDirReason`, b stays `failed` and the log names the path. |
@@ -423,7 +428,7 @@ query and candidate statements are processed by TypeSafe AI **in the USA**.
 | b | `failed` | `index empty: 0 of <n> rules embedded, indexing in background` |
 | b | `failed` | `deadline of <ms> ms exceeded` · `embedder busy` · `embedding error` (detail only in the log) |
 | b | `ran` | null, or `index incomplete: <m> of <n> rules (<p> %) not embedded yet` |
-| c | `off` | `disabled in config` · `disabled for this scope` |
+| c | `off` | `disabled in config` · `disabled for this scope` · `search disabled for this scope` (`rerank_search: false`; asks of the other JEV uses still run) |
 | c | `not-allowed` | `provider typesafe not allowed for this scope` |
 | c | `budget` | `monthly cap of <cap> USD reached (<YYYY-MM>, <zone>)` · `monthly cap of <cap> USD per grant reached (<YYYY-MM>, <zone>)` |
 | c | `skipped` | `another scope of this search does not allow the reranker` |
