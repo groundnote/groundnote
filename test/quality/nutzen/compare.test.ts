@@ -5,6 +5,7 @@ const f = (numerator: number, denominator: number) => ({ numerator, denominator 
 
 const BASE: Measured = {
   cases_sha256: "a".repeat(64),
+  kept_sha256: "d".repeat(64),
   frozen_sha256: "b".repeat(64),
   stages: "ab",
   model: "granite-embedding-97m-multilingual-r2",
@@ -55,6 +56,8 @@ describe("compareUse (SCHNITT §3.2)", () => {
     ["another frozen copy", { ...BASE, frozen_sha256: "c".repeat(64) }],
     ["another model", { ...BASE, model: "granite-embedding-311m-multilingual-r2" }],
     ["other stages", { ...BASE, stages: "a" as const, model: null }],
+    ["other cases measured (a bestand list left others out, review R1)", { ...BASE, kept_sha256: "e".repeat(64) }],
+    ["a baseline set before the cases measured were kept", { ...BASE, kept_sha256: null }],
   ])("%s: no-baseline, never adopted", (_name, baseline) => {
     expect(compareUse(baseline, run({ top1: f(5, 30) }))).toEqual({ verdict: "no-baseline", loud: [], drift: [], changed: { lost: [], won: [] }, wrong: "none" });
   });

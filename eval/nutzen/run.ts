@@ -22,12 +22,12 @@ import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFr
 import { freeze, frozenCounts, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
 import { JevGuard, useStageC } from "./jev.js";
 import { bestandPaths, checkNotBehind, checkReach, isBlocked, readBestand, type Bestand, type Withheld } from "./bestand.js";
-
-/** What the bestand list withheld in one scope's copy, and the cases it left out. */
-type Held = Withheld & { casesLeftOut: number };
 import { typesafeKey } from "../semantic/harness.js";
 import { jevUsd } from "../semantic/jev-model.js";
 import type { JevModel } from "../../src/search/rerank/jev-client.js";
+
+/** What the bestand list withheld in one scope's copy, and the cases it left out. */
+type Held = Withheld & { casesLeftOut: number };
 
 export const EXIT = { ok: 0, loud: 1, noBaseline: 2, unstable: 3, usage: 64, cases: 65, missing: 69, failed: 70 } as const;
 
@@ -149,7 +149,7 @@ async function measureTwice(
   shown: readonly string[],
   guard: JevGuard | null,
   bestand: Bestand | null,
-): Promise<{ first: UseNumbers; differs: number; judged: UseVerdicts; stageC: Record<string, number>; held: Held | null }> {
+): Promise<{ first: UseNumbers; differs: number; judged: UseVerdicts; stageC: Record<string, number>; held: Held | null; keptSha256: string }> {
   const useDir = useDirOf(deps.evalDir);
   const runDir = makeRunDir(useDir);
   try {
@@ -168,7 +168,7 @@ async function measureTwice(
       const { withheld } = opened;
       // a case whose expected source the server blocks, or holds a blocked statement of, would measure what may no
       // longer be read: left out, counted; the hash catches an expected source the copy does not hold
-      const kept = withheld === null || bestand === null ? cases : cases.filter((c) => !c.expected.some((e) => withheld.tainted.has(e.source.id) || isBlocked(bestand, `source/${e.source.id}`)));
+      const kept = withheld === null || bestand === null ? cases : cases.filter((useCase) => !useCase.expected.some((e) => withheld.tainted.has(e.source.id) || isBlocked(bestand, `source/${e.source.id}`)));
       const first = await measureUse(scope, kept, ports, fallbackAt, requireB, stop);
       const second = first.ok ? await measureUse(scope, kept, ports, fallbackAt, requireB, stop) : first;
       const why = stopped();
@@ -177,13 +177,18 @@ async function measureTwice(
       // a comparison of JEV models that fell back to stage b measured no JEV model; "nothing to rerank" is `ran`
       const without = Object.entries(stageC).filter(([state]) => state !== "ran");
       if (guard !== null && without.length > 0) throw new UseRunError("stage-c-missing", `scope ${scope}: stage c did not run for every search: ${JSON.stringify(Object.fromEntries(without))}`);
-      return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC, held: withheld === null ? null : { ...withheld, casesLeftOut: cases.length - kept.length } };
+      return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC, held: withheld === null ? null : { ...withheld, casesLeftOut: cases.length - kept.length }, keptSha256: keptSha256Of(kept) };
     } finally {
       opened.close();
     }
   } finally {
     rmSync(runDir, { recursive: true, force: true });
   }
+}
+
+/** The key of {@link Measured} `kept_sha256`: the ids of the cases measured, sorted, one per line. */
+function keptSha256Of(cases: readonly { id: string }[]): string {
+  return createHash("sha256").update(cases.map((useCase) => useCase.id).sort().join("\n"), "utf8").digest("hex");
 }
 
 interface ScopeResult {
@@ -226,6 +231,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
   const durationMs = Math.round(performance.now() - started);
   const measured: Measured = {
     cases_sha256: loaded.sha256,
+    kept_sha256: twice.keptSha256,
     frozen_sha256: meta.sha256,
     stages: what.stages,
     model: what.model,
@@ -246,6 +252,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     commit,
     dirty,
     cases_sha256: loaded.sha256,
+    kept_sha256: twice.keptSha256,
     frozen_sha256: meta.sha256,
     stages: what.stages,
     model: what.model,
@@ -291,7 +298,7 @@ function shownBefore(useDir: string, scope: string): string[] {
 
 function measuredOf(baseline: Baseline | null): Measured | null {
   if (baseline === null) return null;
-  return { ...baseline, unconfirmed_wrong: baseline.v === 2 ? baseline.unconfirmed_wrong : null };
+  return { ...baseline, kept_sha256: baseline.kept_sha256 ?? null, unconfirmed_wrong: baseline.v === 2 ? baseline.unconfirmed_wrong : null };
 }
 
 /**

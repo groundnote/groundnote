@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, symlinkSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main, type RunDeps } from "../../../eval/nutzen/run.js";
+import { MAX_BESTAND_BYTES } from "../../../eval/nutzen/bestand.js";
 import { SourceRequest } from "../../../src/domain/source-schemas.js";
 import { storeSource } from "../../../src/domain/sources.js";
 import type { EmbedderHandle } from "../../../src/search/semantic/embedder.js";
@@ -734,6 +735,72 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     for (const text of ["Ask for the delivery time of black hooks first.", "Zweite Fassung", QUOTE, "Hallo"]) expect(bodies(w)).not.toContain(text);
     expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=1 faelle_ausgenommen=1");
     expect(w.out.at(-4)).toMatch(/ cases\.question=1 cases\.mail=0 cases\.negative=1 /);
+  });
+
+  it("R1: a baseline over other cases is no baseline: a list leaving both question cases out ends no-baseline (2), not loud (1)", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    const file = sourceFile();
+    const otherQuote = "Bitte bei schwarzen Haken immer zuerst die Lieferzeit erfragen";
+    const stores = openStores(join(file, "..", ".."));
+    const db = stores.scopes.open("acme");
+    addSource(db, "acme", OTHER, `Hallo,\n\n${otherQuote}.\n\nGruß`);
+    addRule(db, { status: "confirmed", statement: "Ask for the delivery time of black hooks first, variant other.", keywords: ["haken", "lieferzeit"], sourceId: OTHER, quote: otherQuote, timestampS: null });
+    closeStores(stores);
+    const cases = {
+      version: 1,
+      scope: "acme",
+      cases: [
+        { id: "gu-fixture-question", art: "question", text: QUESTION, expected: [{ quote: QUOTE, source: { id: MAIL } }] },
+        { id: "gu-fixture-other", art: "question", text: QUESTION, expected: [{ quote: otherQuote, source: { id: OTHER } }] },
+        { id: "gu-fixture-negative", art: "mail", text: NEGATIVE, expected: [] },
+      ],
+    };
+    writeFileSync(join(w.dir, "nutzen", "acme", "cases.json"), JSON.stringify(cases), { mode: 0o600 });
+    expect(await main(["freeze", "--scope", "acme", "--from", file], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(0);
+    expect(w.out.at(-4)).toMatch(/^acme verdict=ok .* cases\.question=2 .* top5=2\/2 /);
+    // both expected sources blocked: no question case is measured, and the baseline over two of them says nothing
+    const list = bestandFile(w.dir, "acme", { blocked: [`source/${MAIL}`, `source/${OTHER}`] });
+    expect(await main(["run", ...ABC, "--bestand", `acme=${list}`], w.deps)).toBe(2);
+    expect(w.out.at(-4)).toMatch(/^acme verdict=no-baseline .* cases\.question=0 /);
+    const lines = history(w.dir).trim().split("\n").map((line) => JSON.parse(line) as { kept_sha256?: string });
+    expect(lines.map((line) => line.kept_sha256)).toEqual([sha(["gu-fixture-negative", "gu-fixture-other", "gu-fixture-question"].join("\n")), lines[0]?.kept_sha256, sha("gu-fixture-negative")]);
+  });
+
+  it("R1: a baseline set before the cases measured were kept holds for no run", async () => {
+    const w = world();
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    expect(await main(["run"], w.deps)).toBe(2);
+    expect(await main(["baseline", "set", "--scope", "acme"], w.deps)).toBe(0);
+    expect(await main(["run"], w.deps)).toBe(0);
+    const path = join(w.dir, "nutzen", "acme", "baseline.json");
+    const baseline = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...baseline, kept_sha256: undefined }), { mode: 0o600 });
+    expect(await main(["run"], w.deps)).toBe(2);
+    expect(w.out.at(-2)).toMatch(/^acme verdict=no-baseline /);
+  });
+
+  it("R4, R5: a link to a list and a list above the size limit are refused (69) before any call", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    const link = join(w.dir, "listen", "acme-link");
+    symlinkSync(bestandFile(w.dir, "acme"), link);
+    expect(await main(["run", ...ABC, "--bestand", `acme=${link}`], w.deps)).toBe(69);
+    expect(w.err.at(-1)).toBe("acme error=bestand-refused scope acme: the bestand file is unsafe: it is missing, a link or not readable");
+    const big = bestandFile(w.dir, "acme", { raw: "#".repeat(MAX_BESTAND_BYTES + 1) });
+    expect(await main(["run", ...ABC, "--bestand", `acme=${big}`], w.deps)).toBe(69);
+    expect(w.err.at(-1)).toBe("acme error=bestand-refused scope acme: the bestand file is larger than 16 MiB");
+    expect(w.sent).toEqual([]);
+  });
+
+  it("R6: a case is left out when its expected source holds a statement withheld only for a missing version", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    const versions = versionsOf(w.dir, "acme").filter((pair) => !pair.startsWith("rule/acme-0001#2@"));
+    expect(await main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { versions })}`], w.deps)).toBe(2);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
   });
 
   it("B2: lists swapped between two scopes are refused (69) before any call", async () => {

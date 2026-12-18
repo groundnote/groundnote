@@ -457,7 +457,12 @@ before it is read.
     without its pair is withheld whole before the first read, the rules of such a source with it
     (`fassung_fehlt_aussagen`, `fassung_fehlt_quellen`). A case is left out when its expected source is withheld or
     holds a withheld statement, whatever withheld it (blocked, absent, a version missing). The blocks and count checks
-    above stay.
+    above stay. A baseline holds only for the same cases measured (review R1): the history line and the baseline keep
+    `kept_sha256`, SHA-256 of the ids of the cases measured, sorted, one per line, and `validFor` compares it; a list that
+    leaves other cases out ends `no-baseline`, never `loud` over cases it did not measure. A baseline without the key
+    (set before it) is valid for no run: every scope needs one `baseline set` after this change. The list is read
+    through one descriptor (`O_NOFOLLOW`, `fstat` for type, mode, owner and size), so no path can be swapped between
+    the check and the read.
     `eval/nutzen/bestand.ts` then tombstones the blocked rules and sources in the run copy, never in `frozen.sqlite`,
     with the purge a redaction runs, so the filters every external judge already passes (`redactedIds`,
     `targetsSendable`, `passageForJudge`) and stage a withhold them; a list of its own beside those filters would be a

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ScopeName } from "../../src/config/scope-name.js";
 import type { Db } from "../../src/db/connection.js";
 import { describeTarget, purgeInTransaction } from "../../src/redaction/purge.js";
 import type { LexicalOptions } from "../../src/search/lexical/options.js";
-import { checkPrivateDir, checkPrivateFile, UseSetError } from "../../src/quality/nutzen/cases.js";
+import { checkPrivateDir, UseSetError } from "../../src/quality/nutzen/cases.js";
 import { UseRunError } from "./instance.js";
 
 /**
@@ -161,13 +161,11 @@ export function parseBestand(text: string): Bestand | null {
 export function readBestand(path: string, scope: string, now: Date): Bestand {
   try {
     checkPrivateDir(dirname(path), "its directory");
-    checkPrivateFile(path, "it");
   } catch (error) {
     if (error instanceof UseSetError) throw refused(scope, `is unsafe: ${error.message}`);
     throw error;
   }
-  if (statSync(path).size > MAX_BESTAND_BYTES) throw refused(scope, `is larger than ${String(MAX_BESTAND_BYTES / 1024 / 1024)} MiB`);
-  const bestand = parseBestand(readFileSync(path, "utf8"));
+  const bestand = parseBestand(readPrivate(path, scope));
   if (bestand === null) throw refused(scope, "does not parse (lines key=number with bestand.stand_utc, bestand.seit_utc, bestand.bereich, the bestand.anzahl counts and hashes of 64 lower-case hex characters)");
   // a list cut short in transit blocks less than the server wrote
   if (bestand.blockedCount !== bestand.blocked.size) throw refused(scope, "holds another number of blocked hashes than bestand.anzahl.gesperrt");
@@ -179,6 +177,31 @@ export function readBestand(path: string, scope: string, now: Date): Bestand {
   if (bestand.standUtc > nowS) throw refused(scope, "was written in the future");
   if (nowS - bestand.standUtc > BESTAND_MAX_AGE_S) throw refused(scope, `is older than ${String(BESTAND_MAX_AGE_S / 3600)} h`);
   return bestand;
+}
+
+/**
+ * The file's text, checked and read through one descriptor (CodeQL alert 40): no link is followed, and the checks hold
+ * for the bytes read, not for a path someone could swap between a check and the read. Non-blocking, so a FIFO put in its
+ * place cannot hold the run.
+ */
+function readPrivate(path: string, scope: string): string {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error instanceof Error && "code" in error) throw refused(scope, "is unsafe: it is missing, a link or not readable");
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw refused(scope, "is unsafe: it is not a regular file");
+    if ((stat.mode & 0o777) !== 0o600) throw refused(scope, "is unsafe: it must be mode 600");
+    if (stat.uid !== process.getuid?.()) throw refused(scope, "is unsafe: it belongs to another user");
+    if (stat.size > MAX_BESTAND_BYTES) throw refused(scope, `is larger than ${String(MAX_BESTAND_BYTES / 1024 / 1024)} MiB`);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**

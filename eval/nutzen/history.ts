@@ -63,6 +63,8 @@ const Common = {
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   dirty: z.boolean(),
   cases_sha256: Sha256,
+  /** SHA-256 of the ids of the cases measured, sorted, one per line; absent in lines written before it was kept. */
+  kept_sha256: Sha256.optional(),
   frozen_sha256: Sha256,
   stages: Stages,
   model: ModelName,
@@ -124,6 +126,8 @@ const BaselineCommon = {
   from: Instant,
   set_at: Instant,
   cases_sha256: Sha256,
+  /** Of the history line; a baseline without it is valid for no run (compare.ts `validFor`). */
+  kept_sha256: Sha256.optional(),
   frozen_sha256: Sha256,
   stages: Stages,
   model: ModelName,
@@ -207,8 +211,8 @@ export function readBaseline(scopeDir: string, scope: string): Baseline | null {
 
 /** The baseline of a history line; a line before V5 gives a baseline without the default request and the verdicts. */
 export function baselineOf(line: HistoryLine, setAt: Date): Baseline {
-  const { scope, at, cases_sha256, frozen_sha256, stages, model, jev_model, top5_hits } = line;
-  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, frozen_sha256, stages, model, jev_model, top5_hits };
+  const { scope, at, cases_sha256, kept_sha256, frozen_sha256, stages, model, jev_model, top5_hits } = line;
+  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, ...(kept_sha256 === undefined ? {} : { kept_sha256 }), frozen_sha256, stages, model, jev_model, top5_hits };
   return line.v === 1 ? { v: 1, ...common, metrics: line.metrics } : { v: 2, ...common, metrics: line.metrics, unconfirmed_wrong: line.reported.unconfirmed_wrong };
 }
 

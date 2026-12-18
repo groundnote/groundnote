@@ -64,7 +64,9 @@ tombstoned in the run copy before the first search, together with every statemen
 cases whose expected source is blocked or holds a blocked statement are left out. Per scope one line
 `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=… nicht_vorhanden_quellen=…
 fassung_fehlt_aussagen=… fassung_fehlt_quellen=… faelle_ausgenommen=…` comes before the numbers line. A case is left
-out when its expected source is withheld or holds a withheld statement, whatever withheld it.
+out when its expected source is withheld or holds a withheld statement, whatever withheld it. A baseline holds only
+for the same cases measured (`kept_sha256`); one set before that key existed holds for no run, so every scope needs one
+`baseline set` after this change.
 
 ## Files
 
