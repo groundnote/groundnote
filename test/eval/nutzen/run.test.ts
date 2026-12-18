@@ -698,6 +698,44 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
   });
 
+  it("S10: a source whose row pair the server holds but not its version 2 is withheld with its statements and its case", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    const file = sourceFile();
+    const otherQuote = "Bitte bei schwarzen Haken immer zuerst die Lieferzeit erfragen";
+    const stores = openStores(join(file, "..", ".."));
+    const db = stores.scopes.open("acme");
+    // MAIL in version 2; OTHER carries a statement of its own, so the run still sends and the check below is not empty
+    addSource(db, "acme", MAIL, `Hallo,\n\nZweite Fassung: ${QUOTE}.\n\nGruß`);
+    addSource(db, "acme", OTHER, `Hallo,\n\n${otherQuote}.\n\nGruß`);
+    addRule(db, { status: "confirmed", statement: "Ask for the delivery time of black hooks first, variant other.", keywords: ["haken", "lieferzeit"], sourceId: OTHER, quote: otherQuote, timestampS: null });
+    closeStores(stores);
+    const cases = {
+      version: 1,
+      scope: "acme",
+      cases: [
+        { id: "gu-fixture-question", art: "question", text: QUESTION, expected: [{ quote: QUOTE, source: { id: MAIL } }] },
+        { id: "gu-fixture-other", art: "question", text: QUESTION, expected: [{ quote: otherQuote, source: { id: OTHER } }] },
+        { id: "gu-fixture-negative", art: "mail", text: NEGATIVE, expected: [] },
+      ],
+    };
+    writeFileSync(join(w.dir, "nutzen", "acme", "cases.json"), JSON.stringify(cases), { mode: 0o600 });
+    expect(await main(["freeze", "--scope", "acme", "--from", file], w.deps)).toBe(0);
+    const versions = versionsOf(w.dir, "acme");
+    const second = versions.filter((pair) => pair.startsWith(`source/${MAIL}#2@`));
+    expect(second).toHaveLength(1);
+    expect(pairsOf(w.dir, "acme").filter((pair) => pair.startsWith(`source/${MAIL}@`))).toHaveLength(1);
+    // every version held: the statement of MAIL is sent
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(bodies(w)).toContain("Ask for the delivery time of black hooks first.");
+    w.sent.length = 0;
+    const list = bestandFile(w.dir, "acme", { versions: versions.filter((pair) => !second.includes(pair)) });
+    expect(await main(["run", ...ABC, "--bestand", `acme=${list}`], w.deps)).toBe(2);
+    expect(bodies(w)).toContain("variant other.");
+    for (const text of ["Ask for the delivery time of black hooks first.", "Zweite Fassung", QUOTE, "Hallo"]) expect(bodies(w)).not.toContain(text);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=1 faelle_ausgenommen=1");
+    expect(w.out.at(-4)).toMatch(/ cases\.question=1 cases\.mail=0 cases\.negative=1 /);
+  });
+
   it("B2: lists swapped between two scopes are refused (69) before any call", async () => {
     const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["acme", "beta"]);
     for (const scope of ["acme", "beta"]) expect(await main(["freeze", "--scope", scope, "--from", sourceFile(false, scope)], w.deps)).toBe(0);
