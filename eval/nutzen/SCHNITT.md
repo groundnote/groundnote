@@ -283,7 +283,7 @@ const HistoryLineV2 = z.object({
   reported: z.object({
     /* §2.2 reported numbers, by_art, duration_ms, the §2.3 numbers from V5 */
     jev: z.object({ calls, unmetered_calls, input_tokens, output_tokens, usd, stage_c, rank_differs }).optional(),   // stage c only
-    bestand: z.object({ stand_utc, gesperrt_aussagen, gesperrt_quellen, nicht_vorhanden_aussagen, nicht_vorhanden_quellen, faelle_ausgenommen }).optional(),   // stage c only (§7.11)
+    bestand: z.object({ stand_utc, gesperrt_aussagen, gesperrt_quellen, nicht_vorhanden_aussagen, nicht_vorhanden_quellen, fassung_fehlt_aussagen, fassung_fehlt_quellen, faelle_ausgenommen }).optional(),   // stage c only (§7.11)
   }).strict(),
   verdict: z.enum(["ok", "drift", "loud", "no-baseline", "unstable"]),
   /** Case ids that lost or won a top-5 hit against the baseline: where to look, without content. */
@@ -449,7 +449,14 @@ before it is read.
     `rule/<id>@<rule.created_at>`, and per source, hash of `source/<id>@<source.fetched_at>`, the time exactly as its
     stored text, and `bestand.anzahl.vorhanden`, required and equal to those lines (strict as `gesperrt`). Every rule
     and source of the run copy without its pair gets a tombstone before the first read, as a blocked one, together with
-    the rules of such a source; cases whose expected source is withheld so are left out. The blocks and count checks
+    the rules of such a source; cases whose expected source is withheld so are left out. A row pair says that a rule
+    exists, not which text it had (finding S9): `bestand.fassung.<sha256 hex>=1` per `rule_version` row, hash of
+    `rule/<rule_id>#<version>@<changed_at>`, and per `source_version` row from version 2, hash of
+    `source/<source_id>#<version>@<fetched_at>` (time as stored text, version decimal without leading zeros), and
+    `bestand.anzahl.fassungen`, required and strict as `vorhanden`. A rule or source of the copy with even one version
+    without its pair is withheld whole before the first read, the rules of such a source with it
+    (`fassung_fehlt_aussagen`, `fassung_fehlt_quellen`). A case is left out when its expected source is withheld or
+    holds a withheld statement, whatever withheld it (blocked, absent, a version missing). The blocks and count checks
     above stay.
     `eval/nutzen/bestand.ts` then tombstones the blocked rules and sources in the run copy, never in `frozen.sqlite`,
     with the purge a redaction runs, so the filters every external judge already passes (`redactedIds`,
@@ -457,7 +464,7 @@ before it is read.
     second path to keep in step. Stricter than the server: a statement taken from a blocked source is withheld as
     well, its wording comes from that source. Cases whose expected source is blocked, or is the source of a blocked
     statement, are left out of the run, counted, never sent. Per scope `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=…
-    nicht_vorhanden_quellen=… faelle_ausgenommen=…` and
+    nicht_vorhanden_quellen=… fassung_fehlt_aussagen=… fassung_fehlt_quellen=… faelle_ausgenommen=…` and
     `reported.bestand`; neither carries a hash or an id.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)

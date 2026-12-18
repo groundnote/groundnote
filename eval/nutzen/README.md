@@ -52,7 +52,9 @@ sources before `seit`, or a higher rule number, than the server counts is refuse
 older state and cannot name what it lost; `bestand.anzahl.vorhanden` with one `bestand.vorhanden.<sha256 hex>=1` per
 rule (`rule/<id>@<created_at>`) and source (`source/<id>@<fetched_at>`) the server holds, the time as stored text, the
 positive list: every rule and source of the copy without its pair is withheld, also when the server gave its number
-again after a restore; read is every `bestand.gesperrt.<sha256 hex>=1`, the hash of a blocked target as
+again after a restore; `bestand.anzahl.fassungen` with one `bestand.fassung.<sha256 hex>=1` per rule version
+(`rule/<id>#<version>@<changed_at>`) and source version from 2 on (`source/<id>#<version>@<fetched_at>`): a rule or
+source with one version of the copy without its pair is withheld whole; read is every `bestand.gesperrt.<sha256 hex>=1`, the hash of a blocked target as
 `redaction.target` names it (`rule/<rule id>` or `source/<source id>`, UTF-8, lower-case hex), never of the bare id.
 Every hash has exactly 64 lower-case hex characters and the value 1; other keys are ignored. Without a file for a
 scope, or with one that does not parse, is older than 24 h, comes from the future, was written for another scope or
@@ -61,7 +63,8 @@ without it asks to freeze again), nothing is copied and nothing is sent (`bestan
 tombstoned in the run copy before the first search, together with every statement taken from a blocked source;
 cases whose expected source is blocked or holds a blocked statement are left out. Per scope one line
 `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=… nicht_vorhanden_quellen=…
-faelle_ausgenommen=…` comes before the numbers line.
+fassung_fehlt_aussagen=… fassung_fehlt_quellen=… faelle_ausgenommen=…` comes before the numbers line. A case is left
+out when its expected source is withheld or holds a withheld statement, whatever withheld it.
 
 ## Files
 

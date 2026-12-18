@@ -10,7 +10,7 @@ import { closeStores, NOW, openStores, tempDir } from "../../support/db.js";
 import { addClassification, addRule } from "../../search/support.js";
 import { decide } from "../../../src/decision/decide.js";
 import { DEFAULT_OPTIONS } from "../../../src/search/lexical/options.js";
-import { openConnection } from "../../../src/db/connection.js";
+import { openConnection, type Db } from "../../../src/db/connection.js";
 import { DECIDE_STRUCTURE } from "../../memory/identity/support.js";
 import { MODELS, type ModelSpec } from "../../../src/search/semantic/models.js";
 import { FakeEmbedder, fakeHandle } from "../../search/semantic/fake-embedder.js";
@@ -27,6 +27,18 @@ const QUESTION = "Was müssen wir bei schwarzen Haken vorher abfragen?";
 const NEGATIVE = "Wer plant die Urlaubsvertretung im August?";
 
 const PROPOSED_QUOTE = "Die schwarzen Haken kommen künftig immer aus dem Lager in Hamburg";
+
+/** Stores an invented mail `id` with `text` in an open scope file; a second call with another text adds version 2. */
+function addSource(db: Db, scope: string, id: string, text: string): void {
+  const request = SourceRequest.parse({
+    scope,
+    source: { kind: "mail", id, title: "Erfunden", occurred_at: "2026-03-12T09:00:00Z", sender: "einkauf@example.org", thread: null, link: null },
+    text,
+    attachments: [],
+  });
+  const stored = storeSource(db, request, { feeder: "service:1", now: NOW });
+  if (!stored.ok) throw new Error(stored.conflict);
+}
 
 /** A closed scope file (`acme`) with one mail and one confirmed statement from it; with `proposal` also a classified proposal. */
 function sourceFile(proposal = false, scope = "acme", more = 0): string {
@@ -88,19 +100,31 @@ const sha = (id: string): string => createHash("sha256").update(id, "utf8").dige
 /** Before the data state of `sourceFile` (its mail was fetched at `NOW` of the test support, 2026-11-05). */
 const BEFORE_DATA_S = Date.parse("2026-11-01T00:00:00.000Z") / 1000;
 
-/** Every `rule/<id>@<created_at>` and `source/<id>@<fetched_at>` of a scope's frozen file, read from a copy; none without one. */
-function pairsOf(dir: string, scope: string): string[] {
+/** One text column of a scope's frozen file, read from a copy; nothing without one. */
+function frozenTexts(dir: string, scope: string, sql: string): string[] {
   const frozen = join(dir, "nutzen", scope, "frozen.sqlite");
   if (!existsSync(frozen)) return [];
   const copy = join(tempDir("groundnote-nutzen-pairs-"), "copy.sqlite");
   copyFileSync(frozen, copy);
   const db = openConnection(copy, { mustExist: true });
   try {
-    return db.prepare("SELECT 'rule/' || id || '@' || created_at FROM rule UNION ALL SELECT 'source/' || id || '@' || fetched_at FROM source").pluck().all() as string[];
+    return db.prepare(sql).pluck().all() as string[];
   } finally {
     db.close();
   }
 }
+
+/** Every `rule/<id>@<created_at>` and `source/<id>@<fetched_at>` of the frozen file, as the server verb forms them. */
+const pairsOf = (dir: string, scope: string): string[] =>
+  frozenTexts(dir, scope, "SELECT 'rule/' || id || '@' || created_at FROM rule UNION ALL SELECT 'source/' || id || '@' || fetched_at FROM source");
+
+/** Every `rule/<id>#<version>@<changed_at>` and, from version 2, `source/<id>#<version>@<fetched_at>` of the frozen file. */
+const versionsOf = (dir: string, scope: string): string[] =>
+  frozenTexts(
+    dir,
+    scope,
+    "SELECT 'rule/' || rule_id || '#' || version || '@' || changed_at FROM rule_version UNION ALL SELECT 'source/' || source_id || '#' || version || '@' || fetched_at FROM source_version WHERE version >= 2",
+  );
 
 /**
  * What `groundnote-lesen bestand <scope> <seit>` prints, in a 700 directory as a 600 file: written a minute before the
@@ -117,9 +141,11 @@ function bestandFile(
     seit?: number;
     bereich?: string | null;
     /** `bestand.anzahl.*`; null leaves the line out. Default: as many blocked as given, the server ahead of every copy. */
-    counts?: { gesperrt?: number | null; vorhanden?: number | null; regeln?: number | null; quellen?: number | null; hoechste?: number | null };
+    counts?: { gesperrt?: number | null; vorhanden?: number | null; fassungen?: number | null; regeln?: number | null; quellen?: number | null; hoechste?: number | null };
     /** Pairs `rule/<id>@<created_at>`, `source/<id>@<fetched_at>` the server holds. */
     present?: readonly string[];
+    /** Version pairs `rule/<id>#<version>@<changed_at>`, `source/<id>#<version>@<fetched_at>` (default all of the copy). */
+    versions?: readonly string[];
     extra?: readonly string[];
     raw?: string;
   } = {},
@@ -129,10 +155,12 @@ function bestandFile(
   const path = join(lists, scope);
   const bereich = opts.bereich === undefined ? scope : opts.bereich;
   const present = opts.present ?? pairsOf(dir, scope);
+  const versions = opts.versions ?? versionsOf(dir, scope);
   const pick = (given: number | null | undefined, fallback: number): number | null => (given === undefined ? fallback : given);
   const counts: Record<string, number | null> = {
     gesperrt: pick(opts.counts?.gesperrt, opts.blocked?.length ?? 0),
     vorhanden: pick(opts.counts?.vorhanden, present.length),
+    fassungen: pick(opts.counts?.fassungen, versions.length),
     regeln_vor_stichtag: pick(opts.counts?.regeln, 100),
     quellen_vor_stichtag: pick(opts.counts?.quellen, 100),
     regel_hoechste_nummer: pick(opts.counts?.hoechste, 100),
@@ -145,6 +173,7 @@ function bestandFile(
     ...Object.entries(counts).flatMap(([key, n]) => (n === null ? [] : [`bestand.anzahl.${key}=${String(n)}`])),
     ...(opts.blocked ?? []).map((id) => `bestand.gesperrt.${sha(id)}=1`),
     ...present.map((pair) => `bestand.vorhanden.${sha(pair)}=1`),
+    ...versions.map((pair) => `bestand.fassung.${sha(pair)}=1`),
     ...(opts.extra ?? []),
   ];
   writeFileSync(path, opts.raw ?? `${lines.join("\n")}\n`, { mode: 0o600 });
@@ -469,28 +498,28 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     // without a block the confirmed statement is sent: the filter below is what keeps it out
     expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
     expect(bodies(w)).toContain(CONFIRMED);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
     w.sent.length = 0;
     // the server hashes the tombstone form `rule/<id>`: the bare id blocks nothing
     const bare = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["acme-0001", MAIL] })}`];
     expect(await main(["run", ...ABC, ...bare], w.deps)).toBe(2);
     expect(bodies(w)).toContain(CONFIRMED);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
     w.sent.length = 0;
     const rule = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["rule/acme-0001"] })}`];
     expect(await main(["run", ...ABC, ...rule], w.deps)).toBe(2);
     expect(bodies(w)).not.toContain(CONFIRMED);
     // B4: the blocked statement comes from the case's expected source, so the case is left out as well
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
     w.sent.length = 0;
     const source = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: [`source/${MAIL}`] })}`];
     // nothing is left to rerank: stage c counts as run, so no stage-c-missing
     expect(await main(["run", ...ABC, ...source], w.deps)).toBe(2);
     for (const text of [CONFIRMED, PROPOSED, QUOTE, "hooks"]) expect(bodies(w)).not.toContain(text);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=2 gesperrt_quellen=1 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=2 gesperrt_quellen=1 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
     expect(w.out.at(-4)).toMatch(/^acme verdict=no-baseline .* cases\.question=0 cases\.mail=0 cases\.negative=1 /);
     const last = JSON.parse(history(w.dir).trim().split("\n").at(-1) ?? "") as { reported: { bestand?: unknown } };
-    expect(last.reported.bestand).toEqual({ stand_utc: NOW_S - 60, gesperrt_aussagen: 2, gesperrt_quellen: 1, nicht_vorhanden_aussagen: 0, nicht_vorhanden_quellen: 0, faelle_ausgenommen: 1 });
+    expect(last.reported.bestand).toEqual({ stand_utc: NOW_S - 60, gesperrt_aussagen: 2, gesperrt_quellen: 1, nicht_vorhanden_aussagen: 0, nicht_vorhanden_quellen: 0, fassung_fehlt_aussagen: 0, fassung_fehlt_quellen: 0, faelle_ausgenommen: 1 });
     // the frozen file is untouched: its hash still matches frozen.json, and an empty list sends the statements again
     w.sent.length = 0;
     expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
@@ -526,7 +555,8 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     await refused(list({ blocked: ["rule/acme-0001"], counts: { gesperrt: 2 } }));
     expect(w.err.at(-1)).toContain("another number of blocked hashes");
     await refused(list({ blocked: ["rule/acme-0001", "rule/acme-0001"] }));
-    for (const counts of [{ regeln: null }, { quellen: null }, { hoechste: null }, { vorhanden: null }, { vorhanden: 99 }]) await refused(list({ counts }));
+    for (const counts of [{ regeln: null }, { quellen: null }, { hoechste: null }, { vorhanden: null }, { vorhanden: 99 }, { fassungen: null }, { fassungen: 99 }]) await refused(list({ counts }));
+    await refused(list({ extra: [`bestand.fassung.${sha("rule/x#2@1")}=1`, `bestand.fassung.${sha("rule/x#2@1")}=1`], counts: { fassungen: 99 } }));
     await refused(list({ extra: [`bestand.vorhanden.${sha("rule/x@1")}=1`, `bestand.vorhanden.${sha("rule/x@1")}=1`], counts: { vorhanden: 4 } }));
     // a frozen.json written before the data state was kept: freeze again
     const metaPath = join(w.dir, "nutzen", "acme", "frozen.json");
@@ -576,20 +606,32 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(w.sent.length).toBeGreaterThan(0);
   });
 
-  it("S8: a rule or source the positive list does not hold, or holds with another creation time, never reaches a body", async () => {
+  const OTHER = "mail:<gu-fixture-other@example.org>";
+
+  /**
+   * acme-0001 to acme-0110 from `MAIL`; then acme-0111 to acme-0120 from `OTHER`, which match the question best, so the
+   * case expecting `MAIL` stays in the run and searches them. Each confirmed rule has versions 1 and 2.
+   */
+  async function variantsWorld(): Promise<{ w: World; all: string[]; variants: () => string[]; run: (opts: { present?: readonly string[]; versions?: readonly string[] }) => Promise<number> }> {
     const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
-    // acme-0001 to acme-0110; then acme-0111 to acme-0120, which match the question best
     const file = sourceFile(false, "acme", 109);
     const stores = openStores(join(file, "..", ".."));
     const db = stores.scopes.open("acme");
-    for (let n = 111; n <= 120; n++) addRule(db, { status: "confirmed", statement: `Ask for the delivery time of black hooks first, variant ${String(n)}.`, keywords: ["haken", "lieferzeit"], sourceId: MAIL, quote: QUOTE, timestampS: null });
+    addSource(db, "acme", OTHER, `Hallo,\n\n${QUOTE}.\n\nGruß`);
+    for (let n = 111; n <= 120; n++) addRule(db, { status: "confirmed", statement: `Ask for the delivery time of black hooks first, variant ${String(n)}.`, keywords: ["haken", "lieferzeit"], sourceId: OTHER, quote: QUOTE, timestampS: null });
     closeStores(stores);
     expect(await main(["freeze", "--scope", "acme", "--from", file], w.deps)).toBe(0);
-    const late = (pair: string): boolean => /^rule\/acme-01(1[1-9]|20)@/.test(pair);
     const variants = (): string[] => Array.from({ length: 10 }, (_, i) => `variant ${String(111 + i)}.`).filter((v) => bodies(w).includes(v));
     const counts = { regeln: 120, hoechste: 120 };
-    const run = async (present: readonly string[]): Promise<number> => main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { counts, present })}`], w.deps);
-    const all = pairsOf(w.dir, "acme");
+    const run = async (opts: { present?: readonly string[]; versions?: readonly string[] }): Promise<number> =>
+      main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { counts, ...opts })}`], w.deps);
+    return { w, all: pairsOf(w.dir, "acme"), variants, run };
+  }
+
+  it("S8: a rule or source the positive list does not hold, or holds with another creation time, never reaches a body", async () => {
+    const { w, all, variants, run: runWith } = await variantsWorld();
+    const late = (pair: string): boolean => /^rule\/acme-01(1[1-9]|20)@/.test(pair);
+    const run = async (present: readonly string[]): Promise<number> => runWith({ present });
     expect(all.filter(late)).toHaveLength(10);
     // the server holds them all: they are sent, so what follows is the positive list at work
     expect(await run(all)).toBe(2);
@@ -599,7 +641,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await run(all.filter((pair) => !late(pair)))).toBe(2);
     expect(w.sent.length).toBeGreaterThan(0);
     expect(variants()).toEqual([]);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=10 nicht_vorhanden_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=10 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
     // the same numbers on the server with another creation time are other rules
     w.sent.length = 0;
     expect(await run(all.map((pair) => (late(pair) ? pair.replace(/@.*$/, "@2026-12-01T09:00:00Z") : pair)))).toBe(2);
@@ -609,7 +651,51 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     w.sent.length = 0;
     expect(await run(all.filter((pair) => !pair.startsWith("source/")))).toBe(2);
     expect(bodies(w)).not.toContain("black hooks");
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=120 nicht_vorhanden_quellen=1 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=120 nicht_vorhanden_quellen=2 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
+  });
+
+  it("S9 (T1): a rule whose row pair the server holds but not one of its versions is withheld whole", async () => {
+    const { w, all, variants, run } = await variantsWorld();
+    const versions = versionsOf(w.dir, "acme");
+    const second = versions.filter((pair) => pair.startsWith("rule/acme-0115#2@"));
+    expect(second).toHaveLength(1);
+    // every version held: acme-0115 is sent, in the version the copy holds
+    expect(await run({ present: all, versions })).toBe(2);
+    expect(variants()).toContain("variant 115.");
+    // the server holds acme-0115, but not its version 2: the copy holds a text the server never had
+    w.sent.length = 0;
+    expect(await run({ present: all, versions: versions.filter((pair) => !second.includes(pair)) })).toBe(2);
+    expect(variants()).not.toContain("variant 115.");
+    expect(variants().length).toBeGreaterThan(0);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
+  });
+
+  it("S9 (T2): a case whose expected statement is withheld only by the positive list is left out", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    const present = pairsOf(w.dir, "acme").filter((pair) => !pair.startsWith("rule/acme-0001@"));
+    expect(await main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { present })}`], w.deps)).toBe(2);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=1 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-4)).toMatch(/ cases\.question=0 cases\.mail=0 cases\.negative=1 /);
+  });
+
+  it("S9 (T3): ids with @ and :, texts with umlauts, times with milliseconds and a source in version 2 raise no false alarm", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    const file = sourceFile();
+    // source ids are ASCII by schema (MailId); two @, a + and : stand for what the pair separator could confuse
+    const odd = "mail:<a+b:c@grp@beispiel.example>";
+    const stores = openStores(join(file, "..", ".."));
+    const db = stores.scopes.open("acme");
+    addSource(db, "acme", odd, "Erste Fassung der Mail über die Urlaubsplanung.");
+    addSource(db, "acme", odd, "Zweite Fassung der Mail über die Urlaubsplanung, ergänzt.");
+    addRule(db, { status: "confirmed", statement: "Holiday planning goes through the office.", keywords: ["urlaub"], sourceId: odd, quote: "Zweite Fassung der Mail über die Urlaubsplanung", timestampS: null });
+    closeStores(stores);
+    expect(await main(["freeze", "--scope", "acme", "--from", file], w.deps)).toBe(0);
+    const versions = versionsOf(w.dir, "acme");
+    expect(versions.filter((pair) => pair.startsWith(`source/${odd}#2@`) && /\.\d{3}Z$/.test(pair))).toHaveLength(1);
+    expect(pairsOf(w.dir, "acme").filter((pair) => pair.startsWith(`source/${odd}@`))).toHaveLength(1);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
   });
 
   it("B2: lists swapped between two scopes are refused (69) before any call", async () => {

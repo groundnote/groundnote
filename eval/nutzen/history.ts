@@ -54,7 +54,7 @@ const JevNumbers = z
  * counted in `cases` are those left after `faelle_ausgenommen`.
  */
 const BestandNumbers = z
-  .object({ stand_utc: Int, gesperrt_aussagen: Int, gesperrt_quellen: Int, nicht_vorhanden_aussagen: Int, nicht_vorhanden_quellen: Int, faelle_ausgenommen: Int })
+  .object({ stand_utc: Int, gesperrt_aussagen: Int, gesperrt_quellen: Int, nicht_vorhanden_aussagen: Int, nicht_vorhanden_quellen: Int, fassung_fehlt_aussagen: Int, fassung_fehlt_quellen: Int, faelle_ausgenommen: Int })
   .strict();
 
 const Common = {

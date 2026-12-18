@@ -26,6 +26,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const BLOCKED_PREFIX = "bestand.gesperrt.";
 const SCOPE_PREFIX = "bestand.bereich.";
 const PRESENT_PREFIX = "bestand.vorhanden.";
+const VERSION_PREFIX = "bestand.fassung.";
 
 export interface Bestand {
   /** When the server wrote the list, unix seconds (`bestand.stand_utc`). */
@@ -51,6 +52,14 @@ export interface Bestand {
    * old numbers; a pair cannot, because the creation time differs. Whatever of the copy has no pair here is withheld.
    */
   present: ReadonlySet<string>;
+  /** `bestand.anzahl.fassungen`: the version pairs the server wrote; it must equal the version lines read. */
+  versionCount: number;
+  /**
+   * The positive list of versions (S9): SHA-256 of `rule/<rule_id>#<version>@<changed_at>` for every `rule_version` row
+   * and of `source/<source_id>#<version>@<fetched_at>` for every `source_version` row from version 2, the time as stored
+   * text, the version decimal without leading zeros. A row pair says the rule exists; only its versions say which text.
+   */
+  versions: ReadonlySet<string>;
 }
 
 export const sha256Hex = (id: string): string => createHash("sha256").update(id, "utf8").digest("hex");
@@ -75,6 +84,7 @@ const REQUIRED = {
   seit: "bestand.seit_utc",
   blockedCount: "bestand.anzahl.gesperrt",
   presentCount: "bestand.anzahl.vorhanden",
+  versionCount: "bestand.anzahl.fassungen",
   rulesBefore: "bestand.anzahl.regeln_vor_stichtag",
   sourcesBefore: "bestand.anzahl.quellen_vor_stichtag",
   highestRule: "bestand.anzahl.regel_hoechste_nummer",
@@ -86,7 +96,7 @@ const refused = (scope: string, why: string): UseRunError => new UseRunError("be
 
 /**
  * Lines `key=number`; the keys of {@link REQUIRED} and one `bereich.<hex>` required, once each. A key under
- * `bestand.gesperrt.`, `bestand.vorhanden.` or `bestand.bereich.` carries exactly 64 lower-case hex characters and the
+ * `bestand.gesperrt.`, `bestand.vorhanden.`, `bestand.fassung.` or `bestand.bereich.` carries exactly 64 lower-case hex characters and the
  * value 1, and a hash appears once: a hash the
  * server wrote in another form would block nothing, so it refuses the list instead of passing it. Null when it does not parse.
  */
@@ -95,6 +105,12 @@ export function parseBestand(text: string): Bestand | null {
   let scopeHash: string | null = null;
   const blocked = new Set<string>();
   const present = new Set<string>();
+  const versions = new Set<string>();
+  const sets = new Map<string, Set<string>>([
+    [BLOCKED_PREFIX, blocked],
+    [PRESENT_PREFIX, present],
+    [VERSION_PREFIX, versions],
+  ]);
   for (const raw of text.split("\n")) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (line === "") continue;
@@ -108,12 +124,12 @@ export function parseBestand(text: string): Bestand | null {
       values.set(name, n);
       continue;
     }
-    const prefix = [BLOCKED_PREFIX, PRESENT_PREFIX, SCOPE_PREFIX].find((p) => key.startsWith(p));
+    const prefix = [BLOCKED_PREFIX, PRESENT_PREFIX, VERSION_PREFIX, SCOPE_PREFIX].find((p) => key.startsWith(p));
     if (prefix === undefined) continue;
     const hash = key.slice(prefix.length);
     if (!HEX64.test(hash) || n !== 1) return null;
-    if (prefix !== SCOPE_PREFIX) {
-      const set = prefix === BLOCKED_PREFIX ? blocked : present;
+    const set = sets.get(prefix);
+    if (set !== undefined) {
       if (set.has(hash)) return null;
       set.add(hash);
       continue;
@@ -132,6 +148,8 @@ export function parseBestand(text: string): Bestand | null {
     blocked,
     presentCount: v("presentCount"),
     present,
+    versionCount: v("versionCount"),
+    versions,
   };
 }
 
@@ -154,6 +172,7 @@ export function readBestand(path: string, scope: string, now: Date): Bestand {
   // a list cut short in transit blocks less than the server wrote
   if (bestand.blockedCount !== bestand.blocked.size) throw refused(scope, "holds another number of blocked hashes than bestand.anzahl.gesperrt");
   if (bestand.presentCount !== bestand.present.size) throw refused(scope, "holds another number of present pairs than bestand.anzahl.vorhanden");
+  if (bestand.versionCount !== bestand.versions.size) throw refused(scope, "holds another number of version pairs than bestand.anzahl.fassungen");
   // a list of another scope blocks that scope's ids, none of this one's: swapped files must not pass
   if (bestand.scopeHash !== sha256Hex(scope)) throw refused(scope, "was written for another scope");
   const nowS = Math.floor(now.getTime() / 1000);
@@ -240,15 +259,23 @@ export interface Withheld {
   absentRules: number;
   /** Sources of the copy without a pair in the positive list, and not blocked already. */
   absentSources: number;
-  /** Source ids blocked, withheld as absent, or holding a blocked statement: a case expecting one is left out. */
+  /** Rules held as rows, one of whose versions has no pair (or taken from such a source), and not withheld already. */
+  versionRules: number;
+  /** Sources held as rows, one of whose versions from 2 on has no pair, and not withheld already. */
+  versionSources: number;
+  /**
+   * Source ids withheld (blocked, absent, a version missing) or holding a withheld statement, whatever withheld it: a
+   * case expecting one is left out, as it would measure what may no longer be read.
+   */
   tainted: ReadonlySet<string>;
 }
 
 const WITHHELD_BY = "person:eval-nutzen-bestand";
 
 /**
- * Tombstones in the run copy, never in the frozen file, what the list blocks and what its positive list does not hold,
- * with the purge a redaction runs (lexical index, vectors, passages). Stricter than the server: a rule taken from a
+ * Tombstones in the run copy, never in the frozen file, what the list blocks and what its positive lists do not hold
+ * (a rule or source without its row pair, or with one version without its pair: then the whole rule or source), with
+ * the purge a redaction runs (lexical index, vectors, passages). Stricter than the server: a rule taken from a
  * blocked or absent source is withheld as well, because its statement was written from that source's text. A `manual:`
  * source takes no tombstone; its rules carry it.
  */
@@ -266,13 +293,26 @@ export function withhold(db: Db, scope: string, bestand: Bestand, lexical: Lexic
   const listed = allRules.filter((r) => isBlocked(bestand, `rule/${r.id}`)).map((r) => r.id);
   const ruleIds = new Set([...listed, ...rulesOf(sources)]);
   const absentRules = new Set([...allRules.filter((r) => !held("rule", r)).map((r) => r.id), ...rulesOf(absentSources)].filter((id) => !ruleIds.has(id)));
-  const ofListed = listed.length === 0 ? [] : (db.prepare("SELECT DISTINCT source_id FROM rule_version WHERE source_id IS NOT NULL AND rule_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(listed)) as string[]);
-  const tainted = new Set([...sources, ...ofListed, ...absentSources]);
-  const counts = { rules: ruleIds.size, sources: sources.length, absentRules: absentRules.size, absentSources: absentSources.length, tainted };
+  // one version without its pair withholds the whole rule or source: the copy may hold a text the server never had
+  const versionOf = (sql: string): { id: string; version: number; at: string }[] => db.prepare(sql).all() as { id: string; version: number; at: string }[];
+  const heldVersion = (kind: "rule" | "source", row: { id: string; version: number; at: string }): boolean =>
+    bestand.versions.has(sha256Hex(`${kind}/${row.id}#${String(row.version)}@${row.at}`));
+  const sourcesSoFar = new Set([...sources, ...absentSources]);
+  const versionSources = [
+    ...new Set(versionOf("SELECT source_id AS id, version, fetched_at AS at FROM source_version WHERE version >= 2").filter((v) => !heldVersion("source", v)).map((v) => v.id)),
+  ].filter((id) => !sourcesSoFar.has(id));
+  const rulesSoFar = new Set([...ruleIds, ...absentRules]);
+  const versionRules = new Set(
+    [...versionOf("SELECT rule_id AS id, version, changed_at AS at FROM rule_version").filter((v) => !heldVersion("rule", v)).map((v) => v.id), ...rulesOf(versionSources)].filter((id) => !rulesSoFar.has(id)),
+  );
+  const withheldRules = [...ruleIds, ...absentRules, ...versionRules];
+  const ofWithheld = withheldRules.length === 0 ? [] : (db.prepare("SELECT DISTINCT source_id FROM rule_version WHERE source_id IS NOT NULL AND rule_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(withheldRules)) as string[]);
+  const tainted = new Set([...sources, ...absentSources, ...versionSources, ...ofWithheld]);
+  const counts = { rules: ruleIds.size, sources: sources.length, absentRules: absentRules.size, absentSources: absentSources.length, versionRules: versionRules.size, versionSources: versionSources.length, tainted };
   const present = new Set(db.prepare("SELECT target FROM redaction").pluck().all() as string[]);
   const targets = [
-    ...[...ruleIds, ...absentRules].map((id) => `rule/${id}`),
-    ...[...sources, ...absentSources].filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`),
+    ...withheldRules.map((id) => `rule/${id}`),
+    ...[...sources, ...absentSources, ...versionSources].filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`),
   ].filter((target) => !present.has(target));
   if (targets.length === 0) return counts;
   const described = targets.map((target) => describeTarget(db, target));

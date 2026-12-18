@@ -219,6 +219,8 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
           gesperrt_quellen: twice.held.sources,
           nicht_vorhanden_aussagen: twice.held.absentRules,
           nicht_vorhanden_quellen: twice.held.absentSources,
+          fassung_fehlt_aussagen: twice.held.versionRules,
+          fassung_fehlt_quellen: twice.held.versionSources,
           faelle_ausgenommen: twice.held.casesLeftOut,
         };
   const durationMs = Math.round(performance.now() - started);
@@ -258,7 +260,7 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     wrong_verdict: comparison.wrong,
   };
   appendHistory(useDir, line);
-  if (held !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(held.gesperrt_aussagen)} gesperrt_quellen=${String(held.gesperrt_quellen)} nicht_vorhanden_aussagen=${String(held.nicht_vorhanden_aussagen)} nicht_vorhanden_quellen=${String(held.nicht_vorhanden_quellen)} faelle_ausgenommen=${String(held.faelle_ausgenommen)}`);
+  if (held !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(held.gesperrt_aussagen)} gesperrt_quellen=${String(held.gesperrt_quellen)} nicht_vorhanden_aussagen=${String(held.nicht_vorhanden_aussagen)} nicht_vorhanden_quellen=${String(held.nicht_vorhanden_quellen)} fassung_fehlt_aussagen=${String(held.fassung_fehlt_aussagen)} fassung_fehlt_quellen=${String(held.fassung_fehlt_quellen)} faelle_ausgenommen=${String(held.faelle_ausgenommen)}`);
   deps.out(numbersLine(scope, verdict, comparison.wrong, what, first, judged, durationMs));
   if (jev !== undefined) deps.out(jevLine(scope, jev));
   const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
