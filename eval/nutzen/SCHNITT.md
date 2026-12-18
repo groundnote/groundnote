@@ -12,7 +12,8 @@ Two stages share one measuring core:
 - **Stage 1 (now)**: local, on the Mac mini, weekly. Cases and a frozen copy of a real scope file live
   below `~/.groundnote-eval/nutzen/` (mode 700). The real `search()` runs with stage a only, as the server
   instance does (§7.8); a comparison run may add stage b with an allowed model (§7.9). Code of the current
-  `main`. Stage c (JEV, network) never runs.
+  `main`. Stage c (JEV, network) never runs in the weekly watch; only the explicit comparison run
+  `--stages abc` takes it (§7.10).
 - **Stage 2**: the same core as `groundnote eval nutzen` on the server instance, with the stages the
   instance has configured, output numbers only, read by a new verb `groundnote-lesen nutzen <bereich>` in
   the hq repository.
@@ -196,7 +197,7 @@ are (`vectors_missing` says how many are absent).
     <scope>/                             700
       cases.json                         600, written by the operator only
       frozen.sqlite                      600, written by `freeze` only
-      frozen.json                        600, { sha256, bytes, schema_version, frozen_at }
+      frozen.json                        600, { sha256, bytes, schema_version, frozen_at, data_at }
       baseline.json                      600, written by `baseline set` only
 ```
 
@@ -218,11 +219,15 @@ are (`vectors_missing` says how many are absent).
    directory: migrations of the current `main`, `rehashOnOpen`, passage index; config from
    `parseConfig` with `search.semantic` off (stage a, as production) or, for `--stages ab --model <id>`, on with
    that model from `~/.groundnote-eval/models`; the scope `providers_allowed: ["local"]`, `reranker: false`,
-   `search.reranker.enabled: false`;
+   `search.reranker.enabled: false`. Only `--stages abc --model <id> [--jev-model <jev>]` (§7.10) sets the scope as a
+   server scope with `reranker: true` (`providers_allowed: ["local", "typesafe"]`, every reranker value the server's
+   default, `monthly_cap_usd` the run's cap of `--max-usd`); with stage c, before anything reads the copy, the
+   bestand list of the scope (§7.11) tombstones in the copy what the server blocks;
 4. with stage b only: `catchUpVectors` until no current version misses a vector (failed batch:
    `vectors-incomplete`, 69);
 5. `measureUse` twice; differing ranked refs end the run `unstable` (3), because the tolerance below
-   rests on a deterministic measure;
+   rests on a deterministic measure. With stage c a network model scores: differing passes are counted as
+   `rank_differs` and the run keeps its verdict;
 6. compare with `baseline.json` (§3.2), append one line to `verlauf.jsonl`, print one numbers line per
    scope, remove the run directory; at the end one summary line per scope for an Orca comment
    (`acme ok top1 9/10 top5 10/10 zitat 40/40 falsch 1/5 standard 0/10`, invented numbers).
@@ -235,7 +240,8 @@ into `baseline.json`. It is a deliberate step, never automatic.
 
 ### 3.2 Baseline, tolerance, exit code
 
-A baseline is valid only for the same `cases_sha256`, `frozen_sha256`, stages and model (null for `a`). A new case file or a
+A baseline is valid only for the same `cases_sha256`, `kept_sha256` (the cases measured, §7.11), `frozen_sha256`, stages,
+model (null for `a`) and `jev_model` (null without stage c). A new case file or a
 new frozen copy leaves the scope without baseline (`no-baseline`, exit 2) until the operator sets one;
 the run never adopts its own numbers, so a regression that lands together with new cases is not
 swallowed.
@@ -256,7 +262,8 @@ more lost cases. So the tolerance is counted in cases:
 
 One case is about 3 points at 30 cases; a single flip can come from a float tie in the embedder, two
 cannot be explained that way. Exit codes: 0 ok, 1 loud, 2 no valid baseline, 3 unstable, 64 usage,
-65 case file invalid, 69 frozen copy, model, stage b or vectors missing. The weekly automation on the mini
+65 case file invalid, 69 frozen copy, model, stage b or vectors missing (with stage c also: key missing, cost cap,
+another JEV model in an answer, a search without stage c, a bestand list missing or refused). The weekly automation on the mini
 (separate) turns exit 1, 2 and 3 into a loud message.
 
 History line (one per scope and run, numbers, hashes and case ids only; from V5 `v: 2` with the six metrics, the
@@ -264,19 +271,28 @@ numbers of §2.3 "From V5" and `unconfirmed_refs`, the refs of the unconfirmed h
 `v: 1` stay readable, `eval/nutzen/history.ts`):
 
 ```ts
-const HistoryLine = z.object({
-  v: z.literal(1),
+const HistoryLineV2 = z.object({
+  v: z.literal(2),                               // v: 1 lines (before V5) stay readable
   at: Instant,                                   // UTC
   scope: ScopeName,
   commit: z.string().regex(/^[0-9a-f]{40}$/), dirty: z.boolean(),
-  cases_sha256: Sha256, frozen_sha256: Sha256,
-  stages: z.enum(["a", "ab"]), model: ModelName.nullable(),   // null with stages a
-  cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
-  metrics: z.record(z.enum(["top1", "top5", "quote_fidelity", "false_hits"]), Fraction),
-  reported: z.object({ /* §2.2 reported numbers */ }).strict(),
+  cases_sha256: Sha256, kept_sha256: Sha256.optional(),   // the ids of the cases measured; absent before review R1
+  frozen_sha256: Sha256,
+  stages: z.enum(["a", "ab", "abc"]), model: ModelName.nullable(),   // null with stages a
+  jev_model: JevModelName.nullable(),            // null without stage c (§7.10)
+  cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),   // with a bestand list: after faelle_ausgenommen
+  metrics: z.object({ top1, top5, quote_fidelity, false_hits, default_top1, default_top5 }),   // each a Fraction
+  reported: z.object({
+    /* §2.2 reported numbers, by_art, duration_ms, the §2.3 numbers from V5 */
+    jev: z.object({ calls, unmetered_calls, input_tokens, output_tokens, usd, stage_c, rank_differs }).optional(),   // stage c only
+    bestand: z.object({ stand_utc, gesperrt_aussagen, gesperrt_quellen, nicht_vorhanden_aussagen, nicht_vorhanden_quellen, fassung_fehlt_aussagen, fassung_fehlt_quellen, faelle_ausgenommen }).optional(),   // stage c only (§7.11)
+  }).strict(),
   verdict: z.enum(["ok", "drift", "loud", "no-baseline", "unstable"]),
   /** Case ids that lost or won a top-5 hit against the baseline: where to look, without content. */
   changed: z.object({ lost: z.array(UseCaseId), won: z.array(UseCaseId) }).strict(),
+  top5_hits: z.array(UseCaseId),
+  unconfirmed_refs: z.array(RuleRef),            // ids without text (§17.8)
+  wrong_verdict: z.enum(["ok", "drift", "loud", "none"]),
 }).strict();
 ```
 
@@ -366,8 +382,9 @@ before it is read.
   content; the stage 2 answer names none.
 - Logger of the stage 1 run: counts warn/error events by name, prints no fields.
 - No external model on real data: config with `reranker` off and `providers_allowed: ["local"]`, the
-  runner asserts `stages.c === null` before the first search; the only network use is `model fetch`,
-  which carries no data.
+  probe passes no stage c; the only network use is `model fetch`, which carries no data. The one exception is
+  the explicit comparison run `--stages abc` of §7.10, started by the operator with the key in the environment
+  or the keychain; it sends to TypeSafe what the server's stage c sends (request and statements, no ids).
 - SQLite never opens the source of a freeze: its bytes are copied and only the copy is opened and checked; the
   copy is the only file a freeze writes. Files of stage 1 are written by an exclusive temporary file and a
   rename; `verlauf.jsonl` is checked (regular file, 600, own user) and opened with `O_NOFOLLOW`.
@@ -394,6 +411,70 @@ before it is read.
 9. **No model of Chinese origin** (coordinator, 2026-11-17): a comparison run `--stages ab --model <id>` takes
    only `granite-embedding-311m-multilingual-r2` or `granite-embedding-97m-multilingual-r2`; `bge-m3` (BAAI) and
    Qwen are refused with `model-refused` (exit 64). embeddinggemma is not in the model table yet.
+10. **Stage c only as an explicit comparison of JEV models** (V-29, 2026-12-18): to measure jev-1.14.0 against
+    jev-1.16.0 on real cases, `run --stages abc --model <granite-…> [--jev-model jev-1.14.0|jev-1.16.0]` (default
+    jev-1.14.0, the server's model) adds stage c as the server runs it for a scope with `reranker: true`. Without a
+    key (`TYPESAFE_API_KEY` or keychain item `typesafe-api-key`) nothing runs (`key-missing`, 69); `--jev-model`
+    without `abc` is a usage error (64). A guard over the whole run (`eval/nutzen/jev.ts`) sends no call that could
+    pass the run's cap with its body ceiling (`--max-usd`, default 0.25, at most 0.5 USD; `cost-cap`, 69) and stops at the first answer naming another model
+    (`jev-model-mismatch`, 69). The history line carries `stages: "abc"` and `jev_model`; a baseline is valid only
+    for the same JEV model. Per scope the run adds a `jev` line and `reported.jev`: calls, unmetered calls, input and
+    output tokens as the provider reported them, USD as booked against the cap, the stage c states per search and
+    `rank_differs`, the cases the two passes ranked differently, which ends no run `unstable`; at the end one
+    `jev total` line with the cost of the whole run (reported and booked tokens, USD, cap), also after an error.
+    Every search of a stage c run must run stage c: a fallback to stage b (provider error, timeout, budget) measured
+    no JEV model and stops the scope (`stage-c-missing`, 69); "nothing to rerank" counts as run (review R2).
+11. **No historical copy sends what the server no longer holds** (V-29, finding S1, Ruben 2026-12-18: "Gelöschte,
+    gesperrte, widerrufene oder inzwischen geschwärzte Inhalte dürfen nicht über historische Kopien erneut an externe
+    Anbieter gelangen … Diese Prüfung muss künftig technisch vor jeder entsprechenden Messung stattfinden."). `run
+    --stages abc` needs `--bestand <scope>=<file>` for every scope it measures: the output of the server verb
+    `groundnote-lesen bestand <scope> <seit>`, lines `key=number` with `bestand.stand_utc`, `bestand.seit_utc` (unix
+    seconds), `bestand.bereich.<sha256 hex of the scope name>=1` and per blocked target `bestand.gesperrt.<sha256 hex>=1`,
+    the hash (UTF-8, lower-case hex) of the target in the form of `redaction.target`, `rule/<rule id>` or
+    `source/<source id>`, never of the bare id. A key under `bestand.gesperrt.` or `bestand.bereich.` with anything but
+    64 lower-case hex characters and the value 1 refuses the list (a hash in another form would block nothing); other
+    keys are ignored. A file of this user, 600, in a directory of this user, 700, as `cases.json`. Before the first
+    copy every scope's list is checked; a missing, unsafe or unreadable list, one older than 24 h or from the future,
+    one written for another scope (swapped files), or one whose `seit_utc` lies after the copy's data state stops the
+    whole run before any copy and call (`bestand-refused`, 69). The data state is `data_at` of `frozen.json`, which
+    `freeze` reads from the copy: the latest of `rule_version.changed_at`, `decision.decided_at`, `source.fetched_at`,
+    `source_version.fetched_at` and `redaction.redacted_at`. `frozen_at` is no bound: a file last changed a week before
+    `freeze` misses what the server blocked in that week. A `frozen.json` without `data_at` asks to freeze again.
+    Required as well (finding S5, S6): `bestand.anzahl.gesperrt`, equal to the hash lines read (a hash twice refuses),
+    and the server's counts `bestand.anzahl.regeln_vor_stichtag`, `quellen_vor_stichtag` (rules created, sources
+    fetched before `seit`) and `regel_hoechste_nummer`. rule, source and decision are append-only, so an id the copy
+    holds can be missing on the server only after a restore to an older backup, and no hash can name it. A byte copy
+    of `frozen.sqlite` in a run directory is counted with the server's queries before any copy is opened for a search;
+    more rules or sources before `seit`, or a higher rule number, than the server counts stop the run
+    (`bestand-refused`, 69). Counts miss a restore inside the window whose new rows got the old numbers again (finding
+    S8), so the list carries a positive list as well: `bestand.vorhanden.<sha256 hex>=1` per rule of the server, hash of
+    `rule/<id>@<rule.created_at>`, and per source, hash of `source/<id>@<source.fetched_at>`, the time exactly as its
+    stored text, and `bestand.anzahl.vorhanden`, required and equal to those lines (strict as `gesperrt`). Every rule
+    and source of the run copy without its pair gets a tombstone before the first read, as a blocked one, together with
+    the rules of such a source; cases whose expected source is withheld so are left out. A row pair says that a rule
+    exists, not which text it had (finding S9): `bestand.fassung.<sha256 hex>=1` per `rule_version` row, hash of
+    `rule/<rule_id>#<version>@<changed_at>`, and per `source_version` row from version 2, hash of
+    `source/<source_id>#<version>@<fetched_at>` (time as stored text, version decimal without leading zeros), and
+    `bestand.anzahl.fassungen`, required and strict as `vorhanden`. A rule or source of the copy with even one version
+    without its pair is withheld whole before the first read, the rules of such a source with it
+    (`fassung_fehlt_aussagen`, `fassung_fehlt_quellen`). A case is left out when its expected source is withheld or
+    holds a withheld statement, whatever withheld it (blocked, absent, a version missing). The blocks and count checks
+    above stay. A baseline holds only for the same cases measured (review R1): the history line and the baseline keep
+    `kept_sha256`, SHA-256 of the ids of the cases measured, sorted, one per line, and `validFor` compares it; a list that
+    leaves other cases out ends `no-baseline`, never `loud` over cases it did not measure. A baseline or history line
+    without the key (written before it) stands for every case of its file with stages `a` and `ab`, which never take a
+    list and whose file `cases_sha256` pins (review R11); with stage c it holds for no run, and `baseline set` refuses
+    such a line. The list is read
+    through one descriptor (`O_NOFOLLOW`, `fstat` for type, mode, owner and size), so no path can be swapped between
+    the check and the read.
+    `eval/nutzen/bestand.ts` then tombstones the blocked rules and sources in the run copy, never in `frozen.sqlite`,
+    with the purge a redaction runs, so the filters every external judge already passes (`redactedIds`,
+    `targetsSendable`, `passageForJudge`) and stage a withhold them; a list of its own beside those filters would be a
+    second path to keep in step. Stricter than the server: a statement taken from a blocked source is withheld as
+    well, its wording comes from that source. Cases whose expected source is blocked, or is the source of a blocked
+    statement, are left out of the run, counted, never sent. Per scope `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=…
+    nicht_vorhanden_quellen=… fassung_fehlt_aussagen=… fassung_fehlt_quellen=… faelle_ausgenommen=…` and
+    `reported.bestand`; neither carries a hash or an id.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)
 

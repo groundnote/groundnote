@@ -22,11 +22,40 @@ export const Fraction = z.object({ numerator: Int, denominator: Int }).strict();
 const Metrics = z.object({ top1: Fraction, top5: Fraction, quote_fidelity: Fraction, false_hits: Fraction }).strict();
 const MetricsV2 = Metrics.extend({ default_top1: Fraction, default_top5: Fraction }).strict();
 const ArtNumbers = z.object({ top1: Fraction, top5: Fraction }).strict();
-/** `a`: lexical only, as production runs; `ab`: with an embedding model, for a comparison run. */
-export const Stages = z.enum(["a", "ab"]);
+/**
+ * `a`: lexical only, as production runs; `ab`: with an embedding model, for a comparison run; `abc`: with the JEV
+ * reranker as well, an explicit comparison of JEV models (V-29).
+ */
+export const Stages = z.enum(["a", "ab", "abc"]);
 export type Stages = z.infer<typeof Stages>;
 /** The model of stage b; null with stages `a`. */
 const ModelName = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,79}$/).nullable();
+/** The JEV model of stage c; null with stages `a` and `ab`, and in every line written before stage c could run. */
+const JevModelName = z.string().regex(/^jev-[a-z0-9.-]{1,40}$/).nullable().default(null);
+/** Per scope and run with stage c, both passes together: what JEV cost and how stage c ended, counts only. */
+const JevNumbers = z
+  .object({
+    calls: Int,
+    unmetered_calls: Int,
+    /** As the provider reported them; an unmetered request adds nothing here. */
+    input_tokens: Int,
+    output_tokens: Int,
+    /** Booked against the cap: reported tokens, the body ceiling where a request reported nothing. */
+    usd: z.number().min(0),
+    /** Searches per stage c state (`ran`, or state and reason), as eval/semantic tallies them. */
+    stage_c: z.record(z.string().max(200), Int),
+    /** Cases the two passes ranked differently; a network model may, so this is a number, not `unstable`. */
+    rank_differs: Int,
+  })
+  .strict();
+
+/**
+ * Per scope and run with stage c: what the server's bestand list withheld in the run copy (SCHNITT §7.11). The cases
+ * counted in `cases` are those left after `faelle_ausgenommen`.
+ */
+const BestandNumbers = z
+  .object({ stand_utc: Int, gesperrt_aussagen: Int, gesperrt_quellen: Int, nicht_vorhanden_aussagen: Int, nicht_vorhanden_quellen: Int, fassung_fehlt_aussagen: Int, fassung_fehlt_quellen: Int, faelle_ausgenommen: Int })
+  .strict();
 
 const Common = {
   at: Instant,
@@ -34,9 +63,12 @@ const Common = {
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   dirty: z.boolean(),
   cases_sha256: Sha256,
+  /** SHA-256 of the ids of the cases measured, sorted, one per line; absent in lines written before it was kept. */
+  kept_sha256: Sha256.optional(),
   frozen_sha256: Sha256,
   stages: Stages,
   model: ModelName,
+  jev_model: JevModelName,
   cases: z.object({ question: Int, mail: Int, negative: Int }).strict(),
   verdict: z.enum(["ok", "drift", "loud", "no-baseline", "unstable"]),
   /** Case ids that lost or won a top-5 hit against the baseline: where to look, without content. */
@@ -73,6 +105,8 @@ export const HistoryLineV2 = z
         /** Person verdicts on the unconfirmed heads of the previous line of the scope, read from this run's copy. */
         unconfirmed_wrong: Fraction,
         unconfirmed_unjudged: Int,
+        jev: JevNumbers.optional(),
+        bestand: BestandNumbers.optional(),
       })
       .strict(),
     /** The unconfirmed or disputed top-5 heads of the default request: ids only, never text (SCHNITT §1). */
@@ -92,9 +126,12 @@ const BaselineCommon = {
   from: Instant,
   set_at: Instant,
   cases_sha256: Sha256,
+  /** Of the history line; a baseline without it is valid for no run (compare.ts `validFor`). */
+  kept_sha256: Sha256.optional(),
   frozen_sha256: Sha256,
   stages: Stages,
   model: ModelName,
+  jev_model: JevModelName,
   top5_hits: z.array(UseCaseId),
 };
 
@@ -104,7 +141,11 @@ export const Baseline = z.discriminatedUnion("v", [
 ]);
 export type Baseline = z.infer<typeof Baseline>;
 
-export const FrozenMeta = z.object({ sha256: Sha256, bytes: Int, schema_version: Int, frozen_at: Instant }).strict();
+/**
+ * `data_at`: the latest change in the copy (rule versions, decisions, sources, tombstones), null when it holds none; a
+ * `frozen.json` written before it has none, and `run --stages abc` asks to freeze again (SCHNITT §7.11).
+ */
+export const FrozenMeta = z.object({ sha256: Sha256, bytes: Int, schema_version: Int, frozen_at: Instant, data_at: Instant.nullable().optional() }).strict();
 export type FrozenMeta = z.infer<typeof FrozenMeta>;
 
 /** Writes a file of mode 600 by a rename, so a reader never sees half of it. */
@@ -170,8 +211,8 @@ export function readBaseline(scopeDir: string, scope: string): Baseline | null {
 
 /** The baseline of a history line; a line before V5 gives a baseline without the default request and the verdicts. */
 export function baselineOf(line: HistoryLine, setAt: Date): Baseline {
-  const { scope, at, cases_sha256, frozen_sha256, stages, model, top5_hits } = line;
-  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, frozen_sha256, stages, model, top5_hits };
+  const { scope, at, cases_sha256, kept_sha256, frozen_sha256, stages, model, jev_model, top5_hits } = line;
+  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, ...(kept_sha256 === undefined ? {} : { kept_sha256 }), frozen_sha256, stages, model, jev_model, top5_hits };
   return line.v === 1 ? { v: 1, ...common, metrics: line.metrics } : { v: 2, ...common, metrics: line.metrics, unconfirmed_wrong: line.reported.unconfirmed_wrong };
 }
 

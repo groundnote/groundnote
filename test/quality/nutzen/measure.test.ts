@@ -54,7 +54,7 @@ function ports(
       search: {
         search(_scope, text, purpose, now, proposals) {
           calls.push({ text, purpose, now: now.toISOString(), proposals });
-          return Promise.resolve({ heads: (proposals ? answers[text] : plain[text]) ?? [], stageB: stageB(text) });
+          return Promise.resolve({ heads: (proposals ? answers[text] : plain[text]) ?? [], stageB: stageB(text), stageC: "off: disabled for this scope" });
         },
       },
       quotes: {

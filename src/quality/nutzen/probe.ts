@@ -6,7 +6,7 @@ import { checkQuote, type QuoteCheck } from "../../domain/quote-check.js";
 import { searchSettings } from "../../domain/rules.js";
 import type { Logger } from "../../log.js";
 import { isPassageHead, SearchRequest } from "../../search/schemas.js";
-import { search, searchOutputOf, type SearchCaller } from "../../search/search.js";
+import { search, searchOutputOf, type RerankSearchStage, type SearchCaller } from "../../search/search.js";
 import type { SearchStage } from "../../search/stage.js";
 import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
 import { hits } from "./match.js";
@@ -19,12 +19,22 @@ export const USE_LIMIT = 10;
 
 export interface UseSearchDeps {
   config: Config;
-  /** Stage b of the instance; stage c never runs on these searches (no external model on real data). */
+  /** Stage b of the instance. */
   b: SearchStage | null;
+  /**
+   * Stage c: absent on the watch's own searches (no external model on real data, SCHNITT §6); only the explicit
+   * comparison run `eval:nutzen run --stages abc` passes it, to measure JEV models against each other (V-29).
+   */
+  c?: RerankSearchStage | null;
   log: Logger;
 }
 
-/** The real `search()` over one open scope file, with stages a and b and the clock of the case. */
+/** The tally key of a stage c state, as eval/semantic counts it: `ran`, or the state and its reason. */
+function stageCKey(state: { state: string; reason: string | null }): string {
+  return state.state === "ran" ? "ran" : `${state.state}: ${state.reason ?? ""}`;
+}
+
+/** The real `search()` over one open scope file, with stages a and b (c only when passed) and the clock of the case. */
 export function useSearchPort(db: Db, deps: UseSearchDeps): UseSearchPort {
   const settings = searchSettings(deps.config);
   const output = searchOutputOf(deps.config);
@@ -41,7 +51,7 @@ export function useSearchPort(db: Db, deps: UseSearchDeps): UseSearchPort {
         kinds: [...ENTRY_KINDS],
         ...(purpose === "message" ? { purpose } : {}),
       });
-      const answer = await search({ scopes: { open: () => db }, settings, stages: { b: deps.b, c: null }, now: () => now, log: deps.log, output }, USE_CALLER, request);
+      const answer = await search({ scopes: { open: () => db }, settings, stages: { b: deps.b, c: deps.c ?? null }, now: () => now, log: deps.log, output }, USE_CALLER, request);
       const heads = answer.bundles.map(({ head }): UseHead =>
         isPassageHead(head)
           ? { ref: head.ref, passage: true, source: { kind: head.source.kind, id: head.source.id, quote: head.text, redacted: false }, trust: null }
@@ -52,7 +62,7 @@ export function useSearchPort(db: Db, deps: UseSearchDeps): UseSearchPort {
               trust: head.trust.level,
             },
       );
-      return { heads, stageB: answer.stages.b.state };
+      return { heads, stageB: answer.stages.b.state, stageC: stageCKey(answer.stages.c) };
     },
   };
 }

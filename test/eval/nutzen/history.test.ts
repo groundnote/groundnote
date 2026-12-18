@@ -17,6 +17,7 @@ const LINE: HistoryLineV2 = {
   frozen_sha256: "b".repeat(64),
   stages: "a",
   model: null,
+  jev_model: null,
   cases: { question: 1, mail: 0, negative: 0 },
   metrics: { top1: f(1, 1), top5: f(1, 1), quote_fidelity: f(1, 1), false_hits: f(0, 0), default_top1: f(0, 1), default_top5: f(0, 1) },
   reported: {
@@ -109,7 +110,7 @@ describe("the files of stage 1 (SCHNITT §3.1, security review S3, S4)", () => {
     mkdirSync(join(dir, "nutzen", "acme"), { recursive: true, mode: 0o755 });
     chmodSync(join(dir, "nutzen"), 0o700);
     const err: string[] = [];
-    const deps: RunDeps = { evalDir: dir, modelDir: join(dir, "models"), now: () => new Date(LINE.at), out: () => undefined, err: (line) => err.push(line), commit: () => ({ commit: LINE.commit, dirty: false }) };
+    const deps: RunDeps = { evalDir: dir, modelDir: join(dir, "models"), now: () => new Date(LINE.at), out: () => undefined, err: (line) => err.push(line), commit: () => ({ commit: LINE.commit, dirty: false }), typesafeKey: () => null, fetch: () => Promise.reject(new Error("no network in this test")) };
     expect(await main(["baseline", "set", "--scope", "acme"], deps)).toBe(65);
     expect(err).toEqual(["- error=use-dir-unsafe nutzen/acme/ must be mode 700"]);
   });

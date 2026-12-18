@@ -5,9 +5,11 @@ const f = (numerator: number, denominator: number) => ({ numerator, denominator 
 
 const BASE: Measured = {
   cases_sha256: "a".repeat(64),
+  kept_sha256: "d".repeat(64),
   frozen_sha256: "b".repeat(64),
   stages: "ab",
   model: "granite-embedding-97m-multilingual-r2",
+  jev_model: null,
   metrics: { top1: f(20, 30), top5: f(26, 30), quote_fidelity: f(120, 120), false_hits: f(1, 8) },
   top5_hits: ["gu-fixture-01", "gu-fixture-02", "gu-fixture-03"],
   unconfirmed_wrong: null,
@@ -54,8 +56,16 @@ describe("compareUse (SCHNITT §3.2)", () => {
     ["another frozen copy", { ...BASE, frozen_sha256: "c".repeat(64) }],
     ["another model", { ...BASE, model: "granite-embedding-311m-multilingual-r2" }],
     ["other stages", { ...BASE, stages: "a" as const, model: null }],
+    ["other cases measured (a bestand list left others out, review R1)", { ...BASE, kept_sha256: "e".repeat(64) }],
+    ["a baseline set before the cases measured were kept", { ...BASE, kept_sha256: null }],
   ])("%s: no-baseline, never adopted", (_name, baseline) => {
     expect(compareUse(baseline, run({ top1: f(5, 30) }))).toEqual({ verdict: "no-baseline", loud: [], drift: [], changed: { lost: [], won: [] }, wrong: "none" });
+  });
+
+  it("a run with stage c compares only against a baseline of the same JEV model (V-29)", () => {
+    const abc = (jev: string): Measured => ({ ...BASE, stages: "abc", jev_model: jev });
+    expect(compareUse(abc("jev-1.14.0"), abc("jev-1.16.0")).verdict).toBe("no-baseline");
+    expect(compareUse(abc("jev-1.16.0"), abc("jev-1.16.0")).verdict).toBe("ok");
   });
 
   it("a baseline set before V5 has no default request: its drop alarms nothing until a new baseline set (§17.8)", () => {
