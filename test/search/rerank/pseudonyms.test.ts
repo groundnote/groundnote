@@ -467,3 +467,22 @@ describe("review of #594 (S1 to S3)", () => {
     expect(() => checkedProbe({ admit: "visible", features: ["statement", "status"], pseudonyms: () => new PseudonymTable() })).not.toThrow();
   });
 });
+
+describe("review of #594, round 2 (R11, R13)", () => {
+  it("R13: a space in a stored name reads any run of white space in the text", () => {
+    const table = new PseudonymTable();
+    table.add("Wu Li");
+    expect(table.apply("Wu  Li sagt es")).toBe("Person-A sagt es");
+    expect(table.apply("Wu\nLi")).toBe("Person-A");
+    expect(table.apply("Wu \t Li")).not.toMatch(/Wu|Li/);
+  });
+
+  it("R11: stage c refuses a probe with features beyond the statement and no pseudonym table at construction", () => {
+    const { stores } = searchScopes();
+    const jev = new FakeJev([answerWith(() => 0.9)]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const deps = { reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe" as const] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) };
+    expect(() => new RerankStage({ ...deps, probe: { admit: "visible", features: ["statement", "status"] } })).toThrow(/pseudonym/);
+    expect(() => new RerankStage({ ...deps, probe: { admit: "visible", features: ["statement"] } })).not.toThrow();
+  });
+});
