@@ -366,9 +366,12 @@ interface VariantResult {
 
 const featuresCell = (run: VariantRun): string => run.features.join(",");
 
-/** The history lines of a scope that measured the same variant, features and request as `run`. */
+/**
+ * The history lines of a scope that measured the same variant, features and request as `run`. A line without a variant
+ * is production as the server runs, as `variantKey` of compare.ts reads it (review of #594, R4).
+ */
 function sameVariant(entry: HistoryLine, run: VariantRun): boolean {
-  return entry.variant === run.variant && (entry.features ?? ["statement"]).join(",") === featuresCell(run) && entry.request === run.request;
+  return (entry.variant ?? "production") === run.variant && (entry.features ?? ["statement"]).join(",") === featuresCell(run) && entry.request === run.request;
 }
 
 /**
@@ -414,7 +417,6 @@ async function measureVariants(deps: RunDeps, scope: string, what: UseStages, lo
 
 const firstCells = (heads: FirstHeads): string => `rank1_confirmed=${String(heads.confirmed)} rank1_unconfirmed_marked=${String(heads.unconfirmed_marked)} rank1_unconfirmed_unmarked=${String(heads.unconfirmed_unmarked)}`;
 
-/** Numbers only, per variant and case group: relevance with proposals, the rank-1 head of the default request, the negative cases. */
 /**
  * What the server shows unasked for each mail case, against production's: cases, cases with a head shown, heads shown,
  * cases whose answer abstained (every head below the proactive threshold; the best one stays, marked weak, Q10), cases
@@ -430,6 +432,10 @@ function proactiveLine(head: string, n: UseNumbers, production: UseNumbers | und
   return `${head} group=mail proactive cases=${String(ids.length)} shown=${String(shown)} heads_shown=${String(heads)} abstained=${String(n.proactive_abstained.length)} same_as_production=${same}`;
 }
 
+/**
+ * Numbers only, per variant and case group: relevance with proposals, the rank-1 head of the default request, the
+ * negative cases, and what the server shows unasked for each mail case.
+ */
 function groupLines(scope: string, run: VariantRun, n: UseNumbers, production: UseNumbers | undefined): string[] {
   const head = `${scope} variant=${run.variant}`;
   const neg = n.groups.negative;
